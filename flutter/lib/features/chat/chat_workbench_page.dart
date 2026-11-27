@@ -62,10 +62,14 @@ class ChatWorkbenchPage extends StatefulWidget {
   final int focusInputEpoch;
 
   @override
-  State<ChatWorkbenchPage> createState() => _ChatWorkbenchPageState();
+  State<ChatWorkbenchPage> createState() => ChatWorkbenchPageState();
 }
 
-class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
+class _ChatRowKey extends ValueKey<int> {
+  const _ChatRowKey(super.value);
+}
+
+class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
@@ -140,6 +144,70 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _scrollCtrl.addListener(_handleScroll);
     _inputFocusNode.addListener(_handleFocusChange);
     if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
+  }
+
+  /// 记录可见消息及其在视口中的纵坐标。跨会话后惰性列表的总高度可能重新估算。
+  ({String id, int index, double top})? _visibleReadingRow(ScrollPosition position) {
+    final messages = _runtime.messages;
+    ({String id, int index, double top})? row;
+    void inspect(Element element) {
+      final key = element.widget.key;
+      if (key is! _ChatRowKey) {
+        element.visitChildElements(inspect);
+        return;
+      }
+      final box = element.findRenderObject();
+      if (key.value >= messages.length || box is! RenderBox || !box.hasSize) return;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) return;
+      final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      if (top + box.size.height <= 0 || top >= position.viewportDimension) return;
+      if (row == null || top.abs() < row!.top.abs()) {
+        row = (id: messages[key.value].id, index: key.value, top: top);
+      }
+    }
+
+    position.context.notificationContext?.visitChildElements(inspect);
+    return row;
+  }
+
+  VoidCallback? rememberReadingPosition() {
+    if (!_scrollCtrl.hasClients) return null;
+    final position = _scrollCtrl.position;
+    if (!position.hasContentDimensions) return null;
+    final session = _runtime.activeSessionId;
+    final pixels = position.pixels;
+    final atBottom = (position.maxScrollExtent - pixels).abs() < 1;
+    final row = atBottom ? null : _visibleReadingRow(position);
+    final previousAnchor = _searchAnchor;
+    final highlighted = _runtime.highlightedMessageId;
+    final away = _scrolledAwayFromBottom;
+    final quote = _pendingQuote;
+    final input = _inputCtrl.value;
+    return () {
+      if (!mounted || _runtime.activeSessionId != session) return;
+      final changedSession = _boundSessionId != session;
+      _syncDraftInputOnSessionChange();
+      if (changedSession && input.text == _inputCtrl.text) _inputCtrl.value = input;
+      final restoreRow = row != null && _runtime.messages.any((m) => m.id == row.id);
+      setState(() {
+        if (changedSession) _pendingQuote = quote;
+        _searchAnchor = restoreRow
+            ? (session: session, message: row.id, index: row.index)
+            : previousAnchor;
+        _scrolledAwayFromBottom = away;
+      });
+      _runtime.highlightMessage(highlighted);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _runtime.activeSessionId != session || !_scrollCtrl.hasClients) {
+          return;
+        }
+        final current = _scrollCtrl.position;
+        if (!current.hasContentDimensions) return;
+        final target = restoreRow ? -row.top : (atBottom ? current.maxScrollExtent : pixels);
+        _scrollCtrl.jumpTo(target.clamp(current.minScrollExtent, current.maxScrollExtent));
+      });
+    };
   }
 
   void _handleTrayChange() => setState(() {});
@@ -398,6 +466,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    _pendingQuote = null;
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrolledAwayFromBottom = _searchAnchor != null;
     _jumpFabExpanded = true;
@@ -1200,6 +1269,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         _ => 16.0,
       };
       return RepaintBoundary(
+        key: _ChatRowKey(index - 1),
         child: Padding(
           padding: EdgeInsets.only(bottom: gap),
           child: _initialMessageIds.contains(message.id)

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -7,6 +8,7 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -33,7 +35,11 @@ void main() {
     sourceTurnId: 'page',
   );
 
-  Future<OxRouter> open(WidgetTester tester, String link) async {
+  Future<OxRouter> open(
+    WidgetTester tester,
+    String link, {
+    int extraRows = 0,
+  }) async {
     final directory = Directory.systemTemp.createTempSync('ox-memory-link-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final persistence = OxPersistenceService(
@@ -73,6 +79,14 @@ void main() {
               text: text,
               timestampLabel: '',
             ).toJson(),
+            if (id == 'reading')
+              for (var i = 0; i < extraRows; i++)
+                OxChatMessage(
+                  id: 'row-$i',
+                  isUser: i.isEven,
+                  text: '阅读行 $i · ${'不同高度的段落。' * (i % 5 + 1)}',
+                  timestampLabel: '',
+                ).toJson(),
           ],
       },
       OxMemoryStore.backupKey: library.toJson(),
@@ -129,6 +143,149 @@ void main() {
     expect(router.tab, OxMainTab.chat);
     expect(find.text('画册原文', findRichText: true), findsWidgets);
     expect(find.text('幼苗原文', findRichText: true), findsNothing);
+  });
+
+  testWidgets('从聊天内的记忆来源打开原文后回到同一来源，再返回原聊天草稿', (tester) async {
+    final router = await open(tester, 'ox://chat');
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    runtime.createSession('旁注', agentId: 'library');
+    final previous = runtime.activeSessionId;
+    runtime.saveDraft('未完成的旁注');
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.memoryWorkbench);
+    router.pushSubRoute(
+      OxSubRouteId.memorySource,
+      targetId: target.id,
+      params: {'agent': target.agentId, 'layer': target.layer.key},
+    );
+    await tester.pumpAndSettle();
+    final source = router.activeSubEntry!;
+    await tester.ensureVisible(find.text('定位来源消息'));
+    await tester.tap(find.text('定位来源消息'));
+    await tester.pumpAndSettle();
+    expect(runtime.activeSessionId, 'reading');
+    expect(runtime.highlightedMessageId, 'page');
+    expect(find.bySemanticsLabel('返回记忆来源'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.toUri(), source.toUri());
+    expect(
+      router.stackFor(OxMainTab.chat).first.subRoute,
+      OxSubRouteId.memoryWorkbench,
+    );
+    expect(runtime.activeSessionId, previous);
+    expect(runtime.currentDraft, '未完成的旁注');
+    expect(find.text('定位来源消息'), findsOneWidget);
+  });
+
+  testWidgets('变高消息列表回到上次可见的同一行和坐标，Escape 优先关闭聊天操作面板', (tester) async {
+    final router = await open(tester, 'ox://chat', extraRows: 70);
+    final chat = find.byType(ChatWorkbenchPage);
+    final list = find
+        .descendant(of: chat, matching: find.byType(ListView))
+        .first;
+    final controller = tester.widget<ListView>(list).controller!;
+    controller.jumpTo(controller.position.maxScrollExtent - 1260);
+    await tester.pumpAndSettle();
+    double? originalTop;
+    late Finder original;
+    for (var i = 0; i < 70; i++) {
+      final row = find.textContaining('阅读行 $i ·', findRichText: true);
+      if (row.evaluate().length != 1) continue;
+      final top = tester.getTopLeft(row).dy;
+      if (top > 160 && top < 540) {
+        original = row;
+        originalTop = top;
+        break;
+      }
+    }
+    expect(originalTop, isNotNull);
+    router.pushSubRoute(
+      OxSubRouteId.memorySource,
+      targetId: target.id,
+      params: {'agent': target.agentId, 'layer': target.layer.key},
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('定位来源消息'));
+    await tester.tap(find.text('定位来源消息'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('画册原文', findRichText: true).last);
+    await tester.pumpAndSettle();
+    expect(find.text('存为记忆'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('存为记忆'), findsNothing);
+    expect(router.memoryVisit, isNotNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(original).dy, closeTo(originalTop!, 0.5));
+  });
+
+  for (final tab in [OxMainTab.settings, OxMainTab.life, OxMainTab.memory]) {
+    testWidgets('来源回查保留 ${tab.name} 页签与已有聊天页，主动开始新会话清除返回动作', (tester) async {
+      final router = await open(tester, 'ox://chat');
+      final runtime = tester
+          .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+          .runtime!;
+      router.pushSubRoute(OxSubRouteId.chatSessions);
+      router.switchTab(tab);
+      router.pushSubRoute(
+        OxSubRouteId.memorySource,
+        targetId: target.id,
+        params: {'agent': target.agentId, 'layer': target.layer.key},
+      );
+      await tester.pumpAndSettle();
+      final entry = router.activeSubEntry;
+      Future<void> viewOriginal() async {
+        await tester.ensureVisible(find.text('定位来源消息'));
+        await tester.tap(find.text('定位来源消息'));
+        await tester.pumpAndSettle();
+        expect(runtime.highlightedMessageId, 'page');
+        expect(find.bySemanticsLabel('返回记忆来源'), findsOneWidget);
+      }
+
+      await viewOriginal();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.tab, tab);
+      expect(router.activeSubEntry, same(entry));
+      expect(
+        router.stackFor(OxMainTab.chat).single.subRoute,
+        OxSubRouteId.chatSessions,
+      );
+      await viewOriginal();
+      runtime.createSession('新的话题', agentId: 'library');
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('返回记忆来源'), findsNothing);
+      expect(runtime.activeSession.title, '新的话题');
+      expect(router.activeSubEntry, isNull);
+    });
+  }
+
+  testWidgets('从记忆查看原文期间切换 Agent 不会沿用旧来源或草稿', (tester) async {
+    final router = await open(
+      tester,
+      'ox://memory/shelf?agent=library&layer=L2',
+    );
+    await tester.ensureVisible(find.text('定位来源消息'));
+    await tester.tap(find.text('定位来源消息'));
+    await tester.pumpAndSettle();
+    final chat = tester.widget<ChatWorkbenchPage>(
+      find.byType(ChatWorkbenchPage),
+    );
+    final runtime = chat.runtime!;
+    runtime.saveDraft('画册的草稿');
+    runtime.switchSession('planting');
+    await tester.pumpAndSettle();
+    expect(chat.providers.currentAgentId, 'garden');
+    expect(runtime.currentDraft, isEmpty);
+    expect(router.memoryVisit, isNull);
+    expect(find.bySemanticsLabel('返回记忆来源'), findsNothing);
   });
 
   testWidgets('旧链接遇到同名记录可选择，删除或其他 Agent 的链接显示空态', (tester) async {

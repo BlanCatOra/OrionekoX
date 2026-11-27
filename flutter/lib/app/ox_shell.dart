@@ -117,6 +117,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final GlobalKey<OxV4DevicesPageState> _devicesPageKey =
       GlobalKey<OxV4DevicesPageState>();
   final GlobalKey _sheetBackdropStageKey = GlobalKey();
+  final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
   final ValueNotifier<bool> _navOverlayVisible = ValueNotifier(false);
   final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
@@ -150,6 +151,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       seedInitialDemo: false,
     );
     _chatRuntime.addListener(_updateRunningFromRoot);
+    _chatRuntime.addListener(_checkMemoryVisit);
+    widget.providers.addListener(_checkMemoryVisit);
+    FocusManager.instance.addEarlyKeyEventHandler(_memoryVisitKey);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
     _replyNotifications = OxChatTaskNotifications(_chatRuntime, widget.providers, _openReplyTask)..attach();
     _terminalController = OxTerminalController();
@@ -241,7 +245,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       } else {
         if (!motion.enabled) {
           _subRouteCtrl.value = 0.0;
-          _cachedOverlayWidget = null;
+          if (widget.router.memoryVisit == null) _cachedOverlayWidget = null;
         } else if (motion.reduceMotion) {
           _subRouteCtrl
               .animateTo(
@@ -252,6 +256,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               .whenCompleteOrCancel(() {
                 if (mounted &&
                     !_isOverlaySecondaryView &&
+                    widget.router.memoryVisit == null &&
                     _subRouteCtrl.value <= 0.001) {
                   setState(() {
                     _cachedOverlayWidget = null;
@@ -271,6 +276,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               .whenCompleteOrCancel(() {
                 if (mounted &&
                     !_isOverlaySecondaryView &&
+                    widget.router.memoryVisit == null &&
                     _subRouteCtrl.value <= 0.001) {
                   setState(() {
                     _cachedOverlayWidget = null;
@@ -296,6 +302,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _popGuardCtrl.removeListener(_scheduleReplyNavigation);
     _popGuardCtrl.dispose();
     _chatRuntime.removeListener(_updateRunningFromRoot);
+    _chatRuntime.removeListener(_checkMemoryVisit);
+    widget.providers.removeListener(_checkMemoryVisit);
+    FocusManager.instance.removeEarlyKeyEventHandler(_memoryVisitKey);
     _runningFromRoot.dispose();
     _terminalController.dispose();
     _chatRuntime.flushDraftNow();
@@ -408,6 +417,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   void _beginEdgeDrag(DragStartDetails details) {
     _dragStartX = details.globalPosition.dx;
     _draggingBack =
+        widget.router.memoryVisit != null ||
         _isTerminalFromToolCard ||
         _isDevicesPairSubView ||
         _isOverlaySecondaryView;
@@ -423,7 +433,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     double drawerWidth,
   ) {
     final delta = details.globalPosition.dx - _dragStartX;
-    if (_draggingBack &&
+    if (_draggingBack && widget.router.memoryVisit != null && _effectiveMotion.physicsEnabled) {
+      _subRouteCtrl.value = (_dragStartProgress + delta / screenWidth).clamp(0.0, 1.0);
+    } else if (_draggingBack &&
         _isOverlaySecondaryView &&
         _effectiveMotion.physicsEnabled) {
       _subRouteCtrl.value = (_dragStartProgress - delta / screenWidth).clamp(
@@ -456,15 +468,19 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         delta > screenWidth * OxMotionSpec.swipeCommitFraction ||
         velocity > OxMotionSpec.swipeCommitVelocity;
     if (shouldPop && await _popFromShellGuarded()) return;
-    if (mounted && _isOverlaySecondaryView) {
-      _springBackOverlay(
-        normalizedVelocity: shouldPop ? 0 : -velocity / screenWidth,
-      );
+    if (mounted && widget.router.memoryVisit != null) {
+      _springBackOverlay(target: 0, normalizedVelocity: velocity / screenWidth);
+    } else if (mounted && _isOverlaySecondaryView) {
+      _springBackOverlay(normalizedVelocity: shouldPop ? 0 : -velocity / screenWidth);
     }
   }
 
   void _cancelEdgeDrag() {
-    if (_draggingBack && _isOverlaySecondaryView) _springBackOverlay();
+    if (_draggingBack && widget.router.memoryVisit != null) {
+      _springBackOverlay(target: 0);
+    } else if (_draggingBack && _isOverlaySecondaryView) {
+      _springBackOverlay();
+    }
     if (_draggingDrawer) _cancelDrawerDrag();
     _draggingBack = false;
     _draggingDrawer = false;
@@ -529,17 +545,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return true;
   }
 
-  void _springBackOverlay({double normalizedVelocity = 0.0}) {
+  void _springBackOverlay({double target = 1.0, double normalizedVelocity = 0.0}) {
     final motion = _effectiveMotion;
     if (!motion.physicsEnabled) {
-      _subRouteCtrl.value = 1.0;
+      _subRouteCtrl.value = target;
       return;
     }
     _subRouteCtrl.animateWith(
       ScrollSpringSimulation(
         motion.scaleSpring(OxMotionSpec.softSpring),
         _subRouteCtrl.value.clamp(0.0, 1.0),
-        1.0,
+        target,
         normalizedVelocity.clamp(-4.0, 4.0),
       ),
     );
@@ -825,7 +841,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             ? _memoryWorkbench()
                             : WorkspacePage(providers: widget.providers)),
                   );
-                } else if (_subRouteCtrl.value <= 0.001 &&
+                } else if (widget.router.memoryVisit == null &&
+                    _subRouteCtrl.value <= 0.001 &&
                     !_subRouteCtrl.isAnimating &&
                     _cachedOverlayWidget != null) {
                   _cachedOverlayWidget = null;
@@ -1080,11 +1097,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                   ),
                                                 ),
                                               ),
-                                              if (showOverlay &&
+                                              if ((showOverlay || widget.router.memoryVisit != null) &&
                                                   _cachedOverlayWidget != null)
                                                 Positioned.fill(
-                                                  child: ExcludeFocus(
-                                                    excluding: modalOpen,
+                                                  child: _keepMemoryOrigin(
+                                                    visible: showOverlay,
+                                                    modalOpen: modalOpen,
                                                     child: fadeOnly
                                                         ? Opacity(
                                                             opacity: p,
@@ -1245,6 +1263,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               : 0),
                                                       children: [
                                                         ChatWorkbenchPage(
+                                                          key: _chatPageKey,
                                                           providers:
                                                               widget.providers,
                                                           runtime: _chatRuntime,
@@ -1593,6 +1612,45 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             ),
           ),
         ),
+      );
+    }
+
+    final visit = widget.router.memoryVisit;
+    if (visit != null) {
+      final backToMemory = Semantics(
+        container: true,
+        excludeSemantics: true,
+        button: true,
+        label: '返回${visit.returnLabel}',
+        onTap: _popFromShell,
+        child: Tooltip(
+          message: '返回${visit.returnLabel}',
+          excludeFromSemantics: true,
+          child: InkWell(
+            onTap: _popFromShell,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.arrow_back_rounded, size: 21, color: fgColor),
+                  if (isWide) ...[
+                    SizedBox(width: sp.xs),
+                    Flexible(child: Text(visit.returnLabel, style: t.typography.label)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      leftControl = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          backToMemory,
+          if (isWide) SizedBox(width: sp.lg),
+          Flexible(child: leftControl),
+        ],
       );
     }
 
@@ -2499,7 +2557,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     providers: widget.providers,
     sourceAvailable: _chatRuntime.memorySourceAvailable,
     dreamingChatSource: _chatRuntime.dreamingChatSource,
-    onOpenChat: _revealMemoryMessage,
+    onOpenChat: (agent, session, message) =>
+        _revealMemoryMessage(agent, session, message, '整理'),
     onOpenSource: _openMemorySource,
     onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
   );
@@ -2513,17 +2572,75 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
-  void _revealMemoryMessage(String agent, String session, String message) {
+  Widget _keepMemoryOrigin({
+    required bool visible,
+    required bool modalOpen,
+    required Widget child,
+  }) {
+    final visiting = widget.router.memoryVisit != null;
+    return Visibility(
+      visible: visible,
+      maintainState: true,
+      child: ExcludeFocus(
+        excluding: modalOpen || visiting,
+        child: ExcludeSemantics(
+          excluding: visiting,
+          child: IgnorePointer(ignoring: visiting, child: child),
+        ),
+      ),
+    );
+  }
+
+  void _checkMemoryVisit() {
+    final visit = widget.router.memoryVisit;
+    if (visit != null &&
+        (_chatRuntime.activeSessionId != visit.sessionId ||
+            _chatRuntime.activeSession.agentId != visit.agentId ||
+            widget.providers.currentAgentId != visit.agentId ||
+            widget.providers.activeAgentById(visit.agentId) == null)) {
+      widget.router.discardMemoryVisit();
+    }
+  }
+
+  KeyEventResult _memoryVisitKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        widget.router.memoryVisit == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.escape &&
+        !(key == LogicalKeyboardKey.arrowLeft && HardwareKeyboard.instance.isAltPressed)) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(Navigator.of(context).maybePop());
+    return KeyEventResult.handled;
+  }
+
+  void _revealMemoryMessage(String agent, String session, String message, String returnLabel) {
     bool ownsSource() => widget.providers.currentAgentId == agent &&
         widget.providers.activeAgentById(agent) != null &&
         _chatRuntime.sessions.any((s) => s.id == session && s.agentId == agent) &&
         _chatRuntime.messagesOf(session).any((row) => row.id == message);
-    if (!ownsSource()) return;
+    if (widget.router.memoryVisit != null || !ownsSource()) return;
+    final before = _chatRuntime.activeSessionId;
+    final restoreReading = _chatPageKey.currentState?.rememberReadingPosition();
     _chatRuntime.switchSession(session);
-    widget.router.switchTab(OxMainTab.chat);
-    widget.router.popToRootOfTab();
+    final visit = widget.router.visitMemoryChat(
+      agentId: agent, sessionId: session, returnLabel: returnLabel,
+      onReturn: () {
+        if (!mounted ||
+            widget.providers.currentAgentId != agent ||
+            _chatRuntime.activeSessionId != session ||
+            !_chatRuntime.sessions.any((s) => s.id == before && s.agentId == agent)) {
+          return;
+        }
+        _chatRuntime.switchSession(before);
+        restoreReading?.call();
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _chatRuntime.activeSessionId == session && ownsSource()) {
+      if (mounted && identical(widget.router.memoryVisit, visit) && ownsSource()) {
         _chatRuntime.revealMessage(message);
       }
     });
@@ -2598,7 +2715,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return MemorySourcePage(
           providers: widget.providers, runtime: _chatRuntime,
           memoryId: entry.targetId, agentId: entry.params['agent'], layer: entry.params['layer'],
-          onOpenMessage: _revealMemoryMessage,
+          onOpenMessage: (agent, session, message) =>
+              _revealMemoryMessage(agent, session, message, '记忆来源'),
           onOpenVersions: (record) => MemoryDiffPage.showRecord(context, widget.providers, record),
         );
       case OxSubRouteId.contextGovernance:

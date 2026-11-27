@@ -324,6 +324,22 @@ abstract final class OxDeepLinkParser {
   }
 }
 
+/// 用户正在查看记忆引用的原文。返回时恢复打开它的页签和会话导航栈。
+class OxMemoryChatVisit {
+  OxMemoryChatVisit._(this._originTab, this._chatStack, this._onReturn, {
+    required this.agentId,
+    required this.sessionId,
+    required this.returnLabel,
+  });
+
+  final String agentId;
+  final String sessionId;
+  final String returnLabel;
+  final OxMainTab _originTab;
+  final List<OxRouteEntry> _chatStack;
+  final VoidCallback _onReturn;
+}
+
 class OxRouter extends ChangeNotifier {
   /// 全局导航深度上限：主界面（L0）-> 功能页（L1）-> 配置/操作页（L2）。
   static const int maxSubDepth = 2;
@@ -334,6 +350,36 @@ class OxRouter extends ChangeNotifier {
       <OxMainTab, List<OxRouteEntry>>{
     for (final t in OxMainTab.values) t: <OxRouteEntry>[],
   };
+
+  OxMemoryChatVisit? _memoryVisit;
+  OxMemoryChatVisit? get memoryVisit => _memoryVisit;
+
+  OxMemoryChatVisit visitMemoryChat({
+    required String agentId,
+    required String sessionId,
+    required String returnLabel,
+    required VoidCallback onReturn,
+  }) {
+    final visit = OxMemoryChatVisit._(
+      _tab,
+      List.of(_subStacks[OxMainTab.chat]!),
+      onReturn,
+      agentId: agentId,
+      sessionId: sessionId,
+      returnLabel: returnLabel,
+    );
+    _memoryVisit = visit;
+    _tab = OxMainTab.chat;
+    _subStacks[_tab]!.clear();
+    notifyListeners();
+    return visit;
+  }
+
+  void discardMemoryVisit() {
+    if (_memoryVisit == null) return;
+    _memoryVisit = null;
+    notifyListeners();
+  }
 
   String? _lastDeepLink;
 
@@ -354,7 +400,7 @@ class OxRouter extends ChangeNotifier {
 
   bool get hasSubRoute => (_subStacks[_tab]?.isNotEmpty ?? false);
 
-  bool get canPop => hasSubRoute || _tabHistory.isNotEmpty;
+  bool get canPop => _memoryVisit != null || hasSubRoute || _tabHistory.isNotEmpty;
 
   void _pushBounded(OxMainTab targetTab, OxRouteEntry entry) {
     final stack = _subStacks[targetTab]!;
@@ -372,9 +418,13 @@ class OxRouter extends ChangeNotifier {
   }
 
   void switchTab(OxMainTab next) {
+    final wasVisiting = _memoryVisit != null;
+    _memoryVisit = null;
     if (_tab == next) {
       if (hasSubRoute) {
         _subStacks[_tab]!.clear();
+        notifyListeners();
+      } else if (wasVisiting) {
         notifyListeners();
       }
       return;
@@ -391,6 +441,7 @@ class OxRouter extends ChangeNotifier {
     String? title,
     Map<String, String> params = const <String, String>{},
   }) {
+    _memoryVisit = null;
     final targetTab = onTab ?? _tab;
     if (targetTab != _tab) {
       _tabHistory.add(_tab);
@@ -410,6 +461,7 @@ class OxRouter extends ChangeNotifier {
   }
 
   void openDeepLink(String rawUri) {
+    _memoryVisit = null;
     _lastDeepLink = rawUri;
     final entry = OxDeepLinkParser.parse(rawUri);
     if (entry.tab != _tab) {
@@ -423,6 +475,17 @@ class OxRouter extends ChangeNotifier {
   }
 
   bool pop() {
+    final visit = _memoryVisit;
+    if (visit != null) {
+      _memoryVisit = null;
+      _subStacks[OxMainTab.chat]!
+        ..clear()
+        ..addAll(visit._chatStack);
+      _tab = visit._originTab;
+      visit._onReturn();
+      notifyListeners();
+      return true;
+    }
     final stack = _subStacks[_tab]!;
     if (stack.isNotEmpty) {
       stack.removeLast();
@@ -438,6 +501,10 @@ class OxRouter extends ChangeNotifier {
   }
 
   void popToRootOfTab() {
+    if (_memoryVisit != null) {
+      discardMemoryVisit();
+      return;
+    }
     final stack = _subStacks[_tab]!;
     if (stack.isNotEmpty) {
       stack.clear();
@@ -454,6 +521,7 @@ class OxRouter extends ChangeNotifier {
   }
 
   void restoreSnapshot(Map<String, dynamic> json) {
+    _memoryVisit = null;
     final tabName = json['tab'] as String?;
     _tab = OxMainTab.values.firstWhere(
       (t) => t.name == tabName,

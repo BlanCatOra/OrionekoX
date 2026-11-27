@@ -4925,7 +4925,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _persistNow();
   }
 
-  void highlightMessage(String msgId) {
+  void highlightMessage(String? msgId) {
     highlightedMessageId = msgId;
     notifyListeners();
   }
