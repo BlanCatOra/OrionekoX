@@ -824,7 +824,8 @@ class OxContainerRuntime internal constructor(
         env["HOME"] = "/root"
         env["TMPDIR"] = "/tmp"
         env["TERM"] = "xterm"
-        env["PROOT_NO_SECCOMP"] = "1"
+        // x86_64 上 PRoot 的默认跟踪模式可处理 Android 应用环境中的旧式 rename(2)。
+        if (primaryAbi() != "x86_64") env["PROOT_NO_SECCOMP"] = "1"
         val nativeLibDir = context.applicationInfo.nativeLibraryDir?.trim().orEmpty()
         if (nativeLibDir.isNotEmpty()) {
             val existing = env["LD_LIBRARY_PATH"]?.trim().orEmpty()

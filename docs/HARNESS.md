@@ -12,6 +12,10 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 
 App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
 
+在 Ubuntu 终端运行 `dpkg -i ./工具包.deb` 可以安装或升级本地包。需要从已配置的软件源补齐依赖时，使用 `apt-get install ./工具包.deb`。运行 `dpkg-query -W 包名` 查看安装版本。
+
+如果旧版应用在 x86_64 设备上写入包状态时报告 `Function not implemented`，更新 OrionekoX 后重新打开 Ubuntu 终端。运行 `dpkg --audit` 查看未完成的安装，再重试原安装命令。原有 Ubuntu 和工作目录可以继续使用。
+
 ### 在 Ubuntu 终端安装 Codex
 
 在容器内安装下载工具和 Python，并查看 Ubuntu 的架构。
@@ -69,7 +73,7 @@ pi --version
 
 在 Pi 中配置模型并确认可以回复。在 Ox 的「Harness 连接配置」选「Pi」和「本机 Ubuntu」，点「测试连接」后保存。普通聊天会显示 Pi 的正文、可展开的思考文本和工具卡。后续消息继续使用当前对话的 Pi 原生会话。[Pi 模型配置](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/models.md)
 
-部分 Android x86_64 环境运行 Pi 的 Linux 独立二进制会在 Bun 启动时退出。这个环境可以运行上面的 Node.js 发行包。若安装 Python 时 apt 或 dpkg 报 `rename: Function not implemented`，可以在用户目录安装可迁移的 CPython。下例适用于 `dpkg --print-architecture` 显示 `amd64` 的 Ubuntu，使用随 Ubuntu Base 提供的下载工具校验已发布的文件。[CPython 发行文件与校验和](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)
+部分 Android x86_64 环境运行 Pi 的 Linux 独立二进制会在 Bun 启动时退出。这个环境可以运行上面的 Node.js 发行包。如需在用户目录单独安装 Python，可使用可迁移的 CPython。下例适用于 `dpkg --print-architecture` 显示 `amd64` 的 Ubuntu，使用随 Ubuntu Base 提供的下载工具校验已发布的文件。[CPython 发行文件与校验和](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)
 
 ```sh
 name=cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
