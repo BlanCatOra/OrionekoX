@@ -296,6 +296,16 @@ class OxPersistenceService {
     publish: publish,
   );
 
+  Future<void> saveTerminalHistoryConfirmed(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> Function() historyAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    liveField: (key: 'terminalHistory', value: historyAtCommit),
+    publish: publish,
+  );
+
   Future<void> saveWorkspaceConfirmed(
     Map<String, dynamic> state, {
     required Map<String, dynamic> Function() workspaceAtCommit,

@@ -7,6 +7,7 @@ class OxTerminalHistoryEntry {
     required this.exitCode,
     required this.at,
     this.sessionId = '',
+    this.screenTitle,
   });
 
   /// 稳定标识。
@@ -27,14 +28,21 @@ class OxTerminalHistoryEntry {
   /// 来源会话标识。
   final String sessionId;
 
+  /// 用户保存终端视口时的会话名称；命令回放记录无此字段。
+  final String? screenTitle;
+
+  bool get isScreen => screenTitle != null;
+
   /// 是否成功。
   bool get ok => exitCode == 0;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
-        'command': command,
+        if (isScreen) 'kind': 'screen',
+        if (isScreen) 'title': screenTitle,
+        if (!isScreen) 'command': command,
         'output': output,
-        'exitCode': exitCode,
+        if (exitCode != -1 || !isScreen) 'exitCode': exitCode,
         'at': at,
         'sessionId': sessionId,
       };
@@ -43,6 +51,7 @@ class OxTerminalHistoryEntry {
     return OxTerminalHistoryEntry(
       id: json['id']?.toString() ?? '',
       command: json['command']?.toString() ?? '',
+      screenTitle: json['kind'] == 'screen' ? json['title']?.toString() ?? '终端' : null,
       output: json['output']?.toString() ?? '',
       exitCode: (json['exitCode'] as num?)?.toInt() ?? -1,
       at: json['at']?.toString() ?? '',
@@ -68,7 +77,8 @@ class OxTerminalHistoryStore {
 
   /// 追加一条记录。超出上限时丢弃最旧的。
   void add(OxTerminalHistoryEntry entry) {
-    if (entry.id.isEmpty || entry.command.trim().isEmpty) return;
+    if (entry.id.isEmpty || (entry.isScreen ? entry.output.trim().isEmpty : entry.command.trim().isEmpty)) return;
+    _entries.removeWhere((item) => item.id == entry.id);
     _entries.insert(0, entry);
     if (_entries.length > maxEntries) {
       _entries.removeRange(maxEntries, _entries.length);

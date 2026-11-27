@@ -1302,8 +1302,47 @@ class OxAppProviders extends ChangeNotifier {
   /// 桌面挂件与微应用存储：日历、倒数日、便笺、待办等真实用户卡片。
   final OxHomeAppsStore homeAppsStore = OxHomeAppsStore();
 
-  /// 终端历史存储：已关闭会话的命令与输出。
   final OxTerminalHistoryStore terminalHistory = OxTerminalHistoryStore();
+
+  Future<void> saveTerminalScreen({required String sessionId, required String title, required String text}) {
+    if (text.trim().isEmpty) throw const FormatException('当前画面为空');
+    final now = DateTime.now().toUtc();
+    final entry = OxTerminalHistoryEntry(
+      id: 'screen_${sessionId}_${now.microsecondsSinceEpoch}',
+      sessionId: sessionId,
+      screenTitle: title.trim().isEmpty ? '终端' : title,
+      command: '',
+      output: text,
+      exitCode: -1,
+      at: now.toIso8601String(),
+    );
+    return _changeTerminalHistory((store) => store.add(entry));
+  }
+
+  Future<void> removeTerminalHistory(String id) =>
+      _changeTerminalHistory((store) => store.remove(id));
+
+  Future<void> _changeTerminalHistory(void Function(OxTerminalHistoryStore) change) =>
+      _enqueueConfirmedMutation(() async {
+        late Map<String, dynamic> next;
+        Map<String, dynamic> stage() {
+          if (_disposed) throw StateError('终端历史已关闭');
+          final store = OxTerminalHistoryStore(maxEntries: terminalHistory.maxEntries)
+            ..restore(terminalHistory.toJson());
+          change(store);
+          return next = store.toJson();
+        }
+        void publish() => terminalHistory.restore(next);
+        final disk = persistence;
+        if (disk == null) {
+          stage();
+          publish();
+        } else {
+          await disk.saveTerminalHistoryConfirmed(_composeStateMap(), historyAtCommit: stage, publish: publish);
+        }
+        if (!_disposed) notifyListeners();
+      });
+
 
   /// 文件传输记录存储。
   final OxTransferStore transferStore = OxTransferStore();

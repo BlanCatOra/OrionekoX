@@ -851,6 +851,21 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _saveTerminalScreen(OxPtySessionEntry session) async {
+    if (!identical(_terminalController.activeSession, session)) return;
+    final text = session.frame?.extractPlainText().replaceFirst(RegExp(r'\n+$'), '') ?? '';
+    if (text.trim().isEmpty) {
+      OxToast.show(context, '当前画面为空');
+      return;
+    }
+    try {
+      await widget.providers.saveTerminalScreen(sessionId: session.id, title: session.name, text: text);
+      if (mounted) OxToast.show(context, '画面已保存到终端历史');
+    } on Exception {
+      if (mounted) OxToast.show(context, '画面保存失败，请重试', tone: OxToastTone.error);
+    }
+  }
+
   Future<void> _renameActiveTerminalSession() async {
     final active = _terminalController.activeSession;
     if (active == null) return;
@@ -2050,6 +2065,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '终端设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.terminalSettings);
         }, icon: Icons.tune_rounded),
+        if (_terminalController.activeSession case final session? when session.frame != null)
+          _popoverMenuItem(t, '保存当前画面', '', itemFg,
+            () => _saveTerminalScreen(session), icon: Icons.bookmark_add_outlined),
         _popoverMenuItem(t, '终端历史', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.terminalHistory);
         }, icon: Icons.history_rounded),

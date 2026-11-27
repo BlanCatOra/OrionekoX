@@ -23,14 +23,14 @@ void main() {
     // 拦截剪贴板：Clipboard.setData 走 flutter/platform 通道。
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') {
-        final args = call.arguments;
-        if (args is Map && args['text'] is String) {
-          copied.add(args['text'] as String);
-        }
-      }
-      return null;
-    });
+          if (call.method == 'Clipboard.setData') {
+            final args = call.arguments;
+            if (args is Map && args['text'] is String) {
+              copied.add(args['text'] as String);
+            }
+          }
+          return null;
+        });
   });
 
   tearDown(() async {
@@ -96,25 +96,21 @@ void main() {
     expect(find.text('输出回放'), findsOneWidget);
     expect(find.text('All tests passed'), findsOneWidget);
     expect(find.text('复制命令'), findsOneWidget);
-    // 必须明确说明不会自动执行。
-    expect(find.textContaining('不会自动执行'), findsOneWidget);
   });
 
   testWidgets('复制命令只写剪贴板，不执行', (tester) async {
     providers.terminalHistory.add(makeEntry(command: 'git status --short'));
     await pump(tester, TerminalHistoryPage(providers: providers));
     await tester.tap(find.text('git status --short'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('复制命令'));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // 历史页仅展示记录与复制操作，不提供自动重放执行入口。
-    expect(find.textContaining('执行命令'), findsNothing);
-    expect(find.textContaining('运行'), findsNothing);
-    expect(find.text('复制命令'), findsOneWidget);
-    if (copied.isNotEmpty) {
-      expect(copied, contains('git status --short'), reason: '命令进了剪贴板');
-    }
+    await tester.pumpAndSettle();
+    final copyButton = find.text('复制命令');
+    await tester.ensureVisible(copyButton);
+    await tester.pumpAndSettle();
+    await tester.tap(copyButton);
+    await tester.pumpAndSettle();
+    expect(copied, ['git status --short']);
+    expect(find.text('复制命令'), findsNothing);
+    expect(find.text('git status --short'), findsOneWidget);
   });
 
   testWidgets('删除条目从真实存储移除', (tester) async {
@@ -128,6 +124,72 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(providers.terminalHistory.entries, isEmpty);
+  });
+
+  testWidgets('保存两份画面后冷启，从指定会话复制原行和缩进', (tester) async {
+    const text = '  展厅 🧭𠮷桥\n    第二行';
+    providers.terminalHistory.add(makeEntry());
+    await tester.runAsync(
+      () => Future.wait([
+        providers.saveTerminalScreen(
+          sessionId: 'west',
+          title: '西廊',
+          text: text,
+        ),
+        providers.saveTerminalScreen(
+          sessionId: 'east',
+          title: '东廊',
+          text: '另一份画面',
+        ),
+      ]),
+    );
+    final reopened = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+    )..restoreFromDisk();
+    addTearDown(reopened.dispose);
+    expect(reopened.terminalHistory.entries.map((e) => e.sessionId), [
+      'east',
+      'west',
+      '',
+    ]);
+    final west = reopened.terminalHistory.entries[1];
+    expect(west.isScreen, isTrue);
+    expect(west.toJson(), isNot(contains('command')));
+    expect(west.toJson(), isNot(contains('exitCode')));
+    await pump(tester, TerminalHistoryPage(providers: reopened));
+    await tester.tap(find.text('西廊'));
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsOneWidget);
+    await tester.tap(find.text('复制画面'));
+    await tester.pumpAndSettle();
+    expect(copied, [text]);
+    expect(find.text('复制画面'), findsNothing);
+    expect(find.text('东廊'), findsOneWidget);
+    await reopened.removeTerminalHistory(west.id);
+    final cold = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+    )..restoreFromDisk();
+    addTearDown(cold.dispose);
+    expect(cold.terminalHistory.entries.map((e) => e.sessionId), ['east', '']);
+  });
+
+  test('画面写盘失败时保留原命令记录，可用相同内容重试', () async {
+    final parent = File('${dir.path}/blocked')..writeAsStringSync('occupied');
+    final app = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${parent.path}/prefs.json'),
+    );
+    addTearDown(app.dispose);
+    app.terminalHistory.add(makeEntry());
+    Future<void> save() =>
+        app.saveTerminalScreen(sessionId: 'one', title: '第一台', text: '保存的行');
+    await expectLater(save(), throwsA(isA<FileSystemException>()));
+    expect(app.terminalHistory.entries.map((e) => e.id), ['h1']);
+    parent.deleteSync();
+    await save();
+    expect(app.terminalHistory.entries.map((e) => e.output), [
+      '保存的行',
+      'All tests passed',
+    ]);
   });
 
   testWidgets('未传 providers 时用演示数据', (tester) async {

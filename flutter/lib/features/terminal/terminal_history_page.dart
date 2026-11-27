@@ -24,6 +24,15 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
   }
 
   @override
+  void didUpdateWidget(covariant TerminalHistoryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers != widget.providers) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.addListener(_onChanged);
+    }
+  }
+
+  @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
     super.dispose();
@@ -38,13 +47,110 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
       widget.providers?.terminalHistory.entries ??
       const <OxTerminalHistoryEntry>[];
 
-  /// 删除一条记录。
-  void _remove(String id) {
-    final providers = widget.providers;
-    if (providers == null) return;
-    providers.terminalHistory.remove(id);
-    providers.persistNow();
-    if (mounted) setState(() {});
+  Future<void> _remove(String id) async {
+    try {
+      await widget.providers?.removeTerminalHistory(id);
+    } on Exception {
+      if (mounted) OxToast.show(context, '删除失败，请重试', tone: OxToastTone.error);
+    }
+  }
+
+  Future<void> _openEntry(OxTerminalHistoryEntry entry) {
+    final t = OxThemeScope.of(context);
+    return OxSheet.show<void>(
+      context,
+      title: entry.isScreen ? '终端画面' : '输出回放',
+      child: Builder(
+        builder: (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              entry.screenTitle ?? '\$ ${entry.command}',
+              style: t.typography.cardTitle,
+            ),
+            SizedBox(height: t.spacing.sm),
+            Container(
+              padding: EdgeInsets.all(t.spacing.sm),
+              decoration: BoxDecoration(
+                color: t.colors.surfaceMuted.withValues(alpha: 0.72),
+                borderRadius: t.radius.controlBorderRadius,
+              ),
+              child: SelectableText(
+                entry.output.isEmpty ? '（无输出）' : entry.output,
+                style: t.typography.mono,
+              ),
+            ),
+            SizedBox(height: t.spacing.md),
+            OxButton(
+              label: entry.isScreen ? '复制画面' : '复制命令',
+              icon: Icons.copy_rounded,
+              tone: OxButtonTone.secondary,
+              expanded: true,
+              onPressed: () async {
+                try {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text: entry.isScreen ? entry.output : entry.command,
+                    ),
+                  );
+                } on PlatformException {
+                  if (sheet.mounted)
+                    OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
+                  return;
+                }
+                if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true)
+                  Navigator.of(sheet).pop();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _entryRow(OxTerminalHistoryEntry entry, bool divider) {
+    final t = OxThemeScope.of(context);
+    final time = entry.isScreen ? DateTime.tryParse(entry.at)?.toLocal() : null;
+    final labels = MaterialLocalizations.of(context);
+    final date = time == null
+        ? entry.at
+        : '${labels.formatCompactDate(time)} ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}';
+    final knownExit = !entry.isScreen && entry.exitCode >= 0;
+    return OxListTile(
+      leading: Icon(
+        Icons.terminal_rounded,
+        size: 19,
+        color: t.colors.contentSecondary,
+      ),
+      title: entry.screenTitle ?? entry.command,
+      subtitle: knownExit ? '$date · 退出码 ${entry.exitCode}' : date,
+      showDivider: divider,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OxBadge(
+            label: entry.isScreen
+                ? '画面'
+                : !knownExit
+                ? '未知状态'
+                : entry.ok
+                ? '成功'
+                : '失败',
+            tone: !knownExit
+                ? OxBadgeTone.neutral
+                : entry.ok
+                ? OxBadgeTone.success
+                : OxBadgeTone.danger,
+          ),
+          IconButton(
+            tooltip: '删除记录',
+            onPressed: () => _remove(entry.id),
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+      onTap: () => _openEntry(entry),
+    );
   }
 
   @override
@@ -53,12 +159,11 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final c = t.colors;
     final sp = t.spacing;
     final providers = widget.providers;
+    final entries = _entries;
 
     return OxPageScaffold(
       title: '终端会话历史',
-      subtitle: providers == null
-          ? '已关闭会话的输出归档'
-          : '共 ${_entries.length} 条记录',
+      subtitle: providers == null ? '已关闭会话的输出归档' : '共 ${entries.length} 条记录',
       children: [
         if (providers == null) ...[
           Text(
@@ -122,129 +227,25 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               ],
             ),
           ),
-        ] else if (_entries.isEmpty)
+        ] else if (entries.isEmpty)
           OxEmptyState(
             icon: Icons.history_rounded,
             title: '暂无终端历史',
-            actionHint: '关闭终端会话后，命令与输出会归档到这里。',
+            actionHint: '在终端的更多操作中选择「保存当前画面」。',
             actionLabel: '返回',
             actionTone: OxButtonTone.secondary,
-            onAction: () => Navigator.of(context).maybePop(),
+            onAction: () => OxTopBarBackAction.popContext(context),
           )
-        else ...[
-          Text(
-            '历史执行归档',
-            style: t.typography.label.copyWith(
-              fontSize: t.typography.sp(12.5, max: 17.2),
-              fontWeight: FontWeight.w600,
-              color: c.contentSecondary,
-            ),
-          ),
-          SizedBox(height: sp.xs),
+        else
           OxCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (var i = 0; i < _entries.length; i++)
-                  OxListTile(
-                    leading: Icon(
-                      Icons.terminal_rounded,
-                      size: 19,
-                      color: _entries[i].ok ? c.contentSecondary : c.danger,
-                    ),
-                    title: _entries[i].command,
-                    subtitle:
-                        '${_entries[i].at} · 退出码 ${_entries[i].exitCode}',
-                    showDivider: i < _entries.length - 1,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        OxBadge(
-                          label: _entries[i].ok ? '成功' : '失败',
-                          tone: _entries[i].ok
-                              ? OxBadgeTone.success
-                              : OxBadgeTone.danger,
-                        ),
-                        SizedBox(width: sp.xs),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _remove(_entries[i].id),
-                          child: Padding(
-                            padding: EdgeInsets.all(sp.xs),
-                            child: Icon(
-                              Icons.close,
-                              size: 14,
-                              color: c.inkMuted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    onTap: () => OxSheet.show<void>(
-                      context,
-                      title: '输出回放',
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: c.surfaceMuted.withValues(alpha: 0.72),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: c.borderDefault.withValues(alpha: 0.65),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '\$ ${_entries[i].command}',
-                                  style: t.typography.mono.copyWith(
-                                    color: c.accent,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                SizedBox(height: sp.xs),
-                                Text(
-                                  _entries[i].output.isEmpty
-                                      ? '（无输出）'
-                                      : _entries[i].output,
-                                  style: t.typography.mono,
-                                ),
-                              ],
-                            ),
-                          ),
-                          SizedBox(height: sp.md),
-                          // 只复制到剪贴板，不在终端里执行：
-                          // 历史显示与命令执行必须分开操作。
-                          OxButton(
-                            label: '复制命令',
-                            icon: Icons.copy_rounded,
-                            tone: OxButtonTone.secondary,
-                            expanded: true,
-                            onPressed: () async {
-                              await Clipboard.setData(
-                                ClipboardData(text: _entries[i].command),
-                              );
-                              if (!context.mounted) return;
-                              Navigator.of(context).maybePop();
-                            },
-                          ),
-                          SizedBox(height: sp.xs),
-                          Text(
-                            '只复制到剪贴板，不会自动执行。',
-                            style: t.typography.bodyMuted,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                for (final (index, entry) in entries.indexed)
+                  _entryRow(entry, index + 1 < entries.length),
               ],
             ),
           ),
-        ],
       ],
     );
   }
