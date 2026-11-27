@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 
 enum _MemoryViewTab { library, recall, embedding }
 
@@ -91,7 +92,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     if (!mounted) return;
     if (_shownAgentId != _agentId) {
       setState(_resetRecall);
-    } else if (_lastQuery?.isNotEmpty == true && _recallRevision != _store?.revision) {
+    } else if (_lastQuery?.isNotEmpty == true &&
+        _recallRevision != _store?.revision) {
       _runRecall(_lastQuery!);
     } else {
       setState(() {});
@@ -137,140 +139,22 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   Future<void> _openAddMemorySheet({OxMemoryRecord? existing}) async {
     final providers = widget.providers;
-    final agentId = existing?.agentId ?? _agentId;
-    var layer = existing?.layer ?? OxMemoryLayer.l2;
-    String? writeError;
-    await OxSheet.show<void>(
+    final owner = existing?.agentId ?? _agentId;
+    final hadProfile = providers?.activeAgentById(owner) != null;
+    await showMemoryEditor(
       context,
-      title: existing == null ? '新增记忆' : '编辑记忆',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(text: existing?.content ?? ''),
-          TextEditingController(text: existing?.sourceSession ?? '手动录入'),
-        ],
-        builder: (_, ctrls) {
-          final contentCtrl = ctrls[0];
-          final sourceCtrl = ctrls[1];
-          return StatefulBuilder(
-            builder: (ctx, setSheetState) {
-              final t = OxThemeScope.of(ctx);
-              final sp = t.spacing;
-              void submit(VoidCallback write) {
-                if (!mounted || !identical(widget.providers, providers)) return;
-                try {
-                  write();
-                } on OxMemoryStorageException catch (error) {
-                  setSheetState(() => writeError = error.message);
-                  return;
-                }
-                providers?.notifyMemoryChanged();
-                Navigator.of(ctx).pop();
-              }
-
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('记忆层级（L0–L3）', style: t.typography.label),
-                  SizedBox(height: sp.xs),
-                  OxSegmentedControl<OxMemoryLayer>(
-                    items: const <OxSegmentItem<OxMemoryLayer>>[
-                      OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
-                      OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
-                      OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
-                      OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
-                    ],
-                    selectedValue: layer,
-                    onChanged: (next) => setSheetState(() {
-                      layer = next;
-                      writeError = null;
-                    }),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxTextField(
-                    label: '记忆内容',
-                    hint: '输入要长期保存的事实、偏好或要点',
-                    controller: contentCtrl,
-                    maxLines: 4,
-                  ),
-                  SizedBox(height: sp.sm),
-                  OxTextField(label: '来源标注', controller: sourceCtrl),
-                  if (writeError != null) ...[
-                    SizedBox(height: sp.sm),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        writeError!,
-                        style: t.typography.body.copyWith(
-                          color: t.colors.statusError,
-                        ),
-                      ),
-                    ),
-                  ],
-                  SizedBox(height: sp.md),
-                  Row(
-                    children: [
-                      if (existing != null)
-                        OxButton(
-                          label: '删除',
-                          tone: OxButtonTone.danger,
-                          size: OxButtonSize.compact,
-                          onPressed: () => submit(() {
-                            providers?.memoryStore.remove(
-                              existing.agentId,
-                              existing.id,
-                              existing.layer,
-                            );
-                          }),
-                        ),
-                      const Spacer(),
-                      OxButton(
-                        label: '保存',
-                        tone: OxButtonTone.primary,
-                        size: OxButtonSize.compact,
-                        onPressed: () {
-                          final content = contentCtrl.text.trim();
-                          if (content.isEmpty) {
-                            Navigator.of(ctx).pop();
-                            return;
-                          }
-                          final source = sourceCtrl.text.trim();
-                          final sourceSession = source.isEmpty
-                              ? '手动录入'
-                              : source;
-                          submit(() {
-                            providers?.memoryStore.upsert(
-                              OxMemoryRecord(
-                                id:
-                                    existing?.id ??
-                                    'mem_${DateTime.now().microsecondsSinceEpoch}',
-                                agentId: agentId,
-                                layer: layer,
-                                content: content,
-                                sourceSession: sourceSession,
-                                sourceTurnId:
-                                    existing != null &&
-                                        sourceSession == existing.sourceSession
-                                    ? existing.sourceTurnId
-                                    : '',
-                                updatedAt: DateTime.now()
-                                    .toIso8601String()
-                                    .substring(0, 16)
-                                    .replaceFirst('T', ' '),
-                              ),
-                              replacing: existing,
-                            );
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
+      providers: providers,
+      agentId: owner,
+      existing: existing,
+      validate: () {
+        if (!mounted || !identical(widget.providers, providers)) {
+          return '记忆库已切换，请重新打开记忆。';
+        }
+        if (hadProfile && providers?.activeAgentById(owner) == null) {
+          return '此 Agent 已不可用。';
+        }
+        return null;
+      },
     );
   }
 
@@ -293,7 +177,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   void _openHit(OxMemoryFtsHit hit) {
-    final record = _store?.recordsForLink(_agentId, id: hit.id, layer: hit.layer).singleOrNull;
+    final record = _store
+        ?.recordsForLink(_agentId, id: hit.id, layer: hit.layer)
+        .singleOrNull;
     if (record != null) widget.onOpenSource?.call(record);
   }
 
@@ -324,20 +210,24 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
     return OxPageScaffold(
       title: '记忆系统',
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (widget.onOpenTimeline != null)
-          IconButton(
-            tooltip: '记忆时间线',
-            onPressed: widget.onOpenTimeline,
-            icon: const Icon(Icons.history_rounded),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.onOpenTimeline != null)
+            IconButton(
+              tooltip: '记忆时间线',
+              onPressed: widget.onOpenTimeline,
+              icon: const Icon(Icons.history_rounded),
+            ),
+          OxButton(
+            label: '新增',
+            icon: Icons.add_rounded,
+            tone: OxButtonTone.primary,
+            size: OxButtonSize.compact,
+            onPressed: () => _openAddMemorySheet(),
           ),
-        OxButton(
-        label: '新增',
-        icon: Icons.add_rounded,
-        tone: OxButtonTone.primary,
-        size: OxButtonSize.compact,
-        onPressed: () => _openAddMemorySheet(),
-      ),]),
+        ],
+      ),
       children: [
         if (storageError != null) ...[
           OxCard(child: Text(storageError, style: t.typography.bodyMuted)),
@@ -415,11 +305,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                         '${_layerLabel(records[i].layer)} · ${records[i].sourceSession} · ${records[i].updatedAt}',
                     showDivider: i < records.length - 1,
                     showChevron: widget.onOpenSource == null,
-                    trailing: widget.onOpenSource == null ? null : IconButton(
-                      tooltip: '查看来源',
-                      icon: const Icon(Icons.manage_search_rounded),
-                      onPressed: () => widget.onOpenSource!(records[i]),
-                    ),
+                    trailing: widget.onOpenSource == null
+                        ? null
+                        : IconButton(
+                            tooltip: '查看来源',
+                            icon: const Icon(Icons.manage_search_rounded),
+                            onPressed: () => widget.onOpenSource!(records[i]),
+                          ),
                     onTap: () => _openAddMemorySheet(existing: records[i]),
                   ),
               ],
@@ -480,7 +372,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                         '${_recallHits[i].layer} · ${_recallHits[i].sourceSession}',
                     showDivider: i < _recallHits.length - 1,
                     showChevron: widget.onOpenSource != null,
-                    onTap: widget.onOpenSource == null ? null : () => _openHit(_recallHits[i]),
+                    onTap: widget.onOpenSource == null
+                        ? null
+                        : () => _openHit(_recallHits[i]),
                   ),
               ],
             ),

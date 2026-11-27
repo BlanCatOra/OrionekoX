@@ -2530,6 +2530,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _revealMemoryMessage(String agent, String session, String message) {
     bool ownsSource() => widget.providers.currentAgentId == agent &&
+        widget.providers.activeAgentById(agent) != null &&
         _chatRuntime.sessions.any((s) => s.id == session && s.agentId == agent) &&
         _chatRuntime.messagesOf(session).any((row) => row.id == message);
     if (!ownsSource()) return;

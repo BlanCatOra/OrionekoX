@@ -16,6 +16,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
+import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart'
     show OxPaperNoiseOverlay, OxRefractiveBackdrop, oxGlassEnabled;
@@ -3129,7 +3130,57 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  Future<void> _saveMessageAsMemory(
+    ({String agentId, String sessionId, String title}) origin,
+    OxChatMessage message,
+  ) async {
+    final providers = widget.providers;
+    String? validate() {
+      if (!mounted ||
+          _runtime.activeSessionId != origin.sessionId ||
+          providers.currentAgentId != origin.agentId ||
+          providers.activeAgentById(origin.agentId) == null ||
+          !_runtime.sessions.any(
+            (s) => s.id == origin.sessionId && s.agentId == origin.agentId,
+          )) {
+        return '来源会话或 Agent 已变更。请重新打开消息。';
+      }
+      if (!_runtime
+          .messagesOf(origin.sessionId)
+          .any((row) => row.id == message.id)) {
+        return '来源消息已删除。';
+      }
+      return null;
+    }
+
+    final issue = validate();
+    if (issue != null) {
+      OxToast.show(context, issue);
+      return;
+    }
+    final saved = await showMemoryEditor(
+      context,
+      providers: providers,
+      agentId: origin.agentId,
+      source: (
+        sessionId: origin.sessionId,
+        messageId: message.id,
+        title: origin.title,
+        content: message.text,
+      ),
+      validate: validate,
+    );
+    if (mounted && saved) {
+      OxToast.show(context, '记忆已保存', tone: OxToastTone.success);
+    }
+  }
+
   Future<void> _openMessageActionsSheet(OxChatMessage m) async {
+    final origin = (
+      agentId: _runtime.activeSession.agentId,
+      sessionId: _runtime.activeSessionId,
+      title: _runtime.activeSession.title,
+    );
     unawaited(HapticFeedback.mediumImpact());
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -3160,6 +3211,20 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _setPendingQuote(m);
             },
           ),
+          if (m.text.trim().isNotEmpty &&
+              widget.providers.activeAgentById(origin.agentId) != null)
+            OxListTile(
+              leading: Icon(
+                Icons.bookmark_add_outlined,
+                size: 18,
+                color: c.contentPrimary,
+              ),
+              title: '存为记忆',
+              onTap: () {
+                Navigator.of(context).pop();
+                _saveMessageAsMemory(origin, m);
+              },
+            ),
           OxListTile(
             leading: Icon(
               Icons.info_outline_rounded,

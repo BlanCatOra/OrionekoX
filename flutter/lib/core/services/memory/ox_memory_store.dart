@@ -131,7 +131,9 @@ class OxMemoryStore {
   }) {
     final records = recordsOf(agentId);
     if (id == null || id.isEmpty) return records.take(1);
-    return records.where((r) => r.id == id && (layer == null || r.layer.key == layer));
+    return records.where(
+      (r) => r.id == id && (layer == null || r.layer.key == layer),
+    );
   }
 
   /// 外发时重新核对事实源，避免沿用已删除的记录。
@@ -147,27 +149,25 @@ class OxMemoryStore {
   }
 
   /// 编辑时用 [replacing] 指定打开的记录，层级与正文在同一份快照中提交。
-  void upsert(OxMemoryRecord record, {OxMemoryRecord? replacing}) {
+  void upsert(
+    OxMemoryRecord record, {
+    OxMemoryRecord? replacing,
+    bool createOnly = false,
+  }) {
     if (record.id.isEmpty || record.content.trim().isEmpty) return;
     _beforeWrite();
     final records = List<OxMemoryRecord>.of(
       _byAgent[record.agentId] ?? const [],
     );
+    if (createOnly && records.any((r) => r.id == record.id)) {
+      throw const OxMemoryStorageException('这条记忆已保存。请重新打开以编辑现有内容。');
+    }
     final previousLayer = replacing?.layer ?? record.layer;
     final index = records.indexWhere(
       (r) => r.id == record.id && r.layer == previousLayer,
     );
     if (replacing != null) {
-      final saved = index < 0 ? null : records[index];
-      if (saved == null ||
-          saved.agentId != replacing.agentId ||
-          saved.id != replacing.id ||
-          saved.content != replacing.content ||
-          saved.sourceSession != replacing.sourceSession ||
-          saved.sourceTurnId != replacing.sourceTurnId ||
-          saved.updatedAt != replacing.updatedAt) {
-        throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
-      }
+      _verifyOpenedRecord(index < 0 ? null : records[index], replacing);
     }
     final moving = previousLayer != record.layer;
     if (moving &&
@@ -198,11 +198,24 @@ class OxMemoryStore {
   }) {
     _beforeWrite();
     final records = _byAgent[agentId] ?? const <OxMemoryRecord>[];
-    final id = 'l0_$turnId';
+    final legacyId = 'l0_$turnId';
+    final ids = <String>{};
     for (final record in records) {
-      if (record.layer == OxMemoryLayer.l0 &&
-          (record.sourceTurnId == turnId || record.id == id)) {
+      if (record.layer != OxMemoryLayer.l0) continue;
+      ids.add(record.id);
+      if (record.sourceSession == sourceSession &&
+          (record.sourceTurnId == turnId ||
+              (record.sourceTurnId.isEmpty && record.id == legacyId))) {
         return record;
+      }
+    }
+    var id = legacyId;
+    if (ids.contains(id)) {
+      final base =
+          'l0:${Uri.encodeComponent(sourceSession)}:${Uri.encodeComponent(turnId)}';
+      id = base;
+      for (var n = 1; ids.contains(id); n++) {
+        id = '$base:$n';
       }
     }
     final record = OxMemoryRecord(
@@ -237,15 +250,20 @@ class OxMemoryStore {
     );
   }
 
-  /// 按轮次查找指定 Agent 的 L0 原文。
-  OxMemoryRecord? findL0(String agentId, String turnId) {
-    _ensureLoaded();
-    for (final record in _byAgent[agentId] ?? const <OxMemoryRecord>[]) {
-      if (record.layer == OxMemoryLayer.l0 && record.sourceTurnId == turnId) {
-        return record;
-      }
-    }
-    return null;
+  /// 没有会话标识的旧引用仅在轮次唯一时回查。
+  OxMemoryRecord? findL0(
+    String agentId,
+    String turnId, {
+    String? sourceSession,
+  }) {
+    return recordsOf(agentId)
+        .where(
+          (record) =>
+              record.layer == OxMemoryLayer.l0 &&
+              record.sourceTurnId == turnId &&
+              (sourceSession == null || record.sourceSession == sourceSession),
+        )
+        .singleOrNull;
   }
 
   /// 回查派生记忆的来源。只带会话标识的旧记录需要唯一的 L0 来源。
@@ -253,11 +271,13 @@ class OxMemoryStore {
     _ensureLoaded();
     if (record.agentId != agentId) return null;
     if (record.sourceTurnId.isNotEmpty) {
-      final source = findL0(agentId, record.sourceTurnId);
-      return record.sourceSession.isEmpty ||
-              source?.sourceSession == record.sourceSession
-          ? source
-          : null;
+      return findL0(
+        agentId,
+        record.sourceTurnId,
+        sourceSession: record.sourceSession.isEmpty
+            ? null
+            : record.sourceSession,
+      );
     }
     if (record.sourceSession.isEmpty) return null;
     OxMemoryRecord? match;
@@ -271,15 +291,28 @@ class OxMemoryStore {
     return match;
   }
 
-  void remove(String agentId, String id, OxMemoryLayer layer) {
+  static void _verifyOpenedRecord(OxMemoryRecord? saved, OxMemoryRecord opened) {
+    if (saved == null ||
+        saved.agentId != opened.agentId ||
+        saved.id != opened.id ||
+        saved.layer != opened.layer ||
+        saved.content != opened.content ||
+        saved.sourceSession != opened.sourceSession ||
+        saved.sourceTurnId != opened.sourceTurnId ||
+        saved.updatedAt != opened.updatedAt) {
+      throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
+    }
+  }
+
+  void remove(String agentId, String id, OxMemoryLayer layer, {OxMemoryRecord? opened}) {
     _beforeWrite();
-    final records = _byAgent[agentId];
-    if (records == null) return;
-    final next = [
-      for (final record in records)
-        if (record.id != id || record.layer != layer) record,
-    ];
-    if (next.length == records.length) return;
+    final records = _byAgent[agentId] ?? const <OxMemoryRecord>[];
+    final index = records.indexWhere((r) => r.id == id && r.layer == layer);
+    if (opened != null) {
+      _verifyOpenedRecord(index < 0 ? null : records[index], opened);
+    }
+    if (index < 0) return;
+    final next = List<OxMemoryRecord>.of(records)..removeAt(index);
     _setAgentRecords(
       agentId,
       next,

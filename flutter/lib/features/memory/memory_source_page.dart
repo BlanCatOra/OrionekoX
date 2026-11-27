@@ -90,7 +90,11 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final runtime = widget.runtime;
     final sessionId = record.sourceSession.isNotEmpty ? record.sourceSession : original?.sourceSession ?? '';
     final turn = record.sourceTurnId.isNotEmpty ? record.sourceTurnId : original?.sourceTurnId ?? '';
-    if (runtime == null || turn.isEmpty) return null;
+    if (runtime == null ||
+        turn.isEmpty ||
+        widget.providers?.activeAgentById(record.agentId) == null) {
+      return null;
+    }
     final matches = [
       for (final session in runtime.sessions)
         if (session.agentId == record.agentId && (sessionId.isEmpty || session.id == sessionId))

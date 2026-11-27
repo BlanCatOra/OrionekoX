@@ -1,0 +1,257 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/memory/memory_source_page.dart';
+import 'package:orionekox/features/memory/memory_workbench_page.dart';
+
+void main() {
+  late Directory dir;
+  late OxPersistenceService disk;
+  late OxAppProviders providers;
+  late OxChatRuntimeController chat;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('message_memory_');
+    disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    providers = OxAppProviders(persistence: disk);
+    providers.upsertAgent(const OxAgentSummary(id: 'library', name: '资料室'));
+    chat = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: disk,
+      seedInitialDemo: false,
+    );
+    chat.createSession('图书归档', agentId: 'library');
+    chat.messages.add(
+      OxChatMessage(id: 'turn', isUser: true, text: '请将图册放到书架。'),
+    );
+  });
+  tearDown(() {
+    chat.dispose();
+    providers.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  Future<void> openEditor(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatWorkbenchPage(providers: providers, runtime: chat),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('请将图册放到书架。', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('存为记忆'));
+    await tester.pumpAndSettle();
+  }
+
+  const entry = OxMemoryRecord(
+    id: 'edition',
+    agentId: 'library',
+    layer: OxMemoryLayer.l2,
+    content: '藏书初版',
+  );
+  Future<void> editLibrary(WidgetTester tester) async {
+    providers.memoryStore.upsert(entry);
+    await tester.pumpWidget(
+      MaterialApp(home: MemoryWorkbenchPage(providers: providers)),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(entry.content));
+    await tester.tap(find.text(entry.content));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('打开记忆后原 Agent 被归档，保存和删除均保留原资料', (tester) async {
+    await editLibrary(tester);
+    await tester.enterText(find.byType(TextField).first, '本次草稿');
+    providers.upsertAgent(const OxAgentSummary(id: 'garden', name: '园艺'));
+    providers.setAgent('garden');
+    await tester.pumpAndSettle();
+    expect(find.text('保存到「资料室」'), findsOneWidget);
+    await providers.saveAgent(
+      providers.activeAgentById('library')!.copyWith(archived: true),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+      providers.memoryStore.recordsOf('library').single.content,
+      entry.content,
+    );
+    expect(providers.memoryStore.recordsOf('garden'), isEmpty);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(
+      providers.memoryStore.recordsOf('library').single.content,
+      entry.content,
+    );
+  });
+
+  testWidgets('陈旧的删除操作不会移除另一编辑器已保存的新正文', (tester) async {
+    await editLibrary(tester);
+    providers.memoryStore.upsert(
+      entry.copyWith(content: '已核准的新版'),
+      replacing: entry,
+    );
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    final cold = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(cold.dispose);
+    expect(cold.recordsOf('library').single.content, '已核准的新版');
+    expect(find.textContaining('请重新打开'), findsOneWidget);
+  });
+
+  testWidgets('用户确认的正文和来源在重新读取后保留，重复保存复用同条记忆', (tester) async {
+    final session = chat.activeSessionId;
+    await openEditor(tester);
+    expect(providers.memoryStore.recordsOf('library'), isEmpty);
+    await tester.enterText(find.byType(TextField).last, '图册在书架上');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    await openEditor(tester);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+      '图册在书架上',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final reloaded = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(reloaded.dispose);
+    final record = reloaded.recordsOf('library').single;
+    expect(record.content, '图册在书架上');
+    expect(record.layer, OxMemoryLayer.l2);
+    expect(record.sourceSession, session);
+    expect(record.sourceTurnId, 'turn');
+
+    Future<void> showSource() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MemorySourcePage(
+            providers: providers,
+            runtime: chat,
+            agentId: record.agentId,
+            memoryId: record.id,
+            layer: record.layer.key,
+            onOpenMessage: (_, _, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await showSource();
+    expect(find.text('定位来源消息'), findsOneWidget);
+    chat.deleteMessage('turn');
+    await tester.pumpAndSettle();
+    expect(find.text('定位来源消息'), findsNothing);
+    expect(find.text('图册在书架上'), findsOneWidget);
+    expect(find.text('请将图册放到书架。'), findsNothing);
+  });
+
+  testWidgets('同一助手的两段会话可以分别保存同编号消息', (tester) async {
+    final first = chat.activeSessionId;
+    await openEditor(tester);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    chat.createSession('新书到货', agentId: 'library');
+    final second = chat.activeSessionId;
+    chat.messages.add(
+      OxChatMessage(id: 'turn', isUser: true, text: '请将图册放到书架。'),
+    );
+    await openEditor(tester);
+    await tester.enterText(find.byType(TextField).last, '第二段会话的记录');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final rows = providers.memoryStore.recordsOf('library');
+    expect(
+      rows.map((row) => row.sourceSession),
+      unorderedEquals([first, second]),
+    );
+    expect(rows.map((row) => row.id).toSet(), hasLength(2));
+    expect(
+      rows.singleWhere((row) => row.sourceSession == first).content,
+      '请将图册放到书架。',
+    );
+  });
+
+  test('两个编辑器创建同条消息记忆时保留先保存的正文', () {
+    final later = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(later.dispose);
+    const target = OxMemoryRecord(
+      agentId: 'library',
+      id: 'memo',
+      layer: OxMemoryLayer.l2,
+      sourceSession: 's',
+      sourceTurnId: 'turn',
+      content: '第一份确认内容',
+    );
+    expect(later.recordsOf('library'), isEmpty);
+    providers.memoryStore.upsert(target, createOnly: true);
+    expect(
+      () => later.upsert(target.copyWith(content: '第二份草稿'), createOnly: true),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(later.recordsOf('library').single.content, '第一份确认内容');
+  });
+
+  for (final action in ['切换助手', '归档助手', '改变会话归属', '删除原消息']) {
+    testWidgets('编辑消息记忆时$action 后保留原归属', (tester) async {
+      await openEditor(tester);
+      switch (action) {
+        case '切换助手':
+          providers.setAgent('ox');
+        case '归档助手':
+          providers.upsertAgent(
+            providers.currentAgent.copyWith(archived: true),
+          );
+        case '改变会话归属':
+          chat.updateActiveSessionBinding(agentId: 'ox');
+        case '删除原消息':
+          chat.deleteMessage('turn');
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(providers.memoryStore.allRecords, isEmpty);
+      expect(
+        find.textContaining(action == '删除原消息' ? '来源消息已删除' : '来源会话或 Agent 已变更'),
+        findsOneWidget,
+      );
+    });
+  }
+
+  test('两个会话复用同一轮次标识时，原文按会话回查', () {
+    final store = providers.memoryStore;
+    OxMemoryRecord append(String session, String text) => store.appendL0(
+      agentId: 'library',
+      sourceSession: session,
+      turnId: 'turn',
+      content: text,
+    );
+    final first = append('one', '第一架');
+    final second = append('two', '第二架');
+    expect(first.id, isNot(second.id));
+    expect(append('one', '重试').content, '第一架');
+    expect(append('two', '重试').content, '第二架');
+    expect(store.findL0('library', 'turn'), isNull);
+    expect(
+      store.findL0('library', 'turn', sourceSession: 'two')?.content,
+      '第二架',
+    );
+    expect(store.findL0('other', 'turn', sourceSession: 'two'), isNull);
+    expect(store.search('library', '第二架').single.id, second.id);
+    final restored = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(restored.dispose);
+    expect(restored.sourceOf('library', second)?.content, '第二架');
+  });
+}
