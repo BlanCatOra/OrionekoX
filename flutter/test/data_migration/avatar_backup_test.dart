@@ -97,6 +97,45 @@ void main() {
       ..sort();
   }
 
+  testWidgets('在备份页选择另一位 Agent，导出的档案与当前聊天各自保留归属', (tester) async {
+    final owner = app('target');
+    expect(owner.currentAgentId, 'ink');
+    String? copied;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(home: OxThemeHost(
+      controller: owner.themeController, child: BackupPage(providers: owner),
+    )));
+    await tester.tap(find.text('指定 Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ink'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('tea'));
+    await tester.pumpAndSettle();
+    expect(owner.currentAgentId, 'ink');
+    expect(find.text('tea'), findsOneWidget);
+    await tester.tap(find.text('导出为 .oxbak'));
+    await tester.pumpAndSettle();
+    final copy = find.byIcon(Icons.copy_rounded);
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pump();
+    final document = jsonDecode(copied!);
+    expect(document['agentId'], 'tea');
+    expect((document['data']['agents'] as List).single['id'], 'tea');
+    await tester.ensureVisible(find.text('tea'));
+    await tester.tap(find.text('tea'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ink'));
+    await tester.pumpAndSettle();
+    expect(find.text('保存 .oxbak 文件'), findsNothing);
+    expect(owner.currentAgentId, 'ink');
+  });
+
   testWidgets('复制完整的小快照，直接粘贴大备份会显示报告并可清除', (tester) async {
     final owner = app('page');
     final note = '记录一段历史消息。' * 160;

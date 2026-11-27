@@ -32,6 +32,8 @@ class _BackupPageState extends State<BackupPage> {
   ExportScope _scope = ExportScope.all;
   bool _importing = false;
   bool _exporting = false;
+  String? _exportAgentId;
+  int _exportRevision = 0;
   bool _preflighting = false;
   int _previewRevision = 0;
   bool _importDone = false;
@@ -63,6 +65,44 @@ class _BackupPageState extends State<BackupPage> {
     super.dispose();
   }
 
+  OxAgentSummary? _exportAgent(OxAppProviders app) =>
+      app.activeAgentById(_exportAgentId ?? app.currentAgentId);
+
+  void _setExportTarget(ExportScope scope, String? agentId) {
+    setState(() {
+      _scope = scope;
+      _exportAgentId = agentId;
+      _exportRevision++;
+      _exportMessage = null;
+      _lastExportJson = null;
+    });
+  }
+
+  Future<void> _pickExportAgent(OxAppProviders app) async {
+    final agents = app.agents;
+    final selected = _exportAgent(app);
+    final id = await OxSheet.show<String>(
+      context,
+      title: '选择要导出的 Agent',
+      child: Builder(builder: (sheet) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final agent in agents)
+            OxListTile(
+              title: agent.name,
+              leading: OxAvatar(name: agent.name, avatarSpec: agent.avatar, size: 32),
+              selected: agent.id == selected?.id,
+              onTap: () => Navigator.of(sheet).pop(agent.id),
+            ),
+        ],
+      )),
+    );
+    if (!mounted || id == null || widget.providers != app || _scope != ExportScope.selectedAgent) return;
+    if (id != selected?.id && app.activeAgentById(id) != null) {
+      _setExportTarget(ExportScope.selectedAgent, id);
+    }
+  }
+
   /// 执行导出：有 providers 时生成真实快照。
   Future<void> _export() async {
     if (_exporting) return;
@@ -75,7 +115,10 @@ class _BackupPageState extends State<BackupPage> {
       return;
     }
     final choice = _scope;
-    final agentId = providers.currentAgentId;
+    final agent = _exportAgent(providers);
+    if (choice == ExportScope.selectedAgent && agent == null) return;
+    final agentId = agent?.id ?? '';
+    final revision = _exportRevision;
     final scope = switch (choice) {
       ExportScope.all => OxBackupScope.all,
       ExportScope.selectedAgent => OxBackupScope.selectedAgent,
@@ -87,8 +130,8 @@ class _BackupPageState extends State<BackupPage> {
         scope,
         agentId: agentId,
       );
-      if (!mounted || choice != _scope ||
-          (choice == ExportScope.selectedAgent && providers.currentAgentId != agentId)) {
+      if (!mounted || revision != _exportRevision || widget.providers != providers ||
+          (choice == ExportScope.selectedAgent && _exportAgent(providers)?.id != agentId)) {
         return;
       }
       final missing = document.missingPhotos;
@@ -100,7 +143,7 @@ class _BackupPageState extends State<BackupPage> {
         _lastExportJson = document.json;
       });
     } on OxMemoryStorageException catch (error) {
-      if (mounted && choice == _scope) {
+      if (mounted && revision == _exportRevision && widget.providers == providers) {
         setState(() {
           _exportMessage = error.message;
           _lastExportJson = null;
@@ -328,6 +371,8 @@ class _BackupPageState extends State<BackupPage> {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
+    final app = widget.providers;
+    final agent = app == null ? null : _exportAgent(app);
 
     return Scaffold(
       backgroundColor: c.canvas,
@@ -359,18 +404,22 @@ class _BackupPageState extends State<BackupPage> {
                           selectedValue: _scope,
                           onChanged: (scope) {
                             if (scope == _scope) return;
-                            setState(() {
-                              _scope = scope;
-                              _exportMessage = null;
-                              _lastExportJson = null;
-                            });
+                            _setExportTarget(scope, _exportAgentId ?? widget.providers?.currentAgentId);
                           },
                         ),
+                        if (_scope == ExportScope.selectedAgent && app != null)
+                          OxListTile(
+                            title: agent?.name ?? '选择 Agent',
+                            leading: agent == null ? null : OxAvatar(name: agent.name, avatarSpec: agent.avatar, size: 30),
+                            showChevron: app.agents.length > 1 || agent == null,
+                            onTap: app.agents.length > 1 || agent == null ? () => _pickExportAgent(app) : null,
+                          ),
                         SizedBox(height: sp.md),
                         OxButton(
                           label: _exporting ? '正在生成备份' : '导出为 .oxbak',
                           expanded: true,
-                          onPressed: _exporting ? null : _export,
+                          onPressed: _exporting || (_scope == ExportScope.selectedAgent && app != null && agent == null)
+                              ? null : _export,
                         ),
                         if (_exportMessage != null) ...[
                           SizedBox(height: sp.sm),
