@@ -1,0 +1,259 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/session_list_page.dart';
+import 'package:orionekox/main.dart';
+
+Future<({OxChatRuntimeController runtime, OxRouter router})> history(
+  WidgetTester tester,
+) async {
+  final dir = Directory.systemTemp.createTempSync('ox-history-navigation-');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+  final router = OxRouter();
+  addTearDown(router.dispose);
+  final rows = <String, dynamic>{};
+  for (final session in ['home', 'south']) {
+    final place = session == 'home' ? '北岸' : '南岸';
+    final messages = <OxChatMessage>[
+      for (var i = 0; i < 15; i++)
+        OxChatMessage(
+          id: 'note-$i',
+          isUser: i.isEven,
+          text: '$place 第 $i 段观测。',
+        ),
+      OxChatMessage(
+        id: 'shared',
+        isUser: true,
+        text: '${'记录。' * 200}暗礁 · $place水尺读数完整。',
+      ),
+      for (var i = 0; i < 12; i++)
+        OxChatMessage(
+          id: 'buoy-$i',
+          isUser: false,
+          text: '暗礁 · $place 第 $i 号浮标。',
+        ),
+      for (var i = 15; i < 65; i++)
+        OxChatMessage(
+          id: 'note-$i',
+          isUser: i.isEven,
+          text: '$place 第 $i 段观测。',
+        ),
+    ];
+    rows[session] = messages.map((m) => m.toJson()).toList();
+  }
+  disk.saveSync({
+    'onboardingCompleted': true,
+    'agents': [
+      OxAgentSummary(id: 'north', name: '北岸').toJson(),
+      OxAgentSummary(id: 'tide', name: '南岸').toJson(),
+    ],
+    'agentId': 'north',
+    'activeChatSessionId': 'home',
+    'chatSessions': [
+      for (final (id, agent) in [('home', 'north'), ('south', 'tide')])
+        OxChatSessionMeta(
+          id: id,
+          title: '观测日志',
+          agentId: agent,
+          updatedAt: '',
+        ).toJson(),
+    ],
+    'chatMessages': rows,
+  });
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(960, 760);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(OxApp(persistence: disk, router: router));
+  await tester.pumpAndSettle();
+  final runtime = tester
+      .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+      .runtime!;
+  runtime.saveDraft('北岸的草稿');
+  await tester.tap(find.bySemanticsLabel('更多操作'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('会话历史'));
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.descendant(
+      of: find.byType(SessionListPage),
+      matching: find.byType(TextField),
+    ),
+    '暗礁',
+  );
+  await tester.pumpAndSettle();
+  return (runtime: runtime, router: router);
+}
+
+Finder hit(String text) => find.byWidgetPredicate(
+  (w) =>
+      w is OxListTile &&
+      w.title == '观测日志' &&
+      w.subtitle?.contains(text) == true,
+);
+
+void main() {
+  testWidgets('历史正文多条命中按会话与消息定位，返回查询锚点与原草稿', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    final historyScroll = find
+        .descendant(
+          of: find.byType(SessionListPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final south = hit('南岸水尺读数');
+    expect(hit('北岸水尺读数'), findsOneWidget);
+    final origin = router.activeSubEntry;
+    await tester.scrollUntilVisible(south, 380, scrollable: historyScroll);
+    expect(hit('南岸 第 2 号浮标'), findsOneWidget);
+    await tester.pumpAndSettle();
+    final top = tester.getTopLeft(south).dy;
+    await tester.tap(south);
+    await tester.pumpAndSettle();
+    expect(runtime.activeSessionId, 'south');
+    expect(runtime.activeSession.agentId, 'tide');
+    expect(runtime.highlightedMessageId, 'shared');
+    expect(find.bySemanticsLabel('返回会话历史'), findsOneWidget);
+    final message = find.textContaining('南岸水尺读数完整', findRichText: true);
+    expect(message, findsOneWidget);
+    expect(tester.getTopLeft(message).dy, inInclusiveRange(0, 720));
+    runtime.saveDraft('南岸的草稿');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(origin));
+    expect(runtime.activeSessionId, 'home');
+    expect(runtime.currentDraft, '北岸的草稿');
+    expect(tester.getTopLeft(south).dy, closeTo(top, 1));
+    final north = hit('北岸水尺读数');
+    await tester.scrollUntilVisible(north, -300, scrollable: historyScroll);
+    await tester.pumpAndSettle();
+    await tester.tap(north);
+    await tester.pumpAndSettle();
+    expect(runtime.activeSessionId, 'home');
+    expect(runtime.highlightedMessageId, 'shared');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final field = find.descendant(
+      of: find.byType(SessionListPage),
+      matching: find.byType(TextField),
+    );
+    await tester.ensureVisible(find.byType(SessionListPage));
+    final list = find
+        .descendant(
+          of: find.byType(SessionListPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    tester.state<ScrollableState>(list).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '暗礁');
+    runtime.switchSession('south');
+    expect(runtime.currentDraft, '南岸的草稿');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('点选前编辑与切会话后首帧删除都不会定位到另一条消息', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    final origin = router.activeSubEntry;
+    final north = hit('北岸水尺读数');
+    final staleTap = tester.widget<OxListTile>(north).onTap!;
+    runtime.editMessage('shared', '北岸水尺已经更正');
+    staleTap();
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(origin));
+    expect(runtime.highlightedMessageId, isNull);
+    expect(north, findsNothing);
+    final south = hit('南岸水尺读数');
+    final scroll = find
+        .descendant(
+          of: find.byType(SessionListPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(south, 380, scrollable: scroll);
+    tester.widget<OxListTile>(south).onTap!();
+    expect(runtime.activeSessionId, 'south');
+    runtime.deleteMessage('shared');
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(origin));
+    expect(runtime.activeSessionId, 'home');
+    expect(runtime.currentDraft, '北岸的草稿');
+    expect(runtime.highlightedMessageId, isNull);
+    expect(south, findsNothing);
+    expect(find.bySemanticsLabel('返回会话历史'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('只匹配标题时仍可返回原查询，多选按会话去重', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    final list = find.byType(SessionListPage);
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    final rows = find.descendant(of: list, matching: find.byType(OxListTile));
+    expect(rows, findsNWidgets(2));
+    await tester.tap(rows.first);
+    await tester.pumpAndSettle();
+    expect(find.text('删除 1'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    final field = find.descendant(of: list, matching: find.byType(TextField));
+    await tester.enterText(field, '观测日志');
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(2));
+    final origin = router.activeSubEntry;
+    await tester.tap(hit('南岸'));
+    await tester.pumpAndSettle();
+    expect(runtime.activeSessionId, 'south');
+    expect(runtime.highlightedMessageId, isNull);
+    await tester.tap(find.bySemanticsLabel('返回会话历史'));
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(origin));
+    expect(tester.widget<TextField>(field).controller!.text, '观测日志');
+    expect(runtime.activeSessionId, 'home');
+    await tester.tap(hit('南岸'));
+    await tester.pumpAndSettle();
+    runtime.createSession('续写', agentId: 'tide');
+    await tester.pumpAndSettle();
+    expect(router.memoryVisit, isNull);
+    expect(find.bySemanticsLabel('返回会话历史'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('大段历史后台检索只发布最新查询的命中和原文片段', (tester) async {
+    final (:runtime, :router) = await history(tester);
+    runtime.editMessage('note-25', '${'雨' * 64000}曾经有灯塔');
+    final field = find.descendant(
+      of: find.byType(SessionListPage),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(field, '灯塔');
+    await tester.enterText(field, '水尺');
+    for (var i = 0; i < 60 && hit('北岸水尺读数').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(hit('北岸水尺读数'), findsOneWidget);
+    expect(hit('灯塔'), findsNothing);
+    expect(router.activeSubEntry!.subRoute, OxSubRouteId.chatSessions);
+    await tester.enterText(field, '灯塔');
+    for (var i = 0; i < 60 && hit('曾经有灯塔').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final match = hit('曾经有灯塔');
+    expect(match, findsOneWidget);
+    expect(tester.widget<OxListTile>(match).subtitle!.length, lessThan(160));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

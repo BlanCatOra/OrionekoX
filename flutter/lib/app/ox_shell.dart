@@ -2893,6 +2893,47 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     });
   }
 
+  void _openHistoryResult(OxSessionHistoryTarget hit) {
+    final router = widget.router;
+    if (router.memoryVisit != null ||
+        router.activeSubEntry?.subRoute != OxSubRouteId.chatSessions) {
+      return;
+    }
+    if (widget.providers.activeAgentById(hit.agentId) == null ||
+        !hit.matches(_chatRuntime, widget.providers)) {
+      OxToast.show(context, '原消息或所属智能体已变化，请重新查看。');
+      return;
+    }
+    final origin = _chatRuntime.activeSession;
+    final originAgent = origin.agentId;
+    final restoreReading = _chatPageKey.currentState?.rememberReadingPosition();
+    _chatRuntime.switchSession(hit.sessionId);
+    final visit = router.visitMemoryChat(
+      agentId: hit.agentId,
+      sessionId: hit.sessionId,
+      returnLabel: '会话历史',
+      onReturn: () {
+        if (!mounted ||
+            _chatRuntime.activeSessionId != hit.sessionId ||
+            widget.providers.activeAgentById(originAgent) == null ||
+            !_chatRuntime.sessions.any((s) => s.id == origin.id && s.agentId == originAgent)) {
+          return;
+        }
+        _chatRuntime.switchSession(origin.id);
+        restoreReading?.call();
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(router.memoryVisit, visit)) return;
+      if (hit.matches(_chatRuntime, widget.providers)) {
+        if (hit.messageId.isNotEmpty) _chatRuntime.revealMessage(hit.messageId);
+      } else {
+        router.pop();
+        OxToast.show(context, '原消息已变化，请查看更新后的搜索结果。');
+      }
+    });
+  }
+
   Widget _buildSubRoutePage(BuildContext context, OxRouteEntry entry) {
     switch (entry.subRoute!) {
       case OxSubRouteId.providers:
@@ -2947,6 +2988,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SessionListPage(
           runtime: _chatRuntime,
           providers: widget.providers,
+          onOpenSearchResult: _openHistoryResult,
           onOpenSession: (id) {
             _chatRuntime.switchSession(id);
             widget.router.switchTab(OxMainTab.chat);

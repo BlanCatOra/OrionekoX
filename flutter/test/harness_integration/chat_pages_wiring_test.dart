@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -63,8 +64,8 @@ void main() {
       await tester.enterText(find.byType(TextField), '夜航标记');
       await tester.pump();
       expect(find.text('晚班记录'), findsOneWidget);
-      final snippet = tester.widget<Text>(find.byWidgetPredicate((widget) =>
-          widget is Text && (widget.data ?? '').contains('夜航标记'))).data!;
+      final snippet = tester.widget<OxListTile>(find.byWidgetPredicate((widget) =>
+          widget is OxListTile && widget.subtitle!.contains('夜航标记'))).subtitle!;
       expect(snippet.length, lessThan(160));
       expect(snippet, isNot(contains('未发句子')));
     });
