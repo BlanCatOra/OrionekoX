@@ -101,7 +101,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${APPLICATION_ID}.desktop"
 install(FILES desktop/orionekox.svg
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/scalable/apps"
   RENAME "${APPLICATION_ID}.svg" COMPONENT Runtime)
-install(PROGRAMS desktop/install-desktop.sh DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(PROGRAMS desktop/install-desktop.sh desktop/orionekox-host DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)

@@ -31,6 +31,18 @@ In an API chat, open context compression from the chat menu to summarize earlier
 
 A viewing code lets another device connected to the same host follow a live reply, reasoning summaries, and tool activity. [Terminal handoff](docs/HARNESS.md#把桌面回复接回手机) · [Native sessions](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
 
+### Run Ox Host from a Linux desktop bundle
+
+With Python 3 installed, open a terminal in the extracted bundle and run `./orionekox-host --help`. To start a host for a project, run `./orionekox-host --workdir "/path/to/project" --allow-root "/path/to/project"`. The default address is `127.0.0.1:8765`. Open a second terminal in the bundle to run the client commands.
+
+```sh
+./orionekox-host --pair-device
+./orionekox-host --list-models http://127.0.0.1:8765 --harness opencode
+./orionekox-host --chat http://127.0.0.1:8765 --resume oxs_SESSION_ID --sync
+```
+
+Use the session ID from the chat menu for `--resume`. If you used the desktop installer, the same launcher is available at `$XDG_DATA_HOME/orionekox-desktop/bundle/orionekox-host`, under `~/.local/share` by default. [Phone pairing and network setup](docs/HARNESS.md#远端主机)
+
 ## Documentation
 
 [Connect a CLI agent](docs/HARNESS.md) · [Review memories](docs/memory.md) · [Build from source](docs/DEVELOPMENT.md) · [Debug packages](docs/debug-build.md) · [Releasing](docs/RELEASING.md) (Chinese)

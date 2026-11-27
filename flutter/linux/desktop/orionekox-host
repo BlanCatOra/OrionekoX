@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+launcher=$(readlink -f -- "$0")
+exec python3 "${launcher%/*}/libexec/ox-harness-bridge.py" "$@"

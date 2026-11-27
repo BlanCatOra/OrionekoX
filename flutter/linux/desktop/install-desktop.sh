@@ -20,7 +20,7 @@ fi
 work=$(mktemp -d -- "$root/.install.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir -- "$work/bundle"
-for file in orionekox data lib libexec share install-desktop.sh; do
+for file in orionekox orionekox-host data lib libexec share install-desktop.sh; do
   cp -a -- "$source_dir/$file" "$work/bundle/"
 done
 

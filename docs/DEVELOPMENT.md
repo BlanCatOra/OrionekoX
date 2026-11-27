@@ -30,7 +30,7 @@ flutter build apk --debug --target-platform android-arm64
 
 在文件管理器中选中本机文本、Markdown 或 PNG、JPEG、GIF、WebP 图片，选择“用 OrionekoX 打开”。可一次选择多个文件，确认后会一起加入目标聊天的草稿。草稿引用原文件，发送前请保留文件位置。
 
-安装脚本将可执行文件 `orionekox`、Flutter 资源 `data/`、运行库 `lib/`、工具 `libexec/`、桌面资源 `share/` 和安装脚本复制到 `$XDG_DATA_HOME/orionekox-desktop/bundle/`。菜单入口与图标分别安装至同一数据目录的 `applications/` 和 `icons/hicolor/scalable/apps/`。未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/`。也可保留完整构建目录，在其中直接运行 `./orionekox`。
+安装脚本将桌面入口 `orionekox`、命令行入口 `orionekox-host`、Flutter 资源 `data/`、运行库 `lib/`、工具 `libexec/`、桌面资源 `share/` 和安装脚本复制到 `$XDG_DATA_HOME/orionekox-desktop/bundle/`。菜单入口与图标分别安装至同一数据目录的 `applications/` 和 `icons/hicolor/scalable/apps/`。未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/`。也可归档完整的 `bundle/` 目录并保留文件权限。解压后可直接运行 `./orionekox` 或 `./orionekox-host --help`。Host 入口使用 `python3` 执行包内的 `libexec/ox-harness-bridge.py`。工作目录和参数沿用命令行传入的值。[运行 Host](HARNESS.md#linux-桌面包的-host-命令)
 
 ## 测试
 

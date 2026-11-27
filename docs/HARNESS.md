@@ -165,6 +165,27 @@ pi --version
 
 ## 远端主机
 
+### Linux 桌面包的 Host 命令
+
+解压完整的 Linux 桌面包，在目录中执行 `./orionekox-host --help` 查看命令。需要 Python 3。运行过 `./install-desktop.sh` 的用户可从任意项目目录调用已安装的入口。
+
+```sh
+ox_host="${XDG_DATA_HOME:-$HOME/.local/share}/orionekox-desktop/bundle/orionekox-host"
+"$ox_host" --workdir "$PWD" --allow-root "$PWD"
+```
+
+Host 默认在本机 `127.0.0.1:8765` 等待连接。配对手机时，按下方的局域网或 Tailscale 步骤让手机能够访问主机。在另一个终端打开解压目录，可以生成配对码、查询模型或接续原会话。
+
+```sh
+./orionekox-host --pair-device
+./orionekox-host --list-models http://127.0.0.1:8765 --harness opencode
+./orionekox-host --chat http://127.0.0.1:8765 --resume oxs_SESSION_ID --sync
+```
+
+将 `oxs_SESSION_ID` 换成聊天菜单中复制的会话 ID。应用和本文中的源码命令以 `python3 tools/ox-harness-bridge.py` 开头。使用 Linux 桌面包时，将这一段换成 `./orionekox-host` 或已安装入口的完整路径，后面的地址和参数照用。
+
+### 使用源码启动
+
 在装有 CLI 的电脑上，从 OrionekoX 源码目录运行以下命令。将路径换成需要开放给该 Agent 的工作区。
 
 ```bash
