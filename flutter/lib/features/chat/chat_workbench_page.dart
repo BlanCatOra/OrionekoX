@@ -17,7 +17,8 @@ import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart'
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:ox_chat/ox_chat.dart';
-import 'package:ox_glass/ox_glass.dart' show OxPaperNoiseOverlay, oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart'
+    show OxPaperNoiseOverlay, OxRefractiveBackdrop, oxGlassEnabled;
 
 class ChatWorkbenchPage extends StatefulWidget {
   const ChatWorkbenchPage({
@@ -1928,7 +1929,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
     final bool isMultiline = _inputCtrl.text.contains('\n') ||
         _inputCtrl.text.length > 36;
-    final capsuleRadius = BorderRadius.circular(isMultiline ? 22 : 28);
+    final radius = isMultiline ? 22.0 : 28.0;
+    final capsuleRadius = BorderRadius.circular(radius);
 
     final capsuleContent = AnimatedContainer(
       duration: OxMotionScope.of(context)
@@ -2116,15 +2118,10 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
     final blurSigma = math.min(t.glass.blurSigma, isLight ? 5.5 : 7.5);
     final blurredCapsule = liveGlass
-        ? ClipRRect(
-            borderRadius: capsuleRadius,
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                sigmaX: blurSigma,
-                sigmaY: blurSigma,
-              ),
-              child: capsuleContent,
-            ),
+        ? OxRefractiveBackdrop(
+            radius: radius,
+            blurSigma: blurSigma,
+            child: capsuleContent,
           )
         : capsuleContent;
 

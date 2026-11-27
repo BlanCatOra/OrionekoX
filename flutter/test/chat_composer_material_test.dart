@@ -8,7 +8,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxRefractiveBackdrop, oxGlassEnabled;
 
 void main() {
   for (final theme in [OxThemes.paperInk, OxThemes.obsidianGlass]) {
@@ -92,6 +92,7 @@ void main() {
 
       await tester.pumpWidget(page());
       await tester.pumpAndSettle();
+      expect(find.byType(OxRefractiveBackdrop), findsOneWidget);
       final first = await sample();
       shifted.value = true;
       await tester.pumpAndSettle();
@@ -110,6 +111,7 @@ void main() {
       oxGlassEnabled = false;
       await tester.pumpWidget(page());
       await tester.pumpAndSettle();
+      expect(find.byType(OxRefractiveBackdrop), findsNothing);
       final solid = await sample();
       shifted.value = false;
       await tester.pumpAndSettle();
@@ -121,6 +123,7 @@ void main() {
       providers.updateHighContrast(true);
       await tester.pumpWidget(page());
       await tester.pumpAndSettle();
+      expect(find.byType(OxRefractiveBackdrop), findsNothing);
       final contrast = await sample();
       shifted.value = true;
       await tester.pumpAndSettle();
