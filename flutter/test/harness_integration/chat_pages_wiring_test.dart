@@ -173,6 +173,32 @@ void main() {
   });
 
   group('消息详情页', () {
+    testWidgets('旧回复如实显示未记录，和本轮未匹配分别呈现', (tester) async {
+      for (final hasReceipt in [false, true]) {
+        final id = hasReceipt ? 'unmatched' : 'legacy';
+        runtime.messages.add(
+          OxChatMessage.fromJson({
+            'id': id,
+            'text': '纸张已经校对。',
+            'model': 'catalog',
+            if (hasReceipt) 'firstPromptProfile': {'source': 'unmatched'},
+          }),
+        );
+        await pump(
+          tester,
+          MessageDetailPage(key: ValueKey(id), runtime: runtime, messageId: id),
+        );
+        final section = find.text('首次请求提示词配置');
+        await tester.ensureVisible(section);
+        await tester.tap(section);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(hasReceipt ? '本轮未匹配提示词配置。' : '本轮提示词配置未记录。'),
+          findsOneWidget,
+        );
+      }
+    });
+
     testWidgets('后端报告的零输出在详情中可见，未报告的输入保持空白', (tester) async {
       runtime.messages.add(OxChatMessage.fromJson({
         'id': 'zero', 'text': '本次只有工具调用', 'outputTokens': 0,

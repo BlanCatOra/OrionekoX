@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 
@@ -22,8 +25,13 @@ class OxOperitPromptModule {
 }
 
 class OxOperitPromptRunner {
-  const OxOperitPromptRunner(this.store);
+  const OxOperitPromptRunner(this.store)
+    : _linuxWorker = OxOperitLinuxTrial.new;
+
+  @visibleForTesting
+  const OxOperitPromptRunner.forLinuxWorker(this.store, this._linuxWorker);
   final OxOperitPackageStore store;
+  final OxOperitLinuxTrial Function() _linuxWorker;
   static const _channel = MethodChannel('orionekox/operit_script');
 
   Future<List<String>> discover(OxInstalledOperitPackage installed) async {
@@ -57,6 +65,9 @@ class OxOperitPromptRunner {
       current,
       current.package.mainEnvironment,
       requireConfigured: false,
+      use: defaultTargetPlatform == TargetPlatform.linux
+          ? OxOperitEnvironmentUse.linuxChat
+          : OxOperitEnvironmentUse.package,
     );
     final module = OxOperitPromptModule(
       current,
@@ -78,15 +89,45 @@ class OxOperitPromptRunner {
 
   Future<Object?> run(
     OxOperitPromptModule module,
-    Map<String, dynamic> event,
-  ) => _invoke('runFinalize', module, event);
+    Map<String, dynamic> event, {
+    void Function()? checkCurrent,
+  }) => _invoke('runFinalize', module, event, checkCurrent: checkCurrent);
 
   Future<Object?> _invoke(
     String method,
     OxOperitPromptModule module,
-    Map<String, dynamic> event,
-  ) async {
+    Map<String, dynamic> event, {
+    void Function()? checkCurrent,
+  }) async {
     ensureCurrent(module);
+    if (defaultTargetPlatform == TargetPlatform.linux &&
+        (method == 'discoverFinalize' || method == 'runFinalize')) {
+      void validate() {
+        checkCurrent?.call();
+        ensureCurrent(module);
+      }
+
+      final reader = OxOperitToolPackageReader();
+      final json = await _linuxWorker().finalizePrompt(
+        discover: method == 'discoverFinalize',
+        source: module.source,
+        entry: module.entry,
+        arguments: event,
+        environment: module.environment,
+        checkCurrent: validate,
+        readModule: (name, remaining) async {
+          final bytes = await reader.readLinuxTrialModule(
+            module.archive,
+            name,
+            remaining,
+          );
+          validate();
+          return bytes;
+        },
+      );
+      validate();
+      return jsonDecode(json);
+    }
     try {
       final json = await _channel.invokeMethod<String>(method, {
         'source': module.source,

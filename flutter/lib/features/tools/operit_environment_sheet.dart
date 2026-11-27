@@ -41,7 +41,7 @@ Future<bool?> showOperitEnvironment(
             children: [
               Text(
                 linux
-                    ? '值加密保存在本机。试运行可读取已保存的值。允许聊天工具读取后，工具结果可能包含该值并发给模型。'
+                    ? '值加密保存在本机。试运行可读取已保存的值。允许聊天工具读取后，获准的聊天工具或对话预处理可能将该值发给模型。'
                     : '值加密保存在本机，供声明它的工具读取和修改。',
                 style: t.typography.bodyMuted,
               ),

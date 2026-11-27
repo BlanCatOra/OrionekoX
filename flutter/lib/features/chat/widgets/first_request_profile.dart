@@ -1,0 +1,84 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+class FirstRequestProfile extends StatefulWidget {
+  const FirstRequestProfile(this.receipt, {super.key});
+
+  final OxPromptProfileReceipt? receipt;
+
+  @override
+  State<FirstRequestProfile> createState() => _FirstRequestProfileState();
+}
+
+class _FirstRequestProfileState extends State<FirstRequestProfile> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final receipt = widget.receipt;
+    final profile = receipt?.profile;
+    final placements = receipt?.placements;
+    final sentKeys = {for (final row in placements ?? const []) row.key};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _expanded,
+          child: OxListTile(
+            title: '首次请求提示词配置',
+            horizontalPadding: 0,
+            showDivider: false,
+            trailing: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+        ),
+        if (_expanded)
+          if (receipt == null)
+            Text('本轮提示词配置未记录。', style: t.typography.bodyMuted)
+          else if (profile == null)
+            Text('本轮未匹配提示词配置。', style: t.typography.bodyMuted)
+          else ...[
+            Text(
+              '${profile.name} · v${profile.version}',
+              style: t.typography.label,
+            ),
+            Text(
+              '来源 ${oxProfileMatchLabels[profile.source]!}',
+              style: t.typography.bodyMuted,
+            ),
+            SizedBox(height: t.spacing.xs),
+            if (receipt.enabledBlocks.isEmpty)
+              Text('无启用区块', style: t.typography.bodyMuted)
+            else if (placements == null) ...[
+              Text(
+                '启用区块 ${receipt.enabledBlocks.map((key) => oxProfileBlockNames[key]!).join('、')}',
+                style: t.typography.body,
+              ),
+              Text('预处理已改动消息，最终区块位置未记录。', style: t.typography.bodyMuted),
+            ] else ...[
+              for (final row in placements)
+                Text(
+                  '${oxProfileBlockNames[row.key]} · ${row.role} · ${switch (row.position) {
+                    'before_system' => '系统指令前',
+                    'before_user' => '本轮输入前',
+                    'current_user' => '本轮输入',
+                    _ => '系统指令后',
+                  }}',
+                  style: t.typography.body,
+                ),
+              for (final key in receipt.enabledBlocks)
+                if (!sentKeys.contains(key))
+                  Text(
+                    '${oxProfileBlockNames[key]} · 已启用，本轮未加入',
+                    style: t.typography.bodyMuted,
+                  ),
+            ],
+          ],
+      ],
+    );
+  }
+}

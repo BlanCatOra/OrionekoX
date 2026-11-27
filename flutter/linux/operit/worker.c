@@ -11,7 +11,10 @@
 int enter_sandbox(void);
 
 enum { INVALID = 2, MODULE = 3, REJECTED = 4, TIMEOUT = 5, OUTPUT_LIMIT = 6, ISOLATION = 7, CONFIGURATION = 8 };
-enum { MAX_INPUT = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256 };
+enum {
+    MAX_INPUT = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256,
+    MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20
+};
 
 typedef struct {
     int64_t due;
@@ -100,7 +103,8 @@ static JSValue sleep_seconds(JSContext *ctx, JSValueConst self, int argc, JSValu
     return task;
 }
 
-static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue task) {
+static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue task,
+                        size_t output_limit) {
     while (JS_PromiseState(ctx, task) == JS_PROMISE_PENDING) {
         if (interrupted(rt, clock)) return TIMEOUT;
         if (JS_IsJobPending(rt)) {
@@ -141,16 +145,20 @@ static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue tas
         case 'v': break;
         default: return INVALID;
     }
-    if (size - 1 > MAX_OUTPUT) return OUTPUT_LIMIT;
+    if (size - 1 > output_limit) return OUTPUT_LIMIT;
     if (send_bytes("V", 1) || send_bytes(output + 1, size - 1) ||
         send_bytes("\n", 1)) return INVALID;
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int is_hook = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
+                              !strcmp(argv[1], "--run-finalize"));
+    if (argc != 1 && !is_hook) return INVALID;
     if (enter_sandbox()) return ISOLATION;
     size_t n;
-    char *input = read_frame(MAX_INPUT, &n);
+    // The hook event is sent with its script, entry path and configuration.
+    char *input = read_frame(is_hook ? MAX_HOOK_FRAME : MAX_INPUT, &n);
     if (!input) return INVALID;
     Clock clock = {.deadline = now_ms() + 1500};
     JSRuntime *rt = JS_NewRuntime();
@@ -162,14 +170,16 @@ int main(void) {
     if (!ctx) return INVALID;
     JS_SetContextOpaque(ctx, &clock);
     JSValue args[] = {JS_ParseJSON(ctx, input, n, "<request>"),
-                      JS_NewCFunction(ctx, sleep_seconds, "sleep", 1),
-                      JS_NewCFunction(ctx, read_module, "readModule", 1)};
+                      is_hook ? JS_UNDEFINED : JS_NewCFunction(ctx, sleep_seconds, "sleep", 1),
+                      JS_NewCFunction(ctx, read_module, "readModule", 1),
+                      JS_NewString(ctx, is_hook ? argv[1] : "tool")};
     free(input);
-    if (JS_IsException(args[0]) || JS_IsException(args[1]) || JS_IsException(args[2])) return INVALID;
+    if (JS_IsException(args[0]) || JS_IsException(args[1]) ||
+        JS_IsException(args[2]) || JS_IsException(args[3])) return INVALID;
     JSValue dispatch = JS_Eval(ctx, bootstrap, sizeof(bootstrap) - 1, "<trial>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(dispatch)) return INVALID;
-    JSValue task = JS_Call(ctx, dispatch, JS_UNDEFINED, 3, args);
+    JSValue task = JS_Call(ctx, dispatch, JS_UNDEFINED, 4, args);
     if (interrupted(rt, &clock)) return TIMEOUT;
     if (JS_IsException(task)) return INVALID;
-    return await_result(ctx, rt, &clock, task);
+    return await_result(ctx, rt, &clock, task, is_hook ? MAX_HOOK_OUTPUT : MAX_OUTPUT);
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data' show BytesBuilder;
 
+import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/attachments/ox_image_mime.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -749,6 +750,24 @@ class OxChatMessage {
   OxCoreMemoryReceipt? get firstCoreMemory => _firstCoreMemory;
   OxRequestParameters? _firstRequest;
   OxRequestParameters? get firstRequest => _firstRequest;
+  OxPromptProfileReceipt? _firstPromptProfile;
+  OxPromptProfileReceipt? get firstPromptProfile => _firstPromptProfile;
+
+  bool get _isApiReply =>
+      !isUser &&
+      !isCardGreeting &&
+      !fromTranscript &&
+      backend.isEmpty &&
+      nativeSession.isEmpty &&
+      remoteOrigin.isEmpty;
+
+  bool get hasPromptProfileDetails =>
+      _isApiReply &&
+      !isLocalSummary &&
+      (firstPromptProfile != null ||
+          firstRequest != null ||
+          firstCoreMemory != null ||
+          deliveryState == 'sent' && model.isNotEmpty);
 
   String harnessMemoryNotice = '';
   String harnessError = '';
@@ -893,6 +912,8 @@ class OxChatMessage {
     if (model.isNotEmpty) 'model': model,
     if (_firstCoreMemory case final receipt?) 'firstCoreMemory': receipt.toJson(),
     if (_firstRequest case final params?) 'firstRequest': params.toJson(),
+    if (_firstPromptProfile case final receipt?)
+      'firstPromptProfile': receipt.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (_providerEnd case final end?) 'providerEnd': end.name,
@@ -984,9 +1005,11 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
-    if (!message.isUser && !message.isCardGreeting && !message.fromTranscript &&
-        backend.isEmpty && message.nativeSession.isEmpty && message.remoteOrigin.isEmpty) {
+    if (message._isApiReply) {
       message._firstRequest = OxRequestParameters.read(json['firstRequest']);
+      message._firstPromptProfile = OxPromptProfileReceipt.read(
+        json['firstPromptProfile'],
+      );
       if (!message.inputSource.isBackground) {
         message._firstCoreMemory = OxCoreMemoryReceipt.read(json['firstCoreMemory']);
       }
@@ -4614,13 +4637,20 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
-          onRequestSent: depth != 0 ? null : (parameters) {
-            if (!accepts(sessionId)) return;
-            reply._firstRequest = parameters;
-            reply._firstCoreMemory = coreReceipt;
-            _persistSafely();
-            _notifySafely();
-          },
+          onRequestSent: depth != 0
+              ? null
+              : (parameters) {
+                  if (!accepts(sessionId)) return;
+                  reply._firstRequest = parameters;
+                  reply._firstCoreMemory = coreReceipt;
+                  final profile = prepared?.profileReceipt;
+                  reply._firstPromptProfile =
+                      listEquals(originalMessages, outgoing)
+                      ? profile
+                      : profile?.withoutVerifiedPlacements();
+                  _persistSafely();
+                  _notifySafely();
+                },
           onProtocolEnd: (result) {
             if (accepts(sessionId)) protocolEnd = result;
           },

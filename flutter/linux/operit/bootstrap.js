@@ -1,8 +1,11 @@
 // One invocation in a fresh QuickJS context. Sources and JSON inputs are values.
-(async function run(request, sleep, readModule) {
+(async function run(request, sleep, readModule, operation) {
   const {source, tool, args, entry} = request;
-  if (typeof source !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(tool)) {
-    throw new Error('Invalid tool');
+  const isTool = operation === 'tool';
+  if (typeof source !== 'string' || (isTool
+    ? !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(tool)
+    : typeof entry !== 'string' || !entry)) {
+    throw new Error('Invalid script request');
   }
   const owns = Function.call.bind(Object.prototype.hasOwnProperty);
   const values = request.environment || Object.create(null);
@@ -65,6 +68,45 @@
       cache.delete(path);
       if (name || error instanceof ModuleError) throw error;
       throw new ModuleError();
+    }
+  }
+
+  if (!isTool) {
+    const hooks = new Map();
+    let collecting = false;
+    const ignore = () => {};
+    const registrations = Object.create(null);
+    for (const name of [
+      '_m', 'registerToolboxUiModule', 'registerUiRoute', 'registerNavigationEntry',
+      'registerDesktopWidget', 'registerAppLifecycleHook', 'registerMessageProcessingPlugin',
+      'registerXmlRenderPlugin', 'registerInputMenuTogglePlugin', 'registerChatInputHook',
+      'registerChatViewHook', 'registerChatMessageHook', 'registerChatMessageMenuItem',
+      'registerChatRuntimeHook', 'registerToolLifecycleHook', 'registerPromptInputHook',
+      'registerPromptFinalizeHook', 'registerPromptHistoryHook', 'registerPromptEstimateHistoryHook',
+      'registerSystemPromptComposeHook', 'registerToolPromptComposeHook',
+      'registerPromptEstimateFinalizeHook', 'registerSummaryGenerateHook', 'registerAiProvider'
+    ]) registrations[name] = ignore;
+    registrations.registerPromptFinalizeHook = spec => {
+      if (!collecting) return;
+      const id = typeof spec?.id === 'string' ? trim(spec.id) : '';
+      if (!id || typeof spec.function !== 'function') throw new Error('Invalid hook registration');
+      if (!hooks.has(id)) hooks.set(id, spec.function);
+    };
+    globalThis.ToolPkg = Object.freeze(registrations);
+    globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
+    try {
+      const main = load(entry, source).exports;
+      if (main && owns(main, 'registerToolPkg') && typeof main.registerToolPkg === 'function') {
+        collecting = true;
+        try { await main.registerToolPkg(); }
+        finally { collecting = false; }
+      }
+      if (operation === '--discover-finalize') return 'v' + stringify([...hooks.keys()].sort());
+      const handler = hooks.get(args.hookId);
+      if (!handler) throw new Error('Hook unavailable');
+      return 'v' + (stringify(await handler(args)) ?? 'null');
+    } catch (error) {
+      return error instanceof ModuleError ? 'm' : 'e';
     }
   }
 

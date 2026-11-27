@@ -567,6 +567,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         runnable != null && tools != null && !tools.isEnabled(runnable);
     final desktop = Theme.of(context).platform == TargetPlatform.linux;
     final trialPackage = desktop ? linuxTrialPackage : runnable;
+    final configurablePackage = trialPackage ?? (desktop ? promptPackage : null);
     OxOperitLinuxTrial? activeTrial;
     String? activeTool;
     var saving = false;
@@ -621,11 +622,11 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 Text('脚本可使用本轮参数和包内模块。', style: t.typography.bodyMuted),
               if (package.environment.isNotEmpty) ...[
                 SizedBox(height: t.spacing.sm),
-                if (trialPackage != null && tools != null)
+                if (configurablePackage != null && tools != null)
                   OxButton(label: '工具包配置', tone: OxButtonTone.secondary,
                     onPressed: saving ? null : () async {
                       try {
-                        final saved = await _editOperitEnvironment(sheetContext, tools.store, trialPackage);
+                        final saved = await _editOperitEnvironment(sheetContext, tools.store, configurablePackage);
                         if (saved == true && sheetContext.mounted) update(() => error = null);
                       } on FormatException catch (e) {
                         if (sheetContext.mounted) update(() => error = e.message);
@@ -742,8 +743,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   ) async {
     final providers = widget.providers!;
     final platform = Theme.of(context).platform;
-    final linuxTrial = platform == TargetPlatform.linux &&
-        OxOperitChatTools.supports(installed) && await OxOperitLinuxTrial.available();
+    final linuxWorker = platform == TargetPlatform.linux &&
+        await OxOperitLinuxTrial.available();
+    final linuxTrial = linuxWorker && OxOperitChatTools.supports(installed);
     if (!mounted || providers != widget.providers) return;
     final canEnable = (platform == TargetPlatform.android || linuxTrial) &&
         OxOperitChatTools.supportsChat(installed);
@@ -754,7 +756,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       inDesktopLibrary: platform == TargetPlatform.linux,
       runnable: canEnable || enabled ? installed : null,
       linuxTrialPackage: linuxTrial ? installed : null,
-      promptPackage: platform != TargetPlatform.linux &&
+      promptPackage: (platform != TargetPlatform.linux || linuxWorker) &&
               installed.filename.toLowerCase().endsWith('.toolpkg')
           ? installed
           : null,

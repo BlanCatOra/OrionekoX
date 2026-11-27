@@ -165,6 +165,10 @@ void main() {
     expect(first, isNot(contains('目录采用皮面装订')));
     expect(second, contains('目录采用皮面装订'));
     expect(chat.messages.last.firstCoreMemory!.sources, isEmpty);
+    final firstProfile = chat.messages.last.firstPromptProfile!;
+    expect(firstProfile.profile!.id, origin);
+    expect(firstProfile.profile!.source, 'exact');
+    expect(firstProfile.enabledBlocks, ['persona']);
     final otherOrigin = origin == 'chat' ? 'voice' : 'chat';
     expect(first, isNot(contains('来源指令-$otherOrigin')));
     final saved = chat.messages.first.toJson();
@@ -455,6 +459,23 @@ void main() {
       expect(frames.last, (role: 'user', text: '下一卷'));
       expect(frames.map((r) => r.text).join(), contains('甲乙'));
       expect(frames.map((r) => r.text).join(), isNot(contains('甲乙丙')));
+      final placed = chat.messages.last.firstPromptProfile!;
+      expect(placed.profile!.id, 'roles');
+      expect(placed.profile!.source, 'global_default');
+      expect(placed.placements, [
+        (key: 'world', role: frames.first.role, position: 'before_system'),
+        (key: 'style', role: 'system', position: 'after_system'),
+        (
+          key: 'examples',
+          role: protocol == 'gemini' ? 'model' : 'assistant',
+          position: 'before_user',
+        ),
+        (
+          key: 'guard',
+          role: frames[frames.length - 2].role,
+          position: 'before_user',
+        ),
+      ]);
       final last = const OxPromptProfiles()
           .importText(
             '{"id":"minimal","name":"单角色","endpoint_mode":"user_only","blocks":[{"key":"system","content":"只有用户角色"}]}',

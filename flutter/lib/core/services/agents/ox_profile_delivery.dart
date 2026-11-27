@@ -1,6 +1,7 @@
 import '../memory/ox_core_memory.dart';
 import '../memory/ox_core_memory_receipt.dart';
 import 'ox_prompt_block.dart';
+import 'ox_prompt_profile_receipt.dart';
 import 'ox_prompt_profiles.dart';
 
 typedef OxPromptFrame = ({
@@ -19,6 +20,7 @@ class OxProfileDelivery {
     this.supportsToolCalls = true,
     this.characterBookSources = const [],
     this.corePlacement,
+    this.profileReceipt = const OxPromptProfileReceipt.unmatched(),
   });
   final List<Map<String, dynamic>> messages;
   final String hostText;
@@ -27,6 +29,7 @@ class OxProfileDelivery {
   final bool supportsToolCalls;
   final OxCoreMemoryPlacement? corePlacement;
   final List<String> characterBookSources;
+  final OxPromptProfileReceipt profileReceipt;
 
   static String _messageText(Object? content) {
     if (content is String) return content;
@@ -92,11 +95,7 @@ class OxProfileDelivery {
     final includeTools = toolsAvailable && supportsToolCalls;
     final localNotes = List<String>.of(notes)
       ..add(
-        '已使用「${profile.name}」v${profile.version}（${switch (match.level) {
-          'exact' => '匹配规则',
-          'provider_default' => '服务商默认',
-          _ => 'Agent 后备',
-        }}）。',
+        '已使用「${profile.name}」v${profile.version}（${oxProfileMatchLabels[match.level] ?? 'Agent 后备'}）。',
       );
     final byKey = {for (final b in profile.blocks) b.key: b};
     final ordinary = [
@@ -345,6 +344,17 @@ class OxProfileDelivery {
       supportsToolCalls: supportsToolCalls,
       corePlacement: placement(coreMessage),
       characterBookSources: characterBookSources,
+      profileReceipt: OxPromptProfileReceipt.capture(match, [
+        for (final f in trace)
+          if (byKey[f.key]?.enabled == true)
+            (
+              key: f.key,
+              role: protocol == 'gemini' && f.role == 'assistant'
+                  ? 'model'
+                  : f.role,
+              position: f.position,
+            ),
+      ]),
     );
   }
 }

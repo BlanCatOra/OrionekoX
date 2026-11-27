@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -205,6 +206,22 @@ void main() {
     await HttpOverrides.runWithHttpOverrides(() async {
       final f = await _Chat.open();
       f.app.ensureBuiltinTools();
+      final agent = f.app.activeAgentById('a')!;
+      f.app.upsertAgent(
+        agent.copyWith(
+          promptProfiles: const OxPromptProfiles(
+            enabled: true,
+            profiles: [
+              OxPromptProfile(
+                id: 'shelf',
+                name: '馆藏核对',
+                blocks: [OxProfileBlock(key: 'system', content: '附上馆藏编号。')],
+              ),
+            ],
+            rules: [OxProfileRule(profileId: 'shelf')],
+          ),
+        ),
+      );
       const keep = '使用小开本', trim = '装订采用软封';
       final rows = {'keep': keep, 'trim': trim};
       for (final entry in rows.entries) {
@@ -224,6 +241,15 @@ void main() {
       expect(messages.last['content'], contains(trim));
       expect(reply.firstCoreMemory!.sources.map((s) => s.id), ['keep']);
       expect(reply.firstCoreMemory!.uncertain, isFalse);
+      final profile = reply.firstPromptProfile!;
+      expect(profile.profile!.id, 'shelf');
+      expect(profile.enabledBlocks, ['system']);
+      expect(profile.placements, isNull);
+      expect(profile.toJson(), isNot(contains('placements')));
+      expect(
+        OxChatMessage.fromJson(reply.toJson()).firstPromptProfile!.placements,
+        isNull,
+      );
       f.onHook = (event) {
         final body = event['eventPayload'] as _Json;
         return {'preparedHistory': _rows(body, 'preparedHistory').where((r) => r['kind'] != 'SYSTEM').toList()};
@@ -240,6 +266,7 @@ void main() {
       expect(f.bodies.length, sent);
       expect(f.chat.messages.last.deliveryState, 'failed');
       expect(f.chat.messages.last.firstCoreMemory, isNull);
+      expect(f.chat.messages.last.firstPromptProfile, isNull);
     }, _Loopback());
   });
 

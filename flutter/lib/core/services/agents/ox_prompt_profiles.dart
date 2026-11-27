@@ -16,6 +16,11 @@ const oxProfileBlockNames = <String, String>{
 const oxProfilePositions = ['before_system', 'after_system', 'before_user'];
 const oxProfileRoles = ['auto', 'system', 'developer', 'user', 'assistant'];
 const oxProfileSources = ['chat', 'workflow', 'voice', 'tool'];
+const oxProfileMatchLabels = {
+  'exact': '匹配规则',
+  'provider_default': '服务商默认',
+  'global_default': 'Agent 后备',
+};
 
 String _string(Map data, String key, [String fallback = '']) {
   final value = data[key];

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
+import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -4021,10 +4022,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               if (!m.isUser)
                 ListenableBuilder(
                   listenable: _runtime,
-                  builder: (_, _) => switch (m.firstRequest) {
-                    final parameters? => FirstRequestParameters(parameters),
-                    null => const SizedBox.shrink(),
-                  },
+                  builder: (_, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (m.firstRequest case final parameters?)
+                        FirstRequestParameters(parameters),
+                      if (m.hasPromptProfileDetails)
+                        FirstRequestProfile(m.firstPromptProfile),
+                    ],
+                  ),
                 ),
               if (!m.isUser) FirstRequestMemory(_runtime, m),
               if (m.characterBookSources.isNotEmpty)

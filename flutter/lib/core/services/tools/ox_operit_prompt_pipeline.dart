@@ -94,6 +94,7 @@ class OxOperitPromptPipeline {
             model: model,
             tools: tools,
           ),
+          checkCurrent: checkCurrent,
         );
         checkCurrent();
         history = history.apply(result);

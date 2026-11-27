@@ -1,0 +1,202 @@
+import 'dart:convert';
+import 'dart:ffi' show Abi;
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
+
+import '../data_migration/synthetic_keyed_vault.dart';
+
+const _source = '''
+ToolPkg.registerPromptFinalizeHook({id: 'outside', function: () => null});
+
+function assertSandbox() {
+  if (typeof Tools !== 'undefined' || typeof complete !== 'undefined' ||
+      typeof fail !== 'undefined' || typeof process !== 'undefined' ||
+      getEnv('PATH') || getEnv('constructor') || getEnv('PRIVATE') || getEnv('DEFAULT')) {
+    throw new Error('Unexpected script capability');
+  }
+}
+
+exports.registerToolPkg = async () => {
+  assertSandbox();
+  console.debug('register');
+  ToolPkg.registerInputMenuTogglePlugin(null);
+  await Promise.resolve();
+  ToolPkg.registerPromptFinalizeHook({id: 'unused', function: () => {
+    throw new Error('Unapproved hook');
+  }});
+  ToolPkg.registerPromptFinalizeHook({id: ' rewrite ', async function(event) {
+    assertSandbox();
+    const {stage, chatId, rawInput, preparedHistory, metadata, processedInput} = event.eventPayload;
+    if (event.eventName !== stage || event.hookId !== 'rewrite' ||
+        event.toolPkgId !== 'promptfixture' || chatId !== 'session' || rawInput === 'stale') {
+      throw new Error('Invalid event');
+    }
+    if (stage === 'before_finalize_prompt') {
+      const {suffix} = require('../lib/fixture');
+      return {
+        preparedHistory: preparedHistory.slice(-1),
+        processedInput: rawInput + suffix + getEnv(' LABEL '),
+        metadata: {processed: true}
+      };
+    }
+    if (stage !== 'before_send_to_model' || metadata.processed !== true) {
+      throw new Error('Invalid stage');
+    }
+    return processedInput + '|send';
+  }});
+  ToolPkg.registerPromptFinalizeHook({id: 'rewrite', function: () => {
+    throw new Error('Duplicate hook');
+  }});
+};
+''';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final arch = Abi.current() == Abi.linuxArm64 ? 'arm64' : 'x64';
+  final worker = File(
+    Platform.environment['OX_TEST_OPERIT_WORKER'] ??
+        'build/linux/$arch/release/bundle/libexec/ox-operit-worker',
+  ).absolute;
+  final hasWorker = Platform.isLinux && worker.existsSync();
+  late Directory dir;
+  late OxOperitPackageStore store;
+  late OxOperitPromptGrants grants;
+  late OxOperitPromptRunner runner;
+  late OxInstalledOperitPackage installed;
+
+  setUp(() async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    dir = await Directory.systemTemp.createTemp('ox-operit-prompt-');
+    final statePath = '${dir.path}/state';
+    store = OxOperitPackageStore(
+      statePath: statePath,
+      vault: SyntheticKeyedVault(),
+    );
+    grants = OxOperitPromptGrants(statePath);
+    runner = OxOperitPromptRunner.forLinuxWorker(
+      store,
+      () => OxOperitLinuxTrial.forExecutable(worker.path),
+    );
+    final archive = Archive()
+      ..addFile(
+        ArchiveFile.string(
+          'manifest.json',
+          jsonEncode({
+            'toolpkg_id': 'promptfixture',
+            'version': '1',
+            'main': 'src/main.js',
+            'subpackages': [],
+            'env': [
+              'LABEL',
+              'PRIVATE',
+              {
+                'name': 'DEFAULT',
+                'required': false,
+                'defaultValue': 'fallback',
+              },
+            ],
+          }),
+        ),
+      )
+      ..addFile(ArchiveFile.string('src/main.js', _source))
+      ..addFile(
+        ArchiveFile.string('lib/fixture.json', '{"suffix":"|finalize|"}'),
+      );
+    final bytes = ZipEncoder().encode(archive);
+    final file = File('${dir.path}/promptfixture.toolpkg')
+      ..writeAsBytesSync(bytes);
+    final draft = await store.prepare(
+      OxPickedFile(
+        path: file.path,
+        name: 'promptfixture.toolpkg',
+        sizeBytes: bytes.length,
+      ),
+    );
+    await store.install(draft);
+    installed = (await store.list()).single;
+  });
+
+  tearDown(() async {
+    debugDefaultTargetPlatformOverride = null;
+    await dir.delete(recursive: true);
+  });
+
+  Future<OxOperitPreparedMessages>? prepare(
+    OxOperitPromptRunner runner,
+    List<Map<String, dynamic>> history, {
+    String agent = 'one',
+    bool Function()? ownsTurn,
+  }) => OxOperitPromptPipeline(grants, runner).prepare(
+    agentId: agent,
+    sessionId: 'session',
+    model: 'fixture-model',
+    messages: history,
+    tools: const [],
+    ownsTurn: ownsTurn ?? () => true,
+  );
+
+  test('Linux 对话预处理发现并执行获准回调，保留原历史', () async {
+    final fields = installed.package.mainEnvironment;
+    final label = fields['LABEL']!.slot;
+    await store.saveEnvironment(
+      installed,
+      {label: 'chat-allowed', fields['PRIVATE']!.slot: 'local-only'},
+      chatReadable: {label},
+    );
+    final current = store.currentInstallation(installed);
+    expect(current.package.tools, isEmpty);
+    expect(await runner.discover(current), ['rewrite', 'unused']);
+    grants.setEnabled('one', current, 'rewrite', enabled: true);
+
+    final message = 'x' * (32 * 1024);
+    final history = [
+      {'role': 'user', 'content': 'earlier'},
+      {'role': 'assistant', 'content': 'earlier answer'},
+      {'role': 'user', 'content': message},
+    ];
+    expect(prepare(runner, history, agent: 'two'), isNull);
+    final reply = await prepare(runner, history)!;
+    expect(reply.messages, [
+      {'role': 'user', 'content': '$message|finalize|chat-allowed|send'},
+    ]);
+    expect(history, hasLength(3));
+    expect(history.last['content'], message);
+
+    await store.saveEnvironment(current, {}, chatReadable: {});
+    expect(reply.checkCurrent, throwsFormatException);
+    expect(
+      (await prepare(runner, history)!).messages.single['content'],
+      '$message|finalize||send',
+    );
+  }, skip: !hasWorker);
+
+  test('Linux 对话失效后子进程不会收到本轮请求', () async {
+    grants.setEnabled('one', installed, 'rewrite', enabled: true);
+    var ownsTurn = true;
+    final interrupted = OxOperitPromptRunner.forLinuxWorker(store, () {
+      ownsTurn = false;
+      return OxOperitLinuxTrial.forExecutable(worker.path);
+    });
+    await expectLater(
+      prepare(interrupted, [
+        {'role': 'user', 'content': 'stale'},
+      ], ownsTurn: () => ownsTurn),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          '原因',
+          '本轮对话已结束',
+        ),
+      ),
+    );
+  }, skip: !hasWorker);
+}

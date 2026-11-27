@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-/// 单次 Linux 隔离解释器调用，供手动试运行和获准的聊天工具复用。
+/// 单次 Linux 隔离解释器调用，供试运行、聊天工具和对话预处理复用。
 class OxOperitLinuxTrial {
   OxOperitLinuxTrial() : _executable = bundledExecutable;
 
@@ -44,15 +44,57 @@ class OxOperitLinuxTrial {
     void Function()? checkCurrent,
     String? entry,
     Future<Uint8List?> Function(String name, int remaining)? readModule,
+  }) => _run(
+    source: source,
+    tool: tool,
+    arguments: arguments,
+    environment: environment,
+    checkCurrent: checkCurrent,
+    entry: entry,
+    readModule: readModule,
+  );
+
+  Future<String> finalizePrompt({
+    required bool discover,
+    required String source,
+    required String entry,
+    required Map<String, dynamic> arguments,
+    required Map<String, String> environment,
+    required void Function() checkCurrent,
+    required Future<Uint8List?> Function(String name, int remaining) readModule,
+  }) => _run(
+    operation: discover ? '--discover-finalize' : '--run-finalize',
+    source: source,
+    arguments: arguments,
+    environment: environment,
+    checkCurrent: checkCurrent,
+    entry: entry,
+    readModule: readModule,
+  );
+
+  Future<String> _run({
+    String? operation,
+    String? tool,
+    required String source,
+    required Map<String, dynamic> arguments,
+    required Map<String, String> environment,
+    void Function()? checkCurrent,
+    String? entry,
+    Future<Uint8List?> Function(String name, int remaining)? readModule,
   }) async {
     if (_cancelled) throw const FormatException('Operit 工具运行已取消');
     if (_started || !Platform.isLinux) {
       throw const FormatException('无法启动此次 Linux 工具运行');
     }
     _started = true;
+    final isHook = operation != null;
+    final payloadLimit = isHook ? 4 * 1024 * 1024 : 24 * 1024;
+    final outputError = isHook ? '预处理输出超过 4 MiB' : '工具输出超过 24 KiB';
     if (utf8.encode(source).length > 96 * 1024 ||
-        utf8.encode(jsonEncode(arguments)).length > 24 * 1024) {
-      throw const FormatException('脚本超过 96 KiB 或参数超过 24 KiB');
+        utf8.encode(jsonEncode(arguments)).length > payloadLimit) {
+      throw FormatException(
+        isHook ? '脚本超过 96 KiB 或预处理输入超过 4 MiB' : '脚本超过 96 KiB 或参数超过 24 KiB',
+      );
     }
     if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
       throw const FormatException('此工具的配置超过 96 KB');
@@ -61,7 +103,7 @@ class OxOperitLinuxTrial {
     try {
       process = await Process.start(
         _executable,
-        const [],
+        [?operation],
         workingDirectory: '/',
         includeParentEnvironment: false,
         environment: const {},
@@ -85,8 +127,8 @@ class OxOperitLinuxTrial {
       }
       return FormatException(switch (code) {
         3 => '无法加载 ToolPkg 模块，请检查引用路径与包内文件',
-        4 => 'Operit 工具返回了 Promise 拒绝',
-        6 => '工具输出超过 24 KiB',
+        4 => isHook ? 'Operit 预处理回调执行失败' : 'Operit 工具返回了 Promise 拒绝',
+        6 => outputError,
         7 => '当前 Linux 系统无法建立工具隔离环境',
         8 => 'Linux 工具包配置仅支持读取，请在工具包配置中修改',
         _ => '运行失败，请检查脚本、参数、内存和所需的系统能力',
@@ -103,7 +145,7 @@ class OxOperitLinuxTrial {
       process.stdin.writeln(
         jsonEncode({
           'source': source,
-          'tool': tool,
+          'tool': ?tool,
           'args': arguments,
           if (environment.isNotEmpty) 'environment': environment,
           'entry': ?entry,
@@ -116,8 +158,8 @@ class OxOperitLinuxTrial {
         for (var i = 0; i <= chunk.length; i++) {
           if (i < chunk.length && chunk[i] != 10) continue;
           if (i > start) frame.add(chunk.sublist(start, i));
-          if (frame.length > 24 * 1024 + 1) {
-            throw const FormatException('工具输出超过 24 KiB');
+          if (frame.length > payloadLimit + 1) {
+            throw FormatException(outputError);
           }
           if (i == chunk.length) break;
           final line = utf8.decode(frame.takeBytes());

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
@@ -108,6 +109,7 @@ void main() {
     expect(runtime.messages.last.deliveryState, 'failed');
     expect(runtime.messages.last.firstRequest, isNull);
     expect(runtime.messages.last.firstCoreMemory, isNull);
+    expect(runtime.messages.last.firstPromptProfile, isNull);
   });
 
   testWidgets('正式聊天发送并冷启后在消息详情展开本轮实际参数', (tester) async {
@@ -159,12 +161,44 @@ void main() {
       extraBody: '{"temperature":0.25,"model":"wire-model","reasoning_effort":"high","metadata":{"note":"private-note"}}',
     );
     await tester.runAsync(() => app.saveProvider(config));
+    const profiles = OxPromptProfiles(
+      enabled: true,
+      profiles: [
+        OxPromptProfile(
+          id: 'layout',
+          name: '纸张核对',
+          version: 3,
+          blocks: [
+            OxProfileBlock(
+              key: 'system',
+              content: '列出纸张规格。',
+              role: 'developer',
+              position: 'before_system',
+            ),
+            OxProfileBlock(
+              key: 'examples',
+              content: '暂不展示的示例。',
+              enabled: false,
+            ),
+            OxProfileBlock(
+              key: 'style',
+              content: '使用简短句子。',
+              role: 'user',
+              position: 'before_user',
+            ),
+            OxProfileBlock(key: 'guard', content: ''),
+          ],
+        ),
+      ],
+      rules: [OxProfileRule(profileId: 'layout', source: 'chat')],
+    );
     app.upsertAgent(
       OxAgentSummary(
         id: 'reader',
         name: '记录员',
         providerId: config.id,
         model: config.selectedModel,
+        promptProfiles: profiles,
       ),
     );
     runtime.updateActiveSessionBinding(agentId: 'reader');
@@ -210,6 +244,27 @@ void main() {
     final reply = runtime.messages.last;
     expect(reply.text, '已确认本轮设置。');
     expect(reply.firstRequest?.fields['temperature'], 0.25);
+    final wireMessages = wire!['messages'] as List;
+    expect(wireMessages.first, {'role': 'developer', 'content': '列出纸张规格。'});
+    expect(wireMessages[wireMessages.length - 2], {
+      'role': 'user',
+      'content': '使用简短句子。',
+    });
+    expect(wireMessages.last['content'], '核对本次发送参数');
+    expect(jsonEncode(wireMessages), isNot(contains('暂不展示的示例。')));
+    final profile = reply.firstPromptProfile!;
+    expect(profile.toJson(), {
+      'id': 'layout',
+      'name': '纸张核对',
+      'version': 3,
+      'source': 'exact',
+      'enabled': ['system', 'style', 'guard'],
+      'placements': [
+        {'key': 'system', 'role': 'developer', 'position': 'before_system'},
+        {'key': 'style', 'role': 'user', 'position': 'before_user'},
+      ],
+    });
+    expect(reply.toJson()['firstPromptProfile'], profile.toJson());
     final memory = reply.firstCoreMemory!;
     expect(memory.owner, 'reader');
     expect(memory.sources.single.id, preference.id);
@@ -217,20 +272,53 @@ void main() {
     expect(jsonEncode(memory.toJson()), isNot(contains(preference.content)));
     expect(reply.toJson()['firstCoreMemory'], memory.toJson());
     for (final extra in [{'backend': 'codex'}, {'isUser': true}, {'fromTranscript': true}]) {
-      expect(OxChatMessage.fromJson({...reply.toJson(), ...extra}).firstCoreMemory, isNull);
+      final restored = OxChatMessage.fromJson({...reply.toJson(), ...extra});
+      expect(restored.firstCoreMemory, isNull);
+      expect(restored.firstPromptProfile, isNull);
     }
-    final historical = reply.toJson()..remove('firstCoreMemory');
+    final historical = reply.toJson()
+      ..remove('firstCoreMemory')
+      ..remove('firstPromptProfile');
     expect(OxChatMessage.fromJson(historical).firstCoreMemory, isNull);
+    expect(OxChatMessage.fromJson(historical).firstPromptProfile, isNull);
     final saved = reply.firstRequest!.toJson();
     for (final private in [
       '核对本次发送参数',
       'fixture-access',
       'private-note',
       '127.0.0.1',
+      '列出纸张规格。',
+      '使用简短句子。',
+      preference.content,
     ]) {
       expect(jsonEncode(saved), isNot(contains(private)));
+      expect(jsonEncode(profile.toJson()), isNot(contains(private)));
     }
 
+    final revised = OxPromptProfiles(
+      enabled: true,
+      profiles: const [
+        OxPromptProfile(
+          id: 'binding',
+          name: '装订核对',
+          version: 2,
+          blocks: [OxProfileBlock(key: 'system', content: '标出装订规格。')],
+        ),
+      ],
+      rules: [
+        OxProfileRule(
+          profileId: 'binding',
+          provider: config.id,
+          providerDefault: true,
+        ),
+      ],
+    );
+    expect(
+      await tester.runAsync(
+        () => app.savePromptProfiles('reader', profiles, revised),
+      ),
+      isTrue,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     final cold = OxAppProviders(persistence: disk);
@@ -252,6 +340,20 @@ void main() {
     expect(find.text('temperature  0.25'), findsOneWidget);
     expect(find.text('max_tokens  1234'), findsOneWidget);
     expect(find.text('reasoning_effort  high'), findsOneWidget);
+    final profileDetails = find.text('首次请求提示词配置');
+    expect(find.text('纸张核对 · v3'), findsNothing);
+    await tester.ensureVisible(profileDetails);
+    await tester.tap(profileDetails);
+    await tester.pumpAndSettle();
+    expect(find.text('纸张核对 · v3'), findsOneWidget);
+    expect(find.text('来源 匹配规则'), findsOneWidget);
+    expect(find.text('系统 · developer · 系统指令前'), findsOneWidget);
+    expect(find.text('写作风格 · user · 本轮输入前'), findsOneWidget);
+    expect(find.text('行为规则 · 已启用，本轮未加入'), findsOneWidget);
+    expect(find.text('装订核对 · v2'), findsNothing);
+    expect(find.text('列出纸张规格。'), findsNothing);
+    await tester.tap(profileDetails);
+    await tester.pumpAndSettle();
     final entry = find.text('首次请求常驻记忆');
     await tester.ensureVisible(entry);
     await tester.tap(entry);
@@ -287,6 +389,18 @@ void main() {
     expect(nextWire, isNot(contains(preference.content)));
     expect(nextWire, isNot(contains('纸张选择象牙色')));
     expect(coldRuntime.messages.last.firstCoreMemory!.sources, isEmpty);
+    expect(nextWire, contains('标出装订规格。'));
+    expect(nextWire, isNot(contains('列出纸张规格。')));
+    final nextProfile = coldRuntime.messages.last.firstPromptProfile!;
+    expect(nextProfile.profile!.id, 'binding');
+    expect(nextProfile.profile!.source, 'provider_default');
+    expect(
+      coldRuntime.messages
+          .firstWhere((m) => m.id == reply.id)
+          .firstPromptProfile!
+          .toJson(),
+      profile.toJson(),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

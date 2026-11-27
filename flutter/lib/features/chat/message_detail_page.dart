@@ -8,6 +8,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
+import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 
 class MessageDetailPage extends StatefulWidget {
   const MessageDetailPage({super.key, this.runtime, this.messageId});
@@ -200,6 +201,13 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         ),
         if (msg?.firstRequest case final params?)
           OxCard(child: FirstRequestParameters(params)),
+        if (msg != null && msg.hasPromptProfileDetails)
+          OxCard(
+            child: FirstRequestProfile(
+              msg.firstPromptProfile,
+              key: ValueKey(msg.id),
+            ),
+          ),
         if (msg != null && msg.firstCoreMemory != null)
           OxCard(child: FirstRequestMemory(widget.runtime!, msg)),
         if (msg != null && msg.characterBookSources.isNotEmpty)
