@@ -394,8 +394,13 @@ void main() {
         '${OxHarnessDigest.sha256Hex(runtime.activeSessionId)}',
       );
       expect(await ownerDir.exists(), isTrue);
-      final files = await ownerDir.list().where((e) => e is File).toList();
-      expect(files, hasLength(1));
+      final binding = configOf().binding;
+      final names = await ownerDir.list().map((e) => e.uri.pathSegments.last).toList();
+      expect(names, unorderedEquals(['$binding.json', '$binding.json.lock']));
+      final saved = jsonDecode(await File('${ownerDir.path}/$binding.json').readAsString()) as Map;
+      expect(saved['owner'], runtime.activeSessionId);
+      expect(saved['binding'], binding);
+      expect(saved['bridge'], bridge.createdSessions.single);
     });
   });
 }

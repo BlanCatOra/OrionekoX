@@ -311,13 +311,11 @@ void main() {
       const channel = MethodChannel('orionekox/file_picker');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final android = defaultTargetPlatform == TargetPlatform.android;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (defaultTargetPlatform == TargetPlatform.android) {
-          expect(call.method, 'openTranscript');
-          return file.copySync('${tmp.path}/picked').path;
-        }
-        expect(call.method, 'pickFiles');
-        expect(call.arguments['extensions'], contains('zip'));
+        calls.add(call);
+        if (android) return file.copySync('${tmp.path}/picked').path;
         return [file.path];
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -334,6 +332,8 @@ void main() {
         ),
       );
       await tester.runAsync(() => tester.tap(find.byTooltip('导入对话')));
+      expect(calls.single.method, android ? 'openTranscript' : 'pickFiles');
+      expect(calls.single.arguments, android ? null : {'allowMultiple': false});
       for (var i = 0; i < 100 && find.text('导入并打开').evaluate().isEmpty; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -365,6 +365,7 @@ void main() {
       expect(rt.messages[1].text, '第二版。');
       rt.switchSession(old);
       expect(rt.currentDraft, '未发送的本机草稿');
+      expect(file.existsSync(), isTrue);
       expect(File('${tmp.path}/picked').existsSync(), isFalse);
     },
     variant: const TargetPlatformVariant({

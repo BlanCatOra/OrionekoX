@@ -24,6 +24,8 @@ flutter build apk --debug --target-platform android-arm64
 
 ## 测试
 
+在 Linux 上先用同一份源码运行 `flutter build linux --release`，工具包测试会使用该构建中的 `libexec/ox-operit-worker`。如已构建 Debug 版，可将 `OX_TEST_OPERIT_WORKER` 设为对应可执行文件的绝对路径。
+
 在 `flutter/` 运行：
 
 ```sh
