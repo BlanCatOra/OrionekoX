@@ -130,6 +130,7 @@ class _SessionListPageState extends State<SessionListPage> {
         child: StatefulBuilder(
           builder: (context, update) {
             final doc = documents[selected];
+            final firstMessage = doc.rows.where((row) => row.user).firstOrNull ?? doc.rows.firstOrNull;
             final existing = runtime.importedTranscriptSession(
               agentId,
               doc.digest,
@@ -192,6 +193,15 @@ class _SessionListPageState extends State<SessionListPage> {
                         : '文件中有 ${doc.rows.length} 条消息',
                     style: theme.typography.bodyMuted,
                   ),
+                  if (firstMessage != null && existing == null) ...[
+                    SizedBox(height: theme.spacing.xs),
+                    Text(
+                      firstMessage.text.characters.take(120).toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body,
+                    ),
+                  ],
                   if (doc.previewNote.isNotEmpty)
                     Text(doc.previewNote, style: theme.typography.bodyMuted),
                   if (doc.operit) ...[
