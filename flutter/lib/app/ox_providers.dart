@@ -28,6 +28,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
 import 'package:orionekox/core/services/settings/ox_diagnostics_service.dart';
@@ -818,6 +819,32 @@ class OxAppProviders extends ChangeNotifier {
   bool _disposed = false;
   bool _suppressThemeSave = false;
   String? _lastCredentialError;
+  String? _appliedWorkflowImport;
+  String? workflowRestoreError;
+  void Function(Map<String, dynamic>?)? onWorkflowBackupRestored;
+
+  void _restoreWorkflowBackup(Map<String, dynamic>? state) {
+    final path = persistence?.filePath;
+    if (state == null || path == null || state[OxWorkflowBackup.pendingKey] == null) {
+      workflowRestoreError = null;
+      return;
+    }
+    final pending = state[OxWorkflowBackup.pendingKey];
+    if (pending is Map && _appliedWorkflowImport != null && pending['id'] == _appliedWorkflowImport) return;
+    try {
+      _appliedWorkflowImport = OxWorkflowBackup.recover(path, state);
+      workflowRestoreError = null;
+    } catch (_) {
+      workflowRestoreError = '备份已保存，工作流待恢复。请检查可用空间和写入权限后重试。';
+      return;
+    }
+    onWorkflowBackupRestored?.call(pending is Map && pending['chatSessions'] == true ? state : null);
+  }
+
+  void ensureWorkflowBackupRestored() {
+    _restoreWorkflowBackup(persistence?.loadSync());
+    if (workflowRestoreError case final String message) throw FormatException(message);
+  }
 
   /// 最近一次凭据加解密、密文校验或持久化失败原因；正常时为 null。
   String? get lastCredentialError => _lastCredentialError;
@@ -1149,9 +1176,11 @@ class OxAppProviders extends ChangeNotifier {
           OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap());
       if (themeController.hasCommittedSkin) state['motion'] = _motionState(_motion);
       OxMemoryStore.removeInternalStateFromBackup(state);
+      state.remove(OxWorkflowBackup.pendingKey);
       return state;
     },
     readMemory: memoryStore.backupSnapshot,
+    ensureWorkflows: ensureWorkflowBackupRestored,
   );
 
   /// Harness 服务。
@@ -2353,6 +2382,7 @@ class OxAppProviders extends ChangeNotifier {
     final data = svc?.loadSync();
     memoryStore.loadFromDisk(state: data);
     _restoreSettings(data);
+    _restoreWorkflowBackup(data);
     _lastCredentialError = svc?.lastVaultError;
     if (!_disposed) notifyListeners();
     if (svc != null && svc.hasPendingUnlock) {
@@ -2361,12 +2391,13 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   /// 异步恢复磁盘状态并完成 Keystore 密文解封与旧明文迁移。
-  Future<void> restoreFromDiskAsync() async {
+  Future<void> restoreFromDiskAsync({bool restoreWorkflows = true}) async {
     final svc = persistence;
     if (svc == null) return;
     final data = await svc.load();
     memoryStore.loadFromDisk(state: data);
     _restoreSettings(data);
+    if (restoreWorkflows) _restoreWorkflowBackup(data);
     _lastCredentialError = svc.lastVaultError;
     if (!_disposed) notifyListeners();
   }
@@ -2806,6 +2837,9 @@ class OxAppProviders extends ChangeNotifier {
     bool? onboardingCompletedOverride,
   }) {
     final existing = persistence?.loadSync() ?? <String, dynamic>{};
+    if (existing[OxWorkflowBackup.pendingKey] case final Map pending) {
+      if (pending['id'] == _appliedWorkflowImport) existing.remove(OxWorkflowBackup.pendingKey);
+    }
     final effectiveProviders = providersOverride ?? _providers;
     final effectiveAgents = agentsOverride ?? _agents;
     final effectiveMcp = mcpServersOverride ?? _mcpServers;
@@ -2922,20 +2956,31 @@ class OxAppProviders extends ChangeNotifier {
   Future<OxVaultImportResult> importBackupJson(String rawJson) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
       final plan = await backupService.prepareDocument(rawJson);
+      if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
       var saved = false;
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
         final svc = persistence;
         if (svc != null) {
+          final current = svc.loadSync();
+          final workflowId = plan.workflows?.stage(merged, restoresChatSessions: plan.restoresChatSessions);
+          // 设置专项与旧归档保留上次尚待完成的 SQLite 恢复内容。
+          final pending = current[OxWorkflowBackup.pendingKey];
+          if (workflowId == null && pending is Map && pending['id'] != _appliedWorkflowImport) {
+            merged[OxWorkflowBackup.pendingKey] = pending;
+          }
           final importId = memoryStore.stageBackupImport(
             merged,
-            currentState: svc.loadSync(),
+            currentState: current,
             incomingMemory: plan.incomingMemory,
           );
           final res = await svc.importMergedState(merged);
           saved = true;
-          await restoreFromDiskAsync();
+          await restoreFromDiskAsync(restoreWorkflows: workflowId != null);
+          if (workflowId != null && workflowId != _appliedWorkflowImport) {
+            throw FormatException(workflowRestoreError ?? '备份已保存，工作流待恢复。');
+          }
           if (importId != null && !memoryStore.hasAppliedImport(importId)) {
             throw OxMemoryStorageException(
               '备份已保存，记忆待恢复。'
@@ -2951,6 +2996,7 @@ class OxAppProviders extends ChangeNotifier {
           }
           return res;
         }
+        if (plan.workflows != null) throw const FormatException('请打开本机资料目录后恢复工作流。');
         final hydrated = OxStateSecretCodec.hydrateLogicalState(
           merged,
           resolveMemoryValue: (_, rawVal) =>

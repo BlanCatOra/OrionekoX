@@ -43,6 +43,7 @@ Future<void> workflowWorker() async {
     seedInitialDemo: false,
     resumeHarness: false,
   );
+  providers.ensureWorkflowBackupRestored();
   final workflows = OxWorkflowRuntime(OxWorkflowStore.open(path), chat);
   await workflows.initialize(headless: true, readLegacy: () async => null);
   var visible = false;

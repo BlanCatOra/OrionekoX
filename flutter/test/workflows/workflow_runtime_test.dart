@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
@@ -186,6 +187,45 @@ void main() {
       'interrupted',
     );
     expect(chat.messages.where((r) => r.id == c.questionId), isEmpty);
+  });
+
+  test('传输中导入其他资料，新会话草稿和附件可用，原请求按原归属结束', () async {
+    final gate = Completer<void>();
+    answer = (r, _) async {
+      await gate.future;
+      await response(r, {'content': '目的端回执'});
+    };
+    final sourceDisk = OxPersistenceService(filePath: '${dir.path}/source/state.json');
+    sourceDisk.saveSync({
+      'agents': [{'id': 'book', 'name': '读书'}],
+      'chatSessions': [{'id': 'notes', 'agentId': 'book', 'title': '阅读笔记'}],
+      'chatDrafts': {'notes': '迁移过来的段落'},
+      'chatPendingAttachments': {
+        'notes': [{'id': 'p1', 'name': '书目.txt', 'kind': 'file', 'sizeLabel': '28 B'}],
+      },
+    });
+    final source = OxAppProviders(persistence: sourceDisk)..restoreFromDisk();
+    final db = OxWorkflowStore.open(sourceDisk.filePath);
+    addTearDown(() { db.close(); source.dispose(); });
+    db.save(name: '整理书目', agent: 'book', session: 'notes',
+      prompt: '整理书目', trigger: OxWorkflowTrigger.manual);
+    final archive = await source.backupService.exportDocument(OxBackupScope.all);
+    final active = chat.sendMessageWithActiveConfig('等待中的问题');
+    await waitFor(() => requests.length == 1);
+    final token = chat.activeOperationToken;
+    await app.importBackupJson(archive.json);
+    expect(chat.activeOperationToken, token);
+    expect(chat.activeSessionId, owner);
+    gate.complete();
+    expect(await active, isTrue);
+    expect(requests, hasLength(1));
+    expect(chat.messages.last.text, '目的端回执');
+    chat.switchSession('notes');
+    expect(chat.currentDraft, '迁移过来的段落');
+    expect(chat.pendingAttachments.single.name, '书目.txt');
+    expect(chat.messages, isEmpty);
+    chat.flushDraftNow();
+    expect(app.persistence!.loadSync()['chatPendingAttachments']['notes'], hasLength(1));
   });
 
   test('要求审批的工具只在所属会话获准执行，并按 tool 来源续轮', () async {

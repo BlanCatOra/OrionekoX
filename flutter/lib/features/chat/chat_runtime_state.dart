@@ -1125,8 +1125,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   String _streamingFullText = '';
   int _streamingCursor = 0;
 
-  bool _restoreFromPersistence() {
-    final data = _persistence?.loadSync();
+  bool _restoreFromPersistence([Map<String, dynamic>? saved]) {
+    final data = saved ?? _persistence?.loadSync();
     if (data == null || data.isEmpty) return false;
     final rawSessions = data['chatSessions'];
     if (rawSessions is! List<dynamic> || rawSessions.isEmpty) return false;
@@ -1179,19 +1179,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _pendingAttachments.clear();
     if (rawPending is Map<String, dynamic>) {
       for (final entry in rawPending.entries) {
-        final list = entry.value;
-        if (list is! List<dynamic>) continue;
-        final restored = <OxChatAttachment>[];
-        for (final item in list) {
-          if (item is! Map) continue;
-          try {
-            restored.add(
-              OxChatAttachment.fromJson(Map<String, dynamic>.from(item)),
-            );
-          } catch (_) {
-            // 单条损坏不影响其他附件恢复。
-          }
-        }
+        final restored = _readPendingAttachments(entry.value);
         if (restored.isNotEmpty) _pendingAttachments[entry.key] = restored;
       }
     }
@@ -1224,6 +1212,60 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
     return sessions.isNotEmpty;
+  }
+
+  List<OxChatAttachment> _readPendingAttachments(Object? list) {
+    final restored = <OxChatAttachment>[];
+    if (list is! List) return restored;
+    for (final item in list.whereType<Map>()) {
+      try {
+        restored.add(OxChatAttachment.fromJson(Map<String, dynamic>.from(item)));
+      } catch (_) {
+        // 单条损坏不影响其他附件恢复。
+      }
+    }
+    return restored;
+  }
+
+  /// 备份导入已提交。保留进行中消息对象和审批回调，新增会话立即供规则绑定。
+  void refreshWorkflowSessions(Map<String, dynamic> state) {
+    if (_disposed) return;
+    if (_activeOperationToken == null && _activeCompactToken == null && _pendingApprovals.isEmpty) {
+      final selected = activeSessionId;
+      final pendingDraft = _draftPersistTimer?.isActive == true ? currentDraft : null;
+      if (_restoreFromPersistence(state) && sessions.any((s) => s.id == selected)) {
+        activeSessionId = selected;
+        if (pendingDraft != null) saveDraft(pendingDraft);
+      }
+    } else {
+      final raw = state['chatSessions'];
+      if (raw is! List) return;
+      final byId = {for (final s in sessions) s.id: s};
+      for (final item in raw.whereType<Map<String, dynamic>>()) {
+        final session = OxChatSessionMeta.fromJson(item);
+        final old = byId[session.id];
+        if (old != null && old.agentId != session.agentId) continue;
+        if (old == null) {
+          sessions.add(session);
+          final drafts = state['chatDrafts'];
+          final draft = drafts is Map ? drafts[session.id] : null;
+          if (draft is String && draft.isNotEmpty) _drafts[session.id] = draft;
+          final pending = state['chatPendingAttachments'];
+          final attachments = _readPendingAttachments(pending is Map ? pending[session.id] : null);
+          if (attachments.isNotEmpty) _pendingAttachments[session.id] = attachments;
+        }
+        final existing = _sessionMessages.putIfAbsent(session.id, () => []);
+        final ids = {for (final message in existing) message.id};
+        final messages = state['chatMessages'];
+        final rows = messages is Map ? messages[session.id] : null;
+        if (rows is List) {
+          existing.insertAll(0, rows.whereType<Map<String, dynamic>>()
+              .where((row) => !ids.contains(row['id'])).map(OxChatMessage.fromJson));
+        }
+      }
+    }
+    _syncSelectionToAppProviders();
+    notifyListeners();
   }
 
   void _persistNow() {

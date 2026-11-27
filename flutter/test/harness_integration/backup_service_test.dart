@@ -106,7 +106,7 @@ void main() {
         'data': <String, dynamic>{
           'agents': <dynamic>[
             <String, dynamic>{'id': 'a1', 'name': '覆盖一'}, // 冲突
-            <String, dynamic>{'id': 'a3', 'name': '新增三'}, // 保留
+            <String, dynamic>{'id': 'a3', 'name': '新增三'}, // 备份新增
             <String, dynamic>{'name': '缺 id'}, // 缺失
           ],
         },
@@ -133,6 +133,7 @@ void main() {
       final result = service.preflight(backup);
       expect(result.ok, isTrue);
       expect(result.conflicts, 0);
+      expect(result.preservedLocal, 2);
       expect(result.needsConfirmation, isFalse);
     });
 

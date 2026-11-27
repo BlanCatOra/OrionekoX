@@ -48,6 +48,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     if (_started) return;
     _headless = headless;
     _started = true;
+    chat.appProviders?.onWorkflowBackupRestored = _backupRestored;
     chat.addListener(_onChatChanged);
     try {
       if (_acquire()) _recover();
@@ -68,6 +69,13 @@ class OxWorkflowRuntime extends ChangeNotifier {
       storageError = '无法读取工作流：$error';
     }
     if (!_closed) notifyListeners();
+  }
+
+  void _backupRestored(Map<String, dynamic>? state) {
+    if (_closed) return;
+    if (state != null) chat.refreshWorkflowSessions(state);
+    unawaited(automation.rearm(force: true));
+    notifyListeners();
   }
 
   void _recover() {
@@ -359,6 +367,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    if (chat.appProviders?.onWorkflowBackupRestored == _backupRestored) {
+      chat.appProviders?.onWorkflowBackupRestored = null;
+    }
     automation.close();
     if (_started) chat.removeListener(_onChatChanged);
     _release();

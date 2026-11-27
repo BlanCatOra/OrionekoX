@@ -197,10 +197,14 @@ class _BackupPageState extends State<BackupPage> {
         _lastDocument = document;
         _lastScopeLabel = choice == ExportScope.selectedAgent ? agent!.name : scope.label;
       });
-    } on OxMemoryStorageException catch (error) {
+    } catch (error) {
       if (mounted && revision == _exportRevision && widget.providers == providers) {
         setState(() {
-          _exportMessage = error.message;
+          _exportMessage = switch (error) {
+            OxMemoryStorageException() => error.message,
+            FormatException() => error.message,
+            _ => '无法读取备份资料，请检查可用空间和读取权限后重试。',
+          };
           _lastDocument = null;
         });
       }
@@ -353,8 +357,10 @@ class _BackupPageState extends State<BackupPage> {
     final ok = await OxDialog.confirm(
       context,
       title: '确认执行导入',
-      message: '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，'
-          '跳过 ${preflight.missingSources} 项缺失。',
+      message: [
+        '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
+        if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
+      ].join('\n'),
       confirmLabel: '开始导入',
       destructive: true,
     );
@@ -630,6 +636,8 @@ class _BackupPageState extends State<BackupPage> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                if (_preflight!.workflowSummary.isNotEmpty)
+                                  Text(_preflight!.workflowSummary, style: t.typography.body),
                                 if (_preflight!.photoCount > 0)
                                   OxBadge(
                                     label: '照片头像 ${_preflight!.photoCount} 张',

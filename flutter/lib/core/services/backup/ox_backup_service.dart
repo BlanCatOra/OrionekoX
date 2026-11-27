@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show compute;
 
 import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 /// 备份导出范围。
 enum OxBackupScope {
@@ -36,6 +37,7 @@ class OxBackupPreflight {
     this.entries = 0,
     this.photoCount = 0,
     this.missingPhotos = 0,
+    this.workflowSummary = '',
   });
 
   /// 预检是否通过。
@@ -57,6 +59,7 @@ class OxBackupPreflight {
   final int entries;
   final int photoCount;
   final int missingPhotos;
+  final String workflowSummary;
 
   /// 是否需要在导入前提示用户。
   bool get needsConfirmation => conflicts > 0 || missingSources > 0;
@@ -70,6 +73,7 @@ class OxBackupPreflight {
         'entries': entries,
         if (photoCount > 0) 'photoCount': photoCount,
         if (missingPhotos > 0) 'missingPhotos': missingPhotos,
+        if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
       };
 }
 
@@ -78,20 +82,22 @@ typedef OxBackupImportPlan = ({
   Map<String, dynamic> state,
   Map<String, dynamic>? incomingMemory,
   OxBackupAvatarPlan avatars,
+  OxWorkflowBackup? workflows,
+  bool restoresChatSessions,
 });
 typedef _ArchiveInput = ({
   String raw,
   Map<String, dynamic> current,
   String? statePath,
 });
-typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars});
+typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars, OxWorkflowBackup? workflows});
 
 /// 备份服务：导出快照、预检导入、执行导入。
 ///
 /// 事实来源是全局状态容器里的持久化数据；这里只负责选取范围、生成快照
 /// 与核对导入影响，不新增存储层。
 class OxBackupService {
-  OxBackupService({required this.readState, this.readMemory, String? statePath})
+  OxBackupService({required this.readState, this.readMemory, this.ensureWorkflows, String? statePath})
       : _avatars = OxBackupAvatars(statePath);
 
   final OxBackupAvatars _avatars;
@@ -99,12 +105,14 @@ class OxBackupService {
   /// 读取当前完整状态；由调用方注入，避免服务自己持有存储。
   final Map<String, dynamic> Function() readState;
   final Map<String, dynamic> Function()? readMemory;
+  final void Function()? ensureWorkflows;
 
   /// 按范围生成导出快照。
   ///
   /// 设备绑定密文绝不解封为明文导出；若状态中存在未封装明文凭据，导出时一律剥离。
   Map<String, dynamic> exportSnapshot(OxBackupScope scope, {String agentId = ''}) {
     final snapshot = _scopedSnapshot(scope, agentId);
+    _embedWorkflows(snapshot, _avatars.statePath);
     _embedPhotos(snapshot, _avatars);
     return snapshot;
   }
@@ -112,7 +120,8 @@ class OxBackupService {
   Future<OxBackupDocument> exportDocument(OxBackupScope scope, {String agentId = ''}) async {
     final snapshot = _scopedSnapshot(scope, agentId);
     final task = (snapshot: snapshot, statePath: _avatars.statePath);
-    if (_avatars.hasPhotos(snapshot['data'] as Map)) {
+    if (_avatars.hasPhotos(snapshot['data'] as Map) ||
+        (scope != OxBackupScope.settingsOnly && OxWorkflowBackup.exists(_avatars.statePath))) {
       return compute(_encodeDocument, task);
     }
     return _encodeDocument(task);
@@ -121,9 +130,16 @@ class OxBackupService {
   static OxBackupDocument _encodeDocument(
     ({Map<String, dynamic> snapshot, String? statePath}) task,
   ) {
+    _embedWorkflows(task.snapshot, task.statePath);
     final missing = _embedPhotos(task.snapshot, OxBackupAvatars(task.statePath));
     final json = jsonEncode(task.snapshot);
     return (json: json, size: utf8.encode(json).length, missingPhotos: missing);
+  }
+
+  static void _embedWorkflows(Map snapshot, String? path) {
+    if (snapshot['scope'] == OxBackupScope.settingsOnly.name) return;
+    final archive = OxWorkflowBackup.snapshot(path, owner: snapshot['agentId'] as String?);
+    if (archive != null) (snapshot['data'] as Map)[OxWorkflowBackup.key] = archive;
   }
 
   static int _embedPhotos(Map snapshot, OxBackupAvatars avatars) {
@@ -133,7 +149,9 @@ class OxBackupService {
   }
 
   Map<String, dynamic> _scopedSnapshot(OxBackupScope scope, String agentId) {
+    if (scope != OxBackupScope.settingsOnly) ensureWorkflows?.call();
     final state = OxStateSecretCodec.sanitizeForBackupExport(readState());
+    state..remove(OxWorkflowBackup.pendingKey)..remove(OxWorkflowBackup.key);
     if (state['mcpServers'] case final List servers) {
       state['mcpServers'] = [for (final s in servers.whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')];
     }
@@ -224,11 +242,25 @@ class OxBackupService {
 
     final current = readState();
     late OxBackupAvatarPlan avatars;
+    OxWorkflowBackup? workflow;
+    OxWorkflowBackupCounts? workflowCounts;
+    var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
       avatars = _avatars.inspect(data, current);
+      workflow = _workflows(decoded, data);
+      if (workflow != null) {
+        final filtered = _ownedChatData(current, data);
+        foreignSessions = filtered.foreign.length;
+        workflowCounts = workflow.preview(_avatars.statePath, {
+          for (final key in ['agents', 'chatSessions'])
+            key: _mergeValue(current[key], filtered.data[key] ?? current[key], [key]),
+        });
+      }
     } on FormatException catch (error) {
       return OxBackupPreflight(ok: false, message: error.message);
+    } on Exception {
+      return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
     var entries = avatars.count;
     var conflicts = 0;
@@ -249,18 +281,18 @@ class OxBackupService {
           }
         }
       }
+      final seen = <String>{};
       for (final item in incoming) {
         if (item is! Map) continue;
         entries++;
         final id = item['id']?.toString() ?? '';
         if (id.isEmpty) {
           missing++;
-        } else if (existingIds.contains(id)) {
+        } else if (seen.add(id) && existingIds.contains(id)) {
           conflicts++;
-        } else {
-          preserved++;
         }
       }
+      preserved += existingIds.difference(seen).length;
     }
 
     final memory = data['memoryStore'];
@@ -273,8 +305,23 @@ class OxBackupService {
       }
     }
 
+    var workflowSummary = '';
+    if (workflow != null && workflowCounts != null) {
+      final c = workflowCounts;
+      entries += c.rules + c.runs;
+      conflicts += c.replaces;
+      preserved += c.kept + foreignSessions;
+      workflowSummary = [
+        '工作流 ${workflow.rules.where((r) => r['deleted'] != true).length} 条，运行记录 ${workflow.runs.length} 条',
+        if (c.paused > 0) '导入后 ${c.paused} 条自动触发处于暂停状态',
+        if (c.unbound > 0) '${c.unbound} 条待绑定会话',
+        if (foreignSessions > 0) '$foreignSessions 个会话保留本机归属',
+        if (workflow.policy != null) '自动运行授权沿用本机设置',
+      ].join('，');
+    }
     return OxBackupPreflight(
       ok: true,
+      workflowSummary: workflowSummary,
       message: [
         '可导入 $entries 项',
         if (avatars.count > 0) '含 ${avatars.count} 张照片头像',
@@ -322,18 +369,20 @@ class OxBackupService {
       throw const FormatException('Agent 的停用工具列表格式有误');
     }
     _checkScope(parsed, data);
-    return (data: data, avatars: OxBackupAvatars(input.statePath).inspect(data, input.current));
+    return (data: data, avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
+      workflows: _workflows(parsed, data));
   }
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     final merged = Map<String, dynamic>.of(current);
-    final data = archive.data;
+    final data = archive.workflows == null ? archive.data : _ownedChatData(current, archive.data).data;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = readMemory!();
     }
     for (final entry in data.entries) {
       final key = entry.key.toString();
+      if (key == OxWorkflowBackup.key) continue;
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
@@ -342,14 +391,51 @@ class OxBackupService {
     return (
       state: merged,
       avatars: archive.avatars,
+      workflows: archive.workflows,
+      restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
       incomingMemory: incomingMemory is Map<String, dynamic>
           ? incomingMemory
           : null,
     );
   }
 
+  static OxWorkflowBackup? _workflows(Map envelope, Map data) =>
+      OxWorkflowBackup.decode(data[OxWorkflowBackup.key],
+        owner: envelope['scope'] == 'selectedAgent' ? envelope['agentId'] as String : null);
+
+  /// 两份资料可含同名会话 ID。已有会话的归属、聊天和附件一起保留。
+  static ({Map data, Set<String> foreign}) _ownedChatData(Map current, Map data) {
+    final local = OxWorkflowBackup.sessionOwners(current);
+    final incoming = OxWorkflowBackup.sessionOwners(data);
+    final foreign = {for (final e in incoming.entries)
+      if (local.containsKey(e.key) && local[e.key] != e.value) e.key};
+    if (foreign.isEmpty) return (data: data, foreign: foreign);
+    final filtered = Map.of(data);
+    filtered['chatSessions'] = [for (final row in data['chatSessions'] as List)
+      if (row is! Map || !foreign.contains(row['id'])) row];
+    for (final key in ['chatMessages', 'chatDrafts', 'chatPendingAttachments']) {
+      if (data[key] case final Map source) {
+        filtered[key] = Map.of(source)..removeWhere((id, _) => foreign.contains(id));
+      }
+    }
+    if (foreign.contains(data['sessionId']) || foreign.contains(data['activeChatSessionId'])) {
+      for (final key in ['agentId', 'sessionId', 'activeChatSessionId']) { filtered.remove(key); }
+    }
+    if (data['chatHarnessReplay'] case final Map replay) {
+      if (foreign.contains(replay['owner'])) filtered.remove('chatHarnessReplay');
+    }
+    return (data: filtered, foreign: foreign);
+  }
+
   static void _checkScope(Map envelope, Map data) {
+    if (data.containsKey(OxWorkflowBackup.pendingKey)) {
+      throw const FormatException('备份包含设备内部的恢复记录。');
+    }
     final scope = envelope['scope'];
+    if (data.containsKey(OxWorkflowBackup.key) &&
+        !OxBackupScope.values.any((value) => value.name == scope)) {
+      throw const FormatException('备份未注明有效的工作流范围。');
+    }
     if (scope == 'settingsOnly' &&
         data.keys.any((key) => !_settingKeys.contains(key))) {
       throw const FormatException('备份包含所选设置范围以外的数据');
@@ -360,7 +446,7 @@ class OxBackupService {
     final memory = data['memoryStore'];
     const invalid = FormatException('备份数据与所选 Agent 不符');
     if (selected is! String || selected.isEmpty ||
-        data.keys.any((key) => key != 'agents' && key != 'memoryStore')) {
+        data.keys.any((key) => key != 'agents' && key != 'memoryStore' && key != OxWorkflowBackup.key)) {
       throw invalid;
     }
     if (agents != null && (agents is! List ||

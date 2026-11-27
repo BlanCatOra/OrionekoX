@@ -679,6 +679,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _openWorkflows() {
     try {
+      widget.providers.ensureWorkflowBackupRestored();
       final workflows = widget.workflows ?? OxWorkflowRuntime(
         OxWorkflowStore.open(widget.providers.persistence?.filePath),
         _chatRuntime,
