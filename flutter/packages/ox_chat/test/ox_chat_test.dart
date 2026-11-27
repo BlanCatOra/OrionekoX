@@ -141,6 +141,49 @@ class SampleCard {
   });
 
   group('OxEditorialMarkdown & 组件', () {
+    testWidgets('管道表逐段写入时保留旧行、末行正文和单元格内的竖线', (tester) async {
+      Future<void> render(String text) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxEditorialMarkdown(text: text, theme: _testTheme(), streaming: true),
+          ),
+        ),
+      );
+      Finder cell(String text) => find.descendant(
+        of: find.byType(Table),
+        matching: find.text(text, findRichText: true),
+      );
+      await render('|');
+      expect(find.textContaining('|', findRichText: true), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      const prefix = '| Name | Qty |\n| --- | --- |\n| Pine | One |\n';
+      for (final tail in [
+        '|', '| Elm', '| Elm |', r'| Elm | A\|', r'| Elm | A\|B |',
+      ]) {
+        await render(prefix + tail);
+        expect(cell('Name'), findsWidgets);
+        expect(cell('Pine'), findsWidgets);
+        expect(cell('One'), findsWidgets);
+        if (tail.contains('Elm')) expect(cell('Elm'), findsWidgets);
+        if (tail.endsWith(r'\|')) expect(cell('A|'), findsWidgets);
+        if (tail.contains('B')) expect(cell('A|B'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      }
+      await render(r'| H\|1 | H2 |' '\n| --- | --- |\n' r'| `a\|b` | **c\|d** |');
+      for (final text in ['H|1', 'H2', 'a|b', 'c|d']) {
+        expect(cell(text), findsWidgets);
+      }
+      await render(r'| Left\|side | West |');
+      expect(find.text('Left|side', findRichText: true), findsWidgets);
+      expect(find.text('West', findRichText: true), findsWidgets);
+      await render('城市｜南港\n风向｜西南');
+      for (final text in ['城市', '南港', '风向', '西南']) {
+        expect(find.text(text, findRichText: true), findsWidgets);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('完整渲染标题、引用、列表、多列表格与带行号代码块', (tester) async {
       const sample = '''
 ## 架构审校结论

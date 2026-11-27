@@ -29,6 +29,7 @@ dependencies:
   archive: ^4.7.1
   hjson_dart: ^0.1.1
   yaml: ^3.1.4
+  url_launcher: ^6.3.2
   cached_network_image: ^4.0.7
   animations: ^3.0.0
   xterm3: ^6.4.0

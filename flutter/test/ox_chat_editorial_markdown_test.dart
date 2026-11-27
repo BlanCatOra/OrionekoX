@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -283,6 +285,61 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('点回复中的网页链接交给系统打开，失败时可复制地址', (tester) async {
+      final providers = OxAppProviders();
+      final chat = OxChatRuntimeController(appProviders: providers, seedInitialDemo: false);
+      addTearDown(providers.dispose);
+      addTearDown(chat.dispose);
+      const address = 'https://example.org/guide?item=2#dates';
+      chat.messages.add(
+        OxChatMessage(id: 'answer', isUser: false, text:
+            '参见 [索引手册]($address)，另有 [本地文件](file:///sample.txt)。'),
+      );
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final opened = <String>[];
+      var available = true;
+      String? copied;
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        expect(call.method, 'launch');
+        expect(call.arguments['useWebView'], isFalse);
+        opened.add(call.arguments['url'] as String);
+        return available;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(launcher, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: ChatWorkbenchPage(providers: providers, runtime: chat, showTopBar: false),
+      )));
+      await tester.pumpAndSettle();
+      final link = find.text('索引手册');
+      expect(opened, isEmpty);
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(opened, [address]);
+      available = false;
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text('无法打开网页'), findsOneWidget);
+      await tester.tap(find.text('复制网址'));
+      await tester.pumpAndSettle();
+      expect(copied, address);
+      chat.enterMultiSelect('answer');
+      await tester.pumpAndSettle();
+      final markdown = tester.widget<OxEditorialMarkdown>(find.byType(OxEditorialMarkdown));
+      expect(markdown.onTapLink, isNull);
+      expect(markdown.canOpenLink!('file:///sample.txt'), isFalse);
+      expect(markdown.canOpenLink!('relative/path'), isFalse);
+      expect(opened, [address, address]);
     });
 
     testWidgets('ChatWorkbenchPage 使用 OxEditorialMarkdown 渲染代码高亮、表格与流式光标', (

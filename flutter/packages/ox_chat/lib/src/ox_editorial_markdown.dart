@@ -59,12 +59,14 @@ class OxEditorialMarkdown extends StatelessWidget {
     required this.theme,
     this.streaming = false,
     this.onTapLink,
+    this.canOpenLink,
   });
 
   final String text;
   final OxEditorialMarkdownTheme theme;
   final bool streaming;
   final ValueChanged<String>? onTapLink;
+  final bool Function(String target)? canOpenLink;
 
   @override
   Widget build(BuildContext context) {
@@ -153,22 +155,33 @@ class OxEditorialMarkdown extends StatelessWidget {
 
       // 管道表
       if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
-        final tableLines = <String>[];
-        while (i < lines.length) {
-          final t = lines[i].trim();
-          if (t.startsWith('|') && t.endsWith('|')) {
-            tableLines.add(t);
-            i++;
+        final rows = <List<String>>[];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          final row = _pipeRow(lines[i].trim());
+          if (row.closed && row.cells.length >= 2) {
+            rows.add(row.cells);
+          } else if (rows.isNotEmpty && streaming && i == lines.length - 1 &&
+              row.cells.length <= rows.first.length) {
+            rows.add([
+              ...row.cells,
+              ...List.filled(rows.first.length - row.cells.length, ''),
+            ]);
           } else {
             break;
           }
+          i++;
         }
-        final table = _tryParsePipeTable(tableLines);
-        if (table != null) {
-          blocks.add(table);
-          continue;
+        if (rows.isEmpty) {
+          blocks.add(_MdParagraphBlock([lines[i++]]));
+        } else {
+          final hasHeader = rows.length >= 2 &&
+              rows[1].length == rows.first.length &&
+              rows[1].every((c) => _tableDivider.hasMatch(c));
+          blocks.add(_MdTableBlock(
+            headers: hasHeader ? rows.first : const [],
+            rows: hasHeader ? rows.sublist(2) : rows,
+          ));
         }
-        blocks.add(_MdParagraphBlock(tableLines));
         continue;
       }
 
@@ -268,35 +281,34 @@ class OxEditorialMarkdown extends StatelessWidget {
     return null;
   }
 
-  _MdTableBlock? _tryParsePipeTable(List<String> lines) {
-    if (lines.isEmpty) return null;
-    final parsed = <List<String>>[];
-    var hasSeparator = false;
-    var separatorIdx = -1;
+  static final _tableDivider = RegExp(r'^:?-{2,}:?$');
 
-    for (var idx = 0; idx < lines.length; idx++) {
-      final raw = lines[idx];
-      final cells = raw
-          .substring(1, raw.length - 1)
-          .split('|')
-          .map((e) => e.trim())
-          .toList(growable: false);
-      if (cells.length < 2) return null;
-      if (cells.every((c) => RegExp(r'^:?-{2,}:?$').hasMatch(c))) {
-        hasSeparator = true;
-        separatorIdx = idx;
-        continue;
+  ({List<String> cells, bool closed}) _pipeRow(String line) {
+    final cells = <String>[];
+    final cell = StringBuffer();
+    var start = 1;
+    var closed = false;
+    for (var pipe = line.indexOf('|', start); pipe >= 0; pipe = line.indexOf('|', start)) {
+      var slashStart = pipe;
+      while (slashStart > start && line.codeUnitAt(slashStart - 1) == 0x5c) {
+        slashStart--;
       }
-      parsed.add(cells);
+      if ((pipe - slashStart).isOdd) {
+        cell.write(line.substring(start, pipe - 1));
+        cell.write('|');
+      } else {
+        cell.write(line.substring(start, pipe));
+        cells.add(cell.toString().trim());
+        cell.clear();
+        closed = pipe == line.length - 1;
+      }
+      start = pipe + 1;
     }
-    if (parsed.isEmpty) return null;
-    if (hasSeparator && separatorIdx == 1 && parsed.length >= 2) {
-      return _MdTableBlock(
-        headers: parsed.first,
-        rows: parsed.sublist(1),
-      );
+    if (!closed) {
+      cell.write(line.substring(start));
+      cells.add(cell.toString().trim());
     }
-    return _MdTableBlock(headers: const <String>[], rows: parsed);
+    return (cells: cells, closed: closed);
   }
 
   Widget _buildBlockWidget(
@@ -1057,6 +1069,11 @@ class OxEditorialMarkdown extends StatelessWidget {
       } else if (labelEnd >= 0) {
         final label = line.substring(start + 1, labelEnd - 1);
         final url = syntax.linkTarget(labelEnd, end);
+        if (canOpenLink != null && !canOpenLink!(url)) {
+          spans.add(TextSpan(text: label));
+          cursor = end;
+          continue;
+        }
         final linkStyle = style.copyWith(
           color: theme.accentColor,
           fontWeight: FontWeight.w500,
@@ -1068,9 +1085,12 @@ class OxEditorialMarkdown extends StatelessWidget {
             WidgetSpan(
               alignment: PlaceholderAlignment.baseline,
               baseline: TextBaseline.alphabetic,
-              child: GestureDetector(
-                onTap: () => onTapLink!(url),
-                child: Text(label, style: linkStyle),
+              child: Semantics(
+                link: true,
+                child: InkWell(
+                  onTap: () => onTapLink!(url),
+                  child: Text(label, style: linkStyle),
+                ),
               ),
             ),
           );

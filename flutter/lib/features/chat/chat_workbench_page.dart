@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -1940,11 +1941,61 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  static final _invalidWebTarget = RegExp(r'[\x00-\x1f\x7f\\]');
+
+  static Uri? _webAddress(String target) {
+    if (_invalidWebTarget.hasMatch(target)) return null;
+    final uri = Uri.tryParse(target);
+    if (uri == null || !uri.isScheme('https') && !uri.isScheme('http') ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+    return uri;
+  }
+
+  Future<void> _openReplyLink(String target) async {
+    final uri = _webAddress(target);
+    if (uri == null || _runtime.multiSelect) return;
+    final session = _runtime.activeSessionId;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on Exception {
+      // 系统没有可用的网页处理程序时，仍可复制地址。
+    }
+    if (!mounted || session != _runtime.activeSessionId ||
+        ModalRoute.isCurrentOf(context) == false) return;
+    await OxSheet.show<void>(
+      context,
+      title: '无法打开网页',
+      child: Builder(builder: (sheet) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SelectableText(uri.toString()),
+          SizedBox(height: OxThemeScope.of(sheet).spacing.md),
+          OxButton(
+            label: '复制网址',
+            icon: Icons.copy_rounded,
+            onPressed: () async {
+              try {
+                await Clipboard.setData(ClipboardData(text: uri.toString()));
+              } on Exception {
+                if (sheet.mounted) OxToast.show(sheet, '复制失败，请重试');
+                return;
+              }
+              if (sheet.mounted) Navigator.pop(sheet);
+            },
+          ),
+        ],
+      )),
+    );
+  }
+
   Widget _buildReply(OxThemeTokens t, String text, {required bool streaming}) {
     final c = t.colors;
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
+      canOpenLink: (target) => _webAddress(target) != null,
+      onTapLink: _runtime.multiSelect ? null : _openReplyLink,
       streaming: streaming,
       theme: OxEditorialMarkdownTheme(
         bodyStyle: t.typography.resolvedBodyReading.copyWith(
