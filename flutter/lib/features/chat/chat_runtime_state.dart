@@ -1228,18 +1228,26 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void updateActiveSessionBinding({String? agentId, String? modelOverride}) {
-    if (agentId != null && agentId.trim().isNotEmpty) {
-      if (activeSession.agentId != agentId.trim()) {
-        _expirePendingApprovalsForSession(activeSession.id);
-        activeSession.memoryScope = OxHarnessMemoryScope.off;
-        activeSession.memoryBinding = '';
-        activeSession.agentId = agentId.trim();
-        _checkReplayOwnership();
+    final session = activeSession;
+    if (modelOverride != null) {
+      session.modelOverride = modelOverride.trim();
+    }
+    final nextAgent = agentId?.trim();
+    if (nextAgent != null && nextAgent.isNotEmpty) {
+      if (session.agentId != nextAgent) {
+        _expirePendingApprovalsForSession(session.id);
+        session.memoryScope = OxHarnessMemoryScope.off;
+        session.memoryBinding = '';
+        session.agentId = nextAgent;
+        if (_harnessSessionId == session.id) {
+          _interruptReboundHarnessTurn(session.id);
+        } else if (streamingSessionId == session.id &&
+            _activeOperationToken != null) {
+          _streamingTarget?._closePendingToolResults();
+          stopStream();
+        }
       }
       _appProviders?.setAgent(activeSession.agentId);
-    }
-    if (modelOverride != null) {
-      activeSession.modelOverride = modelOverride.trim();
     }
     _persistNow();
     notifyListeners();
@@ -2280,6 +2288,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _checkReplayOwnership() {
     final replay = _harnessReplay;
     if (replay == null || _matchesReplayOwner(replay)) return;
+    _interruptReboundHarnessTurn(replay.owner);
+  }
+
+  void _interruptReboundHarnessTurn(String owner) {
     _activeHarnessCall?.detach();
     final reply = _harnessReply;
     final token = _activeStreamToken;
@@ -2287,11 +2299,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       _forgetReplay();
       return;
     }
-    const reason = '会话的 Agent 或桥接连接已更改，原远端轮次的结果未确认。';
+    const reason = '会话的 Agent 或桥接连接已更改，原轮次的结果未确认。';
     reply.deliveryState = 'interrupted';
     reply.harnessError = reason;
     reply._closePendingToolResults();
-    _setSessionError(replay.owner, reason);
+    _setSessionError(owner, reason);
     _forgetReplay(invalidate: true);
     _clearHarnessTurn(token);
     _dirtyHarnessTerminal = !_persistSafely();

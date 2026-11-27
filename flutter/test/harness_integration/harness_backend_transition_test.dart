@@ -256,43 +256,78 @@ void main() {
       expect(requests, 0);
     });
 
-    test('API 进行中切到 Harness 被拒绝', () async {
-      final holdServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => holdServer.close(force: true));
-      final hold = Completer<void>();
-      holdServer.listen((request) async {
-        await request.drain<void>();
-        request.response.headers.contentType = ContentType(
-          'text',
-          'event-stream',
-        );
-        request.response.write(
-          'data: {"choices":[{"delta":{"content":"part"}}]}\n\n',
-        );
-        await request.response.flush();
-        await hold.future;
-        await request.response.close();
-      });
-      providers.upsertProvider(
-        OxProviderConfig(
-          id: 'p',
-          name: 'Test',
-          endpoint: 'http://127.0.0.1:${holdServer.port}/v1',
-          models: const <String>['test'],
-          selectedModel: 'test',
-        ),
+    for (final rebindOrigin in [false, true]) {
+      test(
+        rebindOrigin ? '同一会话改绑 Harness 先中止旧回复再发送' : '另一会话仍在生成时不抢占其请求',
+        () async {
+          final holdServer = await HttpServer.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          addTearDown(() => holdServer.close(force: true));
+          final hold = Completer<void>();
+          addTearDown(() {
+            if (!hold.isCompleted) hold.complete();
+          });
+          holdServer.listen((request) async {
+            await request.drain<void>();
+            request.response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+            );
+            request.response.bufferOutput = false;
+            request.response.write(
+              'data: {"choices":[{"delta":{"content":"part"}}]}\n\n',
+            );
+            await request.response.flush();
+            await hold.future;
+            request.response.write('data: [DONE]\n\n');
+            await request.response.close();
+          });
+          providers.upsertProvider(
+            OxProviderConfig(
+              id: 'p',
+              name: 'Test',
+              endpoint: 'http://127.0.0.1:${holdServer.port}/v1',
+              models: const <String>['test'],
+              selectedModel: 'test',
+            ),
+          );
+
+          final origin = runtime.activeSessionId;
+          final firstText = Completer<void>();
+          void checkText() {
+            if (!firstText.isCompleted &&
+                runtime.messagesOf(origin).lastOrNull?.text == 'part') {
+              firstText.complete();
+            }
+          }
+
+          runtime.addListener(checkText);
+          final send = runtime.sendMessageWithActiveConfig('api hold');
+          try {
+            await firstText.future.timeout(const Duration(seconds: 5));
+          } finally {
+            runtime.removeListener(checkText);
+          }
+          if (!rebindOrigin) runtime.createSession('另一对话', agentId: 'api');
+          runtime.updateActiveSessionBinding(agentId: 'h');
+          final accepted = await runtime.sendMessageWithActiveConfig('harness');
+          hold.complete();
+          await send;
+
+          expect(accepted, rebindOrigin);
+          expect(harness.turns, rebindOrigin ? 1 : 0);
+          if (rebindOrigin) {
+            expect(runtime.messagesOf(origin)[1].text, 'part');
+            expect(runtime.messagesOf(origin)[1].deliveryState, 'interrupted');
+          } else {
+            expect(runtime.messages, isEmpty);
+            expect(runtime.messagesOf(origin).last.text, 'part');
+          }
+        },
       );
-
-      final send = runtime.sendMessageWithActiveConfig('api hold');
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      runtime.updateActiveSessionBinding(agentId: 'h');
-      final accepted = await runtime.sendMessageWithActiveConfig('harness');
-      hold.complete();
-      await send;
-
-      expect(accepted, isFalse);
-      expect(harness.turns, 0);
-    });
+    }
 
     test('Harness 进行中切到 API 被拒绝', () async {
       runtime.updateActiveSessionBinding(agentId: 'h');

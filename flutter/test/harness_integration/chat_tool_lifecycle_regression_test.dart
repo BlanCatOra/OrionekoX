@@ -94,6 +94,27 @@ void main() {
       model: 'model-a',
     );
 
+    OxAgentSummary remoteAgent(int port) => OxAgentSummary(
+      id: 'remote',
+      name: '远端助手',
+      harness: 'claude',
+      harnessEndpoint: 'http://127.0.0.1:$port',
+      harnessAuthType: 'none',
+    );
+
+    void writeLookup(HttpResponse response, int index) {
+      writeSseDelta(response, {
+        'tool_calls': [
+          {
+            'index': 0,
+            'id': 'lookup-$index',
+            'type': 'function',
+            'function': {'name': toolName, 'arguments': '{}'},
+          },
+        ],
+      });
+    }
+
     Future<void> replyToTurn(
       HttpRequest request,
       int index,
@@ -108,16 +129,7 @@ void main() {
       if (last['role'] == 'tool') {
         writeSseDelta(request.response, {'content': '已处理'});
       } else {
-        writeSseDelta(request.response, {
-          'tool_calls': [
-            {
-              'index': 0,
-              'id': 'lookup-$index',
-              'type': 'function',
-              'function': {'name': toolName, 'arguments': '{}'},
-            },
-          ],
-        });
+        writeLookup(request.response, index);
       }
       request.response.write('data: [DONE]\n\n');
       await request.response.close();
@@ -126,8 +138,9 @@ void main() {
     void register(
       OxAppProviders app,
       OxToolPolicy policy,
-      List<String> owners,
-    ) {
+      List<String> owners, {
+      Future<void> Function()? duringCall,
+    }) {
       app.toolRegistry.upsert(
         OxToolSpec(
           name: toolName,
@@ -138,6 +151,7 @@ void main() {
       );
       app.toolExecutor.registerContextHandler(toolName, (_, context) async {
         owners.add(context!.agentId);
+        if (duringCall != null) await duringCall();
         return '找到目录记录';
       });
     }
@@ -287,6 +301,320 @@ void main() {
       expect(system, isNot(contains('下一轮才生效的资料')));
       expect(system, isNot(contains('`$toolName`')));
     });
+
+    for (final policy in [OxToolPolicy.auto, OxToolPolicy.ask]) {
+      test('收到 SSE 工具调用前同一会话改绑，旧轮释放且不交付 ${policy.key}', () async {
+        final firstDelta = Completer<void>();
+        final release = Completer<void>();
+        final owners = <String>[];
+        var requests = 0;
+        final h = await createHarness((request, index, body) async {
+          requests++;
+          if (index > 1) {
+            await replyToTurn(request, index, body);
+            return;
+          }
+          final response = request.response;
+          response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+          response.bufferOutput = false;
+          writeSseDelta(response, {'content': 'A 已开始'});
+          await response.flush();
+          await release.future;
+          try {
+            writeLookup(response, index);
+            response.write('data: [DONE]\n\n');
+            await response.close();
+          } on IOException {
+            // 客户端已断开旧请求。
+          }
+        });
+        register(h.providers, policy, owners);
+        h.providers.upsertAgent(second.copyWith(disabledTools: {toolName}));
+        h.runtime.addListener(() {
+          if (!firstDelta.isCompleted &&
+              h.runtime.messages.lastOrNull?.text == 'A 已开始') {
+            firstDelta.complete();
+          }
+        });
+        final old = h.runtime.sendMessageWithActiveConfig('A 查目录');
+        await firstDelta.future.timeout(const Duration(seconds: 3));
+        final reply = h.runtime.messages.last;
+        h.runtime.updateActiveSessionBinding(agentId: second.id);
+        release.complete();
+        await old;
+        expect(requests, 1);
+        expect(owners, isEmpty);
+        expect(reply.approvalStatus, isNull);
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.text, 'A 已开始');
+        expect(reply.toolChain, isEmpty);
+        expect(h.runtime.activeOperationToken, isNull);
+      });
+    }
+
+    test('切换并改绑另一聊天时，原会话继续原 Agent 的工具轮次', () async {
+      final received = Completer<void>();
+      final release = Completer<void>();
+      final owners = <String>[];
+      var requests = 0;
+      final h = await createHarness((request, index, body) async {
+        requests++;
+        if (index == 1) {
+          received.complete();
+          await release.future;
+        }
+        await replyToTurn(request, index, body);
+      });
+      register(h.providers, OxToolPolicy.auto, owners);
+      h.providers.upsertAgent(second.copyWith(disabledTools: {toolName}));
+      final first = h.runtime.activeSessionId;
+      final sending = h.runtime.sendMessageWithActiveConfig('继续 A');
+      await received.future;
+      final originalToken = h.runtime.activeOperationToken;
+      h.runtime.updateActiveSessionBinding(
+        agentId: ' agent_a ',
+        modelOverride: 'model-a',
+      );
+      expect(h.runtime.activeOperationToken, same(originalToken));
+      h.runtime.createSession('另一个聊天', agentId: 'agent_a');
+      h.runtime.updateActiveSessionBinding(agentId: second.id);
+      release.complete();
+      await sending;
+      expect(owners, ['agent_a']);
+      expect(requests, 2);
+      expect(h.runtime.messagesOf(first).last.text, '已处理');
+      expect(h.runtime.messages, isEmpty);
+    });
+
+    test('远端 Harness 轮次回执前改绑，不再展示或提交旧审批', () async {
+      final received = Completer<void>();
+      final release = Completer<void>();
+      final flushed = Completer<void>();
+      final permission = Completer<void>();
+      final apiReceived = Completer<void>();
+      final releaseApi = Completer<void>();
+      final counts = <String, int>{};
+      const sessionId = 'oxs_0123456789abcdef';
+      const approvalId = '01010101010101010101010101010101';
+      final h = await createHarness((request, _, body) async {
+        final path = request.uri.path;
+        counts[path] = (counts[path] ?? 0) + 1;
+        if (path == '/v1/chat/completions') {
+          apiReceived.complete();
+          await releaseApi.future;
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+          writeSseDelta(request.response, {'content': 'B 的回复'});
+          request.response.write('data: [DONE]\n\n');
+        } else if (path == '/v1/sessions') {
+          request.response.statusCode = 201;
+          request.response.write(
+            jsonEncode({
+              'ok': true,
+              'session': {'session_id': sessionId},
+            }),
+          );
+        } else if (path.endsWith('/permissions/$approvalId')) {
+          request.response.write(jsonEncode({'ok': true}));
+          if (!permission.isCompleted) permission.complete();
+        } else if (path == '/v1/sessions/$sessionId/turns') {
+          received.complete();
+          await release.future;
+          try {
+            request.response.bufferOutput = false;
+            for (final record in [
+              {
+                'type': 'permission_request',
+                'approval_id': approvalId,
+                'title': '读取',
+                'detail': 'fixture.txt',
+              },
+              {'type': 'tool_call', 'id': 'remote-call', 'name': 'remote_read'},
+              {'type': 'done', 'text': 'A 的旧回复'},
+            ]) {
+              request.response.writeln(
+                jsonEncode({'session_id': sessionId, ...record}),
+              );
+            }
+            await request.response.close();
+          } on IOException {
+            // 已断开的首轮仍会尝试发出迟到的回执。
+          } finally {
+            flushed.complete();
+          }
+          return;
+        } else {
+          fail('意外的桥接请求 ${request.method} $path');
+        }
+        await request.response.close();
+      });
+      h.providers.upsertAgent(remoteAgent(h.server.port));
+      h.providers.upsertAgent(second);
+      h.runtime.updateActiveSessionBinding(agentId: 'remote');
+      await h.runtime.sendMessageWithActiveConfig('远端工具');
+      await received.future.timeout(const Duration(seconds: 3));
+      final old = h.runtime.messages.last;
+      var offered = false;
+      final settled = Completer<void>();
+      void observe() {
+        if (h.runtime.activeSession.agentId == second.id &&
+            !offered &&
+            h.runtime.harnessApprovalFor(old.id) != null) {
+          offered = true;
+          h.runtime.resolveApproval(old.id, OxApprovalStatus.approved);
+        }
+        if (old.deliveryState != 'streaming' && !settled.isCompleted) {
+          settled.complete();
+        }
+      }
+
+      h.runtime.addListener(observe);
+      h.runtime.updateActiveSessionBinding(agentId: second.id);
+      final newTurn = h.runtime.sendMessageWithActiveConfig('B 单独回答');
+      await Future.any([
+        apiReceived.future,
+        newTurn,
+      ]).timeout(const Duration(seconds: 3));
+      final newToken = h.runtime.activeOperationToken;
+      release.complete();
+      await flushed.future;
+      await settled.future.timeout(const Duration(seconds: 3));
+      if (offered) await permission.future.timeout(const Duration(seconds: 3));
+      h.runtime.resolveApproval(old.id, OxApprovalStatus.approved);
+      final retained =
+          newToken != null &&
+          identical(h.runtime.activeOperationToken, newToken) &&
+          h.runtime.messages.last.deliveryState == 'streaming';
+      releaseApi.complete();
+      final sent = await newTurn;
+      h.runtime.removeListener(observe);
+      expect(counts, {
+        '/v1/sessions': 1,
+        '/v1/sessions/$sessionId/turns': 1,
+        '/v1/chat/completions': 1,
+      });
+      expect(sent, isTrue);
+      expect(retained, isTrue);
+      expect(offered, isFalse);
+      expect(old.toolChain, isEmpty);
+      expect(old.deliveryState, 'interrupted');
+      expect(old.harnessError, contains('结果未确认'));
+      expect(old.text, isEmpty);
+      expect(h.runtime.messages.last.text, 'B 的回复');
+    });
+
+    for (final action in ['改绑', '先停止再改绑', '删除原会话']) {
+      test('「$action」后立即发往 Harness，已开始的 API 工具晚回仍归原轮', () async {
+        final toolStarted = Completer<void>();
+        final finishTool = Completer<void>();
+        final remoteStarted = Completer<void>();
+        final finishRemote = Completer<void>();
+        final counts = <String, int>{};
+        final owners = <String>[];
+        const bridge = 'oxs_0123456789abcdef';
+        final h = await createHarness((request, index, body) async {
+          final path = request.uri.path;
+          counts[path] = (counts[path] ?? 0) + 1;
+          if (path == '/v1/chat/completions') {
+            await replyToTurn(request, index, body);
+            return;
+          }
+          if (path == '/v1/sessions') {
+            request.response.statusCode = 201;
+            request.response.write(
+              jsonEncode({
+                'ok': true,
+                'session': {'session_id': bridge},
+              }),
+            );
+          } else if (path == '/v1/sessions/$bridge/turns') {
+            remoteStarted.complete();
+            await finishRemote.future;
+            request.response.writeln(
+              jsonEncode({
+                'type': 'done',
+                'session_id': bridge,
+                'text': '远端 B 已完成',
+              }),
+            );
+          } else {
+            fail('意外的桥接请求 ${request.method} $path');
+          }
+          await request.response.close();
+        });
+        register(
+          h.providers,
+          OxToolPolicy.auto,
+          owners,
+          duringCall: () {
+            toolStarted.complete();
+            return finishTool.future;
+          },
+        );
+        h.providers.upsertAgent(remoteAgent(h.server.port));
+        final origin = h.runtime.activeSessionId;
+        final oldSend = h.runtime.sendMessageWithActiveConfig('A 启动工具');
+        await toolStarted.future.timeout(const Duration(seconds: 3));
+        final oldReply = h.runtime.messages.last;
+        if (action == '删除原会话') {
+          h.runtime.createSession('B 的会话', agentId: 'remote');
+          h.runtime.deleteSession(origin);
+        } else {
+          if (action == '先停止再改绑') h.runtime.stopStream();
+          h.runtime.updateActiveSessionBinding(agentId: 'remote');
+        }
+
+        expect(await h.runtime.sendMessageWithActiveConfig('B 处理'), isTrue);
+        await remoteStarted.future.timeout(const Duration(seconds: 3));
+        final newReply = h.runtime.messages.last;
+        final newToken = h.runtime.activeOperationToken;
+        expect(newToken, isNotNull);
+        finishTool.complete();
+        await oldSend;
+        expect(h.runtime.activeOperationToken, same(newToken));
+        expect(newReply.deliveryState, 'streaming');
+        expect(oldReply.deliveryState, 'interrupted');
+        if (action == '改绑') {
+          expect(
+            oldReply.toolChain.single.resolvedOutcome,
+            OxToolCallOutcome.unconfirmed,
+          );
+        }
+        expect(
+          oldReply.toolChain.single.outputSummary,
+          isNot(contains('找到目录记录')),
+        );
+        final complete = Completer<void>();
+        h.runtime.addListener(() {
+          if (!complete.isCompleted && newReply.deliveryState != 'streaming') {
+            complete.complete();
+          }
+        });
+        finishRemote.complete();
+        await complete.future.timeout(const Duration(seconds: 3));
+        expect(counts, {
+          '/v1/chat/completions': 1,
+          '/v1/sessions': 1,
+          '/v1/sessions/$bridge/turns': 1,
+        });
+        expect(owners, ['agent_a']);
+        expect(newReply.deliveryState, 'sent');
+        expect(newReply.text, '远端 B 已完成');
+        expect(newReply.toolChain, isEmpty);
+        expect(h.runtime.activeOperationToken, isNull);
+        if (action == '删除原会话') {
+          expect(h.runtime.sessions.any((s) => s.id == origin), isFalse);
+          expect(h.runtime.messagesOf(origin), isEmpty);
+        }
+      });
+    }
 
     test('会话改绑使原审批过期，归档或缺失的 Agent 不能借用其他 Agent 发送', () async {
       var requests = 0;

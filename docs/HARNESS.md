@@ -89,3 +89,5 @@ Ox 的 Agent 提示词通过 App Server 的 `developerInstructions` 传入。
 ## 工具审批
 
 Codex、Antigravity 和 Grok Build 发起可审批的工具操作时，聊天会显示操作详情，可允许一次或拒绝。停止回复会撤销正在等待的审批。
+
+切换到其他聊天时，原轮次会继续在原会话中接收结果。给正在回复的会话更换 Agent 会中断该轮并关闭原审批。已经开始的工具可能继续运行，可在原主机核对结果。
