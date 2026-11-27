@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'attachments/ox_attachment_bytes.dart';
+
 enum OxPickOutcome {
   selected,
   cancelled,
@@ -25,6 +27,16 @@ class OxPickedFile {
 
   /// 平台提供私有临时副本时，在读取结束后释放它。
   final Future<void> Function()? releaseAfterRead;
+
+  Future<String> fingerprint() => readAttachmentDigest(
+    path: path,
+    expectedBytes: sizeBytes,
+    checkSize: (size) {
+      if (size > OxFilePickerService.maxAttachmentBytes) {
+        throw const FormatException('所选文件超过 16 MiB。');
+      }
+    },
+  );
 
   Future<String> readUtf8() async {
     var bytesRead = 0;

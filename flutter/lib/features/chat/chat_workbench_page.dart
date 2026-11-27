@@ -607,19 +607,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (selected) {
         final prefix = imagesOnly ? 'img' : 'att';
         final timestamp = DateTime.now().microsecondsSinceEpoch;
-        final saved = _runtime.addPendingAttachments(
-          [
-            for (final (index, file) in files.indexed)
-              OxChatAttachment.local(
-                id: '${prefix}_${timestamp}_$index',
-                name: file.name,
-                kind: imagesOnly ? OxAttachmentKind.image : null,
-                path: file.path,
-                bytes: file.sizeBytes,
-              ),
-          ],
-          session: owner,
-        );
+        final attachments = <OxChatAttachment>[];
+        for (final (index, file) in files.indexed) {
+          final digest = await file.fingerprint();
+          if (!mounted || !_runtime.sessions.contains(owner)) return;
+          attachments.add(OxChatAttachment.local(
+            id: '${prefix}_${timestamp}_$index',
+            name: file.name,
+            kind: imagesOnly ? OxAttachmentKind.image : null,
+            path: file.path,
+            bytes: file.sizeBytes,
+            sha256: digest,
+          ));
+        }
+        final saved = _runtime.addPendingAttachments(attachments, session: owner);
         if (!saved) return;
         message = imagesOnly
             ? '已添加 ${files.length} 张图片'
@@ -628,6 +629,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (!mounted || !identical(owner, _runtime.activeSession)) return;
       if (imagesOnly && selected) setState(() => _attachmentTrayOpen = false);
       if (message != null) OxToast.show(context, message);
+    } on Exception catch (error) {
+      if (mounted && identical(owner, _runtime.activeSession)) {
+        OxToast.show(context, error is FormatException ? error.message : '无法读取所选附件，请重新选择。');
+      }
     } finally {
       _pickingAttachment = false;
     }
@@ -2405,6 +2410,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 alignment: Alignment.centerRight,
                 child: _buildFollowUpActionPill(t, followUpAction),
               ),
+            ),
+          if (_runtime.pendingAttachments.isNotEmpty && !_runtime.activeAgentUsesHarness)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 4),
+              child: Text('UTF-8 文本 64 KiB/份 · 图片 12 MiB/张 · 合计 16 MiB',
+                  style: t.typography.resolvedTimestamp.copyWith(color: c.contentSecondary)),
             ),
           if (_runtime.pendingAttachments.isNotEmpty)
             Padding(

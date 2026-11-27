@@ -2,6 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
+
+import 'package:orionekox/core/design_tokens/ox_skin_importer.dart' show OxSkinAssetAuditor;
+import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +41,7 @@ part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
+part 'chat_api_attachments.dart';
 part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
@@ -2594,7 +2601,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final m in prior ?? const <OxChatMessage>[]) {
       if (!m.isModelHistory ||
           identical(m, retry) ||
-          !m.isUser && m.deliveryState == 'failed') {
+          m.deliveryState == 'failed' && (!m.isUser || m.attachments.isNotEmpty)) {
         continue;
       }
       if (m.text.trim().isEmpty && m.attachments.isEmpty) continue;
@@ -2620,14 +2627,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     history.add(<String, Object?>{
       'role': 'user',
       'content': petPayload ?? effectivePrompt,
-      if (pendingNow.isNotEmpty) '_attachments': pendingNow,
     });
-    if (retry == null && pendingNow.isNotEmpty) {
-      _pendingAttachments.remove(session.id);
-    }
-
-    await sendLiveSse(
+    return sendLiveSse(
       composer: composer,
+      consumePending: retry == null && pendingNow.isNotEmpty,
+      supportsImages: provider.capabilitiesForModel(model).supportsVision,
       inputSource: inputSource,
       target: session,
       workflow: backgroundTask,
@@ -2661,66 +2665,6 @@ class OxChatRuntimeController extends ChangeNotifier {
       timeoutSec: provider.timeoutSec,
       userAttachments: pendingNow,
     );
-    return true;
-  }
-
-  static Future<({List<Map<String, String>> images, String textAppendix})>
-  _encodeAttachmentsForModel(List<OxChatAttachment> attachments) async {
-    if (attachments.isEmpty) {
-      return (images: const <Map<String, String>>[], textAppendix: '');
-    }
-    final images = <Map<String, String>>[];
-    final textParts = <String>[];
-    for (final att in attachments) {
-      final path = att.path.trim();
-      if (path.isEmpty) continue;
-      final file = File(path);
-      if (!await file.exists()) continue;
-      final lower = '${att.name} $path'.toLowerCase();
-      final isImage = att.kind == OxAttachmentKind.image ||
-          att.mime.startsWith('image/') ||
-          lower.endsWith('.png') ||
-          lower.endsWith('.jpg') ||
-          lower.endsWith('.jpeg') ||
-          lower.endsWith('.webp') ||
-          lower.endsWith('.gif');
-      if (isImage) {
-        try {
-          final bytes = await file.readAsBytes();
-          if (bytes.isEmpty || bytes.length > 12 * 1024 * 1024) continue;
-          final mime = _resolveImageMime(att.mime, lower);
-          images.add(<String, String>{
-            'mime': mime,
-            'data': base64Encode(bytes),
-          });
-        } catch (_) {
-          // 读取异常时跳过坏文件，不中断整轮请求。
-        }
-      } else {
-        try {
-          final len = await file.length();
-          if (len > 0 && len <= 64 * 1024) {
-            final bytes = await file.readAsBytes();
-            final text = utf8.decode(bytes, allowMalformed: false).trim();
-            if (text.isNotEmpty) {
-              textParts.add('[附件: ${att.name}]\n$text');
-            }
-          }
-        } catch (_) {
-          // 非 UTF-8 二进制文件跳过文本内联。
-        }
-      }
-    }
-    return (images: images, textAppendix: textParts.join('\n\n'));
-  }
-
-  static String _resolveImageMime(String explicitMime, String lowerName) {
-    final trimmed = explicitMime.trim().toLowerCase();
-    if (trimmed.startsWith('image/')) return trimmed;
-    if (lowerName.endsWith('.png')) return 'image/png';
-    if (lowerName.endsWith('.webp')) return 'image/webp';
-    if (lowerName.endsWith('.gif')) return 'image/gif';
-    return 'image/jpeg';
   }
 
   // 附件文本、工具回执及内部提示会在协议阶段加入；只从原会话截取公开正文。
@@ -4097,7 +4041,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
-  Future<void> sendLiveSse({
+  Future<bool> sendLiveSse({
     OxChatComposerTurn? composer,
     OxChatInputSource inputSource = OxChatInputSource.chat,
     OxChatSessionMeta? target,
@@ -4117,23 +4061,25 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxProviderProtocol protocol = OxProviderRegistry.openAi,
     OxProviderRequestOptions? requestOptions,
     int? timeoutSec,
+    bool supportsImages = true,
+    bool consumePending = false,
     List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
     final originSession = target ?? activeSession;
     if (originSession.usesDesktopSettings) {
       _setSessionError(originSession.id, '电脑会话通过原 Harness 发送。');
       _notifySafely();
-      return;
+      return false;
     }
     if (inputSource == OxChatInputSource.desktopPet &&
         pet?._ownsSession(originSession) != true) {
-      return;
+      return false;
     }
     final trimmed = prompt.trim();
-    if (trimmed.isEmpty && userAttachments.isEmpty) return;
+    if (trimmed.isEmpty && userAttachments.isEmpty) return false;
     if (retryUser != null &&
         (!retryUser.isUser || !messagesOf(originSession.id).contains(retryUser))) {
-      return;
+      return false;
     }
     final providers = _appProviders;
     if (rules == null && providers != null) {
@@ -4145,31 +4091,31 @@ class OxChatRuntimeController extends ChangeNotifier {
       } on Exception catch (error) {
         _setSessionError(originSession.id,'无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error');
         _notifySafely();
-        return;
+        return false;
       }
     }
     if (_desktopSaving) {
       _setSessionError(originSession.id, '正在保存电脑消息，请稍后发送。');
       _notifySafely();
-      return;
+      return false;
     }
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {
       _setSessionError(originSession.id,'上一轮仍在进行，请等待结束或先停止。');
       _notifySafely();
-      return;
+      return false;
     }
     if (_activeCompactToken != null) {
       _setSessionError(originSession.id,'正在压缩上下文，请等待完成。');
       _notifySafely();
-      return;
+      return false;
     }
     final originSessionId = originSession.id;
     final draftAtSend = _drafts[originSessionId];
     if (!_composerCurrent(composer, originSession)) {
       _setSessionError(originSessionId, '引用草稿已更改，请核对后再发送。');
       _notifySafely();
-      return;
+      return false;
     }
     _sessionErrors.remove(originSessionId);
     final toolContext = (
@@ -4181,6 +4127,52 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 结束全过程都由它标识。停止时按令牌取消，准备阶段也立即生效。
     final operation = Object();
     _activeOperationToken = operation;
+    final selected = List<OxChatAttachment>.of(userAttachments);
+    final originAgent = originSession.agentId;
+    final revision = sessionSelectionRevision;
+    bool active() => !_disposed && identical(_activeOperationToken, operation);
+    final rows = [
+      ...?historyMessages,
+      if (historyMessages == null || historyMessages.isEmpty ||
+          selected.isNotEmpty && historyMessages.last['role'] != 'user')
+        {'role': 'user', 'content': trimmed},
+    ];
+    late final List<Map<String, dynamic>> initialMessages;
+    var verified = selected;
+    if (selected.isNotEmpty || rows.any((row) => row['_attachments'] is List)) {
+      try {
+        final prepared = await _ApiAttachments(supportsImages, protocol.id)
+            .prepareMessages(rows, selected, retry: retryUser != null, active: active);
+        initialMessages = prepared.messages;
+        verified = prepared.verified;
+        if (!active()) return false;
+        if (!sessions.contains(originSession) ||
+            originSession.agentId != originAgent ||
+            selected.isNotEmpty && (sessionSelectionRevision != revision ||
+                activeSessionId != originSessionId ||
+                (_appProviders != null && _appProviders.activeAgentById(originAgent) == null))) {
+          _releaseOperation(operation);
+          return false;
+        }
+        if (!_composerCurrent(composer, originSession) ||
+            consumePending && !listEquals(_pendingAttachments[originSessionId], selected) ||
+            inputSource == OxChatInputSource.chat && retryUser == null &&
+            voiceBound == null && _drafts[originSessionId] != draftAtSend) {
+          throw const FormatException('待发送内容已更改，请重新发送。');
+        }
+      } on FormatException catch (error) {
+        if (active()) {
+          _releaseOperation(operation);
+          _setSessionError(originSessionId, error.message);
+          _notifySafely();
+        }
+        return false;
+      } finally {
+        _cancelledOperations.remove(operation);
+      }
+    } else {
+      initialMessages = [for (final row in rows) _apiMessage(row, '', const [])];
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final list = _sessionMessages.putIfAbsent(
       originSessionId,
@@ -4195,7 +4187,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           rawMarkdown: trimmed,
           inputSource: inputSource,
           model: model?.trim() ?? '',
-          attachments: userAttachments,
+          attachments: verified,
         );
     if (retryUser == null) {
       if (userAttachments.isNotEmpty) userMsg._suppliedAttachmentCaption = suppliedCaption ?? trimmed.isNotEmpty;
@@ -4216,7 +4208,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           : rules,
     );
     list.add(reply);
-    if (voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
+    if (!consumePending && voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -4230,11 +4222,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     phase = OxStreamPhase.streaming;
     voiceBound?.call(reply, operation);
     // 聊天记录和本次消费的引用一并落盘。
-    if (!_commitComposer(composer)) {
+    if (!_commitComposer(consumePending ? null : composer)) {
       if (composer != null) {
         list.remove(reply);
         list.remove(userMsg);
         if (draftAtSend != null) _drafts.putIfAbsent(originSessionId, () => draftAtSend);
+      } else if (consumePending) {
+        userMsg.deliveryState = 'failed';
       }
       _abortOperation(
         operation: operation,
@@ -4244,53 +4238,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         sessionId: originSessionId,
         restoreAttachments: userAttachments,
       );
-      return;
+      return false;
     }
-    composer?.onAccepted();
+    if (!consumePending) composer?.onAccepted();
     if (retryUser == null && !inputSource.isBackground) onHumanTurnAccepted?.call(originSession.agentId);
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
-
-    final initialMessages = <Map<String, dynamic>>[];
-    if (historyMessages != null) {
-      for (final m in historyMessages) {
-        final rawAtts = m['_attachments'];
-        var content = m['content']?.toString() ?? '';
-        List<Map<String, String>>? encodedImages;
-        if (rawAtts is List<OxChatAttachment> && rawAtts.isNotEmpty) {
-          final encoded = await _encodeAttachmentsForModel(rawAtts);
-          if (!_ownsSseOperation(
-            operation: operation,
-            reqToken: reqToken,
-            sessionId: originSessionId,
-            reply: reply,
-          )) {
-            _cancelledOperations.remove(operation);
-            return;
-          }
-          if (encoded.textAppendix.isNotEmpty) {
-            content = content.trim().isEmpty
-                ? encoded.textAppendix
-                : '$content\n\n${encoded.textAppendix}';
-          }
-          if (encoded.images.isNotEmpty) {
-            encodedImages = encoded.images;
-          }
-        }
-        initialMessages.add(<String, dynamic>{
-          'role': m['role']?.toString() ?? 'user',
-          'content': content,
-          if (m['content_blocks'] is List)
-            'content_blocks': m['content_blocks'],
-          if (encodedImages != null)
-            'images': encodedImages
-          else if (m['images'] is List)
-            'images': m['images'],
-        });
-      }
-    } else {
-      initialMessages.add(<String, dynamic>{'role': 'user', 'content': trimmed});
-    }
 
     await _runSseLoopWithLifecycle(
       reply: reply,
@@ -4311,6 +4264,36 @@ class OxChatRuntimeController extends ChangeNotifier {
       operation: operation,
       reqToken: reqToken,
     );
+    if (consumePending && list.contains(userMsg) && sessions.contains(originSession)) {
+      if (reply.deliveryState == 'failed' || reply.deliveryState == 'interrupted') {
+        userMsg.deliveryState = 'failed';
+        _persistSafely();
+        _notifySafely();
+        return false;
+      }
+      final pending = _pendingAttachments[originSessionId];
+      if (pending != null) {
+        final remaining = pending.where((file) => !selected.contains(file)).toList();
+        if (remaining.isEmpty) {
+          _pendingAttachments.remove(originSessionId);
+        } else {
+          _pendingAttachments[originSessionId] = remaining;
+        }
+      }
+      final previousDraft = _drafts[originSessionId];
+      final currentComposer = _composerCurrent(composer, originSession);
+      if (currentComposer && previousDraft == draftAtSend) _drafts.remove(originSessionId);
+      if (!_commitComposer(currentComposer ? composer : null)) {
+        if (pending != null) _pendingAttachments[originSessionId] = pending;
+        if (previousDraft != null) _drafts[originSessionId] = previousDraft;
+        _setSessionError(originSessionId, '回复已收到，草稿状态保存失败。');
+        _notifySafely();
+        return false;
+      }
+      if (currentComposer) composer?.onAccepted();
+      _notifySafely();
+    }
+    return true;
   }
 
   /// 统一驱动 SSE 模型请求、多轮工具执行与异常/取消收尾。

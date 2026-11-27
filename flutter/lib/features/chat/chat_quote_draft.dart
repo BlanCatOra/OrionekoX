@@ -244,6 +244,12 @@ extension OxChatQuoteComposer on OxChatRuntimeController {
   ) {
     if (composer == null) return true;
     final draft = composer._quote;
+    final service = _persistence;
+    if (draft != null && service != null) {
+      final all = service.loadSync()['chatQuoteDrafts'];
+      final stored = _QuoteDraft.read(all is Map ? all[session.id] : null);
+      if (stored?.selection != draft.selection) return false;
+    }
     return composer.agent == session.agentId &&
         composer.session == session.id &&
         identical(_quoteDrafts[session.id], draft) &&

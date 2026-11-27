@@ -1,0 +1,181 @@
+part of 'chat_runtime_state.dart';
+
+class _ApiAttachments {
+  _ApiAttachments(this.vision, this.protocol);
+  final bool vision;
+  final String protocol;
+  int remaining = OxFilePickerService.maxAttachmentBytes;
+  static const textLimit = 64 * 1024;
+  static const imageLimit = 12 * 1024 * 1024;
+  static final _binaryName = RegExp(
+    r'\.(?:pdf|zip|gz|7z|rar|bin|exe|docx?|xlsx?|pptx?|mp[34]|wav|ogg)$',
+    caseSensitive: false,
+  );
+  static final _binaryMime = RegExp(
+    r'^(?:audio/|video/|application/(?:pdf|zip|gzip|x-7z-compressed|x-rar-compressed|vnd\.openxmlformats))',
+    caseSensitive: false,
+  );
+
+  Future<
+    ({List<OxChatAttachment> verified, List<Map<String, dynamic>> messages})
+  >
+  prepareMessages(
+    List<Map<String, Object?>> rows,
+    List<OxChatAttachment> selected, {
+    required bool retry,
+    required bool Function() active,
+  }) async {
+    final messages = [for (final row in rows) _apiMessage(row, '', const [])];
+    final current = await prepare(
+      selected,
+      historical: false,
+      requireFingerprint: retry,
+      active: active,
+    );
+    if (selected.isNotEmpty) {
+      messages.last = _apiMessage(rows.last, current.text, current.images);
+    }
+
+    // 本轮使用的字节优先计入请求预算，然后从最近的历史附件开始补入原件。
+    for (var i = rows.length - 1; i >= 0 && active() && remaining > 0; i--) {
+      final old = rows[i]['_attachments'];
+      if (old is! List<OxChatAttachment> ||
+          old.isEmpty ||
+          (i == rows.length - 1 && selected.isNotEmpty)) {
+        continue;
+      }
+      final encoded = await prepare(
+        old,
+        historical: true,
+        requireFingerprint: true,
+        active: active,
+      );
+      messages[i] = _apiMessage(rows[i], encoded.text, encoded.images);
+    }
+    return (verified: current.files, messages: messages);
+  }
+
+  Future<
+    ({
+      List<OxChatAttachment> files,
+      List<Map<String, String>> images,
+      String text,
+    })
+  >
+  prepare(
+    List<OxChatAttachment> files, {
+    required bool historical,
+    required bool requireFingerprint,
+    required bool Function() active,
+  }) async {
+    final verified = <OxChatAttachment>[];
+    final images = <Map<String, String>>[];
+    final snippets = <String>[];
+    for (final file in files) {
+      if (!active()) break;
+      try {
+        if (requireFingerprint && file.sha256.isEmpty) {
+          throw const FormatException('旧记录缺少原件校验信息，请重新选择。');
+        }
+        final image =
+            file.kind == OxAttachmentKind.image ||
+            file.mime.startsWith('image/');
+        if (image && !vision) {
+          throw const FormatException('当前模型未启用视觉输入，请更换模型或移除图片。');
+        }
+        if (!image &&
+            (file.kind == OxAttachmentKind.audio ||
+                _binaryMime.hasMatch(file.mime) ||
+                _binaryName.hasMatch(file.name))) {
+          throw const FormatException('此类文件无法直接发送，请选择 UTF-8 文本或图片。');
+        }
+        final content = BytesBuilder(copy: false);
+        final digest = await readAttachmentDigest(
+          path: file.path,
+          expectedBytes: file.bytes,
+          active: active,
+          onChunk: content.add,
+          checkSize: (size) {
+            if (size == 0) throw const FormatException('文件为空，请移除或重新选择。');
+            if (image && size > imageLimit) {
+              throw const FormatException('每张图片最多 12 MiB。');
+            }
+            if (!image && size > textLimit) {
+              throw const FormatException('每份 UTF-8 文本最多 64 KiB，可选取节选。');
+            }
+            if (size > remaining) {
+              throw const FormatException('本轮附件合计最多 16 MiB，请分次发送。');
+            }
+          },
+        );
+        if (!active()) break;
+        if (file.sha256.isNotEmpty && digest != file.sha256) {
+          throw const FormatException('本机文件内容已更改，请重新选择。');
+        }
+        final bytes = content.takeBytes();
+        var mime = file.mime;
+        if (image) {
+          final type = OxSkinAssetAuditor.wallpaperMime(bytes);
+          if (!const {
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+            'image/gif',
+          }.contains(type)) {
+            throw const FormatException('无法识别图片格式，请使用 PNG、JPEG 或 WebP。');
+          }
+          if (protocol == 'gemini' && type == 'image/gif') {
+            throw const FormatException('此接口的图片输入支持 PNG、JPEG 或 WebP。');
+          }
+          mime = type!;
+          images.add({'mime': mime, 'data': base64Encode(bytes)});
+        } else {
+          String text;
+          try {
+            text = utf8.decode(bytes);
+          } on FormatException {
+            throw const FormatException('请选择 UTF-8 编码的文本。');
+          }
+          if (text.isEmpty || !OxWorkspaceDocuments.isTextContent(text)) {
+            throw const FormatException('文件没有可发送的 UTF-8 正文。');
+          }
+          snippets.add('[附件: ${file.name}]\n$text');
+        }
+        remaining -= bytes.length;
+        verified.add(
+          file.copyWith(bytes: bytes.length, sha256: digest, mime: mime),
+        );
+      } on Exception catch (error) {
+        if (!historical) {
+          final detail = error is FormatException
+              ? error.message
+              : '无法读取文件，请重新选择。';
+          throw FormatException('${file.name}：$detail');
+        }
+      }
+    }
+    return (files: verified, images: images, text: snippets.join('\n\n'));
+  }
+}
+
+Map<String, dynamic> _apiMessage(
+  Map<String, Object?> message,
+  String appendix,
+  List<Map<String, String>> images,
+) {
+  final body = message['content']?.toString() ?? '';
+  return {
+    'role': message['role']?.toString() ?? 'user',
+    'content': appendix.isEmpty
+        ? body
+        : body.isEmpty
+        ? appendix
+        : '$body\n\n$appendix',
+    if (message['content_blocks'] is List)
+      'content_blocks': message['content_blocks'],
+    if (images.isNotEmpty)
+      'images': images
+    else if (message['images'] is List)
+      'images': message['images'],
+  };
+}

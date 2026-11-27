@@ -54,6 +54,15 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  Future<void> waitForFiles(WidgetTester tester, String owner, int count) async {
+    for (int i = 0; i < 100 && runtime.draftAttachmentCount(owner) != count; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 8)));
+      await tester.pump();
+    }
+    expect(runtime.draftAttachmentCount(owner), count);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> showChat(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -126,7 +135,7 @@ void main() {
           (File('${directory.path}/$name')..writeAsBytesSync(bytes)).path,
       ];
       requests.single.result.complete(paths);
-      await tester.pumpAndSettle();
+      await waitForFiles(tester, origin, paths.length);
       expect(runtime.pendingAttachments, [same(existing)]);
       expect(runtime.currentDraft, '继续编辑');
       expect(find.text('相册图片'), findsOneWidget);
@@ -137,6 +146,7 @@ void main() {
       final pending = runtime.pendingAttachments;
       expect(pending.map((a) => a.path), paths);
       expect(pending.map((a) => a.bytes), [bytes.length, bytes.length]);
+      expect(pending.every((a) => a.sha256.length == 64), isTrue);
       expect(
         pending.map((a) => a.kind),
         image
@@ -161,7 +171,7 @@ void main() {
     }
     await pick(tester, '本地文件');
     requests.single.result.complete(paths);
-    await tester.pumpAndSettle();
+    await waitForFiles(tester, runtime.activeSessionId, paths.length);
     for (final (i, expected) in ['东线', '西线'].indexed) {
       await tester.tap(find.text('路线.txt').at(i));
       for (var attempt = 0; attempt < 20 && find.text(expected).evaluate().isEmpty; attempt++) {
@@ -217,8 +227,9 @@ void main() {
     await pick(tester, '本地文件');
     expect(requests.map((r) => r.call.method), ['pickImages', 'pickFiles']);
     expect(find.text('本地文件'), findsNothing);
-    requests.last.result.complete(['${directory.path}/note.txt']);
-    await tester.pumpAndSettle();
+    final file = File('${directory.path}/note.txt')..writeAsStringSync('selection');
+    requests.last.result.complete([file.path]);
+    await waitForFiles(tester, runtime.activeSessionId, 1);
     expect(find.text('已添加 1 个附件'), findsOneWidget);
     expect(runtime.pendingAttachments.single.name, 'note.txt');
   });
@@ -242,8 +253,9 @@ void main() {
     expect(find.text('相册图片'), findsOneWidget);
 
     await pick(tester, '相册图片');
-    requests.last.result.complete(['${directory.path}/scan.png']);
-    await tester.pumpAndSettle();
+    final file = File('${directory.path}/scan.png')..writeAsStringSync('selection');
+    requests.last.result.complete([file.path]);
+    await waitForFiles(tester, runtime.activeSessionId, 1);
     expect(find.text('已添加 1 张图片'), findsOneWidget);
     expect(find.text('相册图片'), findsNothing);
     expect(runtime.pendingAttachments.single.kind, OxAttachmentKind.image);
