@@ -80,6 +80,7 @@ import 'package:orionekox/features/chat/chat_task_notifications.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
@@ -2366,7 +2367,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.palette_outlined),
-                        title: '外观与主题',
+                        title: OxSearchSetting.appearance.title,
                         trailing: _trailingValueText(
                           t,
                           _themeLabel(widget.providers.themeController.value),
@@ -2377,14 +2378,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.wallpaper_outlined),
-                        title: '壁纸与背景',
+                        title: OxSearchSetting.wallpaper.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.appearanceWallpaper),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.home_outlined),
-                        title: '默认起始页',
+                        title: OxSearchSetting.startup.title,
                         trailing: _trailingValueText(
                           t,
                           _startupRootLabel(widget.providers.defaultStartupRoot),
@@ -2394,7 +2395,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.animation_rounded),
-                        title: '减弱动效',
+                        title: OxSearchSetting.motion.title,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.appearanceMotion),
                         trailing: OxSwitch(
@@ -2439,7 +2440,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.key_outlined),
-                        title: 'Provider',
+                        title: OxSearchSetting.providers.title,
                         subtitle: providerReady && activeProvider != null
                             ? '${activeProvider.name} · ${activeProvider.selectedModel}'
                             : null,
@@ -2455,7 +2456,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.smart_toy_outlined),
-                        title: 'Agent',
+                        title: OxSearchSetting.agents.title,
                         trailing: _trailingValueText(
                           t,
                           widget.providers.currentAgent.name,
@@ -2477,14 +2478,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.extension_outlined),
-                        title: '工具与 MCP',
+                        title: OxSearchSetting.tools.title,
                         showChevron: true,
                         onTap: () =>
                             widget.router.pushSubRoute(OxSubRouteId.toolChain),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.tune_rounded),
-                        title: '上下文压缩',
+                        title: OxSearchSetting.context.title,
                         showChevron: true,
                         showDivider: false,
                         onTap: () => widget.router
@@ -2511,28 +2512,28 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.auto_stories_outlined),
-                        title: '记忆系统',
+                        title: OxSearchSetting.memory.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.memoryWorkbench),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.folder_outlined),
-                        title: '工作区',
+                        title: OxSearchSetting.workspace.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.workspaceFiles),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.terminal_rounded),
-                        title: '终端设置',
+                        title: OxSearchSetting.terminal.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.terminalSettings),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.bolt_outlined),
-                        title: '自动化规则',
+                        title: OxSearchSetting.automation.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.automationRules),
@@ -2540,14 +2541,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       OxListTile(
                         leading:
                             _settingsIcon(t, Icons.admin_panel_settings_outlined),
-                        title: '权限与系统通道',
+                        title: OxSearchSetting.permissions.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.permissions),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.storage_outlined),
-                        title: '数据、备份与隐私',
+                        title: OxSearchSetting.data.title,
                         showChevron: true,
                         showDivider: false,
                         onTap: () => widget.router
@@ -2574,28 +2575,28 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     children: [
                       OxListTile(
                         leading: _settingsIcon(t, Icons.notifications_none_rounded),
-                        title: '通知与语言',
+                        title: OxSearchSetting.notifications.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.notifications),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.accessibility_new_rounded),
-                        title: '无障碍',
+                        title: OxSearchSetting.accessibility.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.accessibility),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.bug_report_outlined),
-                        title: '开发者诊断',
+                        title: OxSearchSetting.diagnostics.title,
                         showChevron: true,
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.diagnostics),
                       ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.info_outline_rounded),
-                        title: '关于 OrionekoX',
+                        title: OxSearchSetting.about.title,
                         trailing: _trailingValueText(t, oxAppVersionLabel),
                         showChevron: true,
                         showDivider: false,
@@ -3003,6 +3004,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               case SearchScope.file:
                 widget.router.switchTab(OxMainTab.life);
                 widget.router.popToRootOfTab();
+              case SearchScope.settings:
+                final setting = hit.setting;
+                if (setting == OxSearchSetting.startup) {
+                  unawaited(_openStartupRootSheet(context));
+                } else if (setting?.route case final route?) {
+                  widget.router.pushSubRoute(route);
+                }
               case SearchScope.all:
                 widget.router.pop();
             }

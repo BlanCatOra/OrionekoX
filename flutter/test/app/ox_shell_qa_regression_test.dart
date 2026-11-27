@@ -24,6 +24,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
+    testWidgets('全局搜索设置按术语打开真实页面或选项，返回保留搜索词', (tester) async {
+      final router = OxRouter();
+      final providers = OxAppProviders();
+      addTearDown(router.dispose);
+      addTearDown(providers.dispose);
+      await tester.pumpWidget(OxApp(router: router, providers: providers));
+      await tester.pumpAndSettle();
+      router.pushSubRoute(OxSubRouteId.search);
+      await tester.pumpAndSettle();
+
+      final field = find.byType(EditableText).first;
+      await tester.enterText(field, 'font');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('字体设置', findRichText: true).first);
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.appearanceFont);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).controller.text, 'font');
+
+      await tester.enterText(field, '启动页');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('默认起始页', findRichText: true).first);
+      await tester.pumpAndSettle();
+      expect(find.text('当前'), findsOneWidget);
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.search);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).controller.text, '启动页');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('退到后台时保存已收到的流式正文', (tester) async {
       final messenger = TestDefaultBinaryMessengerBinding
           .instance.defaultBinaryMessenger;

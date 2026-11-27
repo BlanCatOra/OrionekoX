@@ -7,8 +7,9 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/settings/searchable_settings.dart';
 
-enum SearchScope { all, agent, session, memory, file }
+enum SearchScope { all, agent, session, memory, file, settings }
 
 class SearchResultHit {
   const SearchResultHit({
@@ -22,6 +23,7 @@ class SearchResultHit {
     this.messageId = '',
     this.agentId = '',
     this.memory,
+    this.setting,
   });
 
   final String id;
@@ -34,6 +36,7 @@ class SearchResultHit {
   final String messageId;
   final String agentId;
   final OxMemoryRecord? memory;
+  final OxSearchSetting? setting;
 }
 
 class SearchPage extends StatefulWidget {
@@ -101,6 +104,7 @@ class _SearchPageState extends State<SearchPage> {
       SearchScope.session => '会话',
       SearchScope.memory => '记忆',
       SearchScope.file => '便签与文件',
+      SearchScope.settings => '设置',
     };
   }
 
@@ -111,6 +115,7 @@ class _SearchPageState extends State<SearchPage> {
       SearchScope.session => Icons.chat_bubble_outline_rounded,
       SearchScope.memory => Icons.psychology_alt_outlined,
       SearchScope.file => Icons.widgets_outlined,
+      SearchScope.settings => Icons.settings_outlined,
     };
   }
 
@@ -202,6 +207,22 @@ class _SearchPageState extends State<SearchPage> {
             );
           }
         }
+      }
+    }
+
+    if (providers != null && (_scope == SearchScope.all || _scope == SearchScope.settings)) {
+      for (final setting in OxSearchSetting.values) {
+        final score = setting.score(q);
+        if (score == 0) continue;
+        hits.add(SearchResultHit(
+          id: 'setting_${setting.name}',
+          scope: SearchScope.settings,
+          title: setting.title,
+          locationPath: '设置 · ${setting.group}',
+          snippet: '',
+          score: score,
+          setting: setting,
+        ));
       }
     }
 
@@ -307,7 +328,7 @@ class _SearchPageState extends State<SearchPage> {
       children: [
         OxTextField(
           controller: _queryController,
-          hint: '搜索会话、记忆、Agent 或便签',
+          hint: '搜索本机内容与设置',
           prefixIcon: Icons.search_rounded,
           showClearButton: true,
           onChanged: (v) => setState(() => _query = v),
