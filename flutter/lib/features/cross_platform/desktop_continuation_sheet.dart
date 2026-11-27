@@ -155,8 +155,25 @@ class _DesktopSheetState extends State<_DesktopSheet> {
                 if (running) Text('电脑正在回复', style: t.typography.body),
                 if (omitted > 0)
                   Text('$omitted 轮未取得完整回复', style: t.typography.bodyMuted),
-                if (page.hasGap)
-                  Text('部分旧轮次已过期，主机仍保留以下记录。', style: t.typography.body),
+                if (page.hasGap) ...[
+                  Text(
+                    '第 ${page.after + 1} 至 ${page.retainedAfter} 轮已过期。本页有 $count 轮完整对话。',
+                    style: t.typography.body,
+                  ),
+                  for (final turn in page.turns.where(
+                    (turn) => turn.status == 'completed',
+                  ))
+                    Padding(
+                      padding: EdgeInsets.only(top: t.spacing.xs),
+                      child: Text(
+                        '${turn.seq} · ${String.fromCharCodes(turn.userText.runes.take(96)).trim()}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                  SizedBox(height: t.spacing.sm),
+                ],
                 if (page.nextAfter > page.after)
                   OxButton(
                     label: page.hasGap
