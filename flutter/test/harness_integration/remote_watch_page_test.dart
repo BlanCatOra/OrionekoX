@@ -121,6 +121,47 @@ void main() {
     await tester.pumpAndSettle();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('停在末尾时跟随输出，上翻后可以自行回到最新', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 600);
+    addTearDown(tester.view.reset);
+    final reader = _ReadingFixture();
+    addTearDown(reader.dispose);
+    await tester.pumpWidget(OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: MaterialApp(home: Scaffold(body: OxRemoteWatchReading(
+        reader: reader, owner: '主机', onExit: () {},
+      ))),
+    ));
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final scroll = field.scrollController!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    final initialEnd = scroll.offset;
+    reader.replace('${reader.answer}\n${'下一行\n' * 60}');
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(initialEnd));
+    expect(scroll.position.extentAfter, 0);
+    expect(find.text('回到最新'), findsNothing);
+    scroll.jumpTo(80);
+    reader.append();
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 80);
+    await tester.tap(find.text('回到最新'));
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, 0);
+    expect(find.text('回到最新'), findsNothing);
+    reader.append();
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, 0);
+    reader.replace('一行文字');
+    await tester.pumpAndSettle();
+    field.controller!.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
+    reader.append();
+    await tester.pumpAndSettle();
+    expect(find.text('回到最新'), findsNothing);
+    expect(field.controller!.selection.textInside(reader.answer), '一行');
+  });
+
   testWidgets('长回复在新事件到达时保留阅读位置和选区', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 600);

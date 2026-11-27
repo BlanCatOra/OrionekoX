@@ -219,11 +219,43 @@ class _ReadingText extends StatefulWidget {
 class _ReadingTextState extends State<_ReadingText> {
   late final _text = TextEditingController(text: widget.text);
   final _scroll = ScrollController();
+  bool _unseen = false;
+  int _textRevision = 0;
+
+  bool get _selected => _text.selection.isValid && !_text.selection.isCollapsed;
+
+  void _afterLayout({required bool follow, double? from}) {
+    final revision = _textRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || revision != _textRevision || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      if (!position.hasContentDimensions) return;
+      final moved = from != null && (from - position.pixels).abs() > 2;
+      if (follow && !moved && !_selected && !position.isScrollingNotifier.value &&
+          position.extentAfter > 0) {
+        position.jumpTo(position.maxScrollExtent);
+      }
+      final unseen = position.extentAfter > 2;
+      if (_unseen != unseen) setState(() => _unseen = unseen);
+    });
+  }
 
   @override
   void didUpdateWidget(_ReadingText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text == widget.text) return;
+    _textRevision++;
+    if (widget.expand && _scroll.hasClients && _scroll.position.hasContentDimensions) {
+      final position = _scroll.position;
+      if (widget.text.startsWith(oldWidget.text)) {
+        _afterLayout(
+          follow: position.extentAfter <= 2 && !position.isScrollingNotifier.value && !_selected,
+          from: position.pixels,
+        );
+      } else {
+        _unseen = false;
+      }
+    }
     var selection = _text.selection;
     if (selection.isValid &&
         (selection.end > widget.text.length ||
@@ -247,19 +279,55 @@ class _ReadingTextState extends State<_ReadingText> {
   }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: widget.label,
-    child: TextField(
-      controller: _text,
-      scrollController: _scroll,
-      readOnly: true,
-      showCursor: false,
-      keyboardType: TextInputType.none,
-      decoration: null,
-      maxLines: null,
-      expands: widget.expand,
-      textAlignVertical: TextAlignVertical.top,
-      style: widget.style,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final field = Semantics(
+      label: widget.label,
+      child: TextField(
+        controller: _text,
+        scrollController: _scroll,
+        readOnly: true,
+        showCursor: false,
+        keyboardType: TextInputType.none,
+        decoration: null,
+        maxLines: null,
+        expands: widget.expand,
+        textAlignVertical: TextAlignVertical.top,
+        style: widget.style,
+      ),
+    );
+    if (!widget.expand) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: NotificationListener<ScrollEndNotification>(
+            onNotification: (event) {
+              if (_unseen && event.metrics.extentAfter <= 2) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _unseen && _scroll.hasClients &&
+                      _scroll.position.extentAfter <= 2 && !_selected) {
+                    setState(() => _unseen = false);
+                  }
+                });
+              }
+              return false;
+            },
+            child: SizedBox(width: double.infinity, child: field),
+          ),
+        ),
+        if (_unseen)
+          OxButton(
+            label: '回到最新',
+            icon: Icons.south_rounded,
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.ghost,
+            onPressed: () {
+              _text.selection = const TextSelection.collapsed(offset: -1);
+              setState(() => _unseen = false);
+              _afterLayout(follow: true);
+            },
+          ),
+      ],
+    );
+  }
 }
