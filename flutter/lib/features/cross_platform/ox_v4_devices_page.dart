@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/cross_platform/desktop_project_sharing.dart';
 import 'package:orionekox/features/data_security/wireless_pairing_guide.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
@@ -331,6 +332,19 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           ],
         ),
       ),
+      if (widget.providers.desktopHarnessHost case final host?) ...[
+        SizedBox(height: t.spacing.sm),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: OxListTile(
+            title: '从手机连接',
+            leading: const Icon(Icons.phone_iphone_rounded),
+            showChevron: true,
+            showDivider: false,
+            onTap: () => showOxDesktopProjectSharing(context, widget.providers, host),
+          ),
+        ),
+      ],
       if (pairing.hasTarget) ...[
         const SizedBox(height: 12),
         OxCard(

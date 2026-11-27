@@ -639,6 +639,258 @@ class DevicePairingTest(unittest.TestCase):
         self.assertEqual(len(json.loads(self.cli("--list-devices"))), 1)
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "requires a separate Linux loopback address")
+class ManagedSharingTest(unittest.TestCase):
+    owner = "127.0.0.1"
+    shared = "127.0.0.2"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.state = self.root / "state"
+        self.token = bridge.secrets.token_urlsafe(32)
+        self.token_file = self.root / "master"
+        self.token_file.write_text(self.token)
+        self.identifiers = itertools.count(1)
+
+    def start_host(self, cwd=None):
+        proc = subprocess.Popen([
+            sys.executable, str(ROOT / "ox-harness-bridge.py"), "--enable-fake",
+            "--host", self.owner, "--port", "0", "--announce-stdio", "--exclusive-state",
+            "--stop-on-stdin-eof", "--managed-sharing", "--workdir", str(cwd or self.work),
+            "--state-dir", str(self.state), "--token-file", str(self.token_file),
+        ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            env={"PATH": os.defpath, "PYTHONIOENCODING": "utf-8"})
+        self.addCleanup(self.close_host, proc)
+        self.proc = proc
+        # Queue a command immediately. The bound owner port must arrive first.
+        self.write_command({"id": next(self.identifiers), "action": "share_status"})
+        bound = self.receive()
+        self.assertEqual(set(bound), {"port"})
+        self.port = bound["port"]
+        self.assertTrue(0 < self.port <= 65535)
+        initial = self.receive()
+        self.assertTrue(initial["ok"])
+        self.assertIsNone(initial["endpoint"])
+        return initial
+
+    def close_host(self, proc):
+        proc.stdin.close()
+        try:
+            self.assertEqual(proc.wait(timeout=6), 0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+            raise
+        finally:
+            proc.stderr.close()
+            proc.stdout.close()
+
+    def receive(self):
+        self.assertTrue(select.select([self.proc.stdout], [], [], 5)[0], "no Host response")
+        return json.loads(self.proc.stdout.readline())
+
+    def write_command(self, obj):
+        self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+        self.proc.stdin.flush()
+
+    def command(self, action, *, ok=True, **args):
+        ident = next(self.identifiers)
+        self.write_command({"id": ident, "action": action, **args})
+        result = self.receive()
+        self.assertEqual((result.pop("id"), result.pop("ok")), (ident, ok))
+        return result
+
+    def share(self, port=0):
+        endpoint = self.command("share_start", address=self.shared, port=port)["endpoint"]
+        uri = urllib.parse.urlsplit(endpoint)
+        self.assertEqual((uri.scheme, uri.hostname), ("http", self.shared))
+        self.share_port = uri.port
+        return endpoint
+
+    def request(self, method, path, body=None, *, token=None, shared=False, headers=None):
+        address, port = (self.shared, self.share_port) if shared else (self.owner, self.port)
+        with closing(http.client.HTTPConnection(address, port, timeout=5)) as conn:
+            fields = {"Content-Type": "application/json", "Connection": "close", **(headers or {})}
+            if token is not None:
+                fields["Authorization"] = "Bearer " + token
+            conn.request(method, path, json.dumps(body) if body is not None else None, fields)
+            with conn.getresponse() as response:
+                self.assertIsNone(response.getheader("Location"))
+                raw = response.read()
+                if response.getheader("Content-Type", "").startswith("application/x-ndjson"):
+                    return response.status, [json.loads(line) for line in raw.splitlines() if line.strip()]
+                return response.status, json.loads(raw)
+
+    def pair(self):
+        issue = self.command("pair_issue")
+        self.assertRegex(issue["code"], r"^[0-9]{6}$")
+        self.assertEqual(issue["expiresInSeconds"], 300)
+        path = "/v1/pairing/redeem"
+        body = {"code": issue["code"], "name": "测试手机"}
+        self.assertEqual(self.request("POST", path, body, token=self.token, shared=True)[0], 401)
+        status, device = self.request("POST", path, body, shared=True)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.request("POST", path, body, shared=True)[0], 403)
+        return device["device"]["id"], device["token"]
+
+    def session(self, cwd=None):
+        body = {"harness": "fake", **({"cwd": str(cwd)} if cwd else {})}
+        status, obj = self.request("POST", "/v1/sessions", body, token=self.token)
+        self.assertEqual(status, 201)
+        return "/v1/sessions/" + obj["session"]["session_id"]
+
+    def test_shared_auth_workspaces_and_revocation(self):
+        self.assertIsNone(self.start_host()["lastEndpoint"])
+        self.share()
+        sid = self.session()
+        self.assertEqual(self.request("GET", sid, token=self.token)[0], 200)
+        self.assertEqual(self.request("GET", sid, token=self.token, shared=True)[0], 401)
+        self.assertEqual(self.request("GET", sid, shared=True)[0], 401)
+        ident, token = self.pair()
+        self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 200)
+        self.assertEqual(self.request("GET", "/v1/workspaces", token=token, shared=True)[1]["workspaces"], [str(self.work)])
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.assertEqual(self.request("POST", "/v1/sessions", {"harness": "fake", "cwd": str(outside)},
+                                      token=token, shared=True)[0], 400)
+        for path, headers in ((sid, {"Host": "fiction.invalid"}), (sid, {"Origin": "http://fiction.invalid"}),
+                              ("http://fiction.invalid" + sid, {}), ("//fiction.invalid" + sid, {})):
+            self.assertEqual(self.request("GET", path, token=token, shared=True, headers=headers)[0], 400)
+        device, = self.command("devices_list")["devices"]
+        self.assertEqual(device["id"], ident)
+        self.assertEqual(device["name"], "测试手机")
+        self.assertIs(type(device["created_at"]), int)
+        self.assertEqual(self.command("device_revoke", deviceId=ident), {})
+        self.assertEqual(self.command("device_revoke", deviceId=ident, ok=False)["code"], "device_not_found")
+        self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 401)
+        self.assertEqual(self.request("GET", sid, token=self.token)[0], 200)
+
+    def test_share_stop_closes_sockets_and_preserves_in_flight_turn(self):
+        self.start_host()
+        endpoint = self.share()
+        _, token = self.pair()
+        sid = self.session()
+        fields = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        with closing(socket.create_connection((self.shared, self.share_port), timeout=5)) as idle, \
+                closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as share:
+            idle.sendall(b"GET /v1/workspaces HTTP/1.1\r\nHost: ")
+            share.request("POST", sid + "/turns", json.dumps({"text": "slow sharing test"}), fields)
+            with share.getresponse() as response:
+                turn = response.getheader("X-Ox-Turn-Id")
+                self.assertRegex(turn, r"^[a-f0-9]{32}$")
+                self.assertEqual(json.loads(response.readline())["type"], "session")
+                self.assertEqual(self.request("POST", sid + "/compact", {}, token=self.token)[0], 409)
+                self.assertEqual(self.command("share_stop"), {"endpoint": None, "lastEndpoint": endpoint})
+                self.assertEqual(idle.recv(1), b"")
+                self.assertNotIn(b'"type": "done"', response.read())
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection((self.shared, self.share_port), timeout=1).close()
+        status, replay = self.request("GET", f"{sid}/turns/{turn}?after=0", token=self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(replay[-1]["text"], "fake:slow sharing test")
+        self.assertEqual(replay[-1]["type"], "done")
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 200)
+
+    def test_remembers_endpoint_and_fails_if_its_port_is_taken(self):
+        self.start_host()
+        endpoint = self.share()
+        port = self.share_port
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.command("share_start", address="127.0.0.3", port=0, ok=False)["code"], "share_already_active")
+        self.command("share_stop")
+        with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as other:
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            other.bind((self.shared, port))
+            other.listen()
+            self.assertEqual(self.command("share_start", address=self.shared, port=0, ok=False)["code"], "share_bind_failed")
+            self.assertEqual(self.command("share_status"), {"endpoint": None, "lastEndpoint": endpoint})
+            self.assertEqual(self.request("GET", "/v1/workspaces", token=self.token)[0], 200)
+        receipt = self.state / "managed-sharing-endpoint"
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(receipt.read_text(), endpoint + "\n")
+        self.close_host(self.proc)
+        self.assertEqual(self.start_host()["lastEndpoint"], endpoint)
+        self.assertEqual(self.share(), endpoint)
+
+    def test_stopping_share_invalidates_its_code_and_keeps_devices_and_ordinary_code(self):
+        self.start_host()
+        endpoint = self.share()
+        ident, token = self.pair()
+        old = self.command("pair_issue")["code"]
+        self.command("share_stop")
+        self.assertEqual(self.share(), endpoint)
+        body = {"code": old, "name": "测试平板"}
+        redeem = "/v1/pairing/redeem"
+        self.assertEqual(self.request("POST", redeem, body, shared=True)[0], 403)
+        self.assertEqual(self.request("GET", "/v1/workspaces", token=token, shared=True)[0], 200)
+        only, = self.command("devices_list")["devices"]
+        self.assertEqual(only["id"], ident)
+
+        shared = self.command("pair_issue")["code"]
+        ordinary = subprocess.run([
+            sys.executable, str(ROOT / "ox-harness-bridge.py"), "--state-dir", str(self.state),
+            "--token-file", str(self.token_file), "--pair-device",
+        ], capture_output=True, check=True, text=True, timeout=5).stdout.strip()
+        self.assertNotEqual(shared, ordinary)
+        self.command("share_stop")
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("POST", redeem, {"code": ordinary, "name": "测试平板"}, shared=True)[0], 201)
+
+    def test_managed_restart_clears_a_code_left_by_an_interrupted_share(self):
+        self.start_host()
+        self.close_host(self.proc)
+        old = bridge.DevicePairing(self.state, self.token).issue(sharing=True)
+        self.start_host()
+        status, result = self.request("POST", "/v1/pairing/redeem", {"code": old, "name": "测试平板"})
+        self.assertEqual((status, result["code"]), (403, "pairing_unavailable"))
+
+    def test_stored_session_outside_new_workdir_is_not_shared(self):
+        self.start_host()
+        endpoint = self.share()
+        _, token = self.pair()
+        sid = self.session()
+        self.close_host(self.proc)
+        elsewhere = self.root / "different-work"
+        elsewhere.mkdir()
+        self.start_host(cwd=elsewhere)
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("GET", sid, token=self.token)[0], 200)
+        self.assertEqual(self.request("GET", sid, token=token, shared=True),
+                         (403, {"ok": False, "code": "workspace_denied", "error": "workspace_denied"}))
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "test"}, token=token, shared=True)[0], 403)
+
+    def test_invalid_control_commands_leave_listener_closed(self):
+        self.start_host()
+        for address in ("0.0.0.0", "8.8.8.8", "224.0.0.1", "127.0.0.1", "127.0.0.255",
+                        "localhost", "::ffff:100.64.50.2", "100.64.50.2:80", "http://100.64.50.2"):
+            self.assertEqual(self.command("share_start", ok=False, address=address, port=0)["code"], "invalid_share_address")
+        self.assertEqual(self.command("share_start", ok=False, address=self.shared, port=True)["code"], "invalid_request")
+        self.assertEqual(self.command("share_status", ok=False, extra=True)["code"], "invalid_request")
+        self.assertEqual(self.command("unknown", ok=False)["code"], "invalid_action")
+        self.proc.stdin.write(b"x" * 5000 + b"\n" + b'{"id":false,"action":"share_status"}\n')
+        self.assertEqual(self.command("share_status"), {"endpoint": None, "lastEndpoint": None})
+
+    def test_private_address_validation_and_managed_launch_flags(self):
+        for octets in ((10, 20, 30, 40), (172, 31, 0, 1), (192, 168, 10, 1),
+                       (100, 64, 50, 2), (100, 127, 50, 2)):
+            address = str(bridge.ipaddress.IPv4Address(bytes(octets)))
+            self.assertEqual(str(bridge.managed_share_address(address)), address)
+        for address in ("172.32.0.1", "100.128.50.2", "169.254.0.1", "240.0.0.1"):
+            self.assertIsNone(bridge.managed_share_address(address))
+        self.assertTrue(bridge.assigned_ipv4(bridge.ipaddress.IPv4Address(self.owner)))
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                bridge.parse_args(["--managed-sharing"])
+            with self.assertRaises(SystemExit):
+                bridge.parse_args(["--managed-sharing", "--host", "0.0.0.0", "--announce-stdio",
+                                   "--stop-on-stdin-eof", "--exclusive-state"])
+
+
 class BridgeHttpTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

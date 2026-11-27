@@ -139,6 +139,56 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(await second.nativeSessionOf('chat', config), native);
   }, skip: !Platform.isLinux);
 
+  test('项目共享使用同一 Host，重启保留端口和配对设备', () async {
+    const address = '127.0.0.2';
+    final local = await host.resolve(project.path);
+    final before = await host.shareStatus(project.path);
+    expect(before.endpoint, isNull);
+    final endpoint = await host.startSharing(project.path, address);
+    expect(endpoint.host, address);
+    expect(endpoint.toString(), isNot(local.endpoint));
+    final pairing = await host.issuePairingCode(project.path);
+    expect(pairing.lifetime, const Duration(minutes: 5));
+    final mobile = OxHarnessService();
+    final device = await mobile.redeemPairing(
+      endpoint.toString(),
+      code: pairing.code,
+      name: '阅读设备',
+      call: OxHarnessCall(),
+    );
+    expect(await host.pairedDevices(project.path), [(id: device.id, name: '阅读设备')]);
+
+    Future<int> status(Uri server, String token) async {
+      final client = HttpClient()..findProxy = (_) => 'DIRECT';
+      try {
+        final request = await client.getUrl(server.resolve('/v1/backends'));
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        final response = await request.close();
+        await response.drain<void>();
+        return response.statusCode;
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    expect(await status(endpoint, local.token), 401);
+    expect(await status(endpoint, device.token), 200);
+    expect(await status(Uri.parse(local.endpoint), local.token), 200);
+    await host.stopSharing(project.path);
+    await expectLater(status(endpoint, device.token), throwsA(isA<SocketException>()));
+    expect(await status(Uri.parse(local.endpoint), local.token), 200);
+
+    await host.close();
+    host = createHost();
+    final stored = await host.shareStatus(project.path);
+    expect(stored, (endpoint: null, lastEndpoint: endpoint));
+    expect(await host.startSharing(project.path, address), endpoint);
+    expect(await status(endpoint, device.token), 200);
+    await host.revokePairedDevice(project.path, device.id);
+    expect(await status(endpoint, device.token), 401);
+    expect(await host.pairedDevices(project.path), isEmpty);
+  }, skip: !Platform.isLinux);
+
   test('第二个桌面实例会等待项目释放后再打开原会话存储', () async {
     await host.resolve(project.path);
     final second = createHost();

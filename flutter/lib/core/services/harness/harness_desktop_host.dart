@@ -5,6 +5,8 @@ import 'dart:io';
 import 'harness_digest.dart';
 import 'harness_types.dart';
 
+part 'harness_desktop_sharing.dart';
+
 typedef OxLocalHarnessConnection = ({String endpoint, String token});
 
 /// 一个工作目录对应一个回环 Host，配置与会话始终使用逻辑地址。
@@ -34,6 +36,10 @@ class OxDesktopHarnessHost {
   bool _closed = false;
   Future<void>? _closing;
 
+  Directory _stateFor(String cwd) => Directory(
+    '${dataDirectory.path}/hosts/${OxHarnessDigest.sha256Hex(cwd)}',
+  );
+
   Future<String> projectDirectory(String requestedDirectory) async {
     if (_closed) throw OxHarnessException('本机 Host 已关闭。');
     final dir = requestedDirectory.isEmpty
@@ -46,12 +52,15 @@ class OxDesktopHarnessHost {
     return dir.resolveSymbolicLinks();
   }
 
-  Future<OxLocalHarnessConnection> resolve(String requestedDirectory) async {
+  Future<OxLocalHarnessConnection> resolve(String requestedDirectory) async =>
+      (await _resolveHost(requestedDirectory)).connection;
+
+  Future<_DesktopHost> _resolveHost(String requestedDirectory) async {
     try {
       final cwd = await projectDirectory(requestedDirectory);
       if (_closed) throw OxHarnessException('本机 Host 已关闭。');
       final existing = _hosts[cwd];
-      if (existing != null) return (await existing).connection;
+      if (existing != null) return await existing;
       late final Future<_DesktopHost> starting;
       void forget() {
         if (identical(_hosts[cwd], starting)) _hosts.remove(cwd);
@@ -60,7 +69,7 @@ class OxDesktopHarnessHost {
       starting = _start(cwd, forget);
       _hosts[cwd] = starting;
       try {
-        return (await starting).connection;
+        return await starting;
       } catch (_) {
         forget();
         rethrow;
@@ -74,9 +83,7 @@ class OxDesktopHarnessHost {
     if (!await File(script).exists()) {
       throw OxHarnessException('缺少 Ox Host 文件，请重新安装完整的 Linux 应用。');
     }
-    final state = await Directory(
-      '${dataDirectory.path}/hosts/${OxHarnessDigest.sha256Hex(cwd)}',
-    ).create(recursive: true);
+    final state = await _stateFor(cwd).create(recursive: true);
     final tokenFile = File('${state.path}/token');
     if (_closed) throw OxHarnessException('本机 Host 已关闭。');
     final Process process;
@@ -101,6 +108,7 @@ class OxDesktopHarnessHost {
           '--announce-stdio',
           '--stop-on-stdin-eof',
           '--exclusive-state',
+          '--managed-sharing',
         ],
         environment: {...environment, 'OX_BRIDGE_TOKEN': ''},
       );
@@ -109,23 +117,13 @@ class OxDesktopHarnessHost {
     }
     unawaited(process.stderr.drain<void>());
     unawaited(process.exitCode.then((_) => forget()));
+    final host = _DesktopHost(process);
     try {
-      final line = await process.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .first
-          .timeout(startTimeout);
-      final value = jsonDecode(line);
-      final port = value is Map ? value['port'] : null;
-      if (port is! int || port < 1 || port > 65535) {
-        throw const FormatException();
-      }
+      final port = await host.ready.timeout(startTimeout);
       final token = (await tokenFile.readAsString()).trim();
       if (token.isEmpty || _closed) throw const FormatException();
-      return _DesktopHost(process, (
-        endpoint: 'http://127.0.0.1:$port',
-        token: token,
-      ));
+      host.connection = (endpoint: 'http://127.0.0.1:$port', token: token);
+      return host;
     } catch (_) {
       await _stop(process);
       throw OxHarnessException('本机 Host 启动失败，请检查 Python 版本和本机存储权限。');
@@ -167,7 +165,90 @@ class OxDesktopHarnessHost {
 }
 
 class _DesktopHost {
-  const _DesktopHost(this.process, this.connection);
+  _DesktopHost(this.process) {
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+          _receive,
+          onError: (Object _) => _disconnect(),
+          onDone: _disconnect,
+        );
+    unawaited(
+      process.stdin.done.then<void>(
+        (_) {},
+        onError: (Object _) => _disconnect(),
+      ),
+    );
+  }
+
   final Process process;
-  final OxLocalHarnessConnection connection;
+  late final OxLocalHarnessConnection connection;
+  final _port = Completer<int>();
+  final _commands = <int, Completer<Map<String, dynamic>>>{};
+  int _nextId = 0;
+  bool _disconnected = false;
+
+  Future<int> get ready => _port.future;
+
+  void _receive(String line) {
+    final Map<String, dynamic> message;
+    try {
+      final raw = jsonDecode(line);
+      if (raw is! Map<String, dynamic>) throw const FormatException();
+      message = raw;
+    } on FormatException {
+      _disconnect();
+      return;
+    }
+    if (!_port.isCompleted) {
+      final port = message['port'];
+      if (port is int && port > 0 && port <= 65535) {
+        _port.complete(port);
+      } else {
+        _disconnect();
+      }
+      return;
+    }
+    final id = message['id'];
+    if (id is int) _commands.remove(id)?.complete(message);
+  }
+
+  void _disconnect() {
+    if (_disconnected) return;
+    _disconnected = true;
+    final error = OxHarnessException('本机 Host 控制连接已关闭。');
+    if (!_port.isCompleted) _port.completeError(error);
+    for (final command in _commands.values) {
+      command.completeError(error);
+    }
+    _commands.clear();
+  }
+
+  Future<Map<String, dynamic>> request(
+    String action, [
+    Map<String, Object> fields = const {},
+  ]) async {
+    if (_disconnected) throw OxHarnessException('本机 Host 控制连接已关闭。');
+    final id = ++_nextId;
+    final result = _commands[id] = Completer<Map<String, dynamic>>();
+    try {
+      process.stdin.writeln(
+        jsonEncode({...fields, 'id': id, 'action': action}),
+      );
+      final message = await result.future.timeout(const Duration(seconds: 8));
+      if (message['ok'] != true) {
+        throw OxHarnessException(_shareError(message['code']));
+      }
+      return message;
+    } on TimeoutException {
+      throw OxHarnessException('等待本机 Host 响应超时，请刷新共享状态。');
+    } on IOException {
+      throw OxHarnessException('无法连接本机 Host。');
+    } on StateError {
+      throw OxHarnessException('本机 Host 控制连接已关闭。');
+    } finally {
+      _commands.remove(id);
+    }
+  }
 }

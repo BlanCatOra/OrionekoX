@@ -69,7 +69,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.33"
+BRIDGE_VERSION = "0.61.34"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4105,7 +4105,7 @@ class DevicePairing:
             raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable")
         return hmac.compare_digest(proof, saved)
 
-    def register_host(self):
+    def register_host(self, *, clear_sharing=False):
         # Only a successfully bound Host registers its current master token.
         with self.connection(write=True, initialize=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS host (
@@ -4115,6 +4115,8 @@ class DevicePairing:
                 opened REAL NOT NULL, monotonic REAL NOT NULL, remaining INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, digest BLOB NOT NULL UNIQUE)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS sharing_challenge (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL)""")
             saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
             if saved is None:
                 salt = secrets.token_bytes(32)
@@ -4122,6 +4124,8 @@ class DevicePairing:
             elif not self.matches(self.admin_proof(saved[0]), saved[1]):
                 db.execute("UPDATE host SET proof=? WHERE singleton=1", (self.admin_proof(saved[0]),))
                 db.execute("DELETE FROM challenge")
+            if clear_sharing:
+                self.remove_sharing_challenge(db)
 
     def registered_master(self, db):
         saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
@@ -4131,7 +4135,7 @@ class DevicePairing:
         if not self.registered_master(db):
             raise SessionOperationError(403, "admin_required", "请使用此 Host 的主令牌和状态目录。")
 
-    def issue(self):
+    def issue(self, *, sharing=False):
         with self.connection(write=True) as db:
             self.require_admin(db)
             number = secrets.randbelow(1_000_000)
@@ -4142,7 +4146,21 @@ class DevicePairing:
             nonce = secrets.token_bytes(32)
             db.execute("INSERT OR REPLACE INTO challenge VALUES (1,?,?,?,?,?)",
                        (nonce, self.code_proof(nonce, code), time.time(), time.monotonic(), self.max_attempts))
+            if sharing:
+                db.execute("INSERT OR REPLACE INTO sharing_challenge VALUES (1,?)", (nonce,))
         return code
+
+    @staticmethod
+    def remove_sharing_challenge(db):
+        # An ordinary CLI issue can replace the active code without taking the
+        # sharing marker. Only invalidate the exact code issued for sharing.
+        db.execute("DELETE FROM challenge WHERE nonce=(SELECT nonce FROM sharing_challenge WHERE singleton=1)")
+        db.execute("DELETE FROM sharing_challenge")
+
+    def clear_sharing_challenge(self):
+        with self.connection(write=True) as db:
+            self.require_admin(db)
+            self.remove_sharing_challenge(db)
 
     def redeem(self, body):
         code = body.get("code")
@@ -4634,11 +4652,15 @@ class Bridge:
                 expiry = min(expiry, replay.finished_at + replay.retention)
             return {"code": replay.watch_code, "expires_in": max(0, math.ceil(expiry - now))}
 
-    def find_watch(self, code):
+    def find_watch(self, code, *, shared=False):
         with self.replay_lock:
             for (sid, _), replay in self.replays.items():
-                if replay.watch_code == code and self.registry.get(sid) is not None:
-                    return replay
+                if replay.watch_code == code:
+                    sess = self.registry.get(sid)
+                    if sess is not None:
+                        if shared:
+                            self.check_shared_session(sess)
+                        return replay
         raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
 
     def _run_replay(self, operation, sess, body, replay, sync=False):
@@ -4772,6 +4794,14 @@ class Bridge:
             except ValueError:
                 continue
         raise ValueError(f"working directory is outside allowed roots: {path}")
+
+    def check_shared_session(self, sess):
+        try:
+            if self.check_cwd(sess.cwd) == sess.cwd:
+                return
+        except (OSError, ValueError):
+            pass
+        raise SessionOperationError(403, "workspace_denied", "working directory is no longer allowed")
 
     def configured_workspaces(self):
         home = Path.home().resolve()
@@ -6285,7 +6315,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("invalid viewing code")
                 if type(after) is not int or not 0 <= after < 10**12:
                     raise ValueError("invalid event position")
-                replay = self.bridge.find_watch(code)
+                replay = self.bridge.find_watch(code, shared=self.server.sharing)
                 with replay.watch(code, after) as lines:
                     self.send_event_stream(lines)
                 return
@@ -6314,7 +6344,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sid, action = m.group(1), m.group(2)
             body = self.read_body()
-            if (action == "turns" and body.get("resume_event_stream") is True and
+            if (action == "turns" and (self.server.sharing or body.get("resume_event_stream") is True) and
                     body.get("text") is not None and str(body["text"]).strip()):
                 replay = self.bridge.start_replay(sid, body)
                 self.stream_replay(replay, 0)
@@ -6446,57 +6476,142 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
 
 
+class SharedHandler(Handler):
+    def handle_expect_100(self):
+        # Defer the interim response until this listener has validated the request.
+        return True
+
+    def reject_request(self, status, code):
+        self.close_connection = True
+        if self.command == "HEAD":
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+        else:
+            self.send_json(status, {"ok": False, "code": code, "error": code})
+        return False
+
+    def parse_request(self):
+        self.device_authorized = False
+        if not super().parse_request():
+            return False
+        address, port = self.server.server_address
+        authorities = {f"{address}:{port}"}
+        if port == 80:
+            authorities.add(address)
+        host = self.headers.get_all("Host", [])
+        origin = self.headers.get_all("Origin", [])
+        target = self.requestline.split()[1]
+        if (len(host) != 1 or host[0] not in authorities or len(origin) > 1
+                or (origin and origin[0] != "http://" + host[0])
+                or not target.startswith("/") or target.startswith("//") or "\\" in target):
+            return self.reject_request(400, "invalid_share_request")
+
+        # Pairing clients submit a code without a bearer. All other routes must
+        # authenticate with a device token, independently of the local listener.
+        authorization = self.headers.get_all("Authorization", [])
+        pairing = self.command == "POST" and self.path == "/v1/pairing/redeem"
+        if pairing:
+            if authorization:
+                return self.reject_request(401, "unauthorized")
+        else:
+            if len(authorization) != 1 or not authorization[0].startswith("Bearer "):
+                return self.reject_request(401, "unauthorized")
+            token = authorization[0][7:]
+            if (hmac.compare_digest(token.encode("utf-8"), self.bridge.token.encode("utf-8"))
+                    or not self.bridge.device_pairing.authorizes(token)):
+                return self.reject_request(401, "unauthorized")
+            self.device_authorized = True
+            match = re.match(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)", self.path)
+            if match:
+                sess = self.bridge.registry.get(match[1])
+                if sess is not None:
+                    try:
+                        self.bridge.check_shared_session(sess)
+                    except SessionOperationError as exc:
+                        return self.reject_request(exc.status, exc.code)
+
+        if (self.headers.get("Expect", "").lower() == "100-continue"
+                and self.request_version >= "HTTP/1.1"):
+            self.send_response_only(100)
+            self.end_headers()
+        return True
+
+    def authorized(self):
+        return self.device_authorized
+
+
 class BridgeHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
-    def __init__(self, addr, bridge: Bridge):
+    def __init__(self, addr, bridge: Bridge, *, sharing=False):
         self.bridge = bridge
+        self.sharing = sharing
         self.requests_changed = threading.Condition()
         self.open_requests = set()
-        super().__init__(addr, Handler)
-        try:
-            bridge.device_pairing.register_host()
-        except SessionOperationError:
-            log("local device pairing storage unavailable")
-
+        self.transport_closing = False
+        super().__init__(addr, SharedHandler if sharing else Handler)
+        if not sharing:
+            try:
+                bridge.device_pairing.register_host(clear_sharing=bridge.args.managed_sharing)
+            except SessionOperationError:
+                log("local device pairing storage unavailable")
         self.next_history_cleanup = time.monotonic() + 60
 
     def service_actions(self):
-        if time.monotonic() >= self.next_history_cleanup:
+        if not self.sharing and time.monotonic() >= self.next_history_cleanup:
             self.next_history_cleanup = time.monotonic() + 60
             try:
                 self.bridge.continuations.sweep(self.bridge.registry)
             except SessionOperationError:
                 log("terminal history cleanup unavailable")
 
-    def process_request_thread(self, request, client_address):
+    def process_request(self, request, client_address):
         with self.requests_changed:
-            if self.bridge.closing.is_set():
+            if self.transport_closing or self.bridge.closing.is_set():
                 self.shutdown_request(request)
                 return
             self.open_requests.add(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.release_request(request)
+            raise
+
+    def release_request(self, request):
+        with self.requests_changed:
+            self.open_requests.discard(request)
+            self.requests_changed.notify_all()
+
+    def process_request_thread(self, request, client_address):
         token = _current_host.set(self.bridge)
         try:
             super().process_request_thread(request, client_address)
         finally:
             _current_host.reset(token)
-            with self.requests_changed:
-                self.open_requests.discard(request)
-                self.requests_changed.notify_all()
+            self.release_request(request)
 
-    def server_close(self):
-        bridge = self.bridge
-        bridge.closing.set()
-        super().server_close()
+    def close_transport(self):
         with self.requests_changed:
+            self.transport_closing = True
             requests = tuple(self.open_requests)
+        super().server_close()
         for request in requests:
             try:
                 request.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    def server_close(self):
+        if self.sharing:
+            self.close_transport()
+            return
+        bridge = self.bridge
+        bridge.closing.set()
+        self.close_transport()
         with bridge.replay_lock:
             replays = tuple(bridge.replays.values())
         for replay in replays:
@@ -6517,6 +6632,219 @@ class BridgeHTTPServer(ThreadingHTTPServer):
             self.requests_changed.wait_for(lambda: not self.open_requests,
                                            timeout=max(0, deadline - time.monotonic()))
         bridge.continuations.close()
+
+
+# RFC 1918 private networks and the shared address space used by Tailscale.
+MANAGED_SHARE_NETWORKS = tuple(
+    ipaddress.IPv4Network((ipaddress.IPv4Address(bytes(octets)), length))
+    for octets, length in (
+        ((10, 0, 0, 0), 8), ((172, 16, 0, 0), 12),
+        ((192, 168, 0, 0), 16), ((100, 64, 0, 0), 10),
+    )
+)
+MANAGED_SHARE_TEST_NETWORK = ipaddress.IPv4Network("127.0.0.0/24")
+
+
+def managed_share_address(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ipaddress.AddressValueError:
+        return None
+    if any(address in network for network in MANAGED_SHARE_NETWORKS):
+        return address
+    # Separate local listener for integration testing. The owner stays on .1.
+    if address in MANAGED_SHARE_TEST_NETWORK and 2 <= address.packed[-1] <= 254:
+        return address
+    return None
+
+
+def assigned_ipv4(address):
+    # Check the interface even on systems configured to permit nonlocal binds.
+    import ctypes
+
+    class InterfaceAddress(ctypes.Structure):
+        pass
+
+    pointer = ctypes.POINTER(InterfaceAddress)
+    InterfaceAddress._fields_ = [("next", pointer), ("name", ctypes.c_char_p),
+                                ("flags", ctypes.c_uint), ("address", ctypes.c_void_p)]
+    libc = ctypes.CDLL(None)
+    libc.getifaddrs.argtypes = [ctypes.POINTER(pointer)]
+    libc.getifaddrs.restype = ctypes.c_int
+    libc.freeifaddrs.argtypes = [pointer]
+    libc.freeifaddrs.restype = None
+    first = pointer()
+    if libc.getifaddrs(ctypes.byref(first)) != 0:
+        raise OSError("could not read local network interfaces")
+    try:
+        entry = first
+        while entry:
+            item = entry.contents
+            if item.address:
+                family = ctypes.string_at(item.address, 2)
+                # BSD (including macOS) stores the sockaddr length first.
+                family = int.from_bytes(family, sys.byteorder) if sys.platform.startswith("linux") else family[1]
+                if family == socket.AF_INET and ctypes.string_at(item.address + 4, 4) == address.packed:
+                    return True
+            entry = item.next
+        return False
+    finally:
+        libc.freeifaddrs(first)
+
+
+class ManagedSharing:
+    fields = {
+        "share_status": set(), "share_start": {"address", "port"}, "share_stop": set(),
+        "pair_issue": set(), "devices_list": set(), "device_revoke": {"deviceId"},
+    }
+    max_line = 4096
+
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.lock = threading.Lock()
+        self.closed = False
+        self.server = None
+        self.receipt = Path(bridge.args.state_dir) / "managed-sharing-endpoint"
+        self.last = self.load_last()
+
+    @staticmethod
+    def endpoint(location):
+        return None if location is None else f"http://{location[0]}:{location[1]}"
+
+    def load_last(self):
+        try:
+            fd = os.open(self.receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                    return None
+                match = re.fullmatch(rb"http://([0-9.]{7,15}):([1-9][0-9]{0,4})\n", source.read(64))
+            if match:
+                address, port = match[1].decode("ascii"), int(match[2])
+                if managed_share_address(address) is not None and port <= 65535:
+                    return address, port
+        except OSError:
+            pass
+        return None
+
+    def save_last(self, location):
+        fd, name = tempfile.mkstemp(prefix=".managed-sharing-", dir=self.receipt.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="ascii") as output:
+                output.write(self.endpoint(location) + "\n")
+                output.flush()
+                os.fsync(output.fileno())
+            replace_sibling(temporary, self.receipt)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def status(self):
+        active = self.server.server_address if self.server is not None else None
+        return {"endpoint": self.endpoint(active), "lastEndpoint": self.endpoint(self.last)}
+
+    def start(self, address, port):
+        selected = managed_share_address(address)
+        if selected is None:
+            raise SessionOperationError(400, "invalid_share_address", "select a private IPv4 address")
+        if type(port) is not int or not 0 <= port <= 65535:
+            raise SessionOperationError(400, "invalid_request", "invalid sharing port")
+        if self.server is not None:
+            current = self.server.server_address
+            if current[0] == address and port in (0, current[1]):
+                return
+            raise SessionOperationError(409, "share_already_active", "stop sharing before changing its address")
+        if port == 0 and self.last is not None and self.last[0] == address:
+            port = self.last[1]
+        try:
+            if not selected.is_loopback and not assigned_ipv4(selected):
+                raise OSError("address is not assigned to this host")
+            self.bridge.device_pairing.clear_sharing_challenge()
+            server = BridgeHTTPServer((address, port), self.bridge, sharing=True)
+        except (OSError, AttributeError):
+            raise SessionOperationError(409, "share_bind_failed", "could not listen on the selected address and port") from None
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
+                                  name="bridge-sharing", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            server.server_close()
+            raise SessionOperationError(503, "share_bind_failed", "could not start sharing listener") from None
+        try:
+            self.save_last(server.server_address)
+        except OSError:
+            server.shutdown()
+            server.server_close()
+            raise SessionOperationError(503, "share_state_unavailable", "could not save the sharing address") from None
+        self.server = server
+        self.last = server.server_address
+
+    def stop(self):
+        if self.server is not None:
+            server, self.server = self.server, None
+            server.shutdown()
+            server.server_close()
+        self.bridge.device_pairing.clear_sharing_challenge()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            try:
+                self.stop()
+            except SessionOperationError:
+                log("could not clear managed sharing code")
+
+    def command(self, request):
+        action = request.get("action")
+        if not isinstance(action, str) or action not in self.fields:
+            raise SessionOperationError(400, "invalid_action", "unknown sharing action")
+        if request.keys() != {"id", "action"} | self.fields[action]:
+            raise SessionOperationError(400, "invalid_request", "invalid sharing action fields")
+        with self.lock:
+            if self.closed:
+                raise SessionOperationError(503, "host_stopping", "Host is stopping")
+            pairing = self.bridge.device_pairing
+            if action == "share_start":
+                self.start(request["address"], request["port"])
+            elif action == "share_stop":
+                self.stop()
+            elif action == "pair_issue":
+                return {"code": pairing.issue(sharing=self.server is not None), "expiresInSeconds": pairing.ttl}
+            elif action == "devices_list":
+                return {"devices": pairing.list_devices()}
+            elif action == "device_revoke":
+                ident = request["deviceId"]
+                if not isinstance(ident, str) or not pairing.id_pattern.fullmatch(ident):
+                    raise SessionOperationError(400, "invalid_request", "invalid device ID")
+                try:
+                    pairing.revoke(ident)
+                except ValueError:
+                    raise SessionOperationError(404, "device_not_found", "device not found") from None
+                return {}
+            return self.status()
+
+    def read_commands(self, source, output):
+        while line := source.readline(self.max_line + 1):
+            if len(line) > self.max_line:
+                while line and not line.endswith(b"\n"):
+                    line = source.readline(self.max_line + 1)
+                continue
+            if not line.endswith(b"\n"):
+                break
+            try:
+                request = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            ident = request.get("id") if isinstance(request, dict) else None
+            if type(ident) is not int or ident <= 0:
+                continue
+            try:
+                reply = {"id": ident, "ok": True, **self.command(request)}
+            except SessionOperationError as exc:
+                reply = {"id": ident, "ok": False, "code": exc.code}
+            print(json.dumps(reply, ensure_ascii=False), file=output, flush=True)
 
 
 @contextmanager
@@ -6606,12 +6934,18 @@ def parse_args(argv=None):
                         help="hold an exclusive POSIX lock on the server state directory")
     parser.add_argument("--stop-on-stdin-eof", action="store_true",
                         help="stop when the launcher's stdin pipe closes")
+    parser.add_argument("--managed-sharing", action="store_true",
+                        help="control a separate private-network listener using launcher stdin and stdout")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
     if args.exclusive_state and (os.name != "posix" or args.print_token or args.pair_device or
             args.list_devices or args.revoke_device is not None or args.chat or args.watch or
             args.list_harnesses or args.list_models or args.tailscale_address or args.connection_code):
         parser.error("--exclusive-state is available when starting a POSIX Host")
+    if args.managed_sharing and (args.host != "127.0.0.1" or args.advertise_lan or not (
+            args.announce_stdio and args.stop_on_stdin_eof and args.exclusive_state)):
+        parser.error("--managed-sharing requires --host 127.0.0.1, --announce-stdio, "
+                     "--stop-on-stdin-eof and --exclusive-state")
     args.workspace_choices = [args.workdir, *(args.allow_root or [])]
     args.sync = args.sync or args.live_sync
     if (args.pair_device or args.list_devices or args.revoke_device is not None) and (
@@ -6645,7 +6979,7 @@ def parse_args(argv=None):
     else:
         args.workdir = str(Path(args.workdir or Path.home() / "orionekox-harness").expanduser())
     if not args.allow_root:
-        args.allow_root = [str(Path.home())]
+        args.allow_root = [args.workdir if args.managed_sharing else str(Path.home())]
     return args
 
 
@@ -6775,6 +7109,14 @@ def serve_host(args):
         finally:
             request_stop()
 
+    def control_sharing(sharing):
+        try:
+            sharing.read_commands(sys.stdin.buffer, sys.stdout)
+        except OSError:
+            pass
+        finally:
+            request_stop()
+
     try:
         with ExitStack() as handlers, ExitStack() as resources:
             try:
@@ -6787,7 +7129,7 @@ def serve_host(args):
                 if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
                     previous = signal.signal(signum, request_stop)
                     handlers.callback(signal.signal, signum, previous)
-            if args.stop_on_stdin_eof:
+            if args.stop_on_stdin_eof and not args.managed_sharing:
                 threading.Thread(target=watch_launcher, name="bridge-launcher", daemon=True).start()
             if args.advertise_lan:
                 try:
@@ -6801,6 +7143,10 @@ def serve_host(args):
                 f"state={args.state_dir} fake={args.enable_fake}")
             if args.announce_stdio:
                 print(json.dumps({"port": server.server_port}), flush=True)
+            if args.managed_sharing:
+                sharing = ManagedSharing(bridge)
+                resources.callback(sharing.close)
+                threading.Thread(target=control_sharing, args=(sharing,), name="bridge-launcher", daemon=True).start()
             server.timeout = 0.5
             while not stopping:
                 server.handle_request()

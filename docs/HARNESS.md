@@ -34,6 +34,14 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 
 Ox 按所选目录启动本机 Host。聊天页的「更多操作 → 在项目中打开终端」可在同一目录新开一个 shell，登录 CLI 或查看项目文件。返回聊天可继续编辑原草稿。更换项目时，在 Agent 设置中重新选择目录并保存。要在聊天中确认 OpenCode 的工具调用，打开「运行参数 → 在 Ox 中审批工具」。[配置项目审批](#从对话中审批-opencode-工具)
 
+### 从手机连接桌面项目
+
+在 Linux 的「设备 → 从手机连接」选择使用「本机 Linux」的 Agent，核对项目目录，选一个局域网或 Tailscale 地址后点「开始共享」。桌面聊天和手机使用同一个项目 Host。
+
+点「生成配对码」。在手机的 Agent Harness 设置中选择「远端主机」，填写桌面显示的地址，点「使用配对码」并输入六位数字。配对后选用这台电脑安装的 CLI，再测试连接并保存。两台设备在同一可信局域网或已加入同一个可互访的 Tailscale 网络时，可以使用对应的 IPv4 地址。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
+
+设备已登记后，点「刷新」可查看或移除它。停止共享会断开该地址，桌面上的项目仍可继续使用。稍后在同一地址重新开始共享，会优先复用此前的端口和配对记录。退出桌面应用时，本次共享随项目 Host 停止。
+
 ## 本机 Ubuntu
 
 在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
