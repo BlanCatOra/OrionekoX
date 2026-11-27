@@ -30,6 +30,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
+import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
@@ -820,7 +821,29 @@ class OxAppProviders extends ChangeNotifier {
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
-  late final waifuStore = OxWaifuStore(persistence?.filePath);
+  late final OxWaifuStore waifuStore = OxWaifuStore(
+    persistence?.filePath,
+    beforeEdit: (id) {
+      if (_waifuRestoreError != null) {
+        persistence?.recoverWaifuRulesSync(waifuStore, owner: id);
+      }
+    },
+  );
+  String? _waifuRestoreError;
+  int _waifuRetained = 0;
+
+  void _recoverWaifuRules(Map<String, dynamic>? state, {bool failOnError = false}) {
+    _waifuRetained = 0;
+    _waifuRestoreError = null;
+    if (state?[OxBackupWaifu.pendingKey] == null) return;
+    try {
+      _waifuRetained = persistence!.recoverWaifuRulesSync(waifuStore);
+    } on Exception {
+      _waifuRestoreError = '备份已保存，切句规则待恢复。请检查可用空间和文件权限后重试。';
+      if (failOnError) throw FormatException(_waifuRestoreError!);
+    }
+  }
+
   OxReplyMode _replyMode = OxReplyMode.off;
   OxReplyMode get replyMode => _replyMode;
 
@@ -1240,12 +1263,13 @@ class OxAppProviders extends ChangeNotifier {
   /// 导出读取磁盘密文状态并剥离未封装明文，绝不将设备绑定密文解封为明文导出。
   late final OxBackupService backupService = OxBackupService(
     statePath: persistence?.filePath,
+    waifuStore: waifuStore,
     readState: () {
       final state = persistence?.loadForBackupExportSync() ??
           OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap());
       if (themeController.hasCommittedSkin) state['motion'] = _motionState(_motion);
       OxMemoryStore.removeInternalStateFromBackup(state);
-      state.remove(OxWorkflowBackup.pendingKey);
+      state..remove(OxWorkflowBackup.pendingKey)..remove(OxBackupWaifu.pendingKey);
       return state;
     },
     readMemory: memoryStore.backupSnapshot,
@@ -2485,6 +2509,7 @@ class OxAppProviders extends ChangeNotifier {
     final data = svc?.loadSync();
     memoryStore.loadFromDisk(state: data);
     _restoreSettings(data);
+    _recoverWaifuRules(data);
     _restoreWorkflowBackup(data);
     _lastCredentialError = svc?.lastVaultError;
     if (!_disposed) notifyListeners();
@@ -2501,6 +2526,7 @@ class OxAppProviders extends ChangeNotifier {
     if (!restoreWorkspace) data.remove('workspaceStore');
     memoryStore.loadFromDisk(state: data);
     _restoreSettings(data);
+    _recoverWaifuRules(data);
     if (restoreWorkflows) _restoreWorkflowBackup(data);
     _lastCredentialError = svc.lastVaultError;
     if (!_disposed) notifyListeners();
@@ -3078,11 +3104,12 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
-  Future<OxVaultImportResult> importBackupJson(String rawJson, {OxWorkspaceBackupCounts? reviewedWorkspace}) {
+  Future<OxVaultImportResult> importBackupJson(String rawJson, {OxWorkspaceBackupCounts? reviewedWorkspace, OxWaifuBackupReview? reviewedWaifu}) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
       final plan = await backupService.prepareDocument(rawJson);
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
+      final waifu = plan.waifu;
       final workspace = plan.workspace;
       final importsWorkspace = workspace != null && workspace.files.isNotEmpty;
       if (!importsWorkspace) merged.remove(OxBackupWorkspace.localKey);
@@ -3100,6 +3127,13 @@ class OxAppProviders extends ChangeNotifier {
         final svc = persistence;
         if (svc != null) {
           final current = svc.loadSync();
+          if (current[OxBackupWaifu.pendingKey] case final Map pendingRules) {
+            if (waifu != null) {
+              _recoverWaifuRules(current, failOnError: true);
+            } else {
+              merged[OxBackupWaifu.pendingKey] = pendingRules;
+            }
+          }
           final workflowId = plan.workflows?.stage(merged, restoresChatSessions: plan.restoresChatSessions);
           // 设置专项与旧归档保留上次尚待完成的 SQLite 恢复内容。
           final pending = current[OxWorkflowBackup.pendingKey];
@@ -3111,12 +3145,25 @@ class OxAppProviders extends ChangeNotifier {
             currentState: current,
             incomingMemory: plan.incomingMemory,
           );
-          final res = importsWorkspace
-              ? await svc.importWithWorkspace(merged, workspaceAtCommit: applyWorkspace,
-                  publishWorkspace: workspaceStore.restore)
-              : await svc.importMergedState(merged);
+          final OxVaultImportResult res;
+          if (waifu != null) {
+            res = await svc.importWithWaifuRules(
+              merged,
+              stageRules: (state) => waifu.stage(state, waifuStore, reviewedWaifu),
+              workspaceAtCommit: importsWorkspace ? applyWorkspace : null,
+              publishWorkspace: importsWorkspace ? workspaceStore.restore : null,
+            );
+          } else if (importsWorkspace) {
+            res = await svc.importWithWorkspace(
+              merged, workspaceAtCommit: applyWorkspace,
+              publishWorkspace: workspaceStore.restore,
+            );
+          } else {
+            res = await svc.importMergedState(merged);
+          }
           saved = true;
           await restoreFromDiskAsync(restoreWorkflows: workflowId != null, restoreWorkspace: false);
+          if (waifu != null && _waifuRestoreError != null) throw FormatException(_waifuRestoreError!);
           if (workflowId != null && workflowId != _appliedWorkflowImport) {
             throw FormatException(workflowRestoreError ?? '备份已保存，工作流待恢复。');
           }
@@ -3133,10 +3180,24 @@ class OxAppProviders extends ChangeNotifier {
             _lastCredentialError = res.warningMessage;
             if (!_disposed) notifyListeners();
           }
+          if (waifu != null && _waifuRetained > 0) {
+            return OxVaultImportResult(
+              skippedUnreadableSecrets: res.skippedUnreadableSecrets,
+              warningMessage: [
+                if (res.warningMessage != null) res.warningMessage!,
+                '切句规则写入时已变更，保留了 $_waifuRetained 份本机原件。',
+              ].join('\n'),
+            );
+          }
           return res;
         }
         if (plan.workflows != null) throw const FormatException('请打开本机资料目录后恢复工作流。');
         if (importsWorkspace) merged[OxBackupWorkspace.localKey] = applyWorkspace(workspaceStore.toJson());
+        waifu?.stage(merged, waifuStore, reviewedWaifu);
+        if (waifu != null) {
+          OxBackupWaifu.recover(merged, waifuStore);
+          merged.remove(OxBackupWaifu.pendingKey);
+        }
         final hydrated = OxStateSecretCodec.hydrateLogicalState(
           merged,
           resolveMemoryValue: (_, rawVal) =>

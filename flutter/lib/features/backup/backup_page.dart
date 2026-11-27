@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
+import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_history.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
@@ -216,6 +217,8 @@ class _BackupPageState extends State<BackupPage> {
           if (_workspaceFiles.isNotEmpty) '含 ${_workspaceFiles.length} 份共享文本',
           if (missing > 0) '$missing 张头像的原图不可读取',
           if (document.missingWallpaper) '缺少壁纸原图',
+          if (document.waifuFiles > 0) '含 ${document.waifuFiles} 份切句规则',
+          if (document.unavailableWaifu > 0) '跳过 ${document.unavailableWaifu} 份无效或无法读取的切句规则',
         ].join('，');
         _lastDocument = document;
         _lastScopeLabel = choice == ExportScope.selectedAgent ? agent!.name : scope.label;
@@ -344,6 +347,24 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  void _showWaifuReview(OxWaifuBackupReview review) {
+    final rows = review.details;
+    OxSheet.show<void>(
+      context,
+      title: '切句规则预检',
+      bodyHandlesScroll: true,
+      child: ListView.builder(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        itemCount: rows.length,
+        itemBuilder: (_, index) {
+          final row = rows[index];
+          return OxListTile(title: row.name, subtitle: '${row.id} · ${row.result}');
+        },
+      ),
+    );
+  }
+
   Future<void> _confirmAndImport() async {
     final providers = widget.providers;
     if (providers == null) {
@@ -388,6 +409,7 @@ class _BackupPageState extends State<BackupPage> {
         if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
         if (preflight.workspace case final workspace?) workspace.summary,
+        if (preflight.waifu case final rules?) rules.summary,
       ].join('\n'),
       confirmLabel: '开始导入',
       destructive: true,
@@ -401,7 +423,7 @@ class _BackupPageState extends State<BackupPage> {
       _importWarning = null;
     });
     try {
-      final importRes = await providers.importBackupJson(raw, reviewedWorkspace: preflight.workspace);
+      final importRes = await providers.importBackupJson(raw, reviewedWorkspace: preflight.workspace, reviewedWaifu: preflight.waifu);
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -411,13 +433,14 @@ class _BackupPageState extends State<BackupPage> {
             : '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
         _importWarning = importRes.warningMessage;
       });
-    } on OxWorkspaceBackupChanged catch (error) {
-      if (!mounted) return;
-      setState(() => _importing = false);
-      await _runPreflight();
-      if (mounted) OxToast.show(context, error.message);
     } catch (e) {
       if (!mounted) return;
+      if (e is FormatException && (e is OxWaifuBackupChanged || e is OxWorkspaceBackupChanged)) {
+        setState(() => _importing = false);
+        await _runPreflight();
+        if (mounted) OxToast.show(context, e.message);
+        return;
+      }
       setState(() {
         _importing = false;
         _importDone = false;
@@ -676,6 +699,15 @@ class _BackupPageState extends State<BackupPage> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                if (_preflight!.waifu case final rules?) ...[
+                                  Text(rules.summary, style: t.typography.body),
+                                  OxButton(
+                                    label: '查看各 Agent 切句规则',
+                                    tone: OxButtonTone.ghost,
+                                    size: OxButtonSize.compact,
+                                    onPressed: () => _showWaifuReview(rules),
+                                  ),
+                                ],
                                 if (_preflight!.workspace case final workspace?)
                                   Text(workspace.summary, style: t.typography.body),
                                 if (_preflight!.workflowSummary.isNotEmpty)

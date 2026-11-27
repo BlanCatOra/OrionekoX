@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show compute;
 
+import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
@@ -45,6 +47,7 @@ class OxBackupPreflight {
     this.missingWallpaper = false,
     this.workflowSummary = '',
     this.workspace,
+    this.waifu,
   });
 
   /// 预检是否通过。
@@ -71,6 +74,7 @@ class OxBackupPreflight {
   final bool missingWallpaper;
   final String workflowSummary;
   final OxWorkspaceBackupCounts? workspace;
+  final OxWaifuBackupReview? waifu;
 
   /// 是否需要在导入前提示用户。
   bool get needsConfirmation => conflicts > 0 || missingSources > 0;
@@ -88,11 +92,19 @@ class OxBackupPreflight {
         if (hasWallpaper) 'hasWallpaper': true,
         if (missingWallpaper) 'missingWallpaper': true,
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
+        if (waifu != null) 'waifuSummary': waifu!.summary,
         if (workspace != null) 'workspaceSummary': workspace!.summary,
       };
 }
 
-typedef OxBackupDocument = ({String json, int size, int missingPhotos, bool missingWallpaper});
+typedef OxBackupDocument = ({
+  String json,
+  int size,
+  int missingPhotos,
+  bool missingWallpaper,
+  int waifuFiles,
+  int unavailableWaifu,
+});
 typedef OxBackupImportPlan = ({
   Map<String, dynamic> state,
   Map<String, dynamic>? incomingMemory,
@@ -100,6 +112,7 @@ typedef OxBackupImportPlan = ({
   OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   OxBackupWorkspace? workspace,
+  OxBackupWaifu? waifu,
   bool restoresChatSessions,
 });
 typedef _ArchiveInput = ({
@@ -107,17 +120,31 @@ typedef _ArchiveInput = ({
   Map<String, dynamic> current,
   String? statePath,
 });
-typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars, OxBackupWallpaperPlan wallpaper, OxWorkflowBackup? workflows, OxBackupWorkspace? workspace});
+typedef _ArchiveData = ({
+  Map data,
+  OxBackupAvatarPlan avatars,
+  OxBackupWallpaperPlan wallpaper,
+  OxWorkflowBackup? workflows,
+  OxBackupWorkspace? workspace,
+  OxBackupWaifu? waifu,
+});
 
 /// 备份服务：导出快照、预检导入、执行导入。
 ///
 /// 事实来源是全局状态容器里的持久化数据；这里只负责选取范围、生成快照
 /// 与核对导入影响，不新增存储层。
 class OxBackupService {
-  OxBackupService({required this.readState, this.readMemory, this.ensureWorkflows, String? statePath})
-      : _avatars = OxBackupAvatars(statePath);
+  OxBackupService({
+    required this.readState,
+    this.readMemory,
+    this.ensureWorkflows,
+    String? statePath,
+    OxWaifuStore? waifuStore,
+  }) : _avatars = OxBackupAvatars(statePath),
+       _waifu = waifuStore ?? OxWaifuStore(statePath);
 
   final OxBackupAvatars _avatars;
+  final OxWaifuStore _waifu;
 
   /// 读取当前完整状态；由调用方注入，避免服务自己持有存储。
   final Map<String, dynamic> Function() readState;
@@ -131,6 +158,7 @@ class OxBackupService {
     final snapshot = _scopedSnapshot(scope, agentId, workspaceFiles);
     OxBackupWorkspace.inspect(snapshot, snapshot['data'] as Map);
     _embedWorkflows(snapshot, _avatars.statePath);
+    _embedWaifu(snapshot, _waifu);
     _embedPhotos(snapshot, _avatars);
     OxBackupWallpaper(_avatars.statePath).embed(snapshot['data'] as Map);
     return snapshot;
@@ -138,10 +166,12 @@ class OxBackupService {
 
   Future<OxBackupDocument> exportDocument(OxBackupScope scope, {String agentId = '', List<OxWorkspaceFile> workspaceFiles = const []}) async {
     final snapshot = _scopedSnapshot(scope, agentId, workspaceFiles);
+    if (_avatars.statePath == null) _embedWaifu(snapshot, _waifu);
     final task = (snapshot: snapshot, statePath: _avatars.statePath);
     if (workspaceFiles.isNotEmpty || _avatars.hasPhotos(snapshot['data'] as Map) ||
         OxBackupWallpaper.hasPhoto(snapshot['data'] as Map) ||
-        (scope != OxBackupScope.settingsOnly && OxWorkflowBackup.exists(_avatars.statePath))) {
+        (scope != OxBackupScope.settingsOnly &&
+            (OxWorkflowBackup.exists(_avatars.statePath) || OxBackupWaifu.hasWorkspace(_avatars.statePath)))) {
       return compute(_encodeDocument, task);
     }
     return _encodeDocument(task);
@@ -154,8 +184,24 @@ class OxBackupService {
     _embedWorkflows(task.snapshot, task.statePath);
     final missing = _embedPhotos(task.snapshot, OxBackupAvatars(task.statePath));
     final missingWallpaper = OxBackupWallpaper(task.statePath).embed(task.snapshot['data'] as Map);
+    if (task.snapshot['scope'] != OxBackupScope.settingsOnly.name && OxBackupWaifu.hasWorkspace(task.statePath)) {
+      _embedWaifu(task.snapshot, OxWaifuStore(task.statePath));
+    }
+    final rules = (task.snapshot['data'] as Map)[OxBackupWaifu.key] as Map?;
     final json = jsonEncode(task.snapshot);
-    return (json: json, size: utf8.encode(json).length, missingPhotos: missing, missingWallpaper: missingWallpaper);
+    return (
+      json: json,
+      size: utf8.encode(json).length,
+      missingPhotos: missing,
+      missingWallpaper: missingWallpaper,
+      waifuFiles: (rules?['files'] as Map?)?.length ?? 0,
+      unavailableWaifu: (rules?['unavailable'] as Map?)?.length ?? 0,
+    );
+  }
+
+  static void _embedWaifu(Map snapshot, OxWaifuStore store) {
+    final archive = OxBackupWaifu.capture(snapshot, store);
+    if (archive != null) (snapshot['data'] as Map)[OxBackupWaifu.key] = archive.toJson();
   }
 
   static void _embedWorkflows(Map snapshot, String? path) {
@@ -177,7 +223,7 @@ class OxBackupService {
     if (scope != OxBackupScope.settingsOnly) ensureWorkflows?.call();
     final raw = Map<String, dynamic>.of(readState());
     final workspace = raw.remove(OxBackupWorkspace.localKey);
-    raw.remove(OxBackupWorkspace.key);
+    raw..remove(OxBackupWorkspace.key)..remove(OxBackupWaifu.key)..remove(OxBackupWaifu.pendingKey);
     final state = OxStateSecretCodec.sanitizeForBackupExport(raw);
     if (workspaceFiles.isNotEmpty) {
       state[OxBackupWorkspace.key] = OxBackupWorkspace.exportSelected(workspace, workspaceFiles);
@@ -236,10 +282,9 @@ class OxBackupService {
       (raw: raw, current: readState(), statePath: _avatars.statePath);
 
   Future<OxBackupPreflight> preflightDocument(String raw) async {
-    final input = _archiveInput(raw);
-    final inspected = raw.length <= _inlineLimit
-        ? _preflightDocument(input)
-        : await compute(_preflightDocument, input);
+    final inspected = raw.length <= _inlineLimit || _avatars.statePath == null
+        ? _inspectDocument(raw)
+        : await compute(_preflightDocument, _archiveInput(raw));
     if (inspected.preview.ok && inspected.wallpaper != null) {
       try {
         await inspected.wallpaper!.validate();
@@ -252,9 +297,12 @@ class OxBackupService {
 
   static ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper})
       _preflightDocument(_ArchiveInput input) {
+    return OxBackupService(readState: () => input.current, statePath: input.statePath)._inspectDocument(input.raw);
+  }
+
+  ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper}) _inspectDocument(String raw) {
     OxBackupWallpaperPlan? photo;
-    final service = OxBackupService(readState: () => input.current, statePath: input.statePath);
-    final preview = service._preflight(input.raw, onWallpaper: (plan) => photo = plan);
+    final preview = _preflight(raw, onWallpaper: (plan) => photo = plan);
     return (preview: preview, wallpaper: photo);
   }
 
@@ -294,9 +342,11 @@ class OxBackupService {
     OxWorkflowBackup? workflow;
     OxWorkflowBackupCounts? workflowCounts;
     OxWorkspaceBackupCounts? workspace;
+    OxWaifuBackupReview? waifu;
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
+      waifu = OxBackupWaifu.inspect(decoded, data)?.review(_waifu);
       workspace = OxBackupWorkspace.inspect(decoded, data)?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
       wallpaper = OxBackupWallpaper.inspect(data);
@@ -315,10 +365,10 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = avatars.count + (wallpaper.hasImage ? 1 : 0) + (workspace?.added ?? 0);
+    var entries = avatars.count + (wallpaper.hasImage ? 1 : 0) + (workspace?.added ?? 0) + (waifu?.added ?? 0);
     var conflicts = 0;
-    var preserved = workspace?.retainedLocal ?? 0;
-    var missing = avatars.missing + (wallpaper.missing ? 1 : 0);
+    var preserved = (workspace?.retainedLocal ?? 0) + (waifu?.retained ?? 0);
+    var missing = avatars.missing + (wallpaper.missing ? 1 : 0) + (waifu?.unavailable ?? 0);
 
     final settingsOnly = decoded['scope'] == OxBackupScope.settingsOnly.name;
     for (final key in _settingKeys.where(data.containsKey)) {
@@ -387,6 +437,7 @@ class OxBackupService {
       ok: true,
       workflowSummary: workflowSummary,
       workspace: workspace,
+      waifu: waifu,
       message: [
         '可导入 $entries 项',
         if (wallpaper.hasImage) '含自定义壁纸',
@@ -439,9 +490,14 @@ class OxBackupService {
       throw const FormatException('Agent 的停用工具列表格式有误');
     }
     _checkScope(parsed, data);
-    return (data: data, avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
+    return (
+      data: data,
+      avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
       wallpaper: OxBackupWallpaper.inspect(data),
-      workflows: _workflows(parsed, data), workspace: OxBackupWorkspace.inspect(parsed, data));
+      waifu: OxBackupWaifu.inspect(parsed, data),
+      workflows: _workflows(parsed, data),
+      workspace: OxBackupWorkspace.inspect(parsed, data),
+    );
   }
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
@@ -453,7 +509,7 @@ class OxBackupService {
     }
     for (final entry in data.entries) {
       final key = entry.key.toString();
-      if (key == OxWorkflowBackup.key || key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey) continue;
+      if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key || key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey) continue;
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
@@ -466,6 +522,7 @@ class OxBackupService {
     return (
       state: merged,
       workspace: workspace,
+      waifu: archive.waifu,
       avatars: archive.avatars,
       wallpaper: archive.wallpaper,
       workflows: archive.workflows,
@@ -505,7 +562,7 @@ class OxBackupService {
   }
 
   static void _checkScope(Map envelope, Map data) {
-    if (data.containsKey(OxWorkflowBackup.pendingKey)) {
+    if (data.containsKey(OxWorkflowBackup.pendingKey) || data.containsKey(OxBackupWaifu.pendingKey)) {
       throw const FormatException('备份包含设备内部的恢复记录。');
     }
     final scope = envelope['scope'];
@@ -523,7 +580,7 @@ class OxBackupService {
     final memory = data['memoryStore'];
     const invalid = FormatException('备份数据与所选 Agent 不符');
     if (selected is! String || selected.isEmpty ||
-        data.keys.any((key) => key != 'agents' && key != 'memoryStore' && key != OxWorkflowBackup.key)) {
+        data.keys.any((key) => key != 'agents' && key != 'memoryStore' && key != OxWorkflowBackup.key && key != OxBackupWaifu.key)) {
       throw invalid;
     }
     if (agents != null && (agents is! List ||

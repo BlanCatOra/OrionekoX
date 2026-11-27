@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 
 /// 备份导入合并凭据后的落盘结果。
@@ -698,8 +700,55 @@ class OxPersistenceService {
     required void Function(Map<String, dynamic>) publishWorkspace,
   }) => _importMergedState(mergedState, workspaceAtCommit: workspaceAtCommit, publishWorkspace: publishWorkspace);
 
+  Future<OxVaultImportResult> importWithWaifuRules(
+    Map<String, dynamic> mergedState, {
+    required void Function(Map<String, dynamic>) stageRules,
+    Map<String, dynamic> Function(Object?)? workspaceAtCommit,
+    void Function(Map<String, dynamic>)? publishWorkspace,
+  }) => _importMergedState(
+    mergedState,
+    stageRules: stageRules,
+    workspaceAtCommit: workspaceAtCommit,
+    publishWorkspace: publishWorkspace,
+  );
+
+  /// 主状态先提交待恢复的规则。全部文件写入完成后清除记录；中断时可在下次启动继续。
+  int recoverWaifuRulesSync(OxWaifuStore store, {String? owner}) {
+    final raw = _readRawDiskMapSync(strict: true);
+    final pending = raw[OxBackupWaifu.pendingKey];
+    if (pending == null) return 0;
+    _ensureDiskStateInitializedSync(raw);
+    final completed = <String>{};
+    try {
+      return OxBackupWaifu.recover(raw, store, owner: owner, completed: completed.add);
+    } finally {
+      if (completed.isNotEmpty) {
+        _acknowledgeWaifuFiles(pending['files'] as Map, completed);
+      }
+    }
+  }
+
+  void _acknowledgeWaifuFiles(Map expected, Set<String> completed) {
+    final latest = _readRawDiskMapSync(strict: true);
+    final current = latest[OxBackupWaifu.pendingKey];
+    if (current is! Map || current['files'] is! Map) return;
+    final files = current['files'] as Map;
+    final before = files.length;
+    files.removeWhere((id, value) => completed.contains(id) && expected[id] == value);
+    if (files.length == before) return;
+    if (files.isEmpty) latest.remove(OxBackupWaifu.pendingKey);
+    _writeAtomicSync(latest);
+    if (files.isEmpty) {
+      _committedLogicalBase.remove(OxBackupWaifu.pendingKey);
+    } else {
+      _committedLogicalBase[OxBackupWaifu.pendingKey] = current;
+    }
+    _keyRevision[OxBackupWaifu.pendingKey] = ++_revision;
+  }
+
   Future<OxVaultImportResult> _importMergedState(
     Map<String, dynamic> mergedState, {
+    void Function(Map<String, dynamic>)? stageRules,
     Map<String, dynamic> Function(Object?)? workspaceAtCommit,
     void Function(Map<String, dynamic>)? publishWorkspace,
   }) {
@@ -783,6 +832,7 @@ class OxPersistenceService {
         }
       }
 
+      stageRules?.call(snapshot);
       final nextCommitted = Map<String, String>.of(_committedWrapped)..removeWhere((key, _) => deletedSlots.contains(key));
       final nextUnlocked = Map<String, String>.of(_unlockedSecrets)..removeWhere((key, _) => deletedSlots.contains(key));
 
