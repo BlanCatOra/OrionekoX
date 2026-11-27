@@ -65,6 +65,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late bool _editingHost;
   OxHarnessCall? _backendRequest;
   OxHarnessCall? _modelRequest;
+  OxHarnessCall? _workspaceRequest;
+  String? _workspaceMessage;
+  String? _listedWorkspace;
   OxHarnessCall? _pairingRequest;
   String? _modelMessage;
   List<String>? _installedBackends;
@@ -164,7 +167,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _headerNameCtrl.text = agent?.harnessHeaderName ?? '';
     _customHeadersCtrl.text = agent?.harnessCustomHeaders ?? '';
     _keyPoolCtrl.text = agent?.harnessKeyPool ?? '';
-    _cwdCtrl.text = agent?.harnessCwd ?? '';
+    _listedWorkspace = agent?.harnessCwd;
+    _cwdCtrl.text = _listedWorkspace ?? '';
     _modelCtrl.text = agent?.harnessModel ?? '';
     _harnessAgentCtrl.text = agent?.harnessAgent ?? '';
     _compactCmdCtrl.text = agent?.harnessCompactCommand ?? '';
@@ -188,6 +192,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   @override
   void dispose() {
     _pairingFocus.dispose();
+    _workspaceRequest?.cancel();
     _pairingRequest?.cancel();
     _backendRequest?.cancel();
     _modelRequest?.cancel();
@@ -232,7 +237,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       harnessKeyPool: _keyPoolCtrl.text.trim(),
       harnessTransport: _transport,
       harnessPermissionMode: _permissionMode,
-      harnessCwd: _cwdCtrl.text.trim(),
+      harnessCwd: _listedWorkspace ?? _cwdCtrl.text.trim(),
       harnessModel: _modelCtrl.text.trim(),
       harnessAgent: _harnessAgentCtrl.text.trim(),
       harnessCompactCommand: _compactCmdCtrl.text.trim(),
@@ -262,6 +267,57 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       _backendRequest == null &&
       (_localContainer || _credentialTarget != null);
 
+  void _clearWorkspaceRequest() {
+    _workspaceRequest?.cancel();
+    _workspaceRequest = null;
+    _workspaceMessage = null;
+  }
+
+  Future<void> _pickWorkspace() async {
+    if (!_canReadBackends || _workspaceRequest != null) return;
+    final call = OxHarnessCall();
+    bool current() =>
+        mounted && identical(call, _workspaceRequest) && !call.isCancelled &&
+        !_targetUnavailable && ModalRoute.of(context)?.isCurrent != false;
+    setState(() {
+      _clearModels();
+      _workspaceMessage = null;
+      _workspaceRequest = call;
+    });
+    try {
+      final paths = await widget.providers.harnessService.workspaces(
+        _buildDraftConnectionConfig(), call: call,
+      );
+      if (!mounted || !current()) return;
+      if (paths == null || paths.isEmpty) {
+        setState(() => _workspaceMessage = paths == null
+            ? '此版本的 Host 支持手动填写工作目录。' : '主机未列出工作目录，可手动填写。');
+        return;
+      }
+      final path = await showOxSearchPicker(
+        context,
+        title: '主机工作目录',
+        choices: {for (final path in paths) path: path},
+        selectedId: _cwdCtrl.text,
+        searchHint: '搜索路径',
+        emptyLabel: '没有匹配的目录',
+      );
+      if (path != null && current()) {
+        setState(() {
+          _clearModels();
+          _listedWorkspace = path;
+          _cwdCtrl.text = path;
+        });
+      }
+    } on OxHarnessException catch (error) {
+      if (current()) setState(() => _workspaceMessage = error.message);
+    } finally {
+      if (mounted && identical(_workspaceRequest, call)) {
+        setState(() => _workspaceRequest = null);
+      }
+    }
+  }
+
   void _clearModels() {
     _modelRequest?.cancel();
     _modelRequest = null;
@@ -269,7 +325,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   Future<void> _pickHostModel() async {
-    if (_modelRequest != null || !_canReadBackends || !_backendSelected) return;
+    if (_modelRequest != null || _workspaceRequest != null || !_canReadBackends || !_backendSelected) return;
     final call = OxHarnessCall();
     final config = _buildDraftConnectionConfig();
     bool current() => mounted && !call.isCancelled && identical(_modelRequest, call) &&
@@ -302,6 +358,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   void _clearBackendList() {
     _pairingRequest?.cancel();
     _pairingRequest = null;
+    _clearWorkspaceRequest();
     _clearModels();
     _hostRevision++;
     _backendRequest?.cancel();
@@ -411,7 +468,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         }
       }),
     );
-    if (!sameTarget()) return;
+    if (!mounted || !sameTarget()) return;
     _pairingFocus.requestFocus();
     if (receipt == null) return;
     setState(() {
@@ -905,13 +962,37 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             ),
           ],
           SizedBox(height: sp.sm),
-          OxTextField(
-            label: '工作目录',
-            hint: '/workspace/project',
-            controller: _cwdCtrl,
-            mono: true,
-            onChanged: (_) => setState(_clearModels),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: OxTextField(
+                  label: '工作目录',
+                  hint: '/workspace/project',
+                  controller: _cwdCtrl,
+                  mono: true,
+                  onChanged: (_) => setState(() {
+                    _listedWorkspace = null;
+                    _clearWorkspaceRequest();
+                    _clearModels();
+                  }),
+                ),
+              ),
+              IconButton(
+                tooltip: '从主机选择工作目录',
+                icon: const Icon(Icons.folder_open_rounded),
+                onPressed: _canReadBackends && _workspaceRequest == null
+                    ? _pickWorkspace : null,
+              ),
+            ],
           ),
+          if (_workspaceRequest != null)
+            Text('正在读取工作目录…', style: t.typography.bodyMuted),
+          if (_workspaceMessage != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(_workspaceMessage!, style: t.typography.bodyMuted),
+            ),
           SizedBox(height: sp.sm),
           OxTextField(
             label: '指定模型 (model)',
@@ -927,7 +1008,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                 label: _modelRequest == null ? '从主机选择模型' : '正在读取模型',
                 icon: Icons.manage_search_rounded, tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
-                onPressed: _modelRequest == null && _canReadBackends && _backendSelected
+                onPressed: _modelRequest == null && _workspaceRequest == null && _canReadBackends && _backendSelected
                     ? _pickHostModel : null,
               ),
             ),

@@ -39,6 +39,17 @@ class _Transport extends OxHarnessTransport {
     return reply.future;
   }
 
+  final paths = <({OxHarnessCall call, Completer<List<String>?> reply})>[];
+
+  @override
+  Future<List<String>?> workspaces(
+    OxHarnessConnectionConfig config, {required OxHarnessCall call}
+  ) {
+    final reply = Completer<List<String>?>();
+    paths.add((call: call, reply: reply));
+    return reply.future;
+  }
+
   final inventories =
       <
         ({
@@ -219,6 +230,62 @@ void main() {
     expect(find.byType(HarnessPairingSheet), findsNothing);
     expect(textOf(tester, '自定义请求头 (JSON)'), _agent.harnessCustomHeaders);
     expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+  });
+
+  Future<void> pickWorkspace(WidgetTester tester) async {
+    final button = find.byTooltip('从主机选择工作目录');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pump();
+  }
+
+  testWidgets('按名称选主机工作目录，模型读取草稿，保存后生效', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await pickWorkspace(tester);
+    transport.paths.single.reply.complete(['/projects/Alpha', '/projects/图册 Beta']);
+    await tester.pumpAndSettle();
+    final search = find.descendant(
+      of: find.byWidgetPredicate((w) => w is OxTextField && w.hint == '搜索路径'),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, 'bETA');
+    await tester.pumpAndSettle();
+    expect(find.text('/projects/Alpha'), findsNothing);
+    await tap(tester, '/projects/图册 Beta');
+    expect(textOf(tester, '工作目录'), '/projects/图册 Beta');
+    expect(providers.currentAgent.harnessCwd, _agent.harnessCwd);
+    await tap(tester, '从主机选择模型');
+    expect(transport.catalogs.single.config.cwd, '/projects/图册 Beta');
+    transport.catalogs.single.reply.complete({});
+    await tester.pumpAndSettle();
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harnessCwd, '/projects/图册 Beta');
+  });
+
+  testWidgets('手动输入取消迟到的目录结果，旧主机允许保留草稿', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await pickWorkspace(tester);
+    final first = transport.paths.single;
+    await enter(tester, '工作目录', '/manual');
+    expect(first.call.isCancelled, isTrue);
+    first.reply.complete(['/stale']);
+    await tester.pumpAndSettle();
+    expect(find.text('主机工作目录'), findsNothing);
+    for (final result in [null, <String>[]]) {
+      await pickWorkspace(tester);
+      transport.paths.last.reply.complete(result);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('手动填写'), findsWidgets);
+      expect(textOf(tester, '工作目录'), '/manual');
+    }
+    await pickWorkspace(tester);
+    await enter(tester, '桥接地址', 'https://different.example');
+    final request = transport.paths.last;
+    expect(request.call.isCancelled, isTrue);
+    request.reply.complete(['/old-host']);
+    await tester.pumpAndSettle();
+    expect(find.text('主机工作目录'), findsNothing);
+    expect(textOf(tester, '工作目录'), isEmpty);
   });
 
   testWidgets('按当前主机与工作目录检索模型，选择后保存实际 ID', (tester) async {

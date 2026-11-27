@@ -130,38 +130,56 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,
   }) async {
+    final ids = await _hostList(config, 'backends', 'CLI 清单', call: call);
+    if (ids == null) return null;
+    return [
+      for (final id in oxHarnessBridgeBackends)
+        if (id != 'fake' && id != 'generic' && ids.contains(id)) id,
+    ];
+  }
+
+  Future<List<String>?> workspaces(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) async {
+    final paths = await _hostList(config, 'workspaces', '工作目录', call: call);
+    if (paths == null) return null;
+    final absolute = RegExp(r'^(?:/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)');
+    final control = RegExp(r'[\x00-\x1f\x7f]');
+    if (paths.any((p) => !absolute.hasMatch(p) || control.hasMatch(p))) {
+      throw OxHarnessException('主机返回的工作目录格式无效。');
+    }
+    return paths.toSet().toList();
+  }
+
+  Future<List<String>?> _hostList(
+    OxHarnessConnectionConfig config,
+    String resource,
+    String label, {
+    OxHarnessCall? call,
+  }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final response = await _open(
-        client,
-        config,
-        '/v1/backends',
-        'GET',
-        healthReadTimeout,
-        call: call,
-        followRedirects: false,
+        client, config, '/v1/$resource', 'GET', healthReadTimeout,
+        call: call, followRedirects: false,
       );
       final status = response.statusCode;
       if (status == 404 || status == 405 || status == 501) return null;
       if (status == 401 || status == 403) {
         throw OxHarnessException('主机拒绝访问，请检查鉴权设置（HTTP $status）。');
       }
-      if (status != 200) throw OxHarnessException('读取 CLI 清单失败（HTTP $status）。');
-      final raw = await _readAll(response, healthReadTimeout, call: call);
-      final body = jsonDecode(raw);
-      if (body is! Map || body['ok'] != true || body['backends'] is! List) {
+      if (status != 200) throw OxHarnessException('读取$label失败（HTTP $status）。');
+      final body = jsonDecode(await _readAll(response, healthReadTimeout, call: call));
+      final entries = body is Map && body['ok'] == true ? body[resource] : null;
+      if (entries is! List || entries.any((v) => v is! String)) {
         throw const FormatException();
       }
-      final ids = body['backends'] as List;
-      if (ids.any((id) => id is! String)) throw const FormatException();
-      return [
-        for (final id in oxHarnessBridgeBackends)
-          if (id != 'fake' && id != 'generic' && ids.contains(id)) id,
-      ];
+      return entries.cast<String>();
     } on OxHarnessException {
       rethrow;
     } on FormatException {
-      throw OxHarnessException('主机返回的 CLI 清单格式无效。');
+      throw OxHarnessException('主机返回的$label格式无效。');
     } catch (error) {
       throw OxHarnessException(_describe(error));
     } finally {

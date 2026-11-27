@@ -210,6 +210,11 @@ class OxHarnessService {
     required OxHarnessCall call,
   }) => _transport.modelCatalog(config, call: call);
 
+  Future<List<String>?> workspaces(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) => _transport.workspaces(config, call: call);
+
   Future<List<String>?> installedBackends(
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,

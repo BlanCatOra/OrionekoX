@@ -75,6 +75,8 @@ class _FakeBridge {
   String cliVersion = '1.2.3';
   Map<String, dynamic>? cliStartup;
 
+  List<Object> workspaces = [];
+  int workspaceStatus = 200;
   int backendListStatus = 404;
   List<Object> backendList = [];
 
@@ -125,6 +127,10 @@ class _FakeBridge {
     }
 
     final path = request.uri.path;
+    if (path == '/v1/workspaces') {
+      _json(request, workspaceStatus, {'ok': true, 'workspaces': workspaces});
+      return;
+    }
     if (path == '/v1/backends') {
       if (backendListStatus == 302) {
         request.response.headers.set(HttpHeaders.locationHeader, '/v1/health');
@@ -418,6 +424,29 @@ void main() {
         token: token,
         cwd: '/work',
       );
+
+  test('列出已配置的主机工作目录，保留各平台路径与响应顺序', () async {
+    final transport = OxHarnessTransport();
+    final paths = ['/srv/图册 2026', r'F:\My Project', r'\\office\shared', '/tmp/trailing '];
+    bridge.workspaces = [...paths, paths.first];
+    Future<List<String>?> load() =>
+        transport.workspaces(configFor(), call: OxHarnessCall());
+    expect(await load(), paths);
+    expect(bridge.requests.single.method, 'GET');
+    expect(bridge.requests.single.headers['authorization'], 'Bearer secret');
+    for (final value in [42, 'relative/folder', '/path\nspoof']) {
+      bridge.workspaces = [paths.first, value];
+      await expectLater(load(), throwsA(isA<OxHarnessException>()));
+    }
+    bridge.workspaces = [];
+    expect(await load(), isEmpty);
+    bridge.workspaceStatus = 404;
+    expect(await load(), isNull);
+    bridge.rejectAuth = true;
+    await expectLater(load(), throwsA(isA<OxHarnessException>().having(
+      (error) => error.message, '鉴权', contains('401'),
+    )));
+  });
 
   group('CLI 清单', () {
     test('复用自定义鉴权，只接受已知的 CLI 标识', () async {

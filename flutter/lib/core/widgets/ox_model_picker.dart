@@ -9,6 +9,22 @@ Future<String?> showOxModelPicker(
   required String title,
   required Map<String, String> models,
   required String selectedId,
+}) => showOxSearchPicker(
+  context,
+  title: title,
+  choices: models,
+  selectedId: selectedId,
+  searchHint: '搜索模型',
+  emptyLabel: '没有匹配的模型',
+);
+
+Future<String?> showOxSearchPicker(
+  BuildContext context, {
+  required String title,
+  required Map<String, String> choices,
+  required String selectedId,
+  required String searchHint,
+  required String emptyLabel,
 }) {
   return OxSheet.show<String>(
     context,
@@ -23,7 +39,7 @@ Future<String?> showOxModelPicker(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             OxTextField(
-              hint: '搜索模型',
+              hint: searchHint,
               controller: search,
               prefixIcon: Icons.search_rounded,
               showClearButton: true,
@@ -34,7 +50,7 @@ Future<String?> showOxModelPicker(
               valueListenable: search,
               builder: (context, value, _) {
                 final query = value.text.trim().toLowerCase();
-                final matches = models.entries
+                final matches = choices.entries
                     .where(
                       (entry) =>
                           entry.key.toLowerCase().contains(query) ||
@@ -46,7 +62,7 @@ Future<String?> showOxModelPicker(
                     liveRegion: true,
                     child: Padding(
                       padding: EdgeInsets.symmetric(vertical: t.spacing.md),
-                      child: Text('没有匹配的模型', style: t.typography.bodyMuted),
+                      child: Text(emptyLabel, style: t.typography.bodyMuted),
                     ),
                   );
                 }
