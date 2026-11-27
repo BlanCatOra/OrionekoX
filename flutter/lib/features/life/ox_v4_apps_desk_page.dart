@@ -860,8 +860,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     final startedInEdit = dragging?.id == app.id
         ? dragging!.startedInEditMode
         : editing;
-    return KeyedSubtree(
+    return Semantics(
       key: _tileKeys.putIfAbsent(app.id, GlobalKey.new),
+      container: true,
       child: LongPressDraggable<String>(
         key: ValueKey<bool>(startedInEdit),
         data: app.id,

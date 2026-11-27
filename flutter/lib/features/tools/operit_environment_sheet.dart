@@ -10,6 +10,17 @@ Future<bool?> showOperitEnvironment(
 ) {
   final saved = store.currentInstallation(package);
   final fields = saved.package.environment;
+  final nameCounts = <String, int>{};
+  for (final field in fields) {
+    nameCounts.update(field.name, (n) => n + 1, ifAbsent: () => 1);
+  }
+  final fieldNames = [
+    for (final field in fields)
+      if (nameCounts[field.name] == 1)
+        field.name
+      else
+        '${field.name}（${field.scope.isEmpty ? '工具包' : field.scope}）',
+  ];
   final cleared = <String>{};
   var saving = false;
   String? error;
@@ -30,6 +41,7 @@ Future<bool?> showOperitEnvironment(
                 SizedBox(height: t.spacing.md),
                 OxTextField(
                   label: fields[i].name,
+                  semanticLabel: fieldNames[i],
                   helperText: [
                     if (fields[i].scope.isNotEmpty) fields[i].scope,
                     fields[i].required ? '必填' : '选填',
@@ -41,7 +53,7 @@ Future<bool?> showOperitEnvironment(
                       ? '已配置，留空保留原值'
                       : (fields[i].defaultValue == null
                             ? '尚未配置'
-                            : '默认值：${fields[i].defaultValue}'),
+                            : '留空使用工具包默认值'),
                   obscureText: true,
                   controller: controllers[i],
                   enabled: !saving,
@@ -53,6 +65,9 @@ Future<bool?> showOperitEnvironment(
                       label: cleared.contains(fields[i].slot)
                           ? '撤销清除'
                           : '清除已保存值',
+                      semanticLabel: cleared.contains(fields[i].slot)
+                          ? '撤销清除“${fieldNames[i]}”的已保存值'
+                          : '清除“${fieldNames[i]}”的已保存值',
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
                       onPressed: saving

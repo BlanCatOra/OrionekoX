@@ -98,6 +98,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('单张半宽便笺的辅助操作边界与实际触摸区域一致', (tester) async {
+    final providers = OxAppProviders();
+    providers.homeAppsStore.add(
+      OxHomeApp(
+        id: 'one-note',
+        type: OxHomeAppType.note,
+        title: '书目便笺',
+        content: '下周阅读',
+        span: 1,
+      ),
+    );
+    await openDesk(tester, providers);
+    final tileBounds = tester.getRect(tile('one-note'));
+    final node = tester.getSemantics(find.text('书目便笺'));
+    expect(node.rect.width, closeTo(tileBounds.width, 1));
+    expect(node.rect.height, closeTo(tileBounds.height, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final mode in [OxBackdropMode.blur, OxBackdropMode.opaque]) {
     testWidgets('同一便笺拖过不同底色遵循 ${mode.name} 材质', (tester) async {
       tester.view.physicalSize = const Size(640, 640);

@@ -8,6 +8,7 @@ class OxTextField extends StatefulWidget {
   const OxTextField({
     super.key,
     this.label,
+    this.semanticLabel,
     this.hint,
     this.helperText,
     this.errorText,
@@ -32,6 +33,7 @@ class OxTextField extends StatefulWidget {
   });
 
   final String? label;
+  final String? semanticLabel;
   final String? hint;
   final String? helperText;
   final String? errorText;
@@ -61,6 +63,7 @@ class OxTextField extends StatefulWidget {
 class _OxTextFieldState extends State<OxTextField> {
   late bool _obscured;
   int _errorShakeEpoch = 0;
+  final _formFieldKey = GlobalKey<FormFieldState<String>>();
 
   @override
   void initState() {
@@ -74,6 +77,7 @@ class _OxTextFieldState extends State<OxTextField> {
     if (oldWidget.obscureText != widget.obscureText ||
         oldWidget.controller != widget.controller ||
         oldWidget.label != widget.label ||
+        oldWidget.semanticLabel != widget.semanticLabel ||
         (widget.controller == null &&
             oldWidget.initialValue != widget.initialValue)) {
       _obscured = widget.obscureText;
@@ -108,61 +112,57 @@ class _OxTextFieldState extends State<OxTextField> {
         ? '[${_errorKindPrefix(widget.errorKind!)}] ${widget.errorText!}'
         : widget.errorText;
 
-    final hasText = widget.controller != null
-        ? widget.controller!.text.isNotEmpty
-        : (widget.initialValue?.isNotEmpty ?? false);
+    final fieldName = widget.semanticLabel ?? widget.label;
+    final target = fieldName == null || fieldName.isEmpty
+        ? '输入内容'
+        : '“$fieldName”的输入内容';
+
+    Widget fieldAction(String label, IconData icon, VoidCallback onPressed) {
+      final activate = widget.enabled ? onPressed : null;
+      return Semantics(
+        button: true,
+        enabled: widget.enabled,
+        label: label,
+        onTap: activate,
+        excludeSemantics: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: activate,
+          child: SizedBox.square(
+            dimension: 48,
+            child: Icon(icon, size: 19, color: c.contentSecondary),
+          ),
+        ),
+      );
+    }
 
     Widget? suffix;
     if (widget.obscureText) {
-      suffix = Semantics(
-        button: true,
-        label: _obscured ? '显示密钥' : '隐藏密钥',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.enabled
-              ? () => setState(() => _obscured = !_obscured)
-              : null,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: Icon(
-                _obscured
-                    ? Icons.visibility_outlined
-                    : Icons.visibility_off_outlined,
-                size: 19,
-                color: c.contentSecondary,
-              ),
-            ),
-          ),
-        ),
+      suffix = fieldAction(
+        '${_obscured ? '显示' : '隐藏'}$target',
+        _obscured ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+        () => setState(() => _obscured = !_obscured),
       );
-    } else if (widget.showClearButton && widget.controller != null && hasText) {
-      suffix = Semantics(
-        button: true,
-        label: '清除输入',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.enabled
-              ? () {
-                  widget.controller!.clear();
-                  widget.onChanged?.call('');
-                  setState(() {});
-                }
-              : null,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: Icon(
-                Icons.close_rounded,
-                size: 19,
-                color: c.contentSecondary,
-              ),
-            ),
-          ),
-        ),
-      );
+    } else if (widget.showClearButton) {
+      Widget clearButton() => fieldAction('清除$target', Icons.close_rounded, () {
+        _formFieldKey.currentState?.didChange('');
+        widget.onChanged?.call('');
+        if (widget.controller == null) setState(() {});
+      });
+
+      final controller = widget.controller;
+      if (controller != null) {
+        suffix = ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (_, value, _) =>
+              value.text.isEmpty ? const SizedBox.shrink() : clearButton(),
+        );
+      } else if ((_formFieldKey.currentState?.value ??
+              widget.initialValue ??
+              '')
+          .isNotEmpty) {
+        suffix = clearButton();
+      }
     }
 
     return Column(
@@ -177,8 +177,6 @@ class _OxTextFieldState extends State<OxTextField> {
                 color: c.contentSecondary,
                 fontWeight: FontWeight.w500,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
           SizedBox(height: sp.xs + 1),
@@ -186,19 +184,25 @@ class _OxTextFieldState extends State<OxTextField> {
         OxErrorShake(
           shakeEpoch: _errorShakeEpoch,
           child: Semantics(
-            label: widget.label ?? widget.hint,
+            identifier: fieldName,
+            label: fieldName ?? widget.hint,
             child: TextFormField(
+              key: _formFieldKey,
               controller: widget.controller,
               focusNode: widget.focusNode,
               enabled: widget.enabled,
-              initialValue: controllerOrInitial(),
+              initialValue: widget.controller == null
+                  ? widget.initialValue
+                  : null,
               keyboardType: widget.keyboardType,
               textInputAction: widget.textInputAction,
               autofocus: widget.autofocus,
               onFieldSubmitted: widget.onSubmitted,
-              onChanged: (v) {
-                widget.onChanged?.call(v);
-                if (widget.showClearButton) setState(() {});
+              onChanged: (value) {
+                widget.onChanged?.call(value);
+                if (widget.showClearButton && widget.controller == null) {
+                  setState(() {});
+                }
               },
               obscureText: _obscured,
               maxLength: widget.maxLength,
@@ -240,6 +244,10 @@ class _OxTextFieldState extends State<OxTextField> {
                   vertical: 12.5,
                 ),
                 suffixIcon: suffix,
+                suffixIconConstraints:
+                    widget.showClearButton && !widget.obscureText
+                    ? const BoxConstraints()
+                    : null,
                 enabledBorder: OutlineInputBorder(
                   borderRadius: t.radius.controlBorderRadius,
                   borderSide: BorderSide(
@@ -291,7 +299,4 @@ class _OxTextFieldState extends State<OxTextField> {
       ],
     );
   }
-
-  String? controllerOrInitial() =>
-      widget.controller == null ? widget.initialValue : null;
 }

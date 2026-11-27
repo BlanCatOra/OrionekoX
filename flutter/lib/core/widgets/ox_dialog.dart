@@ -475,6 +475,7 @@ abstract final class OxDialog {
                           mono: true,
                           autofocus: true,
                           keyboardType: TextInputType.number,
+                          semanticLabel: title,
                           hint: '$initialValue',
                         ),
                         SizedBox(height: sp.lg),

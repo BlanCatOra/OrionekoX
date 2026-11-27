@@ -178,7 +178,7 @@ void main() {
       expect(field('多 Key 轮询池（可选）').controller!.text, isEmpty);
       expect(providers.resolveAgent('h').harnessEndpoint, 'http://old.example.com');
 
-      final reveal = find.bySemanticsLabel('显示密钥').first;
+      final reveal = find.bySemanticsLabel('显示“访问令牌 (token)”的输入内容');
       await tester.ensureVisible(reveal);
       await tester.tap(reveal);
       await tester.pump();
