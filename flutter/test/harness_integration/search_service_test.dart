@@ -1,14 +1,17 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/search/search_page.dart';
 
@@ -224,6 +227,208 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 200));
     }
+
+    Future<void> openSearch(
+      WidgetTester tester,
+      ValueChanged<SearchResultHit> onNavigate,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (_, child) =>
+              OxThemeHost(controller: providers.themeController, child: child!),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (context) => SearchPage(
+                      providers: providers,
+                      runtime: runtime,
+                      onNavigateHit: onNavigate,
+                      onExit: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                ),
+                child: const Text('打开全局搜索'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开全局搜索'));
+      await tester.pumpAndSettle();
+    }
+
+    final selected = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.selected == true &&
+          widget.properties.liveRegion == true,
+    );
+    Finder selectedTitle(String title) =>
+        find.descendant(of: selected, matching: find.text(title));
+    Finder filter(String label) => find.descendant(
+      of: find.byType(OxChoiceChipGroup<SearchScope>),
+      matching: find.text(label),
+    );
+    EditableText input(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText));
+    const desktop = TargetPlatformVariant({TargetPlatform.linux});
+
+    testWidgets('进入全局搜索获得焦点，方向键滚动到所选会话且回车只打开一次', (tester) async {
+      tester.view.physicalSize = const Size(700, 400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final platform = tester.binding.platformDispatcher;
+      platform.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      addTearDown(platform.clearAccessibilityFeaturesTestValue);
+      for (var i = 0; i < 16; i++) {
+        runtime.createSession('架构核对 $i', agentId: providers.currentAgentId);
+      }
+      final opened = <SearchResultHit>[];
+      await openSearch(tester, opened.add);
+      expect(input(tester).focusNode.hasPrimaryFocus, isTrue);
+      expect(selected, findsNothing);
+
+      tester.testTextInput.enterText('架构核对');
+      await tester.pumpAndSettle();
+      expect(find.text('共 16 条'), findsOneWidget);
+      final first = selected.evaluate().single.widget.key;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(selected.evaluate().single.widget.key, first);
+      for (var i = 0; i < 10; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(input(tester).focusNode.hasPrimaryFocus, isTrue);
+      expect(selected.evaluate().single.widget.key, isNot(first));
+      expect(
+        tester.getSemantics(selected).flagsCollection.isSelected.toBoolOrNull(),
+        isTrue,
+      );
+      final transition = find.descendant(
+        of: selected,
+        matching: find.byType(AnimatedContainer),
+      ).first;
+      expect(tester.widget<AnimatedContainer>(transition).duration, Duration.zero);
+      final region = tester.getRect(find.byType(ListView).first);
+      final row = tester.getRect(selected);
+      expect(row.top, greaterThanOrEqualTo(region.top - 1));
+      expect(row.bottom, lessThanOrEqualTo(region.bottom + 1));
+      final expected = runtime.sessions.singleWhere(
+        (session) => selectedTitle(session.title).evaluate().isNotEmpty,
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      expect(opened, hasLength(1));
+      expect(opened.single.sessionId, expected.id);
+      await tester.tap(selectedTitle(expected.title));
+      expect(opened.map((hit) => hit.sessionId), [expected.id, expected.id]);
+      expect(tester.takeException(), isNull);
+    }, variant: desktop);
+
+    testWidgets('异步文件重排时保留所选归属，筛选与新查询不会打开旧结果', (tester) async {
+      const marker = '同步核对字样';
+      const path = '归档.txt';
+      providers.memoryStore.upsert(
+        OxMemoryRecord(
+          id: 'matching-memory',
+          layer: OxMemoryLayer.l2,
+          content: marker,
+          agentId: providers.currentAgentId,
+        ),
+      );
+      providers.workspaceStore.upsert(
+        const OxWorkspaceFile(path: path, content: marker),
+      );
+      final opened = <SearchResultHit>[];
+      await openSearch(tester, opened.add);
+      tester.testTextInput.enterText(marker);
+      await tester.pump();
+      final memory = selected.evaluate().single.widget.key;
+      expect(find.text('共 1 条'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(find.text('共 2 条'), findsOneWidget);
+      expect(selected.evaluate().single.widget.key, memory);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      expect(opened.single.memory?.id, 'matching-memory');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(selectedTitle(path), findsOneWidget);
+      await tester.tap(filter('便签与文件'));
+      await tester.pumpAndSettle();
+      expect(selectedTitle(path), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(opened.last.workspace?.file.path, path);
+
+      providers.workspaceStore.remove(path);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(2));
+      expect(selected, findsNothing);
+      await tester.tap(filter('全部'));
+      await tester.pumpAndSettle();
+      expect(selected.evaluate().single.widget.key, memory);
+      tester.testTextInput.enterText('没有命中的新查询');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(selected, findsNothing);
+      expect(opened, hasLength(2));
+      expect(input(tester).focusNode.hasPrimaryFocus, isTrue);
+    }, variant: desktop);
+
+    testWidgets('组合输入时保留输入法按键，结束组合后 Esc 返回原页面', (tester) async {
+      runtime.createSession('关键字第一会话', agentId: providers.currentAgentId);
+      runtime.createSession('关键字第二会话', agentId: providers.currentAgentId);
+      final opened = <SearchResultHit>[];
+      await openSearch(tester, opened.add);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '关键字',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 0, end: 3),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = selected.evaluate().single.widget.key;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchPage), findsOneWidget);
+      expect(opened, isEmpty);
+      expect(selected.evaluate().single.widget.key, first);
+
+      tester.testTextInput.enterText('关键字');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(input(tester).focusNode.hasPrimaryFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchPage), findsNothing);
+      expect(find.text('打开全局搜索'), findsOneWidget);
+    }, variant: desktop);
+
+    testWidgets('手机保留空态、点按结果和手动调起键盘', (tester) async {
+      runtime.createSession('键盘前台会话', agentId: providers.currentAgentId);
+      final opened = <SearchResultHit>[];
+      await openSearch(tester, opened.add);
+      expect(input(tester).focusNode.hasFocus, isFalse);
+      expect(find.text('输入关键词检索本机内容'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '前台');
+      await tester.pumpAndSettle();
+      expect(selected, findsNothing);
+      await tester.tap(find.text('键盘前台会话').first);
+      expect(opened.single.title, '键盘前台会话');
+    }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
     testWidgets('未传 providers 时显示空态且不出现假演示语料', (tester) async {
       await pump(tester, const SearchPage());

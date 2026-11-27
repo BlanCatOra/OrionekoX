@@ -462,8 +462,9 @@ class OxRouter extends ChangeNotifier {
       params: params,
     );
     final stack = _subStacks[targetTab]!;
-    if (stack.length >= maxSubDepth && subRoute != OxSubRouteId.search) {
-      // 最深层的详情可以返回对应的搜索结果。
+    if (stack.length >= maxSubDepth &&
+        (returnToResults || subRoute != OxSubRouteId.search)) {
+      // 在同一层打开搜索或结果详情时，保留返回位置。
       final previous = stack.last;
       _resultOrigin[next] = returnToResults
           ? previous

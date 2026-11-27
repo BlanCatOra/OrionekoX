@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +25,65 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('OxShell QA 回归契约', () {
+    testWidgets('桌面搜索快捷键保留来源并让出弹窗和终端按键', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        final router = OxRouter();
+        final providers = OxAppProviders();
+        addTearDown(router.dispose);
+        addTearDown(providers.dispose);
+        await tester.pumpWidget(OxApp(router: router, providers: providers));
+        await tester.pumpAndSettle();
+        router.switchTab(OxMainTab.settings);
+        router.pushSubRoute(OxSubRouteId.about);
+        router.pushSubRoute(OxSubRouteId.accessibility);
+        await tester.pumpAndSettle();
+        final origin = router.activeSubEntry;
+        final context = tester.element(find.byType(OxShell));
+
+        Future<void> searchShortcut() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+        }
+
+        final dialog = showDialog<void>(
+          context: context,
+          builder: (_) => const AlertDialog(title: Text('确认配置')),
+        );
+        await tester.pumpAndSettle();
+        await searchShortcut();
+        expect(router.activeSubEntry, same(origin));
+        Navigator.of(context).pop();
+        await tester.pumpAndSettle();
+        await dialog;
+
+        await searchShortcut();
+        final search = router.activeSubEntry;
+        expect(search?.subRoute, OxSubRouteId.search);
+        expect(router.currentDepth, OxRouter.maxSubDepth);
+        await searchShortcut();
+        expect(router.activeSubEntry, same(search));
+        final searchField = find.byType(EditableText);
+        expect(
+          tester.widget<EditableText>(searchField).focusNode.hasFocus,
+          isTrue,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(router.activeSubEntry, same(origin));
+
+        router.pushSubRoute(OxSubRouteId.terminal);
+        await tester.pumpAndSettle();
+        await searchShortcut();
+        expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminal);
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('全局搜索设置按术语打开真实页面或选项，返回保留搜索词', (tester) async {
       final router = OxRouter();
       final providers = OxAppProviders();

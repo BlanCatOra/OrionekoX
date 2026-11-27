@@ -198,7 +198,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.addListener(_updateRunningFromRoot);
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
-    FocusManager.instance.addEarlyKeyEventHandler(_chatReturnKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_handleNavigationKey);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
     _replyNotifications = OxChatTaskNotifications(
       _chatRuntime,
@@ -379,7 +379,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.removeListener(_updateRunningFromRoot);
     _chatRuntime.removeListener(_checkMemoryVisit);
     widget.providers.removeListener(_checkMemoryVisit);
-    FocusManager.instance.removeEarlyKeyEventHandler(_chatReturnKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleNavigationKey);
     _runningFromRoot.dispose();
     _desktopGuiSharing.dispose();
     TerminalBackgroundPage.detach();
@@ -623,6 +623,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   /// 是否处于自带独立顶栏的全屏覆盖二级页（含深链直接落入 memory/workspace 标签）。
   bool get _isOverlaySecondaryView => !_usesV4TopBar;
+
+  String? get _desktopSearchShortcut => kIsWeb
+      ? null
+      : switch (defaultTargetPlatform) {
+          TargetPlatform.macOS => '⌘K',
+          TargetPlatform.linux || TargetPlatform.windows => 'Ctrl+K',
+          _ => null,
+        };
 
   Future<bool> _popFromShellGuarded() async {
     if (_popGuardCtrl.hasGuards) {
@@ -2204,17 +2212,25 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 Semantics(
                   button: true,
                   label: '全局搜索',
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(22),
-                    onTap: () => widget.router.pushSubRoute(OxSubRouteId.search),
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Center(
-                        child: Icon(
-                          Icons.search_rounded,
-                          size: 21,
-                          color: c.contentPrimary.withValues(alpha: 0.78),
+                  child: Tooltip(
+                    message: switch (_desktopSearchShortcut) {
+                      final shortcut? => '全局搜索 ($shortcut)',
+                      null => '全局搜索',
+                    },
+                    excludeFromSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(22),
+                      onTap: () =>
+                          widget.router.pushSubRoute(OxSubRouteId.search),
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: Icon(
+                            Icons.search_rounded,
+                            size: 21,
+                            color: c.contentPrimary.withValues(alpha: 0.78),
+                          ),
                         ),
                       ),
                     ),
@@ -3262,18 +3278,41 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  KeyEventResult _chatReturnKey(KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        (widget.router.memoryVisit == null &&
-            !_isPairingFromChat &&
-            (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
-             widget.router.activeSubEntry?.params['origin'] != 'toolLog')) ||
-        ModalRoute.of(context)?.isCurrent != true) {
+  KeyEventResult _handleNavigationKey(KeyEvent event) {
+    if (event is! KeyDownEvent || ModalRoute.isCurrentOf(context) != true) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.keyK && _desktopSearchShortcut != null) {
+      final primaryModifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? keyboard.isMetaPressed && !keyboard.isControlPressed
+          : keyboard.isControlPressed && !keyboard.isMetaPressed;
+      if (!primaryModifier ||
+          keyboard.isAltPressed ||
+          keyboard.isShiftPressed ||
+          _activeDestination == OxV4NavDestination.terminal ||
+          _navOverlayVisible.value ||
+          _isDevicesPairSubView ||
+          (_isChatRoot && _chatAttachmentTrayOpen.value) ||
+          widget.router.memoryVisit != null ||
+          _popGuardCtrl.hasGuards) {
+        return KeyEventResult.ignored;
+      }
+      if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.search) {
+        widget.router.pushSubRoute(OxSubRouteId.search, returnToResults: true);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (widget.router.memoryVisit == null &&
+        !_isPairingFromChat &&
+        (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
+            widget.router.activeSubEntry?.params['origin'] != 'toolLog')) {
+      return KeyEventResult.ignored;
+    }
     if (key != LogicalKeyboardKey.escape &&
-        !(key == LogicalKeyboardKey.arrowLeft && HardwareKeyboard.instance.isAltPressed)) {
+        !(key == LogicalKeyboardKey.arrowLeft && keyboard.isAltPressed)) {
       return KeyEventResult.ignored;
     }
     unawaited(Navigator.of(context).maybePop());
@@ -3657,6 +3696,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           history: _searchHistory[entry] ??= PageStorageBucket(),
           providers: widget.providers,
           runtime: _chatRuntime,
+          onExit: () {
+            if (identical(widget.router.activeSubEntry, entry)) {
+              unawaited(_popFromShellGuarded());
+            }
+          },
           onNavigateHit: (hit) {
             switch (hit.scope) {
               case SearchScope.session:
