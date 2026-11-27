@@ -264,6 +264,18 @@ Ox 的 Agent 提示词通过 App Server 的 `developerInstructions` 传入。
 
 在运行桥接的环境里安装 `grok`，用 `grok login` 登录。没有浏览器的主机可以使用 `grok login --device-auth`。回到 Ox 的 Harness 设置，选择「Grok Build」。桥接使用 CLI 的 ACP 接口。[Grok Build CLI 文档](https://docs.x.ai/build/cli/headless-scripting)
 
+## 从对话中审批 OpenCode 工具
+
+Ox Host 0.61.14 可以通过 OpenCode 的 ACP 接口将工具请求发到当前聊天。启动 Host 时加上 `--opencode-acp`，在 Ox 里照常选择「OpenCode」。也可以在电脑终端用 `--chat` 发送消息。
+
+在 OpenCode 项目中，把需要逐次确认的工具设为 `ask`。例如以下 `opencode.json` 片段要求每次读取文件都先询问。
+
+```json
+{"permission": {"read": "ask"}}
+```
+
+收到请求时，在发起端查看工具与参数，再选择允许一次或拒绝。OpenCode 结束该轮后，可以在同一原生会话继续提问。使用 ACP 时，附件通过 Host 的会话内文件路径交给 OpenCode，读取遵循项目的工具权限。按默认方式启动 Host 时仍使用 OpenCode 的 `run` 接口。
+
 ## 工具审批
 
 Codex、Antigravity 和 Grok Build 发起可审批的工具操作时，聊天会显示操作详情，可允许一次或拒绝。停止回复会撤销正在等待的审批。

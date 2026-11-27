@@ -597,13 +597,23 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 return True
 
         uri = f"http://127.0.0.1:{self.port}"
-        args = bridge.parse_args(["--chat", uri, "--harness", "agy", "--model", "fixture-model"])
-        with self.executable_fixture("agy-terminal", ACP_FIXTURE):
-            for stream in (Keyboard("approve fixture\ny\n"), io.StringIO("reject fixture")):
-                answer, status = io.StringIO(), io.StringIO()
-                bridge.chat_from_terminal(args, self.token, stream, answer, status)
-                self.assertIn("你好", answer.getvalue())
-                self.assertIn("demo.txt" if stream.isatty() else "已拒绝", status.getvalue())
+        for backend in ("agy", "opencode"):
+            args = bridge.parse_args(["--chat", uri, "--harness", backend, "--model", "fixture-model"])
+            with self.subTest(backend=backend), self.executable_fixture(backend, ACP_FIXTURE), \
+                    mock.patch.object(self.bridge.args, "opencode_acp", True):
+                for stream in (Keyboard("approve fixture\ny\n"), io.StringIO("reject fixture")):
+                    answer, status = io.StringIO(), io.StringIO()
+                    bridge.chat_from_terminal(args, self.token, stream, answer, status)
+                    self.assertIn("你好", answer.getvalue())
+                    self.assertIn("demo.txt" if stream.isatty() else "已拒绝", status.getvalue())
+
+    def test_opencode_health_reports_selected_transport_and_permissions(self):
+        for enabled, transport in ((False, "run-session"), (True, "acp")):
+            with mock.patch.object(self.bridge.args, "opencode_acp", enabled), \
+                    mock.patch.object(bridge.shutil, "which", return_value=None):
+                health = self.bridge.health("opencode")["harnesses"]["opencode"]
+            self.assertEqual(health["transport"], transport)
+            self.assertEqual(health["capabilities"]["interactivePermissions"], enabled)
 
     def test_terminal_selects_detected_cli_before_creating_session(self):
         class Keyboard(io.StringIO):

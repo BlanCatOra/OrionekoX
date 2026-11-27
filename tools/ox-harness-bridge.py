@@ -60,7 +60,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.13"
+BRIDGE_VERSION = "0.61.14"
 PROTOCOL_VERSION = 1
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
@@ -1711,6 +1711,7 @@ class StdioRpcConnection:
 
 
 ACP_COMMANDS = {
+    "opencode": (["acp"], "OpenCode login required; run opencode auth login on the host"),
     "agy": (["acp"], "Antigravity login required; run agy acp --login on the host"),
     "grok": (["--no-auto-update", "agent", "stdio"], "Grok login required; run grok login on the host"),
 }
@@ -2354,12 +2355,14 @@ def installed_backends() -> list[str]:
     return installed
 
 
-def harness_status(enable_fake: bool, selected: str | None = None) -> dict:
+def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False) -> dict:
     out = {}
     for harness in HARNESSES:
         if selected is not None and harness != selected:
             continue
         cap = dict(CAPABILITIES[harness])
+        if harness == "opencode" and opencode_acp:
+            cap.update(transport="acp", multimodal="path-handoff")
         binary = {"fake": None}.get(harness, harness)
         found = enable_fake if binary is None else shutil.which(binary) is not None
         version = ""
@@ -2378,6 +2381,7 @@ def harness_status(enable_fake: bool, selected: str | None = None) -> dict:
                 "compact": cap.get("compact") is True,
                 "resume": cap.get("resume") is True,
                 "nonTextEvents": cap.get("tools") is True and cap.get("streaming") is True,
+                "interactivePermissions": harness in ("codex", "agy", "grok") or (harness == "opencode" and opencode_acp),
             },
         })
         out[harness] = cap
@@ -2718,7 +2722,7 @@ class Bridge:
             "memory_context": 1,
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
             "sessions": self.registry.count(),
-            "harnesses": harness_status(self.args.enable_fake, selected),
+            "harnesses": harness_status(self.args.enable_fake, selected, opencode_acp=self.args.opencode_acp),
             "uploads": {"version": 1, "max_image_bytes": MAX_UPLOAD_IMAGE,
                         "max_file_bytes": MAX_UPLOAD_FILE, "max_total_bytes": MAX_UPLOAD_TOTAL,
                         "scope": "session", "checksum": "sha256"},
@@ -2960,15 +2964,16 @@ class Bridge:
             prompt += "\n\n历史附件索引（仅作资料回顾，是否需要读取由当前任务决定，不重复执行旧操作）:\n" + json.dumps(history_assets, ensure_ascii=False)
         if memories:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
-        native_rpc = sess.harness in ACP_COMMANDS or sess.harness == "codex"
         if sess.harness not in ("codex", "claude") and not sess.native_ready and sess.system:
             prompt = sess.system.strip() + "\n\n---\n\n" + prompt
         sess.turn_count += 1
         sess.last_used = int(time.time())
         self.registry.save()
         turner = TURNERS[sess.harness]
+        if sess.harness == "opencode" and self.args.opencode_acp:
+            turner = acp_turn
         options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
-        if native_rpc and body.get("interactive_permissions") is True:
+        if turner in (acp_turn, codex_turn) and body.get("interactive_permissions") is True:
             options["approve"] = lambda title, detail, deadline: self.request_permission(
                 sess, on_idle, title, detail, deadline)
         terminal = None
@@ -3870,6 +3875,8 @@ def parse_args(argv=None):
     parser.add_argument("--state-dir", default=str(STATE_DIR))
     parser.add_argument("--turn-timeout", type=int, default=600)
     parser.add_argument("--compact-timeout", type=int, default=240)
+    parser.add_argument("--opencode-acp", action="store_true",
+                        help="run OpenCode through ACP and forward its tool approval requests to the chat client")
     parser.add_argument("--enable-fake", action="store_true",
                         help="enable the deterministic fake harness (tests only)")
     parser.add_argument("--print-token", action="store_true",
@@ -3901,6 +3908,8 @@ def parse_args(argv=None):
         if (address.is_loopback or address.is_multicast or address.is_reserved
                 or address in ipaddress.IPv4Network("0.0.0.0/8")):
             parser.error("--advertise-lan requires --host with a unicast LAN IPv4 address")
+    if args.opencode_acp and (args.chat or args.watch or args.list_harnesses):
+        parser.error("--opencode-acp configures the host; set it when starting the server")
     if args.chat:
         if args.harness and args.resume:
             parser.error("--harness and --resume cannot be used together")

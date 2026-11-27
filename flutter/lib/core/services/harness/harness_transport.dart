@@ -485,7 +485,7 @@ class OxHarnessTransport {
           }
         }
 
-        final interactive = const {'agy', 'grok', 'codex'}.contains(config.harness);
+        final interactive = const {'agy', 'grok', 'codex', 'opencode'}.contains(config.harness);
         final body = <String, dynamic>{
           'text': prepared.prompt,
           'timeout': 600,
