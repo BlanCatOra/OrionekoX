@@ -8,4 +8,12 @@
 
 支持传统扁平 JSON、Character Card V2 和 V3。导入带封面的 PNG 后，列表使用方形头像，导出 PNG 时保留原封面比例。候选开场白、作者、角色书及可迁移的扩展资料随卡保存。
 
+## 在对话中使用角色书
+
+角色卡预览和「Agent 资料」中的「角色书」可查看原卡条目、关键词和正文。打开「用于此 Agent 的聊天」后，该 Agent 在普通对话中会引用命中的设定。导入时默认关闭，发送后可以在助手回复的「消息详情 → 角色书来源」查看本轮人设编排选中的原卡条目，以及命中的词或常驻标记。
+
+匹配以包含本轮输入的最近几条公开对话正文为准。卡片可指定扫描条数，缺省为 2 条。关键词按字面查找，并遵守原卡的大小写与辅助关键词要求。常驻条目无需关键词，原卡已停用的条目始终跳过。条目按卡片顺序设置放在角色设定前后，角色书另有预算时优先保留高优先级的完整条目，缺省预算约 2048 token。
+
+正则条目、V3 装饰指令和自定义插入位置在条目列表标为「仅随卡保存」。检索只扫描对话正文。重新导出角色卡会携带原角色书及可迁移的扩展资料。通过 Harness 聊天时，命中设定发生变化会沿用宿主已有的系统提示词更新和历史重放流程。[Character Card V2](https://github.com/malfoyslastname/character-card-spec-v2/blob/main/spec_v2.md) · [Character Card V3](https://github.com/kwaroran/character-card-spec-v3/blob/main/SPEC_V3.md#lorebook-fields)
+
 从 Operit 或 Operit2 迁移一组角色、标签或角色库时，可使用备份页的专用入口。[Operit 数据导入](operit-import.md)

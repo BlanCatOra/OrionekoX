@@ -552,6 +552,7 @@ class OxChatMessage {
     this.isTranscriptSummary = false,
     this.rawMarkdown = '',
     this.thinkingText = '',
+    this.characterBookSources = const [],
     List<OxToolCallTrace>? toolChain,
     List<OxChatAttachment>? attachments,
     this.approvalStatus,
@@ -627,6 +628,7 @@ class OxChatMessage {
   }
 
   String thinkingText;
+  List<String> characterBookSources;
   String harnessMemoryNotice = '';
   String harnessError = '';
   OxStreamCompletion? _providerEnd;
@@ -745,6 +747,8 @@ class OxChatMessage {
     'text': text,
     'rawMarkdown': rawMarkdown,
     'thinkingText': thinkingText,
+    if (characterBookSources.isNotEmpty)
+      'characterBookSources': characterBookSources,
     'toolChain': toolChain.map((t) => t.toJson()).toList(),
     'attachments': attachments.map((a) => a.toJson()).toList(),
     if (approvalStatus != null) 'approvalStatus': approvalStatus!.name,
@@ -804,6 +808,9 @@ class OxChatMessage {
       text: json['text'] as String? ?? '',
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
       thinkingText: json['thinkingText'] as String? ?? '',
+      characterBookSources: json['characterBookSources'] is List
+          ? (json['characterBookSources'] as List).whereType<String>().toList()
+          : const [],
       toolChain:
           (json['toolChain'] as List<dynamic>?)
               ?.whereType<Map<String, dynamic>>()
@@ -2421,6 +2428,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         agent,
         model: model,
         recallQuery: trimmed,
+        characterBookConversation: _bookConversation(
+          agent,
+          session,
+          inputSource,
+          trimmed,
+          retry: retry,
+        ),
         workflowTools: inputSource == OxChatInputSource.workflow,
         desktopPet: inputSource == OxChatInputSource.desktopPet,
         sourceAvailable: memorySourceAvailable,
@@ -2492,6 +2506,40 @@ class OxChatRuntimeController extends ChangeNotifier {
     return 'image/jpeg';
   }
 
+  // 附件文本、工具回执及内部提示会在协议阶段加入；只从原会话截取公开正文。
+  List<String> _bookConversation(
+    OxAgentSummary agent,
+    OxChatSessionMeta session,
+    OxChatInputSource source,
+    String input, {
+    OxChatMessage? retry,
+  }) {
+    if (source.isBackground || !agent.characterBookEnabled) return const [];
+    final depth = agent.characterBook?.scanDepth ?? 0;
+    if (depth == 0) return const [];
+    final result = <String>[
+      retry?._suppliedAttachmentCaption == false ? '' : input,
+    ];
+    final rows = messagesOf(session.id);
+    final background = {
+      for (final row in rows)
+        if (row.isUser && row.inputSource.isBackground) row.id,
+    };
+    for (final row in rows.reversed) {
+      if (result.length >= depth) break;
+      if (identical(row, retry) ||
+          !row.isModelHistory ||
+          row.inputSource.isBackground ||
+          background.contains(row.turnId) ||
+          row.deliveryState == 'failed' ||
+          (row.text.trim().isEmpty && row.attachments.isEmpty)) {
+        continue;
+      }
+      result.add(row._suppliedAttachmentCaption == false ? '' : row.text);
+    }
+    return result;
+  }
+
   /// 发起一轮 Harness 请求。
   ///
   /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
@@ -2529,11 +2577,21 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originSessionId = originSession.id;
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
-    final systemPrompt = providersState.composeModularSystemPrompt(agent, source: inputSource.name);
-    final systemRevision = providersState.composeModularSystemPrompt(
+    final bookConversation = _bookConversation(
       agent,
-      source: inputSource.name,
+      originSession,
+      inputSource,
+      suppliedCaption ? prompt : '',
+      retry: retry,
+    );
+    final renderPrompt = providersState.captureTurnPrompt(
+      agent,
+      characterBookConversation: bookConversation,
+    );
+    final renderTemplate = providersState.captureTurnPrompt(
+      agent,
       keepDateVariable: true,
+      characterBookConversation: bookConversation,
     );
     final reqToken = ++_streamTokenCounter;
     // 操作令牌在第一处异步等待之前持有：准备、请求、接收、持久化与
@@ -2826,13 +2884,31 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    final current = providersState.activeAgentById(originAgentId);
+    if (current == null || originSession.agentId != current.id) {
+      _abortOperation(
+        operation: operation,
+        reqToken: reqToken,
+        reply: reply,
+        message: '会话的 Agent 已变更，请重新发送。',
+        sessionId: originSessionId,
+        restoreAttachments: pending,
+      );
+      return false;
+    }
+    final plan = renderPrompt(current, inputSource.name, const []);
+    reply.characterBookSources = plan.characterBookSources;
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
       userId: userMessage.id,
       rows: rows,
-      system: systemPrompt,
-      systemTemplate: systemRevision,
+      system: plan.hostText,
+      systemTemplate: renderTemplate(
+        current,
+        inputSource.name,
+        const [],
+      ).hostText,
       attachments: attachments,
       callbacks: _harnessCallbacks(
         originSessionId,
@@ -4212,6 +4288,15 @@ class OxChatRuntimeController extends ChangeNotifier {
             throw const FormatException('工具授权已更改，请重新发送');
           }
         }
+        if (prepared != null &&
+            prepared.characterBookSources.isNotEmpty &&
+            adjusted != null) {
+          final current = providers?.activeAgentById(toolContext.agentId);
+          if (current?.characterBookEnabled != true ||
+              current?.characterCardJson != agent?.characterCardJson) {
+            throw const FormatException('角色书设置已更改，请重新发送。');
+          }
+        }
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
           messages: adjusted?.messages ?? originalMessages,
@@ -4232,6 +4317,12 @@ class OxChatRuntimeController extends ChangeNotifier {
               sessionId: sessionId,
               reply: reply,
             );
+        if (prepared != null && prepared.characterBookSources.isNotEmpty) {
+          reply.characterBookSources = {
+            ...reply.characterBookSources,
+            ...prepared.characterBookSources,
+          }.toList();
+        }
         reply._beginRequest();
         await _streamService.streamWithProtocol(
           protocol: protocol,

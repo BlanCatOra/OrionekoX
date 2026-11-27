@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 
@@ -195,6 +196,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             ],
           ),
         ),
+        if (msg != null && msg.characterBookSources.isNotEmpty)
+          CharacterBookSourcesTile(msg.characterBookSources),
         if (msg != null && msg.thinkingText.trim().isNotEmpty) ...[
           SizedBox(height: sp.md),
           OxCard(

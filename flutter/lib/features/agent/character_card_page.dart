@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/agents/ox_character_card_documents.dart'
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 
 String _message(Object error) => switch (error) {
@@ -103,7 +104,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
     for (final key in OxCharacterCard.fields.keys)
       key: TextEditingController(text: widget.file.card.field(key)),
   };
-  bool _saving = false, _more = false;
+  bool _saving = false, _more = false, _useBook = false;
   String? _error;
   @override
   void dispose() {
@@ -123,7 +124,11 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
       final edited = widget.file.card.edited(
         _inputs.map((key, c) => MapEntry(key, c.text)),
       );
-      if (await widget.file.install(widget.providers, edited)) {
+      if (await widget.file.install(
+        widget.providers,
+        edited,
+        useCharacterBook: _useBook,
+      )) {
         if (mounted) Navigator.of(context).pop(true);
         return;
       }
@@ -210,6 +215,22 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
               ),
               showChevron: true,
               onTap: () => showCardGreetings(context, greetings: greetings),
+            ),
+          if (card.book case final book?)
+            CharacterBookTile(
+              book: book,
+              enabled: already
+                  ? widget.providers
+                            .activeAgentById(card.sourceId)
+                            ?.characterBookEnabled ==
+                        true
+                  : _useBook,
+              onChanged: already || _saving
+                  ? null
+                  : (value) async {
+                      setState(() => _useBook = value);
+                      return true;
+                    },
             ),
           OxListTile(
             title: '其他角色设定',

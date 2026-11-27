@@ -6,11 +6,13 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:orionekox/app/ox_providers.dart';
 
+import 'ox_character_book.dart';
+
 /// 卡片只携带角色文本和声明式资料。每次导入均由本机创建独立的 Agent。
 class OxCharacterCard {
   OxCharacterCard._(this._data, this.sourceId, {this.v3 = false});
 
-  static const maxJsonBytes = 4 * 1024 * 1024;
+  static const maxJsonBytes = oxCharacterCardMaxJsonBytes;
   static const _maxField = 32 * 1024;
   static const fields = <String, String>{
     'name': '名称',
@@ -44,11 +46,14 @@ class OxCharacterCard {
   final bool v3;
   String field(String key) => _data[key] is String ? _data[key] as String : '';
   List<String> get tags => List<String>.from(_data['tags'] as List);
+  late final OxCharacterBook? book = OxCharacterBook.read(
+    _data['character_book'],
+  );
   String get author => field('creator');
   List<String> get alternateGreetings =>
       _openings(null, _data['alternate_greetings']);
   List<String> get extraSummary => [
-    if (_data['character_book'] != null) '随卡保留角色书',
+    if (_data['character_book'] != null && book == null) '随卡保留角色书',
     if ((_data['extensions'] as Map).isNotEmpty) '随卡保留扩展资料',
   ];
   String get localPrompt => [

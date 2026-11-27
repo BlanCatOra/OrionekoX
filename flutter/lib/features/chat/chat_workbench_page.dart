@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
+import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -3833,6 +3834,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     OxBadge(label: '字数 ${m.text.length}'),
                 ],
               ),
+              if (m.characterBookSources.isNotEmpty)
+                CharacterBookSourcesTile(m.characterBookSources),
               const SizedBox(height: 14),
               Row(
                 children: [

@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
+import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -407,6 +408,13 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (targetAgent?.characterBook case final book?)
+                CharacterBookTile(
+                  book: book,
+                  enabled: targetAgent!.characterBookEnabled,
+                  onChanged: (value) =>
+                      providers!.saveCharacterBookUse(targetAgent, value),
+                ),
               if (providers != null && targetAgent != null)
                 OxListTile(
                   leading: Icon(

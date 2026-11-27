@@ -1,4 +1,5 @@
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/agents/ox_character_book.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/agents/ox_profile_delivery.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
@@ -490,6 +491,7 @@ class OxAgentSummary {
     this.model = '',
     this.systemPrompt = '',
     this.characterCardJson = '',
+    this.characterBookEnabled = false,
     this.promptModules = const <OxPromptModule>[],
     this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
@@ -525,6 +527,17 @@ class OxAgentSummary {
 
   /// 原卡的声明式资料，用于再次导出。
   final String characterCardJson;
+  final bool characterBookEnabled;
+
+  static final _books = Expando<({OxCharacterBook? book})>();
+  OxCharacterBook? get characterBook {
+    if (characterCardJson.isEmpty) return null;
+    final cached = _books[this] ??= (
+      book: OxCharacterBook.fromStored(characterCardJson),
+    );
+    return cached.book;
+  }
+
   final List<OxPromptModule> promptModules;
   final OxPromptProfiles promptProfiles;
 
@@ -594,6 +607,7 @@ class OxAgentSummary {
     String? providerId,
     String? model,
     String? systemPrompt,
+    bool? characterBookEnabled,
     List<OxPromptModule>? promptModules,
     OxPromptProfiles? promptProfiles,
     Set<String>? disabledTools,
@@ -627,6 +641,7 @@ class OxAgentSummary {
       promptModules: promptModules ?? this.promptModules,
       promptProfiles: promptProfiles ?? this.promptProfiles,
       characterCardJson: characterCardJson,
+      characterBookEnabled: characterBookEnabled ?? this.characterBookEnabled,
       disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
@@ -659,6 +674,7 @@ class OxAgentSummary {
     'model': model,
     'systemPrompt': systemPrompt,
     if (characterCardJson.isNotEmpty) 'characterCardJson': characterCardJson,
+    if (characterBookEnabled) 'characterBookEnabled': true,
     if (!promptProfiles.isEmpty || promptProfiles.unreadable != null)
       'promptProfiles': promptProfiles.stored,
     if (promptModules.isNotEmpty)
@@ -702,6 +718,7 @@ class OxAgentSummary {
       model: _readString(json, 'model'),
       systemPrompt: _readString(json, 'systemPrompt'),
       promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
+      characterBookEnabled: json['characterBookEnabled'] == true,
       characterCardJson: json['characterCardJson'] is String
           ? json['characterCardJson'] as String
           : '',
@@ -1549,7 +1566,11 @@ class OxAppProviders extends ChangeNotifier {
     String? recallQuery,
     bool workflowTools = false,
     bool desktopPet = false,
+    List<String>? characterBookConversation,
   }) {
+    final book = agent.characterBookEnabled && !desktopPet && !workflowTools
+        ? agent.characterBook
+        : null;
     final startContext = promptProfileContext(agent, model: model);
     final activeProfiles = agent.promptProfiles;
     final variables = promptVariablesForAgent(agent);
@@ -1558,6 +1579,9 @@ class OxAppProviders extends ChangeNotifier {
       '{{user}}': _userNickname.isEmpty ? '用户' : _userNickname,
       '{{date}}': variables['{{current_date}}']!,
     });
+    late final capturedBook = book != null && characterBookConversation != null
+        ? book.match(characterBookConversation, variables)
+        : null;
     final modules = <({String text, List<String> notes, bool desktop})>[];
     for (final mod in [..._promptModules, ...agent.promptModules]) {
       if (mod.writingStyle != null ||
@@ -1667,10 +1691,27 @@ class OxAppProviders extends ChangeNotifier {
       final visible = modules
           .where((m) => !m.desktop || (hasDesktopTools && !desktopPet))
           .toList();
+      final useBook =
+          book != null &&
+          current.characterBookEnabled &&
+          current.characterCardJson == agent.characterCardJson &&
+          const {'chat', 'voice', 'tool'}.contains(source);
+      final lore = useBook
+          ? capturedBook ??
+                book.match(
+                  OxCharacterBook.previewConversation(history),
+                  variables,
+                )
+          : const OxCharacterBookMatch([], 0);
+      final bookSources = lore.sources;
       final base = [
         for (final module in visible)
           if (module.text.isNotEmpty) module.text,
+        for (final hit in lore.hits)
+          if (!hit.entry.afterCharacter) hit.text,
         if (agentPrompt.text.isNotEmpty) agentPrompt.text,
+        for (final hit in lore.hits)
+          if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
       ].join('\n\n');
       String recall() {
@@ -1734,12 +1775,15 @@ class OxAppProviders extends ChangeNotifier {
         toolsAvailable: tools.isNotEmpty,
         endpointSupportsTools: supportsTools,
         memoryTop: recall,
+        characterBookSources: bookSources,
         values: variables,
         keepDate: keepDateVariable,
         history: history,
         notes: [
           for (final module in visible) ...module.notes,
           ...agentPrompt.notes,
+          ...bookSources,
+          if (lore.omitted > 0) '角色书预算略去了 ${lore.omitted} 个条目。',
           ...writing.notes,
           if (activeProfiles.enabled &&
               !activeProfiles.isEmpty &&
@@ -3647,6 +3691,19 @@ class OxAppProviders extends ChangeNotifier {
       return true;
     }
   }
+
+  Future<bool> saveCharacterBookUse(OxAgentSummary original, bool enabled) =>
+      _enqueueConfirmedMutation(
+        () => _saveAgentLocked(original.id, (current) {
+          if (current == null ||
+              current.archived ||
+              current.characterCardJson != original.characterCardJson ||
+              (enabled && current.characterBook?.canUse != true)) {
+            return null;
+          }
+          return current.copyWith(characterBookEnabled: enabled);
+        }),
+      );
 
   Future<bool> savePromptProfiles(
     String agentId,

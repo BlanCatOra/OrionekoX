@@ -248,7 +248,11 @@ class OxCharacterCardFile {
     return bytes;
   }
 
-  Future<bool> install(OxAppProviders providers, OxCharacterCard edited) async {
+  Future<bool> install(
+    OxAppProviders providers,
+    OxCharacterCard edited, {
+    bool useCharacterBook = false,
+  }) async {
     if (providers.hasStoredAgent(card.sourceId)) return false;
     final choice = avatar != null
         ? OxAvatarChoice.photo(avatar!)
@@ -265,6 +269,7 @@ class OxCharacterCardFile {
           avatar: spec,
           systemPrompt: edited.localPrompt,
           characterCardJson: edited.sourceJson,
+          characterBookEnabled: useCharacterBook && edited.book?.canUse == true,
         ),
       );
     });

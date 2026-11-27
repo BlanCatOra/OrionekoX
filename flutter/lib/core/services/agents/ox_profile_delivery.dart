@@ -15,12 +15,14 @@ class OxProfileDelivery {
     this.notes,
     this.frames, {
     this.supportsToolCalls = true,
+    this.characterBookSources = const [],
   });
   final List<Map<String, dynamic>> messages;
   final String hostText;
   final List<String> notes;
   final List<OxPromptFrame> frames;
   final bool supportsToolCalls;
+  final List<String> characterBookSources;
 
   static String _messageText(Object? content) {
     if (content is String) return content;
@@ -49,6 +51,7 @@ class OxProfileDelivery {
     required bool keepDate,
     required List<Map<String, dynamic>> history,
     required List<String> notes,
+    List<String> characterBookSources = const [],
   }) {
     if (match == null) {
       final text = [
@@ -64,6 +67,7 @@ class OxProfileDelivery {
         text,
         notes,
         const [],
+        characterBookSources: characterBookSources,
       );
     }
     final profile = match.profile;
@@ -319,6 +323,7 @@ class OxProfileDelivery {
       localNotes,
       trace,
       supportsToolCalls: supportsToolCalls,
+      characterBookSources: characterBookSources,
     );
   }
 }
