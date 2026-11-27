@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -27,6 +28,32 @@ OxMemoryRecord _note(String id, String content, {String owner = 'alice'}) =>
       content: content,
     );
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('从桌面系统窗口读取原始目录、ZIP 或取消选择', () async {
+    if (!Platform.isLinux) return;
+    final root = await Directory.systemTemp.createTemp('ox-memory-picker-');
+    addTearDown(() => root.delete(recursive: true));
+    final folder = Directory('${root.path}/资料 | 甲 ');
+    final agent = await Directory('${folder.path}/catalogue').create(recursive: true);
+    await File('${agent.path}/memory.md').writeAsString('⟦oxmem⟧{"id":"note"}\n核对目录\n');
+    var cancel = false;
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (cancel) return null;
+      if (call.method == 'pickDirectory') return [folder.path];
+      expect(call.method, 'pickFiles');
+      expect(call.arguments['extensions'], ['zip']);
+      return [File(_fixture).absolute.path];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect((await OxJavaMemoryFiles.pick(true))!.agents, ['catalogue']);
+    expect((await OxJavaMemoryFiles.pick(false))!.records, isNotEmpty);
+    cancel = true;
+    expect(await OxJavaMemoryFiles.pick(true), isNull);
+  });
+
   test('原 Java 写入的备份保存层级、来源和非连续版本号，重复导入可跳过', () {
     // ZIP 来自 OxLocalBackup.backup，正文由 OxMemoryOntology 写入。
     final source = OxJavaMemoryFiles.readZip(_fixture);

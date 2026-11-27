@@ -63,6 +63,26 @@ class OxFilePickerService {
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
+  /// 让归档读取器直接打开用户选中的本机路径，大型模型按自身的校验规则读取。
+  static Future<String?> pickDesktopArchive({bool directory = false}) async {
+    try {
+      final paths = await _channel.invokeListMethod<String>(
+        directory ? 'pickDirectory' : 'pickFiles',
+        directory ? null : {'allowMultiple': false, 'extensions': ['zip']},
+      );
+      return paths?.singleOrNull;
+    } on MissingPluginException {
+      final choice = await Process.run('zenity', [
+        '--file-selection',
+        if (directory) '--directory' else '--file-filter=ZIP | *.zip *.ZIP',
+      ]);
+      if (choice.exitCode == 1) return null;
+      if (choice.exitCode != 0) throw const FormatException('无法打开系统文件选择器。');
+      final path = (choice.stdout as String).replaceFirst(RegExp(r'\r?\n$'), '');
+      return path.isEmpty ? null : path;
+    }
+  }
+
   Future<OxFilePickResult> pickWallpaperSource() =>
       _useDesktopPicker ? pickImages() : _pickImages(wallpaper: true);
 

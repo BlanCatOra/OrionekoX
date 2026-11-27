@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/services.dart';
 
+import '../ox_file_picker_service.dart';
 import '../ox_persistence_service.dart';
 import 'ox_java_memory_import.dart';
 
@@ -75,15 +76,8 @@ class OxJavaMemoryFiles {
 
   static Future<OxJavaMemoryImport?> pick(bool directory) async {
     if (Platform.isLinux) {
-      final choice = await Process.run('zenity', [
-        '--file-selection',
-        if (directory) '--directory' else '--file-filter=ZIP | *.zip',
-        '--title=选择旧版记忆',
-      ]);
-      if (choice.exitCode == 1) return null;
-      if (choice.exitCode != 0) throw const FormatException('无法打开系统文件选择器。');
-      final path = choice.stdout.toString().trimRight();
-      if (path.isEmpty) return null;
+      final path = await OxFilePickerService.pickDesktopArchive(directory: directory);
+      if (path == null) return null;
       return Isolate.run(() => directory ? readDirectory(path) : readZip(path));
     }
     if (directory) {

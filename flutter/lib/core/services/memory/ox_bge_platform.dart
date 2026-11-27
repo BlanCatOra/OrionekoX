@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../ox_file_picker_service.dart';
 import 'ox_bge_package.dart';
 
 class OxBgePlatform {
@@ -31,14 +32,7 @@ class OxBgePlatform {
         path = await const MethodChannel('orionekox/file_picker')
             .invokeMethod<String>('pickEmbeddingArchive');
       } else if (Platform.isLinux) {
-        final result = await Process.run('zenity', [
-          '--file-selection',
-          '--file-filter=ZIP | *.zip',
-          '--title=选择 BGE 模型 ZIP',
-        ]);
-        if (result.exitCode == 1) return false;
-        if (result.exitCode != 0) throw const FormatException('无法打开系统文件选择器。');
-        path = result.stdout.toString().replaceFirst(RegExp(r'\r?\n$'), '');
+        path = await OxFilePickerService.pickDesktopArchive();
       } else {
         throw const FormatException('此平台尚未提供本地模型选择器。');
       }

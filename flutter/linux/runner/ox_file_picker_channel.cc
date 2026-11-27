@@ -90,7 +90,8 @@ void handle_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   const char* method = fl_method_call_get_name(call);
   const bool images = g_str_equal(method, "pickImages");
   const bool saving = g_str_equal(method, "saveFile");
-  if (!images && !saving && !g_str_equal(method, "pickFiles")) {
+  const bool directory = g_str_equal(method, "pickDirectory");
+  if (!images && !saving && !directory && !g_str_equal(method, "pickFiles")) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
   }
@@ -103,10 +104,17 @@ void handle_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     fl_method_call_respond_success(call, nullptr, nullptr);
     return;
   }
+  GtkFileChooserAction action = GTK_FILE_CHOOSER_ACTION_OPEN;
+  const char* title = images ? "选择图片" : "选择文件";
+  if (saving) {
+    action = GTK_FILE_CHOOSER_ACTION_SAVE;
+    title = "保存文件";
+  } else if (directory) {
+    action = GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER;
+    title = "选择文件夹";
+  }
   auto* dialog = gtk_file_chooser_native_new(
-      saving ? "保存文件" : images ? "选择图片" : "选择文件", GTK_WINDOW(window),
-      saving ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
-      saving ? "保存" : "打开", "取消");
+      title, GTK_WINDOW(window), action, saving ? "保存" : "打开", "取消");
   auto* chooser = GTK_FILE_CHOOSER(dialog);
   auto* args = fl_method_call_get_args(call);
   gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
