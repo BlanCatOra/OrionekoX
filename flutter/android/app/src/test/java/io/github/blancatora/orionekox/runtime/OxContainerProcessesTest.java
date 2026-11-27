@@ -247,7 +247,8 @@ public class OxContainerProcessesTest {
         when(context.getFilesDir()).thenReturn(files);
         Path root = files.toPath().resolve("ubuntu-rootfs/usr/bin");
         Files.createDirectories(root);
-        Files.createFile(root.resolve("dash"));
+        Path dash = Files.writeString(root.resolve("dash"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+        assertTrue(dash.toFile().setExecutable(true));
         Files.createFile(root.resolve("python3"));
         Files.createFile(libs.toPath().resolve("libproot-loader.so"));
         Path proot = libs.toPath().resolve("libproot.so");
@@ -280,7 +281,11 @@ public class OxContainerProcessesTest {
 
     @Test public void commandTimeoutAndConcurrentReleaseCleanUpOutputAndShell() throws Exception {
         var runtime = new OxContainerRuntime(containerContext(), processes(24), mock(Handler.class));
-        try {
+        try (MockedStatic<Os> os = mockStatic(Os.class)) {
+            os.when(() -> Os.link(anyString(), anyString())).thenAnswer(call -> {
+                Files.createLink(Path.of(call.<String>getArgument(1)), Path.of(call.<String>getArgument(0)));
+                return null;
+            });
             var normal = runtime.runCommand("printf 'complete'; exit 9", 3000);
             assertEquals(9, normal.get("exit"));
             assertEquals("complete", normal.get("output"));

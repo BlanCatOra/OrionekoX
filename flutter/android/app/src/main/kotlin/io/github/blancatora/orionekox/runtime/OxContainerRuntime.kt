@@ -11,6 +11,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -21,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 多镜像回退与重试（单源失败不再让整个安装报废）
  * - 绝对软链接改相对（否则 proot 把路径解析到宿主机根目录）
  * - 补 ELF 解释器链接（否则 dash 起不来）
- * - 解包后修文件权限（toybox tar 的 umask 会把权限压成 700）
+ * - 解包保留 POSIX 文件权限和容器内链接
  */
 class OxContainerRuntime internal constructor(
     private val context: Context,
@@ -38,6 +40,7 @@ class OxContainerRuntime internal constructor(
         const val STATE_READY = 2
         const val STATE_ERROR = 3
 
+        private val installLock = Any()
         private const val DOWNLOAD_RETRY = 2
         private const val MIN_TAR_BYTES = 1_000_000L
 
@@ -58,12 +61,12 @@ class OxContainerRuntime internal constructor(
         )
     }
 
-    private val installLock = Any()
     private val shellLock = Any()
     private val processLock = Any()
     private val installing = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
     private val activeProcesses = HashSet<Process>()
+    private val emulateHardLinks by lazy { OxUbuntuArchive.needsLinkEmulation(rootfsDir()) }
 
     @Volatile
     private var state: Int = STATE_NONE
@@ -151,7 +154,7 @@ class OxContainerRuntime internal constructor(
         val proot = isProotAvailable()
         val rootfs = isRootfsReady()
         if (proot && rootfs) return "ready"
-        if (rootfsDir().exists() && !rootfs) return "error"
+        if (state == STATE_ERROR || (rootfsDir().exists() && !rootfs)) return "error"
         return "none"
     }
 
@@ -270,9 +273,14 @@ class OxContainerRuntime internal constructor(
 
     fun isRootfsReady(): Boolean {
         val dir = rootfsDir()
-        if (!dir.isDirectory) return false
-        // 至少要有可用的 shell。
-        return File(dir, "usr/bin/dash").exists() || File(dir, "bin/sh").exists()
+        return try {
+            OxUbuntuArchive.recover(dir)
+            OxUbuntuArchive.hasShell(dir)
+        } catch (error: java.io.IOException) {
+            state = STATE_ERROR
+            errorText = error.message
+            false
+        }
     }
 
     /**
@@ -314,6 +322,7 @@ class OxContainerRuntime internal constructor(
             errorText = null
             installing.set(true)
             try {
+                OxUbuntuArchive.recover(rootfsDir())
                 val tar = tarFile()
                 if (!tar.exists() || tar.length() < MIN_TAR_BYTES) {
                     downloadWithFallback(tar)
@@ -323,29 +332,28 @@ class OxContainerRuntime internal constructor(
                     return "cancelled"
                 }
 
-                val dir = rootfsDir()
-                if (!dir.exists() && !dir.mkdirs()) {
-                    throw IllegalStateException("无法创建 rootfs 目录")
-                }
-                val code = execAndWait(
-                    arrayOf(
-                        "/system/bin/tar", "-xzf",
-                        tar.absolutePath, "-C", dir.absolutePath,
-                    ),
-                )
-                // exit 1 = 非致命警告（部分 f2fs 布局不支持硬链接）
-                if (code != 0 && code != 1) {
-                    throw IllegalStateException("tar exit $code")
+                try {
+                    OxUbuntuArchive.install(tar, rootfsDir()) { dir ->
+                        if (released.get() || !installing.get()) throw IllegalStateException("已取消")
+                        fixInterpreterLinks(dir)
+                        if (!OxUbuntuArchive.hasShell(dir)) {
+                            throw IllegalStateException("解包后未找到可执行的 shell")
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (!installing.get() && !released.get()) {
+                        state = STATE_NONE
+                        return "cancelled"
+                    }
+                    // 旧版本可能留下下载中断的缓存，保留原文件供手动恢复。
+                    if (!archiveMatchesRelease(tar)) {
+                        tar.renameTo(File(filesDir(), "ubuntu-base.previous-${UUID.randomUUID()}.tar.gz"))
+                    }
+                    throw error
                 }
                 tar.delete()
-
-                fixAbsoluteSymlinks(dir)
-                fixInterpreterLinks(dir)
-                fixFilePermissions(dir)
-
-                state = if (isRootfsReady()) STATE_READY else STATE_ERROR
-                if (state == STATE_ERROR) errorText = "解包后未找到可用 shell"
-                return if (state == STATE_READY) "ready" else "error: $errorText"
+                state = STATE_READY
+                return "ready"
             } catch (t: Throwable) {
                 state = STATE_ERROR
                 errorText = t.message ?: t.toString()
@@ -432,7 +440,21 @@ class OxContainerRuntime internal constructor(
         return url
     }
 
+    private fun archiveMatchesRelease(archive: File): Boolean {
+        val hash = MessageDigest.getInstance("SHA-256")
+        archive.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                hash.update(buffer, 0, n)
+            }
+        }
+        return OxUbuntuArchive.digest(hash.digest()) == OxUbuntuArchive.expectedDigest(isArm64())
+    }
+
     private fun download(url: String, dst: File) {
+        val partial = File(dst.parentFile, "${dst.name}.part")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
         conn.readTimeout = 60_000
@@ -445,7 +467,7 @@ class OxContainerRuntime internal constructor(
             val total = conn.contentLengthLong
             var written = 0L
             conn.inputStream.use { input ->
-                FileOutputStream(dst).use { out ->
+                FileOutputStream(partial).use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         if (!installing.get()) {
@@ -465,7 +487,10 @@ class OxContainerRuntime internal constructor(
             if (written < MIN_TAR_BYTES) {
                 throw IllegalStateException("下载内容过小：$written")
             }
+            if (!archiveMatchesRelease(partial)) throw IllegalStateException("Ubuntu 归档 SHA-256 校验失败")
+            if (!partial.renameTo(dst)) throw IllegalStateException("无法保存已下载的 Ubuntu 归档")
         } finally {
+            partial.delete()
             conn.disconnect()
         }
     }
@@ -476,72 +501,6 @@ class OxContainerRuntime internal constructor(
     }
 
     // ---------------------------------------------------------------- 修复
-
-    /**
-     * 把 rootfs 里的绝对软链接改成相对路径。
-     *
-     * Ubuntu base 里有大量绝对软链接，比如
-     * `/lib64/ld-linux-x86-64.so.2 -> /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`。
-     * Android 的 File.exists() 和 proot 都会把这个绝对路径解析到宿主机
-     * 根目录，找不到 → proot 报「the program is an ELF but its interpreter
-     * was not found」。
-     */
-    private fun fixAbsoluteSymlinks(root: File): Int {
-        var fixed = 0
-        val stack = ArrayDeque<File>()
-        stack.addLast(root)
-        var guard = 0
-        while (stack.isNotEmpty() && guard++ < 20000) {
-            val dir = stack.removeLast()
-            val children = dir.listFiles() ?: continue
-            for (f in children) {
-                try {
-                    val isLink = android.system.Os.lstat(f.absolutePath).st_mode and
-                        android.system.OsConstants.S_IFMT ==
-                        android.system.OsConstants.S_IFLNK
-                    if (!isLink) {
-                        if (f.isDirectory) stack.addLast(f)
-                        continue
-                    }
-                    val target = android.system.Os.readlink(f.absolutePath)
-                    if (target == null || !target.startsWith("/")) continue
-                    val rel = relativize(
-                        root.absolutePath,
-                        f.parentFile?.absolutePath ?: root.absolutePath,
-                        target,
-                    ) ?: continue
-                    f.delete()
-                    android.system.Os.symlink(rel, f.absolutePath)
-                    fixed++
-                } catch (_: Throwable) {
-                    // 单个失败不影响整体
-                }
-            }
-        }
-        return fixed
-    }
-
-    /** 算从 fromDir 到 root+target 的相对路径。 */
-    private fun relativize(root: String, fromDir: String, target: String): String? {
-        val rootPath = File(root).absolutePath.trimEnd('/')
-        val fromPath = File(fromDir).absolutePath.trimEnd('/')
-        if (!fromPath.startsWith(rootPath)) return null
-        val fromRel = fromPath.removePrefix(rootPath).trimStart('/')
-        val targetRel = target.trimStart('/')
-        val fromParts = if (fromRel.isEmpty()) emptyList() else fromRel.split("/")
-        val targetParts = targetRel.split("/")
-        var common = 0
-        while (common < fromParts.size &&
-            common < targetParts.size &&
-            fromParts[common] == targetParts[common]
-        ) {
-            common++
-        }
-        val ups = fromParts.size - common
-        val rest = targetParts.drop(common)
-        val parts = List(ups) { ".." } + rest
-        return if (parts.isEmpty()) "." else parts.joinToString("/")
-    }
 
     /**
      * 补 ELF 解释器链接。
@@ -588,44 +547,6 @@ class OxContainerRuntime internal constructor(
         } catch (_: Throwable) {
             0
         }
-    }
-
-    /**
-     * 解包后修文件权限。
-     *
-     * Android 的 toybox tar 解包后所有文件权限被 umask 压成 700（只有
-     * owner 可执行）。而 proot 在容器里以 root（uid 0）身份跑，不是
-     * owner——所以 execve 失败。
-     *
-     * 修法：把 rootfs 里的目录补上可执行位，把常见 bin 目录下的文件
-     * 补上 755。
-     */
-    private fun fixFilePermissions(root: File): Int {
-        var fixed = 0
-        val binDirs = listOf(
-            "bin", "usr/bin", "sbin", "usr/sbin",
-            "usr/lib", "usr/lib64", "lib", "lib64",
-        )
-        for (rel in binDirs) {
-            val dir = File(root, rel)
-            if (!dir.isDirectory) continue
-            val children = dir.listFiles() ?: continue
-            for (f in children) {
-                try {
-                    if (f.isDirectory) {
-                        if (f.setExecutable(true, false)) fixed++
-                    } else {
-                        if (f.setReadable(true, false) &&
-                            f.setExecutable(true, false)
-                        ) {
-                            fixed++
-                        }
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        return fixed
     }
 
     // ---------------------------------------------------------------- 执行
@@ -681,7 +602,7 @@ class OxContainerRuntime internal constructor(
                 shell, "-c", command,
             )
             val pb = ProcessBuilder(*args).redirectErrorStream(true)
-            applyProotEnv(pb)
+            prepareProot(pb)
             val p = processes.start(pb)
             process = p
             trackProcess(p)
@@ -778,7 +699,7 @@ class OxContainerRuntime internal constructor(
                     "-w", "/root",
                     shell, "-i",
                 ).redirectErrorStream(true)
-                applyProotEnv(pb)
+                prepareProot(pb)
                 val started = processes.start(pb)
                 process = started
                 val drain = Thread({
@@ -851,7 +772,7 @@ class OxContainerRuntime internal constructor(
                 "-w", "/root",
             ) + command,
         ).also { builder ->
-            applyProotEnv(builder)
+            prepareProot(builder)
             val env = builder.environment()
             env["PATH"] = "/root/.local/bin:" + env["PATH"]
         }
@@ -875,7 +796,12 @@ class OxContainerRuntime internal constructor(
      * - `PROOT_TMP_DIR`：临时目录。proot 在这里放解压后的 loader 副本，
      *   必须可写，否则启动失败。
      */
-    private fun applyProotEnv(pb: ProcessBuilder) {
+    private fun prepareProot(pb: ProcessBuilder) {
+        if (emulateHardLinks) {
+            val command = pb.command().toMutableList()
+            command.add(1, "--link2symlink")
+            pb.command(command)
+        }
         val env = pb.environment()
         // 使用容器内的程序目录与主目录，供 shell 查找已安装的 Linux 命令。
         env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
