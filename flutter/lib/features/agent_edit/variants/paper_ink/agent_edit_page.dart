@@ -388,14 +388,16 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
       subtitle: subtitle,
       showDivider: showDivider,
       trailing: OxSwitch(
-        value: lockReason == null && !_disabledTools.contains(tool.name),
+        value: lockReason == null && !tool.disabledFor(_disabledTools),
         semanticLabel: tool.name,
         onChanged: lockReason == null
             ? (enabled) => setState(() {
                 if (enabled) {
-                  _disabledTools.remove(tool.name);
+                  _disabledTools
+                    ..remove(tool.name)
+                    ..remove(tool.agentPreferenceKey);
                 } else {
-                  _disabledTools.add(tool.name);
+                  _disabledTools.add(tool.agentPreferenceKey);
                 }
               })
             : null,

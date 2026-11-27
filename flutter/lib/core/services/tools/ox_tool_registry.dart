@@ -57,10 +57,26 @@ class OxToolSpec {
   /// 工具名，与后端调用标识一致。
   final String name;
 
+  /// Agent 的 Operit 工具偏好以包和导出名称为准，调用名称仍绑定已安装版本。
+  String get agentPreferenceKey {
+    if (source != OxToolSource.operit) return name;
+    final packageEnd = server.indexOf(':');
+    if (packageEnd <= 0) return name;
+    final versionEnd = server.indexOf(':', packageEnd + 1);
+    if (versionEnd <= packageEnd + 1 || versionEnd + 1 >= server.length) {
+      return name;
+    }
+    return 'operit:${server.substring(0, packageEnd)}:${server.substring(versionEnd + 1)}';
+  }
+
+  bool disabledFor(Set<String> preferences) =>
+      preferences.isNotEmpty &&
+      (preferences.contains(name) || preferences.contains(agentPreferenceKey));
+
   /// 面向用户的说明。
   final String description;
 
-  /// 来源：内置、MCP 或 Skill。
+  /// 工具来源。
   final OxToolSource source;
 
   /// 授权策略。
@@ -72,7 +88,7 @@ class OxToolSpec {
   /// 该工具涉及的权限，用于展示与风险提示。
   final List<String> permissions;
 
-  /// MCP 工具所属的服务器名；其他来源为空。
+  /// MCP 服务器名，或 Operit 的包、版本与导出名称。
   final String server;
 
   /// 工具输入参数的 JSON Schema（包含 `type`、`properties`、`required` 等）。
@@ -212,7 +228,7 @@ class OxToolRegistry {
       tools.where((t) => t.enabled).toList(growable: false);
 
   Iterable<OxToolSpec> availableTo(Set<String> disabledTools) => tools.where(
-    (tool) => denyReason(tool.name) == null && !disabledTools.contains(tool.name),
+    (tool) => denyReason(tool.name) == null && !tool.disabledFor(disabledTools),
   );
 
   /// 按名称取工具；不存在时为 null。

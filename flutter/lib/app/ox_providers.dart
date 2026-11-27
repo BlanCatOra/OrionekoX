@@ -4,7 +4,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, listEquals;
+    show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
@@ -857,7 +857,7 @@ class OxAppProviders extends ChangeNotifier {
       }
       if (agent.archived) return 'Agent 已归档，无法调用工具';
       if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
-      return agent.disabledTools.contains(name)
+      return toolRegistry.byName(name)?.disabledFor(agent.disabledTools) == true
           ? '此 Agent 已停用工具：$name'
           : null;
     },
@@ -2014,7 +2014,6 @@ class OxAppProviders extends ChangeNotifier {
     } else if (rawTools is String) {
       toolRegistry.restoreFromString(rawTools);
     }
-    operitChatTools?.prune();
 
     _onboardingCompleted = data['onboardingCompleted'] == true;
 
@@ -2085,6 +2084,7 @@ class OxAppProviders extends ChangeNotifier {
       final loaded = (data['agents'] as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .map(OxAgentSummary.fromJson)
+          .map(_normalizeAgentToolPreferences)
           .toList();
       if (loaded.isNotEmpty) {
         _agents
@@ -2092,6 +2092,8 @@ class OxAppProviders extends ChangeNotifier {
           ..addAll(loaded);
       }
     }
+    // 先用已保存的注册信息迁移偏好，再撤下旧版本的工具。
+    operitChatTools?.prune();
     if (data['agentId'] is String) {
       _currentAgentId = data['agentId'] as String;
     }
@@ -2600,7 +2602,20 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
+  OxAgentSummary _normalizeAgentToolPreferences(OxAgentSummary agent) {
+    final original = agent.disabledTools;
+    if (original.isEmpty) return agent;
+    final normalized = {
+      for (final key in original)
+        toolRegistry.byName(key)?.agentPreferenceKey ?? key,
+    };
+    return setEquals(original, normalized)
+        ? agent
+        : agent.copyWith(disabledTools: Set<String>.unmodifiable(normalized));
+  }
+
   void upsertAgent(OxAgentSummary agent) {
+    agent = _normalizeAgentToolPreferences(agent);
     final idx = _agents.indexWhere((a) => a.id == agent.id);
     final old = idx >= 0 ? _agents[idx] : null;
     final deleted = _deletedAgentSlots(old, agent);
@@ -2815,8 +2830,9 @@ class OxAppProviders extends ChangeNotifier {
       final original = List<OxAgentSummary>.of(_agents);
       final idx = original.indexWhere((agent) => agent.id == id);
       final current = idx < 0 ? null : original[idx];
-      final agent = update(current);
-      if (agent == null) return false;
+      final updated = update(current);
+      if (updated == null) return false;
+      final agent = _normalizeAgentToolPreferences(updated);
       final next = List<OxAgentSummary>.of(original);
       if (idx < 0) {
         next.add(agent);
