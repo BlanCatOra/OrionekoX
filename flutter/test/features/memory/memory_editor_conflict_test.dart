@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+import 'memory_editor_finders.dart';
 
 void main() {
   const note = OxMemoryRecord(
@@ -56,12 +57,12 @@ void main() {
   }
 
   String body(WidgetTester tester) =>
-      tester.widget<TextField>(find.byType(TextField).first).controller!.text;
+      tester.widget<TextField>(memoryEditorBody).controller!.text;
 
   testWidgets('核对期间再次更新仍保留草稿，加载后按最新正文和来源续写版本', (tester) async {
     app.memoryStore.upsert(note);
     await open(tester, note.content);
-    await tester.enterText(find.byType(TextField).first, '纸上备忘');
+    await tester.enterText(memoryEditorBody, '纸上备忘');
     await tester.enterText(find.byType(TextField).last, '草稿的来源');
     await tap(tester, 'L3');
     other.upsert(
@@ -88,7 +89,7 @@ void main() {
       '展室乙',
     );
     expect(find.text('另存副本'), findsNothing);
-    await tester.enterText(find.byType(TextField).first, '从再版续写');
+    await tester.enterText(memoryEditorBody, '从再版续写');
     await tap(tester, '保存');
     final saved = other.recordsForSharing('ox').single;
     expect(saved.id, note.id);
@@ -121,7 +122,7 @@ void main() {
     store.upsert(sibling);
     store.upsert(neighbour);
     await open(tester, record.content, layer: 'L2 (1)');
-    await tester.enterText(find.byType(TextField).first, '另存展厅笔记');
+    await tester.enterText(memoryEditorBody, '另存展厅笔记');
     await tap(tester, 'L3');
     other.undoDreaming('ox', other.dreamingReview('ox'), digest);
     await tap(tester, '保存');
@@ -154,7 +155,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     app.memoryStore.upsert(note);
     await open(tester, note.content);
-    await tester.enterText(find.byType(TextField).first, '放弃的草稿');
+    await tester.enterText(memoryEditorBody, '放弃的草稿');
     other.upsert(note.copyWith(content: '别处的最新正文'), replacing: note);
     final file = File(other.markdownPath!);
     final before = file.readAsBytesSync();
@@ -187,7 +188,7 @@ void main() {
             );
       app.memoryStore.upsert(record);
       await open(tester, record.content);
-      await tester.enterText(find.byType(TextField).first, '另一份校订');
+      await tester.enterText(memoryEditorBody, '另一份校订');
       other.upsert(record.copyWith(content: '原件后续校订'), replacing: record);
       await tap(tester, '保存');
       await tap(tester, '另存副本');
@@ -219,7 +220,7 @@ void main() {
     final opened = note.copyWith(agentId: owner.id);
     app.memoryStore.upsert(opened);
     await open(tester, opened.content);
-    await tester.enterText(find.byType(TextField).first, '文库的手写草稿');
+    await tester.enterText(memoryEditorBody, '文库的手写草稿');
     other.upsert(opened.copyWith(content: '文库另一份正文'), replacing: opened);
     await tap(tester, '保存');
     app.setAgent('ox');

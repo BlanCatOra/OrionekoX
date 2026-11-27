@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 
 /// 统一列表行控件：语义令牌着色、150ms 微交互反馈、标准长按菜单回调与危险操作高亮。
 class OxListTile extends StatefulWidget {
@@ -9,6 +10,7 @@ class OxListTile extends StatefulWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.matchQuery = '',
     this.leading,
     this.trailing,
     this.onTap,
@@ -20,7 +22,7 @@ class OxListTile extends StatefulWidget {
     this.horizontalPadding = 16.0,
   });
 
-  final String title;
+  final String title, matchQuery;
   final String? subtitle;
   final Widget? leading;
   final Widget? trailing;
@@ -63,8 +65,8 @@ class _OxListTileState extends State<OxListTile> {
         color: _pressed && hasTap
             ? c.contentPrimary.withValues(alpha: 0.048)
             : (widget.selected
-                ? c.brandPrimary.withValues(alpha: 0.08)
-                : const Color(0x00000000)),
+                  ? c.brandPrimary.withValues(alpha: 0.08)
+                  : const Color(0x00000000)),
         child: AnimatedScale(
           scale: (_pressed && hasTap && motion.physicsEnabled) ? 0.992 : 1.0,
           duration: motion.microDuration,
@@ -95,24 +97,24 @@ class _OxListTileState extends State<OxListTile> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Text(
+                            OxSearchHighlight(
                               widget.title,
-                              style: t.typography.body.copyWith(
+                              query: widget.matchQuery,
+                              baseStyle: t.typography.body.copyWith(
                                 color: titleColor,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              maxLines: widget.matchQuery.isEmpty ? 1 : 2,
                             ),
                             if (widget.subtitle != null &&
                                 widget.subtitle!.isNotEmpty) ...<Widget>[
                               const SizedBox(height: 2.0),
-                              Text(
+                              OxSearchHighlight(
                                 widget.subtitle!,
-                                style: t.typography.bodyMuted.copyWith(
+                                query: widget.matchQuery,
+                                baseStyle: t.typography.bodyMuted.copyWith(
                                   color: c.contentSecondary,
                                 ),
                                 maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ],
@@ -144,9 +146,7 @@ class _OxListTileState extends State<OxListTile> {
                   ),
                   child: SizedBox(
                     height: 1.0,
-                    child: ColoredBox(
-                      color: c.borderSubtle,
-                    ),
+                    child: ColoredBox(color: c.borderSubtle),
                   ),
                 ),
             ],

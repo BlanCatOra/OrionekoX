@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+import 'memory_editor_finders.dart';
 
 void main() {
   late OxAppProviders app;
@@ -42,12 +43,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tap(tester, record.content);
-    await tester.enterText(find.byType(TextField).first, '    ');
+    await tester.enterText(memoryEditorBody, '    ');
     await tap(tester, '保存');
     expect(find.text('编辑记忆'), findsOneWidget);
     expect(find.text('请输入记忆内容。'), findsOneWidget);
     expect(store.recordsOf('ox').single.content, record.content);
-    await tester.enterText(find.byType(TextField).first, '现在去东馆还书。');
+    await tester.enterText(memoryEditorBody, '现在去东馆还书。');
     await tester.pumpAndSettle();
     expect(find.text('请输入记忆内容。'), findsNothing);
     await tap(tester, '保存');
@@ -178,7 +179,7 @@ void main() {
     await tap(tester, '记忆库');
     await tap(tester, 'L2 (1)');
     await tap(tester, original);
-    await tester.enterText(find.byType(TextField).first, corrected);
+    await tester.enterText(memoryEditorBody, corrected);
     await tap(tester, '保存');
     await tap(tester, '整理');
     expect(find.text(corrected), findsOneWidget);

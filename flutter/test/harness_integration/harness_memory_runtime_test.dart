@@ -16,6 +16,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 import '../features/memory/pump_memory_recall.dart';
+import '../features/memory/memory_editor_finders.dart';
 
 void main() {
   _HarnessMemoryTestBinding();
@@ -302,7 +303,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('L3'));
     await tester.enterText(
-      find.byType(TextField).first,
+      memoryEditorBody,
       'harbor meeting point',
     );
     await tester.tap(find.text('保存'));

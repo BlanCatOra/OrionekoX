@@ -11,6 +11,7 @@ import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 
 import '../features/memory/pump_memory_recall.dart';
+import '../features/memory/memory_editor_finders.dart';
 
 void main() {
   group('记忆存储', () {
@@ -562,7 +563,7 @@ void main() {
       await tester.pumpAndSettle();
       providers.setAgent('a2');
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'updated orchard');
+      await tester.enterText(memoryEditorBody, 'updated orchard');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
 
@@ -588,7 +589,7 @@ void main() {
       await tester.tap(find.text(original.content));
       await tester.pumpAndSettle();
       await tester.tap(find.text('L3'));
-      await tester.enterText(find.byType(TextField).first, 'ridge path');
+      await tester.enterText(memoryEditorBody, 'ridge path');
 
       final other = OxMemoryStore.withStateFile(
         '${dir.path}/state.json',
@@ -642,7 +643,7 @@ void main() {
       await tester.tap(find.text(original.content));
       await tester.pumpAndSettle();
       await tester.tap(find.text('L3'));
-      await tester.enterText(find.byType(TextField).first, 'ridge path');
+      await tester.enterText(memoryEditorBody, 'ridge path');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(find.text('编辑记忆'), findsOneWidget);

@@ -9,6 +9,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+import 'memory_editor_finders.dart';
 
 void main() {
   late Directory dir;
@@ -128,7 +129,7 @@ void main() {
 
   testWidgets('打开记忆后原 Agent 被归档，保存和删除均保留原资料', (tester) async {
     await editLibrary(tester);
-    await tester.enterText(find.byType(TextField).first, '本次草稿');
+    await tester.enterText(memoryEditorBody, '本次草稿');
     providers.upsertAgent(const OxAgentSummary(id: 'garden', name: '园艺'));
     providers.setAgent('garden');
     await tester.pumpAndSettle();

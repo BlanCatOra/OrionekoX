@@ -1,4 +1,5 @@
 import 'memory_labels.dart';
+import 'memory_library_rows.dart';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -18,6 +19,8 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'bge_model_page.dart';
 
+typedef OxMemoryLibraryView = ({String query, String layer, int limit});
+
 enum _MemoryViewTab { library, recall, embedding, dreaming }
 
 class MemoryWorkbenchPage extends StatefulWidget {
@@ -28,6 +31,9 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.onOpenSource,
     this.onOpenMatch,
     this.initialQuery = '',
+    this.initialLibraryView,
+    this.onLibraryViewChanged,
+    this.onOpenLibraryMatch,
     this.onOpenTimeline,
     this.sourceAvailable,
     this.chatTitles,
@@ -38,6 +44,9 @@ class MemoryWorkbenchPage extends StatefulWidget {
   final OxMemoryChatTitles? chatTitles;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final void Function(OxMemoryRecord, String)? onOpenMatch;
+  final OxMemoryLibraryView? initialLibraryView;
+  final ValueChanged<OxMemoryLibraryView>? onLibraryViewChanged;
+  final void Function(OxMemoryRecord, String)? onOpenLibraryMatch;
   final String initialQuery;
   final VoidCallback? onOpenTimeline;
   final bool Function(OxMemoryRecord)? sourceAvailable;
@@ -88,6 +97,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   _MemoryViewTab _tab = _MemoryViewTab.library;
   String _layerFilter = 'all';
+  static const _libraryPage = 30;
+  int _libraryLimit = _libraryPage;
+  final _libraryCtrl = TextEditingController();
   String _fallbackEmbeddingModel = OxLocalLsa.model;
   String get _model =>
       widget.providers?.embeddingModel ?? _fallbackEmbeddingModel;
@@ -109,6 +121,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     super.initState();
     _recall.addListener(_displayRecall);
     _shownAgentId = _agentId;
+    final saved = widget.initialLibraryView;
+    if (saved != null) {
+      _libraryCtrl.text = saved.query;
+      _layerFilter = saved.layer;
+      _libraryLimit = saved.limit;
+    }
     widget.providers?.addListener(_onChanged);
     if (widget.initialQuery.isNotEmpty) {
       _tab = _MemoryViewTab.recall;
@@ -133,6 +151,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     _recall.dispose();
     _rebuildJob?.cancel();
     _recallCtrl.dispose();
+    _libraryCtrl.dispose();
     super.dispose();
   }
 
@@ -156,6 +175,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     _recall.clear();
     _indexStatus = null;
     _recallCtrl.clear();
+    _libraryCtrl.clear();
+    _layerFilter = 'all';
+    _libraryLimit = _libraryPage;
   }
 
   OxMemoryStore? get _store => widget.providers?.memoryStore;
@@ -175,6 +197,24 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       'l3' => all.where((r) => r.layer == OxMemoryLayer.l3).toList(),
       _ => all,
     };
+  }
+
+  void _openLibrarySource(OxMemoryRecord record, String query) {
+    _rememberLibrary();
+    final openMatch = widget.onOpenLibraryMatch;
+    if (openMatch != null && (query.isNotEmpty || widget.onOpenSource == null)) {
+      openMatch(record, query);
+    } else {
+      widget.onOpenSource?.call(record);
+    }
+  }
+
+  void _rememberLibrary() {
+    widget.onLibraryViewChanged?.call((
+      query: _libraryCtrl.text,
+      layer: _layerFilter,
+      limit: _libraryLimit,
+    ));
   }
 
   String _layerLabel(OxMemoryLayer layer) {
@@ -317,6 +357,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           selectedValue: _tab,
           onChanged: (next) {
             setState(() => _tab = next);
+            if (next == _MemoryViewTab.library) _rememberLibrary();
             if (next == _MemoryViewTab.embedding) _refreshBgeState();
           },
         ),
@@ -364,6 +405,19 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (all.isNotEmpty || _libraryCtrl.text.isNotEmpty) ...[
+          OxTextField(
+            controller: _libraryCtrl,
+            hint: '查找正文或来源',
+            prefixIcon: Icons.search_rounded,
+            showClearButton: true,
+            onChanged: (_) {
+              setState(() => _libraryLimit = _libraryPage);
+              _rememberLibrary();
+            },
+          ),
+          SizedBox(height: sp.sm),
+        ],
         OxChoiceChipGroup<String>(
           scrollable: false,
           compact: true,
@@ -375,7 +429,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             OxSegmentItem(value: 'l3', label: 'L3 ($l3Count)'),
           ],
           selectedValue: _layerFilter,
-          onChanged: (v) => setState(() => _layerFilter = v),
+          onChanged: (v) {
+            setState(() {
+              _layerFilter = v;
+              _libraryLimit = _libraryPage;
+            });
+            _rememberLibrary();
+          },
         ),
         SizedBox(height: sp.md),
         if (core != null) ...[
@@ -386,44 +446,24 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           ),
           SizedBox(height: sp.sm),
         ],
-        if (records.isEmpty)
-          OxCard(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: Text('当前分类暂无记忆条目', style: t.typography.bodyMuted),
-              ),
-            ),
-          )
-        else
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < records.length; i++)
-                  OxListTile(
-                    title: records[i].content,
-                    subtitle: [
-                      _layerLabel(records[i].layer),
-                      if (records[i].javaSource case final source?) source.file
-                      else if (records[i].sourceSession.isNotEmpty)
-                        memorySourceLabel(records[i].sourceSession, titles),
-                      if (records[i].updatedAt.isNotEmpty) memoryDateLabel(context, records[i].updatedAt),
-                    ].join(' · '),
-                    showDivider: i < records.length - 1,
-                    showChevron: widget.onOpenSource == null,
-                    trailing: widget.onOpenSource == null
-                        ? null
-                        : IconButton(
-                            tooltip: '查看来源',
-                            icon: const Icon(Icons.manage_search_rounded),
-                            onPressed: () => widget.onOpenSource!(records[i]),
-                          ),
-                    onTap: () => _openAddMemorySheet(existing: records[i]),
-                  ),
-              ],
-            ),
-          ),
+        MemoryLibraryRows(
+          key: ValueKey(_agentId),
+          records: records,
+          titles: titles,
+          revision: _store?.revision ?? 0,
+          query: _libraryCtrl.text.trim(),
+          layer: _layerFilter,
+          limit: _libraryLimit,
+          layerLabel: _layerLabel,
+          onEdit: (record) => _openAddMemorySheet(existing: record),
+          onSource: widget.onOpenSource == null && widget.onOpenLibraryMatch == null
+              ? null
+              : _openLibrarySource,
+          onShowMore: () {
+            setState(() => _libraryLimit += _libraryPage);
+            _rememberLibrary();
+          },
+        ),
       ],
     );
   }

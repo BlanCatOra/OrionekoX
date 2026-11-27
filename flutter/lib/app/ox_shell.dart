@@ -156,6 +156,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final _searchHistory = Expando<PageStorageBucket>();
   final _memoryQuery = Expando<String>();
   final _memoryResults = Expando<({String agent, String query})>();
+  final _memoryLibraryViews =
+      Expando<({String agent, OxMemoryLibraryView view})>();
   final _memoryTabOrigin = Object();
 
   @override
@@ -2719,18 +2721,29 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _openMemorySource(record, query: query, fromResults: true);
   }
 
-  Widget _memoryWorkbench([OxRouteEntry? entry]) => MemoryWorkbenchPage(
-    initialQuery: _recallQueryFor(entry ?? _memoryTabOrigin),
-    onOpenMatch: _openRecallMatch,
-    providers: widget.providers,
-    sourceAvailable: _chatRuntime.memorySourceAvailable,
-    chatTitles: _chatRuntime.memoryChatTitles,
-    dreamingChatSource: _chatRuntime.dreamingChatSource,
-    onOpenChat: (agent, session, message) =>
-        _revealMemoryMessage(agent, session, message, '整理'),
-    onOpenSource: _openMemorySource,
-    onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
-  );
+  Widget _memoryWorkbench([OxRouteEntry? entry]) {
+    final origin = entry ?? _memoryTabOrigin;
+    final agent = widget.providers.currentAgentId;
+    final saved = _memoryLibraryViews[origin];
+    return MemoryWorkbenchPage(
+      initialLibraryView: saved?.agent == agent ? saved?.view : null,
+      onLibraryViewChanged: (view) {
+        _memoryLibraryViews[origin] = (agent: agent, view: view);
+        _memoryResults[origin] = null;
+      },
+      onOpenLibraryMatch: (record, query) => _openMemorySource(record, query: query),
+      initialQuery: _recallQueryFor(origin),
+      onOpenMatch: _openRecallMatch,
+      providers: widget.providers,
+      sourceAvailable: _chatRuntime.memorySourceAvailable,
+      chatTitles: _chatRuntime.memoryChatTitles,
+      dreamingChatSource: _chatRuntime.dreamingChatSource,
+      onOpenChat: (agent, session, message) =>
+          _revealMemoryMessage(agent, session, message, '整理'),
+      onOpenSource: _openMemorySource,
+      onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
+    );
+  }
 
   void _openMemorySource(OxMemoryRecord record, {String query = '', bool fromResults = false}) {
     if (record.agentId != widget.providers.currentAgentId) return;
