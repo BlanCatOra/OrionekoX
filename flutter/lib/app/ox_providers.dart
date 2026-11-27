@@ -211,6 +211,17 @@ class OxProviderConfig {
     isCustom: isCustom,
   );
 
+  bool hasSameChatDestination(OxProviderConfig? other) =>
+      identical(this, other) ||
+      (other != null &&
+          id == other.id &&
+          endpoint == other.endpoint &&
+          protocol == other.protocol &&
+          authType == other.authType &&
+          authHeaderName == other.authHeaderName &&
+          apiKey == other.apiKey &&
+          mapEquals(customHeaders, other.customHeaders));
+
   bool get isLocalEndpoint {
     final lower = endpoint.trim().toLowerCase();
     return isCustom ||
@@ -1865,16 +1876,8 @@ class OxAppProviders extends ChangeNotifier {
 
     bool sameDestination(OxAgentSummary current) {
       final destination = resolveProviderForAgent(current);
-      if (identical(initialProvider, destination)) return true;
-      return initialProvider != null &&
-          destination != null &&
-          initialProvider.id == destination.id &&
-          initialProvider.endpoint == destination.endpoint &&
-          initialProvider.protocol == destination.protocol &&
-          initialProvider.authType == destination.authType &&
-          initialProvider.authHeaderName == destination.authHeaderName &&
-          initialProvider.apiKey == destination.apiKey &&
-          mapEquals(initialProvider.customHeaders, destination.customHeaders);
+      return initialProvider?.hasSameChatDestination(destination) ??
+          destination == null;
     }
 
     return (current, source, history) {
@@ -1951,7 +1954,7 @@ class OxAppProviders extends ChangeNotifier {
           if (hit.entry.afterCharacter) hit.text,
         if (writing.text.isNotEmpty) writing.text,
       ].join('\n\n');
-      String recall() {
+      List<OxMemoryRecord> recall() {
         if (!activeProfiles.includeRecall ||
             !current.promptProfiles.includeRecall ||
             !current.promptProfiles.enabled ||
@@ -1959,12 +1962,12 @@ class OxAppProviders extends ChangeNotifier {
             !includeCore ||
             !canReadCoreMemory(current) ||
             !sameDestination(current)) {
-          return '';
+          return const [];
         }
         final query =
             recallQuery ??
             history.where((m) => m['role'] == 'user').lastOrNull?['content'];
-        if (query is! String || query.trim().isEmpty) return '';
+        if (query is! String || query.trim().isEmpty) return const [];
         try {
           final hits = memoryStore.search(
             current.id,
@@ -1976,7 +1979,7 @@ class OxAppProviders extends ChangeNotifier {
             for (final r in memoryStore.recordsForSharing(current.id))
               (r.layer.key, r.id): r,
           };
-          final rows = <String>[];
+          final rows = <OxMemoryRecord>[];
           for (final hit in hits) {
             final record = records[(hit.layer, hit.id)];
             if (record == null ||
@@ -1992,12 +1995,12 @@ class OxAppProviders extends ChangeNotifier {
                 (record.sourceTurnId.isEmpty &&
                     !record.sourceSession.startsWith('s_'));
             if (!available) continue;
-            rows.add('- ${record.content.trim()}');
+            rows.add(record);
             if (rows.length == 3) break;
           }
-          return rows.join('\n');
+          return rows;
         } on OxMemoryStorageException {
-          return '';
+          return const [];
         }
       }
 
@@ -2015,7 +2018,7 @@ class OxAppProviders extends ChangeNotifier {
         toolText: tools.isEmpty ? '' : buildAgentOxMdContext(current, offeredTools: tools),
         toolsAvailable: tools.isNotEmpty,
         endpointSupportsTools: supportsTools,
-        memoryTop: recall,
+        recallRecords: recall,
         characterBookSources: bookSources,
         values: variables,
         keepDate: keepDateVariable,

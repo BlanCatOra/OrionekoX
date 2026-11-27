@@ -1,5 +1,9 @@
+import 'dart:math' as math;
+
 import '../memory/ox_core_memory.dart';
 import '../memory/ox_core_memory_receipt.dart';
+import '../memory/ox_memory_record.dart';
+import '../memory/ox_recall_placement.dart';
 import 'ox_prompt_block.dart';
 import 'ox_prompt_profile_receipt.dart';
 import 'ox_prompt_profiles.dart';
@@ -20,6 +24,7 @@ class OxProfileDelivery {
     this.supportsToolCalls = true,
     this.characterBookSources = const [],
     this.corePlacement,
+    this.recallPlacement,
     this.profileReceipt = const OxPromptProfileReceipt.unmatched(),
   });
   final List<Map<String, dynamic>> messages;
@@ -28,6 +33,7 @@ class OxProfileDelivery {
   final List<OxPromptFrame> frames;
   final bool supportsToolCalls;
   final OxCoreMemoryPlacement? corePlacement;
+  final OxRecallPlacement? recallPlacement;
   final List<String> characterBookSources;
   final OxPromptProfileReceipt profileReceipt;
 
@@ -54,7 +60,8 @@ class OxProfileDelivery {
     required String toolText,
     required bool toolsAvailable,
     bool endpointSupportsTools = true,
-    required String Function() memoryTop,
+    String Function()? memoryTop,
+    List<OxMemoryRecord> Function()? recallRecords,
     required Map<String, String> values,
     required bool keepDate,
     required List<Map<String, dynamic>> history,
@@ -104,20 +111,61 @@ class OxProfileDelivery {
       if (includeTools && !byKey.containsKey('tools')) toolText,
     ].where((s) => s.isNotEmpty).join('\n\n');
     final frames = <OxPromptFrame>[];
+    final recallByBlock = <String, List<OxRecallSpan>>{};
     final lastUser = history.lastIndexWhere((m) => m['role'] == 'user');
     final userText = lastUser < 0
         ? ''
         : _messageText(history[lastUser]['content']);
     String? recalled;
+    final recallSpans = <OxRecallSpan>[];
+    String formatRecall(List<OxMemoryRecord> rows) {
+      final buffer = StringBuffer();
+      final seen = <(OxMemoryLayer, String)>{};
+      for (final row in rows) {
+        final content = row.content.trim();
+        if ((row.layer != OxMemoryLayer.l1 && row.layer != OxMemoryLayer.l2) ||
+            content.isEmpty ||
+            !seen.add((row.layer, row.id))) {
+          continue;
+        }
+        if (buffer.isNotEmpty) buffer.write('\n');
+        buffer.write('- ');
+        final start = buffer.length;
+        buffer.write(content);
+        recallSpans.add((
+          record: row,
+          start: start,
+          end: buffer.length,
+          excerpt: false,
+        ));
+        if (recallSpans.length == 3) break;
+      }
+      return buffer.toString();
+    }
+
     String recall() {
       if (recalled != null) return recalled!;
-      final raw = memoryTop();
+      final raw = recallRecords == null
+          ? memoryTop?.call() ?? ''
+          : formatRecall(recallRecords());
       final budget = byKey['memory_top']?.budget ?? 0;
       if (budget == 0 || OxPromptBlock.estimateTokens(raw) <= budget) {
         return recalled = raw;
       }
       localNotes.add('「召回摘要」按块预算 $budget token 保留摘要。');
       return recalled = OxPromptBlock.limitText(raw, budget);
+    }
+
+    OxRecallSpan? clipRecall(OxRecallSpan span, int offset, int end) {
+      final start = offset + span.start;
+      final fullEnd = offset + span.end;
+      if (start >= end) return null;
+      return (
+        record: span.record,
+        start: start,
+        end: math.min(fullEnd, end),
+        excerpt: span.excerpt || end < fullEnd,
+      );
     }
 
     for (final block in profile.blocks) {
@@ -144,6 +192,20 @@ class OxProfileDelivery {
       final isMemory = block.key == 'memory_core' || block.key == 'memory_top';
       final protected = block.key == 'system' || block.key == 'memory_core';
       final budget = protected ? 0 : block.budget;
+      const recallVariable = '{{memory_top}}';
+      final inlineRecall =
+          !isMemory &&
+              byKey['memory_top']?.enabled == true &&
+              source.contains(recallVariable)
+          ? recall()
+          : '';
+      final inserted = <OxRecallSpan>[];
+      void trackRecall(int start, int end) {
+        inserted.addAll([
+          for (final span in recallSpans) ?clipRecall(span, start, end),
+        ]);
+      }
+
       final expanded = isMemory
           ? OxPromptBlock(source, const [])
           : OxPromptBlock.expand(
@@ -151,14 +213,18 @@ class OxProfileDelivery {
               source: source,
               values: {
                 ...values,
-                if (byKey['memory_top']?.enabled == true &&
-                    source.contains('{{memory_top}}') &&
-                    recall().isNotEmpty)
-                  '{{memory_top}}': recall(),
+                if (inlineRecall.isNotEmpty) recallVariable: inlineRecall,
               },
               keepDate: keepDate,
               tokenBudget: budget,
+              onSubstitution: inlineRecall.isEmpty || recallSpans.isEmpty
+                  ? null
+                  : (key, start, end) {
+                      if (key == recallVariable) trackRecall(start, end);
+                    },
             );
+      if (block.key == 'memory_top') trackRecall(0, expanded.text.length);
+      if (inserted.isNotEmpty) recallByBlock[block.key] = inserted;
       if (protected &&
           block.budget > 0 &&
           OxPromptBlock.estimateTokens(expanded.text) > block.budget) {
@@ -303,10 +369,19 @@ class OxProfileDelivery {
     }
     final last = at('before_user');
     Map<String, dynamic>? coreMessage;
+    final recallMessages =
+        Map<Map<String, dynamic>, List<OxRecallSpan>>.identity();
     final coreKey = byKey.containsKey('memory_core') ? 'memory_core' : 'base';
     Map<String, dynamic> wire(OxPromptFrame f) {
       final message = <String, dynamic>{'role': f.role, 'content': f.text};
       if (f.key == coreKey && coreText.isNotEmpty) coreMessage = message;
+      final inserted = recallByBlock[f.key];
+      if (inserted != null) {
+        final sent = [
+          for (final span in inserted) ?clipRecall(span, 0, f.text.length),
+        ];
+        if (sent.isNotEmpty) recallMessages[message] = sent;
+      }
       return message;
     }
 
@@ -343,6 +418,9 @@ class OxProfileDelivery {
       trace,
       supportsToolCalls: supportsToolCalls,
       corePlacement: placement(coreMessage),
+      recallPlacement: recallMessages.isEmpty
+          ? null
+          : OxRecallPlacement(recallMessages),
       characterBookSources: characterBookSources,
       profileReceipt: OxPromptProfileReceipt.capture(match, [
         for (final f in trace)

@@ -270,6 +270,119 @@ void main() {
     }, _Loopback());
   });
 
+  test('首个 HTTP 请求记录相关记忆来源，暂停后停止尚未写出的请求', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open();
+      f.app.ensureBuiltinTools();
+      final agent = f.app.activeAgentById('a')!;
+      f.app.upsertAgent(
+        agent.copyWith(
+          promptProfiles: const OxPromptProfiles(
+            enabled: true,
+            includeRecall: true,
+            profiles: [
+              OxPromptProfile(
+                id: 'shelf',
+                name: '装订检查',
+                memoryBinding: 'query',
+                blocks: [OxProfileBlock(key: 'memory_top', content: '')],
+              ),
+            ],
+            rules: [OxProfileRule(profileId: 'shelf')],
+          ),
+        ),
+      );
+      const recent = OxMemoryRecord(
+        id: 'stitch',
+        agentId: 'a',
+        layer: OxMemoryLayer.l1,
+        content: 'Bookbinding stitch spacing was 3 mm on the last volume.',
+      );
+      const lasting = OxMemoryRecord(
+        id: 'signature',
+        agentId: 'a',
+        layer: OxMemoryLayer.l2,
+        content: 'Bookbinding preference: use four leaves per signature.',
+      );
+      f.app.memoryStore
+        ..upsert(recent)
+        ..upsert(lasting)
+        ..upsert(recent.copyWith(agentId: 'b', content: 'Bookbinding glue for another project.'));
+      f.enable();
+      f.onHook = (event) => event['event'] != _first
+          ? null
+          : {'systemPrompt': '${(event['eventPayload'] as _Json)['systemPrompt']}\n请核对装订尺寸。'};
+
+      await f.send('bookbinding');
+      final reply = f.chat.messages.last;
+      final rows = _rows(f.bodies.single, 'messages');
+      expect(rows.map((row) => row['content']).join('\n'), allOf(
+        contains(recent.content),
+        contains(lasting.content),
+        isNot(contains('glue for another project')),
+      ));
+      final receipt = reply.firstRecallMemory!;
+      expect(receipt.owner, 'a');
+      expect(receipt.uncertain, isFalse);
+      expect(
+        receipt.sources.map((source) => (source.layer, source.id)),
+        unorderedEquals([(OxMemoryLayer.l1, 'stitch'), (OxMemoryLayer.l2, 'signature')]),
+      );
+      expect(jsonEncode(receipt.toJson()), isNot(contains(lasting.content)));
+      expect(
+        OxChatMessage.fromJson(reply.toJson()).firstRecallMemory!.toJson(),
+        receipt.toJson(),
+      );
+      expect(f.chat.inspectFirstRecallMemory(reply)!.map((row) => row.state),
+          everyElement('发送时版本'));
+
+      final started = Completer<String>();
+      final proceed = Completer<void>();
+      f.onHook = (event) async {
+        if (event['event'] == _first) {
+          started.complete((event['eventPayload'] as _Json)['systemPrompt'] as String);
+          await proceed.future;
+        }
+        return null;
+      };
+      final pending = f.send('bookbinding');
+      try {
+        final pendingPrompt = await started.future.timeout(const Duration(seconds: 5));
+        expect(pendingPrompt, contains(recent.content));
+        f.app.memoryStore.setRecallPaused(recent, paused: true);
+      } finally {
+        proceed.complete();
+      }
+      await pending;
+      expect(f.bodies, hasLength(1));
+      expect(f.chat.messages.last.deliveryState, 'failed');
+      expect(f.chat.messages.last.firstRecallMemory, isNull);
+      expect(
+        f.chat.inspectFirstRecallMemory(reply)!
+            .singleWhere((row) => row.source.id == recent.id).state,
+        '已暂停召回',
+      );
+
+      f.onHook = (_) => null;
+      await f.send('bookbinding');
+      final next = _rows(f.bodies.last, 'messages');
+      expect(next.map((row) => row['content']).join('\n'), isNot(contains(recent.content)));
+      expect(f.chat.messages.last.firstRecallMemory!.sources.map((row) => row.id), ['signature']);
+
+      final provider = f.app.resolveProviderForAgent(f.app.activeAgentById('a')!)!;
+      f.onHook = (event) {
+        if (event['event'] == _first) {
+          f.app.upsertProvider(provider.copyWith(endpoint: '${provider.endpoint}/changed'));
+        }
+        return null;
+      };
+      await f.send('bookbinding');
+      expect(f.bodies, hasLength(2));
+      expect(f.chat.messages.last.deliveryState, 'failed');
+      expect(f.chat.messages.last.firstRecallMemory, isNull);
+    }, _Loopback());
+  });
+
   testWidgets('八轮对话经两次预处理后只发送最近两轮，聊天界面与冷恢复保留原文', (tester) async {
     final sample = await tester.runAsync(
       () => HttpOverrides.runWithHttpOverrides(() async {

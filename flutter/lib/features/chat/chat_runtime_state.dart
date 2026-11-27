@@ -748,6 +748,8 @@ class OxChatMessage {
   List<String> characterBookSources;
   OxCoreMemoryReceipt? _firstCoreMemory;
   OxCoreMemoryReceipt? get firstCoreMemory => _firstCoreMemory;
+  OxCoreMemoryReceipt? _firstRecallMemory;
+  OxCoreMemoryReceipt? get firstRecallMemory => _firstRecallMemory;
   OxRequestParameters? _firstRequest;
   OxRequestParameters? get firstRequest => _firstRequest;
   OxPromptProfileReceipt? _firstPromptProfile;
@@ -767,6 +769,7 @@ class OxChatMessage {
       (firstPromptProfile != null ||
           firstRequest != null ||
           firstCoreMemory != null ||
+          firstRecallMemory != null ||
           deliveryState == 'sent' && model.isNotEmpty);
 
   String harnessMemoryNotice = '';
@@ -911,6 +914,8 @@ class OxChatMessage {
     if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
     if (model.isNotEmpty) 'model': model,
     if (_firstCoreMemory case final receipt?) 'firstCoreMemory': receipt.toJson(),
+    if (_firstRecallMemory case final receipt?)
+      'firstRecallMemory': receipt.toJson(),
     if (_firstRequest case final params?) 'firstRequest': params.toJson(),
     if (_firstPromptProfile case final receipt?)
       'firstPromptProfile': receipt.toJson(),
@@ -1012,6 +1017,10 @@ class OxChatMessage {
       );
       if (!message.inputSource.isBackground) {
         message._firstCoreMemory = OxCoreMemoryReceipt.read(json['firstCoreMemory']);
+        message._firstRecallMemory = OxCoreMemoryReceipt.read(
+          json['firstRecallMemory'],
+          recall: true,
+        );
       }
     }
     message._providerEnd = OxStreamCompletion.values
@@ -1834,8 +1843,15 @@ class OxChatRuntimeController extends ChangeNotifier {
   };
 
   List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
-  inspectFirstCoreMemory(OxChatMessage reply) {
-    final receipt = reply.firstCoreMemory;
+  inspectFirstCoreMemory(OxChatMessage reply) =>
+      _inspectFirstMemory(reply, reply.firstCoreMemory);
+
+  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
+  inspectFirstRecallMemory(OxChatMessage reply) =>
+      _inspectFirstMemory(reply, reply.firstRecallMemory);
+
+  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
+  _inspectFirstMemory(OxChatMessage reply, OxCoreMemoryReceipt? receipt) {
     final providers = _appProviders;
     if (receipt == null || providers == null || !messages.contains(reply) ||
         activeSession.agentId != receipt.owner) {
@@ -1843,19 +1859,23 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final agent = providers.activeAgentById(receipt.owner);
     if (agent == null || !providers.canReadCoreMemory(agent)) return null;
-    final Map<String, OxMemoryRecord> records;
+    final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
     try {
       records = {
         for (final r in providers.memoryStore.readCurrentRecords(receipt.owner))
-          if (r.layer == OxMemoryLayer.l3 && r.agentId == receipt.owner) r.id: r,
+          if (r.agentId == receipt.owner) (r.layer, r.id): r,
       };
     } on OxMemoryStorageException {
       return [for (final source in receipt.sources) (source: source, state: '记忆库暂不可读', current: null)];
     }
     return [
       for (final source in receipt.sources)
-        switch (records[source.id]) {
-          null => (source: source, state: '已删除或移出 L3', current: null),
+        switch (records[(source.layer, source.id)]) {
+          null => (
+            source: source,
+            state: '已删除或移出 ${source.layer.key}',
+            current: null,
+          ),
           final r when r.recallPaused => (
             source: source,
             state: '已暂停召回',
@@ -1873,6 +1893,58 @@ class OxChatRuntimeController extends ChangeNotifier {
           ),
         },
     ];
+  }
+
+  void _verifyTurnMemories({
+    required OxAppProviders providers,
+    required String owner,
+    required OxProviderConfig? recipient,
+    required List<OxMemoryRecord> selected,
+    required String? recallProfileId,
+  }) {
+    final agent = providers.activeAgentById(owner);
+    if (agent == null || !providers.canReadCoreMemory(agent)) {
+      throw const FormatException('记忆授权已更改，请重新发送。');
+    }
+    if (recipient == null ||
+        !recipient.hasSameChatDestination(providers.resolveProviderForAgent(agent))) {
+      throw const FormatException('记忆接收的服务商已更改，请重新发送。');
+    }
+    if (recallProfileId != null) {
+      final settings = agent.promptProfiles;
+      if (!settings.enabled ||
+          !settings.includeRecall ||
+          !settings.profiles.any(
+            (profile) => profile.id == recallProfileId &&
+                profile.memoryBinding == 'query' &&
+                profile.blocks.any(
+                  (block) => block.key == 'memory_top' && block.enabled,
+                ),
+          )) {
+        throw const FormatException('相关记忆授权已更改，请重新发送。');
+      }
+    }
+    final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
+    try {
+      records = {
+        for (final record in providers.memoryStore.recordsForSharing(owner))
+          (record.layer, record.id): record,
+      };
+    } on OxMemoryStorageException {
+      throw const FormatException('记忆库暂不可读，请重新发送。');
+    }
+    for (final original in selected) {
+      final current = records[(original.layer, original.id)];
+      if (current == null ||
+          current.version != original.version ||
+          current.content != original.content ||
+          current.sourceSession != original.sourceSession ||
+          current.sourceTurnId != original.sourceTurnId ||
+          !OxCoreMemory.hasSource(current, memorySourceAvailable)) {
+        final label = original.layer == OxMemoryLayer.l3 ? '常驻记忆' : '相关记忆';
+        throw FormatException('$label来源已更改，请重新发送。');
+      }
+    }
   }
 
   bool memorySourceAvailable(OxMemoryRecord record) {
@@ -4564,6 +4636,15 @@ class OxChatRuntimeController extends ChangeNotifier {
           if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
           ...messages,
         ];
+        final corePlacement = prepared?.corePlacement;
+        final recallPlacement = prepared?.recallPlacement;
+        final memoryRecords = [
+          ...?corePlacement?.selection.records,
+          ...?recallPlacement?.records,
+        ];
+        final memoryRecipient = memoryRecords.isEmpty || agent == null
+            ? null
+            : providers?.resolveProviderForAgent(agent);
         final declarations = _toolDeclarations(offeredTools.values);
         bool ownsTurn() =>
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
@@ -4572,7 +4653,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
-          onTextReplaced: prepared?.corePlacement?.textReplaced,
+          onTextReplaced: corePlacement == null && recallPlacement == null
+              ? null
+              : (origins, updated, before) {
+                  corePlacement?.textReplaced(origins, updated, before);
+                  recallPlacement?.textReplaced(origins, updated, before);
+                },
         );
         final adjusted = preprocessing == null ? null : await preprocessing;
         if (adjusted != null) {
@@ -4596,25 +4682,19 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         final outgoing = adjusted?.messages ?? originalMessages;
-        final placement = prepared?.corePlacement;
-        final coreReceipt = depth == 0 && !conversation.inputSource.isBackground && prepared != null
-            ? placement?.receipt(toolContext.agentId, originalMessages, outgoing) ??
+        final firstInteractive =
+            depth == 0 && !conversation.inputSource.isBackground;
+        final coreReceipt = firstInteractive && prepared != null
+            ? corePlacement?.receipt(toolContext.agentId, originalMessages, outgoing) ??
                 OxCoreMemoryReceipt(toolContext.agentId, const [])
             : null;
-        if (adjusted != null && placement != null) {
-          final current = providers!.activeAgentById(toolContext.agentId);
-          if (current == null || !providers.canReadCoreMemory(current)) {
-            throw const FormatException('常驻记忆授权已更改，请重新发送。');
-          }
-          final records = providers.memoryStore.recordsForSharing(current.id);
-          for (final selected in placement.selection.records) {
-            if (!records.any((r) => r.agentId == current.id && r.layer == OxMemoryLayer.l3 &&
-                r.id == selected.id && r.version == selected.version && r.content == selected.content &&
-                OxCoreMemory.hasSource(r, memorySourceAvailable))) {
-              throw const FormatException('常驻记忆来源已更改，请重新发送。');
-            }
-          }
-        }
+        final recallReceipt = firstInteractive
+            ? recallPlacement?.receipt(
+                toolContext.agentId,
+                originalMessages,
+                outgoing,
+              )
+            : null;
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
           messages: outgoing,
@@ -4649,12 +4729,24 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
+          beforeRequestWrite: memoryRecords.isEmpty || providers == null
+              ? null
+              : () => _verifyTurnMemories(
+                  providers: providers,
+                  owner: toolContext.agentId,
+                  recipient: memoryRecipient,
+                  selected: memoryRecords,
+                  recallProfileId: recallPlacement == null
+                      ? null
+                      : prepared!.profileReceipt.profile?.id ?? '',
+                ),
           onRequestSent: depth != 0
               ? null
               : (parameters) {
                   if (!accepts(sessionId)) return;
                   reply._firstRequest = parameters;
                   reply._firstCoreMemory = coreReceipt;
+                  reply._firstRecallMemory = recallReceipt;
                   final profile = prepared?.profileReceipt;
                   reply._firstPromptProfile =
                       listEquals(originalMessages, outgoing)

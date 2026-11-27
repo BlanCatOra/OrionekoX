@@ -6,22 +6,34 @@ import 'ox_core_memory.dart';
 import 'ox_memory_record.dart';
 
 class OxCoreMemorySource {
-  const OxCoreMemorySource(this.id, this.version, this.digest);
+  const OxCoreMemorySource(
+    this.id,
+    this.version,
+    this.digest, {
+    this.layer = OxMemoryLayer.l3,
+    this.excerpt = false,
+  });
   final String id;
   final int version;
   final String digest;
+  final OxMemoryLayer layer;
+  final bool excerpt;
 
   static String fingerprint(String content) =>
       sha256.convert(utf8.encode(content)).toString();
 
   bool matches(OxMemoryRecord record) =>
-      record.version == version && fingerprint(record.content) == digest;
+      record.id == id &&
+      record.layer == layer &&
+      record.version == version &&
+      fingerprint(record.content) == digest;
 
   Map<String, Object> toJson() => {
     'id': id,
-    'layer': 'L3',
+    'layer': layer.key,
     'version': version,
     'sha256': digest,
+    if (excerpt) 'excerpt': true,
   };
 }
 
@@ -37,26 +49,47 @@ class OxCoreMemoryReceipt {
     if (uncertain) 'uncertain': true,
   };
 
-  static OxCoreMemoryReceipt? read(Object? raw) {
+  static OxCoreMemoryReceipt? read(Object? raw, {bool recall = false}) {
     if (raw case {'owner': String owner, 'records': List records}) {
-      if (owner.isEmpty || records.length > OxCoreMemory.maxEntries) {
+      if (owner.isEmpty ||
+          records.length > (recall ? 3 : OxCoreMemory.maxEntries)) {
         return null;
       }
       final refs = <OxCoreMemorySource>[];
-      final seen = <String>{};
+      final seen = <(OxMemoryLayer, String)>{};
       for (final row in records) {
         if (row
             case {
               'id': String id,
-              'layer': 'L3',
+              'layer': String key,
               'version': int v,
               'sha256': String digest,
             }
             when id.isNotEmpty &&
                 v > 0 &&
-                RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) &&
-                seen.add(id)) {
-          refs.add(OxCoreMemorySource(id, v, digest));
+                RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+          final layer = switch ((recall, key)) {
+            (true, 'L1') => OxMemoryLayer.l1,
+            (true, 'L2') => OxMemoryLayer.l2,
+            (false, 'L3') => OxMemoryLayer.l3,
+            _ => null,
+          };
+          if (layer == null ||
+              !seen.add((layer, id)) ||
+              (recall &&
+                  row.containsKey('excerpt') &&
+                  row['excerpt'] is! bool)) {
+            return null;
+          }
+          refs.add(
+            OxCoreMemorySource(
+              id,
+              v,
+              digest,
+              layer: layer,
+              excerpt: recall && row['excerpt'] == true,
+            ),
+          );
         } else {
           return null;
         }

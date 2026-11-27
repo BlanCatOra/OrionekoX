@@ -23,6 +23,7 @@ class OxPromptBlock {
     Set<String> missing, {
     required bool keepDate,
     required OxPromptSyntax syntax,
+    void Function(String, int, int)? onSubstitution,
   }) {
     if (!source.contains('{{') && !source.contains(r'\{\{')) return source;
     final out = StringBuffer();
@@ -103,7 +104,9 @@ class OxPromptBlock {
             (key == '{{current_date}}' || key == '{{date}}')) {
           out.write(raw);
         } else if (values.containsKey(key)) {
+          final start = out.length;
           out.write(values[key]);
+          onSubstitution?.call(key, start, out.length);
         } else if (_optionalVariables.contains(key) ||
             (syntax == OxPromptSyntax.module && _name.hasMatch(name))) {
           missing.add(key);
@@ -164,15 +167,24 @@ class OxPromptBlock {
     int tokenBudget = 0,
     bool keepDate = false,
     OxPromptSyntax syntax = OxPromptSyntax.module,
+    // 返回真正替换的变量和保留区间。负起点表示变量开头的空白已裁剪。
+    void Function(String key, int start, int end)? onSubstitution,
   }) {
     final missing = <String>{};
-    var body = _substitute(
+    final substitutions = onSubstitution == null
+        ? null
+        : <(String, int, int)>[];
+    final untrimmed = _substitute(
       source.trim(),
       values,
       missing,
       keepDate: keepDate,
       syntax: syntax,
-    ).trim();
+      onSubstitution: substitutions == null
+          ? null
+          : (key, start, end) => substitutions.add((key, start, end)),
+    );
+    var body = untrimmed.trim();
     final notes = <String>[
       if (missing.isNotEmpty) '「$title」未提供 ${missing.join('、')}，已略去这些变量。',
     ];
@@ -183,6 +195,14 @@ class OxPromptBlock {
         notes.add(
           '「$title」正文约 $total token，按 $tokenBudget 的预算保留了约 ${estimateTokens(body)} token。',
         );
+      }
+    }
+    if (substitutions != null && substitutions.isNotEmpty) {
+      final left = untrimmed.length - untrimmed.trimLeft().length;
+      for (final (key, start, end) in substitutions) {
+        final from = start - left;
+        final to = (end - left).clamp(0, body.length);
+        if (to > 0 && from < to) onSubstitution!(key, from, to);
       }
     }
     return OxPromptBlock(body, notes);

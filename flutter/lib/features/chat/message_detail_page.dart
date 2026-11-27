@@ -208,8 +208,11 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
               key: ValueKey(msg.id),
             ),
           ),
-        if (msg != null && msg.firstCoreMemory != null)
-          OxCard(child: FirstRequestMemory(widget.runtime!, msg)),
+        if (msg != null &&
+            (msg.firstCoreMemory != null || msg.firstRecallMemory != null))
+          OxCard(
+            child: FirstRequestMemory(widget.runtime!, msg, key: ValueKey(msg.id)),
+          ),
         if (msg != null && msg.characterBookSources.isNotEmpty)
           CharacterBookSourcesTile(msg.characterBookSources),
         if (msg != null && msg.thinkingText.trim().isNotEmpty) ...[

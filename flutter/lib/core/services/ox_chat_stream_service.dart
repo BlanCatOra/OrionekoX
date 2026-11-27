@@ -229,6 +229,7 @@ class OxChatStreamService {
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(OxRequestParameters?)? _nextOnSent;
+  void Function()? _nextBeforeRequestWrite;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
 
@@ -348,6 +349,7 @@ class OxChatStreamService {
     int? timeoutSec,
     void Function(OxStreamCompletion result)? onProtocolEnd,
     void Function(OxRequestParameters?)? onRequestSent,
+    void Function()? beforeRequestWrite,
     required Uri endpoint,
     required Map<String, String> headers,
     required Map<String, dynamic> body,
@@ -363,6 +365,7 @@ class OxChatStreamService {
     void Function(String sessionId, OxProviderUsage usage)? onUsage,
   }) {
     _nextOnSent = onRequestSent;
+    _nextBeforeRequestWrite = beforeRequestWrite;
     _nextProtocol = protocol;
     _nextReceipt = onProtocolEnd == null ? null : _CompletionReceipt(protocol.id, onProtocolEnd);
     _nextOnUsage = onUsage;
@@ -382,6 +385,7 @@ class OxChatStreamService {
       );
     } finally {
       _nextOnSent = null;
+      _nextBeforeRequestWrite = null;
       _nextProtocol = null;
       _nextReceipt = null;
       _nextOnUsage = null;
@@ -405,6 +409,8 @@ class OxChatStreamService {
     final protocol = _nextProtocol;
     final onSent = _nextOnSent;
     _nextOnSent = null;
+    final beforeRequestWrite = _nextBeforeRequestWrite;
+    _nextBeforeRequestWrite = null;
     final receipt = _nextReceipt;
     _nextReceipt = null;
     final timeoutSec = _nextTimeoutSec;
@@ -426,6 +432,12 @@ class OxChatStreamService {
     try {
       final req = await client.postUrl(endpoint);
       if (handle.cancelled) return;
+      try {
+        beforeRequestWrite?.call();
+      } on FormatException catch (error) {
+        onError(sessionId, error.message);
+        return;
+      }
       headers.forEach((k, v) => req.headers.set(k, v));
       final payloadBytes = utf8.encode(jsonEncode(body));
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
