@@ -181,6 +181,43 @@ python3 tools/ox-harness-bridge.py --connection-code https://host.example.com
 
 在聊天中停止回复时，主机会结束该轮的 Codex、ACP 或流式 CLI 进程。若 CLI 已建立原生会话，下一条消息可继续使用该会话。
 
+### 使用一次性配对码
+
+启动 Ox Host 0.61.23 或更新版本。在电脑的另一个终端，用启动 Host 的系统账户执行下列命令。自定义过 `--state-dir` 或 `--token-file` 时，沿用启动时的选项。
+
+```bash
+python3 tools/ox-harness-bridge.py --pair-device
+```
+
+在手机的「Harness 连接配置 → 远端主机」选择发现的 Host 或填写电脑地址。点「使用配对码」，输入电脑显示的六位数字和设备名称，再点「配对」。读取主机上的 CLI、测试连接并点「保存」后，此 Agent 就会使用新的设备凭据。配对码有效五分钟，重新生成会替换上一枚。每枚配对码最多允许五次输错，成功使用一次便失效。手机随后用独立设备令牌连接同一 Host。若手机未收到成功回执，可在电脑的设备列表核对登记结果并重新发码。使用可信局域网或已有的 Tailscale HTTPS 地址传输配对信息和设备令牌。
+
+在电脑上列出设备，然后用列表中的设备 ID 撤销指定设备。列表记录设备名称、ID 和首次配对的 Unix 时间。撤销后，该设备的新请求会收到 `401`。已经开始的轮次按原会话处理，其他设备和主令牌继续可用。
+
+```bash
+python3 tools/ox-harness-bridge.py --list-devices
+python3 tools/ox-harness-bridge.py --revoke-device oxd_0123456789abcdef
+```
+
+设备管理使用电脑上该 Host 的私有状态目录和主令牌。Host 的 HTTP 接口只提供兑换和原有会话操作。原连接码可继续配对使用同一主令牌的客户端。
+
+#### 客户端兑换协议
+
+向所选 Host 的 `/v1/pairing/redeem` 发起匿名 `POST`，使用 `Content-Type: application/json`。正文仅含 `code` 和 `name`。码使用六个 ASCII 数字组成的字符串，包括前导零。名称去除首尾空白后接受 1 至 64 个可显示的 Unicode 字符。以下字段值为格式示例。
+
+```json
+{"code":"012345","name":"阅读室手机"}
+```
+
+成功时返回 `201` 和 `{"ok":true,"device":{"id":"oxd_…","name":"阅读室手机"},"token":"oxdt_…"}`。设备 ID 以 `oxd_` 开头，随后是 16 位小写十六进制字符。令牌以 `oxdt_` 开头，随后是 43 位无填充 base64url 字符。将令牌与该 Host 地址一起保存在客户端凭据库，之后通过 `Authorization: Bearer` 发送到同一 Host。配对码放在请求正文，兑换请求保持原目标地址。
+
+失败返回 `{"ok":false,"code":"…","error":"…"}`。按 `code` 判断下一步。
+
+| HTTP | code | 操作 |
+| --- | --- | --- |
+| 400 | `invalid_pairing_request` | 检查六位数字、设备名称和 JSON 格式。 |
+| 403 | `pairing_unavailable` | 回到电脑重新生成配对码。未发码、输错、过期、已经消费和次数用尽均返回此码。 |
+| 503 | `pairing_storage_unavailable` | 检查电脑上 Host 私有状态目录和 Python 的 SQLite 支持，再重试。 |
+
 ### 每轮耗时与 token 用量
 
 成功完成一轮后，Host 在 `done.turn_metrics` 返回本轮数据。以下示例来自含一次工具调用的会话。

@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
+import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
 class HarnessConnectionPage extends StatefulWidget {
   const HarnessConnectionPage({
@@ -58,11 +59,13 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late String _authType;
   late String _transport;
   late String _permissionMode;
-  String? _credentialOrigin;
+  final _pairingFocus = FocusNode(skipTraversal: true);
+  String? _credentialTarget;
   late bool _localContainer;
   late bool _editingHost;
   OxHarnessCall? _backendRequest;
   OxHarnessCall? _modelRequest;
+  OxHarnessCall? _pairingRequest;
   String? _modelMessage;
   List<String>? _installedBackends;
   String? _backendMessage;
@@ -143,17 +146,14 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         remoteEndpoint == null && savedEndpoint == oxContainerHarnessEndpoint;
     _endpointCtrl.text =
         remoteEndpoint ?? (_localContainer ? '' : savedEndpoint);
-    _credentialOrigin = _remoteOrigin(_endpointCtrl.text);
-    final sameOrigin =
-        _credentialOrigin != null &&
-        _credentialOrigin == _remoteOrigin(savedEndpoint);
+    _credentialTarget = OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
+    final sameTarget =
+        _credentialTarget != null &&
+        _credentialTarget == OxAppProviders.harnessCredentialTarget(savedEndpoint);
     _loadHostSettings(
-      remoteEndpoint == null || sameOrigin ? _savedAgent : null,
+      remoteEndpoint == null || sameTarget ? _savedAgent : null,
     );
   }
-
-  static String? _remoteOrigin(String raw) =>
-      OxAppProviders.harnessEndpointOrigin(raw);
 
   void _loadHostSettings(OxAgentSummary? agent) {
     _tokenFieldKey = UniqueKey();
@@ -170,11 +170,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _compactCmdCtrl.text = agent?.harnessCompactCommand ?? '';
   }
 
-  void _updateOrigin(String address) {
-    final nextOrigin = _remoteOrigin(address);
-    if (nextOrigin != _credentialOrigin) {
+  void _updateCredentialTarget(String address) {
+    final nextTarget = OxAppProviders.harnessCredentialTarget(address);
+    if (nextTarget != _credentialTarget) {
       _loadHostSettings(null);
-      _credentialOrigin = nextOrigin;
+      _credentialTarget = nextTarget;
     }
   }
 
@@ -183,10 +183,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       !_targetUnavailable &&
       (!_editingHost || _backendSelected) &&
       (widget.remoteEndpointDraft == null ||
-          (!_localContainer && _credentialOrigin != null));
+          (!_localContainer && _credentialTarget != null));
 
   @override
   void dispose() {
+    _pairingFocus.dispose();
+    _pairingRequest?.cancel();
     _backendRequest?.cancel();
     _modelRequest?.cancel();
     widget.providers.removeListener(_checkTarget);
@@ -258,7 +260,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       !_targetUnavailable &&
       _editingHost &&
       _backendRequest == null &&
-      (_localContainer || _credentialOrigin != null);
+      (_localContainer || _credentialTarget != null);
 
   void _clearModels() {
     _modelRequest?.cancel();
@@ -298,6 +300,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _clearBackendList() {
+    _pairingRequest?.cancel();
+    _pairingRequest = null;
     _clearModels();
     _hostRevision++;
     _backendRequest?.cancel();
@@ -362,7 +366,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       final local = source == 'container';
       if (local != _localContainer) _loadHostSettings(null);
       _localContainer = local;
-      _credentialOrigin = local ? null : _remoteOrigin(_endpointCtrl.text);
+      _credentialTarget = local ? null : OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
     });
   }
 
@@ -372,6 +376,49 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       _saveErrorMessage = null;
       _connectionCodeError = null;
     });
+  }
+
+  void _useBearerToken(String token) {
+    if (_tokenCtrl.text != token) _tokenFieldKey = UniqueKey();
+    _tokenCtrl.text = token;
+    _authType = 'bearer';
+    _headerNameCtrl.clear();
+    _customHeadersCtrl.clear();
+    _keyPoolCtrl.clear();
+    _connectionCodeError = null;
+    _saveErrorMessage = null;
+  }
+
+  Future<void> _openHostPairing() async {
+    final endpoint = _credentialTarget;
+    if (endpoint == null) return;
+    final revision = _hostRevision;
+    final target = _targetRevision;
+    bool sameTarget() => mounted && !_targetUnavailable && !_localContainer &&
+        _editingHost && target == _targetRevision && revision == _hostRevision &&
+        _credentialTarget == endpoint;
+    _pairingFocus.requestFocus();
+    final receipt = await OxSheet.show<OxHostPairingReceipt>(context,
+      title: '与 Ox Host 配对',
+      child: HarnessPairingSheet(endpoint: endpoint, redeem: (code, name, call) async {
+        if (!sameTarget()) throw OxHarnessException('连接设置已更改，请重新打开配对。');
+        _pairingRequest = call;
+        try {
+          return await widget.providers.harnessService.redeemPairing(
+              endpoint, code: code, name: name, call: call);
+        } finally {
+          if (identical(_pairingRequest, call)) _pairingRequest = null;
+        }
+      }),
+    );
+    if (!sameTarget()) return;
+    _pairingFocus.requestFocus();
+    if (receipt == null) return;
+    setState(() {
+      _clearBackendList();
+      _useBearerToken(receipt.token);
+    });
+    OxToast.show(context, '已配对「${receipt.name}」。保存后用于此 Agent。');
   }
 
   Future<void> _pasteConnectionCode() async {
@@ -389,16 +436,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       final entry = parseOxHarnessConnectionCode(clipboard?.text ?? '');
       setState(() {
         _clearBackendList();
-        _updateOrigin(entry.endpoint);
+        _updateCredentialTarget(entry.endpoint);
         _endpointCtrl.text = entry.endpoint;
-        if (_tokenCtrl.text != entry.token) _tokenFieldKey = UniqueKey();
-        _tokenCtrl.text = entry.token;
-        _authType = 'bearer';
-        _headerNameCtrl.clear();
-        _customHeadersCtrl.clear();
-        _keyPoolCtrl.clear();
-        _connectionCodeError = null;
-        _saveErrorMessage = null;
+        _useBearerToken(entry.token);
       });
     } catch (_) {
       if (!canPaste()) return;
@@ -411,7 +451,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final config = _buildDraftConnectionConfig();
     final service = widget.providers.harnessService;
     if (!config.isConfigured ||
-        (!_localContainer && _credentialOrigin == null) ||
+        (!_localContainer && _credentialTarget == null) ||
         service.pendingHealth(config) != null) {
       return;
     }
@@ -679,7 +719,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             size: OxButtonSize.compact,
             onPressed: hasEndpoint &&
                     !testing &&
-                    (_localContainer || _credentialOrigin != null)
+                    (_localContainer || _credentialTarget != null)
                 ? _testConnection
                 : null,
           ),
@@ -731,18 +771,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           if (_editingHost && !_localContainer) ...[
             if (widget.remoteEndpointDraft != null &&
                 _savedAgent.harnessEndpoint.isNotEmpty &&
-                _credentialOrigin != _remoteOrigin(_savedAgent.harnessEndpoint))
+                _credentialTarget != OxAppProviders.harnessCredentialTarget(_savedAgent.harnessEndpoint))
               Text(
                 '请为新主机单独填写鉴权和运行参数。',
                 style: t.typography.bodyMuted,
               ),
-            SizedBox(height: sp.sm),
-            OxButton(
-              label: '粘贴连接码',
-              tone: OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: _pasteConnectionCode,
-            ),
             SizedBox(height: sp.sm),
             OxTextField(
               label: '桥接地址',
@@ -751,10 +784,28 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               errorText: _connectionCodeError,
               mono: true,
               onChanged: (address) {
-                _updateOrigin(address);
+                _updateCredentialTarget(address);
                 _onDraftFieldEdited();
               },
             ),
+            SizedBox(height: sp.xs),
+            Wrap(spacing: sp.sm, runSpacing: sp.xs, children: [
+              Focus(
+                focusNode: _pairingFocus,
+                child: OxButton(
+                  label: '使用配对码',
+                  tone: OxButtonTone.tintedCapsule,
+                  size: OxButtonSize.compact,
+                  onPressed: !_saving && _credentialTarget != null ? _openHostPairing : null,
+                ),
+              ),
+              OxButton(
+                label: '粘贴连接码',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: _pasteConnectionCode,
+              ),
+            ]),
             SizedBox(height: sp.md),
             Text(
               '鉴权方式',

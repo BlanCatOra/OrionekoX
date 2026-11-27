@@ -31,7 +31,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -223,6 +223,232 @@ for raw in sys.stdin:
         raise AssertionError(msg)
     send(id=msg["id"], result=result)
 """
+
+
+class DevicePairingTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.master = bridge.secrets.token_urlsafe(32)
+        self.token_file = self.root / "master"
+        self.token_file.write_text(self.master)
+        self.logs = []
+        self.log_patch = mock.patch.object(bridge, "log", self.logs.append)
+        self.log_patch.start()
+        self.addCleanup(self.log_patch.stop)
+        self.start()
+        self.addCleanup(self.stop)
+
+    def start(self):
+        args = bridge.parse_args(["--state-dir", str(self.root / "state"), "--token=" + self.master,
+                                  "--enable-fake", "--workdir", str(self.root), "--allow-root", str(self.root)])
+        self.host = bridge.Bridge(args)
+        self.server = bridge.BridgeHTTPServer(("127.0.0.1", 0), self.host)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.025}, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(2)
+
+    def cli(self, *flags, token_file=None, success=True):
+        env = {"PATH": os.defpath, "HOME": str(self.root), "PYTHONIOENCODING": "utf-8"}
+        result = subprocess.run([sys.executable, str(ROOT / "ox-harness-bridge.py"),
+            "--state-dir", str(self.root / "state"), "--token-file", str(token_file or self.token_file), *flags],
+            env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0 if success else 2)
+        self.assertNotIn(self.master, result.stderr)
+        if not success:
+            self.assertEqual(result.stdout, "")
+        return result.stdout.strip()
+
+    def req(self, method, path, body=None, token=None, content_type="application/json"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        headers = {"Content-Type": content_type, "Connection": "close"}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+        try:
+            conn.request(method, path, body=payload, headers=headers)
+            response = conn.getresponse()
+            raw = response.read()
+            if response.getheader("Content-Type", "").startswith("application/x-ndjson"):
+                return response.status, [json.loads(line) for line in raw.splitlines() if line.strip()]
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            return response.status, json.loads(raw)
+        finally:
+            conn.close()
+
+    def redeem(self, code, name="手边的手机"):
+        return self.req("POST", "/v1/pairing/redeem", {"code": code, "name": name})
+
+    def test_two_devices_chat_restart_revoke_and_legacy_master(self):
+        endpoint = f"http://127.0.0.1:{self.port}"
+        legacy = self.cli("--connection-code", endpoint).removeprefix("oxh1:")
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(legacy + "=" * (-len(legacy) % 4))),
+                         {"endpoint": endpoint, "token": self.master})
+        self.assertEqual(json.loads(self.cli("--list-devices")), [])
+        self.assertEqual(self.redeem("123456")[1]["code"], "pairing_unavailable")
+        code = self.cli("--pair-device")
+        self.assertRegex(code, r"^[0-9]{6}$")
+        status, phone = self.redeem(code, "  借阅室手机  ")
+        self.assertEqual(status, 201)
+        self.assertEqual(set(phone), {"ok", "device", "token"})
+        self.assertEqual(phone["device"]["name"], "借阅室手机")
+        self.assertRegex(phone["device"]["id"], r"^oxd_[0-9a-f]{16}$")
+        self.assertRegex(phone["token"], r"^oxdt_[A-Za-z0-9_-]{43}$")
+        self.assertEqual(self.redeem(code)[0], 403)
+        second_code = self.cli("--pair-device")
+        code2, tablet = self.redeem(second_code, "平板")
+        self.assertEqual(code2, 201)
+        self.assertNotEqual(phone["device"]["id"], tablet["device"]["id"])
+        self.assertEqual(len({phone["token"], tablet["token"], self.master}), 3)
+        self.assertEqual({(d["id"], d["name"]) for d in json.loads(self.cli("--list-devices"))},
+                         {(phone["device"]["id"], "借阅室手机"), (tablet["device"]["id"], "平板")})
+        status, opened = self.req("POST", "/v1/sessions", {"harness": "fake"}, token=phone["token"])
+        self.assertEqual(status, 201)
+        sid = opened["session"]["session_id"]
+        turn = f"/v1/sessions/{sid}/turns"
+        status, events = self.req("POST", turn, {"text": "借阅室核对书单"}, phone["token"])
+        self.assertEqual(status, 200)
+        self.assertTrue(any(event["type"] == "done" for event in events))
+        self.stop()
+        self.start()
+        self.assertEqual(self.req("GET", f"/v1/sessions/{sid}", token=phone["token"])[0], 200)
+        self.cli("--revoke-device", phone["device"]["id"])
+        self.assertEqual(self.req("GET", f"/v1/sessions/{sid}", token=phone["token"])[0], 401)
+        for token in (tablet["token"], self.master):
+            status, events = self.req("POST", turn, {"text": "继续核对"}, token)
+            self.assertEqual(status, 200)
+            self.assertTrue(any(event["type"] == "done" for event in events))
+        self.assertEqual([d["id"] for d in json.loads(self.cli("--list-devices"))], [tablet["device"]["id"]])
+        self.stop()
+        self.start()
+        self.assertEqual(self.req("GET", "/v1/backends", token=phone["token"])[0], 401)
+        listing = self.cli("--list-devices")
+        store = self.host.device_pairing.path
+        if os.name == "posix":
+            self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+        for secret in (self.master, code, second_code, phone["token"], tablet["token"]):
+            self.assertNotIn(secret, "\n".join(self.logs))
+            self.assertNotIn(secret, listing)
+            self.assertNotIn(secret.encode(), store.read_bytes())
+
+    def test_admin_is_local_and_requires_master_for_each_action(self):
+        code = self.cli("--pair-device")
+        _, device = self.redeem(code)
+        ident = device["device"]["id"]
+        token_path = self.root / "phone"
+        token_path.write_text(device["token"])
+        for flags in (["--pair-device"], ["--list-devices"], ["--revoke-device", ident]):
+            self.cli(*flags, token_file=token_path, success=False)
+        for token in [self.master, device["token"]]:
+            for method, path in [("POST", "/v1/pairing/code"), ("GET", "/v1/pairing/devices"),
+                                 ("DELETE", "/v1/pairing/devices/" + ident)]:
+                self.assertEqual(self.req(method, path, token=token)[0], 404)
+        self.cli("--revoke-device", "not-a-device", success=False)
+        self.assertEqual(self.req("GET", "/v1/backends", token=device["token"])[0], 200)
+
+    def test_global_attempt_limit_replacement_and_leading_zeros(self):
+        with mock.patch.object(bridge.secrets, "randbelow", return_value=42):
+            old = self.host.device_pairing.issue()
+            code = self.host.device_pairing.issue()
+        self.assertEqual(old, "000042")
+        self.assertNotEqual(old, code)
+        unavailable = self.redeem(old)
+        self.assertEqual(unavailable[0], 403)
+        other_code = f"{(int(code) + 1) % 1_000_000:06d}"
+        self.assertEqual(self.redeem(other_code, "不同设备"), unavailable)
+        self.stop()
+        self.start()
+        for _ in range(3):
+            self.assertEqual(self.redeem(other_code), unavailable)
+        self.assertEqual(self.redeem(code), unavailable)
+        self.assertEqual(json.loads(self.cli("--list-devices")), [])
+        with mock.patch.object(bridge.secrets, "randbelow", return_value=7):
+            fresh = self.host.device_pairing.issue()
+        self.assertEqual(fresh, "000007")
+        self.assertEqual(self.redeem(fresh)[0], 201)
+
+    def test_expiry_and_storage_failure_leave_existing_device_usable(self):
+        import sqlite3
+        store = self.host.device_pairing
+        known = self.redeem(store.issue())[1]
+        for wall, mono in ((1300.0, 2001.0), (1001.0, 2300.0), (999.0, 2001.0)):
+            with mock.patch.object(bridge.time, "time", return_value=1000.0), \
+                    mock.patch.object(bridge.time, "monotonic", return_value=2000.0):
+                code = store.issue()
+            with mock.patch.object(bridge.time, "time", return_value=wall), \
+                    mock.patch.object(bridge.time, "monotonic", return_value=mono):
+                with self.assertRaises(bridge.SessionOperationError) as error:
+                    store.redeem({"code": code, "name": "登记"})
+            self.assertEqual((error.exception.status, error.exception.code), (403, "pairing_unavailable"))
+        code = store.issue()
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("CREATE TRIGGER paused BEFORE INSERT ON devices BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        status, failure = self.redeem(code)
+        self.assertEqual((status, failure["code"]), (503, "pairing_storage_unavailable"))
+        self.assertEqual(len(json.loads(self.cli("--list-devices"))), 1)
+        self.assertEqual(self.req("GET", "/v1/backends", token=known["token"])[0], 200)
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("DROP TRIGGER paused")
+        self.assertEqual(self.redeem(code)[0], 201)
+        self.assertEqual(self.redeem(code)[0], 403)
+
+    def test_private_host_state_and_primary_token_rotation(self):
+        current = self.host.device_pairing
+        known = self.redeem(current.issue())[1]
+        old_code = current.issue()
+        separate = bridge.DevicePairing(self.root / "another-host", self.master)
+        separate.register_host()
+        self.assertFalse(separate.authorizes(known["token"]))
+        with self.assertRaises(bridge.SessionOperationError) as error:
+            separate.redeem({"code": old_code, "name": "读者"})
+        self.assertEqual((error.exception.status, error.exception.code), (403, "pairing_unavailable"))
+        self.assertEqual(separate.list_devices(), [])
+        self.stop()
+        old_master = self.master
+        self.master = bridge.secrets.token_urlsafe(32)
+        self.token_file.write_text(self.master)
+        self.start()
+        self.assertEqual(self.redeem(old_code)[0], 403)
+        self.assertEqual(self.req("GET", "/v1/backends", token=old_master)[0], 401)
+        self.assertEqual(self.req("GET", "/v1/backends", token=known["token"])[0], 200)
+        self.assertEqual(json.loads(self.cli("--list-devices"))[0]["id"], known["device"]["id"])
+        wrong = self.root / "old-master"
+        wrong.write_text(old_master)
+        self.cli("--revoke-device", known["device"]["id"], token_file=wrong, success=False)
+
+    def test_discarded_success_receipt_can_be_revoked_by_name_and_id(self):
+        code = self.cli("--pair-device")
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+            conn.request("POST", "/v1/pairing/redeem", json.dumps({"code": code, "name": "读书手机"}),
+                         {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 201)
+        self.assertEqual(self.redeem(code)[0], 403)
+        listing = json.loads(self.cli("--list-devices"))
+        self.assertEqual([row["name"] for row in listing], ["读书手机"])
+        self.cli("--revoke-device", listing[0]["id"])
+        self.assertEqual(json.loads(self.cli("--list-devices")), [])
+
+    def test_concurrent_consumers_and_input_boundaries(self):
+        code = self.cli("--pair-device")
+        for payload in ({"code": int(code), "name": "手机"}, {"code": "１２３４５６", "name": "手机"},
+                        {"code": code, "name": " \t"}, {"code": code, "name": "书\n架"},
+                        {"code": code, "name": "字" * 65}, {"code": code, "name": "字", "scope": "admin"}):
+            status, obj = self.req("POST", "/v1/pairing/redeem", payload)
+            self.assertEqual((status, obj["code"]), (400, "invalid_pairing_request"))
+        status, obj = self.req("POST", "/v1/pairing/redeem", {"code": code, "name": "手机"},
+                               content_type="text/plain")
+        self.assertEqual((status, obj["code"]), (400, "invalid_pairing_request"))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda name: self.redeem(code, name), ["甲" * 64, "乙" * 64]))
+        self.assertEqual(sorted(status for status, _ in results), [201, 403])
+        self.assertEqual(len(json.loads(self.cli("--list-devices"))), 1)
 
 
 class BridgeHttpTest(unittest.TestCase):

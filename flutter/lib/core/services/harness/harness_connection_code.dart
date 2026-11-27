@@ -19,16 +19,7 @@ OxHarnessConnectionCode parseOxHarnessConnectionCode(String text) {
     }
     final endpoint = value['endpoint'] as String;
     final token = value['token'] as String;
-    final uri = Uri.tryParse(endpoint);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty ||
-        uri.authority.contains('@') ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        uri.port < 1 ||
-        uri.port > 65535 ||
-        !_isVisibleAscii(endpoint) ||
+    if (parseOxRemoteHarnessEndpoint(endpoint) == null ||
         !_isVisibleAscii(token)) {
       throw invalid;
     }
@@ -36,6 +27,33 @@ OxHarnessConnectionCode parseOxHarnessConnectionCode(String text) {
   } on FormatException {
     throw invalid;
   }
+}
+
+/// 解析远端 Host 地址。手动输入可省略协议，连接码须自带协议。
+Uri? parseOxRemoteHarnessEndpoint(
+  String address, {
+  bool allowBareHost = false,
+}) {
+  if (!_isVisibleAscii(address) || address.contains(r'\')) return null;
+  final hasScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:/').hasMatch(address);
+  final uri = Uri.tryParse(
+    allowBareHost && !hasScheme ? 'http://$address' : address,
+  );
+  try {
+    if (uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty &&
+        !uri.authority.contains('@') &&
+        !uri.hasQuery &&
+        !uri.hasFragment &&
+        uri.port >= 1 &&
+        uri.port <= 65535) {
+      return uri;
+    }
+  } on FormatException {
+    // 无法转换的端口同样交由调用方提示地址无效。
+  }
+  return null;
 }
 
 bool _isVisibleAscii(String text) =>

@@ -62,6 +62,14 @@ class OxHarnessService {
   final OxHarnessConversationStore _store;
   final OxHarnessTransport _transport;
 
+  /// 向远端 Host 兑换独立设备凭据，保存由连接设置页处理。
+  Future<({String id, String name, String token})> redeemPairing(
+    String endpoint, {
+    required String code,
+    required String name,
+    required OxHarnessCall call,
+  }) => _transport.redeemPairing(endpoint, code: code, name: name, call: call);
+
   Future<OxWatchCode> issueWatch(OxHarnessConnectionConfig config, OxHarnessReplay replay) =>
       _transport.issueWatch(config, replay);
 

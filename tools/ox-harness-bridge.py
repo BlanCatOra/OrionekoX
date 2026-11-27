@@ -4,6 +4,7 @@
 The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
+    POST   /v1/pairing/redeem            {code, name} -> independent device Bearer token
     GET    /v1/backends                 installed CLI identifiers from PATH
     POST   /v1/backends/<id>/models     project model catalog for {cwd}
     GET    /v1/sessions/<id>/continuations?after=N  explicitly handed-off terminal turns
@@ -42,6 +43,7 @@ import math
 import mimetypes
 import os
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -62,7 +64,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.22"
+BRIDGE_VERSION = "0.61.23"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2775,6 +2777,156 @@ class SessionOperationError(Exception):
         self.code = code
 
 
+class DevicePairing:
+    """Exchange one-time codes and manage credentials in the Host's private SQLite database."""
+    ttl = 300
+    max_attempts = 5
+    id_pattern = re.compile(r"oxd_[0-9a-f]{16}")
+    token_pattern = re.compile(r"oxdt_[A-Za-z0-9_-]{43}")
+
+    def __init__(self, root: Path, master: str):
+        self.path = root / "device-pairing.sqlite3"
+        self.key = master.encode("utf-8")
+
+    @contextmanager
+    def connection(self, *, write=False, initialize=False):
+        try:
+            import sqlite3
+        except ImportError:
+            raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable") from None
+        try:
+            if initialize:
+                self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                try:
+                    fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+                except FileExistsError:
+                    pass
+                else:
+                    os.close(fd)
+            info = self.path.lstat()
+            if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and
+                    (info.st_uid != os.geteuid() or info.st_mode & 0o077)):
+                raise OSError("pairing database must be a private regular file")
+            mode = "rw" if write else "ro"
+            uri = self.path.absolute().as_uri() + "?mode=" + mode
+            with closing(sqlite3.connect(uri, uri=True, timeout=1, isolation_level=None)) as db:
+                if write:
+                    db.execute("PRAGMA secure_delete = ON")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield db
+                db.commit()
+        except (OSError, sqlite3.Error):
+            raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable") from None
+
+    def admin_proof(self, salt):
+        if not isinstance(salt, bytes) or len(salt) != 32:
+            raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable")
+        return hmac.digest(self.key, b"ox-host-admin\0" + salt, "sha256")
+
+    def code_proof(self, nonce, code):
+        if not isinstance(nonce, bytes) or len(nonce) != 32:
+            raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable")
+        return hmac.digest(self.key, b"ox-pairing-code\0" + nonce + code.encode("ascii"), "sha256")
+
+    @staticmethod
+    def matches(proof, saved):
+        if not isinstance(saved, bytes) or len(saved) != 32:
+            raise SessionOperationError(503, "pairing_storage_unavailable", "Device pairing storage unavailable")
+        return hmac.compare_digest(proof, saved)
+
+    def register_host(self):
+        # Only a successfully bound Host registers its current master token.
+        with self.connection(write=True, initialize=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS host (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), salt BLOB NOT NULL, proof BLOB NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS challenge (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1), nonce BLOB NOT NULL, proof BLOB NOT NULL,
+                opened REAL NOT NULL, monotonic REAL NOT NULL, remaining INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS devices (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, digest BLOB NOT NULL UNIQUE)""")
+            saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
+            if saved is None:
+                salt = secrets.token_bytes(32)
+                db.execute("INSERT INTO host VALUES (1,?,?)", (salt, self.admin_proof(salt)))
+            elif not self.matches(self.admin_proof(saved[0]), saved[1]):
+                db.execute("UPDATE host SET proof=? WHERE singleton=1", (self.admin_proof(saved[0]),))
+                db.execute("DELETE FROM challenge")
+
+    def registered_master(self, db):
+        saved = db.execute("SELECT salt, proof FROM host WHERE singleton=1").fetchone()
+        return saved is not None and self.matches(self.admin_proof(saved[0]), saved[1])
+
+    def require_admin(self, db):
+        if not self.registered_master(db):
+            raise SessionOperationError(403, "admin_required", "请使用此 Host 的主令牌和状态目录。")
+
+    def issue(self):
+        with self.connection(write=True) as db:
+            self.require_admin(db)
+            number = secrets.randbelow(1_000_000)
+            code = f"{number:06d}"
+            old = db.execute("SELECT nonce, proof FROM challenge WHERE singleton=1").fetchone()
+            if old and self.matches(self.code_proof(old[0], code), old[1]):
+                code = f"{(number + 1 + secrets.randbelow(999_999)) % 1_000_000:06d}"
+            nonce = secrets.token_bytes(32)
+            db.execute("INSERT OR REPLACE INTO challenge VALUES (1,?,?,?,?,?)",
+                       (nonce, self.code_proof(nonce, code), time.time(), time.monotonic(), self.max_attempts))
+        return code
+
+    def redeem(self, body):
+        code = body.get("code")
+        name = body.get("name")
+        if isinstance(name, str):
+            name = name.strip()
+        if (set(body) != {"code", "name"} or not isinstance(code, str)
+                or not re.fullmatch(r"[0-9]{6}", code) or not isinstance(name, str)
+                or not 1 <= len(name) <= 64 or not name.isprintable()):
+            raise ValueError("invalid device name or pairing code format")
+        result = None
+        with self.connection(write=True) as db:
+            row = db.execute("SELECT nonce, proof, opened, monotonic, remaining FROM challenge WHERE singleton=1").fetchone()
+            if row is not None and self.registered_master(db) and row[4] > 0:
+                nonce, proof, opened, started, remaining = row
+                now = time.time()
+                active = 0 <= now - opened < self.ttl and 0 <= time.monotonic() - started < self.ttl
+                if active and self.matches(self.code_proof(nonce, code), proof):
+                    token = "oxdt_" + secrets.token_urlsafe(32)
+                    device_id = "oxd_" + secrets.token_hex(8)
+                    db.execute("INSERT INTO devices VALUES (?,?,?,?)",
+                               (device_id, name, int(now), hashlib.sha256(token.encode("ascii")).digest()))
+                    result = {"ok": True, "device": {"id": device_id, "name": name}, "token": token}
+                remaining = remaining - 1 if active and result is None else 0
+                db.execute("UPDATE challenge SET remaining=? WHERE singleton=1", (remaining,))
+        if result is None:
+            raise SessionOperationError(403, "pairing_unavailable", "Request a new pairing code on the computer")
+        return result
+
+    def authorizes(self, token):
+        if not self.token_pattern.fullmatch(token):
+            return False
+        try:
+            with self.connection() as db:
+                digest = hashlib.sha256(token.encode("ascii")).digest()
+                return (self.registered_master(db) and
+                        db.execute("SELECT 1 FROM devices WHERE digest=?", (digest,)).fetchone() is not None)
+        except SessionOperationError:
+            return False
+
+    def list_devices(self):
+        with self.connection() as db:
+            self.require_admin(db)
+            rows = db.execute("SELECT id, name, created_at FROM devices ORDER BY created_at, id")
+            return [{"id": ident, "name": name, "created_at": created} for ident, name, created in rows]
+
+    def revoke(self, ident):
+        if not self.id_pattern.fullmatch(ident):
+            raise ValueError("设备 ID 格式无效。请从 --list-devices 复制。")
+        with self.connection(write=True) as db:
+            self.require_admin(db)
+            if not db.execute("DELETE FROM devices WHERE id=?", (ident,)).rowcount:
+                raise ValueError("未找到这个设备 ID。")
+
+
 def public_turn_event(event):
     kind = event.get("type")
     public = {"seq": event["event_seq"], "type": "update"}
@@ -3080,6 +3232,7 @@ class Bridge:
         self.registry = Registry(Path(args.state_dir) / "sessions.json")
         self.started = time.time()
         self.token = load_token(args)
+        self.device_pairing = DevicePairing(Path(args.state_dir), self.token)
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
         self.permission_lock = threading.Lock()
         self.pending_permissions = {}
@@ -4409,6 +4562,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.bridge  # type: ignore[attr-defined]
 
     def log_message(self, fmt, *args):
+        if getattr(self, "path", "").startswith("/v1/pairing"):
+            return
         log(f"http {self.address_string()} {fmt % args}")
 
     def send_json(self, code: int, obj: dict) -> None:
@@ -4422,8 +4577,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def authorized(self) -> bool:
         header = self.headers.get("Authorization", "")
-        expected = "Bearer " + self.bridge.token
-        return hmac.compare_digest(header, expected)
+        if not header.startswith("Bearer "):
+            return False
+        token = header[7:]
+        return (hmac.compare_digest(token.encode("utf-8"), self.bridge.token.encode("utf-8"))
+                or self.bridge.device_pairing.authorizes(token))
 
     def read_body(self, limit=MAX_BODY) -> dict:
         try:
@@ -4604,7 +4762,26 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send_json(500, {"ok": False, "error": type(exc).__name__})
 
+    def redeem_device(self):
+        self.close_connection = True
+        try:
+            if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+                raise ValueError("invalid pairing request")
+            self.connection.settimeout(5)
+            result = self.bridge.device_pairing.redeem(self.read_body(2048))
+            self.send_json(201, result)
+        except SessionOperationError as exc:
+            self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+        except (ValueError, TimeoutError):
+            self.send_json(400, {"ok": False, "code": "invalid_pairing_request",
+                                 "error": "Enter a six-digit code and a device name"})
+        except ConnectionError:
+            pass
+
     def do_POST(self):
+        if self.path == "/v1/pairing/redeem":
+            self.redeem_device()
+            return
         if not self.authorized():
             self.close_connection = True
             self.send_json(401, {"ok": False, "error": "unauthorized"})
@@ -4817,6 +4994,10 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     def __init__(self, addr, bridge: Bridge):
         super().__init__(addr, Handler)
         self.bridge = bridge
+        try:
+            bridge.device_pairing.register_host()
+        except SessionOperationError:
+            log("local device pairing storage unavailable")
 
         self.next_history_cleanup = time.monotonic() + 60
 
@@ -4891,6 +5072,12 @@ def parse_args(argv=None):
     parser.add_argument("--print-token", action="store_true",
                         help="print the resolved token to stdout and exit")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pair-device", action="store_true",
+                      help="print a one-time six-digit code for this local Host (valid five minutes)")
+    mode.add_argument("--list-devices", action="store_true",
+                      help="list this local Host's paired devices and their IDs")
+    mode.add_argument("--revoke-device", metavar="DEVICE_ID",
+                      help="revoke one paired device on this local Host")
     mode.add_argument("--connection-code", metavar="URL|tailscale",
                       help="print a phone connection code containing the token; tailscale checks existing private Serve mappings")
     mode.add_argument("--tailscale-address", action="store_true",
@@ -4915,6 +5102,9 @@ def parse_args(argv=None):
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
     args.sync = args.sync or args.live_sync
+    if (args.pair_device or args.list_devices or args.revoke_device is not None) and (
+            args.print_token or args.advertise_lan or args.announce_stdio or args.stop_on_stdin_eof or args.opencode_acp):
+        parser.error("device management uses the local Host state directory and master token")
     if (args.tailscale_address or args.connection_code == "tailscale") and (
             args.print_token or args.advertise_lan or args.opencode_acp):
         parser.error("Tailscale address lookup cannot be combined with --print-token, --advertise-lan or --opencode-acp")
@@ -4949,6 +5139,20 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.pair_device or args.list_devices or args.revoke_device is not None:
+        try:
+            devices = DevicePairing(Path(args.state_dir), load_token(args, create=False))
+            if args.pair_device:
+                print(devices.issue())
+            elif args.list_devices:
+                print(json.dumps(devices.list_devices(), ensure_ascii=False, indent=2))
+            else:
+                devices.revoke(args.revoke_device)
+                print(f"已撤销设备 {args.revoke_device}")
+            return 0
+        except (SessionOperationError, OSError, ValueError) as exc:
+            log(str(exc))
+            return 2
     if args.watch or args.chat or args.list_harnesses or args.list_models:
         try:
             token = load_token(args, create=False)

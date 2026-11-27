@@ -3498,7 +3498,16 @@ class OxAppProviders extends ChangeNotifier {
     ),
   );
 
-  static String? harnessEndpointOrigin(String raw) {
+  static String? harnessEndpointOrigin(String raw) => _harnessEndpointUri(raw)?.origin;
+
+  /// 反向代理的各个路径可对应不同 Host，凭据按完整服务地址归属。
+  static String? harnessCredentialTarget(String raw) {
+    final uri = _harnessEndpointUri(raw);
+    if (uri == null) return null;
+    return '${uri.origin}${uri.path.replaceFirst(RegExp(r'/+$'), '')}';
+  }
+
+  static Uri? _harnessEndpointUri(String raw) {
     final address = raw.trim();
     if (address.isEmpty) return null;
     try {
@@ -3514,7 +3523,7 @@ class OxAppProviders extends ChangeNotifier {
           uri.port > 65535) {
         return null;
       }
-      return uri.origin;
+      return uri;
     } on FormatException {
       return null;
     }
@@ -3544,7 +3553,7 @@ class OxAppProviders extends ChangeNotifier {
     OxAgentSummary edited,
   ) => _enqueueConfirmedMutation(() async {
     String host(OxAgentSummary agent) =>
-        harnessEndpointOrigin(agent.harnessEndpoint) ??
+        harnessCredentialTarget(agent.harnessEndpoint) ??
         agent.harnessEndpoint.trim();
     final changedHost = host(original) != host(edited);
     final conflict = OxHarnessException('连接配置已在其他页面更改。请重新打开后核对。');

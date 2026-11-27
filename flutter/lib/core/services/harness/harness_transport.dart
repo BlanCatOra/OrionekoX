@@ -4,12 +4,14 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'harness_attachment.dart';
+import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
 import 'harness_ndjson.dart';
 import 'harness_sessions.dart';
 import 'harness_terminal.dart';
 import 'harness_types.dart';
 
+part 'harness_pairing.dart';
 part 'harness_watch.dart';
 
 /// Harness 桥接的 HTTP 客户端。
@@ -1593,6 +1595,7 @@ class OxHarnessTransport {
     OxHarnessCall? call,
     int maxBytes = _maxBodyBytes,
     bool strict = false,
+    String sizeError = '主机返回的接续数据超过读取上限。',
   }) async {
     final buffer = BytesBuilder(copy: false);
     await _readStream(
@@ -1601,7 +1604,7 @@ class OxHarnessTransport {
       call: call,
       onChunk: (chunk) {
         if (strict && chunk.length > maxBytes - buffer.length) {
-          throw OxHarnessException('主机返回的接续数据超过读取上限。');
+          throw OxHarnessException(sizeError);
         }
         buffer.add(chunk);
         return buffer.length <= maxBytes;

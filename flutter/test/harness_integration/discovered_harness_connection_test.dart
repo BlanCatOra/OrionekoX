@@ -12,6 +12,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
 class _Discovery extends OxDeviceDiscoveryService {
   @override
@@ -72,6 +73,21 @@ class _Transport extends OxHarnessTransport {
   }
 }
 
+class _PairingService extends OxHarnessService {
+  _PairingService({required super.transport});
+
+  final requests = <({String endpoint, String code, String name, OxHarnessCall call,
+      Completer<OxHostPairingReceipt> reply})>[];
+
+  @override
+  Future<OxHostPairingReceipt> redeemPairing(String endpoint,
+      {required String code, required String name, required OxHarnessCall call}) {
+    final reply = Completer<OxHostPairingReceipt>();
+    requests.add((endpoint: endpoint, code: code, name: name, call: call, reply: reply));
+    return reply.future;
+  }
+}
+
 const _agent = OxAgentSummary(
   id: 'workspace',
   name: 'Workspace',
@@ -93,11 +109,13 @@ const _endpoint = 'http://[2001:db8::31]:8765';
 void main() {
   late OxAppProviders providers;
   late _Transport transport;
+  late _PairingService pairing;
 
   setUp(() {
     transport = _Transport();
+    pairing = _PairingService(transport: transport);
     providers =
-        OxAppProviders(harnessService: OxHarnessService(transport: transport))
+        OxAppProviders(harnessService: pairing)
           ..upsertAgent(_agent)
           ..setAgent(_agent.id);
   });
@@ -140,6 +158,68 @@ void main() {
 
   String textOf(WidgetTester tester, String label) =>
       tester.widget<OxTextField>(field(label)).controller!.text;
+
+  Future<void> pair(WidgetTester tester) async {
+    await tap(tester, '使用配对码');
+    final sheet = find.byType(HarnessPairingSheet);
+    final otp = find.descendant(of: sheet, matching: find.byType(OxOtpCapsuleInput));
+    await enter(tester, '设备名称', '随身设备');
+    await tester.enterText(find.descendant(of: otp, matching: find.byType(TextField)).first, '014926');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('配对'));
+    await tester.tap(find.text('配对'));
+    await tester.pump();
+  }
+
+  testWidgets('使用六位配对码后切换为设备令牌，保存时保留项目参数', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await enter(tester, '桥接地址', _agent.harnessEndpoint);
+    await pair(tester);
+    final request = pairing.requests.single;
+    expect((request.endpoint, request.name, request.code), (_agent.harnessEndpoint, '随身设备', '014926'));
+    request.reply.complete((id: 'device', name: '随身设备', token: 'new-device-credential'));
+    await tester.pumpAndSettle();
+    final address = find.descendant(of: field('桥接地址'), matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(address).focusNode.hasFocus, isFalse);
+    expect(textOf(tester, '访问令牌 (token)'), 'new-device-credential');
+    expect(textOf(tester, '工作目录'), _agent.harnessCwd);
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harnessToken, 'new-device-credential');
+    expect(providers.currentAgent.harnessAuthType, 'bearer');
+    expect(providers.currentAgent.harnessKeyPool, isEmpty);
+    expect(providers.currentAgent.harnessCustomHeaders, isEmpty);
+    expect(providers.currentAgent.harnessModel, _agent.harnessModel);
+  });
+
+  testWidgets('同域名下的不同 Host 分别保存凭据，末尾斜杠沿用当前设备', (tester) async {
+    const first = 'https://desk.example/first';
+    providers.upsertAgent(_agent.copyWith(harnessEndpoint: first, harnessAuthType: 'bearer'));
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await enter(tester, '桥接地址', '$first/');
+    expect(textOf(tester, '访问令牌 (token)'), _agent.harnessToken);
+    await enter(tester, '桥接地址', 'https://desk.example/second');
+    expect(textOf(tester, '访问令牌 (token)'), isEmpty);
+    expect(textOf(tester, '多 Key 轮询池（可选）'), isEmpty);
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harnessEndpoint, 'https://desk.example/second');
+    expect(providers.currentAgent.harnessToken, isEmpty);
+  });
+
+  testWidgets('关闭正在兑换的配对页后迟到的设备凭据不替换原设置', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await pair(tester);
+    final request = pairing.requests.single;
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(request.call.isCancelled, isTrue);
+    request.reply.complete((id: 'late', name: '随身设备', token: 'late-device-credential'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HarnessPairingSheet), findsNothing);
+    expect(textOf(tester, '自定义请求头 (JSON)'), _agent.harnessCustomHeaders);
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+  });
 
   testWidgets('按当前主机与工作目录检索模型，选择后保存实际 ID', (tester) async {
     await pump(tester, HarnessConnectionPage(providers: providers));
