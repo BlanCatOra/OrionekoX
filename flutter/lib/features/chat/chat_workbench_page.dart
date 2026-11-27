@@ -1903,7 +1903,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             if (hasReply && !isStreaming) ...[
               const SizedBox(height: 6),
               OxMessageActionBar(
-                textToCopy: m.text,
+                textToCopy: m.replySegments.isEmpty ? m.text : '',
+                readTextToCopy: m.replySegments.isEmpty ? null : () =>
+                    m.visibleTextAt(DateTime.now().millisecondsSinceEpoch),
                 copyLabel: m.isTranscriptSummary ? '复制摘要' : '复制回答',
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
@@ -3277,6 +3279,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       OxToast.show(context, issue);
       return;
     }
+    final visible = message.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+    if (visible.trim().isEmpty) return;
     final saved = await showMemoryEditor(
       context,
       providers: providers,
@@ -3285,7 +3289,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         sessionId: origin.sessionId,
         messageId: message.id,
         title: origin.title,
-        content: message.text,
+        content: visible,
       ),
       validate: validate,
     );
@@ -3323,6 +3327,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       sessionId: _runtime.activeSessionId,
       title: _runtime.activeSession.title,
     );
+    final visible = m.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+    final canRead = visible.trim().isNotEmpty;
     unawaited(HapticFeedback.mediumImpact());
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -3332,12 +3338,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OxListTile(
+          if (canRead) OxListTile(
             leading: Icon(Icons.copy_rounded, size: 18, color: c.contentPrimary),
-            title: '复制全文',
+            title: visible == m.text ? '复制全文' : '复制已显示内容',
             onTap: () {
               Navigator.of(context).pop();
-              unawaited(Clipboard.setData(ClipboardData(text: m.text)));
+              final text = m.visibleTextAt(DateTime.now().millisecondsSinceEpoch);
+              if (text.isEmpty) return;
+              unawaited(Clipboard.setData(ClipboardData(text: text)));
               OxToast.show(context, '已复制消息内容', tone: OxToastTone.success);
             },
           ),
@@ -3353,7 +3361,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _setPendingQuote(m);
             },
           ),
-          if (m.text.trim().isNotEmpty &&
+          if (canRead &&
               widget.providers.activeAgentById(origin.agentId) != null)
             OxListTile(
               leading: Icon(

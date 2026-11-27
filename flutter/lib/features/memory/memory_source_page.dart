@@ -205,7 +205,9 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final sourceLabel = chat?.session.title ?? record?.javaSource?.file ??
         widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ?? sessionKey;
     final sourceBody =
-        chat != null && !chat.archived ? chat.message.text : original?.content;
+        chat != null && !chat.archived
+            ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
+            : original?.content;
     final excerpt = identical(original, record) && sourceBody == record?.content
         ? null
         : sourceBody;

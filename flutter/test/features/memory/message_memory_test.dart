@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -215,6 +217,58 @@ void main() {
     expect(find.text('定位来源消息'), findsNothing);
     expect(find.text('图册在书架上'), findsOneWidget);
     expect(find.text('请将图册放到书架。'), findsNothing);
+  });
+
+  testWidgets('分段回复的快捷复制、长按复制与记忆草稿使用已经显示的正文', (tester) async {
+    const shown = '先登记索引。';
+    const later = '再取第二本。';
+    const whole = '$shown  $later';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final reply = OxChatMessage(id: 'answer', isUser: false, text: whole,
+        replySegments: [OxReplySegment(shown, now - 10), OxReplySegment(later, now + 60000)]);
+    chat.messages.add(reply);
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard.add(call.arguments['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChatWorkbenchPage(providers: providers, runtime: chat))));
+    await tester.pumpAndSettle();
+    final first = find.text(shown, findRichText: true);
+    expect(first, findsOneWidget);
+    expect(find.text(later, findRichText: true), findsNothing);
+    await tester.tap(find.text('复制回答'));
+    await tester.pumpAndSettle();
+    expect(clipboard, [shown]);
+    await tester.longPress(first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制已显示内容'));
+    await tester.pumpAndSettle();
+    expect(clipboard, [shown, shown]);
+    await tester.longPress(first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('存为记忆'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, shown);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final record = providers.memoryStore.recordsOf('library').single;
+    expect(record.content, shown);
+    expect(record.sourceTurnId, reply.id);
+    await tester.pumpWidget(MaterialApp(home: MemorySourcePage(providers: providers, runtime: chat,
+        agentId: record.agentId, memoryId: record.id, layer: record.layer.key)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(later, findRichText: true), findsNothing);
+    reply.replySegments = [OxReplySegment(shown, now - 10), OxReplySegment(later, now - 1)];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChatWorkbenchPage(providers: providers, runtime: chat))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制回答'));
+    await tester.pumpAndSettle();
+    expect(clipboard.last, whole);
+    expect(record.content, shown);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('同一助手的两段会话可以分别保存同编号消息', (tester) async {

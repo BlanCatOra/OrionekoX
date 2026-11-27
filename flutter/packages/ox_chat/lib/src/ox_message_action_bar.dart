@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
 
@@ -22,6 +23,7 @@ class OxMessageActionBar extends StatelessWidget {
   const OxMessageActionBar({
     super.key,
     required this.textToCopy,
+    this.readTextToCopy,
     required this.timestampLabel,
     required this.foregroundColor,
     required this.successColor,
@@ -37,6 +39,8 @@ class OxMessageActionBar extends StatelessWidget {
   });
 
   final String textToCopy;
+  /// 已分段显示的回答在用户点击时读取。
+  final ValueGetter<String>? readTextToCopy;
   final String timestampLabel;
   final Color foregroundColor;
   final Color successColor;
@@ -65,8 +69,8 @@ class OxMessageActionBar extends StatelessWidget {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        OxCopyFeedbackButton.clipboard(
-          textToCopy: textToCopy,
+        OxCopyFeedbackButton(
+          onCopy: () => Clipboard.setData(ClipboardData(text: readTextToCopy?.call() ?? textToCopy)),
           semanticLabel: copyLabel,
           copiedLabel: copiedLabel,
           badgeBackgroundColor: badgeBackgroundColor,
