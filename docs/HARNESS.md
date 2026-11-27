@@ -324,13 +324,15 @@ python3 tools/ox-harness-bridge.py --chat http://127.0.0.1:8765 --harness pi --s
 
 ### 接续在电脑终端直接创建的原生会话
 
-在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择已连接这台电脑的 Agent，再点「浏览 Codex 会话」或「浏览 AGY 会话」。选择会话可以先核对工作目录和原问原答。点「接入并打开」后直接在聊天中继续提问。
+在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择已连接这台电脑的 Agent，再点「浏览 Codex 会话」、「浏览 AGY 会话」或「浏览 OpenCode 会话」。选择会话可以先核对工作目录和原问原答。点「接入并打开」后直接在聊天中继续提问。
 
 Ox Host 0.61.24 支持接续 `agy` 在指定工作目录创建的原生对话。Host 应与终端使用同一系统用户和 AGY 登录配置，并允许访问该工作目录。AGY 1.5.18 会通过 ACP 提供会话目录、标题和可见问答。接入时 Host 将原生会话绑定到一个 `oxs_` ID，后续提问会继续使用该原生会话及 CLI 的当前设置。[ACP 会话列表](https://agentclientprotocol.com/protocol/v1/session-list) · [ACP 会话加载](https://agentclientprotocol.com/protocol/v1/session-setup)
 
 Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`，在接入页选择 Codex 和原工作目录。Host 根据已安装 App Server 的协议查询当前账号、该目录下由 `codex` 或 `codex exec` 创建的持久会话。标题优先显示已命名的 thread，未命名时采用 Codex 提供的首段文字。预览保留可见用户文字与助手回复。确认后继续原 thread，沿用 Codex 恢复的模型、provider、工具审批和沙箱设置。若安装的 CLI 缺少目录或账号筛选能力，Host 会报告 `unverified_scope`。[OpenAI Docs · Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
-接入 Codex 或 AGY 后，如果又在电脑的原会话提了问题，可回到对应聊天点「更多操作 → 同步电脑消息」。Ox 按原工作目录和 CLI 会话核对两端的已有正文，追加新的可见问答。原来在 Ox 发送的消息、工具卡和草稿会保留。两端已有记录出现差异时，页面会提示核对。电脑仍未回复的末尾提问留到下一次同步。
+Ox Host 0.61.26 增加 OpenCode。在 Agent 中选择 OpenCode 和原工作目录，让 Host 使用电脑终端的同一份 OpenCode 配置。Host 从 OpenCode 的目录清单读取会话，核对目录与模型，再通过 ACP 接回原生 ID。工具需要审批时，在 Ox 的聊天卡片查看请求并决定。普通文件夹也可以接入。已验证的 CLI 版本为 2.4.1。[OpenCode CLI](https://opencode.ai/docs/cli/) · [OpenCode ACP](https://opencode.ai/docs/cli/acp/)
+
+接入原生会话后，如果又在电脑的原会话提了问题，可回到对应聊天点「更多操作 → 同步电脑消息」。Ox 按原工作目录和 CLI 会话核对两端的已有正文，追加新的可见问答。原来在 Ox 发送的消息、工具卡和草稿会保留。两端已有记录出现差异时，页面会提示核对。电脑仍未回复的末尾提问留到下一次同步。
 
 客户端使用已配对的 Bearer 凭据，向 `/v1/backends/{harness}/native-sessions/` 后的操作发送 JSON POST 请求。每次传入同一个绝对 `cwd`，空字符串取 Host 默认工作目录。四项操作的成功状态码均为 200。
 
@@ -341,7 +343,7 @@ Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`�
 | `preview` | `selection` | `backend`、`cwd`、`native_session`、`title`、`model`、`messages` 和 `receipt`。每条消息只包含 `role` 和 `text`。 |
 | `adopt` | `selection`、该次预览的 `receipt` | `session` 采用已有 Host 会话格式，含 `native_adopted: true` 和 `terminal_sync: false`。同一原生会话重复接入返回原有 Host ID。 |
 
-`list`、`load` 表示 CLI 握手声明的能力。Host 仅在可核对真实工作目录时开放接入。OpenCode 2.4.1 在独立普通目录的会话列表中可能共用同一目录信息。Grok Build 1.0.89 的工作区归属尚未验证，两者在声明列表与历史能力时均返回 `unverified_scope`。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
+`list`、`load` 表示 CLI 握手声明的能力。Host 仅在可核对真实工作目录时开放接入。OpenCode 需要同时提供按目录筛选的 API 和可验证原会话的 ACP。缺少目录筛选能力时，Host 返回 `unverified_scope`。Grok Build 1.0.89 当前也返回此状态。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
 
 出现 `native_selection_expired` 或 `native_selection_changed` 时重新列表和选择。选择与分页句柄最长有效十分钟，重启 Host 后重新获取。正文或当前模型在确认前有变化时，`adopt` 会返回 409 `native_preview_changed`。Codex 无法核对原模型设置时返回 409 `native_settings_changed`。CLI 没有可见正文时返回 422 `native_history_empty`。预览最多 512 条消息，正文 UTF-8 合计最多 1 MiB，整个 JSON 回执最多 2 MiB。超限或 Codex 仅返回历史摘要时，Host 返回 422 `native_history_limit`。
 

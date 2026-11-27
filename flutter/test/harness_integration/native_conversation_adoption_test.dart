@@ -166,7 +166,7 @@ void main() {
           jsonEncode({
             'type': 'done',
             'session_id': bridge,
-            'native_session': native,
+            if (session['harness'] != 'opencode') 'native_session': native,
             'text': parts.join(session['harness'] == 'codex' ? '\n\n' : ''),
           }),
         );
@@ -546,12 +546,38 @@ void main() {
     );
   });
 
+  test('OpenCode 接入沿用预览目录，要求原模型和 ACP 交互审批回执一致', () async {
+    session['harness'] = 'opencode';
+    session['transport'] = 'acp';
+    final profile = providers.activeAgentById('desk')!;
+    providers.upsertAgent(
+      profile.copyWith(harness: 'opencode', harnessCwd: ''),
+    );
+    final preview = await browse();
+    hostDefaultCwd = '/another-workspace';
+    Future<String> accept() =>
+        chat.acceptNativeConversation('desk', preview, call: OxHarnessCall());
+    await expectLater(accept(), throwsA(isA<OxHarnessException>()));
+    session['interactivePermissions'] = true;
+    session['model'] = 'changed-native-model';
+    await expectLater(accept(), throwsA(isA<OxHarnessException>()));
+    session['model'] = preview.model;
+    expect(chat.sessions.length, 1);
+    expect(await accept(), isNotEmpty);
+    expect(turns, isEmpty);
+  });
+
   for (final (backend, label, separator) in [
     ('codex', 'Codex', '\n\n'),
     ('agy', 'AGY', ''),
+    ('opencode', 'OpenCode', ''),
   ]) {
     test('$label 原会话回读分段助手消息，保留本机工具卡并只追加电脑的新问答', () async {
       session['harness'] = backend;
+      if (backend == 'opencode') {
+        session['transport'] = 'acp';
+        session['interactivePermissions'] = true;
+      }
       providers.upsertAgent(
         providers.activeAgentById('desk')!.copyWith(harness: backend),
       );
@@ -561,6 +587,7 @@ void main() {
       final before = chat.messagesOf(owner).map((row) => row.toJson()).toList();
       expect(chat.messagesOf(owner).last.text, '我先核对目录。$separator目录已经核对。');
       expect(chat.messagesOf(owner).last.toolChain, isNotEmpty);
+      expect(chat.messagesOf(owner).last.nativeSession, native);
       nativeRows.addAll([
         {'role': 'user', 'text': '从电脑补上新章'},
         {'role': 'assistant', 'text': '已补入第七章。'},
@@ -573,6 +600,8 @@ void main() {
         '/v1/backends/$backend/native-sessions/list',
         '/v1/backends/$backend/native-sessions/preview',
       ]);
+      if (backend == 'opencode')
+        expect(turns.single['interactive_permissions'], true);
       final messages = chat.messagesOf(owner);
       expect(messages.take(before.length).map((row) => row.toJson()), before);
       expect(messages.skip(before.length).map((row) => row.text), [

@@ -329,7 +329,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         assistantSeparator: phoneReply
             ? switch (link.harness) {
                 'codex' => '\n\n',
-                'agy' => '',
+                'agy' || 'opencode' => '',
                 _ => null,
               }
             : null,

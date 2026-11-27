@@ -144,12 +144,15 @@ class OxHarnessService {
       OxNativeSessionPreview preview, {required String agentId, required OxHarnessCall call}) async {
     if (!preview.belongsTo(agentId, config)) throw OxHarnessException('连接已改变，请重新预览。');
     final data = await _transport.nativeSessionRequest(config, 'adopt',
-        {'selection': preview.entry.selection, 'receipt': preview.receipt}, call: call);
+        {'cwd': preview.cwd, 'selection': preview.entry.selection, 'receipt': preview.receipt}, call: call);
     final row = data['session'];
     if (row is! Map<String, dynamic> || row['native_session'] != preview.entry.id ||
         row['cwd'] != preview.cwd || row['model'] is! String ||
         row['session_id'] is! String || !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(row['session_id'])) {
       throw OxHarnessException('电脑返回了其他 CLI 会话，请重新预览。');
+    }
+    if (config.harness == 'opencode' && row['model'] != preview.model) {
+      throw OxHarnessException('OpenCode 原会话的模型已更改，请重新预览。');
     }
     return OxHarnessTerminalSettings.fromNative(config, OxHarnessSessionInfo.fromJson(row));
   }

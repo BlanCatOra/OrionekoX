@@ -915,6 +915,7 @@ class OxHarnessTransport {
             response,
             bridge: bridge,
             replayId: replayId,
+            boundNativeSession: terminal?.info.nativeSession,
             connection: turnConnection,
             sessions: sessions,
             owner: owner,
@@ -977,6 +978,9 @@ class OxHarnessTransport {
           null,
           bridge: replay.bridge,
           replayId: replay.turn,
+          boundNativeSession: OxHarnessTerminalPreview.isTerminalOwner(replay.owner)
+              ? record.nativeSession
+              : null,
           checkpoint: replay.seen,
           connection: replay.connection,
           sessions: sessions,
@@ -1012,6 +1016,7 @@ class OxHarnessTransport {
     HttpClientResponse? response, {
     required String bridge,
     required String? replayId,
+    required String? boundNativeSession,
     int checkpoint = 0,
     required String? connection,
     required OxHarnessSessions sessions,
@@ -1122,7 +1127,10 @@ class OxHarnessTransport {
     if (sawDone) {
       final metrics = terminalMetrics;
       if (metrics != null) callbacks.onTurnMetrics?.call(metrics);
-      callbacks.onDone(doneText ?? '', doneNative);
+      callbacks.onDone(
+        doneText ?? '',
+        doneNative.isNotEmpty ? doneNative : boundNativeSession ?? '',
+      );
       return;
     }
     final failure = streamError ?? 'Harness 事件流在 done 之前结束';

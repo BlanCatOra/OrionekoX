@@ -198,7 +198,11 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 
 /// 可按工作目录浏览已有会话的原生 CLI。
-const oxBrowsableNativeClis = <String, String>{'agy': 'AGY', 'codex': 'Codex'};
+const oxBrowsableNativeClis = <String, String>{
+  'agy': 'AGY',
+  'codex': 'Codex',
+  'opencode': 'OpenCode',
+};
 
 /// 取后端显示名，未知标识原样返回。
 String oxHarnessLabel(String? harness) {
@@ -562,6 +566,8 @@ class OxHarnessSessionInfo {
     this.turnCount = 0,
     this.terminalSync,
     this.nativeAdopted = false,
+    this.transport = '',
+    this.interactivePermissions,
     this.terminalSettings,
   });
 
@@ -578,6 +584,8 @@ class OxHarnessSessionInfo {
   final int turnCount;
   final bool? terminalSync;
   final bool nativeAdopted;
+  final String transport;
+  final bool? interactivePermissions;
   final Map<String, dynamic>? terminalSettings;
 
   factory OxHarnessSessionInfo.fromJson(Map<String, dynamic> json) {
@@ -590,6 +598,8 @@ class OxHarnessSessionInfo {
       agent: (json['agent'] as String?) ?? '',
       turnCount: (json['turn_count'] as num?)?.toInt() ?? 0,
       nativeAdopted: json['native_adopted'] == true,
+      transport: json['transport'] is String ? json['transport'] : '',
+      interactivePermissions: json['interactivePermissions'] is bool ? json['interactivePermissions'] : null,
       terminalSync: json['terminal_sync'] is bool ? json['terminal_sync'] as bool : null,
       terminalSettings: json['terminal_settings'] is Map
           ? Map<String, dynamic>.from(json['terminal_settings'] as Map)

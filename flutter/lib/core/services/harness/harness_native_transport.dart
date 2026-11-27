@@ -72,6 +72,7 @@ String oxNativeSessionNotice(Object? code, String harness) => switch (code) {
   'native_selection_expired' ||
   'native_selection_changed' ||
   'native_preview_changed' => '电脑会话已更新，请重新选择并预览。',
+  'native_settings_changed' => '电脑会话的模型或运行设置已更改，请重新预览。',
   'native_already_bound' => '这条 CLI 会话已经关联其他 Host 会话。',
   'native_store_unavailable' => '主机暂时无法保存会话，请重试。',
   'native_busy' => '电脑正在处理会话，请稍后重试。',

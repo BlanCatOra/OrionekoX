@@ -65,7 +65,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.25"
+BRIDGE_VERSION = "0.61.26"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -347,6 +347,14 @@ class Registry:
         with self.lock:
             existing = self.native_binding(harness, cwd, native)
             if existing is not None:
+                if harness == "opencode" and existing.model != model:
+                    previous = existing.model
+                    existing.model = model
+                    try:
+                        self._save_locked()
+                    except OSError:
+                        existing.model = previous
+                        raise SessionOperationError(503, "native_store_unavailable", "could not save the Host conversation")
                 return existing
             session = Session("oxs_" + uuid.uuid4().hex[:16], harness, cwd, model,
                               terminal_sync=False)
@@ -1207,6 +1215,22 @@ def merge_opencode_session_context(ctx: dict, payload: dict) -> dict:
     return ctx
 
 
+def opencode_server_session(sess, port, auth, *, idle):
+    if sess.native_adopted and (not isinstance(sess.native, str) or not OPENCODE_SESSION_RE.fullmatch(sess.native)):
+        raise SessionOperationError(409, "native_selection_changed", "invalid OpenCode session identity")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/session/{sess.native}",
+                                 headers={"Authorization": auth})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        body = resp.read(200_001)
+    if len(body) > 200_000:
+        raise ValueError("OpenCode session metadata exceeds the size limit")
+    payload = json.loads(body)
+    if sess.native_adopted:
+        info = payload.get("data") if isinstance(payload, dict) else None
+        verified_opencode_info(info, sess.cwd, sess.native, idle=idle)
+    return payload
+
+
 def opencode_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "harness": "opencode",
@@ -1219,6 +1243,15 @@ def opencode_compact(sess: Session, timeout: int) -> dict:
     port, password = target
     url = f"http://127.0.0.1:{port}/api/session/{sess.native}/compact"
     auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
+    if sess.native_adopted:
+        try:
+            opencode_server_session(sess, port, auth, idle=True)
+        except SessionOperationError as exc:
+            return {"ok": False, "harness": "opencode", "transport": "http-session-api",
+                    "code": exc.code, "error": str(exc)}
+        except (OSError, ValueError):
+            return {"ok": False, "harness": "opencode", "transport": "http-session-api",
+                    "error": "OpenCode could not read the original session"}
     data = json.dumps({"reason": "orionekox requested compact"}).encode()
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Authorization": auth,
@@ -1885,6 +1918,7 @@ class AcpLoginRequired(ValueError):
 
 class AcpConnection(StdioRpcConnection):
     def __init__(self, binary, harness, cwd, timeout, on_idle=None):
+        self.binary = binary
         args, self.login_hint = ACP_COMMANDS[harness]
         super().__init__([binary, *args], cwd, timeout, jsonrpc=True, on_idle=on_idle)
 
@@ -1949,13 +1983,17 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         caps = hello.get("agentCapabilities") or {}
         params = {"cwd": sess.cwd, "mcpServers": []}
         if sess.native:
+            source_info = None
             if sess.native_adopted:
-                require_native_capabilities(sess.harness, hello)
-                connection.frame_limit = 8 * 1024 * 1024
-                try:
-                    find_native_row(connection, sess.harness, sess.cwd, sess.native)
-                finally:
-                    connection.frame_limit = MAX_BODY
+                require_workspace_capability(scoped_acp_capabilities(connection, sess.harness, sess.cwd, hello))
+                if sess.harness == "opencode":
+                    source_info = opencode_native_info(connection, sess.cwd, sess.native)
+                else:
+                    connection.frame_limit = 8 * 1024 * 1024
+                    try:
+                        find_native_row(connection, sess.harness, sess.cwd, sess.native)
+                    finally:
+                        connection.frame_limit = MAX_BODY
             params["sessionId"] = sess.native
             if "resume" in (caps.get("sessionCapabilities") or {}):
                 opened = connection.call("session/resume", params)
@@ -1967,7 +2005,13 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             if sess.native_adopted:
                 if opened.get("sessionId", native_session) != native_session:
                     raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
-                sess.model = native_current_model(opened)
+                if source_info is not None:
+                    current = opencode_native_info(connection, sess.cwd, sess.native)
+                    if opencode_source_state(current) != opencode_source_state(source_info):
+                        raise SessionOperationError(409, "native_selection_changed", "the OpenCode session changed during resume")
+                    sess.model = verified_opencode_model(current, opened)
+                else:
+                    sess.model = native_current_model(opened)
         else:
             opened = connection.call("session/new", params)
             native_session = opened.get("sessionId", "")
@@ -2097,7 +2141,8 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         elif reason != "end_turn":
             yield {"type": "error", "message": f"ACP turn limit reached: {reason}"}
         else:
-            yield {"type": "done", "text": "".join(text_parts), "stop_reason": reason}
+            yield {"type": "done", "text": "".join(text_parts), "stop_reason": reason,
+                   "native_session": native_session}
     except SessionOperationError as exc:
         yield {"type": "error", "code": exc.code, "message": str(exc)}
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -2136,7 +2181,7 @@ class CodexConnection(StdioRpcConnection):
                 if (result.get("cwd") != sess.cwd or not before.get("model") or not before.get("modelProvider")
                         or result.get("model") != before["model"] or result.get("modelProvider") != before["modelProvider"]):
                     raise SessionOperationError(409, "native_settings_changed", "Codex could not restore the original workspace and model")
-                sess.model = codex_model_id(result["model"])
+                sess.model = qualified_native_model_id(result["model"])
                 return sess.native
             finally:
                 self.frame_limit = MAX_BODY
@@ -2876,10 +2921,6 @@ def native_capabilities(harness, hello):
     return {"state": state, "list": lists, "load": loads}
 
 
-def require_native_capabilities(harness, hello):
-    require_workspace_capability(native_capabilities(harness, hello))
-
-
 def require_workspace_capability(capabilities):
     state = capabilities["state"]
     if state != "available":
@@ -2952,7 +2993,151 @@ def codex_read_source(connection, cwd, native, *, turns):
     return verified_codex_thread(reply, cwd, native)
 
 
+def opencode_api_read(binary, cwd, path, timeout, *, limit=2 * 1024 * 1024, on_idle=None):
+    """Let the installed CLI authenticate its own read-only session API."""
+    proc = subprocess.Popen([binary, "api", "GET", path], cwd=cwd, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    output = bytearray()
+    try:
+        for stdout, chunk in process_output(proc, timeout, on_idle):
+            if stdout:
+                if len(output) + len(chunk) > limit:
+                    raise RpcFrameLimit("OpenCode response exceeds the history limit")
+                output.extend(chunk)
+        if proc.wait():
+            raise ValueError("OpenCode could not read the requested session resource")
+    finally:
+        close_cli_process(proc)
+    reply = json.loads(output)
+    if not isinstance(reply, dict):
+        raise ValueError("invalid OpenCode response")
+    return reply
+
+
+@functools.lru_cache(maxsize=8)
+def opencode_workspace_schema(binary, cwd, identity):
+    try:
+        paths = opencode_api_read(binary, cwd, "/openapi.json", 8, limit=4 * 1024 * 1024)["paths"]
+        listing = paths["/api/session"]["get"]
+        reading = paths["/api/session/{sessionID}"]["get"]
+        fields = {item["name"] for item in listing["parameters"] if item["in"] == "query"}
+        return (listing.get("operationId") == "session.list" and reading.get("operationId") == "session.get" and
+                {"directory", "archived", "parentID", "order", "limit", "cursor"} <= fields)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def scoped_acp_capabilities(connection, backend, cwd, hello):
+    capability = native_capabilities(backend, hello)
+    if backend == "opencode" and capability["state"] == "unverified_scope":
+        info = os.stat(connection.binary)
+        identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, int(time.monotonic() // 600))
+        if opencode_workspace_schema(connection.binary, cwd, identity):
+            return {**capability, "state": "available"}
+    return capability
+
+
+OPENCODE_SESSION_RE = re.compile(r"ses_[A-Za-z0-9]{1,128}")
+
+
+def opencode_record_in_workspace(info, cwd):
+    if (not isinstance(info, dict) or not isinstance(info.get("time"), dict)
+            or not isinstance(info.get("projectID"), str) or not info["projectID"]):
+        return False
+    location = info.get("location")
+    return (isinstance(location, dict) and location.get("directory") == cwd and
+            location.get("workspaceID") is None and info.get("parentID") is None and info["time"].get("archived") is None)
+
+
+def native_catalog_title(title):
+    words = " ".join(title[:300].split()) if isinstance(title, str) else ""
+    return "".join(char for char in words if char.isprintable())
+
+
+def opencode_workspace_page(connection, cwd, cursor):
+    params = {"cursor": cursor, "limit": 25} if cursor else {
+        "directory": cwd, "parentID": "null", "archived": "false", "order": "desc", "limit": 25,
+    }
+    page = opencode_api_read(connection.binary, cwd, "/api/session?" + urllib.parse.urlencode(params),
+                             connection.deadline - time.monotonic(), on_idle=connection.on_idle)
+    records, cursors = page.get("data"), page.get("cursor")
+    if not isinstance(records, list) or len(records) > 25 or not isinstance(cursors, dict):
+        raise ValueError("invalid OpenCode session page")
+    following = cursors.get("next")
+    if following is not None and (not isinstance(following, str) or len(following) > 2048):
+        raise ValueError("invalid OpenCode session cursor")
+    rows, foreign = {}, set()
+    for info in records:
+        native = info.get("id") if isinstance(info, dict) else None
+        if not isinstance(native, str) or not OPENCODE_SESSION_RE.fullmatch(native):
+            continue
+        if not opencode_record_in_workspace(info, cwd):
+            foreign.add(native)
+            continue
+        updated = info["time"].get("updated")
+        stamp = ""
+        if type(updated) is int and 0 <= updated < 253402300800000:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(updated // 1000)) + f".{updated % 1000:03d}Z"
+        rows[native] = {"native_session": native, "title": native_catalog_title(info.get("title")), "updated_at": stamp}
+    for native in foreign:
+        rows.pop(native, None)
+    return rows, following or ""
+
+
+def opencode_native_info(connection, cwd, native):
+    if not OPENCODE_SESSION_RE.fullmatch(native):
+        raise SessionOperationError(409, "native_selection_changed", "invalid OpenCode session identity")
+    try:
+        info = opencode_api_read(connection.binary, cwd, "/api/session/" + native,
+                                 connection.deadline - time.monotonic(), on_idle=connection.on_idle).get("data")
+    except RpcFrameLimit:
+        raise
+    except ValueError:
+        info = None
+    return verified_opencode_info(info, cwd, native)
+
+
+def verified_opencode_info(info, cwd, native, *, idle=True):
+    if not opencode_record_in_workspace(info, cwd) or info.get("id") != native:
+        raise SessionOperationError(409, "native_selection_changed", "OpenCode could not confirm this session in the workspace")
+    if not idle:
+        return info
+    busy, last_idle = info["time"].get("busy"), info["time"].get("idle")
+    if busy is not None and (type(busy) is not int or type(last_idle) is not int or busy > last_idle):
+        raise SessionOperationError(409, "native_busy", "the native OpenCode session is active")
+    if info.get("revert") is not None:
+        raise SessionOperationError(409, "native_settings_changed", "finish the staged revert in OpenCode first")
+    return info
+
+
+def opencode_source_state(info):
+    # Opening a session can update time.viewed independently of its content.
+    state = {key: info.get(key) for key in ("projectID", "title", "model", "agent", "permissions", "outcome")}
+    state["time"] = {key: info["time"].get(key) for key in ("created", "updated", "busy", "idle")}
+    return json.dumps(state, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def verified_opencode_model(info, opened):
+    ref = info.get("model")
+    if isinstance(ref, dict):
+        provider, model, variant = ref.get("providerID"), ref.get("id"), ref.get("variant", "default")
+        options = opened.get("configOptions") or []
+        selected = {option["category"]: option.get("currentValue") for option in options
+                    if isinstance(option, dict) and isinstance(option.get("category"), str)}
+        if info.get("agent") is not None and selected.get("mode") != info["agent"]:
+            raise SessionOperationError(409, "native_settings_changed", "OpenCode could not confirm the original agent")
+        if (isinstance(provider, str) and isinstance(model, str) and "/" not in provider and
+                qualified_native_model_id(provider + "/" + model) and
+                selected.get("model") == provider + "/" + model and isinstance(variant, str) and
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", variant) and
+                selected.get("thought_level", "default") == variant):
+            return selected["model"]
+    raise SessionOperationError(409, "native_settings_changed", "OpenCode could not confirm the session's model and variant")
+
+
 def native_list_page(connection, backend, cwd, cursor):
+    if backend == "opencode":
+        return opencode_workspace_page(connection, cwd, cursor)
     params = {"cwd": cwd}
     if cursor:
         params["cursor"] = cursor
@@ -2984,9 +3169,7 @@ def native_list_page(connection, backend, cwd, cursor):
         if backend == "codex":
             updated = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(updated))
                        if type(updated) is int and 0 <= updated <= 253402300799 else "")
-        title = " ".join(title[:300].split()) if isinstance(title, str) else ""
-        rows[native] = {"native_session": native,
-                        "title": "".join(char for char in title if char.isprintable()),
+        rows[native] = {"native_session": native, "title": native_catalog_title(title),
                         "updated_at": updated if isinstance(updated, str) and re.fullmatch(
                             r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)", updated) else ""}
     for native in foreign:
@@ -3078,7 +3261,7 @@ def native_current_model(opened):
     return model if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]{0,199}", model) else ""
 
 
-def codex_model_id(model):
+def qualified_native_model_id(model):
     if not isinstance(model, str) or len(model) > 200 or ":/" in model:
         return ""
     return model if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]*(?:/[A-Za-z0-9][A-Za-z0-9._+:-]*)*", model) else ""
@@ -3127,7 +3310,7 @@ def codex_history(connection, cwd, row, *, adopting):
             if total > 1024 * 1024 or len(messages) >= 512:
                 raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
             messages.append({"role": role, "text": text})
-    model = codex_model_id(thread.get("model"))
+    model = qualified_native_model_id(thread.get("model"))
     if adopting and (not model or not isinstance(thread.get("modelProvider"), str) or not thread["modelProvider"]):
         raise SessionOperationError(409, "native_settings_changed", "Codex did not report the original model and provider")
     return native_preview("codex", cwd, row, model, messages, settings=[thread.get("modelProvider"), thread.get("reasoningEffort")])
@@ -3135,6 +3318,7 @@ def codex_history(connection, cwd, row, *, adopting):
 
 def native_history(connection, backend, cwd, row):
     native = row["native_session"]
+    info = opencode_native_info(connection, cwd, native) if backend == "opencode" else None
     request = connection.request("session/load", {"cwd": cwd, "sessionId": native, "mcpServers": []})
     chunks = []
     ids = {}
@@ -3191,6 +3375,13 @@ def native_history(connection, backend, cwd, row):
         parts.append(text)
         last_key = key
     messages = [{"role": role, "text": "".join(parts)} for role, parts in chunks]
+    if info is not None:
+        after = opencode_native_info(connection, cwd, native)
+        if opencode_source_state(after) != opencode_source_state(info):
+            raise SessionOperationError(409, "native_preview_changed", "the OpenCode conversation changed during preview")
+        model = verified_opencode_model(info, opened)
+        row = {**row, "title": native_catalog_title(info.get("title"))}
+        return native_preview(backend, cwd, row, model, messages, settings=opencode_source_state(info))
     return native_preview(backend, cwd, row, native_current_model(opened), messages)
 
 
@@ -3961,7 +4152,7 @@ class Bridge:
                 connection.initialize()
             else:
                 hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-                capability = native_capabilities(backend, hello)
+                capability = scoped_acp_capabilities(connection, backend, cwd, hello)
             yield connection, capability
 
     def native_workspace_request(self, backend, action, body):
@@ -4047,7 +4238,7 @@ class Bridge:
 
     def opencode_uses_acp(self, sess: Session) -> bool:
         return sess.harness == "opencode" and (
-            self.args.opencode_acp or sess.permission_mode == OPENCODE_APPROVAL_MODE
+            sess.native_adopted or self.args.opencode_acp or sess.permission_mode == OPENCODE_APPROVAL_MODE
         )
 
     def session_info(self, sess: Session) -> dict:
@@ -4056,6 +4247,8 @@ class Bridge:
             info["native_adopted"] = True
         if sess.harness == "opencode":
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
+            if sess.native_adopted:
+                info["interactivePermissions"] = True
         if sess.terminal_sync is not None:
             info["terminal_sync"] = sess.terminal_sync
         if sess.terminal_sync is True:
@@ -4097,7 +4290,7 @@ class Bridge:
             raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
 
     def verify_native_turn(self, sess, body):
-        if (sess.harness not in ("agy", "codex") or not sess.native_ready or not isinstance(sess.native, str)
+        if (sess.harness not in ("agy", "codex", "opencode") or not sess.native_ready or not isinstance(sess.native, str)
                 or not NATIVE_ID_RE.fullmatch(sess.native)):
             raise SessionOperationError(409, "native_selection_changed", "the Host binding has lost its native session")
         if self.native_workspace(sess.cwd) != sess.cwd:
@@ -4404,17 +4597,15 @@ class Bridge:
 
     def context(self, sess: Session) -> dict:
         if sess.harness == "opencode" and sess.native:
+            if sess.native_adopted:
+                self.verify_native_turn(sess, {})
             target = OPENCODE_SERVER.get(sess.cwd)
             if target:
                 port, password = target
                 auth = "Basic " + base64.b64encode(
                     f"opencode:{password}".encode()).decode()
-                req = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/api/session/{sess.native}",
-                    headers={"Authorization": auth})
                 try:
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        payload = json.loads(resp.read(200_000).decode("utf-8", "replace"))
+                    payload = opencode_server_session(sess, port, auth, idle=False)
                     sess.last_context = merge_opencode_session_context(
                         sess.last_context or {}, payload)
                     sess.last_context["harness"] = "opencode"
@@ -4428,6 +4619,8 @@ class Bridge:
                 "native_session": sess.native}
 
     def compact(self, sess: Session) -> dict:
+        if sess.native_adopted and sess.harness == "opencode":
+            self.verify_native_turn(sess, {})
         started = time.time()
         try:
             result = COMPACTERS[sess.harness](sess, self.args.compact_timeout)
@@ -5264,7 +5457,10 @@ class Handler(BaseHTTPRequestHandler):
             if not sess:
                 self.send_json(404, {"ok": False, "error": "session not found"})
                 return
-            self.send_json(200, self.bridge.context(sess))
+            try:
+                self.send_json(200, self.bridge.context(sess))
+            except SessionOperationError as exc:
+                self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
             return
         sid = self.path_id()
         if sid:

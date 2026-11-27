@@ -3383,7 +3383,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           reply.rawMarkdown = text;
           reply.branches = <String>[text];
         }
-        reply.nativeSession = native;
+        if (native.isNotEmpty) reply.nativeSession = native;
         _recordDreamingCompletion(originSessionId, agentId, reply);
         _completeReplyBody(reply);
         reply.deliveryState = 'sent';

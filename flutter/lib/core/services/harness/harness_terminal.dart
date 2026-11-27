@@ -32,6 +32,10 @@ class OxHarnessTerminalSettings {
         info.cwd.isEmpty || info.nativeSession.isEmpty || info.nativeSession.length > 256) {
       throw OxHarnessException('主机未确认原 CLI 会话的归属。');
     }
+    if (info.harness == 'opencode' &&
+        (info.transport != 'acp' || info.interactivePermissions != true)) {
+      throw OxHarnessException('主机未确认 OpenCode 原生会话的 ACP 工具审批，请更新并检查 Ox Host。');
+    }
     final stamp = OxHarnessDigest.sha256Hex(jsonEncode([
       info.sessionId, info.harness, info.cwd, info.nativeSession,
     ]));

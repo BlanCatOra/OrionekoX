@@ -230,6 +230,30 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+if sys.argv[1:3] == ["api", "GET"]:
+    api = json.loads(Path("native-catalog.json").read_text()).get("opencode")
+    if not api:
+        sys.exit(1)
+    url = urlsplit(sys.argv[3])
+    if url.path == "/openapi.json":
+        fields = ("directory", "parentID", "archived", "order", "limit", "cursor")
+        result = {"paths": {"/api/session": {"get": {"operationId": "session.list", "parameters": [
+            {"in": "query", "name": field} for field in fields]}},
+            "/api/session/{sessionID}": {"get": {"operationId": "session.get"}}}}
+    elif url.path == "/api/session":
+        query = parse_qs(url.query)
+        cursor = query.get("cursor", [""])[0]
+        assert query == ({"cursor": [cursor], "limit": ["25"]} if cursor else {
+            "directory": [os.getcwd()], "parentID": ["null"], "archived": ["false"], "order": ["desc"], "limit": ["25"]})
+        result = api["pages"][cursor]
+    else:
+        if url.path != "/api/session/" + api["native"] or not api.get("info"):
+            sys.exit(1)
+        result = {"data": api["info"]}
+    print(json.dumps(result))
+    sys.exit(0)
 
 def send(**fields):
     print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
@@ -269,6 +293,8 @@ for line in sys.stdin:
         result = {"stopReason": "end_turn"}
     else:
         raise AssertionError(method)
+    if method in ("session/load", "session/resume") and "opencode" in data:
+        result = {"configOptions": data["opencode"]["configOptions"]}
     send(id=msg["id"], result=result)
 """
 
@@ -641,6 +667,7 @@ class BridgeHttpTest(unittest.TestCase):
             self.assertEqual([event["text"] for event in events if event["type"] == "done"],
                              ["你好，世界"])
             self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(events[-1]["native_session"], first[0]["native_session"])
             self.assertEqual(set(events[-1]["turn_metrics"]), {"elapsed_ms"})
 
     def test_grok_uses_cached_login_and_preserves_stream_chunks_after_prompt_ack(self):
@@ -2310,6 +2337,133 @@ print('  - sample-fast')"""
         record.write_text(json.dumps(data))
         self.assertEqual(self.native_request(cwd, "preview", selection=selection, backend="codex",
                                             status=422)["code"], "native_history_limit")
+
+    def opencode_native_fixture(self):
+        cwd, data, _ = self.native_fixture()
+        native = "ses_" + hashlib.sha256(cwd.name.encode()).hexdigest()[:16]
+        data["native"] = native
+        data["events"] = [{"update": {"sessionUpdate": kind, "messageId": str(index),
+                                      "content": {"type": "text", "text": text}}}
+                          for index, (kind, text) in enumerate([
+                              ("user_message_chunk", "Map?"), ("agent_message_chunk", "Checking. "),
+                              ("tool_call_update", "tool details"), ("agent_message_chunk", "Maple.")])]
+        info = {"id": native, "title": "Field notes", "projectID": "local-project",
+                "location": {"directory": str(cwd)}, "time": {"created": 1000, "updated": 2000},
+                "model": {"providerID": "local", "id": "cedar", "variant": "high"}, "agent": "plan"}
+        api = data["opencode"] = {
+            "native": native, "info": info, "pages": {"": {"data": [dict(info)], "cursor": {"next": None}}},
+            "configOptions": [{"category": "model", "currentValue": "local/cedar"},
+                              {"category": "thought_level", "currentValue": "high"},
+                              {"category": "mode", "currentValue": "plan"}]}
+        def persist():
+            (cwd / "native-catalog.json").write_text(json.dumps(data))
+        persist()
+        return cwd, api, persist
+
+    def test_native_opencode_filters_each_official_page_before_exposing_titles(self):
+        cwd, api, persist = self.opencode_native_fixture()
+        info = api["info"]
+        foreign = {"directory": str(cwd.parent)}
+        other = dict(info, id="ses_duplicate", location=foreign, title="Foreign")
+        api["pages"] = {
+            "": {"data": [other, dict(info, id="ses_duplicate"), dict(info, id="ses_missing", location={}),
+                          dict(info, id="ses_no_project", projectID=""),
+                          dict(info, id="ses_child", parentID=info["id"]), dict(info, id="ses_archive", time={"archived": 100}),
+                          dict(info, id="ses_remote", location={**info["location"], "workspaceID": "other-workspace"})],
+                 "cursor": {"next": "private-cursor"}},
+            "private-cursor": {"data": [info, dict(info, id="ses_notebook")], "cursor": {"next": None}}}
+        persist()
+        self.assertEqual(self.native_request(cwd, "capabilities", backend="opencode")["state"], "available")
+        listed = self.native_request(cwd, "list", backend="opencode")
+        rows = listed["sessions"]
+        self.assertEqual([(row["native_session"], row["title"]) for row in rows],
+                         [(info["id"], "Field notes"), ("ses_notebook", "Field notes")])
+        self.assertNotEqual(rows[0]["selection"], rows[1]["selection"])
+        self.assertEqual(rows[0]["updated_at"], "1970-01-01T00:00:02.000Z")
+        self.assertNotIn("Foreign", json.dumps(listed))
+        self.assertNotIn("private-cursor", json.dumps(listed))
+        self.assertEqual((cwd / "native-rpc.log").read_text().splitlines(), ["initialize"] * 2)
+
+    def test_native_opencode_confirms_scoped_metadata_and_original_acp_settings(self):
+        cwd, api, persist = self.opencode_native_fixture()
+        target = self.native_request(cwd, "list", backend="opencode")["sessions"][0]["selection"]
+        args = {"selection": target, "backend": "opencode"}
+        info = api["info"]
+        for changed, code in (({"id": "ses_else"}, "native_selection_changed"),
+                              ({"location": {"directory": str(cwd.parent)}}, "native_selection_changed"),
+                              ({"location": {**info["location"], "workspaceID": "other"}}, "native_selection_changed"),
+                              ({"time": {"busy": 5, "idle": 4}}, "native_busy"),
+                              ({"revert": {"messageID": "pending"}}, "native_settings_changed")):
+            api["info"] = {**info, **changed}
+            persist()
+            self.assertEqual(self.native_request(cwd, "preview", status=409, **args)["code"], code)
+        self.assertNotIn("session/load", (cwd / "native-rpc.log").read_text())
+        for changed in ({"model": {"providerID": "other", "id": "cedar"}},
+                        {"model": {**info["model"], "variant": "low"}}, {"agent": "build"}):
+            api["info"] = {**info, **changed}
+            persist()
+            self.assertEqual(self.native_request(cwd, "preview", status=409, **args)["code"], "native_settings_changed")
+        api["info"] = info
+        persist()
+        preview = self.native_request(cwd, "preview", **args)
+        self.assertEqual(preview["messages"], [{"role": "user", "text": "Map?"}, {"role": "assistant", "text": "Checking. "},
+                                               {"role": "assistant", "text": "Maple."}])
+        self.assertEqual(preview["model"], "local/cedar")
+        info["time"]["viewed"] = 3000
+        info["model"] = dict(reversed(list(info["model"].items())))
+        persist()
+        session = self.native_request(cwd, "adopt", receipt=preview["receipt"], **args)["session"]
+        sid = session["session_id"]
+        self.assertEqual((session["native_session"], session["transport"], session["interactivePermissions"]),
+                         (info["id"], "acp", True))
+        self.assertIs(session["terminal_sync"], False)
+        self.assertNotIn("terminal_settings", session)
+        info["model"]["id"] = "maple"
+        api["configOptions"][0]["currentValue"] = "local/maple"
+        persist()
+        self.assertEqual(self.native_request(cwd, "adopt", receipt=preview["receipt"], status=409, **args)["code"],
+                         "native_preview_changed")
+        newer = self.native_request(cwd, "preview", **args)
+        with mock.patch.object(self.bridge.registry, "_save_locked", side_effect=OSError):
+            self.assertEqual(self.native_request(cwd, "adopt", receipt=newer["receipt"], status=503, **args)["code"],
+                             "native_store_unavailable")
+        self.assertEqual(self.bridge.registry.get(sid).model, "local/cedar")
+        updated = self.native_request(cwd, "adopt", receipt=newer["receipt"], **args)["session"]
+        self.assertEqual((updated["session_id"], updated["model"]), (sid, "local/maple"))
+        self.assertEqual(bridge.Registry(self.bridge.registry.path).get(sid).model, "local/maple")
+        self.assertEqual(self.request("GET", "/v1/sessions/" + sid)[1]["session"]["interactivePermissions"], True)
+        self.assertEqual(self.turn(sid, "One more note")[-1]["text"], "Still the same notebook.")
+        api["info"] = None
+        persist()
+        self.assertEqual(self.turn(sid, "One more note")[-1]["code"], "native_selection_changed")
+        calls = (cwd / "native-rpc.log").read_text().splitlines()
+        self.assertEqual(calls.count("session/prompt"), 1)
+        self.assertNotIn("session/new", calls)
+        self.assertNotIn("session/list", calls)
+
+    def test_native_opencode_context_and_compact_recheck_the_servers_session_location(self):
+        cwd, api, _ = self.opencode_native_fixture()
+        session = bridge.Session("oxs_notebook", "opencode", str(cwd), "local/cedar")
+        session.native = api["native"]
+        session.native_ready = True
+        session.native_adopted = True
+        info = dict(api["info"], location={"directory": str(cwd.parent)})
+        methods = []
+        def read(req, timeout):
+            methods.append(req.get_method())
+            return io.BytesIO(json.dumps({"data": info}).encode())
+        with mock.patch.object(bridge.OPENCODE_SERVER, "get", return_value=(8123, "sample")), \
+             mock.patch.object(bridge.urllib.request, "urlopen", side_effect=read):
+            self.assertEqual(self.bridge.context(session)["context"], {})
+            response = bridge.opencode_compact(session, 5)
+            self.assertFalse(response["ok"])
+            self.assertEqual(response["code"], "native_selection_changed")
+            session.cwd = str(cwd.parent.parent)
+            for operation in (self.bridge.context, self.bridge.compact):
+                with self.assertRaises(bridge.SessionOperationError) as denied:
+                    operation(session)
+                self.assertEqual(denied.exception.code, "native_workspace_denied")
+        self.assertEqual(methods, ["GET", "GET"])
 
     def test_native_workspace_handshake_scope_and_login(self):
         cwd, data, _ = self.native_fixture()
