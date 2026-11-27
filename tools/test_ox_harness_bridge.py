@@ -7,6 +7,8 @@ fed recorded event shapes.
 """
 
 import importlib.util
+import io
+import itertools
 import base64
 import hashlib
 import http.client
@@ -395,6 +397,64 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
             finally:
                 conn.close()
                 release.touch()
+
+    def test_terminal_chat_shares_one_reply_and_resumes_without_resending_history(self):
+        cli = [sys.executable, str(ROOT / "ox-harness-bridge.py")]
+        endpoint = f"http://127.0.0.1:{self.port}"
+        env = {**os.environ, "OX_BRIDGE_TOKEN": self.token}
+
+        def run(args, text):
+            return subprocess.run([*cli, *args], input=text, capture_output=True, text=True,
+                                  env=env, timeout=12)
+
+        prompt = "第一行\n第二行"
+        first = run(["--chat", endpoint, "--harness", "fake", "--share"], prompt)
+        self.assertEqual((first.returncode, first.stdout), (0, f"fake:{prompt}\n"), first.stderr)
+        sid = next(line.split()[1] for line in first.stderr.splitlines() if line.startswith("会话 "))
+        code = next(line.split()[1] for line in first.stderr.splitlines() if line.startswith("观看码 "))
+        viewer = run(["--watch", endpoint], code)
+        self.assertEqual((viewer.returncode, viewer.stdout), (0, first.stdout), viewer.stderr)
+        self.assertIn("[工具完成] echo", viewer.stderr)
+        resumed = run(["--chat", endpoint, "--resume", sid], "下一条")
+        self.assertEqual((resumed.returncode, resumed.stdout), (0, "fake:下一条\n"), resumed.stderr)
+        self.assertNotIn("观看码", resumed.stderr)
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 2)
+        invalid = run(["--chat", endpoint, "--resume", "../bad"], "keep")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 2)
+
+    def test_chat_approval_uses_source_terminal_and_denies_piped_input(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        uri = f"http://127.0.0.1:{self.port}"
+        args = bridge.parse_args(["--chat", uri, "--harness", "agy", "--model", "fixture-model"])
+        with self.executable_fixture("agy-terminal", ACP_FIXTURE):
+            for stream in (Keyboard("approve fixture\ny\n"), io.StringIO("reject fixture")):
+                answer, status = io.StringIO(), io.StringIO()
+                bridge.chat_from_terminal(args, self.token, stream, answer, status)
+                self.assertIn("你好", answer.getvalue())
+                self.assertIn("demo.txt" if stream.isatty() else "已拒绝", status.getvalue())
+
+    def test_terminal_sender_reconnects_from_last_event_without_a_second_turn(self):
+        original = bridge.Handler.send_event_stream
+        connections = []
+        def interrupt_first(handler, lines, turn_id=None):
+            connections.append(handler.path)
+            if len(connections) == 1:
+                lines = itertools.islice(lines, 1)
+            original(handler, lines, turn_id)
+
+        sid = self.create()["session_id"]
+        args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid])
+        answer = io.StringIO()
+        with mock.patch.object(bridge.Handler, "send_event_stream", interrupt_first):
+            bridge.chat_from_terminal(args, self.token, io.StringIO("重连"), answer, io.StringIO())
+        self.assertEqual(answer.getvalue(), "fake:重连\n")
+        self.assertEqual(len(connections), 2)
+        self.assertTrue(connections[1].endswith("?after=1"))
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
 
     def test_viewing_code_streams_one_turn_without_granting_actions(self):
         sid = self.create()["session_id"]

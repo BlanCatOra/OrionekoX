@@ -2392,8 +2392,7 @@ class SessionOperationError(Exception):
         self.code = code
 
 
-def watch_event(line: bytes) -> bytes:
-    event = json.loads(line)
+def public_turn_event(event):
     kind = event.get("type")
     public = {"seq": event["event_seq"], "type": "update"}
     if kind in ("text", "delta", "thinking", "done"):
@@ -2411,7 +2410,11 @@ def watch_event(line: bytes) -> bytes:
         public["type"] = "permission"
     elif kind == "error":
         public["type"] = "error"
-    return (json.dumps(public, ensure_ascii=False) + "\n").encode()
+    return public
+
+
+def watch_event(line: bytes) -> bytes:
+    return (json.dumps(public_turn_event(json.loads(line)), ensure_ascii=False) + "\n").encode()
 
 
 class TurnReplay:
@@ -3091,86 +3094,251 @@ def terminal_text(value):
     return "".join(char for char in value if char in "\n\t" or char.isprintable())
 
 
+class TerminalReply:
+    def __init__(self, output, status):
+        self.output, self.status = output, status
+        self.digest = hashlib.sha256()
+        self.length = 0
+        self.thinking = False
+
+    def write(self, event):
+        kind, text = event.get("type"), event.get("text", "")
+        if not isinstance(text, str):
+            raise ValueError("主机事件文本无效")
+        if self.thinking and kind not in ("thinking", "update"):
+            print(file=self.status, flush=True)
+            self.thinking = False
+        if kind == "text":
+            self.digest.update(text.encode())
+            self.length += len(text)
+            print(terminal_text(text), file=self.output, end="", flush=True)
+        elif kind == "thinking":
+            if not self.thinking:
+                print("[思考] ", file=self.status, end="")
+                self.thinking = True
+            print(terminal_text(text), file=self.status, end="", flush=True)
+        elif kind in ("tool_call", "tool_result"):
+            label = "工具调用" if kind == "tool_call" else ("工具失败" if event.get("failed") else "工具完成")
+            print(f"\n[{label}] {terminal_text(str(event.get('name', '')))}", file=self.status, flush=True)
+        elif kind == "permission":
+            print("\n[等待审批]", file=self.status, flush=True)
+        elif kind == "error":
+            raise ValueError("源端本轮回复失败")
+        elif kind == "done":
+            if text:
+                if hashlib.sha256(text[:self.length].encode()).digest() == self.digest.digest():
+                    self.output.write(terminal_text(text[self.length:]))
+                else:
+                    self.output.write("\n[最终回复]\n" + terminal_text(text))
+            print(file=self.output, flush=True)
+            return True
+        return False
+
+
+@contextmanager
+def terminal_request(uri, token, method, path, body=None):
+    connect = http.client.HTTPSConnection if uri.scheme == "https" else http.client.HTTPConnection
+    with closing(connect(uri.hostname, uri.port, timeout=15)) as connection:
+        connection.request(method, uri.path.rstrip("/") + path,
+                           json.dumps(body) if body is not None else None,
+                           {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        with connection.getresponse() as response:
+            yield response
+
+
+def terminal_events(response):
+    if response.getheader("Content-Type", "").split(";")[0].strip() != "application/x-ndjson":
+        raise ValueError("响应缺少主机事件流")
+    while True:
+        line = response.readline(16 * 1024 * 1024 + 1)
+        if len(line) > 16 * 1024 * 1024:
+            raise ValueError("单条事件超过读取上限")
+        if not line.endswith(b"\n"):
+            return
+        if line.strip():
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError("主机事件格式无效")
+            yield event
+
+
 def watch_from_terminal(endpoint, token, code, output, status):
     uri = validated_endpoint(endpoint, token)
     code = code.strip().upper().replace("-", "")
     if not re.fullmatch(r"[A-Z2-7]{12}", code):
         raise ValueError("请输入 12 位观看码")
-    cursor = 0
-    rendered = hashlib.sha256()
-    rendered_chars = 0
-    showing_thought = False
-    retries = 0
+    cursor = retries = 0
+    reply = TerminalReply(output, status)
     while True:
-        connect = http.client.HTTPSConnection if uri.scheme == "https" else http.client.HTTPConnection
-        connection = connect(uri.hostname, uri.port, timeout=15)
         try:
-            connection.request("POST", uri.path.rstrip("/") + "/v1/watch",
-                               json.dumps({"code": code, "after": cursor}),
-                               {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-            response = connection.getresponse()
-            if response.status != 200:
-                message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
-                           409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
-                raise ValueError(message.get(response.status, f"主机返回 HTTP {response.status}"))
-            if response.getheader("Content-Type", "").split(";")[0].strip() != "application/x-ndjson":
-                raise ValueError("响应缺少主机事件流")
-            while True:
-                line = response.readline(16 * 1024 * 1024 + 1)
-                if not line:
-                    break
-                if len(line) > 16 * 1024 * 1024:
-                    raise ValueError("单条事件超过读取上限")
-                if not line.endswith(b"\n"):
-                    break
-                if not line.strip():
-                    continue
-                event = json.loads(line)
-                if not isinstance(event, dict) or type(event.get("seq")) is not int or event["seq"] != cursor + 1:
-                    raise ValueError("主机事件序号不连续")
-                cursor += 1
-                retries = 0
-                kind = event.get("type")
-                text = event.get("text", "")
-                if not isinstance(text, str):
-                    raise ValueError("主机事件文本无效")
-                if showing_thought and kind not in ("thinking", "update"):
-                    print(file=status, flush=True)
-                    showing_thought = False
-                if kind == "text":
-                    rendered.update(text.encode())
-                    rendered_chars += len(text)
-                    print(terminal_text(text), file=output, end="", flush=True)
-                elif kind == "thinking":
-                    if not showing_thought:
-                        print("[思考] ", file=status, end="")
-                        showing_thought = True
-                    print(terminal_text(text), file=status, end="", flush=True)
-                elif kind in ("tool_call", "tool_result"):
-                    label = "工具调用"
-                    if kind == "tool_result":
-                        label = "工具失败" if event.get("failed") else "工具完成"
-                    print(f"\n[{label}] {terminal_text(str(event.get('name', '')))}", file=status, flush=True)
-                elif kind == "permission":
-                    print("\n[等待审批]", file=status, flush=True)
-                elif kind == "error":
-                    raise ValueError("源端本轮回复失败")
-                elif kind == "done":
-                    if text:
-                        if hashlib.sha256(text[:rendered_chars].encode()).digest() == rendered.digest():
-                            output.write(terminal_text(text[rendered_chars:]))
-                        else:
-                            output.write("\n[最终回复]\n" + terminal_text(text))
-                    print(file=output, flush=True)
-                    return
+            with terminal_request(uri, token, "POST", "/v1/watch", {"code": code, "after": cursor}) as response:
+                if response.status != 200:
+                    message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
+                               409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
+                    raise ValueError(message.get(response.status, f"主机返回 HTTP {response.status}"))
+                for event in terminal_events(response):
+                    if type(event.get("seq")) is not int or event["seq"] != cursor + 1:
+                        raise ValueError("主机事件序号不连续")
+                    cursor += 1
+                    retries = 0
+                    if reply.write(event):
+                        return
         except (OSError, http.client.HTTPException):
             pass
-        finally:
-            connection.close()
         retries += 1
         if retries > 3:
             raise ValueError("连接已中断，请确认主机在线后重新观看")
         time.sleep(0.25 * retries)
+
+
+def check_chat_response(response, expected):
+    if response.status != expected:
+        if response.status == 400:
+            raw = response.read(2049)
+            try:
+                detail = json.loads(raw) if len(raw) <= 2048 else {}
+            except (ValueError, UnicodeError):
+                detail = {}
+            if isinstance(detail, dict) and isinstance(detail.get("error"), str):
+                raise ValueError("主机拒绝请求：" + terminal_text(detail["error"][:512]))
+        messages = {401: "主机令牌无效", 404: "主机找不到当前会话或轮次",
+                    409: "会话正在使用或早期事件已移出回放"}
+        raise ValueError(messages.get(response.status, f"主机返回 HTTP {response.status}"))
+
+
+def terminal_json(uri, token, method, path, body=None, expected=200):
+    with terminal_request(uri, token, method, path, body) as response:
+        check_chat_response(response, expected)
+        data = response.read(64 * 1024 + 1)
+        if len(data) > 64 * 1024:
+            raise ValueError("主机回执超过上限")
+        record = json.loads(data)
+        if not isinstance(record, dict):
+            raise ValueError("主机回执格式无效")
+        return record
+
+
+def terminal_approval(uri, token, sid, event, input_stream, status):
+    approval = event.get("approval_id")
+    if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{32}", approval):
+        raise ValueError("审批标识无效")
+    allow = False
+    if input_stream.isatty():
+        print(terminal_text(str(event.get("title", ""))), file=status)
+        print(terminal_text(str(event.get("detail", ""))), file=status)
+        print("允许本次工具调用？[y/N] ", end="", file=status, flush=True)
+        allow = input_stream.readline().strip().lower() == "y"
+    else:
+        print("已拒绝需要交互审批的工具调用", file=status, flush=True)
+    path = f"/v1/sessions/{sid}/permissions/{approval}"
+    body = {"decision": "allow_once" if allow else "reject"}
+    # Host 以审批 ID 和决定去重。重试相同决定可以取得已送达的回执。
+    for attempt in range(2):
+        try:
+            with terminal_request(uri, token, "POST", path, body) as response:
+                if response.status == 409:
+                    print("本次审批已结束", file=status, flush=True)
+                    return
+                check_chat_response(response, 200)
+                return
+        except (OSError, http.client.HTTPException):
+            if attempt:
+                print("主机尚未确认审批结果", file=status, flush=True)
+                raise
+
+
+def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status):
+    route = f"/v1/sessions/{sid}/turns"
+    turn = None
+    cursor = retries = 0
+    reply = TerminalReply(output, status)
+    try:
+        while True:
+            if turn is None:
+                request = terminal_request(uri, token, "POST", route, {
+                    "text": prompt, "resume_event_stream": True, "interactive_permissions": True,
+                })
+            else:
+                request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}")
+            try:
+                with request as response:
+                    check_chat_response(response, 200)
+                    received = response.getheader("X-Ox-Turn-Id", "")
+                    if not re.fullmatch(r"[0-9a-f]{32}", received) or (turn and turn != received):
+                        raise ValueError("主机未确认轮次，请检查原会话")
+                    if turn is None:
+                        turn = received
+                        if share:
+                            try:
+                                grant = terminal_json(uri, token, "POST", f"{route}/{turn}/watch", {})
+                                code = grant.get("code")
+                                if not isinstance(code, str) or not re.fullmatch(r"[A-Z2-7]{12}", code):
+                                    raise ValueError("主机返回的观看码无效")
+                            except (ValueError, OSError, http.client.HTTPException):
+                                print("本轮观看码不可用，回复继续", file=status, flush=True)
+                            else:
+                                print(f"观看码 {code}", file=status, flush=True)
+                    for event in terminal_events(response):
+                        seq = event.get("event_seq")
+                        if event.get("session_id") != sid or type(seq) is not int or seq != cursor + 1:
+                            raise ValueError("主机事件的会话或序号不匹配")
+                        retries = 0
+                        cursor = seq
+                        if event.get("type") == "permission_request":
+                            terminal_approval(uri, token, sid, event, input_stream, status)
+                        elif event.get("type") == "error":
+                            raise ValueError(terminal_text(str(event.get("message") or "本轮回复失败")))
+                        elif reply.write(public_turn_event(event)):
+                            return
+            except BrokenPipeError:
+                raise
+            except (OSError, http.client.HTTPException):
+                if not turn:
+                    raise ValueError("主机未确认收件，请核对原会话后再发送") from None
+            retries += 1
+            if retries > 3:
+                raise ValueError("回复连接已中断")
+            time.sleep(0.25 * retries)
+    except KeyboardInterrupt:
+        if turn:
+            try:
+                terminal_json(uri, token, "DELETE", f"{route}/{turn}")
+            except (ValueError, OSError, http.client.HTTPException):
+                print("主机未确认停止，请检查原会话", file=status)
+        raise
+
+
+def chat_from_terminal(args, token, input_stream, output, status):
+    uri = validated_endpoint(args.chat, token)
+    sid = args.resume
+    if sid is not None and not SESSION_ID_RE.fullmatch(sid):
+        raise ValueError("请输入 Host 返回的会话 ID")
+    interactive = input_stream.isatty()
+    while True:
+        if interactive:
+            print("发送 › ", file=status, end="", flush=True)
+            prompt = input_stream.readline(MAX_TEXT + 2)
+        else:
+            prompt = input_stream.read(MAX_TEXT + 1)
+        if not prompt:
+            return
+        if interactive:
+            prompt = prompt.removesuffix("\n")
+        if len(prompt) > MAX_TEXT:
+            raise ValueError("消息超过主机长度上限")
+        if prompt.strip():
+            if sid is None:
+                data = terminal_json(uri, token, "POST", "/v1/sessions", {
+                    "harness": args.harness, "cwd": args.workdir or "", "model": args.model or "",
+                }, expected=201)
+                session = data.get("session")
+                sid = session.get("session_id") if isinstance(session, dict) else None
+                if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
+                    raise ValueError("主机未返回可接续的会话")
+                print(f"会话 {sid}", file=status, flush=True)
+            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status)
+        if not interactive:
+            return
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3547,14 +3715,13 @@ def advertise_lan(address: str, port: int):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="OrionekoX host-side harness bridge for Claude Code, "
-                    "CommandCode, OpenCode and OpenClaw.")
+        description="Run an OrionekoX Host, start a CLI conversation, or follow a shared reply.")
     parser.add_argument("--host", default="127.0.0.1",
                         help="bind address (default 127.0.0.1)")
     parser.add_argument("--advertise-lan", action="store_true",
                         help="announce the bridge using DNS-SD on the IPv4 interface selected by --host")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--workdir", default=str(Path.home() / "orionekox-harness"),
+    parser.add_argument("--workdir",
                         help="default working directory")
     parser.add_argument("--allow-root", action="append", default=None,
                         help="allowed working-directory root (repeatable; defaults to home)")
@@ -3571,7 +3738,13 @@ def parse_args(argv=None):
                         help="print the resolved token to stdout and exit")
     parser.add_argument("--connection-code", metavar="URL",
                         help="print a connection code for the phone and exit")
-    parser.add_argument("--watch", metavar="URL",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--chat", metavar="URL", help="send a prompt through the host or chat interactively")
+    parser.add_argument("--harness", choices=[name for name in HARNESSES if name != "generic"], help="backend for a new terminal chat")
+    parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
+    parser.add_argument("--share", action="store_true", help="print a viewing code for each terminal chat turn")
+    parser.add_argument("--model", help="model for a new terminal chat")
+    mode.add_argument("--watch", metavar="URL",
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
@@ -3587,7 +3760,15 @@ def parse_args(argv=None):
         if (address.is_loopback or address.is_multicast or address.is_reserved
                 or address in ipaddress.IPv4Network("0.0.0.0/8")):
             parser.error("--advertise-lan requires --host with a unicast LAN IPv4 address")
-    args.workdir = str(Path(args.workdir).expanduser())
+    if args.chat:
+        if bool(args.harness) == bool(args.resume):
+            parser.error("--chat requires exactly one of --harness or --resume")
+        if args.resume and (args.workdir or args.model):
+            parser.error("--resume uses the original working directory and model")
+    elif args.harness or args.resume or args.model or args.share:
+        parser.error("--harness, --resume, --model and --share require --chat")
+    else:
+        args.workdir = str(Path(args.workdir or Path.home() / "orionekox-harness").expanduser())
     if not args.allow_root:
         args.allow_root = [str(Path.home())]
     return args
@@ -3595,9 +3776,12 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if args.watch:
+    if args.watch or args.chat:
         try:
             token = load_token(args, create=False)
+            if args.chat:
+                chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr)
+                return 0
             if sys.stdin.isatty():
                 import getpass
                 code = getpass.getpass("观看码：")
@@ -3607,7 +3791,7 @@ def main(argv=None) -> int:
             return 0
         except KeyboardInterrupt:
             return 130
-        except (ValueError, OSError, EOFError) as exc:
+        except (ValueError, OSError, EOFError, http.client.HTTPException) as exc:
             log(str(exc))
             return 2
     if args.connection_code:
