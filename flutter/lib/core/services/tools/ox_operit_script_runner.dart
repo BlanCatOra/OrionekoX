@@ -31,11 +31,11 @@ class OxOperitScriptRunner {
     OxInstalledOperitPackage installed,
     OxOperitTool tool,
     Map<String, dynamic> arguments, {
-    OxOperitLinuxTrial? manualLinuxTrial,
+    OxOperitLinuxTrial? linuxRun,
+    void Function()? checkCurrent,
   }) async {
-    if (defaultTargetPlatform == TargetPlatform.linux &&
-        manualLinuxTrial == null) {
-      throw const FormatException('Linux 桌面工具可在工具包中手动试运行');
+    if (defaultTargetPlatform == TargetPlatform.linux && linuxRun == null) {
+      throw const FormatException('请从手动试运行或已授权的聊天调用执行 Linux 工具');
     }
     var current = store.currentInstallation(installed);
     if (current.needsIndexUpdate) {
@@ -55,7 +55,12 @@ class OxOperitScriptRunner {
     _validateArguments(registered, arguments);
     final parts = registered.name.split(':');
     final fields = current.package.environmentFor(registered.name);
-    final environment = manualLinuxTrial == null
+    if (linuxRun != null &&
+        checkCurrent != null &&
+        fields.values.any((field) => field.required)) {
+      throw const FormatException('此工具需要 Linux 无法提供的工具包配置');
+    }
+    final environment = linuxRun == null
         ? await store.environmentForRun(current, fields)
         : const <String, String>{};
     if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
@@ -68,9 +73,10 @@ class OxOperitScriptRunner {
             bytes,
             parts.first,
           );
-    if (manualLinuxTrial != null) {
+    if (linuxRun != null) {
       store.currentInstallation(current);
-      final raw = await manualLinuxTrial.run(
+      checkCurrent?.call();
+      final raw = await linuxRun.run(
         source: subpackage?.source ?? utf8.decode(bytes),
         tool: parts.last,
         arguments: arguments,
@@ -80,6 +86,7 @@ class OxOperitScriptRunner {
             : (name, remaining) => OxOperitToolPackageReader()
                   .readLinuxTrialModule(bytes, name, remaining),
       );
+      checkCurrent?.call();
       store.currentInstallation(current);
       // Keep bulky or deeply nested results compact when displaying them in Flutter.
       if (!raw.startsWith('"') &&

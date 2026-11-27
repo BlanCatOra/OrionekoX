@@ -73,7 +73,9 @@ Download/Operit2/backup/*.zip
 
 Linux 桌面支持预览和保存使用 JSON 或 HJSON 声明的独立脚本和 ToolPkg。Ox 从脚本开头的 METADATA 或 ToolPkg 的根清单读取声明。保存后可在「MCP 与技能」重新打开，查看包 ID、版本和子包工具。工具包保存在本机资料中，各 Agent 共用清单。
 
-在 Linux 上打开已保存的独立 `.js` 或 ToolPkg 子工具，点「试运行」，填入参数 JSON 后点「运行」。支持 JavaScript 计算、日期、包内 CommonJS 模块、Promise、`complete` 和 `Tools.System.sleep`。运行中可点「取消试运行」，或关闭工具包详情。脚本无法访问主机文件、环境变量、工具包配置、网络或外部程序。Linux 上的试运行由用户手动发起。
+在 Linux 上打开已保存的独立 `.js` 或 ToolPkg 子工具，点「试运行」，填入参数 JSON 后点「运行」。支持 JavaScript 计算、日期、包内 CommonJS 模块、Promise、`complete` 和 `Tools.System.sleep`。运行中可点「取消试运行」，或关闭工具包详情。脚本无法访问主机文件、环境变量、工具包配置、网络或外部程序。
+
+在工具包详情点「在对话中启用」，使用 API 服务商的 Agent 即可在普通聊天中调用该包的工具。首次启用默认逐次询问。聊天工具卡显示请求参数，批准后会把实际结果回传给模型。停用整个包可点「停用对话工具」，单个 Agent 可在自身工具设置中停用对应工具。需要必填包配置的工具在 Linux 不加入聊天；其余工具沿用试运行的参数、包内模块和资源限制。停止回复会终止该轮正在运行的脚本，替换包需重新启用。
 
 例如，在「时间」工具包中试运行 `format_time`，保留默认参数 `{}`，即可查看当前日期和 12 小时、24 小时两种时间格式。[Operit 时间工具](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/time.js)
 

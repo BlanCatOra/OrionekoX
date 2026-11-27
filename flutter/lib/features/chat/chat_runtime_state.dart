@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
@@ -20,6 +20,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
@@ -1052,6 +1053,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 在第一处异步等待之前生成：准备、请求、接收、持久化、完成与取消
   /// 全过程都由它标识。旧操作只能释放自己持有的令牌，不会清掉后来者。
   Object? _activeOperationToken;
+  OxOperitLinuxTrial? _activeOperitRun;
   bool _desktopSaving = false;
 
   /// 当前轮次的操作令牌（只读，供诊断与测试）。
@@ -5275,13 +5277,21 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       arguments = {...arguments, 'id': pet.appId};
     }
-    return providers.toolExecutor.execute(
-      callId: trace.callId,
-      toolName: trace.toolName,
-      arguments: arguments,
-      confirmed: confirmed,
-      context: context,
-    );
+    final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
+        ? OxOperitLinuxTrial() : null;
+    if (linuxRun != null) _activeOperitRun = linuxRun;
+    try {
+      return await providers.toolExecutor.execute(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        arguments: arguments,
+        confirmed: confirmed,
+        context: context,
+        linuxOperitRun: linuxRun,
+      );
+    } finally {
+      if (identical(_activeOperitRun, linuxRun)) _activeOperitRun = null;
+    }
   }
 
   void _updateToolTraceOutcome(
@@ -5340,6 +5350,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() {
+    _activeOperitRun?.cancel();
     _cancelContainerReplySave();
     _streamingTarget?._endRequest();
     final wasReplay = _harnessReplay != null;
@@ -5915,6 +5926,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _activeOperitRun?.cancel();
     _disposed = true;
     for (final item in _finishedWatches.values) {
       item.timer.cancel();

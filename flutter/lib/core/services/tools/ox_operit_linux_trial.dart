@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-/// One explicitly requested run of the bundled Linux interpreter.
+/// 单次 Linux 隔离解释器调用，供手动试运行和获准的聊天工具复用。
 class OxOperitLinuxTrial {
   OxOperitLinuxTrial() : _executable = bundledExecutable;
 
@@ -15,10 +15,13 @@ class OxOperitLinuxTrial {
 
   static String get bundledExecutable =>
       '${File(Platform.resolvedExecutable).parent.path}/libexec/ox-operit-worker';
-  static Future<bool> available() async =>
+  static bool get _supported =>
       Platform.isLinux &&
-      (Abi.current() == Abi.linuxX64 || Abi.current() == Abi.linuxArm64) &&
-      await File(bundledExecutable).exists();
+      (Abi.current() == Abi.linuxX64 || Abi.current() == Abi.linuxArm64);
+  static bool get installed =>
+      _supported && File(bundledExecutable).existsSync();
+  static Future<bool> available() async =>
+      _supported && await File(bundledExecutable).exists();
 
   final String _executable;
   Process? _process;
@@ -38,9 +41,9 @@ class OxOperitLinuxTrial {
     String? entry,
     Future<Uint8List?> Function(String name, int remaining)? readModule,
   }) async {
-    if (_cancelled) throw const FormatException('试运行已取消');
+    if (_cancelled) throw const FormatException('Operit 工具运行已取消');
     if (_started || !Platform.isLinux) {
-      throw const FormatException('无法启动此次 Linux 试运行');
+      throw const FormatException('无法启动此次 Linux 工具运行');
     }
     _started = true;
     if (utf8.encode(source).length > 96 * 1024 ||
@@ -57,7 +60,7 @@ class OxOperitLinuxTrial {
         environment: const {},
       );
     } on ProcessException {
-      throw const FormatException('无法启动随应用安装的 QuickJS 试运行程序');
+      throw const FormatException('无法启动随应用安装的 QuickJS 工具程序');
     }
     _process = process;
     var timedOut = false;
@@ -69,7 +72,7 @@ class OxOperitLinuxTrial {
     // A cancellation can close the pipe even if no writes are currently awaited.
     unawaited(process.stdin.done.catchError((Object _) {}));
     FormatException failure(int code) {
-      if (_cancelled) return const FormatException('试运行已取消');
+      if (_cancelled) return const FormatException('Operit 工具运行已取消');
       if (timedOut || code == 5 || code == -14 || code == -24) {
         return const FormatException('Operit 脚本执行超时');
       }
@@ -77,8 +80,8 @@ class OxOperitLinuxTrial {
         3 => '无法加载 ToolPkg 模块，请检查引用路径与包内文件',
         4 => 'Operit 工具返回了 Promise 拒绝',
         6 => '工具输出超过 24 KiB',
-        7 => '当前 Linux 系统无法建立试运行隔离环境',
-        8 => 'Linux 试运行无法读写工具包配置',
+        7 => '当前 Linux 系统无法建立工具隔离环境',
+        8 => 'Linux 工具无法读写工具包配置',
         _ => '运行失败，请检查脚本、参数、内存和所需的系统能力',
       });
     }
@@ -87,7 +90,7 @@ class OxOperitLinuxTrial {
     var requests = 0;
     String? result;
     try {
-      if (_cancelled) throw const FormatException('试运行已取消');
+      if (_cancelled) throw const FormatException('Operit 工具运行已取消');
       process.stdin.writeln(
         jsonEncode({
           'source': source,

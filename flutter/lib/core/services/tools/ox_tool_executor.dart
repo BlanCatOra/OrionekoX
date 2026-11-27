@@ -1,10 +1,19 @@
 import 'dart:async';
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 /// 发起工具调用的会话归属，由应用提供。
 typedef OxToolContext = ({String agentId, String sessionId});
+
+typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
+    {OxOperitLinuxTrial? linuxRun, void Function()? checkCurrent});
+
+class _ToolAuthorizationChanged implements Exception {
+  const _ToolAuthorizationChanged(this.reason);
+  final String reason;
+}
 
 /// 处理器已经执行并返回诊断信息，原样保留在本次调用的错误结果中。
 class OxToolExecutionError implements Exception {
@@ -75,7 +84,7 @@ class OxToolExecutor {
   OxToolExecutor({
     required OxToolRegistry registry,
     OxMcpChatTools? mcpTools,
-    Future<String> Function(OxToolSpec, Map<String, dynamic>)? operitHandler,
+    OxOperitToolHandler? operitHandler,
     this.agentDenyReason,
   })  : _registry = registry,
         _mcp = mcpTools,
@@ -84,7 +93,7 @@ class OxToolExecutor {
   final OxToolRegistry _registry;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
   final OxMcpChatTools? _mcp;
-  final Future<String> Function(OxToolSpec, Map<String, dynamic>)? _operit;
+  final OxOperitToolHandler? _operit;
 
   /// 内置工具处理器：工具名 → 执行函数。
   final _handlers =
@@ -124,6 +133,7 @@ class OxToolExecutor {
     Map<String, dynamic> arguments = const <String, dynamic>{},
     bool confirmed = false,
     OxToolContext? context,
+    OxOperitLinuxTrial? linuxOperitRun,
   }) async {
     final spec = _registry.byName(toolName);
     if (spec == null) {
@@ -170,8 +180,17 @@ class OxToolExecutor {
         error: 'Operit 工具执行环境未就绪',
       );
     }
+    void checkOperitAuthorization() {
+      final live = _registry.byName(toolName);
+      final reason = live?.source != OxToolSource.operit || live?.server != spec.server
+          ? '本轮请求中的工具已移除或更改'
+          : _registry.denyReason(toolName) ?? agentDenyReason?.call(toolName, context) ??
+              (!confirmed && _registry.needsConfirmation(toolName) ? '工具授权已改为需要确认' : null);
+      if (reason != null) throw _ToolAuthorizationChanged(reason);
+    }
     final handler = spec.source == OxToolSource.operit
-        ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args)
+        ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args,
+              linuxRun: linuxOperitRun, checkCurrent: checkOperitAuthorization)
         : _handlers[toolName];
     if (handler != null && spec.source != OxToolSource.mcp) {
       try {
@@ -182,6 +201,9 @@ class OxToolExecutor {
           ok: true,
           output: out,
         );
+      } on _ToolAuthorizationChanged catch (e) {
+        return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false,
+            error: e.reason, deniedReason: e.reason);
       } catch (e) {
         return OxToolExecutionResult(
           callId: callId,

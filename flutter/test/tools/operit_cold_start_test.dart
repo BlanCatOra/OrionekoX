@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -130,6 +132,31 @@ class _ArchiveReader {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Linux 首轮读取所选各旧包索引，保留 Agent 停用包的旧索引', () async {
+    final root = await Directory.systemTemp.createTemp(
+      'ox-linux-legacy-tools-',
+    );
+    addTearDown(() async {
+      debugDefaultTargetPlatformOverride = null;
+      await root.delete(recursive: true);
+    });
+    final store = OxOperitPackageStore(statePath: '${root.path}/state.json');
+    final tools = OxOperitChatTools(store, OxToolRegistry());
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final first = await _legacy(root, store, 'metric');
+    final second = await _legacy(root, store, 'paper');
+    final hidden = await _legacy(root, store, 'bound');
+    for (final p in [first, second, hidden]) {
+      tools.enable(p);
+    }
+    final disabled = tools.entriesFor(hidden).single.name;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    await tools.prepareDeclarations({disabled});
+    expect(store.find(first.key)!.needsIndexUpdate, isFalse);
+    expect(store.find(second.key)!.needsIndexUpdate, isFalse);
+    expect(store.find(hidden.key)!.needsIndexUpdate, isTrue);
+  });
 
   test(
     '旧包冷启动后的首个 Provider 请求含参数说明，只补当前 Agent 可用的包',

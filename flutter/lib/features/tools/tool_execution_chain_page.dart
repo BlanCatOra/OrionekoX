@@ -511,7 +511,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final tools = providers?.operitChatTools;
     final enable =
         runnable != null && tools != null && !tools.isEnabled(runnable);
-    final trialPackage = linuxTrialPackage ?? runnable;
+    final desktop = Theme.of(context).platform == TargetPlatform.linux;
+    final trialPackage = desktop ? linuxTrialPackage : runnable;
     OxOperitLinuxTrial? activeTrial;
     String? activeTool;
     var saving = false;
@@ -565,13 +566,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               if (linuxTrialPackage != null)
                 Text(
                   package.environment.isEmpty
-                      ? '试运行可执行 JavaScript 计算和包内模块。'
-                      : '试运行使用本轮参数和包内模块。工具包配置可在 Android 上使用。',
+                      ? '脚本可使用本轮参数和包内模块。'
+                      : 'Linux 脚本只使用本轮参数和包内模块。需要必填配置的工具可在 Android 上使用。',
                   style: t.typography.bodyMuted,
                 ),
               if (package.environment.isNotEmpty) ...[
                 SizedBox(height: t.spacing.sm),
-                if (runnable != null && tools != null)
+                if (runnable != null && tools != null && !desktop)
                   OxButton(label: '工具包配置', tone: OxButtonTone.secondary,
                     onPressed: saving ? null : () async {
                       try {
@@ -691,17 +692,17 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   ) async {
     final providers = widget.providers!;
     final platform = Theme.of(context).platform;
-    final canRun =
-        platform == TargetPlatform.android &&
-        OxOperitChatTools.supports(installed);
     final linuxTrial = platform == TargetPlatform.linux &&
         OxOperitChatTools.supports(installed) && await OxOperitLinuxTrial.available();
     if (!mounted || providers != widget.providers) return;
+    final canEnable = (platform == TargetPlatform.android || linuxTrial) &&
+        OxOperitChatTools.supportsChat(installed);
+    final enabled = providers.operitChatTools?.isEnabled(installed) == true;
     await _showOperitPackage(
       installed.package,
       action: '移除工具包',
       inDesktopLibrary: platform == TargetPlatform.linux,
-      runnable: canRun ? installed : null,
+      runnable: canEnable || enabled ? installed : null,
       linuxTrialPackage: linuxTrial ? installed : null,
       promptPackage: platform != TargetPlatform.linux &&
               installed.filename.toLowerCase().endsWith('.toolpkg')
@@ -758,7 +759,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           onTrialChanged(linuxTrial);
         }
         output = await OxOperitScriptRunner(store).run(
-          installed, tool, decoded, manualLinuxTrial: linuxTrial,
+          installed, tool, decoded, linuxRun: linuxTrial,
         );
       } finally {
         if (linuxTrial != null && identical(_linuxTrial, linuxTrial)) {
@@ -863,8 +864,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                       OxListTile(
                         title: installed.package.name,
                         trailing: Text(
-                          Theme.of(context).platform != TargetPlatform.linux &&
-                              widget.providers?.operitChatTools?.isEnabled(installed) == true
+                          widget.providers?.operitChatTools?.isEnabled(installed) == true
                               ? '对话已启用'
                               : '已保存',
                           style: t.typography.bodyMuted,

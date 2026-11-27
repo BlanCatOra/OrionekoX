@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
 
@@ -53,7 +56,7 @@ void main() {
     ),
   );
 
-  test('Linux 开启工具包或普通聊天调用不会启动脚本', () async {
+  test('Linux 原始 runner 需显式传入一次隔离执行实例', () async {
     final installed = await install(
       'paper.js',
       utf8.encode('${header}throw Error()'),
@@ -65,6 +68,97 @@ void main() {
       reason('手动'),
     );
   }, skip: !Platform.isLinux);
+
+  test('Linux 对话过滤必填包配置，手动试运行仍可使用包内默认值', () async {
+    final saved = await install(
+      'catalog.js',
+      utf8.encode(
+        '/* METADATA\n{"name":"catalog","env":[{"name":"LABEL","required":true}],'
+        '"tools":[{"name":"label"}]}\n*/\nexports.label = () => "本轮默认";',
+      ),
+    );
+    expect(OxOperitChatTools.supports(saved), isTrue);
+    expect(OxOperitChatTools.supportsChat(saved), isFalse);
+    final registry = OxToolRegistry();
+    final tools = OxOperitChatTools(store, registry);
+    expect(() => tools.enable(saved), throwsFormatException);
+    expect(registry.tools, isEmpty);
+    final text = await OxOperitScriptRunner(store).run(
+      saved,
+      saved.package.tools.single,
+      {},
+      linuxRun: OxOperitLinuxTrial.forExecutable(worker),
+    );
+    expect(text, '本轮默认');
+  }, skip: !hasWorker);
+
+  test('实际 Linux 计算沿用审批、Agent 授权、撤销和包替换', () async {
+    final current = await install(
+      'paper.js',
+      utf8.encode(
+        '${header}exports.count = async ({n}) => { await Tools.System.sleep(.35); return n * 6; };',
+      ),
+    );
+    final registry = OxToolRegistry();
+    final chat = OxOperitChatTools(store, registry);
+    // 复原同一包的已保存对话授权。测试 runner 的 worker 位于独立构建目录。
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    chat.enable(current);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final spec = registry.tools.single;
+    final executor = OxToolExecutor(
+      registry: registry,
+      operitHandler: chat.execute,
+      agentDenyReason: (_, ctx) =>
+          ctx?.agentId == 'paper' ? null : '此 Agent 已停用工具',
+    );
+    Future<OxToolExecutionResult> call({
+      bool approved = true,
+      String agent = 'paper',
+      OxOperitLinuxTrial? run,
+    }) => executor.execute(
+      callId: 'sample',
+      toolName: spec.name,
+      arguments: args,
+      confirmed: approved,
+      context: (agentId: agent, sessionId: agent),
+      linuxOperitRun: run ?? OxOperitLinuxTrial.forExecutable(worker),
+    );
+
+    expect((await call(approved: false)).needsConfirmation, isTrue);
+    expect((await call(agent: 'other')).denied, isTrue);
+    expect((await call()).output, '42');
+    final run = OxOperitLinuxTrial.forExecutable(worker);
+    final stopped = call(run: run);
+    await Future<void>.delayed(const Duration(milliseconds: 55));
+    run.cancel();
+    expect((await stopped).error, contains('取消'));
+    final revoked = call();
+    await Future<void>.delayed(const Duration(milliseconds: 65));
+    registry.setEnabled(spec.name, false);
+    final denied = await revoked;
+    expect(denied.denied, isTrue);
+    expect(denied.output, isEmpty);
+
+    registry.setEnabled(spec.name, true);
+    final replaced = call();
+    await Future<void>.delayed(const Duration(milliseconds: 65));
+    final next = File('${dir.path}/paper.js')
+      ..writeAsStringSync('${header}exports.count = () => 84;');
+    final draft = await store.prepare(
+      OxPickedFile(
+        path: next.path,
+        name: 'paper.js',
+        sizeBytes: next.lengthSync(),
+      ),
+    );
+    await store.install(draft, replaceDigest: current.sourceDigest);
+    final stale = await replaced;
+    expect(stale.ok, isFalse);
+    expect(stale.output, isEmpty);
+    chat.prune();
+    expect(registry.byName(spec.name), isNull);
+  }, skip: !hasWorker);
 
   test('已保存的 ToolPkg 按需加载相对模块与 JSON，校验输入并只显示结果', () async {
     final manifest = jsonEncode({
@@ -110,7 +204,7 @@ exports.count = async ({n}) => {
       installed,
       tool,
       values,
-      manualLinuxTrial: OxOperitLinuxTrial.forExecutable(worker),
+      linuxRun: OxOperitLinuxTrial.forExecutable(worker),
     );
     await expectLater(run({}), reason('缺少参数'));
     expect(jsonDecode(await run(args)), {'total': 42, 'cached': true});
@@ -128,7 +222,7 @@ exports.count = async ({n}) => {
       installed,
       installed.package.tools.single,
       args,
-      manualLinuxTrial: OxOperitLinuxTrial.forExecutable(worker),
+      linuxRun: OxOperitLinuxTrial.forExecutable(worker),
     );
     expect(text, '${'[' * 80}7${']' * 80}');
   }, skip: !hasWorker);
@@ -186,7 +280,7 @@ exports.count = async ({n}) => {
     await expectLater(
       OxOperitLinuxTrial.forExecutable(refused.path)
           .run(source: ' ' * (95 * 1024), tool: 'count', arguments: args),
-      reason('无法建立试运行隔离环境'),
+      reason('无法建立工具隔离环境'),
     );
   }, skip: !Platform.isLinux);
 

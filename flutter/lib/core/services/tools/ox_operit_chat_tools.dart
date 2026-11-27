@@ -1,3 +1,7 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
@@ -15,14 +19,27 @@ class OxOperitChatTools {
   /// 只有本次声明用到旧索引时，发送方才需要等待。
   Future<void>? prepareDeclarations(Set<String> disabledTools) {
     if (_pendingDigests.isEmpty) return null;
+    final packages = <String, String>{};
     for (final spec in registry.availableTo(disabledTools)) {
       if (spec.source != OxToolSource.operit) continue;
       final parts = spec.server.split(':');
       if (parts.length >= 3 && _pendingDigests[parts.first] == parts[1]) {
-        return _preparePackage(parts.first, parts[1]);
+        if (defaultTargetPlatform != TargetPlatform.linux) {
+          return _preparePackage(parts.first, parts[1]);
+        }
+        packages[parts.first] = parts[1];
       }
     }
-    return null;
+    if (packages.isEmpty) return null;
+    return _preparePackages(packages);
+  }
+
+  Future<void> _preparePackages(Map<String, String> packages) async {
+    for (final entry in packages.entries) {
+      if (_pendingDigests[entry.key] == entry.value) {
+        await _preparePackage(entry.key, entry.value);
+      }
+    }
   }
 
   Future<void> _preparePackage(String key, String digest) async {
@@ -97,7 +114,15 @@ class OxOperitChatTools {
 
   Iterable<OxToolSpec> configured(Iterable<OxToolSpec> specs) sync* {
     final packages = <String, OxInstalledOperitPackage?>{};
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
+    bool? installed;
     for (final spec in specs) {
+      if (linux &&
+          spec.source == OxToolSource.operit &&
+          (!(installed ??= OxOperitLinuxTrial.installed) ||
+              _requiredBindings.contains(spec.server))) {
+        continue;
+      }
       if (spec.source == OxToolSource.operit &&
           _requiredBindings.contains(spec.server)) {
         final parts = spec.server.split(':');
@@ -123,6 +148,17 @@ class OxOperitChatTools {
       .package
       .tools
       .any((tool) => OxOperitScriptRunner.canRun(package, tool));
+
+  static bool _chatTool(OxInstalledOperitPackage package, OxOperitTool tool) =>
+      OxOperitScriptRunner.canRun(package, tool) &&
+      (defaultTargetPlatform != TargetPlatform.linux ||
+          !package.package
+              .environmentFor(tool.name)
+              .values
+              .any((field) => field.required));
+
+  static bool supportsChat(OxInstalledOperitPackage package) =>
+      package.package.tools.any((tool) => _chatTool(package, tool));
 
   Iterable<OxToolSpec> entriesForKey(String key) => registry.tools.where(
     (spec) =>
@@ -156,10 +192,14 @@ class OxOperitChatTools {
 
   void enable(OxInstalledOperitPackage package) {
     final saved = store.currentInstallation(package);
-    if (!supports(saved)) throw const FormatException('工具包没有可执行的工具');
+    if (!supportsChat(saved)) throw const FormatException('工具包没有可用于对话的工具');
+    if (defaultTargetPlatform == TargetPlatform.linux &&
+        !OxOperitLinuxTrial.installed) {
+      throw const FormatException('当前安装没有可用的 Linux 工具执行程序');
+    }
     final fields = {
       for (final tool in saved.package.tools)
-        if (OxOperitScriptRunner.canRun(saved, tool))
+        if (_chatTool(saved, tool))
           for (final field in saved.package.environmentFor(tool.name).values)
             field.slot: field,
     };
@@ -174,7 +214,7 @@ class OxOperitChatTools {
       _pendingDigests[package.key] = package.sourceDigest;
     }
     for (final tool in package.package.tools) {
-      if (!OxOperitScriptRunner.canRun(package, tool)) continue;
+      if (!_chatTool(saved, tool)) continue;
       final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
       final digest = OxHarnessDigest.sha256Hex(binding).substring(0, 16);
       final alias = tool.name.replaceAll(RegExp('[^A-Za-z0-9_]'), '_');
@@ -227,7 +267,12 @@ class OxOperitChatTools {
     _refreshToolMetadata(checked.values.nonNulls);
   }
 
-  Future<String> execute(OxToolSpec spec, Map<String, dynamic> args) async {
+  Future<String> execute(
+    OxToolSpec spec,
+    Map<String, dynamic> args, {
+    OxOperitLinuxTrial? linuxRun,
+    void Function()? checkCurrent,
+  }) async {
     final parts = spec.server.split(':');
     final saved = parts.length >= 3 ? store.find(parts[0]) : null;
     if (saved == null || saved.sourceDigest != parts[1]) {
@@ -238,6 +283,26 @@ class OxOperitChatTools {
         .where((tool) => tool.name == name && !tool.advice)
         .firstOrNull;
     if (tool == null) throw const FormatException('工具已移除');
-    return OxOperitScriptRunner(store).run(saved, tool, args);
+    if (defaultTargetPlatform != TargetPlatform.linux) {
+      return OxOperitScriptRunner(store).run(saved, tool, args);
+    }
+    if (!_chatTool(saved, tool)) {
+      throw const FormatException('此工具需要 Linux 无法提供的工具包配置');
+    }
+    void validate() {
+      checkCurrent?.call();
+      if (registry.byName(spec.name)?.server != spec.server ||
+          registry.denyReason(spec.name) != null) {
+        throw const FormatException('此对话工具已停用或更改');
+      }
+    }
+
+    return OxOperitScriptRunner(store).run(
+      saved,
+      tool,
+      args,
+      linuxRun: linuxRun ?? OxOperitLinuxTrial(),
+      checkCurrent: validate,
+    );
   }
 }
