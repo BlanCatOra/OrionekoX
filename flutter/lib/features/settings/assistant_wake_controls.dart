@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/settings/assistant_wake_phrase_editor.dart';
 
 class OxAssistantWakeControls extends StatefulWidget {
   const OxAssistantWakeControls({super.key});
@@ -17,6 +18,7 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
     with WidgetsBindingObserver {
   OxWakeStatus? _status;
   bool _pending = false;
+  bool _needsRestart = false;
   int _refreshId = 0;
 
   @override
@@ -32,9 +34,16 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
   Future<void> _refresh() async {
     final id = ++_refreshId;
     final status = await OxSystemAssistant.getWakeStatus();
-    if (mounted && id == _refreshId && status != _status) {
-      setState(() => _status = status);
-    }
+    if (!mounted || id != _refreshId) return;
+    final needsRestart =
+        _needsRestart &&
+        status?.state != OxWakeState.starting &&
+        status?.state != OxWakeState.listening;
+    if (status == _status && needsRestart == _needsRestart) return;
+    setState(() {
+      _status = status;
+      _needsRestart = needsRestart;
+    });
   }
 
   @override
@@ -60,6 +69,13 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
     if (!accepted && _status?.reason == null) {
       OxToast.show(context, '请回到此页面后重试。');
     }
+  }
+
+  Future<void> _editPhrase(OxWakeStatus status) async {
+    final saved = await showOxWakePhraseEditor(context, status);
+    if (!mounted || saved == null) return;
+    setState(() => _needsRestart = true);
+    await _refresh();
   }
 
   @override
@@ -110,6 +126,14 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
                 style: theme.typography.bodyMuted,
               ),
             ),
+            if (_needsRestart)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  '唤醒词已保存，请重新开启监听。',
+                  style: theme.typography.bodyMuted,
+                ),
+              ),
             SizedBox(height: theme.spacing.sm),
             Wrap(
               spacing: theme.spacing.sm,
@@ -139,6 +163,14 @@ class _OxAssistantWakeControlsState extends State<OxAssistantWakeControls>
                         ? null
                         : () => _action(OxSystemAssistant.stopWakeListening),
                   ),
+                OxButton(
+                  label: '编辑称呼',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: _pending || starting
+                      ? null
+                      : () => _editPhrase(status),
+                ),
               ],
             ),
           ],

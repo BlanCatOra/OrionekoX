@@ -98,6 +98,8 @@ internal object OxWakeNotifications {
         if (current(id)) clearHit(context)
     }
 
+    fun allowPanel(args: Bundle?): Boolean = args?.getString(ARG_WAKE)?.let(::current) ?: true
+
     fun fallback(context: Context, id: String?) {
         if (id == null || !current(id)) return
         if (OxSystemAssistant.isLocked(context)) {

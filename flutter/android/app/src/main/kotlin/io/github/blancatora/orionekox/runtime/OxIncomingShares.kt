@@ -1,16 +1,22 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.net.Uri
+import android.os.CancellationSignal
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.security.MessageDigest
 
 /** 待确认的系统分享仅保存在本设备。源应用的 URI 和临时授权不进入队列。 */
 internal object OxIncomingShares {
     const val CHANNEL = "orionekox/incoming_share"
     const val OPEN = "io.github.blancatora.orionekox.OPEN_SHARED_DRAFT"
+    // 与消息的附件数量上限一致。每个文件由 OxPickedAttachment 按读到的字节限量。
+    const val MAX_FILES = 8
+    enum class Admission { Added, Duplicate, Full }
 
     private fun journal(context: Context) = AtomicFile(File(context.noBackupFilesDir, "incoming-chat-shares.json"))
 
@@ -33,30 +39,30 @@ internal object OxIncomingShares {
     }
 
     @Synchronized
-    fun add(context: Context, share: JSONObject): Boolean {
+    fun add(context: Context, share: JSONObject): Admission {
         val state = read(context)
         val items = state.optJSONArray("queue") ?: JSONArray()
         for (i in 0 until items.length()) {
             val other = items.getJSONObject(i)
-            if (other.getString("id") == share.getString("id") ||
-                listOf("text", "name", "mime", "sha256", "error").all { other.optString(it) == share.optString(it) }) {
-                discardFile(context, share)
-                return true
+            if (other.getString("id") == share.getString("id") || samePayload(other, share)) {
+                val retained = fileEntries(other).map { it.getString("path") }.toSet()
+                discardFiles(context, share, retained)
+                return Admission.Duplicate
             }
         }
         if (state.optString("finished") == share.getString("id")) {
-            discardFile(context, share)
-            return true
+            discardFiles(context, share)
+            return Admission.Duplicate
         }
-        if (items.length() >= 8) return false
+        if (items.length() >= 8) return Admission.Full
         write(context, state, items.put(share))
-        return true
+        return Admission.Added
     }
 
     @Synchronized
     fun next(context: Context): Map<String, Any>? {
         val item = read(context).optJSONArray("queue")?.optJSONObject(0) ?: return null
-        return item.keys().asSequence().associateWith { item.get(it) }
+        return channelRecord(item)
     }
 
     @Synchronized
@@ -67,7 +73,7 @@ internal object OxIncomingShares {
         if (item.optString("id") != id) return false
         items.remove(0)
         write(context, state.put("finished", id), items)
-        if (!keepFile) discardFile(context, item)
+        if (!keepFile) discardFiles(context, item)
         return true
     }
 
@@ -81,13 +87,56 @@ internal object OxIncomingShares {
             if (item.getString("id") == id) {
                 items.remove(i)
                 write(context, state, items)
-                discardFile(context, item)
+                discardFiles(context, item)
                 return
             }
         }
     }
 
-    fun discardFile(context: Context, item: JSONObject) {
-        if (item.has("path")) OxPickedAttachment.discard(context, File(item.getString("path")))
+    fun stageFiles(context: Context, uris: List<Uri>, fallbackMime: String, cancel: CancellationSignal): List<JSONObject> {
+        require(uris.size in 1..MAX_FILES)
+        val copies = mutableListOf<File>()
+        try {
+            return uris.map { uri ->
+                cancel.throwIfCanceled()
+                val mime = try { context.contentResolver.getType(uri) } catch (_: Exception) { null }
+                val sha = MessageDigest.getInstance("SHA-256")
+                val file = OxPickedAttachment.copy(context, uri, sha, cancel)
+                copies.add(file)
+                cancel.throwIfCanceled()
+                JSONObject().put("path", file.path).put("name", file.name).put("bytes", file.length())
+                    .put("mime", mime ?: fallbackMime).put("sha256", sha.digest().joinToString("") { "%02x".format(it) })
+            }
+        } catch (error: Exception) {
+            for (file in copies) OxPickedAttachment.discard(context, file)
+            throw error
+        }
+    }
+
+    private fun fileEntries(item: JSONObject): List<JSONObject> {
+        if (!item.has("files")) return if (item.has("path")) listOf(item) else emptyList()
+        val files = item.getJSONArray("files")
+        return List(files.length(), files::getJSONObject)
+    }
+
+    fun samePayload(first: JSONObject, second: JSONObject): Boolean {
+        fun signature(item: JSONObject) = fileEntries(item).map { entry ->
+            listOf("name", "mime", "sha256", "bytes").map { entry.optString(it) }
+        }
+        return first.optString("text") == second.optString("text") &&
+            first.optString("error") == second.optString("error") && signature(first) == signature(second)
+    }
+
+    fun channelRecord(item: JSONObject): Map<String, Any> {
+        fun fields(value: JSONObject) = value.keys().asSequence().associateWith { value.get(it) }
+        val record = fields(item)
+        return if (item.has("files")) record + ("files" to fileEntries(item).map(::fields)) else record
+    }
+
+    fun discardFiles(context: Context, item: JSONObject, retained: Set<String> = emptySet()) {
+        for (entry in fileEntries(item)) {
+            val path = entry.getString("path")
+            if (path !in retained) OxPickedAttachment.discard(context, File(path))
+        }
     }
 }

@@ -117,6 +117,9 @@ abstract class StageWakeModel : DefaultTask() {
             ?: throw GradleException("The official test keyword 文森特卡索 is missing.")
         destination.resolve("keywords.txt").writeText(keyword + "\n")
         model.resolve("test_wavs/3.wav").copyTo(destination.resolve("probe.wav"), overwrite = true)
+        val alternate = model.resolve("test_wavs/5.wav")
+        val alternateProbe = destination.resolve("probe-alternate.wav")
+        if (alternate.isFile) alternate.copyTo(alternateProbe, overwrite = true) else alternateProbe.delete()
     }
 }
 

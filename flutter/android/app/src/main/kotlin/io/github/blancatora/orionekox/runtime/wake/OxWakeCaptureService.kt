@@ -24,7 +24,7 @@ class OxWakeCaptureService : Service() {
     private var job: Capture? = null
     private var modeListener: AudioManager.OnModeChangedListener? = null
 
-    private class Capture(val id: Int, val startId: Int) {
+    private class Capture(val id: Int, val startId: Int, val phrase: OxWakePhrase) {
         val active = AtomicBoolean(true)
     }
 
@@ -70,7 +70,8 @@ class OxWakeCaptureService : Service() {
     }
 
     private fun startCapture(id: Int, startId: Int) {
-        if (!OxWakeRuntime.connect(this, id)) {
+        val phrase = OxWakeRuntime.connect(this, id)
+        if (phrase == null) {
             if (job == null) {
                 // 停止发生在服务创建前时仍须处理本次前台启动请求。
                 runCatching { promote(id) }
@@ -80,7 +81,7 @@ class OxWakeCaptureService : Service() {
             return
         }
         job?.active?.set(false)
-        val capture = Capture(id, startId)
+        val capture = Capture(id, startId, phrase)
         job = capture
         try {
             promote(id)
@@ -126,7 +127,7 @@ class OxWakeCaptureService : Service() {
         try {
             reason = interrupted()
             if (capture.active.get() && reason == null) {
-                OxWakeModel.create(assets).use { engine ->
+                OxWakeModel.create(this, capture.phrase).use { engine ->
                     reason = interrupted()
                     if (capture.active.get() && reason == null) {
                         withRecorder { input ->
@@ -160,6 +161,9 @@ class OxWakeCaptureService : Service() {
                     }
                 }
             }
+        } catch (_: OxWakeEngineError) {
+            next = "error"
+            reason = "engineUnavailable"
         } catch (_: Exception) {
             next = "error"
             reason = if (OxWakeModel.available(this)) "audioUnavailable" else "engineUnavailable"

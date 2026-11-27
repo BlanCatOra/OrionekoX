@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
@@ -90,6 +92,7 @@ void main() {
     router.pushSubRoute(OxSubRouteId.systemAssistant);
     await tester.pumpAndSettle();
     expect(label('呼名唤醒'), findsNothing);
+    expect(label('编辑称呼'), findsNothing);
 
     native.wakeState = 'stopped';
     await native.notifyWakeStatus();
@@ -112,6 +115,130 @@ void main() {
     await tester.pumpAndSettle();
     expect(label('开启监听'), findsOneWidget);
     expect(native.wakeActions, ['startWakeListening', 'stopWakeListening']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  Future<void> tapVisible(WidgetTester tester, Finder control) async {
+    await tester.ensureVisible(control);
+    await tester.pumpAndSettle();
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openWakeEditor(WidgetTester tester) =>
+      tapVisible(tester, label('编辑称呼'));
+
+  OxButton saveWakeButton(WidgetTester tester) => tester.widget<OxButton>(
+    find.ancestor(of: label('保存唤醒词'), matching: find.byType(OxButton)),
+  );
+
+  testWidgets('唤醒词自动预览读音，晚到的自动结果不覆盖手填，保存后需重新开启监听', (tester) async {
+    native.wakeState = 'listening';
+    final lateAuto = Completer<Map<String, Object>>();
+    native.wakePreview = (phrase, pinyin) async =>
+        phrase == '重庆' && pinyin == null
+        ? lateAuto.future
+        : {'ok': true, 'phrase': phrase, 'pronunciation': pinyin ?? 'cháng ān'};
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    await openWakeEditor(tester);
+
+    final phrase = find.byType(EditableText).first;
+    final pronunciation = find.byType(EditableText).last;
+    String reading() =>
+        tester.widget<EditableText>(pronunciation).controller.text;
+    expect(reading(), 'cè shì cí');
+    expect(tester.widget<EditableText>(phrase).focusNode.hasFocus, isTrue);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'changan',
+        selection: TextSelection.collapsed(offset: 7),
+        composing: TextRange(start: 0, end: 7),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(native.wakePreviews, isEmpty);
+    await tester.enterText(phrase, '长安');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(reading(), 'cháng ān');
+    expect(saveWakeButton(tester).onPressed, isNotNull);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pump();
+    expect(
+      tester.widget<EditableText>(pronunciation).focusNode.hasFocus,
+      isTrue,
+    );
+
+    await tester.enterText(phrase, '重庆');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(saveWakeButton(tester).onPressed, isNull);
+    await tester.enterText(pronunciation, 'zhòng qìng');
+    await tester.pump(const Duration(milliseconds: 250));
+    lateAuto.complete({
+      'ok': true,
+      'phrase': '重庆',
+      'pronunciation': 'chóng qìng',
+    });
+    await tester.pumpAndSettle();
+    expect(reading(), 'zhòng qìng');
+    expect(native.wakePreviews, [
+      {'phrase': '长安'},
+      {'phrase': '重庆'},
+      {'phrase': '重庆', 'pinyin': 'zhòng qìng'},
+    ]);
+    expect(native.wakePhraseWrites, isEmpty);
+    await tapVisible(tester, label('保存唤醒词'));
+    expect(native.wakePhraseWrites.single.method, 'setWakePhrase');
+    expect(native.wakePhraseWrites.single.arguments, {
+      'phrase': '重庆',
+      'pinyin': 'zhòng qìng',
+    });
+    expect(label('「重庆」 · 已关闭'), findsOneWidget);
+    expect(label('唤醒词已保存，请重新开启监听。'), findsOneWidget);
+    expect(native.wakeActions, isEmpty);
+    await tapVisible(tester, label('开启监听'));
+    expect(label('唤醒词已保存，请重新开启监听。'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('退出编辑保留原唤醒词，确认恢复默认后等待重新开启监听', (tester) async {
+    native.wakeState = 'listening';
+    native.wakePhrase = '重庆';
+    native.wakePronunciation = 'zhòng qìng';
+    native.wakePreview = (_, _) async => {'ok': false, 'message': '请检查拼音的声调。'};
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+
+    await openWakeEditor(tester);
+    await tester.enterText(find.byType(EditableText).first, '草稿');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(label('请检查拼音的声调。'), findsOneWidget);
+    expect(saveWakeButton(tester).onPressed, isNull);
+    await tapVisible(tester, label('取消'));
+    expect(label('「重庆」 · 正在等待唤醒'), findsOneWidget);
+
+    await openWakeEditor(tester);
+    await tester.enterText(find.byType(EditableText).first, '关闭前的草稿');
+    await tapVisible(tester, find.bySemanticsLabel('关闭面板'));
+    expect(native.wakePhraseWrites, isEmpty);
+    expect(label('「重庆」 · 正在等待唤醒'), findsOneWidget);
+
+    await openWakeEditor(tester);
+    await tapVisible(tester, label('恢复默认'));
+    Finder dialogButton(String text) =>
+        find.descendant(of: find.byType(Dialog), matching: label(text));
+    await tapVisible(tester, dialogButton('取消'));
+    expect(native.wakePhraseWrites, isEmpty);
+    await tapVisible(tester, label('恢复默认'));
+    await tapVisible(tester, dialogButton('恢复默认'));
+    expect(native.wakePhraseWrites.single.method, 'resetWakePhrase');
+    expect(label('「测试词」 · 已关闭'), findsOneWidget);
+    expect(label('唤醒词已保存，请重新开启监听。'), findsOneWidget);
+    expect(native.wakeActions, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -329,8 +456,13 @@ class _AssistantChannel {
   final _pending = <Map<String, Object>>[];
   final returned = <String>[];
   final wakeActions = <String>[];
+  final wakePreviews = <Map<Object?, Object?>>[];
+  final wakePhraseWrites = <MethodCall>[];
+  Future<Map<String, Object>> Function(String, String?)? wakePreview;
   String? wakeState;
   String? wakeReason;
+  String wakePhrase = '测试词';
+  String wakePronunciation = 'cè shì cí';
   bool isDefault = false;
   int requests = 0;
   String? displayName;
@@ -361,8 +493,29 @@ class _AssistantChannel {
           return {
             'available': wakeState != null,
             'state': wakeState,
-            'wakePhrase': '测试词',
+            'wakePhrase': wakePhrase,
+            'wakePronunciation': wakePronunciation,
             'reason': wakeReason,
+          };
+        case 'previewWakePhrase':
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          wakePreviews.add(args);
+          return await wakePreview?.call(
+            args['phrase'] as String,
+            args['pinyin'] as String?,
+          );
+        case 'setWakePhrase':
+        case 'resetWakePhrase':
+          wakePhraseWrites.add(call);
+          final args = call.arguments as Map?;
+          wakePhrase = args?['phrase'] as String? ?? '测试词';
+          wakePronunciation = args?['pinyin'] as String? ?? 'cè shì cí';
+          wakeState = 'stopped';
+          wakeReason = null;
+          return {
+            'ok': true,
+            'phrase': wakePhrase,
+            'pronunciation': wakePronunciation,
           };
         case 'startWakeListening':
         case 'stopWakeListening':

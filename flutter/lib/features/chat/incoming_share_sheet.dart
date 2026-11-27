@@ -13,6 +13,7 @@ class OxIncomingShare {
     : id = data['id'] as String,
       text = data['text'] as String? ?? '',
       error = data['error'] as String?,
+      batch = data['batch'] == true,
       attachments = [
         for (final (i, file) in _files(data).indexed)
           OxChatAttachment.local(
@@ -49,6 +50,7 @@ class OxIncomingShare {
   final String id;
   final String text;
   final String? error;
+  final bool batch;
   final List<OxChatAttachment> attachments;
   final Map<String, int> _changed;
 
@@ -219,6 +221,15 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   bool _done = false;
   bool _openChat = true;
 
+  bool get _canMerge {
+    final share = widget.share;
+    if (share.batch &&
+        (share.error != null || (share.attachments.isNotEmpty && !_readable))) {
+      return false;
+    }
+    return share.text.isNotEmpty || _readable;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -249,7 +260,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
 
   void _merge() {
     final target = _target;
-    if (_done || target == null) return;
+    if (_done || target == null || !_canMerge) return;
     final share = widget.share;
     if (_readable && !share.hasReadableFiles) {
       setState(() {
@@ -284,7 +295,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
     final target = _target;
-    final content = share.text.isNotEmpty || _readable;
+    final content = _canMerge;
     final problem =
         share.error ??
         (share.attachments.isNotEmpty && !_readable

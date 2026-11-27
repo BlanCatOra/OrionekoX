@@ -171,6 +171,9 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
             "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
             "requestAddTile" -> OxAssistantTileService.requestAdd(activity) { result.success(it) }
             "getWakeStatus" -> result.success(OxWakeRuntime.status(activity))
+            "previewWakePhrase" -> result.success(OxWakeRuntime.editPhrase(activity, call.arguments, save = false))
+            "setWakePhrase" -> result.success(wakePermission.setPhrase(call.arguments))
+            "resetWakePhrase" -> result.success(wakePermission.resetPhrase())
             "startWakeListening" -> result.success(wakePermission.start())
             "pauseWakeListening" -> result.success(wakePermission.stop(true))
             "stopWakeListening" -> result.success(wakePermission.stop(false))

@@ -37,8 +37,12 @@ enum OxWakeState {
 typedef OxWakeStatus = ({
   OxWakeState state,
   String? wakePhrase,
+  String? wakePronunciation,
   String? reason,
 });
+
+typedef OxWakePhrase = ({String phrase, String pronunciation});
+typedef OxWakePhraseResult = ({OxWakePhrase? value, String? message});
 
 abstract final class OxSystemAssistant {
   static const channel = MethodChannel('orionekox/system-assistant');
@@ -92,6 +96,9 @@ abstract final class OxSystemAssistant {
       wakePhrase: data['wakePhrase'] is String
           ? data['wakePhrase'] as String
           : null,
+      wakePronunciation: data['wakePronunciation'] is String
+          ? data['wakePronunciation'] as String
+          : null,
       reason: data['reason'] is String ? data['reason'] as String : null,
     );
   }
@@ -104,6 +111,49 @@ abstract final class OxSystemAssistant {
 
   static Future<bool> stopWakeListening() async =>
       await _invoke<bool>('stopWakeListening') == true;
+
+  static Future<OxWakePhraseResult> previewWakePhrase(
+    String phrase, {
+    String? pinyin,
+  }) => _wakePhraseAction('previewWakePhrase', {
+    'phrase': phrase,
+    'pinyin': ?pinyin,
+  });
+
+  static Future<OxWakePhraseResult> setWakePhrase(
+    String phrase, {
+    String? pinyin,
+  }) =>
+      _wakePhraseAction('setWakePhrase', {'phrase': phrase, 'pinyin': ?pinyin});
+
+  static Future<OxWakePhraseResult> resetWakePhrase() =>
+      _wakePhraseAction('resetWakePhrase');
+
+  static Future<OxWakePhraseResult> _wakePhraseAction(
+    String method, [
+    Object? arguments,
+  ]) async {
+    final data = await _invoke<Map<Object?, Object?>>(method, arguments);
+    if (data
+        case {
+          'ok': true,
+          'phrase': final String phrase,
+          'pronunciation': final String pronunciation,
+        }
+        when phrase.isNotEmpty && pronunciation.isNotEmpty) {
+      return (
+        value: (phrase: phrase, pronunciation: pronunciation),
+        message: null,
+      );
+    }
+    final message = data?['message'];
+    return (
+      value: null,
+      message: message is String && message.isNotEmpty
+          ? message
+          : '暂时无法处理唤醒词，请重试。',
+    );
+  }
 
   static Future<OxAssistantActivation?> takePendingActivation() async {
     final data = await _invoke<Map<Object?, Object?>>('takePendingActivation');

@@ -2,11 +2,15 @@ package io.github.blancatora.orionekox.runtime.wake
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.UUID
 
-/** 使用实际实验 APK 的模型、JNI 和官方 PCM 验证正例及静音对照。 */
+/** 使用实验 APK 的 JNI、配置和官方 PCM 验证当前词及旧词排除。 */
 class OxWakeInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -17,28 +21,13 @@ class OxWakeInstrumentation : Instrumentation() {
         val report = Bundle()
         val result = try {
             check(OxWakeModel.available(targetContext))
-            val pcm = targetContext.assets.open("ox_wake/probe.wav").use { readPcm(it.readBytes()) }
-            val block = ShortArray(OxWakeModel.blockSamples)
-            val total = pcm.size + OxWakeModel.rate * 660 / 1000
-            var supplied = 0
-            var hit = false
-            OxWakeModel.create(targetContext.assets).use { engine ->
-                while (supplied < total && !hit) {
-                    val count = minOf(block.size, total - supplied)
-                    for (i in 0 until count) block[i] = pcm.getOrElse(supplied + i) { 0 }
-                    supplied += count
-                    hit = engine.accept(block, count)
-                }
+            val scratch = targetContext.cacheDir.resolve("wake-probe-${UUID.randomUUID()}")
+            check(scratch.mkdir())
+            try {
+                probe(scratch, report)
+            } finally {
+                scratch.deleteRecursively()
             }
-            check(hit) { "Official 3.wav did not detect the configured keyword." }
-            report.putInt("detected_after_sample", supplied)
-            OxWakeModel.create(targetContext.assets).use { engine ->
-                block.fill(0)
-                repeat(250) {
-                    check(!engine.accept(block, block.size)) { "Detected the keyword in silence." }
-                }
-            }
-            report.putString("wake_phrase", OxWakeModel.phrase)
             report.putBoolean("passed", true)
             Activity.RESULT_OK
         } catch (error: Throwable) {
@@ -47,6 +36,79 @@ class OxWakeInstrumentation : Instrumentation() {
             Activity.RESULT_CANCELED
         }
         finish(result, report)
+    }
+
+    private fun probe(scratch: File, report: Bundle) {
+        val context = object : ContextWrapper(targetContext) {
+            override fun getCacheDir(): File = scratch
+        }
+        val file = scratch.resolve("saved-phrase.json")
+        val store = OxWakePhrases(context.assets, file)
+        val original = store.read()
+        check(original.phrase == "文森特卡索" && original.pronunciation == "wén sēn tè kǎ suǒ")
+
+        val alternate = store.prepare(" 周望军 ", "zhōu wàng jūn")
+        check(alternate.keywordLine == "zh ōu w àng j ūn @周望军")
+        check(!file.exists() && store.read() == original)
+        store.save(alternate)
+        check(OxWakePhrases(context.assets, file).read() == alternate)
+        check(runCatching { store.prepare("周望军", "zhōu wàng") }.isFailure)
+        check(store.read() == alternate)
+        check(scratch.setWritable(false))
+        try {
+            check(runCatching { store.save(original) }.isFailure)
+            check(store.read() == alternate)
+        } finally {
+            check(scratch.setWritable(true))
+        }
+        store.save(store.default)
+        check(store.read() == original)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            check(store.prepare("文森特卡索", null) == original)
+            check(store.prepare("周望军", null) == alternate)
+            report.putBoolean("android_icu_checked", true)
+        }
+        report.putBoolean("configuration_checked", true)
+
+        val defaultPcm = assetPcm(context, "probe.wav")
+        val alternatePcm = assetPcm(context, "probe-alternate.wav")
+        val previous = scratch.resolve("ox-wake-engine/run-${UUID.randomUUID()}")
+        check(previous.mkdirs())
+        val unrelated = scratch.resolve("outside-wake-engine.txt")
+        unrelated.writeText("probe")
+        val originalHit = detect(context, original, defaultPcm)
+        val alternateHit = detect(context, alternate, alternatePcm)
+        check(originalHit != null) { "Official 3.wav did not detect the default keyword." }
+        check(alternateHit != null) { "Official 5.wav did not detect the alternate keyword." }
+        check(detect(context, alternate, defaultPcm) == null) { "The old keyword was still active." }
+        check(detect(context, original, alternatePcm) == null) { "The alternate keyword was active in the default profile." }
+        check(detect(context, alternate, ShortArray(OxWakeModel.rate * 5)) == null) { "Detected a keyword in silence." }
+        check(!previous.exists() && unrelated.isFile)
+        check(scratch.resolve("ox-wake-engine").list().orEmpty().isEmpty())
+        report.putBoolean("cleanup_checked", true)
+        report.putBoolean("old_phrase_excluded", true)
+        report.putInt("detected_after_sample", originalHit)
+        report.putInt("alternate_detected_after_sample", alternateHit)
+        report.putString("wake_phrase", original.phrase)
+        report.putString("alternate_phrase", alternate.phrase)
+    }
+
+    private fun assetPcm(context: Context, name: String): ShortArray =
+        context.assets.open("${OxWakeModel.assetsPath}/$name").use { readPcm(it.readBytes()) }
+
+    private fun detect(context: Context, phrase: OxWakePhrase, pcm: ShortArray): Int? {
+        val block = ShortArray(OxWakeModel.blockSamples)
+        val total = pcm.size + OxWakeModel.rate * 660 / 1000
+        var supplied = 0
+        OxWakeModel.create(context, phrase).use { engine ->
+            while (supplied < total) {
+                val count = minOf(block.size, total - supplied)
+                for (i in 0 until count) block[i] = pcm.getOrElse(supplied + i) { 0 }
+                supplied += count
+                if (engine.accept(block, count)) return supplied
+            }
+        }
+        return null
     }
 
     private fun readPcm(encoded: ByteArray): ShortArray {

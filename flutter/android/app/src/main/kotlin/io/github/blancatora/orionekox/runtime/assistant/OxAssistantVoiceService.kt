@@ -57,7 +57,7 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
-        showPanel = OxSystemAssistant.canOpen(context, source)
+        showPanel = OxSystemAssistant.canOpen(context, source) && OxWakeNotifications.allowPanel(args)
         setUiEnabled(showPanel)
     }
 
@@ -70,7 +70,7 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        if (!showPanel || !OxSystemAssistant.canOpen(context, source)) {
+        if (!showPanel || !OxSystemAssistant.canOpen(context, source) || !OxWakeNotifications.allowPanel(args)) {
             hide()
             return
         }

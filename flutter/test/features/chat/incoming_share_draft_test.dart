@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -559,6 +560,113 @@ void main() {
     expect(outcomes, [false, false]);
     await tester.pumpWidget(const SizedBox());
     router.dispose();
+  });
+
+  testWidgets('系统批量图片和文档按顺序加入指定会话，整批确认和失效处理保留草稿', (tester) async {
+    const channel = MethodChannel('orionekox/incoming_share');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final queue = <Map<String, Object?>>[];
+    final results = <(String, bool)>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'next':
+          return queue.firstOrNull;
+        case 'finish':
+          final args = call.arguments as Map;
+          expect(args['id'], queue.removeAt(0)['id']);
+          results.add((args['id'] as String, args['keepFile'] as bool));
+          return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+    );
+    final first = File('${directory.path}/截图一.png')..writeAsBytesSync(png);
+    final second = File('${directory.path}/截图二.png')..writeAsBytesSync(png);
+    final document = File('${directory.path}/说明.pdf')
+      ..writeAsStringSync('%PDF-1.7 sample');
+    final expiring = File('${directory.path}/临时.pdf')
+      ..writeAsStringSync('temporary copy');
+    Map<String, Object?> batch(String id, List<File> files) => {
+      'id': id,
+      'batch': true,
+      'text': '截图与说明',
+      'files': [
+        for (final file in files)
+          {
+            'path': file.path,
+            'name': file.uri.pathSegments.last,
+            'bytes': file.lengthSync(),
+            'mime': file.path.endsWith('.png') ? 'image/png' : 'application/pdf',
+          },
+      ],
+    };
+    Future<void> deliver(List<Map<String, Object?>> shares) async {
+      queue.addAll(shares);
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('available'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final router = OxRouter();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    final files = [first, second, document];
+    await deliver([
+      {'id': 'old', 'text': '旧版队首'},
+      batch('incoming-batch', files),
+    ]);
+    expect(find.text('旧版队首'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    final names = files.map((file) => file.uri.pathSegments.last).toList();
+    final rows = names.map((name) => tester.getTopLeft(find.text(name)).dy);
+    expect(rows.toList(), rows.toList()..sort());
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿');
+    await tester.tap(find.text('山野笔记').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('书桌笔记').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('追加到草稿'));
+    await tester.tap(find.text('追加到草稿'));
+    await tester.pumpAndSettle();
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n截图与说明');
+    expect(runtime.savedDraftOf('field'), '山野旧稿');
+    expect(runtime.pendingAttachments.map((file) => file.name), names);
+    expect(runtime.messagesOf('desk'), isEmpty);
+    expect(results, [('old', false), ('incoming-batch', true)]);
+
+    await deliver([batch('expiring-batch', [first, expiring])]);
+    expiring.deleteSync();
+    await tester.ensureVisible(find.text('追加到草稿'));
+    await tester.tap(find.text('追加到草稿'));
+    await tester.pumpAndSettle();
+    expect(find.text('文件已更改或无法读取，请重新分享。'), findsOneWidget);
+    expect(find.text('仅加入文字'), findsNothing);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n截图与说明');
+    expect(runtime.pendingAttachments.map((file) => file.name), names);
+    await tester.ensureVisible(find.text('取消'));
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(results.last, ('expiring-batch', false));
+    expect(files.every((file) => file.existsSync()), isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 }
 
