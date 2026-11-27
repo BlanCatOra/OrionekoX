@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -10,18 +9,52 @@ import 'package:ox_chat/ox_chat.dart';
 
 /// 记忆版本对比。
 ///
-/// 当前存储只保留每条记忆的最新内容，没有逐条版本链：原生
-/// `OxMemoryStore` 的 `previousSummary` 是压缩过程的中间产物，
-/// 不落盘也不按条保留。因此本页如实展示当前内容与更新时间，
-/// 并明确说明「无历史版本」，不编造 v1/v2 差异。
+/// Flutter 记忆文件保存各条记录的当前正文与更新时间。
 class MemoryDiffPage extends StatefulWidget {
-  const MemoryDiffPage({super.key, this.providers, this.memoryId});
+  const MemoryDiffPage({
+    super.key,
+    this.providers,
+    this.memoryId,
+    this.agentId,
+    this.layer,
+  });
+
+  final String? agentId;
+  final String? layer;
 
   /// 共享状态；传入后读真实记忆。
   final OxAppProviders? providers;
 
   /// 要查看的记忆 id；为空时取当前 Agent 的第一条。
   final String? memoryId;
+
+  static Future<void> showRecord(
+    BuildContext context,
+    OxAppProviders providers,
+    OxMemoryRecord record,
+  ) async {
+    await OxSheet.show<void>(
+      context,
+      title: '当前版本',
+      child: ListenableBuilder(
+        listenable: providers,
+        builder: (context, _) {
+          final current = providers.currentAgentId == record.agentId
+              ? providers.memoryStore
+                    .recordsForLink(
+                      record.agentId,
+                      id: record.id,
+                      layer: record.layer.key,
+                    )
+                    .singleOrNull
+              : null;
+          return current == null
+              ? const Text('这条记忆当前不可用。')
+              : _CurrentMemoryVersion(record: current);
+        },
+      ),
+    );
+  }
 
   @override
   State<MemoryDiffPage> createState() => _MemoryDiffPageState();
@@ -31,6 +64,14 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
   @override
   void initState() {
     super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(MemoryDiffPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.providers == oldWidget.providers) return;
+    oldWidget.providers?.removeListener(_onChanged);
     widget.providers?.addListener(_onChanged);
   }
 
@@ -48,14 +89,11 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
   OxMemoryRecord? get _record {
     final providers = widget.providers;
     if (providers == null) return null;
-    final records = providers.memoryStore.recordsOf(providers.currentAgentId);
-    if (records.isEmpty) return null;
-    final id = widget.memoryId;
-    if (id == null || id.isEmpty) return records.first;
-    for (final r in records) {
-      if (r.id == id) return r;
-    }
-    return null;
+    final owner = widget.agentId ?? providers.currentAgentId;
+    if (owner != providers.currentAgentId) return null;
+    return providers.memoryStore
+        .recordsForLink(owner, id: widget.memoryId, layer: widget.layer)
+        .singleOrNull;
   }
 
   @override
@@ -74,60 +112,14 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
         if (hasLive && record == null)
           OxCard(
             child: Text(
-              '当前 Agent 还没有记忆记录，无法对比版本。',
+              widget.memoryId == null
+                  ? '当前 Agent 还没有记忆记录，无法对比版本。'
+                  : '这条记忆当前不可用，无法对比版本。',
               style: t.typography.bodyMuted,
             ),
           )
         else if (record != null) ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: OxBadge(
-                          label: record.updatedAt.isEmpty
-                              ? '当前 · 时间未知'
-                              : '当前 · ${record.updatedAt}',
-                          tone: OxBadgeTone.success,
-                        ),
-                      ),
-                    ),
-                    OxCopyFeedbackButton(
-                      idleIcon: Icon(
-                        Icons.copy_rounded,
-                        size: 16,
-                        color: t.colors.contentSecondary,
-                      ),
-                      copiedIcon: Icon(
-                        Icons.check_rounded,
-                        size: 16,
-                        color: t.colors.statusSuccess,
-                      ),
-                      onCopy: () {
-                        Clipboard.setData(ClipboardData(text: record.content));
-                        OxToast.show(context, '已复制当前记忆内容');
-                      },
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.sm),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: t.colors.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: t.colors.borderDefault),
-                  ),
-                  child: Text(record.content, style: t.typography.mono),
-                ),
-              ],
-            ),
-          ),
+          OxCard(child: _CurrentMemoryVersion(record: record)),
           SizedBox(height: sp.md),
           OxCard(
             child: Row(
@@ -142,20 +134,7 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('无历史版本', style: t.typography.cardTitle),
-                      SizedBox(height: sp.xs),
-                      Text(
-                        '当前存储只保留每条记忆的最新内容，不保留逐条版本链，'
-                        '因此无法展示旧版本差异。修改记忆会直接覆盖原内容。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    ],
-                  ),
-                ),
+                Expanded(child: Text('无历史版本', style: t.typography.cardTitle)),
               ],
             ),
           ),
@@ -193,6 +172,62 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _CurrentMemoryVersion extends StatelessWidget {
+  const _CurrentMemoryVersion({required this.record});
+  final OxMemoryRecord record;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: OxBadge(
+                  label: record.updatedAt.isEmpty
+                      ? '当前 · 时间未知'
+                      : '当前 · ${record.updatedAt}',
+                  tone: OxBadgeTone.success,
+                ),
+              ),
+            ),
+            OxCopyFeedbackButton.clipboard(
+              textToCopy: record.content,
+              copiedLabel: '已复制当前记忆',
+              idleIcon: Icon(
+                Icons.copy_rounded,
+                size: 16,
+                color: t.colors.contentSecondary,
+              ),
+              copiedIcon: Icon(
+                Icons.check_rounded,
+                size: 16,
+                color: t.colors.statusSuccess,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: sp.sm),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: t.colors.surfaceSubtle,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: t.colors.borderDefault),
+          ),
+          child: Text(record.content, style: t.typography.mono),
+        ),
       ],
     );
   }

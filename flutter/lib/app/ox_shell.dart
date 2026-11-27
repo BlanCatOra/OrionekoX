@@ -12,6 +12,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
@@ -127,6 +128,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late bool _lastToolTerminal;
   late bool _wasOverlaySecondary;
   Widget? _cachedOverlayWidget;
+  final _searchHistory = Expando<PageStorageBucket>();
 
   @override
   void initState() {
@@ -759,7 +761,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     child: activeSub != null
                         ? _buildSubRoutePage(themedContext, activeSub)
                         : (widget.router.tab == OxMainTab.memory
-                            ? MemoryWorkbenchPage(providers: widget.providers)
+                            ? _memoryWorkbench()
                             : WorkspacePage(providers: widget.providers)),
                   );
                 } else if (_subRouteCtrl.value <= 0.001 &&
@@ -2511,12 +2513,42 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
+  Widget _memoryWorkbench() => MemoryWorkbenchPage(
+    providers: widget.providers,
+    onOpenSource: _openMemorySource,
+    onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
+  );
+
+  void _openMemorySource(OxMemoryRecord record) {
+    if (record.agentId != widget.providers.currentAgentId) return;
+    widget.router.pushSubRoute(
+      OxSubRouteId.memorySource,
+      targetId: record.id,
+      params: {'agent': record.agentId, 'layer': record.layer.key},
+    );
+  }
+
+  void _revealMemoryMessage(String agent, String session, String message) {
+    bool ownsSource() => widget.providers.currentAgentId == agent &&
+        _chatRuntime.sessions.any((s) => s.id == session && s.agentId == agent) &&
+        _chatRuntime.messagesOf(session).any((row) => row.id == message);
+    if (!ownsSource()) return;
+    _chatRuntime.switchSession(session);
+    widget.router.switchTab(OxMainTab.chat);
+    widget.router.popToRootOfTab();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _chatRuntime.activeSessionId == session && ownsSource()) {
+        _chatRuntime.revealMessage(message);
+      }
+    });
+  }
+
   Widget _buildSubRoutePage(BuildContext context, OxRouteEntry entry) {
     switch (entry.subRoute!) {
       case OxSubRouteId.providers:
         return ProvidersPage(providersState: widget.providers);
       case OxSubRouteId.memoryWorkbench:
-        return MemoryWorkbenchPage(providers: widget.providers);
+        return _memoryWorkbench();
       case OxSubRouteId.workspaceFiles:
         return WorkspacePage(providers: widget.providers);
       case OxSubRouteId.dataOverview:
@@ -2564,13 +2596,25 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.chatAttachments:
         return AttachmentsPage(runtime: _chatRuntime);
       case OxSubRouteId.memoryTimeline:
-        return MemoryTimelinePage(providers: widget.providers);
+        return MemoryTimelinePage(
+          providers: widget.providers, onOpenSource: _openMemorySource,
+        );
       case OxSubRouteId.memoryDiff:
-        return MemoryDiffPage(providers: widget.providers);
+        return MemoryDiffPage(
+          providers: widget.providers, memoryId: entry.targetId,
+          agentId: entry.params['agent'], layer: entry.params['layer'],
+        );
       case OxSubRouteId.memoryRecall:
-        return RecallTestPage(providers: widget.providers);
+        return RecallTestPage(
+          providers: widget.providers, onOpenSource: _openMemorySource,
+        );
       case OxSubRouteId.memorySource:
-        return MemorySourcePage(providers: widget.providers);
+        return MemorySourcePage(
+          providers: widget.providers, runtime: _chatRuntime,
+          memoryId: entry.targetId, agentId: entry.params['agent'], layer: entry.params['layer'],
+          onOpenMessage: _revealMemoryMessage,
+          onOpenVersions: (record) => MemoryDiffPage.showRecord(context, widget.providers, record),
+        );
       case OxSubRouteId.contextGovernance:
         return ContextGovernancePage(runtime: _chatRuntime);
       case OxSubRouteId.toolChain:
@@ -2719,6 +2763,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return NotificationsPage(providers: widget.providers);
       case OxSubRouteId.search:
         return SearchPage(
+          key: ValueKey((entry, widget.providers.currentAgentId)),
+          history: _searchHistory[entry] ??= PageStorageBucket(),
           providers: widget.providers,
           runtime: _chatRuntime,
           onNavigateHit: (hit) {
@@ -2738,7 +2784,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 }
                 widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
               case SearchScope.memory:
-                widget.router.pushSubRoute(OxSubRouteId.memoryWorkbench);
+                final record = hit.memory;
+                if (record != null) _openMemorySource(record);
               case SearchScope.file:
                 widget.router.switchTab(OxMainTab.life);
                 widget.router.popToRootOfTab();

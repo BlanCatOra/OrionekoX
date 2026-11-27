@@ -10,7 +10,9 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 /// 按更新时间倒序列出当前 Agent 的真实记忆记录；没有记录时显示空态，
 /// 不填演示条目。未传 providers 时保留原有演示数据。
 class MemoryTimelinePage extends StatefulWidget {
-  const MemoryTimelinePage({super.key, this.providers});
+  const MemoryTimelinePage({super.key, this.providers, this.onOpenSource});
+
+  final ValueChanged<OxMemoryRecord>? onOpenSource;
 
   /// 共享状态；传入后读真实记忆。
   final OxAppProviders? providers;
@@ -23,6 +25,14 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   @override
   void initState() {
     super.initState();
+    widget.providers?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(MemoryTimelinePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.providers == oldWidget.providers) return;
+    oldWidget.providers?.removeListener(_onChanged);
     widget.providers?.addListener(_onChanged);
   }
 
@@ -48,11 +58,20 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   List<OxMemoryRecord> get _records {
     final providers = widget.providers;
     if (providers == null) return const <OxMemoryRecord>[];
-    final list = providers.memoryStore
-        .recordsOf(providers.currentAgentId)
-        .toList();
-    list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    return list;
+    final records = providers.memoryStore.recordsOf(providers.currentAgentId);
+    final dated = [
+      for (final (index, record) in records.indexed)
+        (record: record, time: DateTime.tryParse(record.updatedAt), index: index),
+    ];
+    dated.sort((a, b) {
+      final first = a.time;
+      final second = b.time;
+      if (first == null && second != null) return 1;
+      if (first != null && second == null) return -1;
+      final order = second?.compareTo(first!) ?? 0;
+      return order == 0 ? a.index.compareTo(b.index) : order;
+    });
+    return [for (final row in dated) row.record];
   }
 
   @override
@@ -80,6 +99,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
             (r) => Padding(
               padding: EdgeInsets.only(bottom: sp.sm),
               child: OxCard(
+                onTap: widget.onOpenSource == null ? null : () => widget.onOpenSource!(r),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

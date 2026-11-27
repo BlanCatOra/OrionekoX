@@ -651,7 +651,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _sessionMessages[defaultId] = <OxChatMessage>[];
       activeSessionId = defaultId;
     }
-    _syncSelectionToAppProviders();
+    _syncSelectionToAppProviders(restoring: true);
     _resumeSavedHarnessTurn();
   }
 
@@ -996,10 +996,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void _syncSelectionToAppProviders() {
+  void _syncSelectionToAppProviders({bool restoring = false}) {
     if (sessions.isEmpty) return;
-    _appProviders?.setSession(activeSessionId);
-    _appProviders?.setAgent(activeSession.agentId);
+    _appProviders?.setChatSelection(
+      activeSessionId, activeSession.agentId, restoring: restoring,
+    );
   }
 
   void _seedDemoConversation() {

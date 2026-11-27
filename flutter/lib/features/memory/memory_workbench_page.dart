@@ -11,7 +11,16 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 enum _MemoryViewTab { library, recall, embedding }
 
 class MemoryWorkbenchPage extends StatefulWidget {
-  const MemoryWorkbenchPage({super.key, this.onJumpToSession, this.providers});
+  const MemoryWorkbenchPage({
+    super.key,
+    this.onJumpToSession,
+    this.providers,
+    this.onOpenSource,
+    this.onOpenTimeline,
+  });
+
+  final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final VoidCallback? onOpenTimeline;
 
   final void Function(String sessionId)? onJumpToSession;
   final OxAppProviders? providers;
@@ -52,6 +61,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   final TextEditingController _recallCtrl = TextEditingController();
   List<OxMemoryFtsHit> _recallHits = const <OxMemoryFtsHit>[];
   late String _shownAgentId;
+  String? _lastQuery;
+  int? _recallRevision;
 
   @override
   void initState() {
@@ -78,14 +89,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   void _onChanged() {
     if (!mounted) return;
-    setState(() {
-      if (_shownAgentId != _agentId) _resetRecall();
-    });
+    if (_shownAgentId != _agentId) {
+      setState(_resetRecall);
+    } else if (_lastQuery?.isNotEmpty == true && _recallRevision != _store?.revision) {
+      _runRecall(_lastQuery!);
+    } else {
+      setState(() {});
+    }
   }
 
   void _resetRecall() {
     _shownAgentId = _agentId;
     _recallHits = const [];
+    _lastQuery = null;
+    _recallRevision = null;
     _recallCtrl.clear();
   }
 
@@ -147,9 +164,6 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                   return;
                 }
                 providers?.notifyMemoryChanged();
-                if (agentId == _agentId && _recallCtrl.text.trim().isNotEmpty) {
-                  _runRecall();
-                }
                 Navigator.of(ctx).pop();
               }
 
@@ -260,8 +274,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
-  void _runRecall() {
-    final q = _recallCtrl.text.trim();
+  void _runRecall(String q) {
+    _lastQuery = q;
     final store = _store;
     if (store == null || q.isEmpty) {
       setState(() => _recallHits = const <OxMemoryFtsHit>[]);
@@ -269,11 +283,18 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     }
     try {
       final hits = store.search(_agentId, q);
+      _recallRevision = store.revision;
       setState(() => _recallHits = hits);
     } on OxMemoryStorageException catch (error) {
       setState(() => _recallHits = const []);
+      _recallRevision = store.revision;
       OxToast.show(context, error.message);
     }
+  }
+
+  void _openHit(OxMemoryFtsHit hit) {
+    final record = _store?.recordsForLink(_agentId, id: hit.id, layer: hit.layer).singleOrNull;
+    if (record != null) widget.onOpenSource?.call(record);
   }
 
   Future<void> _rebuildIndex() async {
@@ -303,13 +324,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
     return OxPageScaffold(
       title: '记忆系统',
-      trailing: OxButton(
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (widget.onOpenTimeline != null)
+          IconButton(
+            tooltip: '记忆时间线',
+            onPressed: widget.onOpenTimeline,
+            icon: const Icon(Icons.history_rounded),
+          ),
+        OxButton(
         label: '新增',
         icon: Icons.add_rounded,
         tone: OxButtonTone.primary,
         size: OxButtonSize.compact,
         onPressed: () => _openAddMemorySheet(),
-      ),
+      ),]),
       children: [
         if (storageError != null) ...[
           OxCard(child: Text(storageError, style: t.typography.bodyMuted)),
@@ -386,7 +414,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     subtitle:
                         '${_layerLabel(records[i].layer)} · ${records[i].sourceSession} · ${records[i].updatedAt}',
                     showDivider: i < records.length - 1,
-                    showChevron: true,
+                    showChevron: widget.onOpenSource == null,
+                    trailing: widget.onOpenSource == null ? null : IconButton(
+                      tooltip: '查看来源',
+                      icon: const Icon(Icons.manage_search_rounded),
+                      onPressed: () => widget.onOpenSource!(records[i]),
+                    ),
                     onTap: () => _openAddMemorySheet(existing: records[i]),
                   ),
               ],
@@ -415,7 +448,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               OxButton(
                 label: '检索',
                 tone: OxButtonTone.primary,
-                onPressed: _runRecall,
+                onPressed: () => _runRecall(_recallCtrl.text.trim()),
               ),
             ],
           ),
@@ -427,7 +460,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               padding: const EdgeInsets.symmetric(vertical: 18),
               child: Center(
                 child: Text(
-                  _recallCtrl.text.trim().isEmpty
+                  (_lastQuery == null || _lastQuery!.isEmpty)
                       ? '输入查询词以验证当前 Agent 的 L0–L3 记忆召回结果'
                       : '未命中相关记忆',
                   style: t.typography.bodyMuted,
@@ -446,6 +479,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                     subtitle:
                         '${_recallHits[i].layer} · ${_recallHits[i].sourceSession}',
                     showDivider: i < _recallHits.length - 1,
+                    showChevron: widget.onOpenSource != null,
+                    onTap: widget.onOpenSource == null ? null : () => _openHit(_recallHits[i]),
                   ),
               ],
             ),

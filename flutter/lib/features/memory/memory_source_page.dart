@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 /// 记忆来源追溯。
@@ -12,7 +13,22 @@ import 'package:ox_glass/ox_glass.dart';
 /// 展示指定记忆的记录内容、所属层、来源会话与更新时间。
 /// 未传 providers 或找不到该 id 时显示空态，不编造来源。
 class MemorySourcePage extends StatefulWidget {
-  const MemorySourcePage({super.key, this.providers, this.memoryId});
+  const MemorySourcePage({
+    super.key,
+    this.providers,
+    this.runtime,
+    this.memoryId,
+    this.agentId,
+    this.layer,
+    this.onOpenMessage,
+    this.onOpenVersions,
+  });
+
+  final OxChatRuntimeController? runtime;
+  final String? agentId;
+  final String? layer;
+  final void Function(String agent, String session, String message)? onOpenMessage;
+  final ValueChanged<OxMemoryRecord>? onOpenVersions;
 
   /// 共享状态；传入后按 id 查真实记忆。
   final OxAppProviders? providers;
@@ -25,34 +41,63 @@ class MemorySourcePage extends StatefulWidget {
 }
 
 class _MemorySourcePageState extends State<MemorySourcePage> {
+  String? _owner;
+  String? _chosenLayer;
+
   @override
   void initState() {
     super.initState();
+    _bindOwner();
     widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+  }
+
+  void _bindOwner() {
+    _owner = widget.agentId ?? widget.providers?.currentAgentId;
+    _chosenLayer = null;
+  }
+
+  @override
+  void didUpdateWidget(MemorySourcePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.providers != oldWidget.providers) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.addListener(_onChanged);
+    }
+    if (widget.runtime != oldWidget.runtime) {
+      oldWidget.runtime?.removeListener(_onChanged);
+      widget.runtime?.addListener(_onChanged);
+    }
+    if (widget.providers != oldWidget.providers || widget.agentId != oldWidget.agentId ||
+        widget.memoryId != oldWidget.memoryId || widget.layer != oldWidget.layer) {
+      _bindOwner();
+    }
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
     super.dispose();
   }
 
-  void _onChanged() {
-    if (mounted) setState(() {});
-  }
+  void _onChanged() => setState(() {});
 
-  /// 目标记忆；找不到时为 null。
-  OxMemoryRecord? get _record {
-    final providers = widget.providers;
-    if (providers == null) return null;
-    final records = providers.memoryStore.recordsOf(providers.currentAgentId);
-    if (records.isEmpty) return null;
-    final id = widget.memoryId;
-    if (id == null || id.isEmpty) return records.first;
-    for (final r in records) {
-      if (r.id == id) return r;
-    }
-    return null;
+  ({OxChatSessionMeta session, OxChatMessage message})? _findMessage(
+    OxMemoryRecord record,
+    OxMemoryRecord? original,
+  ) {
+    final runtime = widget.runtime;
+    final sessionId = record.sourceSession.isNotEmpty ? record.sourceSession : original?.sourceSession ?? '';
+    final turn = record.sourceTurnId.isNotEmpty ? record.sourceTurnId : original?.sourceTurnId ?? '';
+    if (runtime == null || turn.isEmpty) return null;
+    final matches = [
+      for (final session in runtime.sessions)
+        if (session.agentId == record.agentId && (sessionId.isEmpty || session.id == sessionId))
+          for (final message in runtime.messagesOf(session.id))
+            if (message.id == turn) (session: session, message: message),
+    ];
+    return matches.singleOrNull;
   }
 
   @override
@@ -60,7 +105,18 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final hasLive = widget.providers != null;
-    final record = _record;
+    final owner = _owner;
+    final store = widget.providers?.memoryStore;
+    final records = store != null && owner != null && owner == widget.providers?.currentAgentId
+        ? store.recordsForLink(owner, id: widget.memoryId, layer: widget.layer ?? _chosenLayer)
+        : const <OxMemoryRecord>[];
+    final record = records.singleOrNull;
+    final original = record == null ? null : store!.sourceOf(record.agentId, record);
+    final chat = record == null ? null : _findMessage(record, original);
+    final sourceLabel = chat?.session.title ?? record?.sourceSession ?? '';
+    final excerpt = original == null
+        ? chat?.message.text
+        : (identical(original, record) ? null : original.content);
 
     return OxPageScaffold(
       title: '记忆来源追溯',
@@ -68,7 +124,24 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
           ? 'm1 → 示例会话 · 项目资料'
           : (record == null ? '未找到该记忆' : '${record.layer.label} · ${record.id}'),
       children: [
-        if (hasLive && record == null)
+        if (records.length > 1) ...[
+          Text('请选择要查看的记忆层级。', style: t.typography.bodyMuted),
+          SizedBox(height: sp.sm),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final candidate in records)
+                  OxListTile(
+                    title: candidate.content,
+                    subtitle: '${candidate.layer.key} · ${candidate.layer.label}',
+                    showChevron: true,
+                    onTap: () => setState(() => _chosenLayer = candidate.layer.key),
+                  ),
+              ],
+            ),
+          ),
+        ] else if (hasLive && record == null)
           OxCard(
             child: Text(
               widget.memoryId == null || widget.memoryId!.isEmpty
@@ -77,7 +150,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               style: t.typography.bodyMuted,
             ),
           )
-        else if (record != null)
+        else if (record != null) ...[
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -142,8 +215,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                     SizedBox(width: sp.xs),
                     Expanded(
                       child: Text(
-                        '来源会话：'
-                        '${record.sourceSession.isEmpty ? '未记录' : record.sourceSession}'
+                        '来源：${sourceLabel.isEmpty ? '未记录' : sourceLabel}'
                         ' · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
                         style: t.typography.topBarSubtitle,
                         maxLines: 1,
@@ -154,8 +226,45 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                 ),
               ],
             ),
-          )
-        else
+          ),
+          SizedBox(height: sp.sm),
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('对话来源', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                if (excerpt != null) Text(excerpt, style: t.typography.body),
+                if (chat != null)
+                  OxListTile(
+                    title: '定位来源消息',
+                    subtitle: chat.session.title,
+                    showDivider: false,
+                    showChevron: widget.onOpenMessage != null,
+                    onTap: widget.onOpenMessage == null ? null : () => widget.onOpenMessage!(
+                      record.agentId, chat.session.id, chat.message.id,
+                    ),
+                  )
+                else
+                  Text(
+                    record.sourceTurnId.isNotEmpty || original != null
+                        ? '当前会话中找不到关联的消息。'
+                        : '这条记忆没有关联到具体消息。',
+                    style: t.typography.bodyMuted,
+                  ),
+              ],
+            ),
+          ),
+          if (widget.onOpenVersions != null) ...[
+            SizedBox(height: sp.sm),
+            OxListTile(
+              title: '查看版本',
+              showDivider: false,
+              showChevron: true,
+              onTap: () => widget.onOpenVersions!(record),
+            ),
+          ],
+        ] else
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

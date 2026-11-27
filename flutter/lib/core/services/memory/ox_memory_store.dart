@@ -49,6 +49,9 @@ class OxMemoryStore {
   final OxMemoryMarkdownFile? _source;
   final Map<String, dynamic> Function()? _readState;
   _MemoryRecords _byAgent = {};
+  int _revision = 0;
+  int get revision => _revision;
+
   bool _loaded = false;
   bool _indexDirty = false;
   bool _expectsMarkdown = false;
@@ -118,6 +121,17 @@ class OxMemoryStore {
   List<OxMemoryRecord> recordsOf(String agentId) {
     _ensureLoaded();
     return List.unmodifiable(_byAgent[agentId] ?? const []);
+  }
+
+  /// 带层级的引用定位一条记录；旧链接可能在多个层级使用同一标识。
+  Iterable<OxMemoryRecord> recordsForLink(
+    String agentId, {
+    String? id,
+    String? layer,
+  }) {
+    final records = recordsOf(agentId);
+    if (id == null || id.isEmpty) return records.take(1);
+    return records.where((r) => r.id == id && (layer == null || r.layer.key == layer));
   }
 
   /// 外发时重新核对事实源，避免沿用已删除的记录。
@@ -342,6 +356,7 @@ class OxMemoryStore {
       _indexDirty = true;
     }
     if (!committed) _byAgent = records;
+    _revision++;
   }
 
   void rebuildIndex(String agentId) {

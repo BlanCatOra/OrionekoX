@@ -67,11 +67,13 @@ void main() {
     expect(find.textContaining('2026-11-16T15:20:00'), findsOneWidget);
   });
 
-  testWidgets('如实说明无历史版本', (tester) async {
-    providers.memoryStore.upsert(makeRecord(id: 'm1'));
+  testWidgets('同一条记忆覆盖保存后显示最新正文与版本状态', (tester) async {
+    providers.memoryStore.upsert(makeRecord(id: 'm1', content: '第一稿'));
+    providers.memoryStore.upsert(makeRecord(id: 'm1', content: '修订稿'));
     await pump(tester, MemoryDiffPage(providers: providers, memoryId: 'm1'));
     expect(find.text('无历史版本'), findsOneWidget);
-    expect(find.textContaining('不保留逐条版本链'), findsOneWidget);
+    expect(find.text('修订稿'), findsOneWidget);
+    expect(find.text('第一稿'), findsNothing);
   });
 
   testWidgets('时间未知时如实标注', (tester) async {

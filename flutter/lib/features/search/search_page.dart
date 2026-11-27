@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -20,6 +21,7 @@ class SearchResultHit {
     this.sessionId = '',
     this.messageId = '',
     this.agentId = '',
+    this.memory,
   });
 
   final String id;
@@ -31,17 +33,20 @@ class SearchResultHit {
   final String sessionId;
   final String messageId;
   final String agentId;
+  final OxMemoryRecord? memory;
 }
 
 class SearchPage extends StatefulWidget {
   const SearchPage({
     super.key,
     this.onNavigateHit,
+    this.history,
     this.providers,
     this.runtime,
   });
 
   final void Function(SearchResultHit hit)? onNavigateHit;
+  final PageStorageBucket? history;
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
 
@@ -57,6 +62,14 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    final saved = widget.history?.readState(
+      context, identifier: widget.providers?.currentAgentId ?? '',
+    );
+    if (saved is ({String query, SearchScope scope})) {
+      _query = saved.query;
+      _queryController.text = saved.query;
+      _scope = saved.scope;
+    }
     widget.providers?.addListener(_onChanged);
     widget.runtime?.addListener(_onChanged);
   }
@@ -71,6 +84,14 @@ class _SearchPageState extends State<SearchPage> {
 
   void _onChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _openHit(SearchResultHit hit) {
+    widget.history?.writeState(
+      context, (query: _query, scope: _scope),
+      identifier: widget.providers?.currentAgentId ?? '',
+    );
+    widget.onNavigateHit?.call(hit);
   }
 
   String _scopeLabel(SearchScope s) {
@@ -139,6 +160,7 @@ class _SearchPageState extends State<SearchPage> {
               score: hit.score,
               sessionId: hit.sessionId,
               messageId: hit.messageId,
+              memory: hit.memory,
             ),
           );
         }
@@ -351,7 +373,7 @@ class _SearchPageState extends State<SearchPage> {
               children: [
                 for (var i = 0; i < hits.length; i++) ...[
                   InkWell(
-                    onTap: () => widget.onNavigateHit?.call(hits[i]),
+                    onTap: () => _openHit(hits[i]),
                     child: Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: sp.cardPadding,

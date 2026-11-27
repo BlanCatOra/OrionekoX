@@ -3004,6 +3004,23 @@ class OxAppProviders extends ChangeNotifier {
     return '凭据保存失败：$error';
   }
 
+  /// 聊天选中项与所属 Agent 一起更新。冷启动时等首屏构建结束后通知。
+  void setChatSelection(String session, String agent, {bool restoring = false}) {
+    if (_currentSessionId == session && _currentAgentId == agent) return;
+    _currentSessionId = session;
+    _currentAgentId = agent;
+    void publish() {
+      if (_disposed || _currentSessionId != session || _currentAgentId != agent) return;
+      persistNow();
+      notifyListeners();
+    }
+    if (restoring) {
+      scheduleMicrotask(publish);
+    } else {
+      publish();
+    }
+  }
+
   void setAgent(String id) {
     if (_currentAgentId == id) return;
     _currentAgentId = id;

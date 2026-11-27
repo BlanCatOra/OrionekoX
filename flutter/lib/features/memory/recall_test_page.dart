@@ -13,7 +13,8 @@ import 'package:ox_chat/ox_chat.dart';
 /// 输入关键词后调用当前 Agent 的真实记忆检索，展示命中的片段、
 /// 所属层与相关度。没有命中就如实说没有，不展示示例结果。
 class RecallTestPage extends StatefulWidget {
-  const RecallTestPage({super.key, this.providers});
+  const RecallTestPage({super.key, this.providers, this.onOpenSource});
+  final ValueChanged<OxMemoryRecord>? onOpenSource;
 
   /// 共享状态；传入后执行真实检索。
   final OxAppProviders? providers;
@@ -29,6 +30,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
   List<OxMemoryFtsHit>? _hits;
   String _lastQuery = '';
   String? _shownAgentId;
+  int? _revision;
 
   @override
   void initState() {
@@ -54,8 +56,11 @@ class _RecallTestPageState extends State<RecallTestPage> {
   }
 
   void _onAgentChanged() {
-    if (mounted && _shownAgentId != widget.providers?.currentAgentId) {
+    if (!mounted) return;
+    if (_shownAgentId != widget.providers?.currentAgentId) {
       setState(_resetRecall);
+    } else if (_hits != null && _lastQuery.isNotEmpty && _revision != widget.providers?.memoryStore.revision) {
+      _runSearch(_lastQuery);
     }
   }
 
@@ -63,13 +68,13 @@ class _RecallTestPageState extends State<RecallTestPage> {
     _shownAgentId = widget.providers?.currentAgentId;
     _hits = null;
     _lastQuery = '';
+    _revision = null;
     _queryCtrl.clear();
   }
 
   /// 执行检索。
-  void _runSearch() {
+  void _runSearch(String query) {
     final providers = widget.providers;
-    final query = _queryCtrl.text.trim();
     if (providers == null || query.isEmpty) {
       setState(() {
         _hits = const <OxMemoryFtsHit>[];
@@ -81,12 +86,20 @@ class _RecallTestPageState extends State<RecallTestPage> {
       final hits = providers.memoryStore.search(providers.currentAgentId, query);
       setState(() {
         _hits = hits;
+        _revision = providers.memoryStore.revision;
         _lastQuery = query;
       });
     } on OxMemoryStorageException catch (error) {
       setState(() => _hits = null);
       OxToast.show(context, error.message);
     }
+  }
+
+  void _openHit(OxMemoryFtsHit hit) {
+    final providers = widget.providers;
+    if (providers == null) return;
+    final record = providers.memoryStore.recordsForLink(providers.currentAgentId, id: hit.id, layer: hit.layer).singleOrNull;
+    if (record != null) widget.onOpenSource?.call(record);
   }
 
   @override
@@ -117,7 +130,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                 icon: Icons.manage_search_rounded,
                 expanded: true,
                 onPressed: hasLive && _queryCtrl.text.trim().isNotEmpty
-                    ? _runSearch
+                    ? () => _runSearch(_queryCtrl.text.trim())
                     : null,
               ),
               if (!hasLive) ...[
@@ -141,6 +154,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
           else ...[
             OxCitationStrip(
               heading: '命中溯源',
+              onTapItem: widget.onOpenSource == null ? null : (item) => _openHit(hits[item.index - 1]),
               items: <OxCitationItem>[
                 for (var i = 0; i < hits.length; i++)
                   OxCitationItem(
@@ -172,6 +186,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                 padding: EdgeInsets.only(bottom: sp.sm),
                 child: OxCard(
                   highlighted: true,
+                  onTap: widget.onOpenSource == null ? null : () => _openHit(hit),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

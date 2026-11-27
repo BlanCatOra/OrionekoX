@@ -24,6 +24,7 @@ class OxSearchHit {
     this.score = 0.0,
     this.sessionId = '',
     this.messageId = '',
+    this.memory,
   });
 
   final String id;
@@ -44,6 +45,7 @@ class OxSearchHit {
 
   /// 会话命中时的消息标识。
   final String messageId;
+  final OxMemoryRecord? memory;
 }
 
 /// 跨会话、记忆与工具的统一检索。
@@ -122,6 +124,7 @@ class OxSearchService {
           OxSearchHit(
             id: 'mem_${record.id}_${record.layer.key}',
             scope: OxSearchScope.memory,
+            memory: record,
             title: '${record.layer.label} · ${record.id}',
             locationPath: '记忆 > ${record.layer.key}',
             snippet: _snippetAround(record.content, q),
