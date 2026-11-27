@@ -26,10 +26,12 @@ class OxOperitScriptRuntime(private val context: Context) {
         val source = call.argument<String>("source") ?: ""
         val args = call.argument<String>("arguments") ?: ""
         val tool = call.argument<String>("tool") ?: ""
+        val environment = call.argument<String>("environment") ?: "{}"
         val archive = call.argument<ByteArray>("archive")
         val entry = call.argument<String>("entry")
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
-            args.length > OxOperitScriptService.MAX_JSON || tool.length !in 1..64
+            args.length > OxOperitScriptService.MAX_JSON || tool.length !in 1..64 ||
+            environment.length > OxOperitScriptService.MAX_SOURCE
         ) {
             result.error("INVALID_SCRIPT", "Operit 脚本或参数超过运行上限", null)
             return
@@ -52,7 +54,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             private var modules: OxOperitModuleFiles? = null
             private val timer = Runnable { finish(error = "Operit 工具执行超时") }
 
-            private fun finish(output: String? = null, error: String? = null) {
+            private fun finish(output: String? = null, error: String? = null, writes: String? = null) {
                 if (!active) return
                 active = false
                 running = false
@@ -60,7 +62,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                 if (bound) context.unbindService(this)
                 runCatching { modules?.close() }
                 if (error == null && output != null) {
-                    result.success(output)
+                    result.success(if (writes == null) output else mapOf("output" to output, "writes" to writes))
                 } else {
                     result.error("OPERIT_RUN_FAILED", error ?: "Operit 工具返回无效", null)
                 }
@@ -101,7 +103,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 if (!active) return
                 val reply = Messenger(Handler(Looper.getMainLooper()) {
-                    finish(output = it.data.getString("output"), error = it.data.getString("error"))
+                    finish(output = it.data.getString("output"), error = it.data.getString("error"), writes = it.data.getString("writes"))
                     true
                 })
                 try {
@@ -111,6 +113,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                             putString("source", source)
                             putString("tool", tool)
                             putString("arguments", args)
+                            putString("environment", environment)
                             putString("entry", entry)
                             putBinder("modules", modules)
                         }

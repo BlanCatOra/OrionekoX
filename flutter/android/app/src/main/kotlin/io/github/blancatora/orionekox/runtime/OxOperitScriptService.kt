@@ -46,7 +46,9 @@ class OxOperitScriptService : Service() {
                 val entry = args.getString("entry")
                 val modules = args.getBinder("modules")
                 require((entry == null) == (modules == null))
-                evaluate(source, tool, arguments, entry, modules)
+                val environment = args.getString("environment") ?: "{}"
+                require(environment.length <= MAX_SOURCE)
+                evaluate(source, tool, arguments, entry, modules, JSONObject(environment))
             } catch (_: TimeoutCancellationException) {
                 failure("Operit 工具执行超时")
             } catch (_: QuickJsInterruptedException) {
@@ -80,6 +82,7 @@ class OxOperitScriptService : Service() {
         arguments: String,
         entry: String?,
         modules: IBinder?,
+        environment: JSONObject,
     ): Bundle =
         withTimeout(EXECUTION_TIMEOUT) {
             QuickJs.create(Dispatchers.Default).use { engine ->
@@ -91,6 +94,23 @@ class OxOperitScriptService : Service() {
                     require(seconds != null && seconds.isFinite() && seconds >= 0)
                     delay((seconds * 1000).toLong().coerceAtMost(EXECUTION_TIMEOUT + 1))
                     null
+                }
+                val writes = JSONObject()
+                engine.function("__oxReadEnv") { args ->
+                    val key = (args.firstOrNull() as? String)?.trim()
+                    if (key == null) "" else environment.optString(key, "")
+                }
+                engine.function("__oxWriteEnv") { args ->
+                    val key = (args.getOrNull(0) as? String)?.trim()
+                    val value = (args.getOrNull(1) as? String)?.trim()
+                    if (key == null || value == null || !environment.has(key) ||
+                        value.toByteArray(Charsets.UTF_8).size > 8192) {
+                        false
+                    } else {
+                        writes.put(key, value)
+                        environment.put(key, value)
+                        true
+                    }
                 }
                 val published = CompletableDeferred<String>()
                 engine.function("__oxPublish") { args ->
@@ -122,7 +142,14 @@ class OxOperitScriptService : Service() {
                 if (result == "e") return@withTimeout failure("Operit 工具返回了 Promise 拒绝")
                 if (result == "m") return@withTimeout failure("无法加载 ToolPkg 模块，请检查引用路径与包内文件")
                 require(result.startsWith('v') && result.length <= MAX_JSON + 1)
-                Bundle().apply { putString("output", result.substring(1)) }
+                Bundle().apply {
+                    putString("output", result.substring(1))
+                    if (writes.length() > 0) {
+                        val changes = writes.toString()
+                        require(changes.length <= MAX_SOURCE)
+                        putString("writes", changes)
+                    }
+                }
             }
         }
 
@@ -205,11 +232,27 @@ class OxOperitScriptService : Service() {
                 }
               };
               globalThis.fail = function (value) { throw new Error(String(value)); };
+              const readEnv = globalThis.__oxReadEnv;
+              const writeEnv = globalThis.__oxWriteEnv;
+              globalThis.getEnv = key => typeof key === 'string' ? readEnv(key) : '';
               globalThis.Tools = {System: {sleep: function (seconds) {
                 if (!Number.isFinite(seconds) || seconds < 0 || pending.size >= 256) {
                   return Promise.reject(new Error('Invalid delay'));
                 }
                 const task = sleep(seconds);
+                pending.add(task);
+                task.then(() => pending.delete(task), () => pending.delete(task));
+                return task;
+              }}, SoftwareSettings: {writeEnvironmentVariable: function (key, value) {
+                const task = Promise.resolve().then(() => {
+                  const requested = value == null ? '' : String(value);
+                  if (typeof key !== 'string' || !writeEnv(key, requested)) {
+                    throw new Error('此工具未获该配置项的写入权限，或值过长');
+                  }
+                  const stored = requested.trim();
+                  return {key: key.trim(), requestedValue: requested, value: stored || null,
+                    exists: !!stored, cleared: !stored};
+                });
                 pending.add(task);
                 task.then(() => pending.delete(task), () => pending.delete(task));
                 return task;

@@ -858,9 +858,7 @@ class OxAppProviders extends ChangeNotifier {
     required bool enabled,
   }) => _enqueueConfirmedMutation(() async {
     final tools = operitChatTools!;
-    if (tools.store.find(package.key)?.sourceDigest != package.sourceDigest) {
-      throw const FormatException('工具包已更改，请重新打开');
-    }
+    tools.store.currentInstallation(package);
     if (tools.isEnabled(package) == enabled) return;
     await _saveOperitChange(package.key, package.sourceDigest, (tools) {
       if (enabled) {
@@ -1052,8 +1050,10 @@ class OxAppProviders extends ChangeNotifier {
 
   Iterable<OxToolSpec> registeredForAgent(String id) =>
       toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
-  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) =>
-      toolRegistry.availableTo(agent.disabledTools).where((t) => mcpChatTools.available(t, agent.id));
+  Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) {
+    final tools = toolRegistry.availableTo(agent.disabledTools).where((t) => mcpChatTools.available(t, agent.id));
+    return operitChatTools?.configured(tools) ?? tools;
+  }
 
   Future<void>? prepareMcpTools(String owner) {
     if (activeAgentById(owner)?.allowsAppToolCalls != true || !mcpChatTools.hasOwner(owner)) return null;

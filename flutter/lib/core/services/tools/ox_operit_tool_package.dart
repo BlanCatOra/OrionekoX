@@ -13,25 +13,68 @@ typedef OxOperitTool = ({
   bool advice,
 });
 
+class OxOperitEnvironmentField {
+  const OxOperitEnvironmentField({
+    required this.name,
+    required this.scope,
+    required this.description,
+    required this.required,
+    this.defaultValue,
+  });
+
+  final String name, scope, description;
+  final bool required;
+  final String? defaultValue;
+  String get slot => jsonEncode([scope, name]);
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'scope': scope,
+    'description': description,
+    'required': required,
+    'defaultValue': ?defaultValue,
+  };
+  factory OxOperitEnvironmentField.fromJson(Map<String, dynamic> row) =>
+      OxOperitEnvironmentField(
+        name: row['name'] as String,
+        scope: row['scope'] as String,
+        description: row['description'] as String,
+        required: row['required'] as bool,
+        defaultValue: row['defaultValue'] as String?,
+      );
+}
+
 class OxOperitToolPackage {
   const OxOperitToolPackage({
     required this.id,
     required this.name,
     required this.version,
     required this.tools,
+    this.environment = const [],
   });
 
   final String id;
   final String name;
   final String version;
   final List<OxOperitTool> tools;
+  final List<OxOperitEnvironmentField> environment;
+
+  Map<String, OxOperitEnvironmentField> environmentFor(String tool) {
+    final scope = tool.contains(':') ? tool.split(':').first : '';
+    return {
+      for (final field in environment)
+        if (field.scope.isEmpty || field.scope == scope) field.name: field,
+    };
+  }
 }
 
 /// 读取脚本声明和 ZIP 中显式列出的子包。预览阶段无需启动脚本运行时。
 class OxOperitToolPackageReader {
   static const _channel = MethodChannel('orionekox/file_picker');
   static const _maxScriptBytes = 2 * 1024 * 1024;
-  static final _metadata = RegExp(r'^\s*/\*\s*METADATA\b([\s\S]*?)\*/');
+  static final _metadata = RegExp(
+    r"""^\s*(?:(?:"use strict"|'use strict')\s*;\s*)?/\*\s*METADATA\b([\s\S]*?)\*/""",
+  );
 
   Future<OxOperitToolPackage> read(
     OxPickedFile selected, {
@@ -82,15 +125,18 @@ class OxOperitToolPackageReader {
             archive: archive,
           );
     final tools = <OxOperitTool>[];
+    final environment = _environment(manifest);
     for (final row in scripts.entries) {
       final source = documents[row.value];
       if (source == null) throw FormatException('子包缺少入口文件：${row.value}');
-      tools.addAll(
-        _parseTools(
-          await _decodeManifest(_scriptMetadata(utf8.decode(source))),
-          prefix: row.key,
-        ),
+      final metadata = await _decodeManifest(
+        _scriptMetadata(utf8.decode(source)),
       );
+      tools.addAll(_parseTools(metadata, prefix: row.key));
+      environment.addAll(_environment(metadata, scope: row.key));
+      if (environment.length > 128) {
+        throw const FormatException('工具包最多可声明 128 项环境配置');
+      }
       if (tools.length > 200) throw const FormatException('工具包超过 200 个工具');
     }
     return OxOperitToolPackage(
@@ -98,6 +144,7 @@ class OxOperitToolPackageReader {
       name: _label(manifest['display_name'], fallback: id),
       version: _label(manifest['version']),
       tools: List.unmodifiable(tools),
+      environment: List.unmodifiable(environment),
     );
   }
 
@@ -202,6 +249,7 @@ class OxOperitToolPackageReader {
       name: _label(metadata['display_name'], fallback: id),
       version: _label(metadata['version']),
       tools: List.unmodifiable(_parseTools(metadata)),
+      environment: List.unmodifiable(_environment(metadata)),
     );
   }
 
@@ -255,6 +303,42 @@ class OxOperitToolPackageReader {
       return value.cast<Map<String, dynamic>>();
     }
     throw const FormatException('工具清单条目格式无效');
+  }
+
+  static List<OxOperitEnvironmentField> _environment(
+    Map<String, dynamic> metadata, {
+    String scope = '',
+  }) {
+    final entries = metadata['env'];
+    if (entries == null) return [];
+    if (entries is! List || entries.length > 128) {
+      throw const FormatException('环境配置清单无效，最多可声明 128 项');
+    }
+    final names = <String>{};
+    return [
+      for (final item in entries)
+        () {
+          final data = item is String ? <String, dynamic>{'name': item} : item;
+          if (data is! Map) throw const FormatException('环境配置条目格式无效');
+          final name = _requiredName(data['name'], '环境配置名称');
+          if (name.length > 128 ||
+              name.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
+              !names.add(name)) {
+            throw const FormatException('环境配置名称无效或重复');
+          }
+          final fallback = data['defaultValue'];
+          if (fallback is Map || fallback is List) {
+            throw const FormatException('环境配置默认值需要是文本、数字或布尔值');
+          }
+          return OxOperitEnvironmentField(
+            name: name,
+            scope: scope,
+            description: _label(data['description']),
+            required: data['required'] != false && data['required'] != 'false',
+            defaultValue: fallback?.toString(),
+          );
+        }(),
+    ];
   }
 
   static List<OxOperitTool> _parseTools(

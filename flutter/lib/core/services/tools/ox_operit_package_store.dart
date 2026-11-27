@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:orionekox/core/services/harness/harness_digest.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
+
+part 'ox_operit_environment.dart';
 
 typedef OxOperitPackageDraft = ({
   OxOperitToolPackage package,
@@ -12,7 +16,7 @@ typedef OxOperitPackageDraft = ({
   String sourceDigest,
 });
 
-const _packageIndexVersion = 1;
+const _packageIndexVersion = 2;
 typedef _FileStamp = (DateTime, DateTime, int);
 
 class OxInstalledOperitPackage {
@@ -22,26 +26,43 @@ class OxInstalledOperitPackage {
     required this.filename,
     required this.sourceDigest,
     this.indexVersion = _packageIndexVersion,
+    this.installation = '',
+    this.environmentRevision = 0,
+    this.sealedEnvironment = const {},
   });
 
   final String key;
   final OxOperitToolPackage package;
   final String filename;
   final String sourceDigest;
-  final int indexVersion;
+  final int indexVersion, environmentRevision;
+  final String installation;
+  final Map<String, String> sealedEnvironment;
+  List<String> missingEnvironment(Iterable<OxOperitEnvironmentField> fields) =>
+      [
+        for (final f in fields)
+          if (f.required && !sealedEnvironment.containsKey(f.slot)) f.name,
+      ];
   bool get needsIndexUpdate => indexVersion < _packageIndexVersion;
 }
 
 /// 每个工具包用独立文件保存。文件头记录预览内容，其后保留原始文件的字节。
 class OxOperitPackageStore {
-  OxOperitPackageStore({required String statePath})
-    : _directory = Directory(
+  OxOperitPackageStore({required String statePath, OxVaultClient? vault})
+    : _vault = vault ?? OxPlatformVaultClient(),
+      _directory = Directory(
         '${File(statePath).parent.path}${Platform.pathSeparator}operit-packages',
       );
 
   static const _maxHeaderBytes = 4 * 1024 * 1024;
   static final _keyPattern = RegExp(r'^[a-f0-9]{64}$');
   final Directory _directory;
+  final OxVaultClient _vault;
+  static String _installationId() {
+    final random = Random.secure();
+    return base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
+  }
+
   final _indexUpdates = <(String, String), Future<OxInstalledOperitPackage?>>{};
 
   Future<OxOperitPackageDraft> prepare(OxPickedFile file) async {
@@ -166,13 +187,23 @@ class OxOperitPackageStore {
     Uint8List bytes, {
     required String? replaceDigest,
     _FileStamp? indexedAt,
+    OxInstalledOperitPackage? editing,
+    Map<String, String>? sealed,
     Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
     final package = draft.package;
     final key = keyFor(draft);
+    final retain = editing ?? (indexedAt == null ? null : find(key));
     final manifest = utf8.encode(
       jsonEncode({
         'indexVersion': _packageIndexVersion,
+        'installation': retain?.installation ?? _installationId(),
+        'environmentRevision':
+            (retain?.environmentRevision ?? 0) + (editing == null ? 0 : 1),
+        'environment': [
+          for (final field in package.environment) field.toJson(),
+        ],
+        'settings': sealed ?? retain?.sealedEnvironment ?? <String, String>{},
         'id': package.id,
         'name': package.name,
         'version': package.version,
@@ -231,19 +262,25 @@ class OxOperitPackageStore {
           if (_fileStamp(target) != now) return false;
         }
       }
-      void commit() {
+      void commit() => _withRecordLock(() {
         // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
         final current = target.existsSync() ? _readRecord(target, key) : null;
         if (current?.sourceDigest != replaceDigest) {
           throw const FormatException('工具包已更改，请刷新后重试');
         }
-        if (current == null ||
+        if (editing != null &&
+            (current?.installation != editing.installation ||
+                current?.environmentRevision != editing.environmentRevision)) {
+          throw const FormatException('配置已更改，请重新打开工具包');
+        }
+        if (editing != null ||
+            current == null ||
             current.sourceDigest != draft.sourceDigest ||
             (current.indexVersion < _packageIndexVersion &&
                 current.filename == draft.file.name)) {
           stage.renameSync(target.path);
         }
-      }
+      });
 
       if (confirmReplacement == null) {
         commit();
@@ -261,17 +298,32 @@ class OxOperitPackageStore {
     return (stat.modified, stat.changed, stat.size);
   }
 
+  void _withRecordLock(void Function() change) {
+    final lock = File('${_directory.path}.lock')
+        .openSync(mode: FileMode.append);
+    try {
+      try {
+        lock.lockSync(FileLock.exclusive);
+      } on FileSystemException {
+        throw const FormatException('工具包正在保存，请稍后重试');
+      }
+      change();
+    } finally {
+      lock.closeSync();
+    }
+  }
+
   Future<void> remove(OxInstalledOperitPackage installed) async =>
       removeSync(installed);
 
   void removeSync(OxInstalledOperitPackage installed) {
     final file = _recordFile(installed.key);
     if (!file.existsSync()) return;
-    if (_readRecord(file, installed.key).sourceDigest !=
-        installed.sourceDigest) {
-      throw const FormatException('工具包已更改，请刷新后重试');
-    }
-    file.deleteSync();
+    _withRecordLock(() {
+      if (!file.existsSync()) return;
+      currentInstallation(installed);
+      file.deleteSync();
+    });
   }
 
   Future<Uint8List> readSource(OxInstalledOperitPackage installed) async {
@@ -332,10 +384,20 @@ class OxOperitPackageStore {
       return OxInstalledOperitPackage(
         key: key,
         indexVersion: record['indexVersion'] as int? ?? 0,
+        installation:
+            record['installation'] as String? ?? 'legacy:${record['digest']}',
+        environmentRevision: record['environmentRevision'] as int? ?? 0,
+        sealedEnvironment: Map<String, String>.unmodifiable(
+          (record['settings'] as Map? ?? const {}).cast<String, String>(),
+        ),
         filename: record['filename'] as String,
         sourceDigest: record['digest'] as String,
         package: OxOperitToolPackage(
           id: record['id'] as String,
+          environment: List.unmodifiable([
+            for (final item in record['environment'] as List? ?? const [])
+              OxOperitEnvironmentField.fromJson(item as Map<String, dynamic>),
+          ]),
           name: record['name'] as String,
           version: record['version'] as String,
           tools: List.unmodifiable([

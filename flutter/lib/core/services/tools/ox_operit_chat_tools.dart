@@ -8,6 +8,7 @@ class OxOperitChatTools {
 
   final OxOperitPackageStore store;
   final OxToolRegistry registry;
+  final _requiredBindings = <String>{};
   final _pendingDigests = <String, String>{};
   bool get hasLegacyPackages => _pendingDigests.isNotEmpty;
 
@@ -52,6 +53,9 @@ class OxOperitChatTools {
   }
 
   void _refreshToolMetadata(Iterable<OxInstalledOperitPackage> packages) {
+    for (final package in packages) {
+      _indexEnvironment(package);
+    }
     final tools = {
       for (final package in packages)
         for (final tool in package.package.tools)
@@ -78,6 +82,43 @@ class OxOperitChatTools {
     }
   }
 
+  void _indexEnvironment(OxInstalledOperitPackage package) {
+    final prefix = '${package.key}:';
+    _requiredBindings.removeWhere((key) => key.startsWith(prefix));
+    for (final tool in package.package.tools) {
+      if (package.package
+          .environmentFor(tool.name)
+          .values
+          .any((f) => f.required)) {
+        _requiredBindings.add('$prefix${package.sourceDigest}:${tool.name}');
+      }
+    }
+  }
+
+  Iterable<OxToolSpec> configured(Iterable<OxToolSpec> specs) sync* {
+    final packages = <String, OxInstalledOperitPackage?>{};
+    for (final spec in specs) {
+      if (spec.source == OxToolSource.operit &&
+          _requiredBindings.contains(spec.server)) {
+        final parts = spec.server.split(':');
+        final saved = packages.putIfAbsent(
+          parts.first,
+          () => store.find(parts.first),
+        );
+        if (saved == null ||
+            saved.sourceDigest != parts[1] ||
+            saved
+                .missingEnvironment(
+                  saved.package.environmentFor(parts.skip(2).join(':')).values,
+                )
+                .isNotEmpty) {
+          continue;
+        }
+      }
+      yield spec;
+    }
+  }
+
   static bool supports(OxInstalledOperitPackage package) => package
       .package
       .tools
@@ -101,6 +142,7 @@ class OxOperitChatTools {
     String? legacyDigest,
   }) {
     forget(key);
+    if (store.find(key) case final package?) _indexEnvironment(package);
     for (final spec in staged.entriesForKey(key)) {
       registry.upsert(spec);
       if (legacyDigest != null && spec.enabled) {
@@ -113,14 +155,21 @@ class OxOperitChatTools {
       entriesFor(package).any((spec) => spec.enabled);
 
   void enable(OxInstalledOperitPackage package) {
-    if (!supports(package) ||
-        store.find(package.key)?.sourceDigest != package.sourceDigest) {
-      throw const FormatException('工具包已更改，请重新打开');
-    }
+    final saved = store.currentInstallation(package);
+    if (!supports(saved)) throw const FormatException('工具包没有可执行的工具');
+    final fields = {
+      for (final tool in saved.package.tools)
+        if (OxOperitScriptRunner.canRun(saved, tool))
+          for (final field in saved.package.environmentFor(tool.name).values)
+            field.slot: field,
+    };
+    final missing = saved.missingEnvironment(fields.values);
+    if (missing.isNotEmpty) throw FormatException('请先配置：${missing.join('、')}');
     final previous = {
       for (final spec in entriesForKey(package.key)) spec.server: spec,
     };
     forget(package.key);
+    _indexEnvironment(saved);
     if (package.needsIndexUpdate) {
       _pendingDigests[package.key] = package.sourceDigest;
     }
@@ -153,6 +202,7 @@ class OxOperitChatTools {
   /// 移除已安装版本时撤下注册信息及该版本的授权策略。
   void forget(String key) {
     _pendingDigests.remove(key);
+    _requiredBindings.removeWhere((binding) => binding.startsWith('$key:'));
     for (final spec in entriesForKey(key)) {
       registry.remove(spec.name);
     }

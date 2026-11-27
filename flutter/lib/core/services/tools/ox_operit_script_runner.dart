@@ -28,7 +28,16 @@ class OxOperitScriptRunner {
     OxOperitTool tool,
     Map<String, dynamic> arguments,
   ) async {
-    final registered = installed.package.tools
+    var current = store.currentInstallation(installed);
+    if (current.needsIndexUpdate) {
+      current =
+          await store.refreshIndex(current.key, current.sourceDigest) ??
+          current;
+      if (current.needsIndexUpdate) {
+        throw const FormatException('工具包清单尚未读完，请重新打开');
+      }
+    }
+    final registered = current.package.tools
         .where((item) => item.name == tool.name && !item.advice)
         .firstOrNull;
     if (registered == null || !canRun(installed, registered)) {
@@ -36,7 +45,12 @@ class OxOperitScriptRunner {
     }
     _validateArguments(registered, arguments);
     final parts = registered.name.split(':');
-    final bytes = await store.readSource(installed);
+    final fields = current.package.environmentFor(registered.name);
+    final environment = await store.environmentForRun(current, fields);
+    if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
+      throw const FormatException('此工具的配置超过 96 KB');
+    }
+    final bytes = await store.readSource(current);
     final subpackage = parts.length == 1
         ? null
         : await OxOperitToolPackageReader().readSubpackageScript(
@@ -44,17 +58,37 @@ class OxOperitScriptRunner {
             parts.first,
           );
     try {
-      final raw = await _channel.invokeMethod<String>('run', {
+      if (store.currentInstallation(current).environmentRevision !=
+          current.environmentRevision) {
+        throw const FormatException('配置已更改，请重新运行工具');
+      }
+      final reply = await _channel.invokeMethod<Object?>('run', {
         'source': subpackage?.source ?? utf8.decode(bytes),
         if (subpackage != null) ...{
           'archive': bytes,
           'entry': subpackage.entry,
         },
+        if (fields.isNotEmpty) 'environment': jsonEncode(environment),
         'tool': parts.last,
         'arguments': jsonEncode(arguments),
       });
-      if (raw == null) throw const FormatException('工具没有返回结果');
+      final raw = reply is Map ? reply['output'] : reply;
+      if (raw is! String) throw const FormatException('工具没有返回结果');
       final value = jsonDecode(raw);
+      if (reply is Map && reply['writes'] is String) {
+        final writes = jsonDecode(reply['writes'] as String);
+        if (writes is! Map<String, dynamic> ||
+            writes.entries.any(
+              (entry) =>
+                  !fields.containsKey(entry.key) || entry.value is! String,
+            )) {
+          throw const FormatException('工具请求写入未声明的配置');
+        }
+        await store.saveEnvironment(current, {
+          for (final e in writes.entries)
+            fields[e.key]!.slot: e.value as String,
+        });
+      }
       return value is String
           ? value
           : const JsonEncoder.withIndent('  ').convert(value);

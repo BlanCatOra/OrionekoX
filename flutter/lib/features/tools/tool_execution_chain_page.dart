@@ -17,6 +17,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
+import 'package:orionekox/features/tools/operit_environment_sheet.dart';
 
 enum _ToolViewTab { builtin, extensions, logs }
 
@@ -548,6 +549,22 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ].join(' · '),
                 style: t.typography.bodyMuted,
               ),
+              if (package.environment.isNotEmpty) ...[
+                SizedBox(height: t.spacing.sm),
+                if (runnable != null && tools != null)
+                  OxButton(label: '工具包配置', tone: OxButtonTone.secondary,
+                    onPressed: saving ? null : () async {
+                      try {
+                        await showOperitEnvironment(sheetContext, tools.store, runnable);
+                      } on FormatException catch (e) {
+                        if (sheetContext.mounted) update(() => error = e.message);
+                      }
+                    },
+                  )
+                else
+                  Text('配置项：${package.environment.map((f) => f.name).join('、')}',
+                    style: t.typography.bodyMuted),
+              ],
               if (runnable != null && tools != null) ...[
                 SizedBox(height: t.spacing.sm),
                 OxButton(
