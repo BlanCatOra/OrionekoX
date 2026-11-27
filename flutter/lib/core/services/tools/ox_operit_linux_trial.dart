@@ -1,0 +1,158 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi' show Abi;
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+/// One explicitly requested run of the bundled Linux interpreter.
+class OxOperitLinuxTrial {
+  OxOperitLinuxTrial() : _executable = bundledExecutable;
+
+  @visibleForTesting
+  OxOperitLinuxTrial.forExecutable(this._executable);
+
+  static String get bundledExecutable =>
+      '${File(Platform.resolvedExecutable).parent.path}/libexec/ox-operit-worker';
+  static Future<bool> available() async =>
+      Platform.isLinux &&
+      (Abi.current() == Abi.linuxX64 || Abi.current() == Abi.linuxArm64) &&
+      await File(bundledExecutable).exists();
+
+  final String _executable;
+  Process? _process;
+  bool _started = false;
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+    _process?.kill(ProcessSignal.sigkill);
+  }
+
+  Future<String> run({
+    required String source,
+    required String tool,
+    required Map<String, dynamic> arguments,
+    String? entry,
+    Future<Uint8List?> Function(String name, int remaining)? readModule,
+  }) async {
+    if (_cancelled) throw const FormatException('试运行已取消');
+    if (_started || !Platform.isLinux) {
+      throw const FormatException('无法启动此次 Linux 试运行');
+    }
+    _started = true;
+    if (utf8.encode(source).length > 96 * 1024 ||
+        utf8.encode(jsonEncode(arguments)).length > 24 * 1024) {
+      throw const FormatException('脚本超过 96 KiB 或参数超过 24 KiB');
+    }
+    final Process process;
+    try {
+      process = await Process.start(
+        _executable,
+        const [],
+        workingDirectory: '/',
+        includeParentEnvironment: false,
+        environment: const {},
+      );
+    } on ProcessException {
+      throw const FormatException('无法启动随应用安装的 QuickJS 试运行程序');
+    }
+    _process = process;
+    var timedOut = false;
+    final watchdog = Timer(const Duration(seconds: 4), () {
+      timedOut = true;
+      process.kill(ProcessSignal.sigkill);
+    });
+    unawaited(process.stderr.drain<void>());
+    // A cancellation can close the pipe even if no writes are currently awaited.
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    FormatException failure(int code) {
+      if (_cancelled) return const FormatException('试运行已取消');
+      if (timedOut || code == 5 || code == -14 || code == -24) {
+        return const FormatException('Operit 脚本执行超时');
+      }
+      return FormatException(switch (code) {
+        3 => '无法加载 ToolPkg 模块，请检查引用路径与包内文件',
+        4 => 'Operit 工具返回了 Promise 拒绝',
+        6 => '工具输出超过 24 KiB',
+        7 => '当前 Linux 系统无法建立试运行隔离环境',
+        8 => 'Linux 试运行无法读写工具包配置',
+        _ => '运行失败，请检查脚本、参数、内存和所需的系统能力',
+      });
+    }
+
+    var remaining = 512 * 1024;
+    var requests = 0;
+    String? result;
+    try {
+      if (_cancelled) throw const FormatException('试运行已取消');
+      process.stdin.writeln(
+        jsonEncode({
+          'source': source,
+          'tool': tool,
+          'args': arguments,
+          'entry': ?entry,
+        }),
+      );
+      await process.stdin.flush();
+      final frame = BytesBuilder(copy: true);
+      await for (final chunk in process.stdout) {
+        var start = 0;
+        for (var i = 0; i <= chunk.length; i++) {
+          if (i < chunk.length && chunk[i] != 10) continue;
+          if (i > start) frame.add(chunk.sublist(start, i));
+          if (frame.length > 24 * 1024 + 1) {
+            throw const FormatException('工具输出超过 24 KiB');
+          }
+          if (i == chunk.length) break;
+          final line = utf8.decode(frame.takeBytes());
+          start = i + 1;
+          if (line.startsWith('V') && result == null) {
+            result = line.substring(1);
+          } else if (line.startsWith('M') &&
+              line.length <= 3072 &&
+              result == null &&
+              entry != null &&
+              readModule != null &&
+              ++requests <= 128) {
+            final name = jsonDecode(line.substring(1));
+            if (name is! String) throw const FormatException('包内模块名无效');
+            final bytes = await readModule(name, remaining);
+            if (bytes != null) remaining -= bytes.length;
+            if (remaining < 0) throw const FormatException('包内模块超过 512 KiB');
+            process.stdin.writeln(
+              jsonEncode(bytes == null ? null : utf8.decode(bytes)),
+            );
+            await process.stdin.flush();
+          } else {
+            throw const FormatException('工具响应无效或包内模块查询过多');
+          }
+        }
+      }
+      final code = await process.exitCode;
+      if (_cancelled ||
+          timedOut ||
+          code != 0 ||
+          result == null ||
+          frame.isNotEmpty) {
+        throw failure(code);
+      }
+      return result;
+    } on IOException {
+      // A worker that cannot establish isolation exits before reading stdin.
+      throw failure(await process.exitCode);
+    } finally {
+      watchdog.cancel();
+      _process = null;
+      process.kill(ProcessSignal.sigkill);
+      try {
+        await process.stdin.close();
+      } on IOException {
+        // The worker can exit immediately after rejecting a request.
+      }
+      await process.exitCode;
+    }
+  }
+}

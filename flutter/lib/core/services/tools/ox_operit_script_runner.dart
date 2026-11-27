@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 
@@ -11,6 +14,7 @@ class OxOperitScriptRunner {
   static const _channel = MethodChannel('orionekox/operit_script');
   static final _exportName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
   static final _subpackageId = RegExp(r'^[A-Za-z0-9_-]+$');
+  static final _jsonContainers = RegExp(r'[\[{]');
 
   static bool canRun(OxInstalledOperitPackage installed, OxOperitTool tool) {
     if (tool.advice) return false;
@@ -26,8 +30,13 @@ class OxOperitScriptRunner {
   Future<String> run(
     OxInstalledOperitPackage installed,
     OxOperitTool tool,
-    Map<String, dynamic> arguments,
-  ) async {
+    Map<String, dynamic> arguments, {
+    OxOperitLinuxTrial? manualLinuxTrial,
+  }) async {
+    if (defaultTargetPlatform == TargetPlatform.linux &&
+        manualLinuxTrial == null) {
+      throw const FormatException('Linux 桌面工具可在工具包中手动试运行');
+    }
     var current = store.currentInstallation(installed);
     if (current.needsIndexUpdate) {
       current =
@@ -46,7 +55,9 @@ class OxOperitScriptRunner {
     _validateArguments(registered, arguments);
     final parts = registered.name.split(':');
     final fields = current.package.environmentFor(registered.name);
-    final environment = await store.environmentForRun(current, fields);
+    final environment = manualLinuxTrial == null
+        ? await store.environmentForRun(current, fields)
+        : const <String, String>{};
     if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
       throw const FormatException('此工具的配置超过 96 KB');
     }
@@ -57,6 +68,27 @@ class OxOperitScriptRunner {
             bytes,
             parts.first,
           );
+    if (manualLinuxTrial != null) {
+      store.currentInstallation(current);
+      final raw = await manualLinuxTrial.run(
+        source: subpackage?.source ?? utf8.decode(bytes),
+        tool: parts.last,
+        arguments: arguments,
+        entry: subpackage?.entry,
+        readModule: subpackage == null
+            ? null
+            : (name, remaining) => OxOperitToolPackageReader()
+                  .readLinuxTrialModule(bytes, name, remaining),
+      );
+      store.currentInstallation(current);
+      // Keep bulky or deeply nested results compact when displaying them in Flutter.
+      if (!raw.startsWith('"') &&
+          (raw.length > 4096 ||
+              _jsonContainers.allMatches(raw).take(33).length == 33)) {
+        return raw;
+      }
+      return _display(jsonDecode(raw));
+    }
     try {
       if (store.currentInstallation(current).environmentRevision !=
           current.environmentRevision) {
@@ -89,15 +121,17 @@ class OxOperitScriptRunner {
             fields[e.key]!.slot: e.value as String,
         });
       }
-      return value is String
-          ? value
-          : const JsonEncoder.withIndent('  ').convert(value);
+      return _display(value);
     } on PlatformException catch (error) {
       throw FormatException(error.message ?? 'Operit 工具执行失败');
     } on MissingPluginException {
       throw const FormatException('当前设备没有 Operit 执行环境');
     }
   }
+
+  static String _display(Object? value) => value is String
+      ? value
+      : const JsonEncoder.withIndent('  ').convert(value);
 
   static void _validateArguments(
     OxOperitTool tool,

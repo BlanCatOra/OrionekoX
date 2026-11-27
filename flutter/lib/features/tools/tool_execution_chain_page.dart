@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
@@ -42,6 +43,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
   bool _readingOperitPackage = false;
   bool _runningOperitTool = false;
+  OxOperitLinuxTrial? _linuxTrial;
   int _operitPackagesRevision = 0;
   Future<List<OxInstalledOperitPackage>>? _operitPackages;
 
@@ -72,6 +74,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   @override
   void dispose() {
+    _linuxTrial?.cancel();
     widget.providers?.removeListener(_onChanged);
     widget.runtime?.removeListener(_onChanged);
     super.dispose();
@@ -500,6 +503,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     Future<bool> Function(BuildContext)? submit,
     bool inDesktopLibrary = false,
     OxInstalledOperitPackage? runnable,
+    OxInstalledOperitPackage? linuxTrialPackage,
     OxInstalledOperitPackage? promptPackage,
   }) async {
     final t = OxThemeScope.of(context);
@@ -507,6 +511,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final tools = providers?.operitChatTools;
     final enable =
         runnable != null && tools != null && !tools.isEnabled(runnable);
+    final trialPackage = linuxTrialPackage ?? runnable;
+    OxOperitLinuxTrial? activeTrial;
+    String? activeTool;
     var saving = false;
     String? error;
     final message = await OxSheet.show<String>(
@@ -555,6 +562,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               ),
               if (inDesktopLibrary)
                 Text('本机工具包库 · 各 Agent 共用清单', style: t.typography.bodyMuted),
+              if (linuxTrialPackage != null)
+                Text(
+                  package.environment.isEmpty
+                      ? '试运行可执行 JavaScript 计算和包内模块。'
+                      : '试运行使用本轮参数和包内模块。工具包配置可在 Android 上使用。',
+                  style: t.typography.bodyMuted,
+                ),
               if (package.environment.isNotEmpty) ...[
                 SizedBox(height: t.spacing.sm),
                 if (runnable != null && tools != null)
@@ -637,20 +651,25 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                           tool.parameters.join(' · '),
                           style: t.typography.bodyMuted,
                         ),
-                      if (runnable != null &&
-                          tools != null &&
-                          OxOperitScriptRunner.canRun(runnable, tool))
+                      if (trialPackage != null && tools != null &&
+                          OxOperitScriptRunner.canRun(trialPackage, tool))
                         OxButton(
-                          label: '试运行',
+                          label: activeTool == tool.name ? '取消试运行' : '试运行',
                           tone: OxButtonTone.secondary,
                           size: OxButtonSize.compact,
-                          onPressed: saving
-                              ? null
+                          onPressed: saving ? null : activeTrial != null
+                              ? (activeTool == tool.name ? activeTrial!.cancel : null)
                               : () => _tryOperitTool(
-                                  sheetContext,
-                                  tools.store,
-                                  runnable,
-                                  tool,
+                                  sheetContext, tools.store, trialPackage, tool,
+                                  linuxTrial: linuxTrialPackage == null ? null : OxOperitLinuxTrial(),
+                                  onTrialChanged: (trial) {
+                                    if (sheetContext.mounted) {
+                                      update(() {
+                                        activeTrial = trial;
+                                        activeTool = trial == null ? null : tool.name;
+                                      });
+                                    }
+                                  },
                                 ),
                         ),
                     ],
@@ -661,6 +680,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         },
       ),
     );
+    activeTrial?.cancel();
     if (mounted && message != null && providers == widget.providers) {
       OxToast.show(context, message);
     }
@@ -674,11 +694,15 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     final canRun =
         platform == TargetPlatform.android &&
         OxOperitChatTools.supports(installed);
+    final linuxTrial = platform == TargetPlatform.linux &&
+        OxOperitChatTools.supports(installed) && await OxOperitLinuxTrial.available();
+    if (!mounted || providers != widget.providers) return;
     await _showOperitPackage(
       installed.package,
       action: '移除工具包',
       inDesktopLibrary: platform == TargetPlatform.linux,
       runnable: canRun ? installed : null,
+      linuxTrialPackage: linuxTrial ? installed : null,
       promptPackage: platform != TargetPlatform.linux &&
               installed.filename.toLowerCase().endsWith('.toolpkg')
           ? installed
@@ -706,8 +730,12 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     BuildContext sheetContext,
     OxOperitPackageStore store,
     OxInstalledOperitPackage installed,
-    OxOperitTool tool,
-  ) async {
+    OxOperitTool tool, {
+    OxOperitLinuxTrial? linuxTrial,
+    required ValueChanged<OxOperitLinuxTrial?> onTrialChanged,
+  }) async {
+    final route = ModalRoute.of(sheetContext);
+    bool isCurrent() => mounted && route?.isCurrent == true;
     if (_runningOperitTool) return;
     _runningOperitTool = true;
     try {
@@ -718,20 +746,34 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         initialValue: '{}',
         confirmLabel: '运行',
       );
-      if (raw == null || !sheetContext.mounted) return;
+      if (raw == null || !sheetContext.mounted || !isCurrent()) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         throw const FormatException('参数需要是 JSON 对象');
       }
-      final output = await OxOperitScriptRunner(store).run(installed, tool, decoded);
-      if (!sheetContext.mounted) return;
+      late final String output;
+      try {
+        if (linuxTrial != null) {
+          _linuxTrial = linuxTrial;
+          onTrialChanged(linuxTrial);
+        }
+        output = await OxOperitScriptRunner(store).run(
+          installed, tool, decoded, manualLinuxTrial: linuxTrial,
+        );
+      } finally {
+        if (linuxTrial != null && identical(_linuxTrial, linuxTrial)) {
+          _linuxTrial = null;
+          onTrialChanged(null);
+        }
+      }
+      if (!sheetContext.mounted || !isCurrent() || linuxTrial?.cancelled == true) return;
       await OxSheet.show<void>(sheetContext, title: '工具结果', child: SelectableText(output));
     } on FormatException catch (error) {
-      if (sheetContext.mounted) {
+      if (sheetContext.mounted && isCurrent() && linuxTrial?.cancelled != true) {
         await OxSheet.show<void>(sheetContext, title: '运行失败', child: Text(error.message));
       }
     } on Exception {
-      if (sheetContext.mounted) {
+      if (sheetContext.mounted && isCurrent() && linuxTrial?.cancelled != true) {
         await OxSheet.show<void>(sheetContext, title: '运行失败', child: const Text('无法运行所选工具'));
       }
     } finally {

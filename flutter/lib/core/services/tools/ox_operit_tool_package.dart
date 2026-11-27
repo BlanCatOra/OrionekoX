@@ -198,6 +198,28 @@ class OxOperitToolPackageReader {
     return (entry: entry, source: utf8.decode(source));
   }
 
+  /// Reads one relative CommonJS module from the already verified package.
+  Future<Uint8List?> readLinuxTrialModule(
+    Uint8List archive,
+    String name,
+    int remaining,
+  ) async {
+    if (name.length > 384 ||
+        name.contains('\u0000') ||
+        name.contains('\\') ||
+        !(name.endsWith('.js') || name.endsWith('.json')) ||
+        name.split('/').any(
+          (part) => part.isEmpty || part == '.' || part == '..',
+        )) {
+      return null;
+    }
+    return Isolate.run(
+      () => _readDesktopEntries(
+        [name], null, archive, limit: remaining.clamp(0, 96 * 1024),
+      )[name],
+    );
+  }
+
   Future<Map<String, dynamic>> _readManifest({
     String? path,
     Uint8List? archive,
@@ -258,8 +280,9 @@ class OxOperitToolPackageReader {
   static Map<String, Uint8List> _readDesktopEntries(
     List<String> names,
     String? path,
-    Uint8List? archive,
-  ) {
+    Uint8List? archive, {
+    int limit = _maxScriptBytes,
+  }) {
     final selected = names.toSet();
     if (selected.isEmpty || selected.length > 32) {
       throw const FormatException('工具包子包数量超过上限');
@@ -274,7 +297,7 @@ class OxOperitToolPackageReader {
       final directory = zip.ZipDirectory();
       final documents = <String, Uint8List>{};
       var count = 0;
-      var remaining = _maxScriptBytes;
+      var remaining = limit;
       for (final entry in directory.headers(input, verify: true)) {
         if (++count > 2048) throw const FormatException('工具包文件数量超过上限');
         if (!selected.contains(entry.filename)) continue;
