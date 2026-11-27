@@ -6,12 +6,13 @@ import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
 
-enum SearchScope { all, agent, session, memory, file, settings }
+enum SearchScope { all, agent, session, memory, file, tool, settings }
 
 class SearchResultHit {
   const SearchResultHit({
@@ -27,6 +28,7 @@ class SearchResultHit {
     this.memory,
     this.setting,
     this.workspace,
+    this.tool,
   });
 
   final String id;
@@ -41,6 +43,7 @@ class SearchResultHit {
   final OxMemoryRecord? memory;
   final OxSearchSetting? setting;
   final OxWorkspaceSearchHit? workspace;
+  final OxToolSpec? tool;
 }
 
 class SearchPage extends StatefulWidget {
@@ -139,6 +142,7 @@ class _SearchPageState extends State<SearchPage> {
       SearchScope.session => '会话',
       SearchScope.memory => '记忆',
       SearchScope.file => '便签与文件',
+      SearchScope.tool => '工具',
       SearchScope.settings => '设置',
     };
   }
@@ -150,6 +154,7 @@ class _SearchPageState extends State<SearchPage> {
       SearchScope.session => Icons.chat_bubble_outline_rounded,
       SearchScope.memory => Icons.psychology_alt_outlined,
       SearchScope.file => Icons.widgets_outlined,
+      SearchScope.tool => Icons.build_outlined,
       SearchScope.settings => Icons.settings_outlined,
     };
   }
@@ -164,22 +169,25 @@ class _SearchPageState extends State<SearchPage> {
     final runtime = widget.runtime;
 
     if (providers != null) {
-      if (runtime != null &&
-          (_scope == SearchScope.all ||
-              _scope == SearchScope.session ||
-              _scope == SearchScope.memory)) {
+      if (_scope == SearchScope.all ||
+          _scope == SearchScope.session ||
+          _scope == SearchScope.memory ||
+          _scope == SearchScope.tool) {
         final service = OxSearchService(
           sessions: () =>
-              runtime.sessions.map((s) => (id: s.id, title: s.title)).toList(),
-          messagesOf: (sessionId) => runtime
-              .messagesOf(sessionId)
-              .map((m) => (id: m.id, isUser: m.isUser, text: m.text))
-              .toList(),
+              runtime?.sessions.map((s) => (id: s.id, title: s.title)).toList() ??
+              const [],
+          messagesOf: (sessionId) =>
+              runtime?.messagesOf(sessionId)
+                  .map((m) => (id: m.id, isUser: m.isUser, text: m.text))
+                  .toList() ??
+              const [],
           memoryStore: providers.memoryStore,
           toolRegistry: providers.toolRegistry,
           agentId: () => providers.currentAgentId,
         );
         final scopeArg = switch (_scope) {
+          SearchScope.tool => OxSearchScope.tool,
           SearchScope.session => OxSearchScope.session,
           SearchScope.memory => OxSearchScope.memory,
           _ => OxSearchScope.all,
@@ -188,7 +196,7 @@ class _SearchPageState extends State<SearchPage> {
           final mapped = switch (hit.scope) {
             OxSearchScope.session => SearchScope.session,
             OxSearchScope.memory => SearchScope.memory,
-            OxSearchScope.tool => SearchScope.agent,
+            OxSearchScope.tool => SearchScope.tool,
             OxSearchScope.all => SearchScope.all,
           };
           hits.add(
@@ -202,6 +210,7 @@ class _SearchPageState extends State<SearchPage> {
               sessionId: hit.sessionId,
               messageId: hit.messageId,
               memory: hit.memory,
+              tool: hit.tool,
             ),
           );
         }
@@ -320,6 +329,17 @@ class _SearchPageState extends State<SearchPage> {
       maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
     );
+  }
+
+  String? _agentRestriction(OxToolSpec tool) {
+    final app = widget.providers!;
+    final agent = app.currentAgent;
+    if (!agent.allowsAppToolCalls) return '当前 Agent 已关闭本机工具调用';
+    if (tool.disabledFor(agent.disabledTools)) return '当前 Agent 已停用此工具';
+    if (tool.source == OxToolSource.mcp && !app.mcpChatTools.available(tool, agent.id)) {
+      return '当前 Agent 暂不可调用此 MCP 工具';
+    }
+    return null;
   }
 
   Widget _buildHitLeading(OxThemeTokens t, SearchResultHit hit) {
@@ -485,12 +505,25 @@ class _SearchPageState extends State<SearchPage> {
                                 const SizedBox(height: 3),
                                 Text(
                                   hits[i].locationPath,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: hits[i].tool == null ? 1 : null,
+                                  overflow: hits[i].tool == null
+                                      ? TextOverflow.ellipsis
+                                      : TextOverflow.visible,
                                   style: t.typography.label.copyWith(
                                     color: c.inkMuted,
                                   ),
                                 ),
+                                if (hits[i].tool case final tool?) ...[
+                                  Text(
+                                    tool.permissionLabel,
+                                    style: t.typography.label.copyWith(color: c.inkMuted),
+                                  ),
+                                  if (_agentRestriction(tool) case final restriction?)
+                                    Text(
+                                      restriction,
+                                      style: t.typography.label.copyWith(color: c.inkMuted),
+                                    ),
+                                ],
                                 if (hits[i].snippet.trim().isNotEmpty &&
                                     hits[i].snippet.trim() !=
                                         hits[i].title.trim()) ...[

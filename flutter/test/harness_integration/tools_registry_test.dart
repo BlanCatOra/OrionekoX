@@ -305,12 +305,12 @@ void main() {
       );
     });
 
-    testWidgets('空注册表首次进入登记内置工具', (tester) async {
+    testWidgets('打开空注册表显示真实空态', (tester) async {
       await pump(tester, ToolsPage(providers: providers));
-      // 首次进入自动登记两个内置工具，避免空表。
-      expect(providers.toolRegistry.tools, hasLength(2));
-      expect(find.textContaining('workspace_reader'), findsOneWidget);
-      expect(find.textContaining('shell_runner'), findsOneWidget);
+      expect(providers.toolRegistry.tools, isEmpty);
+      expect(find.text('尚无已登记工具'), findsOneWidget);
+      expect(find.textContaining('workspace_reader'), findsNothing);
+      expect(find.textContaining('shell_runner'), findsNothing);
     });
 
     testWidgets('MCP 工具显示服务器名', (tester) async {

@@ -41,6 +41,10 @@ enum OxToolSource {
   }
 }
 
+typedef OxToolRegistration = ({
+  String name, String source, String server, String remoteName,
+});
+
 /// 一个工具的注册信息。
 class OxToolSpec {
   const OxToolSpec({
@@ -73,6 +77,24 @@ class OxToolSpec {
   String get mcpLabel => source == OxToolSource.mcp && remoteName.isNotEmpty
       ? [if (packageName.isNotEmpty) packageName, remoteName].join(' · ')
       : '';
+
+  OxToolRegistration get registration => (
+    name: name, source: source.name, server: server, remoteName: remoteName,
+  );
+
+  String get displaySource => [
+    source.label,
+    if (packageName.trim().isNotEmpty) packageName
+    else if (server.isNotEmpty)
+      source == OxToolSource.operit ? server.split(':').first : server,
+  ].join(' · ');
+
+  OxToolPolicy get displayPolicy =>
+      source == OxToolSource.mcp && policy == OxToolPolicy.auto ? OxToolPolicy.ask : policy;
+
+  String get switchLabel => enabled ? '已启用' : '已停用';
+  String get permissionLabel =>
+      permissions.isEmpty ? '未声明权限' : '声明权限 · ${permissions.join('、')}';
 
   /// 这两个内置能力按发起 Agent 读取或写入记忆，与旧版的 recall / remember 对应。
   bool get availableToWorkflow => source == OxToolSource.builtin &&

@@ -3,6 +3,7 @@ import 'package:ox_glass/ox_glass.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart' show OxPageScaffold;
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -21,7 +22,9 @@ class _ToolEntry {
 }
 
 class ToolsPage extends StatefulWidget {
-  const ToolsPage({super.key, this.providers});
+  const ToolsPage({super.key, this.providers, this.selected});
+
+  final OxToolRegistration? selected;
 
   /// 全局状态容器；传入后显示真实工具注册表。
   final OxAppProviders? providers;
@@ -34,7 +37,7 @@ class _ToolsPageState extends State<ToolsPage> {
   final _savingOperitTools = <String>{};
 
   /// 演示数据：仅在没有 providers 时使用。
-  final List<_ToolEntry> _demoTools = <_ToolEntry>[
+  late final List<_ToolEntry> _demoTools = <_ToolEntry>[
     _ToolEntry(
       name: 'workspace_reader',
       source: '内置',
@@ -62,7 +65,15 @@ class _ToolsPageState extends State<ToolsPage> {
   void initState() {
     super.initState();
     widget.providers?.addListener(_onProvidersChanged);
-    _seedRegistryIfEmpty();
+  }
+
+  @override
+  void didUpdateWidget(ToolsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers != widget.providers) {
+      oldWidget.providers?.removeListener(_onProvidersChanged);
+      widget.providers?.addListener(_onProvidersChanged);
+    }
   }
 
   @override
@@ -73,51 +84,6 @@ class _ToolsPageState extends State<ToolsPage> {
 
   void _onProvidersChanged() {
     if (mounted) setState(() {});
-  }
-
-  /// 首次进入时把内置工具登记进注册表，避免空表。
-  void _seedRegistryIfEmpty() {
-    final registry = widget.providers?.toolRegistry;
-    if (registry == null || registry.tools.isNotEmpty) return;
-    registry.upsert(
-      const OxToolSpec(
-        name: 'workspace_reader',
-        description: '读取工作区文件',
-        source: OxToolSource.builtin,
-        policy: OxToolPolicy.auto,
-        permissions: <String>['读文件'],
-        inputSchema: <String, dynamic>{
-          'type': 'object',
-          'properties': <String, dynamic>{
-            'path': <String, dynamic>{
-              'type': 'string',
-              'description': '工作区内的文件路径',
-            },
-          },
-          'required': <String>['path'],
-        },
-      ),
-    );
-    registry.upsert(
-      const OxToolSpec(
-        name: 'shell_runner',
-        description: '执行本地命令',
-        source: OxToolSource.builtin,
-        policy: OxToolPolicy.ask,
-        enabled: false,
-        permissions: <String>['读文件', '写文件', '执行命令'],
-        inputSchema: <String, dynamic>{
-          'type': 'object',
-          'properties': <String, dynamic>{
-            'command': <String, dynamic>{
-              'type': 'string',
-              'description': '要执行的命令',
-            },
-          },
-          'required': <String>['command'],
-        },
-      ),
-    );
   }
 
   /// 真实工具列表；没有 providers 时用演示数据。
@@ -131,6 +97,12 @@ class _ToolsPageState extends State<ToolsPage> {
   }) async {
     final providers = widget.providers;
     if (providers == null) return;
+    if (providers.toolRegistry.byName(tool.name)?.registration !=
+        tool.registration) {
+      setState(() {});
+      OxToast.show(context, '这项工具已移除或来源已更改。');
+      return;
+    }
     if (tool.source == OxToolSource.operit) {
       if (!_savingOperitTools.add(tool.name)) return;
       setState(() {});
@@ -174,18 +146,33 @@ class _ToolsPageState extends State<ToolsPage> {
     final c = t.colors;
     final sp = t.spacing;
 
-    final totalToolCount =
-        widget.providers == null ? _demoTools.length : _liveTools.length;
+    if (widget.selected case final target?) {
+      final tool = widget.providers?.toolRegistry.byName(target.name);
+      return OxPageScaffold(
+        title: '工具设置',
+        children: [
+          if (tool != null && tool.registration == target)
+            _buildTool(t, tool)
+          else
+            OxEmptyState(
+              title: '这项工具已移除或来源已更改',
+              actionHint: '返回搜索查看当前登记的工具。',
+              actionLabel: '返回搜索',
+              onAction: () => OxTopBarBackAction.popContext(context),
+            ),
+        ],
+      );
+    }
+
+    final totalToolCount = widget.providers == null
+        ? _demoTools.length
+        : _liveTools.length;
     final enabledToolCount = widget.providers == null
         ? _demoTools.where((tool) => tool.enabled).length
         : _liveTools.where((tool) => tool.enabled).length;
     final guardedToolCount = widget.providers == null
-        ? _demoTools
-            .where((tool) => tool.permissions.contains('执行命令'))
-            .length
-        : _liveTools
-            .where((tool) => tool.policy != OxToolPolicy.auto)
-            .length;
+        ? _demoTools.where((tool) => tool.permissions.contains('执行命令')).length
+        : _liveTools.where((tool) => tool.policy != OxToolPolicy.auto).length;
     final isDark = t.brightness == Brightness.dark;
     final liveMcpServers = widget.providers?.mcpServers;
 
@@ -243,97 +230,7 @@ class _ToolsPageState extends State<ToolsPage> {
                       onAction: () => Navigator.of(context).maybePop(),
                     )
                   else
-                    ..._liveTools.map(
-                      (tool) => Padding(
-                        padding: EdgeInsets.only(bottom: sp.sm),
-                        child: OxCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      tool.source == OxToolSource.operit || tool.mcpLabel.isNotEmpty
-                                          ? tool.displayName
-                                          : [
-                                              tool.name,
-                                              tool.source.label,
-                                              if (tool.server.isNotEmpty)
-                                                tool.server,
-                                            ].join(' · '),
-                                      style: t.typography.cardTitle,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  OxButton(
-                                    label: tool.enabled ? '已启用' : '已停用',
-                                    tone: tool.enabled
-                                        ? OxButtonTone.primary
-                                        : OxButtonTone.secondary,
-                                    onPressed:
-                                        _savingOperitTools.contains(tool.name)
-                                        ? null
-                                        : () => _setTool(
-                                            tool,
-                                            enabled: !tool.enabled,
-                                          ),
-                                  ),
-                                ],
-                              ),
-                              if (tool.packageName.isNotEmpty)
-                                Text(
-                                  tool.packageName,
-                                  style: t.typography.bodyMuted,
-                                ),
-                              SizedBox(height: sp.xs),
-                              Text(
-                                tool.description,
-                                style: t.typography.bodyMuted,
-                              ),
-                              SizedBox(height: sp.sm),
-                              Wrap(
-                                spacing: sp.xs + 2,
-                                runSpacing: sp.xs,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  OxButton(
-                                    label: '策略：${tool.policy.label}',
-                                    tone: tool.policy == OxToolPolicy.deny
-                                        ? OxButtonTone.secondary
-                                        : OxButtonTone.ghost,
-                                    onPressed:
-                                        _savingOperitTools.contains(tool.name)
-                                        ? null
-                                        : () => _setTool(
-                                            tool,
-                                            policy: _nextPolicy(tool.policy),
-                                          ),
-                                  ),
-                                  if (tool.source == OxToolSource.operit || tool.mcpLabel.isNotEmpty)
-                                    OxButton(
-                                      label: '调用信息',
-                                      tone: OxButtonTone.ghost,
-                                      onPressed: () => OxSheet.show<void>(
-                                        context,
-                                        title: '调用信息',
-                                        child: SelectableText(
-                                          '${tool.name}\n${tool.server}',
-                                        ),
-                                      ),
-                                    ),
-                                  ...tool.permissions.map(
-                                    (p) =>
-                                        OxBadge(label: p, tone: _permTone(p)),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                    ..._liveTools.map((tool) => _buildTool(t, tool)),
                   SizedBox(height: sp.sectionGap),
                   Text('MCP 服务器', style: t.typography.sectionTitle),
                   SizedBox(height: sp.sm),
@@ -367,11 +264,7 @@ class _ToolsPageState extends State<ToolsPage> {
                       padding: EdgeInsets.all(sp.md),
                       child: Row(
                         children: [
-                          Icon(
-                            Icons.dns_outlined,
-                            size: 19,
-                            color: c.inkMuted,
-                          ),
+                          Icon(Icons.dns_outlined, size: 19, color: c.inkMuted),
                           SizedBox(width: sp.sm),
                           Expanded(
                             child: Column(
@@ -417,7 +310,9 @@ class _ToolsPageState extends State<ToolsPage> {
                                 ...liveMcpServers[i].arguments,
                               ].join(' ').trim(),
                               trailing: OxBadge(
-                                label: liveMcpServers[i].enabled ? '已启用' : '已停用',
+                                label: liveMcpServers[i].enabled
+                                    ? '已启用'
+                                    : '已停用',
                                 tone: liveMcpServers[i].enabled
                                     ? OxBadgeTone.success
                                     : OxBadgeTone.neutral,
@@ -431,6 +326,92 @@ class _ToolsPageState extends State<ToolsPage> {
                   SizedBox(height: sp.xl),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTool(OxThemeTokens t, OxToolSpec tool) {
+    final sp = t.spacing;
+    return Padding(
+      padding: EdgeInsets.only(bottom: sp.sm),
+      child: OxCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.selected != null ||
+                            tool.source == OxToolSource.operit ||
+                            tool.mcpLabel.isNotEmpty
+                        ? tool.displayName
+                        : [
+                            tool.name,
+                            tool.source.label,
+                            if (tool.server.isNotEmpty) tool.server,
+                          ].join(' · '),
+                    style: t.typography.cardTitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                OxButton(
+                  label: tool.switchLabel,
+                  tone: tool.enabled
+                      ? OxButtonTone.primary
+                      : OxButtonTone.secondary,
+                  onPressed: _savingOperitTools.contains(tool.name)
+                      ? null
+                      : () => _setTool(tool, enabled: !tool.enabled),
+                ),
+              ],
+            ),
+            if (widget.selected != null || tool.packageName.isNotEmpty)
+              Text(
+                widget.selected != null ? tool.displaySource : tool.packageName,
+                style: t.typography.bodyMuted,
+              ),
+            SizedBox(height: sp.xs),
+            Text(tool.description, style: t.typography.bodyMuted),
+            SizedBox(height: sp.sm),
+            Wrap(
+              spacing: sp.xs + 2,
+              runSpacing: sp.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OxButton(
+                  label: '策略：${tool.displayPolicy.label}',
+                  tone: tool.policy == OxToolPolicy.deny
+                      ? OxButtonTone.secondary
+                      : OxButtonTone.ghost,
+                  onPressed: _savingOperitTools.contains(tool.name)
+                      ? null
+                      : () => _setTool(
+                          tool,
+                          policy: _nextPolicy(tool.displayPolicy),
+                        ),
+                ),
+                if (tool.source == OxToolSource.operit ||
+                    tool.mcpLabel.isNotEmpty)
+                  OxButton(
+                    label: '调用信息',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => OxSheet.show<void>(
+                      context,
+                      title: '调用信息',
+                      child: SelectableText('${tool.name}\n${tool.server}'),
+                    ),
+                  ),
+                if (widget.selected != null && tool.permissions.isEmpty)
+                  Text(tool.permissionLabel, style: t.typography.bodyMuted),
+                ...tool.permissions.map(
+                  (p) => OxBadge(label: p, tone: _permTone(p)),
+                ),
+              ],
             ),
           ],
         ),

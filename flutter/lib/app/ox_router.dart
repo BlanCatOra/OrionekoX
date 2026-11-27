@@ -16,6 +16,7 @@ enum OxSubRouteId {
   memorySource,
   contextGovernance,
   toolChain,
+  toolSettings,
   agentWorkspace,
   agentDetail,
   agentPersona,

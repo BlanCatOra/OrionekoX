@@ -26,6 +26,7 @@ class OxSearchHit {
     this.sessionId = '',
     this.messageId = '',
     this.memory,
+    this.tool,
   });
 
   final String id;
@@ -47,6 +48,7 @@ class OxSearchHit {
   /// 会话命中时的消息标识。
   final String messageId;
   final OxMemoryRecord? memory;
+  final OxToolSpec? tool;
 }
 
 /// 跨会话、记忆与工具的统一检索。
@@ -140,16 +142,21 @@ class OxSearchService {
 
     if (scope == OxSearchScope.all || scope == OxSearchScope.tool) {
       for (final tool in toolRegistry.tools) {
-        final haystack =
-            '${tool.name} ${tool.description} ${tool.permissions.join(' ')}';
-        if (!pattern.hasMatch(haystack)) continue;
+        final match = pattern.firstMatch(tool.description);
+        if (match == null && ![
+          tool.name, tool.displayName, tool.displaySource, tool.switchLabel,
+          tool.displayPolicy.label, ...tool.permissions,
+        ].any(pattern.hasMatch)) {
+          continue;
+        }
         hits.add(
           OxSearchHit(
             id: 'tool_${tool.name}',
             scope: OxSearchScope.tool,
-            title: tool.name,
-            locationPath: '工具 > ${tool.source.label}',
-            snippet: tool.description.isEmpty ? tool.name : tool.description,
+            tool: tool,
+            title: tool.displayName,
+            locationPath: '${tool.displaySource} · 全局${tool.switchLabel} · ${tool.displayPolicy.label}',
+            snippet: OxSearchText.snippet(tool.description, match),
             score: 0.75,
           ),
         );

@@ -88,6 +88,7 @@ import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
+import 'package:orionekox/features/tools/tools_page.dart';
 import 'package:orionekox/features/tools/chat_plugin_menu.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
@@ -2739,6 +2740,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return ProvidersPage(providersState: widget.providers);
       case OxSubRouteId.memoryWorkbench:
         return _memoryWorkbench();
+      case OxSubRouteId.toolSettings:
+        return ToolsPage(
+          providers: widget.providers,
+          selected: (
+            name: entry.targetId ?? '',
+            source: entry.params['source'] ?? '',
+            server: entry.params['server'] ?? '',
+            remoteName: entry.params['remoteName'] ?? '',
+          ),
+        );
       case OxSubRouteId.workspaceFiles:
         return WorkspacePage(providers: widget.providers);
       case OxSubRouteId.dataOverview:
@@ -3011,6 +3022,20 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 } else {
                   widget.router.switchTab(OxMainTab.life);
                   widget.router.popToRootOfTab();
+                }
+              case SearchScope.tool:
+                if (hit.tool case final tool?) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  widget.router.pushSubRoute(
+                    OxSubRouteId.toolSettings,
+                    targetId: tool.name,
+                    params: {
+                      'source': tool.source.name,
+                      if (tool.server.isNotEmpty) 'server': tool.server,
+                      if (tool.remoteName.isNotEmpty) 'remoteName': tool.remoteName,
+                    },
+                    returnToSearch: true,
+                  );
                 }
               case SearchScope.settings:
                 final setting = hit.setting;
