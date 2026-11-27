@@ -223,6 +223,21 @@ enum OxProviderAuthType {
   }
 }
 
+class OxAgentSamplingSupport {
+  const OxAgentSamplingSupport({
+    this.minimumTopP,
+    this.topK = false,
+    this.temperatureExcludesTopP = false,
+  });
+
+  final double? minimumTopP;
+  final bool topK;
+  final bool temperatureExcludesTopP;
+
+  bool acceptsTopP(double? value) =>
+      value != null && minimumTopP != null && value >= minimumTopP! && value <= 1;
+}
+
 /// 协议请求高级参数，对应已有配置模型与生成参数字段。
 class OxProviderRequestOptions {
   const OxProviderRequestOptions({
@@ -359,6 +374,12 @@ String extractProtocolErrorDetail(String rawBody, {int maxChars = 240}) {
 /// Provider 协议接口。
 abstract class OxProviderProtocol {
   const OxProviderProtocol();
+
+  /// 当前模型与思考模式允许用户单独调整的采样参数。
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model,
+    OxProviderRequestOptions options,
+  ) => const OxAgentSamplingSupport();
 
   /// 稳定协议标识（如 `openai`、`openai-responses`、`anthropic`、`gemini`）。
   String get id;

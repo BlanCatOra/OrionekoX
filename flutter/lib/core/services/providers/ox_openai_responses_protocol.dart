@@ -8,6 +8,12 @@ class OxOpenAiResponsesProtocol extends OxProviderProtocol {
   const OxOpenAiResponsesProtocol();
 
   @override
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model,
+    OxProviderRequestOptions options,
+  ) => const OxOpenAiProtocol().agentSamplingSupport(model, options);
+
+  @override
   String get id => 'openai-responses';
 
   @override

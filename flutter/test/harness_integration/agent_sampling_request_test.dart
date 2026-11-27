@@ -182,6 +182,91 @@ void main() {
       expect([body['temperature'], body['max_tokens']], [.4, 3072]);
       expect(app.currentAgent.maxTokensOverride, 1024);
       expect(app.currentAgent.temperatureOverride, 1.15);
+
+      configure('anthropic', 'claude-sonnet-4-6');
+      app.upsertAgent(
+        app.currentAgent.copyWith(
+          inheritTemperature: true,
+          topPOverride: .72,
+          topKOverride: 31,
+        ),
+      );
+      List<Object?> filters(Map<String, dynamic> request) {
+        final fields = request['generationConfig'] as Map? ?? request;
+        for (final key in ['temperature', 'top_p', 'topP', 'top_k', 'topK']) {
+          if (fields.containsKey(key)) expect(fields[key], isA<num>());
+        }
+        return [
+          fields['temperature'],
+          fields['top_p'] ?? fields['topP'],
+          fields['top_k'] ?? fields['topK'],
+        ];
+      }
+
+      expect(filters(await send()), [null, .72, 31]);
+      chat.updateActiveSessionBinding(agentId: 'index');
+      expect(filters(await send()), [.9, null, 17]);
+      chat.updateActiveSessionBinding(agentId: 'editor');
+      await app.flushPersistence(throwOnError: true);
+      chat.dispose();
+      app.dispose();
+      app = OxAppProviders(persistence: store)..restoreFromDisk();
+      chat = runtime();
+      expect(filters(await send()), [null, .72, 31]);
+      app.upsertAgent(app.currentAgent.copyWith(inheritTopP: true));
+      expect(filters(await send()), [.9, null, 31]);
+      app.upsertAgent(app.currentAgent.copyWith(inheritTopK: true));
+      expect(filters(await send()), [.9, null, 17]);
+      app.upsertAgent(
+        app.currentAgent.copyWith(
+          temperature: .65,
+          topPOverride: .72,
+          topKOverride: 31,
+        ),
+      );
+      expect(filters(await send()), [.65, null, 31]);
+      app.upsertAgent(app.currentAgent.copyWith(inheritTemperature: true));
+      configure('anthropic', 'claude-3-5-sonnet-20241022');
+      expect(filters(await send()), [.9, .72, 31]);
+      configure('anthropic', 'claude-sonnet-4-6', budget: 4096);
+      expect(filters(await send()), [null, null, null]);
+      app.upsertAgent(app.currentAgent.copyWith(topPOverride: .97));
+      expect(filters(await send()), [null, .97, null]);
+      configure('anthropic', 'claude-opus-4-7');
+      expect(filters(await send()), [null, null, null]);
+      configure(
+        'anthropic',
+        'claude-sonnet-4-6',
+        extra: '{"temperature":0.42}',
+      );
+      app.upsertProvider(
+        app
+            .resolveProviderForAgent(app.currentAgent)!
+            .copyWith(clearTemperature: true),
+      );
+      expect(filters(await send()), [.42, null, 31]);
+      configure('anthropic', 'claude-sonnet-4-6', extra: '{"top_p":0.91}');
+      expect(filters(await send()), [null, .91, 31]);
+
+      for (final protocol in ['openai', 'openai-responses']) {
+        configure(protocol, 'gpt-4.1-2025-04-14');
+        expect(filters(await send()), [.9, .97, null]);
+        chat.updateActiveSessionBinding(modelOverride: 'o3-mini');
+        expect(filters(await send()), [null, null, null]);
+        chat.updateActiveSessionBinding(modelOverride: '');
+      }
+      configure('openai', 'gpt-4.1-2099-01-01');
+      expect(filters(await send()), [.9, .88, null]);
+      configure('openai', 'studio-text');
+      expect(filters(await send()), [.9, .88, 17]);
+      configure('gemini', 'gemini-2.5-flash');
+      expect(filters(await send()), [.9, .97, 17]);
+      configure('gemini', 'gemini-3.6-flash');
+      expect(filters(await send()), [.9, .88, 17]);
+      expect(app.currentAgent.topPOverride, .97);
+      expect(app.currentAgent.topKOverride, 31);
+      expect(app.resolveProviderForAgent(app.currentAgent)!.topP, .88);
+      expect(app.resolveProviderForAgent(app.currentAgent)!.topK, 17);
     }, _Loopback()),
   );
 }

@@ -9,6 +9,34 @@ class OxAnthropicProtocol extends OxProviderProtocol {
   static const String apiVersion = '2023-06-01';
   static const int defaultMaxTokens = 4096;
 
+  static const _samplingModels = {
+    'claude-3-opus-latest', 'claude-3-opus-20240229', 'claude-3-sonnet-20240229',
+    'claude-3-haiku-20240307', 'claude-3-5-sonnet-20240620', 'claude-3-5-sonnet-20241022',
+    'claude-3-5-haiku-latest', 'claude-3-5-haiku-20241022',
+    'claude-3-7-sonnet-latest', 'claude-3-7-sonnet-20250219',
+    'claude-sonnet-4-0', 'claude-sonnet-4-20250514', 'claude-opus-4-0',
+    'claude-opus-4-20250514', 'claude-opus-4-1-20250805', 'claude-haiku-4-5',
+    'claude-haiku-4-5-20251001', 'claude-sonnet-4-5', 'claude-sonnet-4-5-20250929',
+    'claude-opus-4-5', 'claude-opus-4-5-20251101', 'claude-sonnet-4-6', 'claude-opus-4-6',
+  };
+
+  @override
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model,
+    OxProviderRequestOptions options,
+  ) {
+    final id = model.trim().toLowerCase().split('/').last;
+    if (!_samplingModels.contains(id)) return const OxAgentSamplingSupport();
+    final thinking = _resolveThinkingBudget(options) != null;
+    return OxAgentSamplingSupport(
+      minimumTopP: thinking ? 0.95 : 0.0,
+      topK: !thinking,
+      temperatureExcludesTopP: !thinking && _claude4Plus.hasMatch(id),
+    );
+  }
+
+  static final _claude4Plus = RegExp(r'claude-(?:sonnet|opus|haiku|fable|mythos)-[4-9]');
+
   @override
   String get id => 'anthropic';
 
@@ -251,9 +279,7 @@ class OxAnthropicProtocol extends OxProviderProtocol {
 
     final lowerModel = model.trim().toLowerCase();
     final isOfficialClaude = lowerModel.contains('claude-');
-    final isClaude4Plus = RegExp(
-      r'claude-(?:sonnet|opus|haiku|fable|mythos)-[4-9]',
-    ).hasMatch(lowerModel);
+    final isClaude4Plus = _claude4Plus.hasMatch(lowerModel);
     final isClaude5Plus = RegExp(
       r'claude-(?:sonnet|opus|haiku|fable|mythos)-[5-9]',
     ).hasMatch(lowerModel);

@@ -6,6 +6,19 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 class OxGeminiProtocol extends OxProviderProtocol {
   const OxGeminiProtocol();
 
+  static const _adjustableTopP = {
+    'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.5-flash',
+  };
+
+  @override
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model,
+    OxProviderRequestOptions options,
+  ) {
+    final id = model.trim().toLowerCase().split('/').last;
+    return OxAgentSamplingSupport(minimumTopP: _adjustableTopP.contains(id) ? 0.0 : null);
+  }
+
   @override
   String get id => 'gemini';
 

@@ -6,6 +6,22 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 class OxOpenAiProtocol extends OxProviderProtocol {
   const OxOpenAiProtocol();
 
+  static const _samplingModels = {
+    'gpt-4.1', 'gpt-4.1-2025-04-14', 'gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14',
+    'gpt-4.1-nano', 'gpt-4.1-nano-2025-04-14', 'gpt-4o', 'gpt-4o-2024-05-13',
+    'gpt-4o-2024-08-06', 'gpt-4o-2024-11-20', 'gpt-4o-mini', 'gpt-4o-mini-2024-07-18',
+    'gpt-4', 'gpt-4-0613', 'gpt-4-turbo', 'gpt-4-turbo-2024-04-09',
+    'gpt-3.5-turbo', 'gpt-3.5-turbo-0125', 'gpt-3.5-turbo-1106',
+  };
+
+  @override
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model,
+    OxProviderRequestOptions options,
+  ) => OxAgentSamplingSupport(
+    minimumTopP: _samplingModels.contains(_bareModelName(model)) ? 0.0 : null,
+  );
+
   @override
   String get id => 'openai';
 

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
@@ -150,9 +151,11 @@ void main() {
           id: 'paper',
           name: '校对服务',
           endpoint: 'http://127.0.0.1/v1',
-          models: ['paper-text'],
-          selectedModel: 'paper-text',
+          models: ['claude-sonnet-4-6'],
+          selectedModel: 'claude-sonnet-4-6',
+          protocol: 'anthropic',
           temperature: .9,
+          topK: 23,
         ),
       );
       providers.upsertAgent(
@@ -181,10 +184,21 @@ void main() {
       await tap(entry.value);
       expect(providers.currentAgent.temperatureOverride, isNull);
       await tap(entry.key);
+      final k = find.byWidgetPredicate(
+        (w) => w is OxSwitch && w.semanticLabel == '覆盖 Top K',
+      );
+      await Scrollable.ensureVisible(tester.element(k), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(k);
+      await tester.pumpAndSettle();
+      expect(providers.currentAgent.topKOverride, isNull);
+      providers.upsertAgent(providers.currentAgent.copyWith(topPOverride: .97));
       await tap('均衡');
       expect(providers.currentAgent.temperatureOverride, isNull);
       await tap(entry.value);
       expect(providers.currentAgent.temperatureOverride, 0.7);
+      expect(providers.currentAgent.topKOverride, 23);
+      expect(providers.currentAgent.topPOverride, .97);
       await tap(entry.key);
       await tap('继承');
       expect(providers.currentAgent.temperatureOverride, 0.7);

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
 
@@ -66,6 +67,25 @@ void main() {
       expect(inherited.temperatureOverride, isNull);
       expect(inherited.maxTokensOverride, 4096);
       expect(saved.copyWith(inheritMaxTokens: true).temperatureOverride, 0.7);
+    });
+
+    test('只恢复明确设置的概率和候选词数，分别撤销', () {
+      final imported = OxAgentSummary.fromJson({'topP': .3, 'topK': 99});
+      expect(imported.topPOverride, isNull);
+      expect(imported.topKOverride, isNull);
+      final saved = imported.copyWith(topPOverride: 0, topKOverride: 1);
+      final reopened = OxAgentSummary.fromJson(saved.toJson());
+      expect(reopened.topPOverride, 0);
+      expect(reopened.topKOverride, 1);
+      final inherited = reopened.copyWith(inheritTopK: true);
+      expect(inherited.topPOverride, 0);
+      expect(inherited.toJson(), isNot(contains('topKOverride')));
+      final invalid = OxAgentSummary.fromJson({
+        'topPOverride': 2,
+        'topKOverride': 3.5,
+      });
+      expect(invalid.topPOverride, isNull);
+      expect(invalid.topKOverride, isNull);
     });
 
     test('默认值与原生编辑器一致', () {
@@ -201,6 +221,77 @@ void main() {
       expect(find.text('精准严谨'), findsNothing);
       await tap(inherit('agent-temperature'));
       expect(providers.currentAgent.temperatureOverride, isNull);
+    });
+
+    testWidgets('候选词与概率可分别继承，切换模型后仍可清除原覆盖', (tester) async {
+      providers.upsertProvider(
+        const OxProviderConfig(
+          id: 'studio',
+          name: '校对',
+          endpoint: 'http://127.0.0.1/v1',
+          protocol: 'anthropic',
+          models: ['claude-sonnet-4-6'],
+          selectedModel: 'claude-sonnet-4-6',
+          temperature: .9,
+          topP: .88,
+          topK: 17,
+        ),
+      );
+      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '校对'));
+      providers.setAgent('a1');
+      await pump(tester, AgentDetailPage(providers: providers));
+      Finder toggle(String label) => find.byWidgetPredicate(
+        (widget) => widget is OxSwitch && widget.semanticLabel == '覆盖 $label',
+      );
+      Future<void> flip(String label) async {
+        final field = toggle(label);
+        await Scrollable.ensureVisible(tester.element(field), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Top P · 继承服务商 0.88 · 本轮省略'), findsOneWidget);
+      expect(find.text('Top K · 继承服务商 17'), findsOneWidget);
+      await flip('Top P');
+      expect(find.text('采样温度 · 当前请求使用本 Agent 的 Top P'), findsOneWidget);
+      await flip('Top K');
+      await flip('Top P');
+      expect(providers.currentAgent.topPOverride, isNull);
+      expect(providers.currentAgent.topKOverride, 17);
+      providers.upsertAgent(
+        providers.currentAgent.copyWith(model: 'claude-opus-4-7'),
+      );
+      await tester.pumpAndSettle();
+      expect(toggle('Top P'), findsNothing);
+      expect(find.textContaining('已存 17'), findsOneWidget);
+      await flip('Top K');
+      expect(toggle('Top K'), findsNothing);
+      expect(providers.currentAgent.topKOverride, isNull);
+    });
+
+    test('服务商指定新的 Anthropic 版本或由自定义请求体替换模型时继承', () {
+      const provider = OxProviderConfig(
+        id: 'editor',
+        name: '校对',
+        endpoint: 'http://127.0.0.1/v1',
+        protocol: 'anthropic',
+        selectedModel: 'claude-sonnet-4-6',
+        models: ['claude-sonnet-4-6'],
+        topK: 17,
+      );
+      const agent = OxAgentSummary(id: 'a1', name: '校对', topKOverride: 31);
+      for (final changed in [
+        provider.copyWith(customHeaders: {'Anthropic-Version': '2026-10-21'}),
+        provider.copyWith(extraBody: '{"model":"claude-opus-4-7"}'),
+        provider.copyWith(extraBody: '{"thinking":{"type":"adaptive"}}'),
+      ]) {
+        expect(
+          changed.agentSamplingSupport(provider.selectedModel).topK,
+          false,
+        );
+        expect(changed.toRequestOptions(agent: agent).topK, 17);
+      }
     });
 
     testWidgets('点击工具策略写回并持久化', (tester) async {

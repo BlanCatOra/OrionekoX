@@ -63,6 +63,10 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
             ? temperature.toDouble()
             : null,
         inheritTemperature: editedTemperature && temperature == null,
+        topPOverride: draft['topP'] as double?,
+        inheritTopP: draft.containsKey('topP') && draft['topP'] == null,
+        topKOverride: draft['topK'] as int?,
+        inheritTopK: draft.containsKey('topK') && draft['topK'] == null,
       ),
     );
     if (!editorContext.mounted ||
@@ -83,18 +87,30 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     final agent = _agent;
     final provider =
         agent == null ? null : _providers?.resolveProviderForAgent(agent);
+    final AgentEditorSamplingDraft? initialSampling = agent == null
+        ? null
+        : (temperature: agent.temperatureOverride, topP: agent.topPOverride, topK: agent.topKOverride);
     final AgentEditorSamplingBuilder? samplingBuilder = agent == null
         ? null
-        : (model, temperature, change) => _providers!.agentUsesHarness(agent)
+        : (model, draft, change) => _providers!.agentUsesHarness(agent)
             ? Text('采样由 ${oxHarnessLabel(agent.harness)} 管理')
             : AgentSamplingFields(
                 agent: agent.copyWith(
-                  temperature: temperature,
-                  inheritTemperature: temperature == null,
+                  temperature: draft.temperature,
+                  inheritTemperature: draft.temperature == null,
+                  topPOverride: draft.topP,
+                  inheritTopP: draft.topP == null,
+                  topKOverride: draft.topK,
+                  inheritTopK: draft.topK == null,
                 ),
                 provider: provider,
                 model: model.trim().isEmpty ? provider?.selectedModel ?? '' : model,
-                onTemperature: change,
+                onTemperature: (v) =>
+                    change((temperature: v, topP: draft.topP, topK: draft.topK)),
+                onTopP: (v) =>
+                    change((temperature: draft.temperature, topP: v, topK: draft.topK)),
+                onTopK: (v) =>
+                    change((temperature: draft.temperature, topP: draft.topP, topK: v)),
               );
     final name = agent?.name ?? '文献与综述助手';
     final role = agent?.model.isNotEmpty == true ? agent!.model : '深度检索 · 结构化摘要';
@@ -157,7 +173,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               initialRole: role,
               initialPrompt: prompt,
               initialModel: agent?.model,
-              initialTemperature: agent?.temperatureOverride,
+              initialSampling: initialSampling,
               samplingBuilder: samplingBuilder,
               availableModels: availableModels,
               onSave: (draft) => _save(ctx, agent, draft),
@@ -178,7 +194,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               initialRole: role,
               initialPrompt: prompt,
               initialModel: agent?.model,
-              initialTemperature: agent?.temperatureOverride,
+              initialSampling: initialSampling,
               samplingBuilder: samplingBuilder,
               availableModels: availableModels,
               onSave: (draft) => _save(ctx, agent, draft),

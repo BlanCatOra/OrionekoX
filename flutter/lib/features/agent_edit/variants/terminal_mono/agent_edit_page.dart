@@ -14,6 +14,7 @@ class TerminalMonoAgentEditPage extends StatefulWidget {
     this.initialModel,
     this.initialTemperature,
     this.samplingBuilder,
+    this.initialSampling,
     this.availableModels,
     this.onSave,
     this.onCancel,
@@ -25,6 +26,7 @@ class TerminalMonoAgentEditPage extends StatefulWidget {
   final String? initialModel;
   final double? initialTemperature;
   final AgentEditorSamplingBuilder? samplingBuilder;
+  final AgentEditorSamplingDraft? initialSampling;
   final List<String>? availableModels;
   final FutureOr<void> Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
@@ -40,8 +42,9 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
   late final TextEditingController _promptController;
 
   late String _selectedModel;
-  double? _temperature;
-  bool _editedTemperature = false;
+  late final AgentEditorSamplingDraft _initialSampling;
+  late AgentEditorSamplingDraft _sampling;
+  double? get _temperature => _sampling.temperature;
   bool _saving = false;
   bool _allowWebSearch = true;
   bool _allowWorkspace = false;
@@ -59,17 +62,19 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
     _roleController = TextEditingController(text: widget.initialRole);
     _promptController = TextEditingController(text: widget.initialPrompt);
     _selectedModel = widget.initialModel ?? 'gemini-4-neon';
-    _temperature = widget.samplingBuilder != null
-        ? widget.initialTemperature
-        : widget.initialTemperature ?? 0.2;
+    _initialSampling = widget.initialSampling ?? (
+      temperature: widget.samplingBuilder != null
+          ? widget.initialTemperature
+          : widget.initialTemperature ?? 0.2,
+      topP: null,
+      topK: null,
+    );
+    _sampling = _initialSampling;
   }
 
-  void _changeTemperature(double? value) {
-    setState(() {
-      _temperature = value;
-      _editedTemperature = true;
-    });
-  }
+  void _changeSampling(AgentEditorSamplingDraft draft) => setState(() => _sampling = draft);
+  void _changeTemperature(double? value) =>
+      _changeSampling((temperature: value, topP: _sampling.topP, topK: _sampling.topK));
 
   @override
   void dispose() {
@@ -89,7 +94,9 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
         'prompt': _promptController.text,
         'model': _selectedModel,
         'temperature': _temperature,
-        'temperatureChanged': _editedTemperature,
+        'temperatureChanged': _temperature != _initialSampling.temperature,
+        if (_sampling.topP != _initialSampling.topP) 'topP': _sampling.topP,
+        if (_sampling.topK != _initialSampling.topK) 'topK': _sampling.topK,
         'allowWebSearch': _allowWebSearch,
         'allowWorkspace': _allowWorkspace,
       });
@@ -177,7 +184,7 @@ class _TerminalMonoAgentEditPageState extends State<TerminalMonoAgentEditPage> {
                         ),
                         SizedBox(height: sp.md),
                         if (widget.samplingBuilder case final sampling?)
-                          sampling(_selectedModel, _temperature, _changeTemperature)
+                          sampling(_selectedModel, _sampling, _changeSampling)
                         else ...[
                           Row(
                             children: [

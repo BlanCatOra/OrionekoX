@@ -64,6 +64,7 @@ import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
+import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -236,6 +237,7 @@ class OxProviderConfig {
   OxProviderRequestOptions toRequestOptions({
     String agentToolPolicy = 'auto',
     OxAgentSummary? agent,
+    String? model,
   }) {
     final stopList = <String>[
       for (final part in stop.split(','))
@@ -248,11 +250,37 @@ class OxProviderConfig {
       'always' => 'required',
       _ => 'auto',
     };
+    final p = agent?.topPOverride;
+    final k = agent?.topKOverride;
+    final hasOverride = p != null || k != null;
+    final extra = hasOverride && extraBody.isNotEmpty
+        ? OxProviderRequestOptions(extraBody: extraBody).decodeExtraBody()
+        : const <String, dynamic>{};
+    final ownModel = agent?.model.trim() ?? '';
+    final support = hasOverride
+        ? agentSamplingSupport(
+            model ?? (ownModel.isEmpty ? selectedModel : ownModel),
+            extra: extra,
+          )
+        : const OxAgentSamplingSupport();
+    final lockedP = protocol == 'gemini'
+        ? extra.containsKey('generationConfig')
+        : extra.containsKey('top_p');
+    final customTemperature = extra.containsKey('temperature');
+    final needsTemperature =
+        agent?.temperatureOverride != null || customTemperature;
+    final applyP = support.acceptsTopP(p) &&
+        !lockedP && !(support.temperatureExcludesTopP && needsTemperature);
+    // Claude 4 的温度和 Top P 只能选一项，自定义请求体仍具有最高优先级。
+    final exclusive = p != null && support.temperatureExcludesTopP;
+    final suppressTemperature = exclusive && (applyP || lockedP);
+    final suppressP = exclusive && customTemperature && !lockedP;
     return OxProviderRequestOptions(
-      temperature: agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ??
-          temperature,
-      topP: topP,
-      topK: topK > 0 ? topK : null,
+      temperature: suppressTemperature
+          ? null
+          : agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ?? temperature,
+      topP: suppressP ? null : (applyP ? p : topP),
+      topK: support.topK && k != null && k > 0 ? k : (topK > 0 ? topK : null),
       maxTokens: agent?.maxTokensOverride ?? (maxTokens > 0 ? maxTokens : null),
       presencePenalty: presencePenalty != 0 ? presencePenalty : null,
       frequencyPenalty: frequencyPenalty != 0 ? frequencyPenalty : null,
@@ -267,6 +295,33 @@ class OxProviderConfig {
   }
 
   double get agentTemperatureMax => protocol == 'anthropic' ? 1.0 : 2.0;
+
+  OxAgentSamplingSupport agentSamplingSupport(
+    String model, {
+    Map<String, dynamic>? extra,
+  }) {
+    final custom = extra ??
+        OxProviderRequestOptions(extraBody: extraBody).decodeExtraBody();
+    if (protocol != 'gemini' &&
+        custom.containsKey('model') && custom['model'] != model) {
+      return const OxAgentSamplingSupport();
+    }
+    if (protocol == 'anthropic') {
+      final otherVersion = customHeaders.entries.any((entry) =>
+          entry.key.trim().toLowerCase() == 'anthropic-version' &&
+          entry.value.trim() != OxAnthropicProtocol.apiVersion);
+      if (otherVersion || custom.containsKey('thinking')) {
+        return const OxAgentSamplingSupport();
+      }
+    }
+    return OxProviderRegistry.resolve(protocol).agentSamplingSupport(
+      model,
+      OxProviderRequestOptions(
+        reasoningEffort: effectiveReasoningEffort,
+        reasoningBudget: reasoningBudget > 0 ? reasoningBudget : null,
+      ),
+    );
+  }
 
   OxProviderConfig copyWith({
     String? name,
@@ -522,6 +577,8 @@ class OxAgentSummary {
     this.harnessCompactCommand = '',
     double? temperature,
     int? maxTokens,
+    this.topPOverride,
+    this.topKOverride,
     this.toolPolicy = 'auto',
   }) : temperatureOverride = temperature,
        maxTokensOverride = maxTokens != null && maxTokens > 0 ? maxTokens : null;
@@ -617,6 +674,8 @@ class OxAgentSummary {
   /// 为空时按当前服务商和协议生成请求。
   final double? temperatureOverride;
   final int? maxTokensOverride;
+  final double? topPOverride;
+  final int? topKOverride;
 
   double get temperature => temperatureOverride ?? 0.7;
   int get maxTokens => maxTokensOverride ?? 4096;
@@ -662,6 +721,10 @@ class OxAgentSummary {
     int? maxTokens,
     bool inheritTemperature = false,
     bool inheritMaxTokens = false,
+    double? topPOverride,
+    int? topKOverride,
+    bool inheritTopP = false,
+    bool inheritTopK = false,
     String? toolPolicy,
   }) {
     return OxAgentSummary(
@@ -698,6 +761,8 @@ class OxAgentSummary {
           harnessCompactCommand ?? this.harnessCompactCommand,
       temperature: inheritTemperature ? null : temperature ?? temperatureOverride,
       maxTokens: inheritMaxTokens ? null : maxTokens ?? maxTokensOverride,
+      topPOverride: inheritTopP ? null : topPOverride ?? this.topPOverride,
+      topKOverride: inheritTopK ? null : topKOverride ?? this.topKOverride,
       toolPolicy: toolPolicy ?? this.toolPolicy,
     );
   }
@@ -739,6 +804,8 @@ class OxAgentSummary {
       'explicitSampling': true,
     if (temperatureOverride != null) 'temperature': temperatureOverride,
     if (maxTokensOverride != null) 'maxTokens': maxTokensOverride,
+    if (topPOverride != null) 'topPOverride': topPOverride,
+    if (topKOverride != null) 'topKOverride': topKOverride,
     'toolPolicy': toolPolicy,
   };
 
@@ -756,6 +823,8 @@ class OxAgentSummary {
     final explicit = json['explicitSampling'] == true;
     final temp = json['temperature'];
     final limit = json['maxTokens'];
+    final p = json['topPOverride'];
+    final k = json['topKOverride'];
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
@@ -803,6 +872,8 @@ class OxAgentSummary {
               (explicit || limit != 4096)
           ? limit.toInt().clamp(1, 200000)
           : null,
+      topPOverride: p is num && p >= 0 && p <= 1 ? p.toDouble() : null,
+      topKOverride: k is int && k > 0 ? k : null,
       toolPolicy: _normalizeToolPolicy(_readString(json, 'toolPolicy')),
     );
   }
@@ -3750,6 +3821,14 @@ class OxAppProviders extends ChangeNotifier {
               : edited.temperatureOverride,
           inheritTemperature: original.temperatureOverride != null &&
               edited.temperatureOverride == null,
+          topPOverride: edited.topPOverride != original.topPOverride
+              ? edited.topPOverride
+              : null,
+          inheritTopP: original.topPOverride != null && edited.topPOverride == null,
+          topKOverride: edited.topKOverride != original.topKOverride
+              ? edited.topKOverride
+              : null,
+          inheritTopK: original.topKOverride != null && edited.topKOverride == null,
           systemPrompt: edited.systemPrompt == original.systemPrompt
               ? null
               : edited.systemPrompt,
