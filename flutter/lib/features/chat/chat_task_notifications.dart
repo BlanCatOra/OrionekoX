@@ -89,9 +89,12 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     if (task != null &&
         providers.notificationsEnabled &&
         (_background || _reported)) {
+      final message = runtime.notificationMessage(task);
       final status = active == task
           ? 'running'
-          : runtime.notificationMessage(task)?.deliveryState;
+          : message?.providerEndLabel != null
+          ? 'failed'
+          : message?.deliveryState;
       if (status == null && _reported) {
         providers.notificationSync.forgetChatTask(task);
         _tracked = null;

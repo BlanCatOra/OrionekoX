@@ -126,10 +126,105 @@ class OxStreamEvent {
   }
 }
 
+/// 成功 HTTP 响应在传输结束时留下的协议结果。请求失败和主动停止仍由原回调分别处理。
+enum OxStreamCompletion { completed, limited, interrupted, rejected, toolCall }
+
+class _CompletionReceipt {
+  _CompletionReceipt(this.protocol, this.report);
+  final String protocol;
+  final void Function(OxStreamCompletion) report;
+  bool terminal = false;
+  // 某些协议会在结束原因之后单独发送用量；收到最后一帧再关闭流。
+  bool lastFrame = false;
+  OxStreamCompletion? reason;
+
+  void _reason(Object? raw) {
+    if (raw is! String || raw.isEmpty) return;
+    reason = switch (raw) {
+      'length' || 'max_tokens' || 'max_output_tokens' || 'model_context_window_exceeded' || 'MAX_TOKENS' =>
+        OxStreamCompletion.limited,
+      'content_filter' || 'refusal' || 'SAFETY' || 'RECITATION' || 'BLOCKLIST' || 'PROHIBITED_CONTENT' ||
+      'SPII' || 'IMAGE_SAFETY' || 'IMAGE_PROHIBITED_CONTENT' || 'IMAGE_RECITATION' => OxStreamCompletion.rejected,
+      'tool_calls' || 'function_call' || 'tool_use' => OxStreamCompletion.toolCall,
+      'stop' || 'end_turn' || 'stop_sequence' || 'STOP' => OxStreamCompletion.completed,
+      _ => OxStreamCompletion.interrupted,
+    };
+  }
+
+  void observe(String line, {bool jsonBody = false}) {
+    final raw = line.trim();
+    if (!jsonBody && !raw.startsWith('data:')) return;
+    final payload = jsonBody ? raw : raw.substring(5).trim();
+    if (payload == '[DONE]') {
+      if (protocol == 'openai') {
+        terminal = true;
+        lastFrame = true;
+      }
+      return;
+    }
+    if (!jsonBody && !payload.contains('finish_reason') && !payload.contains('finishReason') &&
+        !payload.contains('stop_reason') && !payload.contains('message_stop') &&
+        !payload.contains('response.completed') && !payload.contains('response.incomplete')) {
+      return;
+    }
+    try {
+      final value = jsonDecode(payload);
+      if (value is! Map) return;
+      switch (protocol) {
+        case 'openai':
+          final choices = value['choices'];
+          if (choices is List && choices.isNotEmpty && choices.first is Map) {
+            final choice = choices.first as Map;
+            if (choice['finish_reason'] case String finish when finish.isNotEmpty) {
+              terminal = true;
+              _reason(finish);
+            } else if (jsonBody && choice['message'] is Map) {
+              terminal = true;
+            }
+          }
+        case 'openai-responses':
+          if (value['type'] == 'response.completed' || (jsonBody && value['status'] == 'completed')) {
+            terminal = true;
+            lastFrame = true;
+          } else if (value['type'] == 'response.incomplete' || value['status'] == 'incomplete') {
+            lastFrame = true;
+            final nested = value['response'];
+            final details = nested is Map ? nested['incomplete_details'] : value['incomplete_details'];
+            _reason(details is Map ? details['reason'] : null);
+            reason ??= OxStreamCompletion.interrupted;
+          }
+        case 'anthropic':
+          final delta = value['delta'];
+          _reason(delta is Map ? delta['stop_reason'] : value['stop_reason']);
+          if (value['type'] == 'message_stop') lastFrame = true;
+          terminal = terminal || lastFrame || (jsonBody && value['type'] == 'message');
+        case 'gemini':
+          final candidates = value['candidates'];
+          if (candidates is List && candidates.isNotEmpty && candidates.first is Map) {
+            final finish = (candidates.first as Map)['finishReason'];
+            if (finish is String && finish.isNotEmpty) {
+              terminal = true;
+              _reason(finish);
+            }
+          }
+      }
+    } on FormatException {
+      return;
+    }
+  }
+
+  void finish() => report(switch (reason) {
+    null || OxStreamCompletion.completed => terminal ? OxStreamCompletion.completed : OxStreamCompletion.interrupted,
+    OxStreamCompletion.toolCall when !terminal => OxStreamCompletion.interrupted,
+    final result => result,
+  });
+}
+
 /// SSE / HTTP 流式聊天客户端，支持独立请求句柄取消、按协议解析事件与异常保留。
 class OxChatStreamService {
   OxStreamRequestHandle? _activeHandle;
   OxProviderProtocol? _nextProtocol;
+  _CompletionReceipt? _nextReceipt;
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
@@ -249,6 +344,7 @@ class OxChatStreamService {
   Future<void> streamWithProtocol({
     required OxProviderProtocol protocol,
     int? timeoutSec,
+    void Function(OxStreamCompletion result)? onProtocolEnd,
     required Uri endpoint,
     required Map<String, String> headers,
     required Map<String, dynamic> body,
@@ -264,6 +360,7 @@ class OxChatStreamService {
     void Function(String sessionId, OxProviderUsage usage)? onUsage,
   }) {
     _nextProtocol = protocol;
+    _nextReceipt = onProtocolEnd == null ? null : _CompletionReceipt(protocol.id, onProtocolEnd);
     _nextOnUsage = onUsage;
     _nextTimeoutSec = timeoutSec;
     _nextOnContentBlock = onContentBlock;
@@ -281,6 +378,7 @@ class OxChatStreamService {
       );
     } finally {
       _nextProtocol = null;
+      _nextReceipt = null;
       _nextOnUsage = null;
       _nextTimeoutSec = null;
       _nextOnContentBlock = null;
@@ -300,6 +398,8 @@ class OxChatStreamService {
     onToolCall,
   }) async {
     final protocol = _nextProtocol;
+    final receipt = _nextReceipt;
+    _nextReceipt = null;
     final timeoutSec = _nextTimeoutSec;
     final onContentBlock = _nextOnContentBlock;
     final onUsage = _nextOnUsage;
@@ -347,6 +447,7 @@ class OxChatStreamService {
         if (rawBody.trimLeft().startsWith('data:')) {
           for (final line in const LineSplitter().convert(rawBody)) {
             if (handle.cancelled) break;
+            receipt?.observe(line);
             final event = parseSseEvent(line, protocol: protocol);
             if (event == null) continue;
             if (_dispatchEvent(
@@ -363,6 +464,7 @@ class OxChatStreamService {
             }
           }
         } else {
+          receipt?.observe(rawBody, jsonBody: true);
           final parsed = protocol?.parseResponseBody(rawBody);
           final event = parsed != null
               ? OxStreamEvent.fromProtocolEvent(parsed)
@@ -383,6 +485,7 @@ class OxChatStreamService {
           }
         }
         if (!handle.cancelled) {
+          receipt?.finish();
           await onDone(sessionId);
         }
         return;
@@ -393,10 +496,10 @@ class OxChatStreamService {
           .transform(const LineSplitter());
       await for (final line in lineStream) {
         if (handle.cancelled) break;
+        receipt?.observe(line);
         final event = parseSseEvent(line, protocol: protocol);
-        if (event == null) continue;
         if (handle.cancelled) break;
-        if (_dispatchEvent(
+        if (event != null && _dispatchEvent(
           event: event,
           sessionId: sessionId,
           handle: handle,
@@ -408,8 +511,10 @@ class OxChatStreamService {
         )) {
           return;
         }
+        if (receipt?.lastFrame == true) break;
       }
       if (!handle.cancelled) {
+        receipt?.finish();
         await onDone(sessionId);
       }
     } catch (e) {

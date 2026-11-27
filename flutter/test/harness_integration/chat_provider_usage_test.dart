@@ -126,7 +126,14 @@ void main() {
         for (final event in entry.value) {
           request.response.write('data: ${jsonEncode(event)}\n\n');
         }
-        request.response.write('data: [DONE]\n\n');
+        switch (entry.key.id) {
+          case 'anthropic':
+            request.response.write('data: {"type":"message_stop"}\n\n');
+          case 'gemini':
+            request.response.write('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
+          case 'openai':
+            request.response.write('data: [DONE]\n\n');
+        }
         await request.response.close();
       });
       final disk = OxPersistenceService(filePath: '${dir.path}/state.json');

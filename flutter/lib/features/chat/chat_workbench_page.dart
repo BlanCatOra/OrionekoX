@@ -1786,7 +1786,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
-                statusLabel: m.deliveryState == 'interrupted' ? '已停止生成' : null,
+                statusLabel: m.providerEndLabel ??
+                    (m.deliveryState == 'interrupted' ? '已停止生成' : null),
                 metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
@@ -1870,7 +1871,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         ),
       );
     }
-    final label = switch (message.deliveryState) {
+    final label = message.providerEndLabel ?? switch (message.deliveryState) {
       'interrupted' => '已停止生成',
       'failed' => '回复失败',
       'sent'

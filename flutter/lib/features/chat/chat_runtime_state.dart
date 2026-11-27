@@ -554,6 +554,14 @@ class OxChatMessage {
   String thinkingText;
   String harnessMemoryNotice = '';
   String harnessError = '';
+  OxStreamCompletion? _providerEnd;
+
+  String? get providerEndLabel => switch (_providerEnd) {
+    OxStreamCompletion.interrupted => '连接中断',
+    OxStreamCompletion.limited => '达到输出上限',
+    OxStreamCompletion.rejected => '服务端已停止回复',
+    _ => null,
+  };
   final List<OxToolCallTrace> toolChain;
   final List<OxChatAttachment> attachments;
   OxApprovalStatus? approvalStatus;
@@ -665,6 +673,7 @@ class OxChatMessage {
     if (model.isNotEmpty) 'model': model,
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
+    if (_providerEnd case final end?) 'providerEnd': end.name,
     if (replyRules != null) 'replyRules': replyRules!.toJson(),
     if (replySegments.isNotEmpty)
       'replySegments': replySegments.map((s) => s.toJson()).toList(),
@@ -737,6 +746,9 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    message._providerEnd = OxStreamCompletion.values
+        .where((end) => end.name == json['providerEnd'])
+        .firstOrNull;
     message._reportedInput = json['reportedInput'] == true;
     message._reportedOutput = json['reportedOutput'] == true;
     message._reportedLatency = json['reportedLatency'] == true;
@@ -3460,6 +3472,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final beforeText = reply.text;
         reply.text = '';
         var streamDone = false;
+        OxStreamCompletion? protocolEnd;
         var streamFailed = false;
 
         final providers = _appProviders;
@@ -3529,6 +3542,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
+          onProtocolEnd: (result) {
+            if (accepts(sessionId)) protocolEnd = result;
+          },
           onUsage: (owner, update) {
             if (!accepts(owner)) return;
             roundUsage = roundUsage.updated(update);
@@ -3605,12 +3621,18 @@ class OxChatRuntimeController extends ChangeNotifier {
         )) {
           return;
         }
-        if (!streamDone) {
-          _finishSseSuccess(
+        final end = streamDone ? protocolEnd : OxStreamCompletion.interrupted;
+        if (end == OxStreamCompletion.interrupted ||
+            end == OxStreamCompletion.limited ||
+            end == OxStreamCompletion.rejected) {
+          if (reply.text.isEmpty && beforeText.isNotEmpty) reply.text = beforeText;
+          reply._providerEnd = end;
+          _finishSseError(
             operation: operation,
             reqToken: reqToken,
             sessionId: sessionId,
             reply: reply,
+            error: reply.providerEndLabel!,
           );
           return;
         }
@@ -3786,8 +3808,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     required String error,
   }) {
     reply._endRequest();
-    reply.deliveryState = 'failed';
-    if (reply.text.isEmpty) {
+    final end = reply._providerEnd;
+    reply.deliveryState = end == OxStreamCompletion.interrupted ||
+            end == OxStreamCompletion.limited
+        ? 'interrupted'
+        : 'failed';
+    reply._closePendingToolResults();
+    if (reply.text.isEmpty && end == null) {
       reply.text = error;
     }
     final isActiveSession = activeSessionId == sessionId;

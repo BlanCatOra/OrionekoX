@@ -349,6 +349,8 @@ void main() {
         event({
           'candidates': [
             {
+              'index': 0,
+              'finishReason': 'STOP',
               'content': {
                 'role': 'model',
                 'parts': [
@@ -373,6 +375,8 @@ void main() {
         event({
           'candidates': [
             {
+              'index': 0,
+              'finishReason': 'STOP',
               'content': {
                 'role': 'model',
                 'parts': [

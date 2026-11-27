@@ -25,6 +25,35 @@ class RecordedHttpCall {
   final Map<String, dynamic> body;
 }
 
+void writeSuccessfulStreamEnd(
+  HttpResponse response,
+  String protocol, {
+  bool usedTool = false,
+}) {
+  switch (protocol) {
+    case 'openai':
+      final reason = usedTool ? 'tool_calls' : 'stop';
+      response.write('data: {"choices":[{"index":0,"delta":{},"finish_reason":"$reason"}]}\n\ndata: [DONE]\n\n');
+    case 'openai-responses':
+      response.write(
+        'event: response.completed\n'
+        'data: {"type":"response.completed","response":{"object":"response","status":"completed"}}\n\n',
+      );
+    case 'anthropic':
+      final reason = usedTool ? 'tool_use' : 'end_turn';
+      response.write(
+        'event: message_delta\n'
+        'data: {"type":"message_delta","delta":{"stop_reason":"$reason","stop_sequence":null},"usage":{"output_tokens":5}}\n\n'
+        'event: message_stop\n'
+        'data: {"type":"message_stop"}\n\n',
+      );
+    case 'gemini':
+      response.write('data: {"candidates":[{"index":0,"finishReason":"STOP"}]}\n\n');
+    default:
+      throw ArgumentError.value(protocol);
+  }
+}
+
 void main() {
   Future<
     ({
@@ -360,7 +389,7 @@ void main() {
               'data: ${jsonEncode({'type': 'response.output_text.delta', 'delta': 'responses-turn-2'})}\n\n',
             );
           }
-          request.response.write('data: [DONE]\n\n');
+          writeSuccessfulStreamEnd(request.response, 'openai-responses');
           await request.response.close();
         },
       );
@@ -523,6 +552,7 @@ void main() {
               })}\n\n',
             );
           }
+          writeSuccessfulStreamEnd(request.response, 'anthropic', usedTool: index == 1);
           await request.response.close();
         },
       );
@@ -693,6 +723,7 @@ void main() {
               })}\n\n',
             );
           }
+          writeSuccessfulStreamEnd(request.response, 'gemini');
           await request.response.close();
         },
       );
@@ -905,7 +936,7 @@ void main() {
                 );
               }
             }
-            request.response.write('data: [DONE]\n\n');
+            writeSuccessfulStreamEnd(request.response, proto, usedTool: index == 1 || index == 3);
             await request.response.close();
           },
         );
@@ -1118,7 +1149,7 @@ void main() {
                 })}\n\n',
               );
             }
-            request.response.write('data: [DONE]\n\n');
+            writeSuccessfulStreamEnd(request.response, proto);
             await request.response.close();
           },
         );
@@ -1244,6 +1275,7 @@ void main() {
               },
             })}\n\n',
           );
+          writeSuccessfulStreamEnd(request.response, 'anthropic', usedTool: true);
           await request.response.close();
         },
       );
