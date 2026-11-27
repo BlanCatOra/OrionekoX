@@ -1,74 +1,109 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_attachment_text.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-typedef _Preview = ({int bytes, String? text, bool truncated});
-
-Future<_Preview> _readLocal(OxChatAttachment attachment) async {
-  if (!attachment.hasLocalFile) throw const FileSystemException();
-  final file = File(attachment.path);
-  final stat = await file.stat();
-  if (stat.type != FileSystemEntityType.file) throw const FileSystemException();
-  const previewBytes = 8192;
-  final textFile =
-      attachment.mime.startsWith('text/') ||
-      RegExp(
-        r'\.(?:txt|md|jsonl?|ya?ml|toml|ini|log|csv|tsv|xml|html?|dart|js|ts|py|sh)$',
-        caseSensitive: false,
-      ).hasMatch(attachment.name);
-  if (!textFile || attachment.kind != OxAttachmentKind.file) {
-    return (bytes: stat.size, text: null, truncated: false);
-  }
-  final handle = await file.open();
-  try {
-    final bytes = await handle.read(previewBytes + 1);
-    final truncated = bytes.length > previewBytes;
-    var end = math.min(bytes.length, previewBytes);
-    while (truncated && end > 0 && bytes[end] & 0xc0 == 0x80) {
-      end--;
-    }
-    final text = utf8.decode(bytes.sublist(0, end));
-    if (!text.contains(RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]'))) {
-      return (bytes: stat.size, text: text, truncated: truncated);
-    }
-  } on FormatException {
-    // 二进制文件和其他编码仍可查看文件信息。
-  } finally {
-    await handle.close();
-  }
-  return (bytes: stat.size, text: null, truncated: false);
-}
-
 Future<void> showChatAttachmentPreview(
   BuildContext context,
-  OxChatAttachment attachment,
-) {
-  final t = OxThemeScope.of(context);
-  final local = _readLocal(attachment).then<_Preview?>(
-    (preview) => preview,
-    onError: (Object error, StackTrace stack) {
-      if (error is FileSystemException) return null;
-      Error.throwWithStackTrace(error, stack);
-    },
+  OxChatAttachment attachment, {
+  required OxChatRuntimeController runtime,
+}) async {
+  final revision = runtime.sessionSelectionRevision;
+  final agent = runtime.activeSession.agentId, providers = runtime.appProviders;
+  final selectedAgent = providers?.currentAgentId;
+  final current = ValueNotifier(true);
+  void check() {
+    if (current.value &&
+        (revision != runtime.sessionSelectionRevision ||
+            agent != runtime.activeSession.agentId ||
+            selectedAgent != providers?.currentAgentId)) {
+      current.value = false;
+    }
+  }
+
+  runtime.addListener(check);
+  providers?.addListener(check);
+  try {
+    await OxSheet.show<void>(
+      context,
+      title: '附件预览 · ${attachment.name}',
+      child: _owned(current, _AttachmentPreview(attachment, current)),
+    );
+  } finally {
+    runtime.removeListener(check);
+    providers?.removeListener(check);
+    current.dispose();
+  }
+}
+
+Widget _owned(ValueNotifier<bool> current, Widget child) =>
+    ValueListenableBuilder<bool>(
+      valueListenable: current,
+      child: child,
+      builder: (_, live, content) => live ? content! : const Text('已离开原会话。'),
+    );
+
+class _AttachmentPreview extends StatefulWidget {
+  const _AttachmentPreview(this.attachment, this.current);
+  final OxChatAttachment attachment;
+  final ValueNotifier<bool> current;
+  @override
+  State<_AttachmentPreview> createState() => _AttachmentPreviewState();
+}
+
+String _readError(Object? error) => switch (error) {
+  FormatException(:final message) => message,
+  FileSystemException() => '无法打开本机文件，请检查读取权限。',
+  _ => '读取附件失败，请重试。',
+};
+
+class _AttachmentPreviewState extends State<_AttachmentPreview> {
+  Future<OxAttachmentText>? _preview;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final attachment = widget.attachment;
+    final route = ModalRoute.of(context);
+    _preview ??= OxAttachmentText.inspect(
+      path: attachment.path,
+      expectedBytes: attachment.bytes,
+      expectedSha: attachment.sha256,
+      textCandidate:
+          attachment.kind == OxAttachmentKind.file &&
+          (attachment.mime.toLowerCase().startsWith('text/') ||
+              (!_binaryType.hasMatch(attachment.mime) &&
+                  !_binaryExtension.hasMatch(attachment.name))),
+      active: () => mounted && widget.current.value && route?.isActive != false,
+    );
+  }
+
+  static final _binaryType = RegExp(
+    r'^(?:audio/|image/|video/|application/(?:pdf|zip|gzip|x-7z-compressed|x-rar-compressed|vnd\.openxmlformats))',
+    caseSensitive: false,
   );
-  return OxSheet.show<void>(
-    context,
-    title: '附件预览 · ${attachment.name}',
-    child: FutureBuilder<_Preview?>(
-      future: local,
+  static final _binaryExtension = RegExp(
+    r'\.(?:pdf|zip|gz|7z|rar|png|jpe?g|gif|webp|wav|mp[34]|docx?|xlsx?|pptx?)$',
+    caseSensitive: false,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context), attachment = widget.attachment;
+    return FutureBuilder<OxAttachmentText>(
+      future: _preview,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const LinearProgressIndicator();
+          return const LinearProgressIndicator(semanticsLabel: '读取附件信息');
         }
-        final preview = snapshot.data;
-        if (preview == null) {
-          return Text('本机找不到可预览的文件。', style: t.typography.body);
+        if (snapshot.hasError) {
+          return Text(_readError(snapshot.error), style: t.typography.body);
         }
+        final preview = snapshot.requireData;
+        final text = preview.excerpt;
         final detail = [
           '${preview.bytes} 字节',
           if (attachment.mime.isNotEmpty) attachment.mime,
@@ -76,30 +111,99 @@ Future<void> showChatAttachmentPreview(
             attachment.durationLabel!,
         ].join(' · ');
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(detail, style: t.typography.bodyMuted),
-            if (attachment.kind == OxAttachmentKind.image) ...[
-              SizedBox(height: t.spacing.md),
-              OxExpandableImage(
-                title: attachment.name,
-                imagePath: attachment.path,
-                width: 180,
-                height: 128,
-              ),
-            ] else if (preview.text case final text?) ...[
-              SizedBox(height: t.spacing.md),
-              SelectableText(
-                text.isEmpty ? '空文件' : text,
-                style: t.typography.body,
-              ),
-              if (preview.truncated)
-                Text('显示前 8 KiB', style: t.typography.label),
+            SizedBox(height: t.spacing.sm),
+            if (preview.bytes == 0)
+              const Text('空文件')
+            else if (attachment.kind == OxAttachmentKind.image &&
+                preview.bytes > OxAttachmentText.limit)
+              const Text('图片预览上限为 16 MiB。')
+            else if (attachment.kind == OxAttachmentKind.image)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OxExpandableImage(
+                  title: attachment.name,
+                  imagePath: attachment.path,
+                  width: 180,
+                  height: 128,
+                ),
+              )
+            else if (attachment.kind == OxAttachmentKind.file) ...[
+              if (text != null || preview.bytes > OxAttachmentText.limit) ...[
+                if (preview.bytes > OxAttachmentText.limit)
+                  const Text('全文阅读上限为 16 MiB。')
+                else
+                  OxButton(
+                    label: '阅读全文',
+                    icon: Icons.menu_book_outlined,
+                    onPressed: () {
+                      OxSheet.show<void>(
+                        context,
+                        title: attachment.name,
+                        bodyHandlesScroll: true,
+                        child: _owned(
+                          widget.current,
+                          _AttachmentReader(preview, widget.current),
+                        ),
+                      );
+                    },
+                  ),
+                if (text != null && text.isNotEmpty) ...[
+                  SizedBox(height: t.spacing.sm),
+                  if (preview.truncated)
+                    Text('前 8 KiB 摘录', style: t.typography.label),
+                  SelectableText(
+                    text,
+                    maxLines: preview.truncated ? 6 : null,
+                    style: t.typography.body,
+                  ),
+                ],
+              ] else
+                const Text('此附件无法按 UTF-8 文本预览。'),
             ],
           ],
         );
       },
-    ),
+    );
+  }
+}
+
+class _AttachmentReader extends StatefulWidget {
+  const _AttachmentReader(this.source, this.current);
+  final ValueNotifier<bool> current;
+  final OxAttachmentText source;
+  @override
+  State<_AttachmentReader> createState() => _AttachmentReaderState();
+}
+
+class _AttachmentReaderState extends State<_AttachmentReader> {
+  Future<String>? _text;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    _text ??= widget.source.read(
+      () => mounted && widget.current.value && route?.isActive != false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _text,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const LinearProgressIndicator(semanticsLabel: '正在读取全文');
+      }
+      if (snapshot.hasError) return Text(_readError(snapshot.error));
+      return OxExcerptReader(
+        text: snapshot.requireData,
+        style: OxThemeScope.of(context).typography.body,
+        searchLabel: '查找附件正文',
+        searchShortText: true,
+      );
+    },
   );
 }

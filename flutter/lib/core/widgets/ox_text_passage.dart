@@ -250,10 +250,12 @@ class OxExcerptReader extends StatefulWidget {
     this.footer,
     required this.searchLabel,
     this.initialOffset = 0,
+    this.searchShortText = false,
   });
 
   final String text, searchLabel;
   final int initialOffset;
+  final bool searchShortText;
   final TextStyle style;
   final ValueChanged<String?>? onSelection;
   final Widget? footer;
@@ -272,7 +274,7 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (long)
+        if (long || widget.searchShortText)
           OxTextField(
             hint: '查找正文',
             semanticLabel: widget.searchLabel,
@@ -283,7 +285,7 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
             },
           ),
         Flexible(
-          child: long
+          child: long || _query.isNotEmpty
               ? OxTextPassage(
                   text: widget.text,
                   initialOffset: widget.initialOffset,

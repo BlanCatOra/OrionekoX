@@ -2107,7 +2107,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => showChatAttachmentPreview(context, att),
+          onTap: () => showChatAttachmentPreview(context, att, runtime: _runtime),
           child: OxBadge(
             label: '${att.kind.name.toUpperCase()}: ${att.name}',
             tone: OxBadgeTone.neutral,
@@ -2975,7 +2975,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       label: '预览附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
-        onTap: () => showChatAttachmentPreview(context, att),
+        onTap: () => showChatAttachmentPreview(context, att, runtime: _runtime),
         child: chip,
       ),
     );

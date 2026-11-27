@@ -95,7 +95,7 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
             ? null
             : () {
                 if (owner == runtime.activeSessionId) {
-                  showChatAttachmentPreview(context, file);
+                  showChatAttachmentPreview(context, file, runtime: runtime);
                 }
               },
         trailing: message != null
