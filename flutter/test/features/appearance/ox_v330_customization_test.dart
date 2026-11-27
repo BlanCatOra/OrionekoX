@@ -42,6 +42,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(providers.chatDensity, 'relaxed');
 
+      await tester.ensureVisible(find.byType(OxSwitch).last);
       await tester.tap(find.byType(OxSwitch).last);
       await tester.pumpAndSettle();
       expect(providers.showChatTokenStats, isFalse);

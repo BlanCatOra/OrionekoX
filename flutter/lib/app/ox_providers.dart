@@ -1,3 +1,6 @@
+import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
@@ -779,6 +782,16 @@ class OxAppProviders extends ChangeNotifier {
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
+  late final waifuStore = OxWaifuStore(persistence?.filePath);
+  OxReplyMode _replyMode = OxReplyMode.off;
+  OxReplyMode get replyMode => _replyMode;
+
+  void updateReplyMode(OxReplyMode mode) {
+    if (mode == _replyMode) return;
+    _replyMode = mode;
+    persistNow();
+    notifyListeners();
+  }
 
   bool _disposed = false;
   bool _suppressThemeSave = false;
@@ -2197,6 +2210,7 @@ class OxAppProviders extends ChangeNotifier {
     if (data['userAvatar'] is String) {
       _userAvatar = (data['userAvatar'] as String).trim();
     }
+    _replyMode = OxReplyMode.fromName(data['chatSplitMode']);
     if (data['showChatAvatars'] is bool) {
       _showChatAvatars = data['showChatAvatars'] as bool;
     }
@@ -2407,6 +2421,7 @@ class OxAppProviders extends ChangeNotifier {
       'embeddingModel': _embeddingModel,
       'userNickname': _userNickname,
       'userAvatar': _userAvatar,
+      'chatSplitMode': _replyMode.name,
       'showChatAvatars': _showChatAvatars,
       'showChatTimestamps': _showChatTimestamps,
       'showChatTokenStats': _showChatTokenStats,

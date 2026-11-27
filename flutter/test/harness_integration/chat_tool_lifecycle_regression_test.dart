@@ -156,6 +156,44 @@ void main() {
       });
     }
 
+    test('切句保持工具调用参数与回执，下一轮普通回复只记录一份', () async {
+      final captured = <Map<String, dynamic>>[];
+      const text = '前言。\n```json\n{"文":"甲。乙！"}\n```\n结尾。';
+      final h = await createHarness((req, index, body) async {
+        captured.add(body);
+        req.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        if ((body['messages'] as List).last['role'] == 'tool') {
+          writeSseDelta(req.response, {'content': text});
+        } else {
+          writeLookup(req.response, index);
+        }
+        req.response.write('data: [DONE]\n\n');
+        await req.response.close();
+      });
+      register(h.providers, OxToolPolicy.auto, []);
+      h.providers.waifuStore.save(
+        'agent_a',
+        '```ox-waifu\n{"version":1,"mode":"longform"}\n```',
+        previous: null,
+      );
+      expect(await h.runtime.sendMessageWithActiveConfig('读目录'), isTrue);
+      expect(captured, hasLength(2));
+      final history = captured.last['messages'] as List;
+      final request = history.singleWhere((row) => row['tool_calls'] != null);
+      expect(request['tool_calls'][0]['function']['arguments'], '{}');
+      final result = history.singleWhere((row) => row['role'] == 'tool');
+      expect(result['content'], '找到目录记录');
+      final reply = h.runtime.messages.last;
+      expect(reply.text, text);
+      expect(reply.replySegments.map((s) => s.text), [
+        '前言。\n',
+        '```json\n{"文":"甲。乙！"}\n```\n',
+        '结尾。',
+      ]);
+      expect(reply.toolChain.single.outputSummary, '找到目录记录');
+      expect(h.runtime.messages, hasLength(2));
+    });
+
     test('两个 Agent 正式发送的工具声明、OX.md 与实际执行各自生效', () async {
       final bodies = <Map<String, dynamic>>[];
       final owners = <String>[];

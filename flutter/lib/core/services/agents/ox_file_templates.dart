@@ -10,6 +10,8 @@
 /// 模板只写中性占位说明，不含任何人设细节、私人设定或示例数据。
 library;
 
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+
 /// 新 Agent 的中性 AGENTS.md 模板。
 String agentsMdTemplate(String? agentName) {
   final name = (agentName == null || agentName.trim().isEmpty)
@@ -30,16 +32,8 @@ String agentsMdTemplate(String? agentName) {
       '（例：不执行未授权的跨应用操作。）\n';
 }
 
-/// 中性 waifu.md 模板：回复与切句风格的空骨架。
-String waifuMdTemplate() {
-  return '# waifu\n'
-      '\n'
-      '# 这个文件控制回复语气与切句风格；字段留空即使用默认行为。\n'
-      '\n'
-      '称呼：\n'
-      '语气：\n'
-      '切句：\n';
-}
+/// 新 Agent 的宿主切句模板。打开已有文件时保留其原文。
+String waifuMdTemplate() => OxReplyRules.template;
 
 /// 需要为新文件铺模板的文件名集合。
 ///

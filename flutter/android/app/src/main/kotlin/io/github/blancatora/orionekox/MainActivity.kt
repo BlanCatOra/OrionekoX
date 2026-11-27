@@ -99,6 +99,9 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getFilesDir" -> result.success(applicationContext.filesDir.absolutePath)
+                    "getLegacyChatSplitMode" -> result.success(
+                        getSharedPreferences("orioneko_config", Context.MODE_PRIVATE).all["chat_split_mode"] as? String
+                    )
                     else -> result.notImplemented()
                 }
             }

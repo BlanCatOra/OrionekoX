@@ -234,6 +234,23 @@ class OxProviderRequestOptions {
   final bool parallelToolCalls;
   final String extraBody;
 
+  bool get requestsStructuredOutput {
+    final extra = decodeExtraBody();
+    bool jsonFormat(Object? value) =>
+        value is Map &&
+        const {'json_schema', 'json_object'}.contains(value['type']);
+    final text = extra['text'];
+    final output = extra['output_config'];
+    final generation = extra['generationConfig'] ?? extra['generation_config'];
+    return jsonFormat(extra['response_format']) ||
+        text is Map && jsonFormat(text['format']) ||
+        output is Map && jsonFormat(output['format']) ||
+        generation is Map &&
+            (generation['responseMimeType'] ??
+                    generation['response_mime_type']) ==
+                'application/json';
+  }
+
   /// 解析用户配置的 `extraBody` JSON 对象；为空或格式无效时返回空映射。
   Map<String, dynamic> decodeExtraBody() {
     final trimmed = extraBody.trim();

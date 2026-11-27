@@ -7,6 +7,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
+import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -453,6 +454,18 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: () => _openQuizForAgent(agent),
               ),
+              if (widget.providers case final providers?)
+                OxButton(
+                  label: '切句规则',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) =>
+                          WaifuRulesPage(providers: providers, agent: agent),
+                    ),
+                  ),
+                ),
               if (widget.providers case final providers?)
                 OxButton(
                   label: 'Harness',

@@ -15,6 +15,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
+import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -1479,11 +1480,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final thinkingOpen = _expandedThinking.contains(m.id);
     final toolOpen = _expandedToolCards.contains(m.id);
     final isStreaming = m.deliveryState == 'streaming';
-    final hasReply = m.text.trim().isNotEmpty;
+    final hasReply =
+        !m.holdsStreamingText &&
+        !m.awaitingSegmentCommit &&
+        m.text.trim().isNotEmpty;
     final messageModel = m.modelLabel;
     final hasThinking = m.thinkingText.trim().isNotEmpty;
     final isThinkingActive =
-        isStreaming && hasThinking && !hasReply && m.toolChain.isEmpty;
+        isStreaming &&
+        hasThinking &&
+        m.text.trim().isEmpty &&
+        m.toolChain.isEmpty;
     final toolIsBusy = m.toolChain.any(
       (step) => !step.resolvedOutcome.isTerminal,
     );
@@ -1626,8 +1633,33 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         current,
                       ],
                     ),
-              child: hasReply
-                  ? _buildReply(t, m, streaming: isStreaming)
+              child: m.awaitingSegmentCommit
+                  ? OxButton(
+                      label: '重试保存回复',
+                      tone: OxButtonTone.secondary,
+                      onPressed: _runtime.checkpointActiveReply,
+                    )
+                  : hasReply && m.replySegments.isNotEmpty
+                  ? OxScheduledReply(
+                      key: ValueKey('segments_${m.id}'),
+                      segments: m.replySegments,
+                      onReveal: _scheduleFollowLatest,
+                      buildSegment: (text, index) => DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: t.radius.controlBorderRadius,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: _buildReply(t, text, streaming: false),
+                        ),
+                      ),
+                    )
+                  : hasReply
+                  ? _buildReply(t, m.text, streaming: isStreaming)
                   : _buildReplyStatus(
                       t,
                       m,
@@ -1790,15 +1822,11 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildReply(
-    OxThemeTokens t,
-    OxChatMessage message, {
-    required bool streaming,
-  }) {
+  Widget _buildReply(OxThemeTokens t, String text, {required bool streaming}) {
     final c = t.colors;
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
-      text: message.text,
+      text: text,
       streaming: streaming,
       theme: OxEditorialMarkdownTheme(
         bodyStyle: t.typography.resolvedBodyReading.copyWith(

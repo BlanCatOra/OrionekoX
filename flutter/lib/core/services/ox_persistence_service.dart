@@ -128,6 +128,23 @@ class OxPersistenceService {
     );
     await service.discardInterruptedWrite();
     await service.initializeVault();
+    if (Platform.isAndroid &&
+        overrideFilePath == null &&
+        const String.fromEnvironment('OX_STATE_DIR').isEmpty) {
+      final state = service.loadSync();
+      if (!state.containsKey('chatSplitMode')) {
+        try {
+          final old = await _storageChannel.invokeMethod<String>(
+            'getLegacyChatSplitMode',
+          );
+          if (const {'off', 'short', 'longform', 'auto'}.contains(old)) {
+            service.saveSync({...state, 'chatSplitMode': old});
+          }
+        } on MissingPluginException {
+          // 较早的 Flutter 宿主只有私有存储目录通道。
+        }
+      }
+    }
     return service;
   }
 

@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
@@ -445,6 +446,8 @@ class OxChatMessage {
     this.model = '',
     List<Map<String, dynamic>>? harnessEvents,
     List<Map<String, dynamic>>? replayContentBlocks,
+    this.replyRules,
+    this.replySegments = const [],
   }) : toolChain = toolChain == null
            ? <OxToolCallTrace>[]
            : List<OxToolCallTrace>.of(toolChain),
@@ -463,6 +466,30 @@ class OxChatMessage {
   final bool isUser;
   String text;
   String rawMarkdown;
+  OxReplyRules? replyRules;
+  List<OxReplySegment> replySegments;
+  bool awaitingSegmentCommit = false;
+  bool get holdsStreamingText =>
+      replyRules != null && deliveryState == 'streaming';
+
+  /// 只有协议确认结束的普通正文才建立展示队列。工具、思考和签名块各自保留。
+  void _finishReplySegments() {
+    final rules = replyRules;
+    replyRules = null;
+    if (rules == null || text.isEmpty) return;
+    final trimmed = text.trimLeft();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        final value = jsonDecode(trimmed);
+        if (value is Map || value is List) return;
+      } on FormatException {
+        // 普通 Markdown 链接和未构成 JSON 的段落按正文处理。
+      }
+    }
+    replySegments = rules.schedule(text, DateTime.now().millisecondsSinceEpoch);
+    awaitingSegmentCommit = replySegments.isNotEmpty;
+  }
+
   String thinkingText;
   String harnessMemoryNotice = '';
   String harnessError = '';
@@ -544,6 +571,9 @@ class OxChatMessage {
     if (model.isNotEmpty) 'model': model,
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
+    if (replyRules != null) 'replyRules': replyRules!.toJson(),
+    if (replySegments.isNotEmpty)
+      'replySegments': replySegments.map((s) => s.toJson()).toList(),
     if (replayContentBlocks.isNotEmpty)
       'replayContentBlocks': replayContentBlocks,
   };
@@ -604,6 +634,8 @@ class OxChatMessage {
               .map((e) => Map<String, dynamic>.from(e))
               .toList() ??
           <Map<String, dynamic>>[],
+      replyRules: OxReplyRules.readSnapshot(json['replyRules']),
+      replySegments: OxReplySegment.read(json['replySegments']),
       replayContentBlocks:
           (json['replayContentBlocks'] as List<dynamic>?)
               ?.whereType<Map>()
@@ -663,6 +695,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   final OxAppProviders? _appProviders;
   OxAppProviders? get appProviders => _appProviders;
   final OxPersistenceService? _persistence;
+  final _uncommittedReplies = <OxChatMessage>{};
   final OxChatStreamService _streamService;
   final OxHarnessService _harnessService;
 
@@ -837,7 +870,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<bool> resendFailedMessage() async {
     final message = retryableFailedMessage;
     if (message == null) return false;
-    return sendMessageWithActiveConfig(message.text);
+    return _sendConfiguredMessage(message.text, retry: message);
   }
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
@@ -959,7 +992,10 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void _persistNow() {
     final service = _persistence;
-    if (service == null) return;
+    if (service == null) {
+      _releaseCommittedReplies();
+      return;
+    }
     final existing = service.loadSync();
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
@@ -985,14 +1021,32 @@ class OxChatRuntimeController extends ChangeNotifier {
       ),
     });
     service.saveSync(existing);
+    _releaseCommittedReplies();
+  }
+
+  void _releaseCommittedReplies() {
+    for (final reply in _uncommittedReplies) {
+      reply.awaitingSegmentCommit = false;
+    }
+    _uncommittedReplies.clear();
+  }
+
+  void _completeReplyBody(OxChatMessage reply) {
+    reply._finishReplySegments();
+    if (reply.awaitingSegmentCommit) _uncommittedReplies.add(reply);
   }
 
   /// 应用退到后台时保存已经收到的回复。恢复后按中断的消息显示。
   void checkpointActiveReply() {
     if (phase == OxStreamPhase.streaming ||
         phase == OxStreamPhase.reconnecting ||
-        _dirtyHarnessTerminal) {
-      if (_persistSafely()) _dirtyHarnessTerminal = false;
+        _dirtyHarnessTerminal ||
+        _uncommittedReplies.isNotEmpty) {
+      final awaiting = _uncommittedReplies.isNotEmpty;
+      if (_persistSafely()) {
+        _dirtyHarnessTerminal = false;
+        if (awaiting) _notifySafely();
+      }
     }
   }
 
@@ -1511,7 +1565,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 先解析实际后端：配置了宿主桥接的 Agent 走 Harness，其余走本地
   /// Provider 的 SSE。Harness 分支不要求 Provider/model 有效，因为模型
   /// 由后端自己决定；未配置桥接地址时按配置错误处理并保留输入。
-  Future<bool> sendMessageWithActiveConfig(String prompt) async {
+  Future<bool> sendMessageWithActiveConfig(String prompt) =>
+      _sendConfiguredMessage(prompt);
+
+  Future<bool> _sendConfiguredMessage(
+    String prompt, {
+    OxChatMessage? retry,
+  }) async {
     final trimmed = prompt.trim();
     final session = activeSession;
     final pendingNow = List<OxChatAttachment>.of(
@@ -1547,11 +1607,24 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
+    final OxReplyRules rules;
+    try {
+      rules = providersState.waifuStore.resolve(
+        agent.id,
+        providersState.replyMode,
+      );
+    } on Exception catch (error) {
+      lastErrorMessage = '无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error';
+      notifyListeners();
+      return false;
+    }
     // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
       return _sendHarnessTurn(
         prompt: effectivePrompt,
+        rules: rules,
+        retry: retry,
         agent: agent,
         providersState: providersState,
       );
@@ -1598,6 +1671,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final history = <Map<String, Object?>>[];
 
     for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[])) {
+      if (identical(m, retry) || !m.isUser && m.deliveryState == 'failed') {
+        continue;
+      }
       if (m.text.trim().isEmpty && m.attachments.isEmpty) continue;
       if (m.isUser) {
         history.add(<String, Object?>{
@@ -1631,6 +1707,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       endpoint: endpoint,
       headers: headers,
       prompt: effectivePrompt,
+      rules: rules,
+      retryUser: retry,
       model: model,
       historyMessages: history,
       systemPrompt: providersState.captureSystemPrompt(
@@ -1708,6 +1786,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
   /// 发起时的会话归档，切走再切回不会串到别的对话。
   Future<bool> _sendHarnessTurn({
+    required OxReplyRules rules,
+    OxChatMessage? retry,
     required String prompt,
     required OxAgentSummary agent,
     required OxAppProviders providersState,
@@ -1769,16 +1849,18 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
     _expirePendingApprovalsForSession(originSessionId);
-    final userMessage = OxChatMessage(
-      id: 'u_$now',
-      isUser: true,
-      text: prompt,
-      rawMarkdown: prompt,
-      backend: config.harness,
-      model: config.model.trim(),
-      attachments: pending,
-    );
-    list.add(userMessage);
+    final userMessage =
+        retry ??
+        OxChatMessage(
+          id: 'u_$now',
+          isUser: true,
+          text: prompt,
+          rawMarkdown: prompt,
+          backend: config.harness,
+          model: config.model.trim(),
+          attachments: pending,
+        );
+    if (retry == null) list.add(userMessage);
     // 附件已绑定到消息，待发送列表清空。
     if (pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
 
@@ -1788,6 +1870,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       text: '',
       deliveryState: 'streaming',
       turnId: userMessage.id,
+      replyRules: rules.mode == 'off' ? null : rules,
       backend: config.harness,
       model: config.model.trim(),
     );
@@ -1829,7 +1912,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 只有完整回复才算 finalRow，中断与失败的行不参与完成回执。
     final rows = <OxHarnessHistoryRow>[
       for (final message in snapshot)
-        if (message.text.trim().isNotEmpty)
+        if (message.text.trim().isNotEmpty &&
+            (message.isUser || message.deliveryState != 'failed'))
           OxHarnessHistoryRow(
             id: message.id,
             role: message.isUser ? 'user' : 'assistant',
@@ -2271,6 +2355,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           reply.branches = <String>[text];
         }
         reply.nativeSession = native;
+        _completeReplyBody(reply);
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
         _lastHarnessStatus = null;
@@ -2361,8 +2446,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         rows.last.isUser ||
         rows.last.id != replay.reply ||
         rows.last.turnId != replay.user ||
-        !rows[rows.length - 2].isUser ||
-        rows[rows.length - 2].id != replay.user) {
+        rows.lastIndexWhere((m) => m.isUser) < 0 ||
+        rows.lastWhere((m) => m.isUser).id != replay.user) {
       _forgetReplay();
       _persistSafely();
       return;
@@ -2378,6 +2463,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final projection = OxChatMessage(
       id: prior.id,
+      replyRules: prior.replyRules,
       isUser: false,
       text: '',
       turnId: prior.turnId,
@@ -2881,6 +2967,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
+    OxReplyRules? rules,
+    OxChatMessage? retryUser,
     required Uri endpoint,
     required Map<String, String> headers,
     required String prompt,
@@ -2894,6 +2982,23 @@ class OxChatRuntimeController extends ChangeNotifier {
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty && userAttachments.isEmpty) return;
+    if (retryUser != null &&
+        (!retryUser.isUser || !messages.contains(retryUser))) {
+      return;
+    }
+    final providers = _appProviders;
+    if (rules == null && providers != null) {
+      try {
+        rules = providers.waifuStore.resolve(
+          activeSession.agentId,
+          providers.replyMode,
+        );
+      } on Exception catch (error) {
+        lastErrorMessage = '无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error';
+        _notifySafely();
+        return;
+      }
+    }
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {
       lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
@@ -2922,15 +3027,17 @@ class OxChatRuntimeController extends ChangeNotifier {
       originSessionId,
       () => <OxChatMessage>[],
     );
-    final userMsg = OxChatMessage(
-      id: 'u_$now',
-      isUser: true,
-      text: trimmed,
-      rawMarkdown: trimmed,
-      model: model?.trim() ?? '',
-      attachments: userAttachments,
-    );
-    list.add(userMsg);
+    final userMsg =
+        retryUser ??
+        OxChatMessage(
+          id: 'u_$now',
+          isUser: true,
+          text: trimmed,
+          rawMarkdown: trimmed,
+          model: model?.trim() ?? '',
+          attachments: userAttachments,
+        );
+    if (retryUser == null) list.add(userMsg);
     final reply = OxChatMessage(
       id: 'a_${now + 1}',
       isUser: false,
@@ -2938,6 +3045,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       model: model?.trim() ?? '',
       deliveryState: 'streaming',
       turnId: userMsg.id,
+      replyRules:
+          rules?.mode == 'off' ||
+              requestOptions?.requestsStructuredOutput == true
+          ? null
+          : rules,
     );
     list.add(reply);
     _drafts.remove(originSessionId);
@@ -3339,6 +3451,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             reqToken: reqToken,
             sessionId: sessionId,
             reply: reply,
+            finalBody: true,
           );
           return;
         }
@@ -3470,12 +3583,14 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _finishSseSuccess({
+    bool finalBody = false,
     required Object operation,
     required int reqToken,
     required String sessionId,
     required OxChatMessage reply,
   }) {
     if (reply.deliveryState == 'streaming') {
+      if (finalBody) _completeReplyBody(reply);
       reply.deliveryState = 'sent';
     }
     _clearSseTokens(operation: operation, reqToken: reqToken);
@@ -4275,6 +4390,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void editMessage(String msgId, String newText) {
     final idx = messages.indexWhere((m) => m.id == msgId);
     if (idx == -1 || newText.trim().isEmpty) return;
+    messages[idx].replySegments = const [];
     messages[idx].text = newText.trim();
     messages[idx].rawMarkdown = newText.trim();
     _persistNow();
@@ -4289,6 +4405,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         '重新生成版本 #${msg.branches.length + 1}：已基于当前上下文重算结论，耗时 1.12s。';
     msg.branches = <String>[...msg.branches, nextVersion];
     msg.branchIndex = msg.branches.length - 1;
+    msg.replySegments = const [];
     msg.text = nextVersion;
     msg.rawMarkdown = nextVersion;
     _persistNow();
@@ -4301,7 +4418,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final msg = messages[idx];
     if (index < 0 || index >= msg.branches.length) return;
     msg.branchIndex = index;
+    msg.replySegments = const [];
     msg.text = msg.branches[index];
+    msg.rawMarkdown = msg.text;
     _persistNow();
     notifyListeners();
   }
@@ -4375,13 +4494,18 @@ class OxChatRuntimeController extends ChangeNotifier {
           )
           .join('\n\n');
     }
-    final items = source
-        .map(
-          (m) =>
-              '{"id":"${m.id}","role":"${m.isUser ? 'user' : 'assistant'}","tokens":${m.inputTokens + m.outputTokens},"text":"${m.text.replaceAll('"', '\\"')}"}',
-        )
-        .join(',');
-    return '{"session":"${activeSession.title}","messages":[$items]}';
+    return jsonEncode({
+      'session': activeSession.title,
+      'messages': [
+        for (final message in source)
+          {
+            'id': message.id,
+            'role': message.isUser ? 'user' : 'assistant',
+            'tokens': message.inputTokens + message.outputTokens,
+            'text': message.text,
+          },
+      ],
+    });
   }
 
   @override
@@ -4390,7 +4514,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();
-    if (_harnessReplay != null || _dirtyHarnessTerminal) {
+    if (_harnessReplay != null ||
+        _dirtyHarnessTerminal ||
+        _uncommittedReplies.isNotEmpty) {
       checkpointActiveReply();
     }
     if (_harnessReplay != null) {

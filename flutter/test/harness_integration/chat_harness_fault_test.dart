@@ -10,6 +10,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 /// 故障注入桥接：按开关返回各类异常。
 class _FaultBridge {
+  String resumedSuffix = '续接正文';
   _FaultBridge(this._server) {
     _server.listen(_handle);
   }
@@ -125,7 +126,7 @@ class _FaultBridge {
         }
         send(2, {'type': 'tool_call', 'id': 'call1', 'name': 'read'});
       }
-      send(3, {'type': 'text', 'text': '续接正文'});
+      send(3, {'type': 'text', 'text': resumedSuffix});
       send(4, {
         'type': 'tool_result',
         'id': 'call1',
@@ -454,6 +455,9 @@ void main() {
       runtime.removeListener(watchSuccess);
 
       expect(bridge.turnPrompts, hasLength(2));
+      final users = runtime.messagesOf(owner).where((row) => row.isUser);
+      expect(users, hasLength(1));
+      expect(runtime.messagesOf(owner).last.turnId, users.single.id);
       expect(bridge.turnPrompts.last, contains('原始问题'));
       expect(bridge.turnPrompts.last, isNot(contains('新的草稿')));
       expect(
@@ -554,6 +558,9 @@ void main() {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
       bridge.resumeEvents = true;
+      bridge.resumedSuffix = '。续接正文！';
+      const rule = '```ox-waifu\n{"version":1,"mode":"longform"}\n```';
+      providers.waifuStore.save('h', rule, previous: null);
       bridge.holdResume = true;
       final owner = runtime.activeSessionId;
       expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
@@ -562,6 +569,7 @@ void main() {
       final other = runtime.activeSessionId;
       runtime.checkpointActiveReply();
       runtime.dispose();
+      providers.waifuStore.inherit('h', previous: rule);
       expect(bridge.remoteStopped.isCompleted, isFalse);
       bridge.holdResume = false;
       bridge.holdReplayedPrefix = true;
@@ -589,7 +597,8 @@ void main() {
       expect(runtime.messages, isEmpty);
       final rows = runtime.messagesOf(owner);
       expect(rows.map((r) => r.isUser), [true, false]);
-      expect(rows.last.text, '首段续接正文');
+      expect(rows.last.text, '首段。续接正文！');
+      expect(rows.last.replySegments.map((s) => s.text), ['首段。', '续接正文！']);
       expect(rows.last.toolChain.single.callId, 'call1');
       expect(
         rows.last.toolChain.single.resolvedOutcome,

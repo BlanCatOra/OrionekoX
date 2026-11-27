@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/agents/ox_file_templates.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 void main() {
   group('AGENTS.md 模板', () {
@@ -27,19 +28,13 @@ void main() {
   });
 
   group('waifu.md 模板', () {
-    test('是空骨架而非具体语气', () {
+    test('新模板沿用全局模式，并保留原始标点', () {
       final t = waifuMdTemplate();
-      expect(t, startsWith('# waifu'));
-      expect(t, contains('称呼：'));
-      expect(t, contains('语气：'));
-      expect(t, contains('切句：'));
-      // 不能预填具体语气内容。
-      expect(t, isNot(contains('自然平和')));
-      expect(t, isNot(contains('支持型协作者')));
-    });
-
-    test('说明字段留空即默认', () {
-      expect(waifuMdTemplate(), contains('字段留空即使用默认行为'));
+      final rules = OxReplyRules.parse(t);
+      expect(rules.mode, 'inherit');
+      expect(rules.preserve, isTrue);
+      expect(rules.typing, isTrue);
+      expect(rules.resolve(OxReplyMode.off).schedule('甲。乙。', 0), isEmpty);
     });
   });
 
@@ -59,7 +54,7 @@ void main() {
 
     test('templateFor 按名分发', () {
       expect(templateFor('AGENTS.md', agentName: 'A'), contains('# A'));
-      expect(templateFor('waifu.md'), contains('称呼：'));
+      expect(templateFor('waifu.md'), waifuMdTemplate());
       expect(templateFor('unknown.md'), isNull);
     });
   });
