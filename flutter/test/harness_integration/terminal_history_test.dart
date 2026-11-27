@@ -113,6 +113,77 @@ void main() {
     expect(find.text('git status --short'), findsOneWidget);
   });
 
+  testWidgets('多行命令可按原文查找和复制，画面标题与空输出分别展示', (tester) async {
+    final command = '${'source line\n' * 80}printf Result.xyz';
+    providers.terminalHistory.add(
+      makeEntry(command: command, output: '', exitCode: -1),
+    );
+    providers.terminalHistory.add(
+      const OxTerminalHistoryEntry(
+        id: 'view',
+        command: '',
+        screenTitle: '西廊检索',
+        output: '原始画面',
+        exitCode: -1,
+        at: '',
+      ),
+    );
+    await pump(tester, TerminalHistoryPage(providers: providers));
+    Future<void> query(String value) async {
+      await tester.enterText(find.byType(EditableText).last, value);
+      await tester.pumpAndSettle();
+    }
+
+    await query('退出码');
+    expect(find.text('没有匹配的终端记录'), findsOneWidget);
+    await query('西廊');
+    expect(find.text('西廊检索', findRichText: true), findsOneWidget);
+    expect(find.text('未知状态'), findsNothing);
+    await query('result.XYZ');
+    await tester.tap(
+      find.textContaining('printf Result.xyz', findRichText: true).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('（无输出）'), findsOneWidget);
+    await tester.tap(find.byTooltip('查看完整命令'));
+    await tester.pumpAndSettle();
+    final heading = find.descendant(
+      of: find.byType(SelectionArea).last,
+      matching: find.byType(RichText),
+    );
+    final text = tester.widget<RichText>(heading).text.toPlainText();
+    expect(text, 'printf Result.xyz');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制命令'));
+    await tester.pumpAndSettle();
+    expect(copied.single, command);
+  });
+
+  testWidgets('搜索长归档时只显示当前查询的片段', (tester) async {
+    providers.terminalHistory.add(
+      makeEntry(command: 'index', output: '${'缓冲' * 30000}结果乙'),
+    );
+    providers.terminalHistory.add(
+      makeEntry(id: 'other', command: 'list', output: '结果甲'),
+    );
+    await pump(tester, TerminalHistoryPage(providers: providers));
+    final field = find.byType(EditableText);
+    await tester.enterText(field, '结果甲');
+    await tester.enterText(field, '结果乙');
+    final title = find.text('index', findRichText: true);
+    final end = DateTime.now().add(const Duration(seconds: 5));
+    while (title.evaluate().isEmpty && DateTime.now().isBefore(end)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(title, findsOneWidget);
+    expect(find.text('list', findRichText: true), findsNothing);
+    expect(find.textContaining('缓冲结果乙', findRichText: true), findsWidgets);
+  });
+
   testWidgets('删除条目从真实存储移除', (tester) async {
     providers.terminalHistory.add(makeEntry());
     await pump(tester, TerminalHistoryPage(providers: providers));

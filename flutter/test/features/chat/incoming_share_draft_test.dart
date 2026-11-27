@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
@@ -198,6 +200,117 @@ void main() {
     expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n$screen');
     await tester.pumpWidget(const SizedBox());
     router.dispose();
+  });
+
+  testWidgets('终端设置的历史搜索保留列表位置，可在原文逐处定位和选择输出加入草稿', (tester) async {
+    final output = '${'日志行\n' * 530}交付信号 first\n${'后续行\n' * 450}交付信号 witness';
+    providers.terminalHistory.add(
+      OxTerminalHistoryEntry(
+        id: 'archive',
+        command: 'task report',
+        output: output,
+        exitCode: -1,
+        at: '周四',
+      ),
+    );
+    for (var i = 0; i < 17; i++) {
+      providers.terminalHistory.add(
+        OxTerminalHistoryEntry(
+          id: 's$i',
+          screenTitle: '交付信号 $i',
+          command: '',
+          output: '其他画面 $i',
+          exitCode: -1,
+          at: '周五',
+        ),
+      );
+    }
+    final router = OxRouter();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.terminalSettings);
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder item) async {
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('终端历史').last);
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminalHistory);
+    await tester.enterText(find.byType(EditableText).last, '交付信号');
+    await tester.pumpAndSettle();
+    expect(find.text('task report'), findsNothing);
+    await tester.dragUntilVisible(
+      find.text('显示更多'),
+      find.byType(ListView).last,
+      const Offset(0, -360),
+    );
+    await tap(find.text('显示更多'));
+    final row = find.text('task report', findRichText: true);
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    final scroll = Scrollable.of(tester.element(row));
+    final offset = scroll.position.pixels;
+    expect(offset, greaterThan(0));
+    expect(find.textContaining('交付信号 first', findRichText: true), findsWidgets);
+    await tap(row);
+    expect(find.text('1 / 2'), findsOneWidget);
+    Finder body() => find
+        .descendant(
+          of: find.byType(SelectionArea).last,
+          matching: find.byType(RichText),
+        )
+        .first;
+    String shown() => tester.widget<RichText>(body()).text.toPlainText();
+    expect(shown(), startsWith('交付信号 first'));
+    await tap(find.byTooltip('下一处匹配'));
+    expect(shown(), startsWith('交付信号 witness'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, closeTo(offset, 1));
+    expect(find.text('交付信号 0', findRichText: true), findsOneWidget);
+    await tap(row);
+    await tap(find.byTooltip('下一处匹配'));
+    Future<void> selectWord() async {
+      final paragraph = tester.renderObject<RenderParagraph>(body());
+      final index = shown().indexOf('witness');
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: index, extentOffset: index + 1),
+          )
+          .first;
+      await tester.longPressAt(paragraph.localToGlobal(box.toRect().center));
+      await tester.pumpAndSettle();
+      expect(find.text('复制选区'), findsOneWidget);
+    }
+
+    final clipboard = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await selectWord();
+    await tap(find.text('复制选区'));
+    expect(clipboard, ['witness']);
+    await tap(row);
+    await tap(find.byTooltip('下一处匹配'));
+    await selectWord();
+    await tap(find.text('将选区加入草稿'));
+    await tap(find.text('书桌笔记').last);
+    expect(find.text('书桌旧稿\n\nwitness'), findsOneWidget);
+    expect(storage.loadSync()['chatMessages']['desk'], isEmpty);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('从终端文件传输选择目标，取消、切会话与重名附件分别保留草稿', (tester) async {

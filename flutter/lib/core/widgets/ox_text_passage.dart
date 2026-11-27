@@ -72,9 +72,19 @@ class _OxTextPassageState extends State<OxTextPassage> {
         (widget.query.trim().isEmpty
             ? widget.initialOffset.clamp(0, widget.text.length)
             : 0);
-    _focus = widget.text.length <= _length
-        ? 0
-        : _boundary(math.max(0, origin - 90));
+    if (match != null && widget.scrollBody) {
+      _focus = OxSearchText.window(
+        widget.text,
+        origin,
+        origin,
+        before: 48,
+        after: 0,
+      ).start;
+    } else {
+      _focus = widget.text.length <= _length
+          ? 0
+          : _boundary(math.max(0, origin - 90));
+    }
     _page = 0;
   }
 
@@ -171,7 +181,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
     } else {
       body = Text(text.substring(_start, end), style: widget.style);
     }
-    final paged = text.length > _length;
+    final paged = text.length > _length || _focus > 0;
     final count = _matches.count;
     final showCount =
         count > 1 || (widget.finding && widget.query.trim().isNotEmpty);
@@ -251,9 +261,10 @@ class OxExcerptReader extends StatefulWidget {
     required this.searchLabel,
     this.initialOffset = 0,
     this.searchShortText = false,
+    this.initialQuery = '',
   });
 
-  final String text, searchLabel;
+  final String text, searchLabel, initialQuery;
   final int initialOffset;
   final bool searchShortText;
   final TextStyle style;
@@ -265,7 +276,15 @@ class OxExcerptReader extends StatefulWidget {
 }
 
 class _OxExcerptReaderState extends State<OxExcerptReader> {
-  String _query = '';
+  late String _query = widget.initialQuery;
+
+  @override
+  void didUpdateWidget(covariant OxExcerptReader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialQuery != oldWidget.initialQuery) {
+      _query = widget.initialQuery;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -274,8 +293,10 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (long || widget.searchShortText)
+        if (long || widget.searchShortText || widget.initialQuery.isNotEmpty)
           OxTextField(
+            key: ValueKey(widget.initialQuery),
+            initialValue: widget.initialQuery,
             hint: '查找正文',
             semanticLabel: widget.searchLabel,
             showClearButton: true,

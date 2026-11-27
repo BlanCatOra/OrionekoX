@@ -1,11 +1,39 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+typedef _HistoryHit = ({int index, String title, String? excerpt});
+
+List<_HistoryHit> _searchHistory(
+  ({String query, List<OxTerminalHistoryEntry> entries}) request,
+) {
+  final pattern = OxSearchText.literal(request.query);
+  final hits = <_HistoryHit>[];
+  for (final (index, entry) in request.entries.indexed) {
+    final title = entry.screenTitle ?? entry.command;
+    final heading = pattern.firstMatch(title);
+    final output = pattern.firstMatch(entry.output);
+    if (heading == null && output == null) continue;
+    hits.add((
+      index: index,
+      title: heading == null ? title : OxSearchText.snippet(title, heading),
+      excerpt: output == null
+          ? null
+          : OxSearchText.snippet(entry.output, output),
+    ));
+  }
+  return hits;
+}
 
 class TerminalHistoryPage extends StatefulWidget {
   const TerminalHistoryPage({super.key, this.providers, this.onShareScreen});
@@ -20,9 +48,18 @@ class TerminalHistoryPage extends StatefulWidget {
 }
 
 class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
+  static const _batch = 16;
+  final _input = TextEditingController();
+  late List<OxTerminalHistoryEntry> _entries;
+  List<_HistoryHit>? _hits;
+  String _query = '';
+  int _limit = _batch;
+  bool _scanning = false;
+
   @override
   void initState() {
     super.initState();
+    _entries = widget.providers?.terminalHistory.entries ?? const [];
     widget.providers?.addListener(_onChanged);
   }
 
@@ -32,23 +69,64 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     if (oldWidget.providers != widget.providers) {
       oldWidget.providers?.removeListener(_onChanged);
       widget.providers?.addListener(_onChanged);
+      _onChanged();
     }
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
+    _input.dispose();
     super.dispose();
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    final entries =
+        widget.providers?.terminalHistory.entries ??
+        const <OxTerminalHistoryEntry>[];
+    if (listEquals(_entries, entries)) return;
+    setState(() {
+      _entries = entries;
+      _hits = null;
+    });
+    unawaited(_search());
   }
 
-  /// 真实历史记录；没有 providers 时为空。
-  List<OxTerminalHistoryEntry> get _entries =>
-      widget.providers?.terminalHistory.entries ??
-      const <OxTerminalHistoryEntry>[];
+  void _filter(String value) {
+    final query = value.trim();
+    if (query == _query) return;
+    setState(() {
+      _query = query;
+      _hits = null;
+      _limit = _batch;
+    });
+    unawaited(_search());
+  }
+
+  Future<void> _search() async {
+    if (_scanning) return;
+    _scanning = true;
+    try {
+      while (mounted && _query.isNotEmpty) {
+        final request = (query: _query, entries: _entries);
+        final size = _entries.fold(
+          0,
+          (n, e) => n + e.output.length + (e.screenTitle ?? e.command).length,
+        );
+        final hits = size >= OxTextMatches.backgroundThreshold
+            ? await compute(_searchHistory, request)
+            : _searchHistory(request);
+        if (!mounted) return;
+        if (_query != request.query || !identical(_entries, request.entries)) {
+          continue;
+        }
+        setState(() => _hits = hits);
+        break;
+      }
+    } finally {
+      _scanning = false;
+    }
+  }
 
   Future<void> _remove(String id) async {
     try {
@@ -58,7 +136,16 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     }
   }
 
-  Future<void> _openEntry(OxTerminalHistoryEntry entry) async {
+  Future<void> _openEntry(
+    OxTerminalHistoryEntry entry,
+    _HistoryHit? hit,
+  ) async {
+    final query = _query;
+    final fullTitle = entry.screenTitle ?? entry.command;
+    final title = hit?.title ?? fullTitle;
+    final titleDetail =
+        title != fullTitle || fullTitle.length > 90 || fullTitle.contains('\n');
+    final titleLabel = entry.isScreen ? '会话标题' : '命令';
     final t = OxThemeScope.of(context);
     String? excerpt;
     final share = await OxSheet.show<String>(
@@ -70,9 +157,37 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              entry.screenTitle ?? '\$ ${entry.command}',
-              style: t.typography.cardTitle,
+            Row(
+              children: [
+                Expanded(
+                  child: OxSearchHighlight(
+                    entry.isScreen ? title : '\$ $title',
+                    query: query,
+                    maxLines: 3,
+                    baseStyle: t.typography.cardTitle,
+                  ),
+                ),
+                if (titleDetail)
+                  IconButton(
+                    tooltip: '查看完整$titleLabel',
+                    icon: const Icon(Icons.open_in_full_rounded),
+                    onPressed: () => OxSheet.show<void>(
+                      sheet,
+                      title: titleLabel,
+                      bodyHandlesScroll: true,
+                      child: OxExcerptReader(
+                        text: fullTitle,
+                        initialQuery:
+                            query.isNotEmpty &&
+                                OxSearchText.literal(query).hasMatch(fullTitle)
+                            ? query
+                            : '',
+                        searchLabel: '查找$titleLabel',
+                        style: t.typography.mono,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             SizedBox(height: t.spacing.sm),
             Flexible(
@@ -88,17 +203,21 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                         text: entry.output,
                         style: t.typography.mono,
                         searchLabel: '查找终端输出',
+                        initialQuery: hit?.excerpt != null ? query : '',
                         onSelection: (text) {
-                          if (sheet.mounted &&
-                              entry.isScreen &&
-                              excerpt != text)
-                            update(() => excerpt = text);
+                          final selected = text != null && text.isNotEmpty
+                              ? text
+                              : null;
+                          if (sheet.mounted && excerpt != selected) {
+                            update(() => excerpt = selected);
+                          }
                         },
                       ),
               ),
             ),
             SizedBox(height: t.spacing.md),
-            if (entry.isScreen && widget.onShareScreen != null) ...[
+            if ((entry.isScreen || excerpt != null) &&
+                widget.onShareScreen != null) ...[
               OxButton(
                 label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
                 icon: Icons.chat_bubble_outline_rounded,
@@ -109,8 +228,10 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               SizedBox(height: t.spacing.xs),
             ],
             OxButton(
-              label: entry.isScreen
-                  ? (excerpt == null ? '复制画面' : '复制选区')
+              label: excerpt != null
+                  ? '复制选区'
+                  : entry.isScreen
+                  ? '复制画面'
                   : '复制命令',
               icon: Icons.copy_rounded,
               tone: OxButtonTone.secondary,
@@ -119,18 +240,20 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                 try {
                   await Clipboard.setData(
                     ClipboardData(
-                      text: entry.isScreen
-                          ? excerpt ?? entry.output
-                          : entry.command,
+                      text:
+                          excerpt ??
+                          (entry.isScreen ? entry.output : entry.command),
                     ),
                   );
                 } on PlatformException {
-                  if (sheet.mounted)
+                  if (sheet.mounted) {
                     OxToast.show(sheet, '复制失败，请重试', tone: OxToastTone.error);
+                  }
                   return;
                 }
-                if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true)
+                if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
                   Navigator.of(sheet).pop();
+                }
               },
             ),
           ],
@@ -140,7 +263,11 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     if (mounted && share != null) widget.onShareScreen?.call(entry, share);
   }
 
-  Widget _entryRow(OxTerminalHistoryEntry entry, bool divider) {
+  Widget _entryRow(
+    OxTerminalHistoryEntry entry,
+    bool divider,
+    _HistoryHit? hit,
+  ) {
     final t = OxThemeScope.of(context);
     final time = entry.isScreen ? DateTime.tryParse(entry.at)?.toLocal() : null;
     final labels = MaterialLocalizations.of(context);
@@ -154,8 +281,10 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
         size: 19,
         color: t.colors.contentSecondary,
       ),
-      title: entry.screenTitle ?? entry.command,
-      subtitle: knownExit ? '$date · 退出码 ${entry.exitCode}' : date,
+      title: hit?.title ?? entry.screenTitle ?? entry.command,
+      matchQuery: _query,
+      subtitle:
+          hit?.excerpt ?? (knownExit ? '$date · 退出码 ${entry.exitCode}' : date),
       showDivider: divider,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -181,7 +310,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ),
         ],
       ),
-      onTap: () => _openEntry(entry),
+      onTap: () => _openEntry(entry, hit),
     );
   }
 
@@ -192,6 +321,8 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     final sp = t.spacing;
     final providers = widget.providers;
     final entries = _entries;
+    final count = _query.isEmpty ? entries.length : _hits?.length ?? 0;
+    final shown = count.clamp(0, _limit);
 
     return OxPageScaffold(
       title: '终端会话历史',
@@ -268,16 +399,40 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
             actionTone: OxButtonTone.secondary,
             onAction: () => OxTopBarBackAction.popContext(context),
           )
-        else
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (final (index, entry) in entries.indexed)
-                  _entryRow(entry, index + 1 < entries.length),
-              ],
-            ),
+        else ...[
+          OxTextField(
+            controller: _input,
+            prefixIcon: Icons.search,
+            hint: '搜索会话、命令或输出',
+            showClearButton: true,
+            onChanged: _filter,
           ),
+          SizedBox(height: sp.sm),
+          if (_query.isNotEmpty && _hits == null)
+            const LinearProgressIndicator()
+          else if (count == 0)
+            Text('没有匹配的终端记录', style: t.typography.bodyMuted)
+          else
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (var i = 0; i < shown; i++)
+                    _entryRow(
+                      entries[_hits?[i].index ?? i],
+                      i + 1 < shown,
+                      _hits?[i],
+                    ),
+                ],
+              ),
+            ),
+          if (shown < count)
+            OxButton(
+              label: '显示更多',
+              tone: OxButtonTone.ghost,
+              onPressed: () => setState(() => _limit += _batch),
+            ),
+        ],
       ],
     );
   }

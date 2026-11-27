@@ -775,8 +775,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Future<void> _shareTerminalScreen(OxTerminalHistoryEntry entry, String text) async {
     final target = await chooseOxDraftDestination(context, _chatRuntime);
     if (!mounted || target == null) return;
-    if (!widget.providers.terminalHistory.entries.any((record) => record.id == entry.id && record.output == entry.output && record.isScreen)) {
-      OxToast.show(context, '这份画面已更改或移除');
+    if (!widget.providers.terminalHistory.entries.any((record) =>
+        record.id == entry.id && record.output == entry.output &&
+        record.isScreen == entry.isScreen && record.command == entry.command)) {
+      OxToast.show(context, '这份终端记录已更改或移除');
       return;
     }
     final id = target.session.id;
