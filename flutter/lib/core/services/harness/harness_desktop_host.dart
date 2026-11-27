@@ -34,17 +34,21 @@ class OxDesktopHarnessHost {
   bool _closed = false;
   Future<void>? _closing;
 
-  Future<OxLocalHarnessConnection> resolve(String requestedDirectory) async {
+  Future<String> projectDirectory(String requestedDirectory) async {
     if (_closed) throw OxHarnessException('本机 Host 已关闭。');
+    final dir = requestedDirectory.isEmpty
+        ? await Directory('${dataDirectory.path}/workspace')
+              .create(recursive: true)
+        : Directory(requestedDirectory);
+    if (!dir.isAbsolute || !await dir.exists()) {
+      throw OxHarnessException('请选择已存在的本机工作目录。');
+    }
+    return dir.resolveSymbolicLinks();
+  }
+
+  Future<OxLocalHarnessConnection> resolve(String requestedDirectory) async {
     try {
-      final dir = requestedDirectory.isEmpty
-          ? await Directory('${dataDirectory.path}/workspace')
-                .create(recursive: true)
-          : Directory(requestedDirectory);
-      if (!dir.isAbsolute || !await dir.exists()) {
-        throw OxHarnessException('请选择已存在的本机工作目录。');
-      }
-      final cwd = await dir.resolveSymbolicLinks();
+      final cwd = await projectDirectory(requestedDirectory);
       if (_closed) throw OxHarnessException('本机 Host 已关闭。');
       final existing = _hosts[cwd];
       if (existing != null) return (await existing).connection;

@@ -122,6 +122,33 @@ void main() {
     choice!.complete(['/late']);
     await tester.pumpAndSettle();
     expect(requests.map((r) => r['cwd']), [null, west, east, '/gone']);
+
+    router.popToRootOfTab();
+    await tester.pumpAndSettle();
+    final work = Directory('${dir.path}/项目 甲')..createSync();
+    providers.upsertAgent(providers.currentAgent.copyWith(
+      harness: 'claude', harnessEndpoint: 'ox-desktop://local', harnessCwd: work.path,
+    ));
+    await tester.pumpAndSettle();
+    final editor = find.byType(TextField).first;
+    await tester.enterText(editor, '未发送的工作笔记');
+    await tester.pumpAndSettle();
+    await menu('在项目中打开终端');
+    await tester.runAsync(() async {
+      final timer = Stopwatch()..start();
+      while (router.activeSubEntry?.subRoute != OxSubRouteId.terminal &&
+          timer.elapsed < const Duration(seconds: 4)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(controller.activeSession?.cwd, await tester.runAsync(work.resolveSymbolicLinks));
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminal);
+    expect(requests.last['cwd'], controller.activeSession?.cwd);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller!.text, '未发送的工作笔记');
     await tester.pumpWidget(const SizedBox());
   }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 }

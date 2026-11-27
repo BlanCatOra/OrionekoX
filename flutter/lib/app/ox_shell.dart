@@ -915,21 +915,36 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _openTerminalInFolder() async {
+  OxAgentSummary? get _chatProjectAgent {
+    if (defaultTargetPlatform != TargetPlatform.linux || !_terminalController.isPlatformSupported) return null;
+    final owner = _chatRuntime.activeSession.agentId;
+    final agent = widget.providers.currentAgent;
+    return agent.id == owner && widget.providers.agentUsesHarness(agent) &&
+        agent.harnessEndpoint == oxDesktopHarnessEndpoint ? agent : null;
+  }
+
+  Future<void> _openTerminalInFolder({OxAgentSummary? project}) async {
     if (_choosingTerminalFolder) return;
     final router = widget.router;
     final route = router.activeSubEntry;
+    final tab = router.tab;
+    final selection = _chatRuntime.sessionSelectionRevision;
+    final origin = _activeDestination;
     var leftRoute = false;
     void trackRoute() {
-      if (!identical(router.activeSubEntry, route)) leftRoute = true;
+      if (!identical(router.activeSubEntry, route) || router.tab != tab) leftRoute = true;
     }
     bool current() => !leftRoute && identical(widget.router, router) &&
-        _activeDestination == OxV4NavDestination.terminal;
+        _activeDestination == origin &&
+        (project == null || _chatRuntime.sessionSelectionRevision == selection &&
+          _chatProjectAgent?.id == project.id && _chatProjectAgent?.harnessCwd == project.harnessCwd);
     _choosingTerminalFolder = true;
     router.addListener(trackRoute);
     String? folder;
     try {
-      folder = await OxFilePickerService.pickDesktopArchive(directory: true);
+      folder = project == null
+          ? await OxFilePickerService.pickDesktopArchive(directory: true)
+          : await widget.providers.desktopHarnessProject(project);
       if (folder == null || !mounted || !current()) return;
       if (!await _terminalController.restoreRunning()) {
         if (mounted && current()) OxToast.show(context, '无法读取本机终端会话，请重试。', tone: OxToastTone.error);
@@ -943,12 +958,16 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       while (first > 0 && names.contains(name)) {
         name = parts.sublist(--first).join('/');
       }
-      await _terminalController.createNewSession(name: name, cwd: folder);
+      final entry = await _terminalController.createNewSession(name: name, cwd: folder);
+      if (project != null && entry != null && mounted && current()) {
+        _selectDestination(OxV4NavDestination.terminal, openInitialTerminal: false);
+      }
     } on Exception catch (error) {
       if (!mounted || !current()) return;
       final message = switch (error) {
         PlatformException(code: 'PTY_DIRECTORY') => '无法进入所选文件夹，请检查目录是否存在及访问权限。',
-        _ when folder == null => '无法打开本机文件夹选择器。',
+        OxHarnessException(:final message) => message,
+        _ when project == null && folder == null => '无法打开本机文件夹选择器。',
         _ => '未能在所选文件夹启动终端。',
       };
       OxToast.show(context, message, tone: OxToastTone.error);
@@ -2103,6 +2122,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _createNewChat,
           icon: Icons.add_comment_outlined,
         ),
+        if (_chatProjectAgent case final project?)
+          _popoverMenuItem(t, '在项目中打开终端', '', itemFg,
+            () => _openTerminalInFolder(project: project), icon: Icons.terminal_rounded),
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),

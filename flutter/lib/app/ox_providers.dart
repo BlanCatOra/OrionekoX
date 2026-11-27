@@ -1503,6 +1503,20 @@ class OxAppProviders extends ChangeNotifier {
     ensureWorkflows: ensureWorkflowBackupRestored,
   );
 
+  OxDesktopHarnessHost? get _localDesktopHost {
+    final statePath = persistence?.filePath ?? '';
+    if (defaultTargetPlatform != TargetPlatform.linux || statePath.isEmpty) return null;
+    return _desktopHost ??= OxDesktopHarnessHost.fromStatePath(statePath);
+  }
+
+  Future<String> desktopHarnessProject(OxAgentSummary agent) async {
+    final host = _localDesktopHost;
+    if (host == null || !agentUsesHarness(agent) || agent.harnessEndpoint != oxDesktopHarnessEndpoint) {
+      throw OxHarnessException('请选择使用本机 Linux 的 Agent。');
+    }
+    return host.projectDirectory(agent.harnessCwd);
+  }
+
   /// Harness 服务。
   ///
   /// 首次访问时按持久化状态文件所在目录建立，之后复用同一实例：
@@ -1511,14 +1525,10 @@ class OxAppProviders extends ChangeNotifier {
   OxHarnessService get harnessService {
     final existing = _harnessService;
     if (existing != null) return existing;
-    final statePath = persistence?.filePath ?? '';
-    if (defaultTargetPlatform == TargetPlatform.linux && statePath.isNotEmpty) {
-      _desktopHost = OxDesktopHarnessHost.fromStatePath(statePath);
-    }
     final created = OxHarnessService.fromStatePath(
-      statePath,
+      persistence?.filePath ?? '',
       transport: OxHarnessTransport(
-        resolveDesktop: _desktopHost?.resolve,
+        resolveDesktop: _localDesktopHost?.resolve,
         resolveContainer: defaultTargetPlatform == TargetPlatform.android
             ? OxPlatformContainerChannel().ensureHarnessBridge
             : null,
