@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 Future<void> waitFor(bool Function() condition) async {
   final clock = Stopwatch()..start();
@@ -189,6 +190,247 @@ void main() {
     expect(chat.messages.where((r) => r.id == c.questionId), isEmpty);
   });
 
+  Future<void> restartForSchedule() async {
+    final disk = app.persistence!;
+    runtime.dispose();
+    chat.dispose();
+    app.dispose();
+    app = OxAppProviders(persistence: disk)
+      ..restoreFromDisk()
+      ..ensureBuiltinTools();
+    chat = OxChatRuntimeController(appProviders: app, seedInitialDemo: false);
+    store = OxWorkflowStore.open(app.persistence!.filePath);
+    runtime = OxWorkflowRuntime(store, chat);
+    await runtime.initialize();
+    await runtime.automation.attach(foreground: true);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+  }
+
+  OxWorkflowRule startupRule() {
+    store.savePolicy(
+      const OxWorkflowPolicy(
+        enabled: true,
+        quietStart: 0,
+        quietEnd: 0,
+        intervalHours: 0,
+      ),
+    );
+    return runtime.save(
+      name: '到期书目',
+      agent: 'desk',
+      session: owner,
+      prompt: '核对到期书目。',
+      trigger: OxWorkflowTrigger.startup,
+    );
+  }
+
+  test('删除绑定聊天并恢复同名会话，定时规则保持暂停', () async {
+    answer = (r, _) => response(r, {'content': '真实回执'});
+    final original = startupRule();
+    final archive = (await app.backupService.exportDocument(OxBackupScope.all))
+        .json;
+    chat.createSession('编目', agentId: 'desk');
+    final replacement = chat.activeSessionId;
+    chat.deleteSession(owner);
+    await runtime.automation.attach(foreground: true);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final afterDelete = store.rule(original.id)!;
+    final deleteRequests = requests.length;
+    expect(store.history(original.id), isEmpty);
+    expect(
+      () => runtime.save(
+        original: original,
+        name: original.name,
+        agent: 'desk',
+        session: replacement,
+        prompt: original.prompt,
+        trigger: original.trigger,
+      ),
+      throwsStateError,
+    );
+    await app.importBackupJson(archive);
+    await restartForSchedule();
+    final afterImport = store.rule(original.id)!;
+    expect(deleteRequests, 0);
+    expect(afterDelete.session, isNull);
+    expect(afterDelete.enabled, isFalse);
+    expect(afterImport.enabled, isFalse);
+    expect(requests, isEmpty);
+    expect(chat.sessions.any((s) => s.id == replacement), isTrue);
+    final selected = runtime.save(
+      original: afterImport,
+      name: original.name,
+      agent: 'desk',
+      session: replacement,
+      prompt: original.prompt,
+      trigger: original.trigger,
+    );
+    await restartForSchedule();
+    await waitFor(
+      () =>
+          store.history(selected.id).firstOrNull?.status ==
+          OxWorkflowStatus.succeeded,
+    );
+    expect(requests, hasLength(1));
+    final run = store.history(selected.id).single;
+    expect(run.session, replacement);
+    expect(chat.messagesOf(replacement).last.id, run.replyId);
+    expect(chat.messagesOf(owner), isEmpty);
+  });
+
+  test('归档 Agent 后暂停仍存在的绑定，恢复 Agent 后需再次启用自动触发', () async {
+    answer = (r, _) => response(r, {'content': '实际自动请求'});
+    final original = startupRule();
+    final profile = app.activeAgentById('desk')!;
+    app.upsertAgent(profile.copyWith(archived: true));
+    await runtime.automation.attach(foreground: true);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final afterArchive = store.rule(original.id)!;
+    final archivedRequests = requests.length;
+    expect(store.history(original.id), isEmpty);
+    expect(() => runtime.start(original.id), throwsStateError);
+    await app.saveAgent(profile);
+    await restartForSchedule();
+    expect(archivedRequests, 0);
+    expect(afterArchive.session, owner);
+    expect(afterArchive.enabled, isFalse);
+    expect(requests, isEmpty);
+    final job = runtime.start(original.id);
+    await waitFor(
+      () => store.run(job.id)?.status == OxWorkflowStatus.succeeded,
+    );
+    expect(requests, hasLength(1));
+  });
+
+  test('单独导入同名聊天不会补回失去的会话绑定', () async {
+    answer = (r, _) => response(r, {'content': '回执'});
+    final original = startupRule();
+    chat.createSession('保留的聊天', agentId: 'desk');
+    chat.deleteSession(owner);
+    final disk = OxPersistenceService(
+      filePath: '${dir.path}/import/state.json',
+    );
+    disk.saveSync({
+      'agents': [
+        {'id': 'desk', 'name': '编目员'},
+      ],
+      'chatSessions': [
+        {'id': 'imported', 'agentId': 'desk', 'title': '编目'},
+      ],
+    });
+    final source = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(source.dispose);
+    final archive = await source.backupService.exportDocument(
+      OxBackupScope.all,
+    );
+    await app.importBackupJson(archive.json);
+    await restartForSchedule();
+    expect(
+      chat.sessions.any((s) => s.id == 'imported' && s.title == '编目'),
+      isTrue,
+    );
+    expect(store.rule(original.id)!.session, isNull);
+    expect(store.rule(original.id)!.enabled, isFalse);
+    expect(store.history(original.id), isEmpty);
+    expect(requests, isEmpty);
+  });
+
+  test('改绑撤回原会话的排队轮次，手工聊天和另一会话的规则继续', () async {
+    final gate = Completer<void>();
+    answer = (r, i) async {
+      if (i == 1) await gate.future;
+      await response(r, {'content': '回执 $i'});
+    };
+    final original = startupRule();
+    chat.createSession('编目', agentId: 'desk');
+    final other = chat.activeSessionId;
+    final kept = runtime.save(
+      name: '仍可运行',
+      agent: 'desk',
+      session: other,
+      prompt: '另一项核对',
+      trigger: OxWorkflowTrigger.startup,
+    );
+    final user = chat.sendMessageWithActiveConfig('手工核对');
+    await waitFor(() => requests.length == 1);
+    await runtime.automation.attach(foreground: true);
+    final queued = store.history(original.id).single;
+    expect(queued.status, OxWorkflowStatus.queued);
+    chat.switchSession(owner);
+    chat.updateActiveSessionBinding(agentId: 'ox');
+    chat.updateActiveSessionBinding(agentId: 'desk');
+    expect(store.rule(original.id)!.session, isNull);
+    expect(store.run(queued.id)!.status, OxWorkflowStatus.cancelled);
+    expect(store.run(queued.id)!.session, owner);
+    expect(store.rule(kept.id)!.enabled, isTrue);
+    expect(chat.activeOperationToken, isNotNull);
+    gate.complete();
+    expect(await user, isTrue);
+    await waitFor(
+      () => store.history(kept.id).single.status == OxWorkflowStatus.succeeded,
+    );
+    expect(requests, hasLength(2));
+    expect((requests.last['messages'] as List).last['content'], '另一项核对');
+    expect(chat.messagesOf(other).last.text, '回执 2');
+    expect(chat.messagesOf(owner), isEmpty);
+  });
+
+  test('升级后的首次启动在调度前处理旧库中的无效目标', () async {
+    answer = (r, _) => response(r, {'content': '回执'});
+    final orphan = startupRule();
+    final disk = app.persistence!;
+    final profile = app.activeAgentById('desk')!;
+    chat.createSession('同一 Agent 另一会话', agentId: 'desk');
+    final remaining = chat.activeSessionId;
+    final paused = runtime.save(
+      name: '保留绑定',
+      agent: 'desk',
+      session: remaining,
+      prompt: '另一项核对',
+      trigger: OxWorkflowTrigger.startup,
+    );
+    runtime.dispose();
+    chat.deleteSession(owner);
+    app.upsertAgent(profile.copyWith(archived: true));
+    chat.dispose();
+    app.dispose();
+    app = OxAppProviders(persistence: disk)..restoreFromDisk();
+    chat = OxChatRuntimeController(appProviders: app, seedInitialDemo: false);
+    store = OxWorkflowStore.open(disk.filePath);
+    final queued = store.enqueue(orphan.id);
+    runtime = OxWorkflowRuntime(store, chat);
+    await runtime.initialize();
+    await runtime.automation.attach(foreground: true);
+    expect(store.rule(orphan.id)!.session, isNull);
+    expect(store.rule(paused.id)!.session, remaining);
+    expect(store.rule(paused.id)!.enabled, isFalse);
+    expect(store.run(queued.id)!.status, OxWorkflowStatus.cancelled);
+    await app.saveAgent(profile);
+    await restartForSchedule();
+    expect(requests, isEmpty);
+  });
+
+  test('SQLite 暂被其他写入者占用，恢复 Agent 后仍重试暂停原规则', () async {
+    answer = (r, _) => response(r, {'content': '回执'});
+    final original = startupRule();
+    final agent = app.activeAgentById('desk')!;
+    final other = sqlite3.open('${app.persistence!.filePath}.workflows.sqlite3');
+    try {
+      other.execute('BEGIN IMMEDIATE');
+      app.upsertAgent(agent.copyWith(archived: true));
+      expect(runtime.storageError, contains('无法更新工作流归属'));
+      expect(store.rule(original.id)!.enabled, isTrue);
+    } finally {
+      other.close();
+    }
+    app.upsertAgent(agent);
+    await waitFor(() => !store.rule(original.id)!.enabled);
+    expect(runtime.storageError, isNull);
+    expect(store.rule(original.id)!.session, owner);
+    await restartForSchedule();
+    expect(requests, isEmpty);
+  });
+
   test('传输中导入其他资料，新会话草稿和附件可用，原请求按原归属结束', () async {
     final gate = Completer<void>();
     answer = (r, _) async {
@@ -354,6 +596,84 @@ void main() {
     expect(store.run(a.id)!.status, OxWorkflowStatus.cancelled);
     expect(calls, 0);
     expect(requests, hasLength(1));
+  });
+
+  test('Agent 归档时取消原有审批，恢复后点击旧卡也不会续发', () async {
+    var calls = 0;
+    app.toolRegistry.upsert(
+      const OxToolSpec(
+        name: 'memory_search',
+        description: '查阅书目',
+        source: OxToolSource.builtin,
+        policy: OxToolPolicy.ask,
+      ),
+    );
+    app.toolExecutor.registerHandler('memory_search', (_) async {
+      calls++;
+      return '原有书目';
+    });
+    answer = (r, i) => i == 1
+        ? response(r, {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'read',
+                'type': 'function',
+                'function': {'name': 'memory_search', 'arguments': '{}'},
+              },
+            ],
+          }, finish: 'tool_calls')
+        : response(r, {'content': '已查阅'});
+    final original = startupRule();
+    await runtime.automation.attach(foreground: true);
+    await waitFor(
+      () =>
+          store.history(original.id).firstOrNull?.status ==
+          OxWorkflowStatus.approval,
+    );
+    final run = store.history(original.id).single;
+    final profile = app.activeAgentById('desk')!;
+    app.upsertAgent(profile.copyWith(archived: true));
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    await app.saveAgent(profile);
+    chat.resolveApproval(run.replyId, OxApprovalStatus.approved);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(store.run(run.id)!.status, OxWorkflowStatus.interrupted);
+    expect(chat.messages.last.approvalStatus, OxApprovalStatus.timeout);
+    expect(calls, 0);
+    expect(requests, hasLength(1));
+  });
+
+  test('已发出的工作流在归档时中断，恢复后迟到的回复不覆盖下一轮', () async {
+    final gate = Completer<void>();
+    answer = (r, i) async {
+      if (i == 1) await gate.future;
+      await response(r, {'content': i == 1 ? '以前的回执' : '用户本轮'});
+    };
+    final original = startupRule();
+    await runtime.automation.attach(foreground: true);
+    await waitFor(() => requests.length == 1);
+    final run = store.history(original.id).single;
+    final agent = app.activeAgentById('desk')!;
+    app.upsertAgent(agent.copyWith(archived: true));
+    app.upsertAgent(agent);
+    expect(store.run(run.id)!.status, OxWorkflowStatus.interrupted);
+    expect(chat.activeOperationToken, isNull);
+    expect(await chat.sendMessageWithActiveConfig('手工再查一次'), isTrue);
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(requests, hasLength(2));
+    expect(
+      chat
+          .messagesOf(owner)
+          .where((m) => m.id == run.replyId)
+          .single
+          .deliveryState,
+      'interrupted',
+    );
+    expect(chat.messagesOf(owner).last.text, '用户本轮');
+    expect(store.history(original.id), hasLength(1));
+    expect(store.rule(original.id)!.enabled, isFalse);
   });
   test('已授权的 stdio 在普通聊天按需启动，手动工作流只使用本地工具', () async {
     final marker = File('${dir.path}/calendar-events.jsonl');

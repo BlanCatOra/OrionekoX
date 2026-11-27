@@ -3,11 +3,76 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 void main() {
+  testWidgets('原会话删除后可以选择另一会话，归档期间禁止运行', (tester) async {
+    final app = OxAppProviders();
+    final owner = OxAgentSummary(id: 'reader', name: '读者');
+    app.upsertAgent(owner);
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    )..createSession('旧书目', agentId: owner.id);
+    final old = chat.activeSessionId;
+    final runtime = OxWorkflowRuntime(OxWorkflowStore.open(null), chat);
+    await runtime.initialize();
+    addTearDown(() {
+      runtime.dispose();
+      chat.dispose();
+      app.dispose();
+    });
+    final rule = runtime.save(
+      name: '阅读排期',
+      agent: owner.id,
+      session: old,
+      prompt: '列出今天要读的书',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: 30,
+    );
+    chat.createSession('新书目', agentId: owner.id);
+    final target = chat.activeSessionId;
+    chat.createSession('另一位 Agent 的书目', agentId: 'ox');
+    chat.deleteSession(old);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: app.themeController,
+          child: Material(child: AutomationRulesPage(runtime: runtime)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('读者 · 待绑定会话'), findsOneWidget);
+    await tester.tap(find.text('绑定会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('另一位 Agent 的书目'), findsNothing);
+    await tester.tap(find.text('读者 · 新书目').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存规则'));
+    await tester.tap(find.text('保存规则'));
+    await tester.pumpAndSettle();
+    expect(runtime.store.rule(rule.id)!.session, target);
+    expect(runtime.store.rule(rule.id)!.enabled, isFalse);
+    expect(find.text('读者 · 新书目'), findsOneWidget);
+    app.upsertAgent(owner.copyWith(archived: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Agent 不可用 · 新书目'), findsOneWidget);
+    OxButton runButton() =>
+        tester.widget<OxButton>(find.widgetWithText(OxButton, '立即运行'));
+    expect(runButton().onPressed, isNull);
+    app.upsertAgent(owner);
+    await tester.pumpAndSettle();
+    expect(runButton().onPressed, isNotNull);
+    expect(runtime.store.rule(rule.id)!.enabled, isFalse);
+    expect(runtime.store.history(rule.id), isEmpty);
+  });
+
   testWidgets('窄屏大字号可编辑长名称的规则，删除仍需确认', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
     tester.view.devicePixelRatio = 1;

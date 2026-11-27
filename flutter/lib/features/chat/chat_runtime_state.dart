@@ -1921,9 +1921,33 @@ class OxChatRuntimeController extends ChangeNotifier {
   );
 
   bool cancelWorkflowTurn(OxChatTaskRef task) {
-    if (stopNotificationTask(task)) return true;
-    final reply = notificationMessage(task);
-    if (reply == null || reply.approvalStatus != OxApprovalStatus.pending) return false;
+    // 归档时仍须撤销原回执。以工作流问题和回复的实际归属定位本轮。
+    if (!sessions.any((s) => s.id == task.session && s.agentId == task.agent)) {
+      return false;
+    }
+    final rows = messagesOf(task.session);
+    if (!rows.any(
+      (m) =>
+          m.isUser &&
+          m.id == task.turn &&
+          m.inputSource == OxChatInputSource.workflow,
+    )) {
+      return false;
+    }
+    final reply = rows
+        .where(
+          (m) => !m.isUser && m.id == task.message && m.turnId == task.turn,
+        )
+        .firstOrNull;
+    if (reply == null) return false;
+    if (streamingSessionId == task.session &&
+        _activeOperationToken != null &&
+        (identical(_streamingTarget, reply) ||
+            identical(_harnessReply, reply))) {
+      stopStream();
+      return true;
+    }
+    if (reply.approvalStatus != OxApprovalStatus.pending) return false;
     _expirePendingApprovalsForSession(task.session, onlyReply: task.message);
     if (reply.approvalStatus == OxApprovalStatus.pending) {
       reply.approvalStatus = OxApprovalStatus.timeout;

@@ -236,6 +236,49 @@ class OxWorkflowStore {
       .map(OxWorkflowRun._)
       .toList();
 
+  Set<({String agent, String session})> boundTargets() => {
+    for (final row in _db.select(
+      '''
+      SELECT agent,session FROM workflow_rule WHERE deleted=0 AND session IS NOT NULL
+      UNION SELECT agent,session FROM workflow_run WHERE status IN $_open AND session IS NOT NULL''',
+    ))
+      (agent: row['agent'] as String, session: row['session'] as String),
+  };
+
+  /// 会话失去原归属时必须重新绑定。Agent 暂不可用时保留原会话，暂停自动运行。
+  void withdrawTargets({
+    required Set<({String agent, String session})> detached,
+    required Set<String> unavailableAgents,
+  }) {
+    if (detached.isEmpty && unavailableAgents.isEmpty) return;
+    _write(() {
+      final now = _now;
+      void stopRuns(String condition, List<String> target, String reason) {
+        _db.execute(
+          '''UPDATE workflow_run SET
+          status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'interrupted' END,
+          ended_ms=?,detail=? WHERE status IN $_open AND $condition''',
+          [now, reason, ...target],
+        );
+      }
+
+      for (final target in detached) {
+        final args = [target.agent, target.session];
+        _db.execute('''UPDATE workflow_rule SET session=NULL,enabled=0,next_ms=NULL,revision=revision+1
+          WHERE deleted=0 AND agent=? AND session=?''', args);
+        stopRuns('agent=? AND session=?', args, '原会话已删除或更换 Agent，请重新绑定会话。');
+      }
+      for (final agent in unavailableAgents) {
+        _db.execute(
+          '''UPDATE workflow_rule SET enabled=0,next_ms=NULL,revision=revision+1
+          WHERE deleted=0 AND agent=? AND trigger<>'manual' AND (enabled<>0 OR next_ms IS NOT NULL)''',
+          [agent],
+        );
+        stopRuns('agent=?', [agent], '所属 Agent 不可用，本次运行已停止。');
+      }
+    });
+  }
+
   static int? nextTime(OxWorkflowTrigger trigger, int minutes, DateTime from) {
     if (trigger == OxWorkflowTrigger.interval) {
       // DateTime 支持的最大毫秒时间戳；先检查可表示范围再构造 Duration。

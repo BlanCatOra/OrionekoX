@@ -20,7 +20,7 @@ class AutomationRulesPage extends StatelessWidget {
   String _owner(String agent, String? session) {
     final name =
         runtime.chat.appProviders?.activeAgentById(agent)?.name ??
-        (agent.isEmpty ? '旧版未记录 Agent' : agent);
+        (agent.isEmpty ? '旧版未记录 Agent' : 'Agent 不可用');
     final target = runtime.chat.sessions
         .where((s) => s.id == session && s.agentId == agent)
         .firstOrNull;
@@ -369,6 +369,8 @@ class AutomationRulesPage extends StatelessWidget {
   ) {
     final theme = OxThemeScope.of(context);
     final sp = theme.spacing;
+    final canBind = rule.agent.isEmpty ||
+        runtime.chat.appProviders?.activeAgentById(rule.agent) != null;
     final schedule = rule.enabled || rule.trigger == OxWorkflowTrigger.manual
         ? rule.schedule
         : '${rule.schedule} · 已暂停';
@@ -470,9 +472,11 @@ class AutomationRulesPage extends StatelessWidget {
                       : Icons.play_arrow_rounded,
                   size: OxButtonSize.compact,
                   tone: OxButtonTone.secondary,
-                  onPressed: () => rule.session == null
-                      ? _edit(context, rule)
-                      : _action(context, () => runtime.start(rule.id)),
+                  onPressed: canBind
+                      ? () => rule.session == null
+                          ? _edit(context, rule)
+                          : _action(context, () => runtime.start(rule.id))
+                      : null,
                 ),
               OxButton(
                 label: '运行记录',

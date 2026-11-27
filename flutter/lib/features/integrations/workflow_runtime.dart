@@ -20,11 +20,18 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
   bool _headless = false, _jobAuthorized = false;
-  String? storageError;
+  String? _storageError, _targetError;
+  String? get storageError => _targetError ?? _storageError;
   bool _closed = false, _scheduled = false, _started = false, _waiting = false;
   OxWorkflowRun? _current;
   Timer? _deadline, _ownershipTimer;
   bool _ownsRunner = false;
+  Map<String, String> _sessionOwners = {};
+  Set<String> _availableAgents = {};
+  int _selectedIndex = -1;
+  final _detached = <({String agent, String session})>{};
+  final _unavailable = <String>{};
+  Timer? _targetRetry;
 
   bool _acquire() {
     if (_ownsRunner) return true;
@@ -49,8 +56,11 @@ class OxWorkflowRuntime extends ChangeNotifier {
     _headless = headless;
     _started = true;
     chat.appProviders?.onWorkflowBackupRestored = _backupRestored;
+    chat.appProviders?.addListener(_onAgentsChanged);
     chat.addListener(_onChatChanged);
     try {
+      _readOwners();
+      _checkStoredTargets();
       if (_acquire()) _recover();
       _wake();
       if (readLegacy != null || Platform.isAndroid) {
@@ -66,7 +76,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     } on MissingPluginException {
       // 桌面宿主没有旧 Android 偏好。
     } catch (error) {
-      storageError = '无法读取工作流：$error';
+      if (_targetError == null) _storageError = '无法读取工作流：$error';
     }
     if (!_closed) notifyListeners();
   }
@@ -74,6 +84,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
   void _backupRestored(Map<String, dynamic>? state) {
     if (_closed) return;
     if (state != null) chat.refreshWorkflowSessions(state);
+    _readOwners();
+    _checkStoredTargets();
     unawaited(automation.rearm(force: true));
     notifyListeners();
   }
@@ -101,6 +113,13 @@ class OxWorkflowRuntime extends ChangeNotifier {
   }
 
   OxWorkflowRun start(String id) {
+    _applyTargetChanges();
+    final rule = store.rule(id);
+    if (rule != null &&
+        rule.session != null &&
+        chat.appProviders?.activeAgentById(rule.agent) == null) {
+      throw StateError('所属 Agent 不可用，请先恢复 Agent。');
+    }
     final run = store.enqueue(id);
     notifyListeners();
     _wake();
@@ -117,6 +136,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     int minutes = 0,
     bool enabled = true,
   }) {
+    _applyTargetChanges();
     if (!chat.sessions.any((s) => s.id == session && s.agentId == agent) ||
         chat.appProviders?.activeAgentById(agent) == null) {
       throw StateError('所属 Agent 或会话已不可用。');
@@ -201,7 +221,104 @@ class OxWorkflowRuntime extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
+  Map<String, String> _owners() => {
+    for (final s in chat.sessions) s.id: s.agentId,
+  };
+  Set<String> _agents() => {...?chat.appProviders?.agents.map((a) => a.id)};
+
+  void _readOwners() {
+    _sessionOwners = _owners();
+    _availableAgents = _agents();
+    _selectedIndex = chat.sessions.indexWhere(
+      (s) => s.id == chat.activeSessionId,
+    );
+  }
+
+  void _checkStoredTargets() {
+    final targets = store.boundTargets();
+    _detached.addAll(
+      targets.where((t) => _sessionOwners[t.session] != t.agent),
+    );
+    _unavailable.addAll(
+      targets.map((t) => t.agent).where((id) => !_availableAgents.contains(id)),
+    );
+    _applyTargetChanges();
+  }
+
+  void _onAgentsChanged() {
+    final current = _agents();
+    if (setEquals(_availableAgents, current)) return;
+    final gone = _availableAgents.difference(current);
+    _availableAgents = current;
+    _unavailable.addAll(gone);
+    _targetsChanged();
+  }
+
+  void _applyTargetChanges() {
+    if (_detached.isEmpty && _unavailable.isEmpty) return;
+    final run = _current;
+    final stop =
+        run != null &&
+        (_unavailable.contains(run.agent) ||
+            _detached.contains((agent: run.agent, session: run.session)));
+    try {
+      store.withdrawTargets(
+        detached: _detached,
+        unavailableAgents: _unavailable,
+      );
+    } catch (error) {
+      _targetError = '无法更新工作流归属：$error';
+      _targetRetry ??= Timer(const Duration(seconds: 1), () {
+        _targetRetry = null;
+        _targetsChanged();
+      });
+      rethrow;
+    } finally {
+      if (stop) {
+        chat.cancelWorkflowTurn(_task(run));
+        _release();
+      }
+    }
+    _targetRetry?.cancel();
+    _targetRetry = null;
+    _targetError = null;
+    _detached.clear();
+    _unavailable.clear();
+    _wake();
+    unawaited(automation.rearm());
+  }
+
+  void _targetsChanged() {
+    try {
+      _applyTargetChanges();
+    } catch (_) {
+      // 已保留待写入的归属变化，下次执行前会重试。
+    }
+    notifyListeners();
+  }
+
   void _onChatChanged() {
+    final sessions = chat.sessions;
+    final selected = _selectedIndex >= 0 && _selectedIndex < sessions.length
+        ? sessions[_selectedIndex]
+        : null;
+    // 普通流式回复只需检查当前会话。增删、改绑及备份恢复时才重读归属。
+    if (sessions.length != _sessionOwners.length ||
+        selected?.id != chat.activeSessionId ||
+        selected?.agentId != _sessionOwners[chat.activeSessionId]) {
+      final current = _owners();
+      final detached = {
+        for (final old in _sessionOwners.entries)
+          if (old.value != current[old.key])
+            (agent: old.value, session: old.key),
+      };
+      _sessionOwners = current;
+      _selectedIndex = sessions.indexWhere((s) => s.id == chat.activeSessionId);
+      if (detached.isNotEmpty) {
+        _detached.addAll(detached);
+        _targetsChanged();
+      }
+    }
     if (_current != null || _waiting) _wake();
   }
 
@@ -214,7 +331,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       try {
         _advance();
       } catch (error) {
-        storageError = '无法更新工作流：$error';
+        if (_targetError == null) _storageError = '无法更新工作流：$error';
         notifyListeners();
       }
     });
@@ -222,6 +339,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
 
   void _advance() {
     if (_headless && !_jobAuthorized) return;
+    _applyTargetChanges();
     if (!_ownsRunner) {
       if (store.openRuns().isEmpty) return;
       if (!_acquire()) return;
@@ -371,8 +489,12 @@ class OxWorkflowRuntime extends ChangeNotifier {
       chat.appProviders?.onWorkflowBackupRestored = null;
     }
     automation.close();
-    if (_started) chat.removeListener(_onChatChanged);
+    if (_started) {
+      chat.appProviders?.removeListener(_onAgentsChanged);
+      chat.removeListener(_onChatChanged);
+    }
     _release();
+    _targetRetry?.cancel();
     _ownershipTimer?.cancel();
     store.close();
     super.dispose();
