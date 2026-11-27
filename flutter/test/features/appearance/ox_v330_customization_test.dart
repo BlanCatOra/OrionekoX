@@ -74,6 +74,71 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('导入的半透明色可原样确认，调色保留不透明度并支持显式修改', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 1050);
+      addTearDown(tester.view.reset);
+      var config = OxAppearanceConfig.forVariant(OxThemeVariant.paperInk)
+          .copyWith(accentHex: 0x8016597D);
+      await tester.pumpWidget(
+        _host(
+          StatefulBuilder(
+            builder: (_, update) => ThemeEditorPanel(
+              config: config,
+              onChanged: (next) => update(() => config = next),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      String value() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      await tap('强调色');
+      expect(value(), '#8016597D');
+      await tap('应用');
+      expect(config.accentHex, 0x8016597D);
+      await tap('强调色');
+      final hue = tester.widget<OxParameterSlider>(
+        find.widgetWithText(OxParameterSlider, '色相'),
+      );
+      hue.onChanged(32);
+      await tester.pump();
+      expect(value(), startsWith('#80'));
+      await tap('深绿');
+      expect(value(), '#802E6B47');
+      await tester.enterText(find.byType(TextField), '#226644');
+      await tap('应用');
+      expect(config.accentHex, 0x80226644);
+
+      await tap('强调色');
+      final opacity = tester.widget<OxParameterSlider>(
+        find.widgetWithText(OxParameterSlider, '不透明度'),
+      );
+      opacity.onChanged(0.25);
+      await tester.pump();
+      expect(value(), '#40226644');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(config.accentHex, 0x80226644);
+      await tap('强调色');
+      await tester.enterText(find.byType(TextField), '#00226644');
+      await tap('应用');
+      expect(config.accentHex, 0x00226644);
+      await tap('强调色');
+      expect(value(), '#00226644');
+      await tester.enterText(find.byType(TextField), 'rgba(34, 102, 68, 1)');
+      await tap('应用');
+      expect(config.accentHex, 0xFF226644);
+      await tap('强调色');
+      expect(value(), '#226644');
+    });
+
     testWidgets('ProvidersPage 高级参数展示英文采样滑块与模型搜索过滤', (tester) async {
       final providers = OxAppProviders();
       addTearDown(providers.dispose);

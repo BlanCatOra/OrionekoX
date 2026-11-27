@@ -15,6 +15,22 @@ class ThemeEditorPanel extends StatelessWidget {
   final OxAppearanceConfig config;
   final void Function(OxAppearanceConfig next) onChanged;
 
+  static String _hexLabel(int argb) => (argb >>> 24) == 255
+      ? OxColorParser.toHexRgb(argb)
+      : OxColorParser.toHexArgb(argb);
+
+  static Color? _readColorInput(String raw, double alpha) {
+    final color = OxColorParser.tryParse(raw);
+    if (color == null) return null;
+    final value = raw.trim().toLowerCase();
+    final hasAlpha =
+        value == 'transparent' ||
+        value.startsWith('rgba(') ||
+        (value.startsWith('#') && value.length == 9) ||
+        (value.startsWith('0x') && value.length == 10);
+    return hasAlpha ? color : color.withValues(alpha: alpha);
+  }
+
   static const List<Map<String, Object>> _accentChoices = <Map<String, Object>>[
     <String, Object>{'name': '砖红', 'hex': 0xFF9E3B24},
     <String, Object>{'name': '浅蓝', 'hex': 0xFF6BA6FF},
@@ -59,7 +75,7 @@ class ThemeEditorPanel extends StatelessWidget {
       title: title,
       child: OxModalControllers(
         create: () => <TextEditingController>[
-          TextEditingController(text: OxColorParser.toHexRgb(currentHex)),
+          TextEditingController(text: _hexLabel(currentHex)),
         ],
         builder: (_, ctrls) {
           final hexCtrl = ctrls.first;
@@ -67,17 +83,17 @@ class ThemeEditorPanel extends StatelessWidget {
             builder: (sheetCtx, setSheetState) {
               final sheetTokens = OxThemeScope.of(sheetCtx);
               final previewColor = hsl.toColor();
-              final previewHex = OxColorParser.toHexRgb(
-                previewColor.toARGB32(),
+              final previewHex = _hexLabel(previewColor.toARGB32());
+              final sampleBackground = Color.alphaBlend(
+                previewColor,
+                sheetTokens.colors.surfaceElevated,
               );
 
               void updateHsl(HSLColor next) {
                 setSheetState(() {
                   hsl = next;
                   parseError = null;
-                  hexCtrl.text = OxColorParser.toHexRgb(
-                    next.toColor().toARGB32(),
-                  );
+                  hexCtrl.text = _hexLabel(next.toColor().toARGB32());
                 });
               }
 
@@ -90,7 +106,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     decoration: BoxDecoration(
-                      color: previewColor,
+                      color: sampleBackground,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: sheetTokens.colors.borderStrong.withValues(
@@ -103,7 +119,7 @@ class ThemeEditorPanel extends StatelessWidget {
                       previewHex,
                       style: sheetTokens.typography.mono.copyWith(
                         fontWeight: FontWeight.w600,
-                        color: previewColor.computeLuminance() > 0.42
+                        color: sampleBackground.computeLuminance() > 0.42
                             ? const Color(0xFF181714)
                             : const Color(0xFFF7F9FC),
                       ),
@@ -163,6 +179,22 @@ class ThemeEditorPanel extends StatelessWidget {
                     ),
                     onChanged: (v) => updateHsl(hsl.withLightness(v)),
                   ),
+                  const SizedBox(height: 8),
+                  OxParameterSlider(
+                    label: '不透明度',
+                    value: hsl.alpha,
+                    min: 0,
+                    max: 1,
+                    formatValue: (v) => '${(v * 100).round()}%',
+                    activeColor: sheetTokens.colors.accentInk,
+                    trackGradient: LinearGradient(
+                      colors: [
+                        sheetTokens.colors.surfaceElevated,
+                        hsl.withAlpha(1).toColor(),
+                      ],
+                    ),
+                    onChanged: (v) => updateHsl(hsl.withAlpha(v)),
+                  ),
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
@@ -174,7 +206,9 @@ class ThemeEditorPanel extends StatelessWidget {
                           (previewColor.toARGB32() & 0x00FFFFFF);
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => updateHsl(HSLColor.fromColor(Color(hex))),
+                        onTap: () => updateHsl(
+                          HSLColor.fromColor(Color(hex)).withAlpha(hsl.alpha),
+                        ),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -211,11 +245,11 @@ class ThemeEditorPanel extends StatelessWidget {
                       Expanded(
                         child: OxTextField(
                           label: 'HEX 颜色',
-                          hint: '#RRGGBB',
+                          hint: '#RRGGBB / #AARRGGBB',
                           controller: hexCtrl,
                           mono: true,
                           onChanged: (raw) {
-                            final parsed = OxColorParser.tryParse(raw);
+                            final parsed = _readColorInput(raw, hsl.alpha);
                             if (parsed != null) {
                               setSheetState(() {
                                 hsl = HSLColor.fromColor(parsed);
@@ -230,7 +264,10 @@ class ThemeEditorPanel extends StatelessWidget {
                         label: '应用',
                         tone: OxButtonTone.primary,
                         onPressed: () {
-                          final parsed = OxColorParser.tryParse(hexCtrl.text);
+                          final parsed = _readColorInput(
+                            hexCtrl.text,
+                            hsl.alpha,
+                          );
                           if (parsed == null) {
                             setSheetState(() {
                               parseError = '请输入合法 HEX（如 #9E3B24）';
@@ -271,8 +308,7 @@ class ThemeEditorPanel extends StatelessWidget {
   }) {
     final sp = tokens.spacing;
     final isDark = tokens.brightness == Brightness.dark;
-    final hexLabel =
-        '#${(color.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    final hexLabel = _hexLabel(color.toARGB32());
     return Expanded(
       child: GestureDetector(
         key: tileKey,
