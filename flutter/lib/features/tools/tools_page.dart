@@ -31,6 +31,8 @@ class ToolsPage extends StatefulWidget {
 }
 
 class _ToolsPageState extends State<ToolsPage> {
+  final _savingOperitTools = <String>{};
+
   /// 演示数据：仅在没有 providers 时使用。
   final List<_ToolEntry> _demoTools = <_ToolEntry>[
     _ToolEntry(
@@ -122,29 +124,43 @@ class _ToolsPageState extends State<ToolsPage> {
   List<OxToolSpec> get _liveTools =>
       widget.providers?.toolRegistry.tools ?? const <OxToolSpec>[];
 
-  /// 切换启用状态：真实工具写回注册表。
-  void _toggleEnabled(String name, bool enabled) {
-    final registry = widget.providers?.toolRegistry;
-    if (registry != null) {
-      registry.setEnabled(name, enabled);
-      widget.providers!.persistNow();
-      if (mounted) setState(() {});
+  Future<void> _setTool(
+    OxToolSpec tool, {
+    bool? enabled,
+    OxToolPolicy? policy,
+  }) async {
+    final providers = widget.providers;
+    if (providers == null) return;
+    if (tool.source == OxToolSource.operit) {
+      if (!_savingOperitTools.add(tool.name)) return;
+      setState(() {});
+      try {
+        await providers.setOperitToolPolicy(
+          tool,
+          enabled: enabled,
+          policy: policy,
+        );
+      } on FormatException catch (error) {
+        if (mounted) OxToast.show(context, error.message);
+      } on Exception {
+        if (mounted) OxToast.show(context, '保存失败，请重试');
+      } finally {
+        _savingOperitTools.remove(tool.name);
+        if (mounted) setState(() {});
+      }
+      return;
     }
+    if (enabled != null) providers.toolRegistry.setEnabled(tool.name, enabled);
+    if (policy != null) providers.toolRegistry.setPolicy(tool.name, policy);
+    providers.persistNow();
+    setState(() {});
   }
 
-  /// 切换授权策略。
-  void _cyclePolicy(String name, OxToolPolicy current) {
-    final registry = widget.providers?.toolRegistry;
-    if (registry == null) return;
-    final next = switch (current) {
-      OxToolPolicy.auto => OxToolPolicy.ask,
-      OxToolPolicy.ask => OxToolPolicy.deny,
-      OxToolPolicy.deny => OxToolPolicy.auto,
-    };
-    registry.setPolicy(name, next);
-    widget.providers!.persistNow();
-    if (mounted) setState(() {});
-  }
+  OxToolPolicy _nextPolicy(OxToolPolicy current) => switch (current) {
+    OxToolPolicy.auto => OxToolPolicy.ask,
+    OxToolPolicy.ask => OxToolPolicy.deny,
+    OxToolPolicy.deny => OxToolPolicy.auto,
+  };
 
   OxBadgeTone _permTone(String p) {
     if (p == '执行命令') return OxBadgeTone.danger;
@@ -238,11 +254,16 @@ class _ToolsPageState extends State<ToolsPage> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      tool.server.isEmpty
-                                          ? '${tool.name} · ${tool.source.label}'
-                                          : '${tool.name} · ${tool.source.label} · ${tool.server}',
+                                      tool.source == OxToolSource.operit
+                                          ? tool.displayName
+                                          : [
+                                              tool.name,
+                                              tool.source.label,
+                                              if (tool.server.isNotEmpty)
+                                                tool.server,
+                                            ].join(' · '),
                                       style: t.typography.cardTitle,
-                                      maxLines: 1,
+                                      maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
@@ -251,13 +272,21 @@ class _ToolsPageState extends State<ToolsPage> {
                                     tone: tool.enabled
                                         ? OxButtonTone.primary
                                         : OxButtonTone.secondary,
-                                    onPressed: () => _toggleEnabled(
-                                      tool.name,
-                                      !tool.enabled,
-                                    ),
+                                    onPressed:
+                                        _savingOperitTools.contains(tool.name)
+                                        ? null
+                                        : () => _setTool(
+                                            tool,
+                                            enabled: !tool.enabled,
+                                          ),
                                   ),
                                 ],
                               ),
+                              if (tool.packageName.isNotEmpty)
+                                Text(
+                                  tool.packageName,
+                                  style: t.typography.bodyMuted,
+                                ),
                               SizedBox(height: sp.xs),
                               Text(
                                 tool.description,
@@ -274,9 +303,26 @@ class _ToolsPageState extends State<ToolsPage> {
                                     tone: tool.policy == OxToolPolicy.deny
                                         ? OxButtonTone.secondary
                                         : OxButtonTone.ghost,
-                                    onPressed: () =>
-                                        _cyclePolicy(tool.name, tool.policy),
+                                    onPressed:
+                                        _savingOperitTools.contains(tool.name)
+                                        ? null
+                                        : () => _setTool(
+                                            tool,
+                                            policy: _nextPolicy(tool.policy),
+                                          ),
                                   ),
+                                  if (tool.source == OxToolSource.operit)
+                                    OxButton(
+                                      label: '调用信息',
+                                      tone: OxButtonTone.ghost,
+                                      onPressed: () => OxSheet.show<void>(
+                                        context,
+                                        title: '调用信息',
+                                        child: SelectableText(
+                                          '${tool.name}\n${tool.server}',
+                                        ),
+                                      ),
+                                    ),
                                   ...tool.permissions.map(
                                     (p) =>
                                         OxBadge(label: p, tone: _permTone(p)),
@@ -437,8 +483,8 @@ class _ToolsPageState extends State<ToolsPage> {
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
-    final inner = SizedBox(
-      height: sp.topBarHeight,
+    final inner = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: sp.topBarHeight),
       child: Row(
         children: [
           const OxTopBarBackAction(),

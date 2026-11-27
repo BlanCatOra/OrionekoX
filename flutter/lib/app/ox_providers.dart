@@ -828,6 +828,153 @@ class OxAppProviders extends ChangeNotifier {
       ? null
       : OxOperitChatTools(OxOperitPackageStore(statePath: persistence!.filePath), toolRegistry);
 
+  int _operitPackagesRevision = 0;
+  int get operitPackagesRevision => _operitPackagesRevision;
+
+  Future<void> setOperitPackageEnabled(
+    OxInstalledOperitPackage package, {
+    required bool enabled,
+  }) => _enqueueConfirmedMutation(() async {
+    final tools = operitChatTools!;
+    if (tools.store.find(package.key)?.sourceDigest != package.sourceDigest) {
+      throw const FormatException('工具包已更改，请重新打开');
+    }
+    if (tools.isEnabled(package) == enabled) return;
+    await _saveOperitChange(package.key, package.sourceDigest, (tools) {
+      if (enabled) {
+        tools.enable(package);
+      } else {
+        for (final spec in tools.entriesFor(package)) {
+          tools.registry.setEnabled(spec.name, false);
+        }
+      }
+    });
+  });
+
+  Future<void> setOperitToolPolicy(
+    OxToolSpec spec, {
+    bool? enabled,
+    OxToolPolicy? policy,
+  }) => _enqueueConfirmedMutation(() async {
+    final package = operitChatTools!.store.find(spec.server.split(':').first);
+    if (package == null ||
+        !operitChatTools!
+            .entriesFor(package)
+            .any((entry) => entry.name == spec.name)) {
+      throw const FormatException('工具包已更改，请重新打开');
+    }
+    await _saveOperitChange(package.key, package.sourceDigest, (tools) {
+      final current = tools.registry.byName(spec.name);
+      if (current == null || current.server != spec.server) {
+        throw const FormatException('工具包已更改，请重新打开');
+      }
+      tools.registry.upsert(current.copyWith(enabled: enabled, policy: policy));
+    });
+  });
+
+  Future<void> _saveOperitChange(
+    String key,
+    String? expectedDigest,
+    void Function(OxOperitChatTools) change,
+  ) async {
+    final tools = operitChatTools!;
+    late OxOperitChatTools staged;
+    String? legacyDigest;
+    await persistence!.saveToolRegistryConfirmed(
+      _composeStateMap(),
+      registryAtCommit: () {
+        final installed = tools.store.find(key);
+        if (installed?.sourceDigest != expectedDigest) {
+          throw const FormatException('工具包已更改，请重新打开');
+        }
+        legacyDigest = installed?.needsIndexUpdate == true
+            ? expectedDigest
+            : null;
+        staged = OxOperitChatTools(
+          tools.store,
+          OxToolRegistry(initial: toolRegistry.toJson()),
+        );
+        change(staged);
+        return staged.registry.toJson();
+      },
+      publish: () =>
+          tools.publishPackage(key, staged, legacyDigest: legacyDigest),
+    );
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> installOperitPackage(
+    OxOperitPackageDraft draft, {
+    OxInstalledOperitPackage? replacing,
+  }) => _enqueueConfirmedMutation(() async {
+    final store = operitChatTools!.store;
+    await store.install(
+      draft,
+      replaceDigest: replacing?.sourceDigest,
+      confirmReplacement: replacing?.sourceDigest == draft.sourceDigest
+          ? null
+          : (commit) => _changeInstalledOperitPackage(
+              store.keyFor(draft),
+              replacing,
+              commit,
+            ),
+    );
+    _operitPackagesRevision++;
+    if (!_disposed) notifyListeners();
+  });
+
+  Future<void> removeOperitPackage(OxInstalledOperitPackage package) =>
+      _enqueueConfirmedMutation(() async {
+        await _changeInstalledOperitPackage(
+          package.key,
+          package,
+          () => operitChatTools!.store.removeSync(package),
+        );
+        _operitPackagesRevision++;
+        if (!_disposed) notifyListeners();
+      });
+
+  Future<void> _changeInstalledOperitPackage(
+    String key,
+    OxInstalledOperitPackage? installed,
+    void Function() commit,
+  ) async {
+    final tools = operitChatTools!;
+    final previous = tools.entriesForKey(key).toList();
+    // 旧版本可能只清理了运行时注册表。重装相同原件前也要检查磁盘授权。
+    if (previous.isEmpty) {
+      final raw = persistence!.loadSync()['toolRegistry'];
+      final saved = OxToolRegistry();
+      if (raw is Map<String, dynamic>) saved.restore(raw);
+      if (raw is String) saved.restoreFromString(raw);
+      if (OxOperitChatTools(tools.store, saved).entriesForKey(key).isEmpty) {
+        commit();
+        return;
+      }
+    }
+    await _saveOperitChange(
+      key,
+      installed?.sourceDigest,
+      (tools) => tools.forget(key),
+    );
+    try {
+      commit();
+    } on Exception {
+      if (installed != null &&
+          previous.isNotEmpty &&
+          tools.store.find(key)?.sourceDigest == installed.sourceDigest) {
+        await _saveOperitChange(key, installed.sourceDigest, (tools) {
+          for (final spec in previous) {
+            if (spec.server.startsWith('$key:${installed.sourceDigest}:')) {
+              tools.registry.upsert(spec);
+            }
+          }
+        });
+      }
+      rethrow;
+    }
+  }
+
   bool _builtinToolsEnabled = false;
 
   /// 是否已在运行态挂载内置本机工具与 `OX.md` 上下文清单。

@@ -31,7 +31,7 @@ class OxOperitChatTools {
     if (current != null && current.sourceDigest == digest) {
       _refreshToolMetadata([current]);
     } else {
-      for (final spec in _specsFor(key)) {
+      for (final spec in entriesForKey(key)) {
         if (spec.server.startsWith('$key:$digest:')) {
           registry.remove(spec.name);
         }
@@ -55,14 +55,19 @@ class OxOperitChatTools {
     final tools = {
       for (final package in packages)
         for (final tool in package.package.tools)
-          '${package.key}:${package.sourceDigest}:${tool.name}': tool,
+          '${package.key}:${package.sourceDigest}:${tool.name}': (
+            tool,
+            package.package.name,
+          ),
     };
     for (final spec in registry.tools) {
       if (spec.source != OxToolSource.operit) continue;
-      final tool = tools[spec.server];
-      if (tool != null) {
+      final entry = tools[spec.server];
+      if (entry != null) {
+        final (tool, packageName) = entry;
         registry.upsert(
           spec.copyWith(
+            packageName: packageName,
             description: tool.description.isEmpty
                 ? tool.name
                 : tool.description,
@@ -78,17 +83,34 @@ class OxOperitChatTools {
       .tools
       .any((tool) => OxOperitScriptRunner.canRun(package, tool));
 
-  Iterable<OxToolSpec> _specsFor(String key) => registry.tools.where(
+  Iterable<OxToolSpec> entriesForKey(String key) => registry.tools.where(
     (spec) =>
         spec.source == OxToolSource.operit && spec.server.startsWith('$key:'),
   );
 
-  bool isEnabled(OxInstalledOperitPackage package) =>
-      _specsFor(package.key).any(
+  Iterable<OxToolSpec> entriesFor(OxInstalledOperitPackage package) =>
+      entriesForKey(package.key).where(
         (spec) =>
-            spec.enabled &&
             spec.server.startsWith('${package.key}:${package.sourceDigest}:'),
       );
+
+  /// 发布已写盘的包设置，保留其余来源各自的开关、策略与索引准备状态。
+  void publishPackage(
+    String key,
+    OxOperitChatTools staged, {
+    String? legacyDigest,
+  }) {
+    forget(key);
+    for (final spec in staged.entriesForKey(key)) {
+      registry.upsert(spec);
+      if (legacyDigest != null && spec.enabled) {
+        _pendingDigests[key] = legacyDigest;
+      }
+    }
+  }
+
+  bool isEnabled(OxInstalledOperitPackage package) =>
+      entriesFor(package).any((spec) => spec.enabled);
 
   void enable(OxInstalledOperitPackage package) {
     if (!supports(package) ||
@@ -96,7 +118,7 @@ class OxOperitChatTools {
       throw const FormatException('工具包已更改，请重新打开');
     }
     final previous = {
-      for (final spec in _specsFor(package.key)) spec.server: spec,
+      for (final spec in entriesForKey(package.key)) spec.server: spec,
     };
     forget(package.key);
     if (package.needsIndexUpdate) {
@@ -115,6 +137,7 @@ class OxOperitChatTools {
           source: OxToolSource.operit,
           policy: previous[binding]?.policy ?? OxToolPolicy.ask,
           server: binding,
+          packageName: package.package.name,
           inputSchema: tool.inputSchema,
         ),
       );
@@ -122,7 +145,7 @@ class OxOperitChatTools {
   }
 
   void disable(String key) {
-    for (final spec in _specsFor(key)) {
+    for (final spec in entriesForKey(key)) {
       registry.setEnabled(spec.name, false);
     }
   }
@@ -130,7 +153,7 @@ class OxOperitChatTools {
   /// 移除已安装版本时撤下注册信息及该版本的授权策略。
   void forget(String key) {
     _pendingDigests.remove(key);
-    for (final spec in _specsFor(key)) {
+    for (final spec in entriesForKey(key)) {
       registry.remove(spec.name);
     }
   }

@@ -147,12 +147,18 @@ class OxOperitPackageStore {
   Future<void> install(
     OxOperitPackageDraft draft, {
     String? replaceDigest,
+    Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
     final bytes = await _readSource(draft.file);
     if (OxHarnessDigest.sha256HexBytes(bytes) != draft.sourceDigest) {
       throw const FormatException('文件已更改，请重新预览');
     }
-    await _write(draft, bytes, replaceDigest: replaceDigest);
+    await _write(
+      draft,
+      bytes,
+      replaceDigest: replaceDigest,
+      confirmReplacement: confirmReplacement,
+    );
   }
 
   Future<bool> _write(
@@ -160,6 +166,7 @@ class OxOperitPackageStore {
     Uint8List bytes, {
     required String? replaceDigest,
     _FileStamp? indexedAt,
+    Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
     final package = draft.package;
     final key = keyFor(draft);
@@ -224,16 +231,24 @@ class OxOperitPackageStore {
           if (_fileStamp(target) != now) return false;
         }
       }
-      // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
-      final current = target.existsSync() ? _readRecord(target, key) : null;
-      if (current?.sourceDigest != replaceDigest) {
-        throw const FormatException('工具包已更改，请刷新后重试');
+      void commit() {
+        // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
+        final current = target.existsSync() ? _readRecord(target, key) : null;
+        if (current?.sourceDigest != replaceDigest) {
+          throw const FormatException('工具包已更改，请刷新后重试');
+        }
+        if (current == null ||
+            current.sourceDigest != draft.sourceDigest ||
+            (current.indexVersion < _packageIndexVersion &&
+                current.filename == draft.file.name)) {
+          stage.renameSync(target.path);
+        }
       }
-      if (current == null ||
-          current.sourceDigest != draft.sourceDigest ||
-          (current.indexVersion < _packageIndexVersion &&
-              current.filename == draft.file.name)) {
-        stage.renameSync(target.path);
+
+      if (confirmReplacement == null) {
+        commit();
+      } else {
+        await confirmReplacement(commit);
       }
       return true;
     } finally {
@@ -246,7 +261,10 @@ class OxOperitPackageStore {
     return (stat.modified, stat.changed, stat.size);
   }
 
-  Future<void> remove(OxInstalledOperitPackage installed) async {
+  Future<void> remove(OxInstalledOperitPackage installed) async =>
+      removeSync(installed);
+
+  void removeSync(OxInstalledOperitPackage installed) {
     final file = _recordFile(installed.key);
     if (!file.existsSync()) return;
     if (_readRecord(file, installed.key).sourceDigest !=

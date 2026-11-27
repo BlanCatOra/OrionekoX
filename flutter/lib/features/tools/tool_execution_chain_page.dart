@@ -21,10 +21,16 @@ import 'package:orionekox/features/integrations/skills_manage_page.dart';
 enum _ToolViewTab { builtin, extensions, logs }
 
 class ToolExecutionChainPage extends StatefulWidget {
-  const ToolExecutionChainPage({super.key, this.providers, this.runtime});
+  const ToolExecutionChainPage({
+    super.key,
+    this.providers,
+    this.runtime,
+    this.filePicker,
+  });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
+  final OxFilePickerService? filePicker;
 
   @override
   State<ToolExecutionChainPage> createState() => _ToolExecutionChainPageState();
@@ -34,16 +40,32 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
   bool _readingOperitPackage = false;
   bool _runningOperitTool = false;
-  OxOperitPackageStore? _operitStore;
+  int _operitPackagesRevision = 0;
   Future<List<OxInstalledOperitPackage>>? _operitPackages;
 
   @override
   void initState() {
     super.initState();
-    _operitStore = widget.providers?.operitChatTools?.store;
+    _operitPackagesRevision = widget.providers?.operitPackagesRevision ?? 0;
     widget.providers?.ensureBuiltinTools();
     widget.providers?.addListener(_onChanged);
     widget.runtime?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ToolExecutionChainPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.providers != oldWidget.providers) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.ensureBuiltinTools();
+      widget.providers?.addListener(_onChanged);
+      _operitPackagesRevision = widget.providers?.operitPackagesRevision ?? 0;
+      _operitPackages = null;
+    }
+    if (widget.runtime != oldWidget.runtime) {
+      oldWidget.runtime?.removeListener(_onChanged);
+      widget.runtime?.addListener(_onChanged);
+    }
   }
 
   @override
@@ -54,14 +76,13 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _refreshOperitPackages() {
     if (!mounted) return;
-    final packages = widget.providers?.operitChatTools?.listPackages();
     setState(() {
-      _operitPackages = packages;
+      final revision = widget.providers?.operitPackagesRevision ?? 0;
+      if (revision != _operitPackagesRevision) {
+        _operitPackagesRevision = revision;
+        _operitPackages = null;
+      }
     });
   }
 
@@ -424,8 +445,11 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   Future<void> _previewOperitPackage() async {
     if (_readingOperitPackage) return;
     _readingOperitPackage = true;
+    final providers = widget.providers;
+    final store = providers?.operitChatTools?.store;
     try {
-      final selection = await OxFilePickerService().pickFiles(allowMultiple: false);
+      final selection = await (widget.filePicker ?? OxFilePickerService())
+          .pickFiles(allowMultiple: false);
       if (!mounted) return;
       if (selection.files.isEmpty) {
         if (selection.outcome != OxPickOutcome.cancelled) {
@@ -434,24 +458,29 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         return;
       }
       final file = selection.files.first;
-      final store = _operitStore;
       final draft = await store?.prepare(file);
-      final package = draft?.package ?? await OxOperitToolPackageReader().read(file);
-      final existing = draft == null ? null :
-          (await store!.list()).where((item) => item.key == store.keyFor(draft)).firstOrNull;
-      if (!mounted) return;
-      final confirmed = await _showOperitPackage(package,
-        action: draft == null ? null : existing == null ? '保存工具包' : '替换工具包',
+      final package =
+          draft?.package ?? await OxOperitToolPackageReader().read(file);
+      final existing = draft == null ? null : store!.find(store.keyFor(draft));
+      if (!mounted || providers != widget.providers) return;
+      await _showOperitPackage(
+        package,
+        action: draft == null
+            ? null
+            : existing == null
+            ? '保存工具包'
+            : '替换工具包',
+        success: '已保存工具包',
+        submit: draft == null
+            ? null
+            : (_) async {
+                await providers!.installOperitPackage(
+                  draft,
+                  replacing: existing,
+                );
+                return true;
+              },
       );
-      if (!confirmed || draft == null || !mounted) return;
-      await store!.install(draft, replaceDigest: existing?.sourceDigest);
-      if (existing != null && existing.sourceDigest != draft.sourceDigest) {
-        _removeOperitChatTools(existing.key);
-      }
-      if (mounted) {
-        _refreshOperitPackages();
-        OxToast.show(context, '已保存工具包');
-      }
     } on FormatException catch (error) {
       if (mounted) OxToast.show(context, error.message);
     } on Exception {
@@ -461,126 +490,180 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     }
   }
 
-  Future<bool> _showOperitPackage(
+  Future<void> _showOperitPackage(
     OxOperitToolPackage package, {
     String? action,
+    required String success,
+    Future<bool> Function(BuildContext)? submit,
     OxInstalledOperitPackage? runnable,
   }) async {
-      final t = OxThemeScope.of(context);
-      return await OxSheet.show<bool>(
-        context,
-        title: package.name,
-        child: Builder(builder: (sheetContext) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              [if (package.version.isNotEmpty) package.version, '${package.tools.length} 个工具']
-                  .join(' · '),
-              style: t.typography.bodyMuted,
-            ),
-            if (runnable != null && OxOperitChatTools.supports(runnable) &&
-                widget.providers?.operitChatTools != null) ...[
-              SizedBox(height: t.spacing.sm),
-              OxButton(
-                label: widget.providers!.operitChatTools!.isEnabled(runnable)
-                    ? '停用对话工具'
-                    : '在对话中启用',
-                tone: OxButtonTone.secondary,
-                onPressed: () => _toggleOperitChatTools(sheetContext, runnable),
+    final t = OxThemeScope.of(context);
+    final providers = widget.providers;
+    final tools = providers?.operitChatTools;
+    final enable =
+        runnable != null && tools != null && !tools.isEnabled(runnable);
+    var saving = false;
+    String? error;
+    final message = await OxSheet.show<String>(
+      context,
+      title: package.name,
+      child: StatefulBuilder(
+        builder: (sheetContext, update) {
+          Future<void> save(
+            Future<bool> Function() submit,
+            String success,
+          ) async {
+            if (saving) return;
+            final route = ModalRoute.of(sheetContext);
+            update(() {
+              saving = true;
+              error = null;
+            });
+            try {
+              if (!mounted || widget.providers != providers) {
+                throw const FormatException('页面已更改，请重新打开工具包');
+              }
+              if (await submit() &&
+                  sheetContext.mounted &&
+                  route?.isCurrent == true) {
+                Navigator.of(sheetContext).pop(success);
+              }
+            } on FormatException catch (e) {
+              error = e.message;
+            } on Exception {
+              error = '保存失败，请重试';
+            } finally {
+              if (sheetContext.mounted) update(() => saving = false);
+            }
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                [
+                  if (package.version.isNotEmpty) package.version,
+                  '${package.tools.length} 个工具',
+                ].join(' · '),
+                style: t.typography.bodyMuted,
               ),
-            ],
-            if (action != null) ...[
-              SizedBox(height: t.spacing.sm),
-              OxButton(label: action,
-                  onPressed: () => Navigator.of(sheetContext).pop(true)),
-            ],
-            if (package.tools.isEmpty) Text('清单未声明工具', style: t.typography.bodyMuted),
-            for (final tool in package.tools)
-              Padding(
-                padding: EdgeInsets.only(top: t.spacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(tool.advice ? '${tool.name} · 说明' : tool.name,
-                        style: t.typography.sectionTitle),
-                    if (tool.description.isNotEmpty)
-                      Text(tool.description, style: t.typography.body,
-                          maxLines: 3, overflow: TextOverflow.ellipsis),
-                    if (tool.parameters.isNotEmpty)
-                      Text(tool.parameters.join(' · '), style: t.typography.bodyMuted),
-                    if (runnable != null && OxOperitScriptRunner.canRun(runnable, tool))
-                      OxButton(
-                        label: '试运行',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => _tryOperitTool(sheetContext, runnable, tool),
-                      ),
-                  ],
+              if (runnable != null && tools != null) ...[
+                SizedBox(height: t.spacing.sm),
+                OxButton(
+                  label: enable ? '在对话中启用' : '停用对话工具',
+                  tone: OxButtonTone.secondary,
+                  onPressed: saving
+                      ? null
+                      : () => save(() async {
+                          await providers!.setOperitPackageEnabled(
+                            runnable,
+                            enabled: enable,
+                          );
+                          return true;
+                        }, enable ? '已在对话中启用' : '已停用对话工具'),
                 ),
-              ),
-          ],
-        )),
-      ) ?? false;
+              ],
+              if (action != null && submit != null) ...[
+                SizedBox(height: t.spacing.sm),
+                OxButton(
+                  label: action,
+                  onPressed: saving
+                      ? null
+                      : () => save(() => submit(sheetContext), success),
+                ),
+              ],
+              if (saving) Text('正在保存…', style: t.typography.bodyMuted),
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(error!, style: t.typography.body),
+                ),
+              if (package.tools.isEmpty)
+                Text('清单未声明工具', style: t.typography.bodyMuted),
+              for (final tool in package.tools)
+                Padding(
+                  padding: EdgeInsets.only(top: t.spacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tool.advice ? '${tool.name} · 说明' : tool.name,
+                        style: t.typography.sectionTitle,
+                      ),
+                      if (tool.description.isNotEmpty)
+                        Text(
+                          tool.description,
+                          style: t.typography.body,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (tool.parameters.isNotEmpty)
+                        Text(
+                          tool.parameters.join(' · '),
+                          style: t.typography.bodyMuted,
+                        ),
+                      if (runnable != null &&
+                          tools != null &&
+                          OxOperitScriptRunner.canRun(runnable, tool))
+                        OxButton(
+                          label: '试运行',
+                          tone: OxButtonTone.secondary,
+                          size: OxButtonSize.compact,
+                          onPressed: saving
+                              ? null
+                              : () => _tryOperitTool(
+                                  sheetContext,
+                                  tools.store,
+                                  runnable,
+                                  tool,
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (mounted && message != null && providers == widget.providers) {
+      OxToast.show(context, message);
+    }
   }
 
-  Future<void> _openSavedOperitPackage(OxInstalledOperitPackage installed) async {
-    final canRun = Theme.of(context).platform == TargetPlatform.android &&
-        OxOperitChatTools.supports(installed);
-    if (!await _showOperitPackage(installed.package, action: '移除工具包',
-          runnable: canRun ? installed : null) || !mounted) {
-      return;
-    }
-    if (!await OxDialog.confirm(context, title: '移除工具包',
-          message: installed.package.name, confirmLabel: '移除', destructive: true) || !mounted) {
-      return;
-    }
-    try {
-      final store = _operitStore!;
-      await store.remove(installed);
-      _refreshOperitPackages();
-      _removeOperitChatTools(installed.key);
-      if (mounted) OxToast.show(context, '已移除工具包');
-    } on Exception {
-      if (mounted) {
-        _refreshOperitPackages();
-        OxToast.show(context, '工具包已更改，请重试');
-      }
-    }
-  }
-
-  void _removeOperitChatTools(String key) {
-    widget.providers?.operitChatTools?.forget(key);
-    widget.providers?.persistNow();
-  }
-
-  Future<void> _toggleOperitChatTools(
-    BuildContext sheetContext,
-    OxInstalledOperitPackage package,
+  Future<void> _openSavedOperitPackage(
+    OxInstalledOperitPackage installed,
   ) async {
     final providers = widget.providers!;
-    final tools = providers.operitChatTools!;
-    final enabled = tools.isEnabled(package);
-    try {
-      if (enabled) {
-        tools.disable(package.key);
-      } else {
-        tools.enable(package);
-      }
-      providers.persistNow();
-      if (sheetContext.mounted) Navigator.of(sheetContext).pop(false);
-      if (mounted) {
-        setState(() {});
-        OxToast.show(context, enabled ? '已停用对话工具' : '已在对话中启用');
-      }
-    } on FormatException catch (error) {
-      if (sheetContext.mounted) {
-        await OxSheet.show<void>(sheetContext, title: '无法更新工具', child: Text(error.message));
-      }
-    }
+    final canRun =
+        Theme.of(context).platform == TargetPlatform.android &&
+        OxOperitChatTools.supports(installed);
+    await _showOperitPackage(
+      installed.package,
+      action: '移除工具包',
+      runnable: canRun ? installed : null,
+      success: '已移除工具包',
+      submit: (sheetContext) async {
+        final confirmed = await OxDialog.confirm(
+          sheetContext,
+          title: '移除工具包',
+          message: installed.package.name,
+          confirmLabel: '移除',
+          destructive: true,
+        );
+        if (!confirmed) return false;
+        if (!mounted || widget.providers != providers) {
+          throw const FormatException('页面已更改，请重新打开工具包');
+        }
+        await providers.removeOperitPackage(installed);
+        return true;
+      },
+    );
   }
 
   Future<void> _tryOperitTool(
     BuildContext sheetContext,
+    OxOperitPackageStore store,
     OxInstalledOperitPackage installed,
     OxOperitTool tool,
   ) async {
@@ -599,7 +682,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       if (decoded is! Map<String, dynamic>) {
         throw const FormatException('参数需要是 JSON 对象');
       }
-      final output = await OxOperitScriptRunner(_operitStore!).run(installed, tool, decoded);
+      final output = await OxOperitScriptRunner(store).run(installed, tool, decoded);
       if (!sheetContext.mounted) return;
       await OxSheet.show<void>(sheetContext, title: '工具结果', child: SelectableText(output));
     } on FormatException catch (error) {

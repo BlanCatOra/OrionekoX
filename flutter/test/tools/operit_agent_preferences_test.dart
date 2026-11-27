@@ -251,7 +251,7 @@ exports.lookup = () => 'found';
     );
     await tester.pumpAndSettle();
     final toggle = find.byWidgetPredicate(
-      (w) => w is OxSwitch && w.semanticLabel == newer.name,
+      (w) => w is OxSwitch && w.semanticLabel == 'catalog_tools · lookup',
     );
     Future<void> openEditor() async {
       await tester.tap(find.text('编辑'));
@@ -263,6 +263,8 @@ exports.lookup = () => 'found';
       );
       await tester.pumpAndSettle();
       expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+      expect(find.text('lookup'), findsOneWidget);
+      expect(find.textContaining(newer.name), findsNothing);
     }
 
     await openEditor();

@@ -51,11 +51,21 @@ class OxToolSpec {
     this.enabled = true,
     this.permissions = const <String>[],
     this.server = '',
+    this.packageName = '',
     this.inputSchema = const <String, dynamic>{},
   });
 
   /// 工具名，与后端调用标识一致。
   final String name;
+
+  /// Operit 的界面名称使用原始导出名，调用与诊断仍使用 [name]。
+  String get displayName {
+    if (source != OxToolSource.operit) return name;
+    final binding = server.split(':');
+    return binding.length < 3 ? name : binding.skip(2).join(':');
+  }
+
+  final String packageName;
 
   /// Agent 的 Operit 工具偏好以包和导出名称为准，调用名称仍绑定已安装版本。
   String get agentPreferenceKey {
@@ -144,6 +154,7 @@ class OxToolSpec {
     bool? enabled,
     List<String>? permissions,
     String? server,
+    String? packageName,
     Map<String, dynamic>? inputSchema,
   }) {
     return OxToolSpec(
@@ -154,6 +165,7 @@ class OxToolSpec {
       enabled: enabled ?? this.enabled,
       permissions: permissions ?? this.permissions,
       server: server ?? this.server,
+      packageName: packageName ?? this.packageName,
       inputSchema: inputSchema ?? this.inputSchema,
     );
   }
@@ -166,6 +178,7 @@ class OxToolSpec {
     'enabled': enabled,
     'permissions': permissions,
     'server': server,
+    if (packageName.isNotEmpty) 'packageName': packageName,
     if (inputSchema.isNotEmpty) 'inputSchema': _copyJsonMap(inputSchema),
   };
 
@@ -183,6 +196,7 @@ class OxToolSpec {
               .toList() ??
           const <String>[],
       server: json['server']?.toString() ?? '',
+      packageName: json['packageName']?.toString() ?? '',
       inputSchema: rawSchema is Map
           ? _copyJsonMap(rawSchema)
           : const <String, dynamic>{},

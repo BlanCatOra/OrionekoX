@@ -263,6 +263,26 @@ class OxPersistenceService {
     Map<String, dynamic> state, {
     Set<String> deletedSlots = const <String>{},
   }) {
+    return _saveConfirmed(state, deletedSlots: deletedSlots);
+  }
+
+  /// 工具设置按写盘时的注册表合并；仅在凭据加密与原子写入都成功后发布。
+  Future<void> saveToolRegistryConfirmed(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> Function() registryAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    registryAtCommit: registryAtCommit,
+    publish: publish,
+  );
+
+  Future<void> _saveConfirmed(
+    Map<String, dynamic> state, {
+    Set<String> deletedSlots = const <String>{},
+    Map<String, dynamic> Function()? registryAtCommit,
+    void Function()? publish,
+  }) {
     _ensureDiskStateInitializedSync();
     final snapshot = OxStateSecretCodec.deepCopyMap(state);
     final enqueueRev = ++_revision;
@@ -332,6 +352,10 @@ class OxPersistenceService {
             (_keyRevision[key] ?? 0) <= enqueueRev) {
           mergedLogical[key] = OxStateSecretCodec.deepCopyValue(snapshot[key]);
         }
+      }
+
+      if (registryAtCommit != null) {
+        mergedLogical['toolRegistry'] = registryAtCommit();
       }
 
       final tempCache =
@@ -462,6 +486,10 @@ class OxPersistenceService {
       }
 
       _lastQueueError = null;
+      if (registryAtCommit != null) {
+        _keyRevision['toolRegistry'] = ++_revision;
+        publish!();
+      }
       _refreshVaultErrorFromCorrupted();
     });
   }

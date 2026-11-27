@@ -380,16 +380,19 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final status = lockReason ??
         (tool.policy == OxToolPolicy.ask ? '调用前需确认' : null);
     final subtitle = [
+      if (tool.packageName.isNotEmpty) tool.packageName,
       ?status,
       if (tool.description.isNotEmpty) tool.description,
     ].join(' · ');
     return OxListTile(
-      title: tool.name,
+      title: tool.displayName,
       subtitle: subtitle,
       showDivider: showDivider,
       trailing: OxSwitch(
         value: lockReason == null && !tool.disabledFor(_disabledTools),
-        semanticLabel: tool.name,
+        semanticLabel: tool.packageName.isEmpty
+            ? tool.displayName
+            : '${tool.packageName} · ${tool.displayName}',
         onChanged: lockReason == null
             ? (enabled) => setState(() {
                 if (enabled) {
