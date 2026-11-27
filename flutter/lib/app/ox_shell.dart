@@ -923,19 +923,19 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     void trackRoute() {
       if (!identical(router.activeSubEntry, route)) leftRoute = true;
     }
-    bool current() => mounted && !leftRoute && identical(widget.router, router) &&
+    bool current() => !leftRoute && identical(widget.router, router) &&
         _activeDestination == OxV4NavDestination.terminal;
     _choosingTerminalFolder = true;
     router.addListener(trackRoute);
     String? folder;
     try {
       folder = await OxFilePickerService.pickDesktopArchive(directory: true);
-      if (folder == null || !current()) return;
+      if (folder == null || !mounted || !current()) return;
       if (!await _terminalController.restoreRunning()) {
-        if (current()) OxToast.show(context, '无法读取本机终端会话，请重试。', tone: OxToastTone.error);
+        if (mounted && current()) OxToast.show(context, '无法读取本机终端会话，请重试。', tone: OxToastTone.error);
         return;
       }
-      if (!current()) return;
+      if (!mounted || !current()) return;
       final parts = folder.split('/').where((s) => s.isNotEmpty).toList();
       var first = math.max(0, parts.length - 2);
       var name = parts.isEmpty ? '/' : parts.sublist(first).join('/');
@@ -945,7 +945,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       }
       await _terminalController.createNewSession(name: name, cwd: folder);
     } on Exception catch (error) {
-      if (!current()) return;
+      if (!mounted || !current()) return;
       final message = switch (error) {
         PlatformException(code: 'PTY_DIRECTORY') => '无法进入所选文件夹，请检查目录是否存在及访问权限。',
         _ when folder == null => '无法打开本机文件夹选择器。',
