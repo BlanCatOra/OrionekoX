@@ -94,8 +94,9 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
         onTap: runtime == null
             ? null
             : () {
-                if (owner == runtime.activeSessionId)
+                if (owner == runtime.activeSessionId) {
                   showChatAttachmentPreview(context, file);
+                }
               },
         trailing: message != null
             ? widget.onOpenMessage == null

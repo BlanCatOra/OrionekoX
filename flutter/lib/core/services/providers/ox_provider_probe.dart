@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 
@@ -59,8 +60,9 @@ class _ModelCatalog {
       if (value is! num ||
           !value.isFinite ||
           value <= 0 ||
-          value.toInt() != value)
+          value.toInt() != value) {
         continue;
+      }
       final count = value.toInt();
       if (maxOut == null || count > maxOut!) maxOut = count;
       selected ??= count;
@@ -115,8 +117,9 @@ class _ModelCatalog {
             if (!supportsGen) continue;
           }
           final name = item['name'] ?? item['id'];
-          if (name is String)
+          if (name is String) {
             addId(name, [item['outputTokenLimit'], item['max_output_tokens']]);
+          }
         } else if (item is String) {
           addId(item);
         }
