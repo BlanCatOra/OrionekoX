@@ -1,4 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+
+import 'remote_watch_sheet.dart';
+
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
@@ -10,9 +14,11 @@ class OxRemoteConversations extends StatefulWidget {
     super.key,
     required this.runtime,
     required this.onOpen,
+    this.providers,
   });
 
   final OxChatRuntimeController? runtime;
+  final OxAppProviders? providers;
   final ValueChanged<OxChatTaskRef>? onOpen;
 
   @override
@@ -31,7 +37,9 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
   @override
   void didUpdateWidget(covariant OxRemoteConversations oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.runtime != widget.runtime) widget.runtime?.recoverRemoteOrigins();
+    if (oldWidget.runtime != widget.runtime) {
+      widget.runtime?.recoverRemoteOrigins();
+    }
   }
 
   @override
@@ -47,10 +55,34 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
       listenable: runtime,
       builder: (context, child) {
         final conversations = runtime.remoteConversations;
-        if (conversations.isEmpty) return empty;
+        final shown = {
+          for (final e in conversations) (e.session.id, e.reply.id),
+        };
+        final olderCodes = runtime.issuedWatchReplies.where(
+          (key) => !shown.contains(key),
+        );
+        final providers = widget.providers;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (providers != null) ...[
+              OxButton(
+                label: '输入观看码',
+                icon: Icons.visibility_outlined,
+                tone: OxButtonTone.secondary,
+                onPressed: () => OxRemoteWatchSheet.show(context, providers),
+              ),
+              SizedBox(height: tokens.spacing.md),
+            ],
+            if (conversations.isEmpty) empty,
+            for (final (session, reply) in olderCodes)
+              OxListTile(
+                title:
+                    '已分享 · ${runtime.sessions.firstWhere((s) => s.id == session).title}',
+                subtitle: '查看或撤回本轮观看码',
+                onTap: () =>
+                    showTurnWatchCode(context, runtime, session, reply),
+              ),
             for (final entry in conversations.take(_limit)) ...[
               _conversation(entry.session, entry.reply),
               SizedBox(height: tokens.spacing.sm),
@@ -83,21 +115,46 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     return OxCard(
       key: ValueKey(session.id),
       padding: EdgeInsets.zero,
-      child: OxListTile(
-        title: session.title,
-        subtitle:
-            '${oxHarnessLabel(reply.backend)} · ${Uri.parse(reply.remoteOrigin).authority}',
-        trailing: OxBadge(label: label, tone: tone),
-        showDivider: false,
-        showChevron: open != null,
-        onTap: open == null
-            ? null
-            : () => open((
-                session: session.id,
-                agent: session.agentId,
-                message: reply.id,
-                turn: reply.turnId,
-              )),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OxListTile(
+            title: session.title,
+            subtitle:
+                '${oxHarnessLabel(reply.backend)} · ${Uri.parse(reply.remoteOrigin).authority}',
+            trailing: OxBadge(label: label, tone: tone),
+            showDivider: false,
+            showChevron: open != null,
+            onTap: open == null
+                ? null
+                : () => open((
+                    session: session.id,
+                    agent: session.agentId,
+                    message: reply.id,
+                    turn: reply.turnId,
+                  )),
+          ),
+          if (widget.runtime case final runtime?)
+            if (runtime.canIssueWatch(session.id, reply.id) ||
+                runtime.issuedWatchCode(session.id, reply.id) != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: OxButton(
+                    label: '本轮观看码',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.secondary,
+                    onPressed: () => showTurnWatchCode(
+                      context,
+                      runtime,
+                      session.id,
+                      reply.id,
+                    ),
+                  ),
+                ),
+              ),
+        ],
       ),
     );
   }

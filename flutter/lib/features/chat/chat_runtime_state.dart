@@ -25,6 +25,7 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
 
 part 'chat_desktop_pet.dart';
+part 'chat_watch.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -1047,6 +1048,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatMessage? _harnessReply;
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
+  final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code})>{};
+  final _watchRequests = <(String, String)>{};
   OxHarnessConnectionConfig? _replayConfig;
   bool _dirtyHarnessTerminal = false;
   Timer? _containerReplySave;
@@ -2890,6 +2893,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (!_matchesReplayOwner(replay)) return;
         _trackReplay(replay, config);
         _persistSafely();
+        _notifySafely();
       },
       onSequence: (sequence) {
         if (!isCurrent()) return;

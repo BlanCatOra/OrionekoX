@@ -51,6 +51,7 @@ import 'package:orionekox/features/collection/collection_page.dart';
 import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
+import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
@@ -1945,6 +1946,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, 'Agent 资料', '', itemFg, () {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
+        if (_chatRuntime.currentWatchReply case final reply?)
+          _popoverMenuItem(t, '本轮观看码', '', itemFg, () {
+            unawaited(showTurnWatchCode(context, _chatRuntime, _chatRuntime.activeSessionId, reply));
+          }, icon: Icons.visibility_outlined),
         _popoverMenuItem(t, '导出对话', '', itemFg, () {
           unawaited(OxChatExportSheet.show(context, _chatRuntime.captureTranscript()));
         }, icon: Icons.ios_share_rounded),
@@ -2875,7 +2880,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           return OxPageScaffold(
             title: '远程会话',
             onBack: widget.router.pop,
-            children: [OxRemoteConversations(runtime: _chatRuntime, onOpen: _showReplyTask)],
+            children: [OxRemoteConversations(runtime: _chatRuntime, providers: widget.providers, onOpen: _showReplyTask)],
           );
         }
         if (entry.params['v4'] == 'devices') {

@@ -18,5 +18,5 @@ export 'harness_sessions.dart'
         OxHarnessMemoryConversationStore,
         OxHarnessPreparedTurn,
         OxHarnessSessions;
-export 'harness_transport.dart' show OxHarnessTransport;
+export 'harness_transport.dart' show OxHarnessTransport, OxWatchCode, OxWatchEvent, OxWatchEventKind, OxWatchException;
 export 'harness_types.dart';

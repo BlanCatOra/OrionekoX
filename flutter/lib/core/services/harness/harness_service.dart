@@ -59,6 +59,24 @@ class OxHarnessService {
   final OxHarnessConversationStore _store;
   final OxHarnessTransport _transport;
 
+  Future<OxWatchCode> issueWatch(OxHarnessConnectionConfig config, OxHarnessReplay replay) =>
+      _transport.issueWatch(config, replay);
+
+  Future<void> revokeWatch(OxHarnessConnectionConfig config, OxHarnessReplay replay) =>
+      _transport.revokeWatch(config, replay);
+
+  Future<void> readWatch(
+    OxHarnessConnectionConfig config, {
+    required String code,
+    required int after,
+    required OxHarnessCall call,
+    required void Function() onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) => _transport.readWatch(
+    config, code: code, after: after, call: call,
+    onConnected: onConnected, onEvent: onEvent,
+  );
+
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
     required String sessionId,

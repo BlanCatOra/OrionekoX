@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'harness_attachment.dart';
 import 'harness_ndjson.dart';
 import 'harness_sessions.dart';
 import 'harness_types.dart';
+
+part 'harness_watch.dart';
 
 /// Harness 桥接的 HTTP 客户端。
 ///

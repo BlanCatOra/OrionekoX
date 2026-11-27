@@ -346,7 +346,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         );
       case _CrossTab.remoteSessions:
         if (_demoMode) return _buildRemoteTab(t);
-        return OxRemoteConversations(runtime: widget.chatRuntime, onOpen: widget.onOpenConversation);
+        return OxRemoteConversations(runtime: widget.chatRuntime, providers: widget.providers, onOpen: widget.onOpenConversation);
       case _CrossTab.desktopLayout:
         return _buildDesktopShortcutsPanel(t);
     }
