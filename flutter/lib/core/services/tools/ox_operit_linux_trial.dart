@@ -27,6 +27,8 @@ class OxOperitLinuxTrial {
   Process? _process;
   bool _started = false;
   bool _cancelled = false;
+  bool _usedConfiguration = false;
+  bool get usedConfiguration => _usedConfiguration;
   bool get cancelled => _cancelled;
 
   void cancel() {
@@ -38,6 +40,8 @@ class OxOperitLinuxTrial {
     required String source,
     required String tool,
     required Map<String, dynamic> arguments,
+    Map<String, String> environment = const {},
+    void Function()? checkCurrent,
     String? entry,
     Future<Uint8List?> Function(String name, int remaining)? readModule,
   }) async {
@@ -49,6 +53,9 @@ class OxOperitLinuxTrial {
     if (utf8.encode(source).length > 96 * 1024 ||
         utf8.encode(jsonEncode(arguments)).length > 24 * 1024) {
       throw const FormatException('脚本超过 96 KiB 或参数超过 24 KiB');
+    }
+    if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
+      throw const FormatException('此工具的配置超过 96 KB');
     }
     final Process process;
     try {
@@ -81,7 +88,7 @@ class OxOperitLinuxTrial {
         4 => 'Operit 工具返回了 Promise 拒绝',
         6 => '工具输出超过 24 KiB',
         7 => '当前 Linux 系统无法建立工具隔离环境',
-        8 => 'Linux 工具无法读写工具包配置',
+        8 => 'Linux 工具包配置仅支持读取，请在工具包配置中修改',
         _ => '运行失败，请检查脚本、参数、内存和所需的系统能力',
       });
     }
@@ -91,11 +98,14 @@ class OxOperitLinuxTrial {
     String? result;
     try {
       if (_cancelled) throw const FormatException('Operit 工具运行已取消');
+      checkCurrent?.call();
+      _usedConfiguration = environment.isNotEmpty;
       process.stdin.writeln(
         jsonEncode({
           'source': source,
           'tool': tool,
           'args': arguments,
+          if (environment.isNotEmpty) 'environment': environment,
           'entry': ?entry,
         }),
       );

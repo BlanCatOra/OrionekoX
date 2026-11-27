@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
@@ -12,6 +14,8 @@ import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_script_runner.dart';
+
+import '../data_migration/synthetic_keyed_vault.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,10 +27,12 @@ void main() {
   final worker = File(executable).absolute.path;
   late Directory dir;
   late OxOperitPackageStore store;
+  late SyntheticKeyedVault vault;
   setUp(() async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     dir = await Directory.systemTemp.createTemp('ox-operit-trial-');
-    store = OxOperitPackageStore(statePath: '${dir.path}/state');
+    vault = SyntheticKeyedVault();
+    store = OxOperitPackageStore(statePath: '${dir.path}/state', vault: vault);
   });
   tearDown(() async {
     debugDefaultTargetPlatformOverride = null;
@@ -69,27 +75,111 @@ void main() {
     );
   }, skip: !Platform.isLinux);
 
-  test('Linux 对话过滤必填包配置，手动试运行仍可使用包内默认值', () async {
-    final saved = await install(
-      'catalog.js',
-      utf8.encode(
-        '/* METADATA\n{"name":"catalog","env":[{"name":"LABEL","required":true}],'
-        '"tools":[{"name":"label"}]}\n*/\nexports.label = () => "本轮默认";',
-      ),
-    );
-    expect(OxOperitChatTools.supports(saved), isTrue);
-    expect(OxOperitChatTools.supportsChat(saved), isFalse);
-    final registry = OxToolRegistry();
-    final tools = OxOperitChatTools(store, registry);
-    expect(() => tools.enable(saved), throwsFormatException);
-    expect(registry.tools, isEmpty);
-    final text = await OxOperitScriptRunner(store).run(
+  test('Linux 配置按用途与当前安装解封，撤销后迟到结果不进入聊天', () async {
+    const source = '''
+/* METADATA
+{"name":"pilot","env":["FACTOR",{"name":"PRIVATE_NOTE","required":false},{"name":"OPTION","required":false,"defaultValue":"packaged"}],
+ "tools":[{"name":"scale"}]}
+*/
+exports.scale = async ({n=21, wait=false}) => {
+  if (wait) await Tools.System.sleep(.3);
+  return {value: n * Number(getEnv(' FACTOR ')), note: getEnv('PRIVATE_NOTE'),
+    unset: getEnv('OPTION'), unrelated: getEnv('PATH'), inherited: getEnv('constructor')};
+};
+''';
+    final saved = await install('pilot.js', utf8.encode(source));
+    final fields = saved.package.environmentFor('scale');
+    final factor = fields['FACTOR']!.slot;
+    final note = fields['PRIVATE_NOTE']!.slot;
+    expect(OxOperitChatTools.supportsChat(saved), isTrue);
+    final tool = saved.package.tools.single;
+    final runner = OxOperitScriptRunner(store);
+    Future<String> trial() => runner.run(
       saved,
-      saved.package.tools.single,
+      tool,
       {},
+      manualLinuxTrial: true,
       linuxRun: OxOperitLinuxTrial.forExecutable(worker),
     );
-    expect(text, '本轮默认');
+    await expectLater(trial(), reason('FACTOR'));
+    await store.saveEnvironment(saved, {factor: '6', note: 'local annotation'});
+    expect(jsonDecode(await trial()), {
+      'value': 126,
+      'note': 'local annotation',
+      'unset': '',
+      'unrelated': '',
+      'inherited': '',
+    });
+    await expectLater(
+      runner.run(
+        saved,
+        tool,
+        {},
+        linuxRun: OxOperitLinuxTrial.forExecutable(worker),
+      ),
+      reason('允许聊天工具读取'),
+    );
+    final registry = OxToolRegistry();
+    final chat = OxOperitChatTools(store, registry);
+    // 测试宿主的解释器通过显式路径传入。复原已安装包的注册项。
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    chat.enable(store.find(saved.key)!);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final spec = registry.tools.single;
+    final executor = OxToolExecutor(
+      registry: registry,
+      operitHandler: chat.execute,
+    );
+    Future<OxToolExecutionResult> call({bool wait = false}) => executor.execute(
+      callId: 'scale',
+      toolName: spec.name,
+      arguments: {'wait': wait},
+      confirmed: true,
+      linuxOperitRun: OxOperitLinuxTrial.forExecutable(worker),
+    );
+    expect((await call()).error, contains('允许聊天工具读取'));
+    final before = store.find(saved.key)!;
+    await store.saveEnvironment(before, {}, chatReadable: {factor});
+    await expectLater(
+      store.saveEnvironment(before, {}, chatReadable: {note}),
+      reason('已更改'),
+    );
+    final current = OxOperitPackageStore(
+      statePath: '${dir.path}/state',
+      vault: vault,
+    ).find(saved.key)!;
+    expect(current.chatReadableEnvironment, {factor});
+    final state = await call();
+    expect(jsonDecode(state.output), {
+      'value': 126,
+      'note': '',
+      'unset': '',
+      'unrelated': '',
+      'inherited': '',
+    });
+    expect(state.traceOutput, '已按授权传入包配置');
+    final pending = call(wait: true);
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+    await store.saveEnvironment(current, {}, chatReadable: {});
+    final revoked = await pending;
+    expect(revoked.ok, isFalse);
+    expect(revoked.output, isEmpty);
+    expect(revoked.error, isNot(contains('local annotation')));
+    expect((await call()).error, contains('允许聊天工具读取'));
+    final latest = store.find(saved.key)!;
+    await store.saveEnvironment(latest, {}, chatReadable: {factor});
+    await store.saveEnvironment(store.find(saved.key)!, {factor: ''});
+    expect(store.find(saved.key)!.chatReadableEnvironment, isEmpty);
+    await store.saveEnvironment(
+      store.find(saved.key)!,
+      {factor: '8'},
+      chatReadable: {factor},
+    );
+    await store.remove(store.find(saved.key)!);
+    final newCopy = await install('pilot.js', utf8.encode(source));
+    expect(newCopy.installation, isNot(saved.installation));
+    expect(newCopy.chatReadableEnvironment, isEmpty);
+    expect(newCopy.sealedEnvironment, isEmpty);
   }, skip: !hasWorker);
 
   test('实际 Linux 计算沿用审批、Agent 授权、撤销和包替换', () async {
@@ -158,6 +248,154 @@ void main() {
     expect(stale.output, isEmpty);
     chat.prune();
     expect(registry.byName(spec.name), isNull);
+  }, skip: !hasWorker);
+
+  test('旧混合包显式授予字段后仅补原先缺失的可用工具，保留原授权和 Agent 偏好', () async {
+    final manifest = {
+      'toolpkg_id': 'catalog',
+      'subpackages': [
+        for (final id in ['paper', 'volume', 'binder'])
+          {'id': id, 'entry': '$id.js'},
+      ],
+    };
+    String module(String id, List<String> tools, List<String> env) =>
+        '/* METADATA\n${jsonEncode({
+          'name': id,
+          'tools': [
+            for (final n in tools) {'name': n},
+          ],
+          'env': env,
+        })}\n*/';
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('manifest.json', jsonEncode(manifest)))
+      ..addFile(
+        ArchiveFile.string(
+          'paper.js',
+          module('paper', ['count', 'draft', 'stamp'], []),
+        ),
+      )
+      ..addFile(
+        ArchiveFile.string('volume.js', module('volume', ['read'], ['FACTOR'])),
+      )
+      ..addFile(
+        ArchiveFile.string('binder.js', module('binder', ['read'], ['NOTE'])),
+      );
+    final saved = await install(
+      'catalog.toolpkg',
+      ZipEncoder().encode(archive),
+    );
+    final fields = saved.package.environment;
+    final factor = fields.firstWhere((f) => f.name == 'FACTOR').slot;
+    final note = fields.firstWhere((f) => f.name == 'NOTE').slot;
+    await store.saveEnvironment(saved, {factor: '6', note: 'private'});
+    final path = '${dir.path}/state';
+    final persistence = OxPersistenceService(
+      filePath: path,
+      vaultClient: vault,
+    );
+    final app = OxAppProviders(persistence: persistence);
+    addTearDown(app.dispose);
+    final tools = OxOperitChatTools(store, app.toolRegistry);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    tools.enable(store.find(saved.key)!);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    OxToolSpec spec(String name) =>
+        tools.entriesFor(saved).singleWhere((e) => e.server.endsWith(':$name'));
+    final volume = spec('volume:read'), binder = spec('binder:read');
+    final stopped = spec('paper:draft'), denied = spec('paper:stamp');
+    app.toolRegistry.remove(volume.name);
+    app.toolRegistry.remove(binder.name);
+    app.toolRegistry.upsert(stopped.copyWith(enabled: false));
+    app.toolRegistry.upsert(denied.copyWith(policy: OxToolPolicy.deny));
+    app.upsertAgent(
+      OxAgentSummary(id: 'editor', name: '校稿', disabledTools: {volume.name}),
+    );
+    app.persistNow();
+    await app.flushPersistence(throwOnError: true);
+    await app.registerGrantedOperitTools(saved);
+    expect(app.toolRegistry.byName(volume.name), isNull);
+    await store.saveEnvironment(
+      store.find(saved.key)!,
+      {},
+      chatReadable: {factor},
+    );
+    await app.registerGrantedOperitTools(saved);
+    await app.registerGrantedOperitTools(saved);
+    final cold = OxAppProviders(
+      persistence: OxPersistenceService(filePath: path, vaultClient: vault),
+    )..restoreFromDisk();
+    addTearDown(cold.dispose);
+    expect(cold.toolRegistry.byName(volume.name)!.policy, OxToolPolicy.ask);
+    expect(cold.toolRegistry.byName(volume.name)!.enabled, isTrue);
+    expect(
+      volume.disabledFor(cold.activeAgentById('editor')!.disabledTools),
+      isTrue,
+    );
+    expect(cold.toolRegistry.byName(stopped.name)!.enabled, isFalse);
+    expect(cold.toolRegistry.byName(denied.name)!.policy, OxToolPolicy.deny);
+    expect(cold.toolRegistry.byName(binder.name), isNull);
+    expect(cold.operitChatTools!.entriesFor(saved), hasLength(4));
+    await cold.setOperitPackageEnabled(saved, enabled: false);
+    await store.saveEnvironment(
+      store.find(saved.key)!,
+      {},
+      chatReadable: {factor, note},
+    );
+    await cold.registerGrantedOperitTools(saved);
+    expect(
+      cold.operitChatTools!.entriesFor(saved).where((s) => s.enabled),
+      isEmpty,
+    );
+    expect(cold.toolRegistry.byName(binder.name), isNull);
+  });
+
+  test('真实 ToolPkg 子工具只获得本作用域的值，共用字段按原覆盖顺序读取', () async {
+    String module(String name, List<String> fields) =>
+        '/* METADATA\n${jsonEncode({
+          'name': name,
+          'env': fields,
+          'tools': [
+            {'name': 'read'},
+          ],
+        })}\n*/\n'
+        "exports.read = () => ['BASE','COLOR','SIDE'].map(n => getEnv(n));";
+    final manifest = {
+      'toolpkg_id': 'paint',
+      'env': ['BASE', 'COLOR'],
+      'subpackages': [
+        {'id': 'left', 'entry': 'left.js'},
+        {'id': 'right', 'entry': 'right.js'},
+      ],
+    };
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('manifest.json', jsonEncode(manifest)))
+      ..addFile(ArchiveFile.string('left.js', module('left', ['COLOR'])))
+      ..addFile(ArchiveFile.string('right.js', module('right', ['SIDE'])));
+    final saved = await install('paint.toolpkg', ZipEncoder().encode(archive));
+    final values = {
+      for (final f in saved.package.environment)
+        f.slot: '${f.scope.isEmpty ? 'shared' : f.scope}-${f.name}',
+    };
+    await store.saveEnvironment(
+      saved,
+      values,
+      chatReadable: values.keys.toSet(),
+    );
+    final runner = OxOperitScriptRunner(store);
+    for (final tool in saved.package.tools) {
+      final raw = await runner.run(
+        saved,
+        tool,
+        {},
+        linuxRun: OxOperitLinuxTrial.forExecutable(worker),
+      );
+      expect(
+        jsonDecode(raw),
+        tool.name == 'left:read'
+            ? ['shared-BASE', 'left-COLOR', '']
+            : ['shared-BASE', 'shared-COLOR', 'right-SIDE'],
+      );
+    }
   }, skip: !hasWorker);
 
   test('已保存的 ToolPkg 按需加载相对模块与 JSON，校验输入并只显示结果', () async {
@@ -245,9 +483,9 @@ exports.count = async ({n}) => {
       jsonDecode(
         await run("() => typeof getEnv === 'function' ? getEnv('value') : 5"),
       ),
-      5,
+      '',
     );
-    await expectLater(run("() => getEnv('APP_TOKEN')"), reason('配置'));
+    expect(jsonDecode(await run("() => getEnv('APP_TOKEN')")), '');
     await expectLater(
       run(
         "async () => Tools.SoftwareSettings.writeEnvironmentVariable('x','y')",

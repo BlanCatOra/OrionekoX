@@ -5315,7 +5315,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         : OxToolCallOutcome.failed)));
     reply.toolChain[traceIndex] = old.copyWith(
       durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,
-      outputSummary: r.needsConfirmation ? '' : r.ok ? r.output : r.error,
+      outputSummary: r.needsConfirmation ? '' : r.ok ? (r.traceOutput ?? r.output) : r.error,
       success: r.ok,
       isError: outcome.isFailure,
       outcome: outcome,

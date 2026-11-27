@@ -119,8 +119,7 @@ class OxOperitChatTools {
     for (final spec in specs) {
       if (linux &&
           spec.source == OxToolSource.operit &&
-          (!(installed ??= OxOperitLinuxTrial.installed) ||
-              _requiredBindings.contains(spec.server))) {
+          !(installed ??= OxOperitLinuxTrial.installed)) {
         continue;
       }
       if (spec.source == OxToolSource.operit &&
@@ -135,6 +134,7 @@ class OxOperitChatTools {
             saved
                 .missingEnvironment(
                   saved.package.environmentFor(parts.skip(2).join(':')).values,
+                  forLinuxChat: linux,
                 )
                 .isNotEmpty) {
           continue;
@@ -149,16 +149,8 @@ class OxOperitChatTools {
       .tools
       .any((tool) => OxOperitScriptRunner.canRun(package, tool));
 
-  static bool _chatTool(OxInstalledOperitPackage package, OxOperitTool tool) =>
-      OxOperitScriptRunner.canRun(package, tool) &&
-      (defaultTargetPlatform != TargetPlatform.linux ||
-          !package.package
-              .environmentFor(tool.name)
-              .values
-              .any((field) => field.required));
-
   static bool supportsChat(OxInstalledOperitPackage package) =>
-      package.package.tools.any((tool) => _chatTool(package, tool));
+      supports(package);
 
   Iterable<OxToolSpec> entriesForKey(String key) => registry.tools.where(
     (spec) =>
@@ -197,14 +189,29 @@ class OxOperitChatTools {
         !OxOperitLinuxTrial.installed) {
       throw const FormatException('当前安装没有可用的 Linux 工具执行程序');
     }
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
+    final runnable = saved.package.tools.where(
+      (tool) => OxOperitScriptRunner.canRun(saved, tool),
+    );
     final fields = {
-      for (final tool in saved.package.tools)
-        if (_chatTool(saved, tool))
-          for (final field in saved.package.environmentFor(tool.name).values)
-            field.slot: field,
+      for (final tool in runnable)
+        for (final field in saved.package.environmentFor(tool.name).values)
+          field.slot: field,
     };
-    final missing = saved.missingEnvironment(fields.values);
-    if (missing.isNotEmpty) throw FormatException('请先配置：${missing.join('、')}');
+    final issue = saved.environmentIssue(fields.values, forLinuxChat: linux);
+    if (issue != null) {
+      final anyReady =
+          linux &&
+          runnable.any(
+            (tool) => saved
+                .missingEnvironment(
+                  saved.package.environmentFor(tool.name).values,
+                  forLinuxChat: true,
+                )
+                .isEmpty,
+          );
+      if (!anyReady) throw FormatException(issue);
+    }
     final previous = {
       for (final spec in entriesForKey(package.key)) spec.server: spec,
     };
@@ -213,23 +220,58 @@ class OxOperitChatTools {
     if (package.needsIndexUpdate) {
       _pendingDigests[package.key] = package.sourceDigest;
     }
-    for (final tool in package.package.tools) {
-      if (!_chatTool(saved, tool)) continue;
+    for (final tool in runnable) {
       final binding = '${package.key}:${package.sourceDigest}:${tool.name}';
-      final digest = OxHarnessDigest.sha256Hex(binding).substring(0, 16);
-      final alias = tool.name.replaceAll(RegExp('[^A-Za-z0-9_]'), '_');
-      final label = alias.length <= 36 ? alias : alias.substring(0, 36);
       registry.upsert(
-        OxToolSpec(
-          name: 'operit_${label}_$digest',
-          description: tool.description.isEmpty ? tool.name : tool.description,
-          source: OxToolSource.operit,
-          policy: previous[binding]?.policy ?? OxToolPolicy.ask,
-          server: binding,
-          packageName: package.package.name,
-          inputSchema: tool.inputSchema,
+        _spec(
+          saved,
+          tool,
+          binding,
+          previous[binding]?.policy ?? OxToolPolicy.ask,
         ),
       );
+    }
+  }
+
+  static OxToolSpec _spec(
+    OxInstalledOperitPackage saved,
+    OxOperitTool tool,
+    String binding,
+    OxToolPolicy policy,
+  ) {
+    final digest = OxHarnessDigest.sha256Hex(binding).substring(0, 16);
+    final alias = tool.name.replaceAll(RegExp('[^A-Za-z0-9_]'), '_');
+    final label = alias.length <= 36 ? alias : alias.substring(0, 36);
+    return OxToolSpec(
+      name: 'operit_${label}_$digest',
+      description: tool.description.isEmpty ? tool.name : tool.description,
+      source: OxToolSource.operit,
+      policy: policy,
+      server: binding,
+      packageName: saved.package.name,
+      inputSchema: tool.inputSchema,
+    );
+  }
+
+  /// 旧 Linux 版本在启用混合包时没有登记需要必填配置的子工具。
+  Iterable<OxToolSpec> missingGrantedLinuxTools(
+    OxInstalledOperitPackage saved,
+  ) sync* {
+    if (!isEnabled(saved)) return;
+    final existing = entriesFor(saved).map((spec) => spec.server).toSet();
+    for (final tool in saved.package.tools) {
+      final binding = '${saved.key}:${saved.sourceDigest}:${tool.name}';
+      if (existing.contains(binding) ||
+          !OxOperitScriptRunner.canRun(saved, tool)) {
+        continue;
+      }
+      final fields = saved.package.environmentFor(tool.name).values;
+      if (!fields.any((f) => f.required) ||
+          saved.missingEnvironment(fields, forLinuxChat: true).isNotEmpty) {
+        continue;
+      }
+      final spec = _spec(saved, tool, binding, OxToolPolicy.ask);
+      if (registry.byName(spec.name) == null) yield spec;
     }
   }
 
@@ -285,9 +327,6 @@ class OxOperitChatTools {
     if (tool == null) throw const FormatException('工具已移除');
     if (defaultTargetPlatform != TargetPlatform.linux) {
       return OxOperitScriptRunner(store).run(saved, tool, args);
-    }
-    if (!_chatTool(saved, tool)) {
-      throw const FormatException('此工具需要 Linux 无法提供的工具包配置');
     }
     void validate() {
       checkCurrent?.call();

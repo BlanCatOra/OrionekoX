@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
@@ -10,6 +11,8 @@ Future<bool?> showOperitEnvironment(
 ) {
   final saved = store.currentInstallation(package);
   final fields = saved.package.environment;
+  final linux = Theme.of(context).platform == TargetPlatform.linux;
+  final chatReadable = Set<String>.of(saved.chatReadableEnvironment);
   final nameCounts = <String, int>{};
   for (final field in fields) {
     nameCounts.update(field.name, (n) => n + 1, ifAbsent: () => 1);
@@ -36,7 +39,12 @@ Future<bool?> showOperitEnvironment(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('值加密保存在本机，供声明它的工具读取和修改。', style: t.typography.bodyMuted),
+              Text(
+                linux
+                    ? '值加密保存在本机。试运行可读取已保存的值。允许聊天工具读取后，工具结果可能包含该值并发给模型。'
+                    : '值加密保存在本机，供声明它的工具读取和修改。',
+                style: t.typography.bodyMuted,
+              ),
               for (var i = 0; i < fields.length; i++) ...[
                 SizedBox(height: t.spacing.md),
                 OxTextField(
@@ -51,13 +59,44 @@ Future<bool?> showOperitEnvironment(
                       ? '保存后清除'
                       : saved.sealedEnvironment.containsKey(fields[i].slot)
                       ? '已配置，留空保留原值'
-                      : (fields[i].defaultValue == null
+                      : (linux || fields[i].defaultValue == null
                             ? '尚未配置'
                             : '留空使用工具包默认值'),
                   obscureText: true,
                   controller: controllers[i],
                   enabled: !saving,
                 ),
+                if (linux)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: controllers[i],
+                    builder: (_, input, _) {
+                      final slot = fields[i].slot;
+                      final hasValue =
+                          input.text.trim().isNotEmpty ||
+                          (!cleared.contains(slot) &&
+                              saved.sealedEnvironment.containsKey(slot));
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Text('允许聊天工具读取', style: t.typography.body),
+                          ),
+                          OxSwitch(
+                            semanticLabel: '允许聊天工具读取 ${fieldNames[i]}',
+                            value: hasValue && chatReadable.contains(slot),
+                            onChanged: !hasValue || saving
+                                ? null
+                                : (value) => update(() {
+                                    if (value) {
+                                      chatReadable.add(slot);
+                                    } else {
+                                      chatReadable.remove(slot);
+                                    }
+                                  }),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 if (saved.sealedEnvironment.containsKey(fields[i].slot))
                   Align(
                     alignment: Alignment.centerLeft,
@@ -95,12 +134,23 @@ Future<bool?> showOperitEnvironment(
                           error = null;
                         });
                         try {
-                          await store.saveEnvironment(saved, {
-                            for (final slot in cleared) slot: '',
-                            for (var i = 0; i < fields.length; i++)
-                              if (controllers[i].text.trim().isNotEmpty)
-                                fields[i].slot: controllers[i].text,
-                          });
+                          await store.saveEnvironment(
+                            saved,
+                            {
+                              for (final slot in cleared) slot: '',
+                              for (var i = 0; i < fields.length; i++)
+                                if (controllers[i].text.trim().isNotEmpty)
+                                  fields[i].slot: controllers[i].text,
+                            },
+                            chatReadable:
+                                linux &&
+                                    !setEquals(
+                                      chatReadable,
+                                      saved.chatReadableEnvironment,
+                                    )
+                                ? chatReadable
+                                : null,
+                          );
                           if (ctx.mounted) Navigator.of(ctx).pop(true);
                         } on FormatException catch (e) {
                           if (ctx.mounted) update(() => error = e.message);

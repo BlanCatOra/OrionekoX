@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -31,6 +33,7 @@ class OxToolExecutionResult {
     required this.toolName,
     required this.ok,
     this.output = '',
+    this.traceOutput,
     this.error = '',
     this.deniedReason = '',
     this.needsConfirmation = false,
@@ -46,6 +49,9 @@ class OxToolExecutionResult {
 
   /// 结果正文（成功时）。
   final String output;
+
+  /// 成功工具的本地记录摘要。模型仍消费完整 output。
+  final String? traceOutput;
 
   /// 失败原因（失败时）。
   final String error;
@@ -188,9 +194,11 @@ class OxToolExecutor {
               (!confirmed && _registry.needsConfirmation(toolName) ? '工具授权已改为需要确认' : null);
       if (reason != null) throw _ToolAuthorizationChanged(reason);
     }
+    final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
+        ? linuxOperitRun ?? OxOperitLinuxTrial() : linuxOperitRun;
     final handler = spec.source == OxToolSource.operit
         ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args,
-              linuxRun: linuxOperitRun, checkCurrent: checkOperitAuthorization)
+              linuxRun: linuxRun, checkCurrent: checkOperitAuthorization)
         : _handlers[toolName];
     if (handler != null && spec.source != OxToolSource.mcp) {
       try {
@@ -200,6 +208,7 @@ class OxToolExecutor {
           toolName: toolName,
           ok: true,
           output: out,
+          traceOutput: linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null,
         );
       } on _ToolAuthorizationChanged catch (e) {
         return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false,

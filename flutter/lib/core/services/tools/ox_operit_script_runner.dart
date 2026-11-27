@@ -32,6 +32,7 @@ class OxOperitScriptRunner {
     OxOperitTool tool,
     Map<String, dynamic> arguments, {
     OxOperitLinuxTrial? linuxRun,
+    bool manualLinuxTrial = false,
     void Function()? checkCurrent,
   }) async {
     if (defaultTargetPlatform == TargetPlatform.linux && linuxRun == null) {
@@ -55,17 +56,27 @@ class OxOperitScriptRunner {
     _validateArguments(registered, arguments);
     final parts = registered.name.split(':');
     final fields = current.package.environmentFor(registered.name);
-    if (linuxRun != null &&
-        checkCurrent != null &&
-        fields.values.any((field) => field.required)) {
-      throw const FormatException('此工具需要 Linux 无法提供的工具包配置');
-    }
-    final environment = linuxRun == null
-        ? await store.environmentForRun(current, fields)
-        : const <String, String>{};
-    if (utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
+    final environment = await store.environmentForRun(
+      current,
+      fields,
+      use: linuxRun == null
+          ? OxOperitEnvironmentUse.package
+          : manualLinuxTrial
+          ? OxOperitEnvironmentUse.linuxTrial
+          : OxOperitEnvironmentUse.linuxChat,
+    );
+    if (linuxRun == null &&
+        utf8.encode(jsonEncode(environment)).length > 96 * 1024) {
       throw const FormatException('此工具的配置超过 96 KB');
     }
+    void validate() {
+      checkCurrent?.call();
+      if (store.currentInstallation(current).environmentRevision !=
+          current.environmentRevision) {
+        throw const FormatException('配置已更改，请重新运行工具');
+      }
+    }
+
     final bytes = await store.readSource(current);
     final subpackage = parts.length == 1
         ? null
@@ -74,20 +85,20 @@ class OxOperitScriptRunner {
             parts.first,
           );
     if (linuxRun != null) {
-      store.currentInstallation(current);
-      checkCurrent?.call();
+      validate();
       final raw = await linuxRun.run(
         source: subpackage?.source ?? utf8.decode(bytes),
         tool: parts.last,
         arguments: arguments,
+        environment: environment,
+        checkCurrent: validate,
         entry: subpackage?.entry,
         readModule: subpackage == null
             ? null
             : (name, remaining) => OxOperitToolPackageReader()
                   .readLinuxTrialModule(bytes, name, remaining),
       );
-      checkCurrent?.call();
-      store.currentInstallation(current);
+      validate();
       // Keep bulky or deeply nested results compact when displaying them in Flutter.
       if (!raw.startsWith('"') &&
           (raw.length > 4096 ||
@@ -97,10 +108,7 @@ class OxOperitScriptRunner {
       return _display(jsonDecode(raw));
     }
     try {
-      if (store.currentInstallation(current).environmentRevision !=
-          current.environmentRevision) {
-        throw const FormatException('配置已更改，请重新运行工具');
-      }
+      validate();
       final reply = await _channel.invokeMethod<Object?>('run', {
         'source': subpackage?.source ?? utf8.decode(bytes),
         if (subpackage != null) ...{

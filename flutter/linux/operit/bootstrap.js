@@ -5,13 +5,20 @@
     throw new Error('Invalid tool');
   }
   const owns = Function.call.bind(Object.prototype.hasOwnProperty);
+  const values = request.environment || Object.create(null);
+  const trim = Function.call.bind(String.prototype.trim);
+  globalThis.getEnv = key => {
+    if (typeof key !== 'string') return '';
+    const name = trim(key);
+    return owns(values, name) && typeof values[name] === 'string' ? values[name] : '';
+  };
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const compile = Function;
   const cache = new Map();
   class ModuleError extends Error {}
   class ConfigurationError extends Error {
-    constructor() { super('Linux 试运行无法读写工具包配置'); }
+    constructor() { super('Linux 工具包配置仅支持读取'); }
   }
 
   function requireFrom(directory, request) {
@@ -61,11 +68,6 @@
     }
   }
 
-  function needsConfiguration(error) {
-    return error instanceof ConfigurationError ||
-      (error instanceof ReferenceError && /\bgetEnv\b/.test(error.message));
-  }
-
   const pending = new Set();
   let completed = false, output, signal;
   const finished = new Promise(resolve => { signal = resolve; });
@@ -101,7 +103,7 @@
       try { value = await Promise.race([value, finished]); }
       catch (error) {
         if (error instanceof ModuleError) return 'm';
-        if (needsConfiguration(error)) return 'u';
+        if (error instanceof ConfigurationError) return 'u';
         return 'e';
       }
     } else if (value === undefined) {
@@ -110,7 +112,7 @@
     return 'v' + (stringify(completed ? output : value) ?? 'null');
   } catch (error) {
     if (error instanceof ModuleError) return 'm';
-    if (needsConfiguration(error)) return 'u';
+    if (error instanceof ConfigurationError) return 'u';
     throw error;
   }
 })

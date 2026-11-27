@@ -29,6 +29,7 @@ class OxInstalledOperitPackage {
     this.installation = '',
     this.environmentRevision = 0,
     this.sealedEnvironment = const {},
+    this.chatReadableEnvironment = const {},
   });
 
   final String key;
@@ -38,11 +39,29 @@ class OxInstalledOperitPackage {
   final int indexVersion, environmentRevision;
   final String installation;
   final Map<String, String> sealedEnvironment;
-  List<String> missingEnvironment(Iterable<OxOperitEnvironmentField> fields) =>
-      [
-        for (final f in fields)
-          if (f.required && !sealedEnvironment.containsKey(f.slot)) f.name,
-      ];
+  final Set<String> chatReadableEnvironment;
+
+  List<String> missingEnvironment(
+    Iterable<OxOperitEnvironmentField> fields, {
+    bool forLinuxChat = false,
+  }) => [
+    for (final f in fields)
+      if (f.required &&
+          (!sealedEnvironment.containsKey(f.slot) ||
+              (forLinuxChat && !chatReadableEnvironment.contains(f.slot))))
+        f.name,
+  ];
+  String? environmentIssue(
+    Iterable<OxOperitEnvironmentField> fields, {
+    bool forLinuxChat = false,
+  }) {
+    final missing = missingEnvironment(fields);
+    if (missing.isNotEmpty) return '请先配置：${missing.join('、')}';
+    if (!forLinuxChat) return null;
+    final private = missingEnvironment(fields, forLinuxChat: true);
+    return private.isEmpty ? null : '请在工具包配置中允许聊天工具读取：${private.join('、')}';
+  }
+
   bool get needsIndexUpdate => indexVersion < _packageIndexVersion;
 }
 
@@ -189,11 +208,14 @@ class OxOperitPackageStore {
     _FileStamp? indexedAt,
     OxInstalledOperitPackage? editing,
     Map<String, String>? sealed,
+    Set<String>? chatReadable,
     Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
     final package = draft.package;
     final key = keyFor(draft);
     final retain = editing ?? (indexedAt == null ? null : find(key));
+    final access =
+        chatReadable ?? retain?.chatReadableEnvironment ?? const <String>{};
     final manifest = utf8.encode(
       jsonEncode({
         'indexVersion': _packageIndexVersion,
@@ -204,6 +226,8 @@ class OxOperitPackageStore {
           for (final field in package.environment) field.toJson(),
         ],
         'settings': sealed ?? retain?.sealedEnvironment ?? <String, String>{},
+        if (access.isNotEmpty)
+          'chatReadableEnvironment': (access.toList()..sort()),
         'id': package.id,
         'name': package.name,
         'version': package.version,
@@ -387,6 +411,10 @@ class OxOperitPackageStore {
         installation:
             record['installation'] as String? ?? 'legacy:${record['digest']}',
         environmentRevision: record['environmentRevision'] as int? ?? 0,
+        chatReadableEnvironment: Set<String>.unmodifiable(
+          (record['chatReadableEnvironment'] as List? ?? const [])
+              .whereType<String>(),
+        ),
         sealedEnvironment: Map<String, String>.unmodifiable(
           (record['settings'] as Map? ?? const {}).cast<String, String>(),
         ),

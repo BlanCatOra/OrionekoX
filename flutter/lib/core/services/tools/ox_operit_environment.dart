@@ -1,5 +1,7 @@
 part of 'ox_operit_package_store.dart';
 
+enum OxOperitEnvironmentUse { package, linuxTrial, linuxChat }
+
 extension OxOperitEnvironment on OxOperitPackageStore {
   OxInstalledOperitPackage currentInstallation(
     OxInstalledOperitPackage opened,
@@ -17,13 +19,22 @@ extension OxOperitEnvironment on OxOperitPackageStore {
     OxInstalledOperitPackage package,
     Map<String, OxOperitEnvironmentField> fields, {
     bool requireConfigured = true,
+    OxOperitEnvironmentUse use = OxOperitEnvironmentUse.package,
   }) async {
-    final missing = package.missingEnvironment(fields.values);
-    if (requireConfigured && missing.isNotEmpty) throw FormatException('请先配置：${missing.join('、')}');
+    final forLinuxChat = use == OxOperitEnvironmentUse.linuxChat;
+    if (requireConfigured) {
+      final issue = package.environmentIssue(
+        fields.values,
+        forLinuxChat: forLinuxChat,
+      );
+      if (issue != null) throw FormatException(issue);
+    }
     final stored = <String, String>{
       for (final field in fields.values)
-        if (package.sealedEnvironment[field.slot] case final String cipher)
-          field.slot: cipher,
+        if (!forLinuxChat ||
+            package.chatReadableEnvironment.contains(field.slot))
+          if (package.sealedEnvironment[field.slot] case final String cipher)
+            field.slot: cipher,
     };
     final Map<String, OxUnwrapItem> opened;
     try {
@@ -33,14 +44,18 @@ extension OxOperitEnvironment on OxOperitPackageStore {
     }
     return {
       for (final field in fields.values)
-        field.name: () {
-          if (!stored.containsKey(field.slot)) return field.defaultValue ?? '';
-          final value = opened[field.slot];
-          if (value?.status != OxUnwrapStatus.ok) {
-            throw FormatException('配置无法读取，请重新填写：${field.name}');
-          }
-          return value!.value;
-        }(),
+        if (use == OxOperitEnvironmentUse.package ||
+            stored.containsKey(field.slot))
+          field.name: () {
+            if (!stored.containsKey(field.slot)) {
+              return field.defaultValue ?? '';
+            }
+            final value = opened[field.slot];
+            if (value?.status != OxUnwrapStatus.ok) {
+              throw FormatException('配置无法读取，请重新填写：${field.name}');
+            }
+            return value!.value;
+          }(),
     };
   }
 
@@ -49,13 +64,17 @@ extension OxOperitEnvironment on OxOperitPackageStore {
     OxInstalledOperitPackage snapshot,
     Map<String, String> changes, {
     void Function()? checkBeforeSave,
+    Set<String>? chatReadable,
   }) async {
-    if (changes.isEmpty) return;
+    if (changes.isEmpty && chatReadable == null) return;
     final current = currentInstallation(snapshot);
     if (current.environmentRevision != snapshot.environmentRevision) {
       throw const FormatException('配置已更改，请重新打开工具包');
     }
     final allowed = {for (final f in snapshot.package.environment) f.slot};
+    if (chatReadable != null && !allowed.containsAll(chatReadable)) {
+      throw const FormatException('此工具包没有声明所选配置');
+    }
     final plain = <String, String>{};
     final sealed = Map.of(snapshot.sealedEnvironment);
     for (final entry in changes.entries) {
@@ -100,10 +119,14 @@ extension OxOperitEnvironment on OxOperitPackageStore {
       replaceDigest: snapshot.sourceDigest,
       editing: snapshot,
       sealed: sealed,
-      confirmReplacement: checkBeforeSave == null ? null : (commit) async {
-        checkBeforeSave();
-        commit();
-      },
+      chatReadable: (chatReadable ?? current.chatReadableEnvironment)
+          .intersection(sealed.keys.toSet()),
+      confirmReplacement: checkBeforeSave == null
+          ? null
+          : (commit) async {
+              checkBeforeSave();
+              commit();
+            },
     );
   }
 }

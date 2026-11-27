@@ -563,20 +563,16 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               ),
               if (inDesktopLibrary)
                 Text('本机工具包库 · 各 Agent 共用清单', style: t.typography.bodyMuted),
-              if (linuxTrialPackage != null)
-                Text(
-                  package.environment.isEmpty
-                      ? '脚本可使用本轮参数和包内模块。'
-                      : 'Linux 脚本只使用本轮参数和包内模块。需要必填配置的工具可在 Android 上使用。',
-                  style: t.typography.bodyMuted,
-                ),
+              if (linuxTrialPackage != null && package.environment.isEmpty)
+                Text('脚本可使用本轮参数和包内模块。', style: t.typography.bodyMuted),
               if (package.environment.isNotEmpty) ...[
                 SizedBox(height: t.spacing.sm),
-                if (runnable != null && tools != null && !desktop)
+                if (trialPackage != null && tools != null)
                   OxButton(label: '工具包配置', tone: OxButtonTone.secondary,
                     onPressed: saving ? null : () async {
                       try {
-                        await showOperitEnvironment(sheetContext, tools.store, runnable);
+                        final saved = await _editOperitEnvironment(sheetContext, tools.store, trialPackage);
+                        if (saved == true && sheetContext.mounted) update(() => error = null);
                       } on FormatException catch (e) {
                         if (sheetContext.mounted) update(() => error = e.message);
                       }
@@ -727,6 +723,21 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     );
   }
 
+  Future<bool?> _editOperitEnvironment(BuildContext context, OxOperitPackageStore store,
+      OxInstalledOperitPackage package) async {
+    final app = widget.providers;
+    final linux = Theme.of(context).platform == TargetPlatform.linux;
+    final saved = await showOperitEnvironment(context, store, package);
+    if (saved == true && linux && app != null) {
+      try {
+        await app.registerGrantedOperitTools(package);
+      } on Exception {
+        throw const FormatException('配置已保存。聊天工具登记失败，请重新打开工具包配置并保存重试。');
+      }
+    }
+    return saved;
+  }
+
   Future<void> _tryOperitTool(
     BuildContext sheetContext,
     OxOperitPackageStore store,
@@ -740,6 +751,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     if (_runningOperitTool) return;
     _runningOperitTool = true;
     try {
+      if (linuxTrial != null) {
+        final package = store.currentInstallation(installed);
+        final missing = package.missingEnvironment(package.package.environmentFor(tool.name).values);
+        if (missing.isNotEmpty) {
+          final configured = await _editOperitEnvironment(sheetContext, store, package);
+          if (configured != true || !sheetContext.mounted || !isCurrent()) return;
+        }
+      }
       final raw = await OxDialog.prompt(
         sheetContext,
         title: tool.name,
@@ -760,6 +779,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         }
         output = await OxOperitScriptRunner(store).run(
           installed, tool, decoded, linuxRun: linuxTrial,
+          manualLinuxTrial: linuxTrial != null,
         );
       } finally {
         if (linuxTrial != null && identical(_linuxTrial, linuxTrial)) {

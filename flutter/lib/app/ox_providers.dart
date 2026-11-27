@@ -1002,6 +1002,19 @@ class OxAppProviders extends ChangeNotifier {
     });
   });
 
+  Future<void> registerGrantedOperitTools(OxInstalledOperitPackage package) =>
+      _enqueueConfirmedMutation(() async {
+        final tools = operitChatTools!;
+        final current = tools.store.currentInstallation(package);
+        if (tools.missingGrantedLinuxTools(current).isEmpty) return;
+        await _saveOperitChange(package.key, package.sourceDigest, (staged) {
+          final latest = staged.store.currentInstallation(package);
+          for (final spec in staged.missingGrantedLinuxTools(latest)) {
+            staged.registry.upsert(spec);
+          }
+        });
+      });
+
   Future<void> setOperitToolPolicy(
     OxToolSpec spec, {
     bool? enabled,

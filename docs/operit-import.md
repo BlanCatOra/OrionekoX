@@ -73,9 +73,9 @@ Download/Operit2/backup/*.zip
 
 Linux 桌面支持预览和保存使用 JSON 或 HJSON 声明的独立脚本和 ToolPkg。Ox 从脚本开头的 METADATA 或 ToolPkg 的根清单读取声明。保存后可在「MCP 与技能」重新打开，查看包 ID、版本和子包工具。工具包保存在本机资料中，各 Agent 共用清单。
 
-在 Linux 上打开已保存的独立 `.js` 或 ToolPkg 子工具，点「试运行」，填入参数 JSON 后点「运行」。支持 JavaScript 计算、日期、包内 CommonJS 模块、Promise、`complete` 和 `Tools.System.sleep`。运行中可点「取消试运行」，或关闭工具包详情。脚本无法访问主机文件、环境变量、工具包配置、网络或外部程序。
+在 Linux 上打开已保存的独立 `.js` 或 ToolPkg 子工具，点「试运行」，填入参数 JSON 后点「运行」。支持 JavaScript 计算、日期、包内 CommonJS 模块、Promise、`complete` 和 `Tools.System.sleep`。运行中可点「取消试运行」，或关闭工具包详情。隔离进程可读取本次工具声明的包配置。它无法访问主机文件、系统环境变量、网络或外部程序。
 
-在工具包详情点「在对话中启用」，使用 API 服务商的 Agent 即可在普通聊天中调用该包的工具。首次启用默认逐次询问。聊天工具卡显示请求参数，批准后会把实际结果回传给模型。停用整个包可点「停用对话工具」，单个 Agent 可在自身工具设置中停用对应工具。需要必填包配置的工具在 Linux 不加入聊天；其余工具沿用试运行的参数、包内模块和资源限制。停止回复会终止该轮正在运行的脚本，替换包需重新启用。
+在工具包详情点「在对话中启用」，使用 API 服务商的 Agent 即可在普通聊天中调用该包的工具。首次启用默认逐次询问。聊天工具卡显示请求参数，批准后会把实际结果回传给模型。停用整个包可点「停用对话工具」，单个 Agent 可在自身工具设置中停用对应工具。有配置项时，进入「工具包配置」填写并保存。试运行可通过 `getEnv(key)` 读取当前工具已保存的配置。在需要用于聊天的字段旁开启「允许聊天工具读取」，工具生成的结果将随对话发给模型。本机工具日志仅记录这次调用的状态。缺少必填值或其读取授权时，受影响的工具不会出现在模型清单中。停止回复会终止该轮正在运行的脚本，替换包需重新启用。
 
 例如，在「时间」工具包中试运行 `format_time`，保留默认参数 `{}`，即可查看当前日期和 12 小时、24 小时两种时间格式。[Operit 时间工具](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/time.js)
 
@@ -85,7 +85,7 @@ Linux 桌面支持预览和保存使用 JSON 或 HJSON 声明的独立脚本和 
 
 Android 上，已保存的独立 `.js` 工具与 `.toolpkg` 子包工具支持「试运行」和「在对话中启用」。Ox 按 ToolPkg 清单加载子包脚本。工具支持 `async/await`，可通过 `return`、`complete` 或 Promise 返回结果，延迟操作可用 `Tools.System.sleep(seconds)`。通过 API Provider 对话时，模型可以选择已启用的工具，工具按当前授权策略执行，结果随对话发回。替换工具包后可重新启用新版本。
 
-工具声明了 `env` 时，打开已保存的工具包，进入「工具包配置」。必填项需要先保存值，选填项可使用包声明的默认值。配置随包的当前安装加密保存，替换版本或卸载后可重新填写。模型收到工具名称、说明和参数。工具执行时可通过 `getEnv(key)` 读取自身声明的配置，通过 `Tools.SoftwareSettings.writeEnvironmentVariable(key, value)` 更新，传入空值可清除该项。
+Android 工具声明了 `env` 时，打开已保存的工具包，进入「工具包配置」。必填项需要先保存值，选填项可使用包声明的默认值。配置随包的当前安装加密保存，替换版本或卸载后可重新填写。模型收到工具名称、说明和参数。工具执行时可通过 `getEnv(key)` 读取自身声明的配置，通过 `Tools.SoftwareSettings.writeEnvironmentVariable(key, value)` 更新，传入空值可清除该项。
 
 例如，Operit 的「楼层限制器」子包提供 `get_floor_limit` 和 `set_floor_limit`。可以先在配置中填写保留楼层数，通过「试运行」读取，再在对话中批准工具修改和核对该数字。Ox 聊天的上下文预算由「上下文压缩」管理。[上游楼层限制器示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/context_limiter_c)
 
