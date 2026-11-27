@@ -383,9 +383,11 @@ class DevicePairingTest(unittest.TestCase):
         self.start()
         self.addCleanup(self.stop)
 
-    def start(self):
+    def start(self, workspace_args=None):
+        if workspace_args is None:
+            workspace_args = ["--workdir", str(self.root), "--allow-root", str(self.root)]
         args = bridge.parse_args(["--state-dir", str(self.root / "state"), "--token=" + self.master,
-                                  "--enable-fake", "--workdir", str(self.root), "--allow-root", str(self.root)])
+                                  "--enable-fake", *workspace_args])
         self.host = bridge.Bridge(args)
         self.server = bridge.BridgeHTTPServer(("127.0.0.1", 0), self.host)
         self.port = self.server.server_address[1]
@@ -424,6 +426,49 @@ class DevicePairingTest(unittest.TestCase):
             return response.status, json.loads(raw)
         finally:
             conn.close()
+
+    def test_workspaces_exposes_only_explicit_accessible_paths_to_paired_devices(self):
+        home = self.root / "home"
+        first = home / "Current Folder"
+        one = home / "one" / "书架"
+        two = home / "two" / "书架"
+        for path in [first, one, two, one / "unlisted", home / "orionekox-harness"]:
+            path.mkdir(parents=True)
+        def get(token=None):
+            return self.req("GET", "/v1/workspaces", token=token)
+        def restart(*flags):
+            self.stop()
+            self.start(list(flags))
+        with mock.patch.object(Path, "home", return_value=home):
+            restart()
+            self.assertEqual(get(self.master), (200, {"ok": True, "workspaces": []}))
+            self.assertEqual(self.host.check_cwd(str(one)), str(one))
+            restart("--workdir", str(first))
+            self.assertEqual(get(self.master)[1]["workspaces"], [str(first)])
+            restart("--workdir", str(first), "--allow-root", str(two), "--allow-root", str(one),
+                    "--allow-root", str(two), "--allow-root", str(first), "--allow-root", str(home))
+            self.assertEqual(get()[0], 401)
+            self.assertEqual(get("incorrect")[0], 401)
+            status, phone = self.redeem(self.host.device_pairing.issue())
+            self.assertEqual(status, 201)
+            self.assertEqual(get(phone["token"]), (200, {"ok": True, "workspaces": list(map(str, (first, two, one)))}))
+            two.rmdir()
+            two.write_text("not a directory")
+            self.assertEqual(get(self.master)[1]["workspaces"], list(map(str, (first, one))))
+            self.host.device_pairing.revoke(phone["device"]["id"])
+            self.assertEqual(get(phone["token"])[0], 401)
+            restart("--workdir", str(first), "--allow-root", str(one))
+            self.assertEqual(get(self.master)[1]["workspaces"], [str(one)])
+            if os.name != "nt":
+                link = home / "linked"
+                link.symlink_to(one, target_is_directory=True)
+                control = home / "line\nfeed"
+                control.mkdir()
+                restart("--allow-root", str(link), "--allow-root", str(one), "--allow-root", str(control))
+                self.assertEqual(get(self.master)[1]["workspaces"], [str(link)])
+                link.unlink()
+                link.symlink_to(first, target_is_directory=True)
+                self.assertEqual(get(self.master)[1]["workspaces"], [str(one)])
 
     def redeem(self, code, name="手边的手机"):
         return self.req("POST", "/v1/pairing/redeem", {"code": code, "name": name})

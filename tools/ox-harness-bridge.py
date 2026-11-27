@@ -5,6 +5,7 @@ The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
     POST   /v1/pairing/redeem            {code, name} -> independent device Bearer token
+    GET    /v1/workspaces               available working directories selected by the host operator
     GET    /v1/backends                 installed CLI identifiers from PATH
     POST   /v1/backends/<id>/models     project model catalog for {cwd}
     GET    /v1/sessions/<id>/continuations?after=N  explicitly handed-off terminal turns
@@ -67,7 +68,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.29"
+BRIDGE_VERSION = "0.61.30"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -124,6 +125,7 @@ MAX_SYSTEM = 64_000
 MAX_BODY = 64 * 1024 * 1024
 SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
+WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
 STATE_DIR = Path(os.environ.get(
@@ -4568,6 +4570,24 @@ class Bridge:
                 continue
         raise ValueError(f"working directory is outside allowed roots: {path}")
 
+    def configured_workspaces(self):
+        home = Path.home().resolve()
+        seen = {home}
+        paths = []
+        for value in self.args.workspace_choices:
+            # Keep spaces, Unicode and native path separators when presenting a configured path.
+            if not value or WORKSPACE_CONTROL.search(value):
+                continue
+            try:
+                resolved = Path(self.check_cwd(value))
+            except (OSError, ValueError, RuntimeError):
+                continue
+            if resolved in seen or WORKSPACE_CONTROL.search(str(resolved)):
+                continue
+            seen.add(resolved)
+            paths.append(value if os.path.isabs(value) else str(resolved))
+        return paths
+
     def native_workspace(self, value):
         if not isinstance(value, str) or len(value) > 4096 or (value and not os.path.isabs(value)):
             raise SessionOperationError(400, "native_workspace_invalid", "use an absolute working directory")
@@ -5908,11 +5928,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(409, {"ok": False, "error": str(exc)})
             return
 
-        if self.path == "/v1/backends":
+        if self.path in ("/v1/backends", "/v1/workspaces"):
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            self.send_json(200, {"ok": True, "backends": installed_backends()})
+            if self.path == "/v1/workspaces":
+                self.send_json(200, {"ok": True, "workspaces": self.bridge.configured_workspaces()})
+            else:
+                self.send_json(200, {"ok": True, "backends": installed_backends()})
             return
         if self.path == "/v1/health":
             if not self.authorized():
@@ -6329,6 +6352,7 @@ def parse_args(argv=None):
                         help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    args.workspace_choices = [args.workdir, *(args.allow_root or [])]
     args.sync = args.sync or args.live_sync
     if (args.pair_device or args.list_devices or args.revoke_device is not None) and (
             args.print_token or args.advertise_lan or args.announce_stdio or args.stop_on_stdin_eof or args.opencode_acp):
