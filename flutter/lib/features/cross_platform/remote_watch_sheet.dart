@@ -231,8 +231,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
     final config = selected == null ? null : widget.providers.resolveHarnessConfig(selected);
     if (_agent != null &&
         (config == null ||
-            config.memoryBinding != _binding ||
-            (_reader != null && config.token != _reader!.config.token))) {
+            config.memoryBinding != _binding)) {
       _discard();
       _agent = null;
       _binding = null;

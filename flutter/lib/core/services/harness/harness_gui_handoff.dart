@@ -68,11 +68,19 @@ class OxGuiHistoryPage {
 bool _validGuiCursor(int value) => value >= 0 && value < 1000000000000;
 
 extension OxGuiHandoffTransport on OxHarnessTransport {
+  static final _ownerSession = RegExp(r'^oxs_[a-f0-9]{16}$');
+  static final _nativeSession = RegExp(r'^[A-Za-z0-9_.:@/-]{1,256}$');
+  static final _toolName = RegExp(
+    r'^[\p{L}\p{N}_][\p{L}\p{N}_.:-]{0,95}$',
+    unicode: true,
+  );
+
   Future<Map<String, dynamic>> _guiRequest(
     OxHarnessConnectionConfig config,
     String path,
     String method, {
     Map<String, dynamic>? body,
+    Map<String, String> headers = const {},
     OxHarnessCall? call,
     void Function(String)? onConnection,
   }) async {
@@ -85,6 +93,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         method,
         requestReadTimeout,
         body: body,
+        headers: headers,
         call: call,
         followRedirects: false,
         onConnection: onConnection,
@@ -138,17 +147,12 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     });
   }
 
-  Future<OxGuiShare?> publishGuiShare(
+  Future<String?> _readGuiOwnerConnection(
     OxHarnessConnectionConfig config, {
     required String bridge,
     required String nativeSession,
-    required String? title,
     required OxHarnessCall call,
   }) async {
-    if (!config.usesDesktop ||
-        !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
-      throw const OxHarnessException('请选择已建立会话的本机项目。');
-    }
     String? connection;
     final info = await readSession(
       config,
@@ -157,9 +161,30 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       call: call,
       onConnection: (binding) => connection = binding,
     );
-    if (info == null ||
-        info.nativeSession != nativeSession ||
-        nativeSession.isEmpty) {
+    return info != null &&
+            nativeSession.isNotEmpty &&
+            info.nativeSession == nativeSession
+        ? connection
+        : null;
+  }
+
+  Future<OxGuiShare?> publishGuiShare(
+    OxHarnessConnectionConfig config, {
+    required String bridge,
+    required String nativeSession,
+    required String? title,
+    required OxHarnessCall call,
+  }) async {
+    if (!config.usesDesktop || !_ownerSession.hasMatch(bridge)) {
+      throw const OxHarnessException('请选择已建立会话的本机项目。');
+    }
+    final connection = await _readGuiOwnerConnection(
+      config,
+      bridge: bridge,
+      nativeSession: nativeSession,
+      call: call,
+    );
+    if (connection == null) {
       throw const OxHarnessException('原主机会话已变更，请回到聊天核对。');
     }
     final data = await _guiRequest(
@@ -175,6 +200,48 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       },
     );
     return title == null ? null : OxGuiShare.decode(data['session']);
+  }
+
+  Future<({String title, int expiresIn})?> readGuiShareStatus(
+    OxHarnessConnectionConfig config, {
+    required String bridge,
+    required String nativeSession,
+    required OxHarnessCall call,
+  }) async {
+    if (!config.usesDesktop ||
+        !_ownerSession.hasMatch(bridge) ||
+        !_nativeSession.hasMatch(nativeSession)) {
+      return null;
+    }
+    final connection = await _readGuiOwnerConnection(
+      config,
+      bridge: bridge,
+      nativeSession: nativeSession,
+      call: call,
+    );
+    if (connection == null) return null;
+    final data = await _guiRequest(
+      config,
+      '/v1/sessions/$bridge/gui-share',
+      'GET',
+      headers: {'X-Ox-Expected-Native-Session': nativeSession},
+      call: call,
+      onConnection: (current) {
+        if (current != connection) {
+          throw const OxHarnessException('本机 Host 已变更。');
+        }
+      },
+    );
+    return switch (data) {
+      {'share': null} => null,
+      {'share': {'title': final String title, 'expires_in': final int expires}}
+          when title.isNotEmpty &&
+              title.length <= 240 &&
+              expires > 0 &&
+              expires <= 900 =>
+        (title: title, expiresIn: expires),
+      _ => throw const OxHarnessException('主机返回的共享状态无效。'),
+    };
   }
 
   void _checkGuiReceiver(
@@ -255,6 +322,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required String text,
     required OxHarnessCall call,
     required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
   }) async {
     _checkGuiReceiver(config, share);
     if (!_validGuiCursor(after) ||
@@ -303,6 +371,12 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
             partial.write(piece);
             onText(piece);
           },
+          onEvent: onEvent == null
+              ? null
+              : (event) {
+                  final progress = _safeGuiProgress(event);
+                  if (progress != null) onEvent(progress);
+                },
           onDone: (text, _) =>
               answer = text.isEmpty ? partial.toString() : text,
           onError: (_) {},
@@ -333,5 +407,26 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     } finally {
       client.close(force: true);
     }
+  }
+
+  static OxHarnessEvent? _safeGuiProgress(OxHarnessEvent event) {
+    final raw = <String, dynamic>{
+      'type': event.type,
+      'session_id': event.sessionId,
+      'event_seq': event.raw['event_seq'],
+    };
+    switch (event.type) {
+      case 'thinking':
+        if (event.raw['text'] case final String text) raw['text'] = text;
+      case 'tool_call':
+      case 'tool_result':
+        if (_toolName.hasMatch(event.name)) raw['name'] = event.name;
+        if (event.type == 'tool_result') raw['is_error'] = event.isError;
+      case 'permission':
+        break;
+      default:
+        return null;
+    }
+    return OxHarnessEvent(Map.unmodifiable(raw));
   }
 }

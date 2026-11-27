@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'remote_watch_reader.dart';
+import 'remote_watch_reading.dart';
 import 'remote_watch_sheet.dart';
 
 Future<void> showDesktopContinuation(
@@ -270,6 +273,9 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   OxDesktopTarget? _target;
   AppLifecycleState? _lifecycle;
   ({OxDesktopTarget target, bool gap, String? liveView})? _notice;
+  OxRemoteWatchReader? _localReply;
+  String? _localTurn;
+  bool _expandedReply = false;
 
   void _setNotice(({OxDesktopTarget target, bool gap, String? liveView})? next) {
     if (mounted && next != _notice) setState(() => _notice = next);
@@ -296,23 +302,22 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
         widget.desktopFocus.value ??
             (_lifecycle == null || _lifecycle == AppLifecycleState.resumed),
     };
-    final target = visible && chat.desktopAutoReceiveConfigured
-        ? chat.desktopTarget
-        : null;
-    final next = target != null && chat.desktopSyncEnabled(target)
-        ? target
-        : null;
+    final next = visible ? chat.autoReceiveDesktopTarget : null;
     if (next == _target) return;
     _timer?.cancel();
     _call?.cancel();
     _target = next;
+    _clearLocalReply();
     _setNotice(null);
     if (next != null) _timer = Timer(Duration.zero, () => _poll(next));
   }
 
   Future<void> _poll(OxDesktopTarget target) async {
     if (!mounted || _target != target) return;
-    var delay = const Duration(seconds: 5);
+    final local = target.endpoint == oxDesktopHarnessEndpoint;
+    var delay = local
+        ? const Duration(milliseconds: 1200)
+        : const Duration(seconds: 5);
     var pollAgain = true;
     final call = _call = OxHarnessCall();
     try {
@@ -327,29 +332,69 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
       if (!mounted || call.isCancelled || _target != target) return;
       if (!handoff.page.supportsSync ||
           !widget.chat.desktopSyncMatches(handoff)) {
+        _clearLocalReply();
+        _setNotice(null);
         pollAgain = false;
         return;
       }
       if (handoff.page.hasGap) {
+        _clearLocalReply();
         _setNotice((target: target, gap: true, liveView: null));
         pollAgain = false;
         return;
       }
       final running = handoff.page.turns.any((turn) => !turn.isTerminal);
-      _setNotice(running ? (target: target, gap: false, liveView: handoff.page.turns.last.liveView) : null);
-      if (running) delay = const Duration(seconds: 2);
       if (handoff.page.nextAfter > handoff.page.after) {
         await widget.chat.importDesktopContinuation(handoff, automatic: true);
         if (handoff.page.hasMore) delay = const Duration(milliseconds: 250);
       }
+      if (!mounted || call.isCancelled || _target != target) return;
+      if (running && !local && !handoff.page.hasMore) {
+        delay = const Duration(seconds: 2);
+      }
+      if (local) {
+        if (running) {
+          _watchLocalReply(handoff);
+        } else {
+          _clearLocalReply();
+        }
+      }
+      _setNotice(running ? (target: target, gap: false, liveView: handoff.page.turns.last.liveView) : null);
     } catch (_) {
-      if (mounted && !call.isCancelled && _target == target) _setNotice(null);
+      if (mounted && !call.isCancelled && _target == target && _localReply == null) {
+        _setNotice(null);
+      }
       delay = const Duration(seconds: 30);
     } finally {
       if (pollAgain && mounted && !call.isCancelled && _target == target) {
         _timer = Timer(delay, () => _poll(target));
       }
     }
+  }
+
+  void _watchLocalReply(OxDesktopHandoff handoff) {
+    final turn = handoff.page.turns.last.turnId;
+    if (_localTurn == turn) return;
+    _clearLocalReply();
+    final reader = OxRemoteWatchReader.fromStream(
+      ({required after, required call, required onConnected, required onEvent}) =>
+          widget.chat.readLocalHandoffReply(
+            handoff, after: after, call: call, onConnected: onConnected, onEvent: onEvent,
+          ),
+    );
+    setState(() {
+      _localReply = reader;
+      _localTurn = turn;
+    });
+    reader.start();
+  }
+
+  void _clearLocalReply() {
+    final reply = _localReply;
+    _localReply = null;
+    _localTurn = null;
+    _expandedReply = false;
+    reply?.dispose();
   }
 
   @override
@@ -362,6 +407,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   void dispose() {
     _timer?.cancel();
     _call?.cancel();
+    _clearLocalReply();
     widget.desktopFocus.removeListener(_update);
     widget.chat.removeListener(_update);
     widget.providers.removeListener(_update);
@@ -377,13 +423,17 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
     }
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final local = notice.target.endpoint == oxDesktopHarnessEndpoint;
+    if (_localReply case final reply? when local && !notice.gap) {
+      return _liveLocalReply(reply);
+    }
     return Padding(
       padding: EdgeInsets.only(bottom: t.spacing.sm),
       child: Align(
         alignment: Alignment.centerLeft,
         child: notice.gap
             ? OxButton(
-                label: '部分电脑记录已过期 · 查看',
+                label: local ? '部分手机记录已过期 · 查看' : '部分电脑记录已过期 · 查看',
                 icon: Icons.history_rounded,
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
@@ -402,7 +452,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
             : Semantics(
                 liveRegion: true,
                 child: OxStreamingStatusPill(
-                  statusLabel: '电脑正在回复',
+                  statusLabel: local ? '手机正在回复' : '电脑正在回复',
                   backgroundColor: c.surfaceSubtle,
                   borderColor: c.borderSubtle,
                   accentColor: c.brandPrimary,
@@ -410,6 +460,59 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
                   labelStyle: t.typography.label,
                 ),
               ),
+      ),
+    );
+  }
+
+  Widget _liveLocalReply(OxRemoteWatchReader reader) {
+    final t = OxThemeScope.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: t.spacing.sm),
+      child: OxCard(
+        padding: EdgeInsets.symmetric(horizontal: t.spacing.md),
+        child: OxAnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _expandedReply
+              ? SizedBox(
+                  height: (MediaQuery.sizeOf(context).height * 0.36).clamp(0, 240).toDouble(),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
+                    child: OxRemoteWatchReading(
+                      key: ObjectKey(reader),
+                      reader: reader,
+                      owner: '手机续聊',
+                      exitLabel: '收起',
+                      onExit: () => setState(() => _expandedReply = false),
+                    ),
+                  ),
+                )
+              : Row(
+                  children: [
+                    Icon(Icons.phone_android_rounded, color: t.colors.contentSecondary, size: 18),
+                    SizedBox(width: t.spacing.sm),
+                    Expanded(
+                      child: ListenableBuilder(
+                        listenable: reader,
+                        builder: (context, _) => Text(
+                          reader.answer.isEmpty
+                              ? (reader.finished ? reader.status : '手机正在回复')
+                              : reader.answer,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.body,
+                        ),
+                      ),
+                    ),
+                    OxIconButton(
+                      icon: Icons.expand_more_rounded,
+                      semanticLabel: '展开手机回复',
+                      onPressed: () => setState(() => _expandedReply = true),
+                    ),
+                  ],
+                ),
+        ),
       ),
     );
   }

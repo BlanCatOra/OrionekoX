@@ -14,11 +14,13 @@ class OxRemoteWatchReading extends StatefulWidget {
     required this.reader,
     required this.owner,
     required this.onExit,
+    this.exitLabel = '退出观看',
   });
 
   final OxRemoteWatchReader reader;
   final String owner;
   final VoidCallback onExit;
+  final String exitLabel;
 
   @override
   State<OxRemoteWatchReading> createState() => _OxRemoteWatchReadingState();
@@ -131,7 +133,7 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
                     onPressed: reader.start,
                   ),
                 OxButton(
-                  label: '退出观看',
+                  label: widget.exitLabel,
                   size: OxButtonSize.compact,
                   tone: OxButtonTone.secondary,
                   onPressed: widget.onExit,

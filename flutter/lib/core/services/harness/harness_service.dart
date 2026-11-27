@@ -193,6 +193,31 @@ class OxHarnessService {
     );
   }
 
+  Future<({String title, int expiresIn})?> readGuiShareStatus(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    required OxHarnessCall call,
+  }) async {
+    if (!config.usesDesktop || expectedNative.isEmpty) return null;
+    final record = await _sessions.read(owner, config);
+    call.throwIfCancelled();
+    if (record.nativeSession != expectedNative) return null;
+    final bridge = record.bridge;
+    final status = await _transport.readGuiShareStatus(
+      config,
+      bridge: bridge,
+      nativeSession: expectedNative,
+      call: call,
+    );
+    if (status == null) return null;
+    final current = await _sessions.read(owner, config);
+    call.throwIfCancelled();
+    return current.bridge == bridge && current.nativeSession == expectedNative
+        ? status
+        : null;
+  }
+
   Future<List<OxGuiShare>> listGuiShares(
     OxHarnessConnectionConfig config, {required OxHarnessCall call}
   ) => _transport.listGuiShares(config, call: call);
@@ -203,11 +228,23 @@ class OxHarnessService {
   }) => _transport.readGuiHistory(config, share, after: after, call: call);
 
   Future<String> continueGuiShare(
-    OxHarnessConnectionConfig config, OxGuiShare share, {
-    required int after, required String turnId, required String text,
-    required OxHarnessCall call, required void Function(String) onText,
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required int after,
+    required String turnId,
+    required String text,
+    required OxHarnessCall call,
+    required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
   }) => _transport.continueGuiShare(
-    config, share, after: after, turnId: turnId, text: text, call: call, onText: onText,
+    config,
+    share,
+    after: after,
+    turnId: turnId,
+    text: text,
+    call: call,
+    onText: onText,
+    onEvent: onEvent,
   );
 
   Future<void> decidePermission(
@@ -375,6 +412,31 @@ class OxHarnessService {
     required Map<String, String> rows,
   }) =>
       _sessions.acknowledgeContinuations(config, owner, page: page, rows: rows);
+
+  Future<void> readLocalHandoffReply(
+    OxHarnessConnectionConfig config,
+    String owner,
+    OxHarnessContinuationPage page, {
+    required int after,
+    required OxHarnessCall call,
+    required void Function() onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) async {
+    final turn = page.turns.lastOrNull;
+    if (!config.usesDesktop || !page.belongsTo(owner, config.memoryBinding) ||
+        turn == null || turn.isTerminal) {
+      throw const OxWatchException('当前对话没有可观看的手机轮次。');
+    }
+    final record = await _sessions.read(owner, config);
+    call.throwIfCancelled();
+    if (record.bridge != page.bridge || record.nativeSession != page.nativeSession) {
+      throw const OxWatchException('原主机会话已变更。');
+    }
+    await _transport.readLocalHandoffReply(
+      config, bridge: page.bridge, native: page.nativeSession, turn: turn.turnId,
+      after: after, call: call, onConnected: onConnected, onEvent: onEvent,
+    );
+  }
 
   Future<OxHarnessTerminalPreview> previewTerminalSession(
     OxHarnessConnectionConfig config,

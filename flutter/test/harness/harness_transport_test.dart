@@ -1302,6 +1302,112 @@ void main() {
     });
   });
 
+  test('手机接续仅在顺序和别名吻合时交付公开进度', () async {
+    const alias = 'oxg_0123456789abcdef0123456789abcdef';
+    const turn = '0123456789abcdef0123456789abcdef';
+    final share = OxGuiShare(
+      id: alias,
+      title: '文稿',
+      harness: 'claude',
+      model: '',
+      receipt: List.filled(43, 'a').join(),
+      after: 0,
+      expiresIn: 900,
+    );
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var firstAlias = alias;
+    var firstSeq = 1;
+    server.listen((request) async {
+      await request.drain<void>();
+      final reply = request.response;
+      reply.headers.set('x-ox-turn-id', turn);
+      reply.headers.contentType = ContentType(
+        'application',
+        'x-ndjson',
+        charset: 'utf-8',
+      );
+      final rows = [
+        {'type': 'thinking', 'text': '正在核对', 'system': 'private-profile'},
+        {
+          'type': 'tool_call',
+          'name': 'workspace.读取',
+          'arguments': 'private-args',
+        },
+        {
+          'type': 'tool_result',
+          'name': 'workspace.读取',
+          'is_error': true,
+          'content': 'private-result',
+        },
+        {'type': 'tool_call', 'name': '/private/name', 'id': 'tool-private'},
+        {
+          'type': 'permission',
+          'approval_id': 'private-id',
+          'detail': 'private-detail',
+        },
+        {'type': 'text', 'text': '正文'},
+        {'type': 'done', 'text': '正文'},
+      ];
+      for (final (index, row) in rows.indexed) {
+        reply.writeln(
+          jsonEncode({
+            'session_id': index == 0 ? firstAlias : alias,
+            'event_seq': index == 0 ? firstSeq : index + 1,
+            ...row,
+          }),
+        );
+      }
+      await reply.close();
+    });
+    final config = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: 'http://127.0.0.1:${server.port}',
+      token: 'test-device',
+    );
+    final transport = OxHarnessTransport();
+    final events = <OxHarnessEvent>[], texts = <String>[];
+    Future<String> send() => transport.continueGuiShare(
+      config,
+      share,
+      after: 0,
+      turnId: turn,
+      text: '继续',
+      call: OxHarnessCall(),
+      onText: texts.add,
+      onEvent: events.add,
+    );
+    expect(await send(), '正文');
+    expect(texts, ['正文']);
+    expect(events.map((event) => event.raw), [
+      {'session_id': alias, 'event_seq': 1, 'type': 'thinking', 'text': '正在核对'},
+      {
+        'session_id': alias,
+        'event_seq': 2,
+        'type': 'tool_call',
+        'name': 'workspace.读取',
+      },
+      {
+        'session_id': alias,
+        'event_seq': 3,
+        'type': 'tool_result',
+        'name': 'workspace.读取',
+        'is_error': true,
+      },
+      {'session_id': alias, 'event_seq': 4, 'type': 'tool_call'},
+      {'session_id': alias, 'event_seq': 5, 'type': 'permission'},
+    ]);
+    events.clear();
+    texts.clear();
+    firstAlias = 'oxg_other';
+    await expectLater(send(), throwsA(isA<OxHarnessException>()));
+    firstAlias = alias;
+    firstSeq = 2;
+    await expectLater(send(), throwsA(isA<OxHarnessException>()));
+    expect(events, isEmpty);
+    expect(texts, isEmpty);
+  });
+
   group('NDJSON 解析与传输的衔接', () {
     test('分片 UTF-8 在多事件流中保持完整', () async {
       final recorder = _Recorder();

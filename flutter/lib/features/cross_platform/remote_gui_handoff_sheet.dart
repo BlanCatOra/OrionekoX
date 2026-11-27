@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_motion/ox_motion.dart';
 
 import 'remote_harness_agents.dart';
 
@@ -28,11 +29,18 @@ class OxRemoteGuiHandoffSheet extends StatefulWidget {
 }
 
 typedef _Submission = ({String id, String text, int after});
+typedef _ToolActivity = ({String name, bool? failed});
+
+enum _Disclosure { thinking, tools }
 
 class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   final _input = TextEditingController();
+  final _timeline = ScrollController(keepScrollOffset: false);
   final _reply = StringBuffer();
+  final _thinking = StringBuffer();
+  final _tools = <_ToolActivity>[];
   String? _agentId, _notice;
+  String? _turnStatus;
   OxHarnessConnectionConfig? _config;
   OxHarnessCall? _call;
   List<OxGuiShare>? _shares;
@@ -41,7 +49,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   int _nextAfter = 0;
   int? _sendAfter;
   _Submission? _submission;
+  _Disclosure? _disclosure;
   bool _sent = false;
+  bool _permission = false;
+  bool _following = true;
+  bool _canReturnToLatest = false;
+  bool _scrollScheduled = false;
+  bool _jumping = false;
 
   List<OxAgentSummary> get _agents =>
       remoteHarnessAgents(widget.providers, requireAuth: true);
@@ -53,6 +67,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   void initState() {
     super.initState();
     widget.providers.addListener(_configurationChanged);
+    _timeline.addListener(_positionChanged);
   }
 
   @override
@@ -60,6 +75,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     widget.providers.removeListener(_configurationChanged);
     _detach();
     _input.dispose();
+    _timeline.dispose();
     super.dispose();
   }
 
@@ -75,6 +91,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     _turns = const [];
     _nextAfter = 0;
     _sendAfter = null;
+    _following = true;
+    _canReturnToLatest = false;
     _clearSubmission();
     _input.clear();
     _notice = null;
@@ -83,7 +101,86 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   void _clearSubmission() {
     _submission = null;
     _sent = false;
+    _clearTurnProgress();
+  }
+
+  void _clearTurnProgress() {
     _reply.clear();
+    _thinking.clear();
+    _tools.clear();
+    _turnStatus = null;
+    _permission = false;
+    _disclosure = null;
+  }
+
+  void _receiveProgress(OxHarnessCall call, OxHarnessEvent event) {
+    if (!_current(call) || _sent) return;
+    switch (event.type) {
+      case 'status' when event.state == 'thinking' || event.state == 'working':
+        if (_turnStatus != event.state) {
+          setState(() => _turnStatus = event.state);
+        }
+      case 'thinking':
+        setState(() {
+          _turnStatus = 'thinking';
+          _thinking.write(event.text);
+        });
+      case 'tool_call':
+        setState(() => _tools.add((name: event.name, failed: null)));
+      case 'tool_result':
+        setState(() {
+          final index = _tools.indexWhere(
+            (tool) => tool.name == event.name && tool.failed == null,
+          );
+          final result = (name: event.name, failed: event.isError);
+          if (index < 0) {
+            _tools.add(result);
+          } else {
+            _tools[index] = result;
+          }
+        });
+      case 'permission':
+        if (!_permission) setState(() => _permission = true);
+    }
+  }
+
+  void _positionChanged() {
+    if (_jumping || !_timeline.hasClients) return;
+    final position = _timeline.position;
+    if (!position.hasContentDimensions) return;
+    _following = position.extentAfter <= 2;
+    _scheduleFollow();
+  }
+
+  void _scheduleFollow() {
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollScheduled = false;
+      if (!mounted || _share == null || !_timeline.hasClients) return;
+      final position = _timeline.position;
+      if (!position.hasContentDimensions) return;
+      if (_following &&
+          !position.isScrollingNotifier.value &&
+          position.extentAfter > 0) {
+        _jumping = true;
+        try {
+          position.jumpTo(position.maxScrollExtent);
+        } finally {
+          _jumping = false;
+        }
+      }
+      final canReturn = position.extentAfter > 2;
+      if (canReturn != _canReturnToLatest) {
+        setState(() => _canReturnToLatest = canReturn);
+      }
+    });
+  }
+
+  void _returnToLatest() {
+    FocusScope.of(context).unfocus();
+    setState(() => _following = true);
+    _scheduleFollow();
   }
 
   void _configurationChanged() {
@@ -238,7 +335,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     FocusScope.of(context).unfocus();
     setState(() {
       _submission = submission;
-      _reply.clear();
+      _clearTurnProgress();
+      _following = true;
     });
     await _request((config, call) async {
       final answer = await widget.providers.harnessService.continueGuiShare(
@@ -249,8 +347,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
         text: submission.text,
         call: call,
         onText: (chunk) {
-          if (_current(call)) setState(() => _reply.write(chunk));
+          if (_current(call) && !_sent) setState(() => _reply.write(chunk));
         },
+        onEvent: (event) => _receiveProgress(call, event),
       );
       if (!_current(call)) return;
       setState(() {
@@ -307,7 +406,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
             selected: agent.id == _agentId,
             onTap: () async => _chooseAgent(agent),
           ),
-        if (_busy) const LinearProgressIndicator(),
+        if (_busy) _status(context, '正在读取共享聊天…'),
         if (_notice case final notice?) _status(context, notice),
         if (_shares?.isEmpty == true) _status(context, '电脑当前没有分享的聊天。'),
         for (final share in _shares ?? <OxGuiShare>[])
@@ -337,14 +436,14 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     final t = OxThemeScope.of(context);
     final submission = _submission;
     final reply = _reply.toString();
+    final thinking = _thinking.toString();
+    final hasProgress =
+        thinking.trim().isNotEmpty || _tools.isNotEmpty || _permission;
+    _scheduleFollow();
     final history = [
-      if (submission != null) ...[
-        if (reply.isNotEmpty) _message(context, '电脑回复', reply),
-        if (!_turns.any((turn) => turn.turnId == submission.id))
-          _message(context, '你', submission.text),
-      ],
-      for (final turn in _turns.reversed)
+      for (final turn in _turns)
         Column(
+          key: ValueKey(turn.turnId),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (turn.userText.isNotEmpty) _message(context, '你', turn.userText),
@@ -353,6 +452,24 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
             if (!turn.isTerminal) _status(context, '电脑正在回复。'),
             if (turn.isTerminal && turn.status != 'completed')
               _status(context, '这轮未完成。'),
+          ],
+        ),
+      if (submission != null)
+        Column(
+          key: ValueKey('pending:${submission.id}'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!_turns.any((turn) => turn.turnId == submission.id))
+              _message(context, '你', submission.text),
+            if (hasProgress) _progress(context, thinking),
+            if (reply.isNotEmpty)
+              _message(context, '电脑回复', reply, live: true)
+            else if (!hasProgress && _busy && !_sent)
+              _status(context, switch (_turnStatus) {
+                'thinking' => '正在思考…',
+                'working' => '正在处理…',
+                _ => '等待回复…',
+              }),
           ],
         ),
       if (_turns.isEmpty && submission == null && _sendAfter != null)
@@ -373,31 +490,33 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     final composer = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_busy) const LinearProgressIndicator(),
+        if (_busy && (submission == null || _sent)) _status(context, '正在读取历史…'),
         if (_notice case final notice?) _status(context, notice),
-        OxTextField(
-          label: '下一条消息',
-          controller: _input,
-          enabled: !_busy && _submission == null,
-          maxLines: 3,
-          minLines: 1,
-          onChanged: (_) => setState(() {}),
-        ),
-        SizedBox(height: t.spacing.sm),
+        if (submission == null) ...[
+          OxTextField(
+            label: '下一条消息',
+            controller: _input,
+            enabled: !_busy,
+            maxLines: 3,
+            minLines: 1,
+            onChanged: (_) => setState(() {}),
+          ),
+          SizedBox(height: t.spacing.sm),
+        ],
         Wrap(
           spacing: t.spacing.sm,
           runSpacing: t.spacing.xs,
           children: [
-            OxButton(
-              label: _retry && !_busy ? '重试发送' : '发送',
-              onPressed:
-                  !_busy &&
-                      !_sent &&
-                      (_retry || _sendAfter != null) &&
-                      _input.text.trim().isNotEmpty
-                  ? _send
-                  : null,
-            ),
+            if (submission == null || _retry && !_busy)
+              OxButton(
+                label: _retry ? '重试发送' : '发送',
+                onPressed:
+                    !_busy &&
+                        (_retry || _sendAfter != null) &&
+                        _input.text.trim().isNotEmpty
+                    ? _send
+                    : null,
+              ),
             OxButton(
               label: '刷新历史',
               tone: OxButtonTone.ghost,
@@ -422,33 +541,128 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     );
     return LayoutBuilder(
       builder: (context, bounds) {
-        if (bounds.maxHeight < 340 ||
-            MediaQuery.textScalerOf(context).scale(16) > 22) {
-          return ListView(
-            primary: false,
-            reverse: true,
-            key: ValueKey(share.id),
-            children: [composer, heading, ...history],
-          );
-        }
+        final compact =
+            bounds.maxHeight < 340 ||
+            MediaQuery.textScalerOf(context).scale(16) > 22;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            heading,
+            if (!compact) heading,
             Expanded(
-              child: ListView(
-                primary: false,
-                reverse: true,
-                key: ValueKey(share.id),
-                children: history,
+              key: const ValueKey('handoff-timeline'),
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (notification) {
+                  if (notification.depth == 0) _scheduleFollow();
+                  return false;
+                },
+                child: ListView(
+                  primary: false,
+                  key: ValueKey(share.id),
+                  controller: _timeline,
+                  padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
+                  children: [
+                    if (compact) heading,
+                    ...history,
+                    if (compact) composer,
+                  ],
+                ),
               ),
             ),
-            composer,
+            if (_canReturnToLatest)
+              Align(
+                alignment: Alignment.centerRight,
+                child: OxButton(
+                  label: '回到最新',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.ghost,
+                  onPressed: _returnToLatest,
+                ),
+              ),
+            if (!compact) composer,
           ],
         );
       },
     );
   }
+
+  Widget _progress(BuildContext context, String thinking) {
+    final t = OxThemeScope.of(context);
+    Widget disclosure(
+      _Disclosure kind,
+      String title,
+      Widget body, {
+      String? subtitle,
+    }) {
+      final open = _disclosure == kind;
+      return OxElasticAccordion(
+        title: title,
+        subtitle: open ? null : subtitle,
+        expanded: open,
+        onToggle: () => setState(() {
+          _following = false;
+          _disclosure = open ? null : kind;
+        }),
+        titleStyle: t.typography.label,
+        subtitleStyle: t.typography.bodyMuted,
+        chevronColor: t.colors.contentSecondary,
+        bodyPadding: EdgeInsets.only(bottom: t.spacing.sm),
+        headerPadding: EdgeInsets.symmetric(vertical: t.spacing.md),
+        body: body,
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (thinking.trim().isNotEmpty)
+          disclosure(
+            _Disclosure.thinking,
+            '公开思考',
+            _LiveText(
+              text: thinking,
+              style: t.typography.bodyMuted,
+              onSelect: () => _following = false,
+            ),
+          ),
+        if (_tools.isNotEmpty)
+          disclosure(
+            _Disclosure.tools,
+            '工具动态 · ${_tools.length}',
+            subtitle: '${_toolName(_tools.last)} · ${_toolState(_tools.last)}',
+            Column(
+              children: [
+                for (final tool in _tools)
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _toolName(tool),
+                            style: t.typography.body,
+                          ),
+                        ),
+                        SizedBox(width: t.spacing.sm),
+                        Text(_toolState(tool), style: t.typography.bodyMuted),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (_permission) _status(context, '请在电脑处理审批。'),
+      ],
+    );
+  }
+
+  String _toolName(_ToolActivity tool) =>
+      tool.name.isEmpty ? '工具调用' : tool.name;
+
+  String _toolState(_ToolActivity tool) => switch (tool.failed) {
+    true => '失败',
+    false => '已完成',
+    null => '运行中',
+  };
 
   Widget _status(BuildContext context, String text) {
     final t = OxThemeScope.of(context);
@@ -461,7 +675,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     );
   }
 
-  Widget _message(BuildContext context, String label, String text) {
+  Widget _message(
+    BuildContext context,
+    String label,
+    String text, {
+    bool live = false,
+  }) {
     final t = OxThemeScope.of(context);
     return Padding(
       padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
@@ -469,9 +688,92 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: t.typography.label),
-          SelectableText(text, style: t.typography.resolvedBodyReading),
+          if (live)
+            _LiveText(
+              text: text,
+              style: t.typography.resolvedBodyReading,
+              onSelect: () => _following = false,
+            )
+          else
+            SelectableText(text, style: t.typography.resolvedBodyReading),
         ],
       ),
     );
   }
+}
+
+/// 流式增量追加时保留用户正在阅读或复制的选区。
+class _LiveText extends StatefulWidget {
+  const _LiveText({
+    required this.text,
+    required this.style,
+    required this.onSelect,
+  });
+
+  final String text;
+  final TextStyle style;
+  final VoidCallback onSelect;
+
+  @override
+  State<_LiveText> createState() => _LiveTextState();
+}
+
+class _LiveTextState extends State<_LiveText> {
+  late final _controller = TextEditingController(text: widget.text);
+  TextSelection? _lastSelection;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_selectionChanged);
+  }
+
+  void _selectionChanged() {
+    final selection = _controller.selection;
+    if (_lastSelection != selection &&
+        selection.isValid &&
+        !selection.isCollapsed) {
+      widget.onSelect();
+    }
+    _lastSelection = selection;
+  }
+
+  @override
+  void didUpdateWidget(_LiveText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text == oldWidget.text) return;
+    final selection = _controller.selection;
+    final keepSelection =
+        selection.isValid &&
+        selection.end <= oldWidget.text.length &&
+        selection.end <= widget.text.length &&
+        widget.text.startsWith(
+          oldWidget.text.substring(selection.start, selection.end),
+          selection.start,
+        );
+    _controller.value = TextEditingValue(
+      text: widget.text,
+      selection: keepSelection
+          ? selection
+          : const TextSelection.collapsed(offset: -1),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _controller,
+    readOnly: true,
+    showCursor: false,
+    keyboardType: TextInputType.none,
+    decoration: null,
+    maxLines: null,
+    scrollPadding: EdgeInsets.zero,
+    style: widget.style,
+  );
 }

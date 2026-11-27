@@ -35,25 +35,27 @@ class OxWatchEvent {
     unicode: true,
   );
 
-  static OxWatchEvent decode(List<int> line) {
+  static OxWatchEvent decode(List<int> line, {String? bridge}) {
     final Object? raw;
     try {
       raw = utf8.decoder.fuse(json.decoder).convert(line);
     } on FormatException {
       throw const OxWatchException('主机返回的观看记录无法读取。');
     }
+    final sequence = raw is Map ? raw[bridge == null ? 'seq' : 'event_seq'] : null;
     if (raw is! Map ||
-        raw['seq'] is! int ||
-        (raw['seq'] as int) < 1 ||
+        sequence is! int ||
+        sequence < 1 ||
+        (bridge != null && raw['session_id'] != bridge) ||
         raw['type'] is! String) {
       throw const OxWatchException('主机返回的观看记录缺少有效序号或类型。');
     }
     final kind = switch (raw['type']) {
-      'text' => OxWatchEventKind.text,
+      'text' || 'delta' => OxWatchEventKind.text,
       'thinking' => OxWatchEventKind.thinking,
       'tool_call' => OxWatchEventKind.toolCall,
       'tool_result' => OxWatchEventKind.toolResult,
-      'permission' => OxWatchEventKind.permission,
+      'permission' || 'permission_request' => OxWatchEventKind.permission,
       'done' => OxWatchEventKind.done,
       'error' => OxWatchEventKind.error,
       _ => OxWatchEventKind.update,
@@ -66,7 +68,7 @@ class OxWatchEvent {
         kind == OxWatchEventKind.toolCall ||
         kind == OxWatchEventKind.toolResult;
     return OxWatchEvent(
-      raw['seq'] as int,
+      sequence,
       kind,
       text: carriesText && raw['text'] is String ? raw['text'] as String : '',
       name:
@@ -75,7 +77,8 @@ class OxWatchEvent {
               _publicToolName.hasMatch(raw['name'] as String)
           ? raw['name'] as String
           : '',
-      failed: kind == OxWatchEventKind.toolResult && raw['failed'] == true,
+      failed: kind == OxWatchEventKind.toolResult &&
+          raw[bridge == null ? 'failed' : 'is_error'] == true,
     );
   }
 }
@@ -256,60 +259,112 @@ extension OxWatchTransport on OxHarnessTransport {
         followRedirects: false,
       );
       await _checkWatchStatus(response, source: false, call: call);
-      if (response.headers.contentType?.mimeType != 'application/x-ndjson') {
-        throw const OxWatchException('此 Host 未返回观看流，请检查主机版本。');
-      }
-      onConnected();
-      var seen = after;
-      var ended = false;
-      final line = BytesBuilder(copy: false);
-      void append(List<int> chunk, int start, int end) {
-        if (line.length + end - start > 8 * 1024 * 1024) {
-          throw const OxWatchException('单条观看记录超过显示上限。');
-        }
-        if (end > start) {
-          line.add(
-            chunk is Uint8List
-                ? Uint8List.sublistView(chunk, start, end)
-                : chunk.sublist(start, end),
-          );
-        }
-      }
-
-      void consume() {
-        final bytes = line.takeBytes();
-        if (bytes.isEmpty || bytes.length == 1 && bytes.first == 13) return;
-        final event = OxWatchEvent.decode(bytes);
-        if (event.seq <= seen) return;
-        if (event.seq != seen + 1) {
-          throw const OxWatchException('观看记录缺少连续序号，无法完整续看本轮。');
-        }
-        onEvent(event);
-        seen = event.seq;
-        ended = event.terminal;
-      }
-
-      await _readStream(
-        response,
-        turnReadTimeout,
-        call: call,
-        onChunk: (bytes) {
-          var start = 0;
-          for (var i = 0; i < bytes.length; i++) {
-            if (bytes[i] != 10) continue;
-            append(bytes, start, i);
-            consume();
-            if (ended) return false;
-            start = i + 1;
-          }
-          append(bytes, start, bytes.length);
-          return true;
-        },
-      );
-      // 断开时未换行的半条记录留给下次从 seen 之后重读。
-      if (!ended) throw const HttpException('观看连接中断');
+      await _readWatchEvents(response, after, call, onConnected, onEvent);
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<void> readLocalHandoffReply(
+    OxHarnessConnectionConfig config, {
+    required String bridge,
+    required String native,
+    required String turn,
+    required int after,
+    required OxHarnessCall call,
+    required void Function() onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) async {
+    if (!config.usesDesktop || !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge) ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(turn) || after < 0) {
+      throw const OxWatchException('当前对话缺少有效的本机轮次。');
+    }
+    String? connection;
+    final session = await readSession(
+      config, bridge, call: call, verifyContinuation: true,
+      onConnection: (value) => connection = value,
+    );
+    if (native.isEmpty || session?.nativeSession != native) {
+      throw const OxWatchException('原主机会话已变更。');
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client, config, '/v1/sessions/$bridge/turns/$turn?after=$after',
+        'GET', requestReadTimeout, call: call, followRedirects: false,
+        onConnection: (value) {
+          if (connection != value) throw const OxWatchException('本机 Host 已变更。');
+        },
+      );
+      if (response.statusCode == 404 || response.statusCode == 409) {
+        throw const OxWatchException('本轮流式记录已过期，可以接收已保存的问答。');
+      }
+      if (response.statusCode != 200 || response.headers.value('x-ox-turn-id') != turn) {
+        throw const OxWatchException('主机未确认该轮回复。');
+      }
+      await _readWatchEvents(response, after, call, onConnected, onEvent, bridge: bridge);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _readWatchEvents(
+    HttpClientResponse response,
+    int after,
+    OxHarnessCall call,
+    void Function() onConnected,
+    void Function(OxWatchEvent) onEvent, {
+    String? bridge,
+  }) async {
+    if (response.headers.contentType?.mimeType != 'application/x-ndjson') {
+      throw const OxWatchException('此 Host 未返回观看流，请检查主机版本。');
+    }
+    onConnected();
+    var seen = after;
+    var ended = false;
+    final line = BytesBuilder(copy: false);
+    void append(List<int> chunk, int start, int end) {
+      if (line.length + end - start > 8 * 1024 * 1024) {
+        throw const OxWatchException('单条观看记录超过显示上限。');
+      }
+      if (end > start) {
+        line.add(
+          chunk is Uint8List
+              ? Uint8List.sublistView(chunk, start, end)
+              : chunk.sublist(start, end),
+        );
+      }
+    }
+
+    void consume() {
+      final bytes = line.takeBytes();
+      if (bytes.isEmpty || bytes.length == 1 && bytes.first == 13) return;
+      final event = OxWatchEvent.decode(bytes, bridge: bridge);
+      if (event.seq <= seen) return;
+      if (event.seq != seen + 1) {
+        throw const OxWatchException('观看记录缺少连续序号，无法完整续看本轮。');
+      }
+      onEvent(event);
+      seen = event.seq;
+      ended = event.terminal;
+    }
+
+    await _readStream(
+      response, turnReadTimeout, call: call,
+      onChunk: (bytes) {
+        var start = 0;
+        for (var i = 0; i < bytes.length; i++) {
+          if (bytes[i] != 10) continue;
+          append(bytes, start, i);
+          consume();
+          if (ended) return false;
+          start = i + 1;
+        }
+        append(bytes, start, bytes.length);
+        return true;
+      },
+    );
+    // 断开时未换行的半条记录留给下次从 seen 之后重读。
+    if (!ended) throw const HttpException('观看连接中断');
   }
 }

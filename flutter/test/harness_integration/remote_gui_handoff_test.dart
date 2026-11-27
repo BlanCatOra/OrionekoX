@@ -21,6 +21,7 @@ class _RealHttpBinding extends AutomatedTestWidgetsFlutterBinding {
 class _LateReplyService extends OxHarnessService {
   late OxHarnessCall call;
   late void Function(String) onText;
+  void Function(OxHarnessEvent)? onProgress;
   late Completer<String> reply;
 
   @override
@@ -32,9 +33,11 @@ class _LateReplyService extends OxHarnessService {
     required String text,
     required OxHarnessCall call,
     required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
   }) {
     this.call = call;
     this.onText = onText;
+    onProgress = onEvent;
     reply = Completer<String>();
     return reply.future;
   }
@@ -56,7 +59,9 @@ void main() {
   late List<int> cursors;
   late List<Map<String, dynamic>> submissions;
   late Completer<void> streamStarted, releaseStream;
+  late Completer<void> releaseIncrement, incrementSent;
   bool completed = false, running = false;
+  bool withProgress = false;
 
   Map<String, dynamic> turn(int seq, String id, String user, String reply) => {
     'seq': seq,
@@ -74,8 +79,11 @@ void main() {
     submissions = [];
     streamStarted = Completer<void>();
     releaseStream = Completer<void>();
+    releaseIncrement = Completer<void>();
+    incrementSent = Completer<void>();
     completed = false;
     running = false;
+    withProgress = false;
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     agent = OxAgentSummary(
       id: 'remote',
@@ -111,28 +119,38 @@ void main() {
           expect(body['receipt'], receipt);
           final after = body['after'] as int;
           cursors.add(after);
-          final rows = [
+          final head = withProgress ? 8 : 3;
+          final rows = <Map<String, dynamic>>[
             if (after == 0) turn(1, '1' * 32, '整理会议', '周一开会。'),
-            if (after == 1)
+            if (withProgress && after == 0)
+              for (var seq = 2; seq < head; seq++)
+                turn(seq, '$seq' * 32, '历史问题 $seq', '归档内容。\n' * 7),
+            if (after == (withProgress ? head - 1 : 1))
               if (running)
                 {
-                  ...turn(3, '3' * 32, '还有什么？', ''),
+                  ...turn(head, '$head' * 32, '还有什么？', ''),
                   'status': 'running',
                   'finished_at': null,
                 }
               else
-                turn(3, '3' * 32, '还有什么？', '周三有例会。'),
-            if (after == 3 && completed)
-              turn(4, submissions.last['turn_id'] as String, input, answer),
+                turn(head, '$head' * 32, '还有什么？', '周三有例会。'),
+            if (after == head && completed)
+              turn(
+                head + 1,
+                submissions.last['turn_id'] as String,
+                input,
+                answer,
+              ),
           ];
           response.write(
             jsonEncode({
               'ok': true,
               'session_id': share,
               'harness': 'codex',
-              'after': completed ? 4 : 3,
+              'after': completed ? head + 1 : head,
               'retained_after': 0,
-              'next_after': rows.isEmpty || running && after == 1
+              'next_after':
+                  rows.isEmpty || running && rows.last['status'] == 'running'
                   ? after
                   : rows.last['seq'],
               'has_more': after == 0,
@@ -151,29 +169,45 @@ void main() {
               'x-ndjson',
               charset: 'utf-8',
             )
-            ..headers.set('x-ox-turn-id', body['turn_id'] as String)
-            ..writeln(
-              jsonEncode({
-                'session_id': share,
-                'event_seq': 1,
-                'type': 'text',
-                'text': '正在整理日程',
-              }),
-            );
-          if (submissions.length == 1) {
-            await response.flush();
-            streamStarted.complete();
-            await releaseStream.future;
-          } else {
-            completed = true;
+            ..headers.set('x-ox-turn-id', body['turn_id'] as String);
+          var seq = 0;
+          void event(String type, [Map<String, Object> fields = const {}]) {
             response.writeln(
               jsonEncode({
                 'session_id': share,
-                'event_seq': 2,
-                'type': 'done',
-                'text': answer,
+                'event_seq': ++seq,
+                'type': type,
+                ...fields,
               }),
             );
+          }
+          if (withProgress && submissions.length == 1) {
+            event('thinking', {'text': '先核对会议记录。'});
+            event('tool_call', {'name': 'calendar', 'arguments': '内部工具参数'});
+            event('tool_call', {'name': 'calendar'});
+            event('tool_result', {'name': 'calendar', 'is_error': false});
+            event('permission', {'message': '内部审批细节'});
+          }
+          event('text', {'text': '正在整理日程'});
+          if (submissions.length == 1) {
+            await response.flush();
+            streamStarted.complete();
+            if (withProgress) {
+              await releaseIncrement.future;
+              event('tool_result', {
+                'name': 'calendar',
+                'is_error': true,
+                'content': '内部工具输出',
+              });
+              event('thinking', {'text': '再检查时间重叠。'});
+              event('text', {'text': '\n随后核对这周的安排。\n' * 10});
+              await response.flush();
+              incrementSent.complete();
+            }
+            await releaseStream.future;
+          } else {
+            completed = true;
+            event('done', {'text': answer});
           }
         default:
           response.statusCode = 404;
@@ -183,6 +217,7 @@ void main() {
   });
 
   tearDown(() async {
+    if (!releaseIncrement.isCompleted) releaseIncrement.complete();
     if (!releaseStream.isCompleted) releaseStream.complete();
     chat.dispose();
     providers.dispose();
@@ -266,7 +301,9 @@ void main() {
     });
     await tester.pump();
     expect(find.text('正在整理日程'), findsOneWidget);
-    expect(tester.widget<OxButton>(button('发送')).onPressed, isNull);
+    expect(button('发送'), findsNothing);
+    expect(composer(), findsNothing);
+    expect(find.text('公开思考'), findsNothing);
     expect(submissions, hasLength(1));
 
     await tester.runAsync(() async {
@@ -274,7 +311,7 @@ void main() {
       await first;
     });
     await tester.pumpAndSettle();
-    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(find.text(input), findsOneWidget);
     expect(find.text('重试发送'), findsOneWidget);
     await tester.runAsync(send(tester, '重试发送'));
     await tester.pumpAndSettle();
@@ -299,6 +336,99 @@ void main() {
     expect(chat.currentDraft, '本机的日程草稿');
   });
 
+  testWidgets('真实活动可展开，增量保留阅读位置，重试复用提交并清空活动', (tester) async {
+    withProgress = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.reset);
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await show(tester, OxHarnessService());
+    await selectShare(tester);
+    expect(cursors, [0, 7]);
+    await tester.enterText(composer(), input);
+    await tester.pump();
+    final submit = send(tester, '发送');
+    late Future<void> first;
+    await tester.runAsync(() async {
+      first = submit();
+      await streamStarted.future.timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('公开思考'), findsOneWidget);
+    expect(find.text('先核对会议记录。'), findsNothing);
+    expect(find.text('请在电脑处理审批。'), findsOneWidget);
+    final thinking = find.text('公开思考');
+    await tester.ensureVisible(thinking);
+    await tester.tap(thinking);
+    await tester.pump();
+    expect(find.text('先核对会议记录。'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<AnimatedRotation>(find.byType(AnimatedRotation))
+          .any(
+            (rotation) =>
+                rotation.turns == 0.5 && rotation.duration == Duration.zero,
+          ),
+      isTrue,
+    );
+    final tools = find.text('工具动态 · 2');
+    await tester.ensureVisible(tools);
+    await tester.tap(tools);
+    await tester.pump();
+    expect(find.text('calendar'), findsNWidgets(2));
+    expect(find.text('已完成'), findsOneWidget);
+    expect(find.text('运行中'), findsOneWidget);
+    expect(find.text('内部工具参数'), findsNothing);
+    expect(find.text('内部审批细节'), findsNothing);
+    expect(button('批准'), findsNothing);
+
+    final timeline = find.byKey(const ValueKey(share));
+    final scroll = tester.widget<ListView>(timeline).controller!.position;
+    await tester.drag(timeline, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(button('回到最新'), findsOneWidget);
+    final readingOffset = scroll.pixels;
+    await tester.runAsync(() async {
+      releaseIncrement.complete();
+      await incrementSent.future.timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(scroll.pixels, closeTo(readingOffset, 1));
+    expect(button('回到最新'), findsOneWidget);
+    await tester.tap(button('回到最新'));
+    await tester.pumpAndSettle();
+    expect(scroll.extentAfter, lessThan(2));
+    expect(find.textContaining('随后核对这周的安排'), findsOneWidget);
+    final answerField = find.byWidgetPredicate(
+      (widget) =>
+          widget is EditableText &&
+          widget.readOnly &&
+          widget.controller.text.contains('随后核对这周的安排'),
+    );
+    expect(answerField, findsOneWidget);
+    expect(find.text('内部工具输出'), findsNothing);
+    await tester.runAsync(() async {
+      releaseStream.complete();
+      await first;
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(send(tester, '重试发送'));
+    await tester.pumpAndSettle();
+    expect(submissions, hasLength(2));
+    expect(submissions.last, submissions.first);
+    expect(submissions.first['after'], 8);
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text('公开思考'), findsNothing);
+    expect(find.text('工具动态 · 2'), findsNothing);
+    expect(find.text('请在电脑处理审批。'), findsNothing);
+  });
+
   testWidgets('连接改绑与结束接续都会断开本机流并丢弃迟到回调', (tester) async {
     final service = _LateReplyService();
     await show(tester, service);
@@ -306,17 +436,27 @@ void main() {
     await tester.enterText(composer(), input);
     await tester.pump();
     final pending = send(tester, '发送')();
+    service.onProgress!(
+      const OxHarnessEvent({'type': 'thinking', 'text': '此连接的思考过程'}),
+    );
+    await tester.pump();
+    expect(find.text('公开思考'), findsOneWidget);
     providers.upsertAgent(agent.copyWith(harnessToken: 'new-test-credential'));
     await tester.pumpAndSettle();
     expect(service.call.isCancelled, isTrue);
     expect(service.call.shouldStopRemote, isFalse);
     service.onText('过期回调');
+    service.onProgress!(
+      const OxHarnessEvent({'type': 'tool_call', 'name': '过期工具'}),
+    );
     service.reply.complete('过期回复');
     await pending;
     await tester.pumpAndSettle();
     expect(find.textContaining('请重新选择远端 Agent'), findsOneWidget);
     expect(find.text('过期回调'), findsNothing);
     expect(find.text('过期回复'), findsNothing);
+    expect(find.text('公开思考'), findsNothing);
+    expect(find.textContaining('过期工具'), findsNothing);
 
     await selectShare(tester);
     expect(tester.widget<EditableText>(composer()).controller.text, isEmpty);

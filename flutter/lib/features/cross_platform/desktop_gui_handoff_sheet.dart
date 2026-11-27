@@ -22,6 +22,37 @@ class OxDesktopGuiSharing extends ChangeNotifier {
     return (title: share.title, expiresAt: share.expiresAt);
   }
 
+  void _remember(OxDesktopTarget target, String title, int expiresIn) {
+    _shares.remove(target)?.expiry.cancel();
+    if (expiresIn <= 0) return;
+    final lifetime = Duration(seconds: expiresIn);
+    _shares[target] = (
+      title: title,
+      expiresAt: DateTime.now().add(lifetime),
+      expiry: Timer(lifetime, () {
+        _shares.remove(target);
+        notifyListeners();
+      }),
+    );
+  }
+
+  Future<void> refresh(
+    OxChatRuntimeController chat, OxDesktopTarget target, OxHarnessCall call,
+  ) async {
+    if (_disposed || !_changing.add(target)) return;
+    notifyListeners();
+    try {
+      final share = await chat.readLocalGuiShareStatus(target, call: call);
+      if (!_disposed) _remember(target, share?.title ?? '', share?.expiresIn ?? 0);
+    } catch (_) {
+      if (!_disposed && !call.isCancelled) _remember(target, '', 0);
+      rethrow;
+    } finally {
+      _changing.remove(target);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> setShared(
     OxChatRuntimeController chat,
     OxDesktopTarget target, {
@@ -48,18 +79,7 @@ class OxDesktopGuiSharing extends ChangeNotifier {
       if (enabled && share == null) {
         throw const OxHarnessException('主机未确认共享。');
       }
-      _shares.remove(target)?.expiry.cancel();
-      if (share != null && share.expiresIn > 0) {
-        final lifetime = Duration(seconds: share.expiresIn);
-        _shares[target] = (
-          title: share.title,
-          expiresAt: DateTime.now().add(lifetime),
-          expiry: Timer(lifetime, () {
-            _shares.remove(target);
-            notifyListeners();
-          }),
-        );
-      }
+      _remember(target, share?.title ?? '', share?.expiresIn ?? 0);
     } finally {
       _changing.remove(target);
       if (!_disposed) notifyListeners();
@@ -105,12 +125,54 @@ class _DesktopGuiHandoff extends StatefulWidget {
 
 class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
   OxHarnessCall? _reading;
+  final _statusCall = OxHarnessCall();
   String? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshStatus());
+  }
 
   @override
   void dispose() {
     _reading?.cancel();
+    _statusCall.cancel();
     super.dispose();
+  }
+
+  Future<void> _refreshStatus() async {
+    try {
+      await widget.sharing.refresh(widget.chat, widget.target, _statusCall);
+    } on OxHarnessCancelledException {
+      return;
+    } catch (_) {
+      if (mounted) setState(() => _notice = '无法读取共享状态，可以重试。');
+    }
+  }
+
+  Future<void> _setAutomatic(bool enabled) async {
+    if (_reading != null) return;
+    final call = OxHarnessCall();
+    setState(() {
+      _reading = call;
+      _notice = null;
+    });
+    try {
+      final handoff = enabled
+          ? await widget.chat.readDesktopContinuation(widget.target, call: call)
+          : null;
+      if (!mounted || call.isCancelled) return;
+      widget.chat.setDesktopSync(widget.target, enable: handoff);
+    } on OxHarnessCancelledException {
+      return;
+    } on OxHarnessException catch (error) {
+      if (mounted) setState(() => _notice = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _notice = '无法确认自动接收设置，请重试。');
+    } finally {
+      if (mounted) setState(() => _reading = null);
+    }
   }
 
   Future<void> _setShared(bool enabled) async {
@@ -225,6 +287,16 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
                 child: Text(notice, style: t.typography.bodyMuted),
               ),
             ],
+            SizedBox(height: t.spacing.sm),
+            OxListTile(
+              title: '自动接收手机问答',
+              showDivider: false,
+              trailing: OxSwitch(
+                value: widget.chat.desktopSyncEnabled(widget.target),
+                onChanged: _reading == null && !changing ? _setAutomatic : null,
+                semanticLabel: '自动接收手机问答',
+              ),
+            ),
             SizedBox(height: t.spacing.md),
             Wrap(
               spacing: t.spacing.sm,

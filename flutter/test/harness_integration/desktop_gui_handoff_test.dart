@@ -42,7 +42,9 @@ void main() {
     const token = 'fixture-local-host-access';
     final shareReceipt = List.filled(43, 'w').join();
     final shareId = 'oxg_${List.filled(32, 'a').join()}';
-    var projectShared = false, phoneSaved = false;
+    const liveId = '2234567890abcdef1234567890abcdef';
+    var projectShared = false, published = false, phoneSaved = false;
+    var liveRunning = false, liveSaved = false;
     var opened = 0, revoked = 0;
     final cursors = <int>[];
     final requests = <String>[];
@@ -91,9 +93,33 @@ void main() {
               'text': '桌面首轮回复',
             }),
           );
+        } else if (path == '/v1/sessions/$bridge/turns/$liveId') {
+          expect(request.method, 'GET');
+          expect(request.uri.queryParameters['after'], '0');
+          reply.headers
+            ..contentType = ContentType('application', 'x-ndjson', charset: 'utf-8')
+            ..set('x-ox-turn-id', liveId);
+          final events = [
+            {'type': 'text', 'text': '手机流式片段'},
+            {'type': 'thinking', 'text': '核对项目'},
+            {'type': 'tool_call', 'name': 'Read', 'arguments': 'fixture-private-args'},
+            {'type': 'tool_result', 'name': 'Read', 'is_error': true, 'content': 'fixture-private-result'},
+            {'type': 'done', 'text': '手机完整回复'},
+          ];
+          for (var i = 0; i < events.length; i++) {
+            reply.writeln(jsonEncode({'session_id': bridge, 'event_seq': i + 1, ...events[i]}));
+          }
         } else if (path == '/v1/sessions/$bridge/gui-share') {
-          if (request.method == 'DELETE') {
+          if (request.method == 'GET') {
+            reply.write(jsonEncode({
+              'ok': true,
+              'share': projectShared && published
+                  ? {'title': '已核对的周报', 'expires_in': 80}
+                  : null,
+            }));
+          } else if (request.method == 'DELETE') {
             revoked++;
+            published = false;
             reply.write('{"ok":true}');
           } else if (!projectShared) {
             reply.statusCode = HttpStatus.conflict;
@@ -102,6 +128,7 @@ void main() {
             expect(request.method, 'POST');
             expect(jsonDecode(raw), {'title': '项目周报'});
             opened++;
+            published = true;
             reply.write(
               jsonEncode({
                 'ok': true,
@@ -127,7 +154,7 @@ void main() {
               'session_id': bridge,
               'harness': 'pi',
               'retained_after': 0,
-              'next_after': phoneSaved ? 1 : 0,
+              'next_after': liveSaved ? 2 : (phoneSaved ? 1 : 0),
               'has_more': false,
               'continuations': [
                 if (phoneSaved && after == 0)
@@ -140,6 +167,16 @@ void main() {
                     'user_text': '手机问题',
                     'assistant_text': '手机回复',
                     'system': 'fixture-host-system-text',
+                  },
+                if ((liveRunning || liveSaved) && after < 2)
+                  {
+                    'seq': 2,
+                    'turn_id': liveId,
+                    'status': liveRunning ? 'running' : 'completed',
+                    'created_at': at,
+                    'finished_at': liveRunning ? null : at,
+                    'user_text': '第二条手机问题',
+                    'assistant_text': liveRunning ? '' : '手机完整回复',
                   },
               ],
             }),
@@ -210,7 +247,16 @@ void main() {
       await tester.tap(find.bySemanticsLabel('更多操作'));
       await tester.pumpAndSettle();
       expect(find.text('在电脑上继续'), findsNothing);
-      await tester.tap(find.text('在手机上继续'));
+      await tester.runAsync(() => tester.tap(find.text('在手机上继续')));
+      await tester.runAsync(() async {
+        final wait = Stopwatch()..start();
+        await tester.pump(const Duration(milliseconds: 420));
+        while (wait.elapsed < const Duration(seconds: 5) &&
+            find.text('正在更新共享').evaluate().isNotEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump();
+        }
+      });
       await tester.pumpAndSettle();
       expect(find.textContaining('ox-desktop://'), findsNothing);
     }
@@ -265,6 +311,14 @@ void main() {
     expect(chat.currentDraft, '保留这份草稿');
     expect(chat.localDesktopTarget, target);
 
+    projectShared = false;
+    published = false;
+    await closeHandoff();
+    await openHandoff();
+    expect(find.text('停止共享'), findsNothing);
+    expect(find.text('开启 15 分钟共享'), findsOneWidget);
+    projectShared = true;
+    await pressAndWait('开启 15 分钟共享', find.text('停止共享'));
     await pressAndWait('停止共享', find.text('共享已停止。'));
     expect(revoked, 1);
     await closeHandoff();
@@ -277,13 +331,35 @@ void main() {
     expect(chat.messages.where((m) => m.fromTranscript), isEmpty);
     chat.switchSession(owner);
     await tester.runAsync(() async {
+      liveRunning = true;
       final page = await chat.readDesktopContinuation(target);
       expect(page.command, isEmpty);
-      expect(
-        () => chat.setDesktopSync(target, enable: page),
-        throwsA(isA<OxHarnessException>()),
+      chat.setDesktopSync(target, enable: page);
+      expect(chat.autoReceiveDesktopTarget, target);
+      final events = <OxWatchEvent>[];
+      await chat.readLocalHandoffReply(
+        page,
+        after: 0,
+        call: OxHarnessCall(),
+        onConnected: () {},
+        onEvent: events.add,
       );
-      expect(await chat.importDesktopContinuation(page, automatic: true), 0);
+      expect(events.map((item) => item.kind), [
+        OxWatchEventKind.text, OxWatchEventKind.thinking,
+        OxWatchEventKind.toolCall, OxWatchEventKind.toolResult, OxWatchEventKind.done,
+      ]);
+      expect(events[2].name, 'Read');
+      expect(events[3].text, isEmpty);
+      expect(events[3].failed, isTrue);
+      expect(chat.messages.where((m) => m.fromTranscript), imported);
+      liveRunning = false;
+      liveSaved = true;
+      final completed = await chat.readDesktopContinuation(target);
+      expect(await chat.importDesktopContinuation(completed, automatic: true), 1);
+      expect(await chat.importDesktopContinuation(completed, automatic: true), 0);
+      expect(chat.messages.where((row) => row.text == '手机完整回复'), hasLength(1));
+      chat.setDesktopSync(target);
+      expect(chat.autoReceiveDesktopTarget, isNull);
       await disk.flush(throwOnError: true);
       final state = File(disk.filePath).readAsStringSync();
       expect(state, contains('手机续聊'));

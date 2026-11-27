@@ -4,18 +4,30 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 
+typedef _ReadWatch = Future<void> Function({
+  required int after,
+  required OxHarnessCall call,
+  required void Function() onConnected,
+  required void Function(OxWatchEvent) onEvent,
+});
+
 /// 独立的只读投影，退出视图时连同正文和游标一并释放。
 class OxRemoteWatchReader extends ChangeNotifier {
   OxRemoteWatchReader(
-    this.service,
-    this.config,
-    this.code, {
+    OxHarnessService service,
+    OxHarnessConnectionConfig config,
+    String code, {
+    this.retryDelay = const Duration(milliseconds: 500),
+  }) : _read = (({required after, required call, required onConnected, required onEvent}) =>
+            service.readWatch(config, code: code, after: after, call: call,
+              onConnected: onConnected, onEvent: onEvent));
+
+  OxRemoteWatchReader.fromStream(
+    this._read, {
     this.retryDelay = const Duration(milliseconds: 500),
   });
 
-  final OxHarnessService service;
-  final OxHarnessConnectionConfig config;
-  final String code;
+  final _ReadWatch _read;
   final Duration retryDelay;
   final _answer = StringBuffer();
   final _thinking = StringBuffer();
@@ -47,9 +59,7 @@ class OxRemoteWatchReader extends ChangeNotifier {
     status = lastSeen == 0 ? '正在连接主机' : '正在续看';
     notifyListeners();
     try {
-      await service.readWatch(
-        config,
-        code: code,
+      await _read(
         after: lastSeen,
         call: call,
         onConnected: () {

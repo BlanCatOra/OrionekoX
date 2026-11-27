@@ -310,6 +310,14 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(failures, isEmpty);
     expect(replies.single, '本机 项目 --session-id');
     final native = await desktop.nativeSessionOf('paper', source);
+    Future<({String title, int expiresIn})?> readStatus() =>
+        desktop.readGuiShareStatus(
+          source,
+          'paper',
+          expectedNative: native,
+          call: OxHarnessCall(),
+        );
+    expect(await readStatus(), isNull);
     final endpoint = await host.startSharing(project.path, '127.0.0.2');
     final pair = await host.issuePairingCode(project.path);
     final phone = OxHarnessService();
@@ -330,6 +338,48 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     );
     final share = (await phone.listGuiShares(remote, call: OxHarnessCall())).single;
     expect(share.title, '工作台');
+    final published = await readStatus();
+    expect(published!.title, '工作台');
+    expect(published.expiresIn, inInclusiveRange(1, 900));
+    expect(
+      await desktop.readGuiShareStatus(
+        source,
+        'paper',
+        expectedNative: 'changed-native',
+        call: OxHarnessCall(),
+      ),
+      isNull,
+    );
+
+    final connection = await host.resolve(project.path);
+    var resolutions = 0;
+    final rediscovered = OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(
+        resolveDesktop: (_) async => ++resolutions == 1
+            ? connection
+            : (
+                endpoint: connection.endpoint,
+                token: 'changed-fixture-connection',
+              ),
+      ),
+    );
+    await expectLater(
+      rediscovered.readGuiShareStatus(
+        source,
+        'paper',
+        expectedNative: native,
+        call: OxHarnessCall(),
+      ),
+      throwsA(
+        isA<OxHarnessException>().having(
+          (error) => error.message,
+          'message',
+          '本机 Host 已变更。',
+        ),
+      ),
+    );
+    expect(resolutions, 2);
     final initial = await phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall());
     expect(initial.turns, isEmpty);
     final parts = <String>[];
@@ -360,6 +410,7 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
       title: null,
       call: OxHarnessCall(),
     );
+    expect(await readStatus(), isNull);
     expect(await phone.listGuiShares(remote, call: OxHarnessCall()), isEmpty);
     await expectLater(send(), throwsA(isA<OxHarnessException>()));
   }, skip: !Platform.isLinux);

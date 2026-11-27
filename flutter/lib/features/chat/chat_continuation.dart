@@ -41,6 +41,12 @@ class OxDesktopHandoff {
 }
 
 extension OxChatDesktopContinuation on OxChatRuntimeController {
+  OxDesktopTarget? get autoReceiveDesktopTarget {
+    if (!desktopAutoReceiveConfigured) return null;
+    final target = localDesktopTarget ?? desktopTarget;
+    return target != null && desktopSyncEnabled(target) ? target : null;
+  }
+
   OxDesktopTarget? get desktopTarget {
     final pv = _appProviders;
     if (_disposed || pv == null || sessions.isEmpty) return null;
@@ -135,6 +141,21 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     );
   }
 
+  Future<({String title, int expiresIn})?> readLocalGuiShareStatus(
+    OxDesktopTarget target, {required OxHarnessCall call}
+  ) async {
+    if (localDesktopTarget != target) {
+      throw const OxHarnessException('当前对话或项目已切换。');
+    }
+    final config = _desktopConfig(target, allowLocal: true);
+    final status = await _harnessService.readGuiShareStatus(
+      config, target.owner, expectedNative: target.native, call: call,
+    );
+    call.throwIfCancelled();
+    _desktopConfig(target, allowLocal: true);
+    return status;
+  }
+
   Future<OxDesktopHandoff> readDesktopContinuation(
     OxDesktopTarget target, {
     OxHarnessCall? call,
@@ -154,25 +175,42 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     return OxDesktopHandoff._(target, page);
   }
 
+  Future<void> readLocalHandoffReply(
+    OxDesktopHandoff handoff, {
+    required int after,
+    required OxHarnessCall call,
+    required void Function() onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) async {
+    final target = handoff.target;
+    if (localDesktopTarget != target || !desktopSyncMatches(handoff)) {
+      throw const OxWatchException('当前对话或项目已切换。');
+    }
+    await _harnessService.readLocalHandoffReply(
+      _desktopConfig(target, allowLocal: true), target.owner, handoff.page,
+      after: after, call: call, onConnected: onConnected, onEvent: onEvent,
+    );
+  }
+
   bool get desktopAutoReceiveConfigured =>
       !_disposed &&
       sessions.isNotEmpty &&
       activeSession._desktopSync.isNotEmpty;
 
   bool desktopSyncEnabled(OxDesktopTarget target) =>
-      desktopTarget == target &&
+      (target.endpoint == oxDesktopHarnessEndpoint ? localDesktopTarget : desktopTarget) == target &&
       activeSession._desktopSync.startsWith('${_desktopKey(target)}/');
 
   bool desktopSyncMatches(OxDesktopHandoff handoff) =>
-      desktopTarget == handoff.target &&
+      desktopSyncEnabled(handoff.target) &&
       activeSession._desktopSync ==
           '${_desktopKey(handoff.target)}/${handoff.page.bridge}';
 
   void setDesktopSync(OxDesktopTarget target, {OxDesktopHandoff? enable}) {
-    _desktopConfig(target);
+    _desktopConfig(target, allowLocal: true);
     if (enable != null &&
         (enable.target != target || !enable.page.supportsSync)) {
-      throw OxHarnessException('当前主机无法同步电脑消息。');
+      throw OxHarnessException('当前主机无法接收接续记录。');
     }
     final session = activeSession;
     final previous = session._desktopSync;
@@ -192,7 +230,6 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     bool automatic = false,
   }) async {
     final target = handoff.target;
-    if (automatic && target.endpoint == oxDesktopHarnessEndpoint) return 0;
     final config = _desktopConfig(target, allowLocal: true);
     final page = handoff.page;
     final key = '${_desktopKey(target)}/${page.bridge}';

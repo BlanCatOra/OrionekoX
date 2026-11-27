@@ -801,8 +801,8 @@ class ManagedSharingTest(unittest.TestCase):
     def test_gui_share_resumes_original_session_and_limits_history_to_publication(self):
         self.start_host()
 
-        def owner(method, path, body=None):
-            return self.request(method, path, body, token=self.token)
+        def owner(method, path, body=None, **kwargs):
+            return self.request(method, path, body, token=self.token, **kwargs)
 
         config = {"harness": "fake", "model": "原模型", "agent": "原角色",
                   "system": "仅本机的角色设定", "permission_mode": "原权限"}
@@ -812,6 +812,9 @@ class ManagedSharingTest(unittest.TestCase):
         sid = f"/v1/sessions/{real_id}"
         publication = sid + "/gui-share"
         desk_history = sid + "/continuations"
+        empty_status = {"ok": True, "share": None}
+        self.assertEqual(owner("GET", publication), (200, empty_status))
+        self.assertEqual(self.request("GET", publication)[0], 401)
         self.assertEqual(owner("POST", publication)[1]["code"], "gui_sharing_inactive")
         self.share()
         _, device = self.pair()
@@ -822,6 +825,8 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(phone("GET", "/v1/gui-shares")[1], {"ok": True, "sessions": []})
         self.assertEqual(self.request("GET", "/v1/gui-shares", shared=True)[0], 401)
         self.assertEqual(owner("POST", publication)[1]["code"], "gui_session_not_ready")
+        self.assertEqual(phone("GET", publication)[0], 403)
+        self.assertEqual(self.request("GET", publication, token=device)[0], 403)
         self.assertEqual(phone("POST", publication)[1]["code"], "local_owner_required")
         self.assertEqual(owner("POST", sid + "/turns", {"text": "桌面原有消息"})[0], 200)
         self.assertEqual(phone("GET", sid)[0], 200)
@@ -837,6 +842,18 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
         alias, receipt = share["session_id"], share["receipt"]
+        owner_status = owner("GET", publication, headers={"X-Ox-Expected-Native-Session": real_id})[1]
+        self.assertEqual(set(owner_status), {"ok", "share"})
+        self.assertTrue(owner_status["ok"])
+        self.assertEqual(set(owner_status["share"]), {"title", "expires_in"})
+        self.assertEqual(owner_status["share"]["title"], "研发对话")
+        self.assertTrue(0 < owner_status["share"]["expires_in"] <= 900)
+        self.assertEqual(owner("GET", publication, headers={"X-Ox-Expected-Native-Session": "other-native"})[1],
+                         empty_status)
+        self.assertEqual(owner("GET", publication, headers={"X-Ox-Expected-Native-Session": "invalid native"})[0], 400)
+        self.assertEqual(self.request("GET", publication, token=self.token, shared=True)[0], 401)
+        self.assertEqual(self.request("GET", publication, token=device)[0], 401)
+        self.assertEqual(phone("GET", publication)[0], 404)
         self.assertRegex(alias, r"^oxg_[a-f0-9]{32}$")
         self.assertRegex(receipt, r"^[-_A-Za-z0-9]{43}$")
         discovered, = phone("GET", "/v1/gui-shares")[1]["sessions"]
@@ -866,7 +883,10 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual([item["event_seq"] for item in events], list(range(1, len(events) + 1)))
         for event in events:
             self.assertEqual(event["session_id"], alias)
-            self.assertLessEqual(set(event), {"type", "session_id", "event_seq", "state", "text"})
+            self.assertLessEqual(set(event), {"type", "session_id", "event_seq", "state", "text", "name", "is_error"})
+        tool_events = [event for event in events if event["type"] in ("tool_call", "tool_result")]
+        self.assertEqual([(event["type"], event["name"], event.get("is_error")) for event in tool_events],
+                         [("tool_call", "echo", None), ("tool_result", "echo", False)])
         self.assertEqual(phone("POST", chat, prompt, expected_turn=turn), (status, events))
         self.assertEqual(phone("POST", chat, {**prompt, "text": "冲突"})[1]["code"], "continuation_conflict")
 
@@ -894,6 +914,7 @@ class ManagedSharingTest(unittest.TestCase):
         new_history = f"/v1/sessions/{replacement['session_id']}/gui-history"
         self.assertEqual(phone("POST", new_history, {"receipt": replacement["receipt"], "after": 0})[1]["continuations"], [])
         self.assertEqual(owner("DELETE", publication), (200, {"ok": True}))
+        self.assertEqual(owner("GET", publication), (200, empty_status))
         self.assertEqual(phone("GET", "/v1/gui-shares")[1]["sessions"], [])
         self.assertEqual(phone("GET", sid)[0], 404)
         self.assertEqual(owner("GET", sid)[0], 200)
@@ -915,12 +936,14 @@ class ManagedSharingTest(unittest.TestCase):
                 self.assertEqual(response.getheader("X-Ox-Turn-Id"), prompt["turn_id"])
                 self.assertEqual(json.loads(response.readline())["session_id"], share["session_id"])
                 self.assertEqual(self.request("GET", "/v1/gui-shares", token=token, shared=True)[1]["sessions"], [])
+                self.assertEqual(self.request("GET", publication, token=self.token)[1]["share"]["title"], share["title"])
                 _, running = self.request("POST", path + "/gui-history", {"receipt": share["receipt"], "after": 0},
                                           token=token, shared=True)
                 self.assertEqual((running["after"], running["next_after"], running["continuations"][0]["status"]),
                                  (1, 0, "running"))
                 self.assertEqual(self.command("share_stop"), {"endpoint": None, "lastEndpoint": endpoint})
                 self.assertNotIn(b'"type": "done"', response.read())
+        self.assertIsNone(self.request("GET", publication, token=self.token)[1]["share"])
         desk_replay = f"{sid}/turns/{prompt['turn_id']}?after=0"
         self.assertEqual(self.request("GET", desk_replay, token=self.token)[1][-1]["type"], "done")
         self.assertEqual(self.share(), endpoint)
@@ -929,6 +952,7 @@ class ManagedSharingTest(unittest.TestCase):
         self.close_host(self.proc)
         self.start_host()
         self.assertEqual(self.share(), endpoint)
+        self.assertIsNone(self.request("GET", publication, token=self.token)[1]["share"])
         self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 404)
         self.assertEqual(self.request("GET", sid + "/continuations", token=self.token)[1]["next_after"], 1)
 
@@ -1656,6 +1680,10 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         self.assertEqual(expired.exception.code, "gui_share_unavailable")
 
         sess = self.bridge.registry.get(second)
+        self.assertIsNone(self.bridge.gui_share_status(first))
+        self.assertEqual(self.bridge.gui_share_status(second)["title"], share["title"])
+        with mock.patch.object(sess, "native", "changed-native"):
+            self.assertIsNone(self.bridge.gui_share_status(second))
         near_precision_change = bridge.GuiShare(sess, (), "", 124.4)
         self.assertEqual(near_precision_change.public(sess, 0, 124.4)["expires_in"],
                          bridge.GuiShare.ttl)
@@ -1675,6 +1703,28 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         self.assertEqual(sess.native, second)
         page = self.bridge.gui_share_history(alias, {"receipt": share["receipt"], "after": 0})
         self.assertEqual(page["continuations"][0]["status"], "failed")
+
+    def test_gui_progress_reuses_public_fields_and_keeps_event_sequence(self):
+        alias = "oxg_" + "a" * 32
+        private = {"session_id": "local-session", "native_session": "local-native", "id": "tool-private",
+                   "system": "persona-private", "arguments": "argument-private", "content": "result-private",
+                   "approval_id": "approval-private", "title": "title-private", "detail": "detail-private"}
+        rows = [
+            ({"type": "thinking", "text": "正在核对"}, {"type": "thinking", "text": "正在核对"}),
+            ({"type": "tool_call", "name": "workspace.读取"}, {"type": "tool_call", "name": "workspace.读取"}),
+            ({"type": "tool_result", "name": "workspace.读取", "is_error": True},
+             {"type": "tool_result", "name": "workspace.读取", "is_error": True}),
+            ({"type": "tool_result", "name": "/private/path"}, {"type": "tool_result", "is_error": False}),
+            ({"type": "permission_request"}, {"type": "permission"}),
+            ({"type": "error", "message": "error-private"},
+             {"type": "error", "message": "The Host could not finish this continuation"}),
+        ]
+        for seq, (raw, expected) in enumerate(rows, start=1):
+            with self.subTest(event=raw["type"], seq=seq):
+                line = json.dumps({**private, **raw, "event_seq": seq}).encode()
+                self.assertEqual(json.loads(bridge.gui_continuation_event(alias, line)),
+                                 {**expected, "session_id": alias, "event_seq": seq})
+        self.assertEqual(bridge.gui_continuation_event(alias, b"\n"), b"\n")
 
     def test_terminal_live_link_is_directed_to_running_synced_turn_only(self):
         for flags in (["--live-sync"], ["--sync", "--share"]):

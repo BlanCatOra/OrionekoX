@@ -19,7 +19,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     DELETE /v1/sessions/<id>/turns/<turn>
     POST / DELETE /v1/sessions/<id>/turns/<turn>/watch   create or revoke a viewing code
     POST   /v1/watch                       {code, after}  -> public turn events
-    POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
+    GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
     GET    /v1/gui-shares                      paired project discovery
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
     POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text}  -> NDJSON
@@ -73,7 +73,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.35"
+BRIDGE_VERSION = "0.61.36"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4270,16 +4270,19 @@ def gui_continuation_event(alias, line):
     if line == b"\n":
         return line
     event = json.loads(line)
-    kind = "text" if event["type"] == "delta" else event["type"]
-    public = {"session_id": alias, "event_seq": event["event_seq"], "type": kind}
-    if kind in ("text", "done"):
-        if isinstance(event.get("text"), str):
-            public["text"] = event["text"]
-    elif kind == "error":
+    public = public_turn_event(event)
+    public["event_seq"] = public.pop("seq")
+    public["session_id"] = alias
+    if public["type"] == "tool_result":
+        public["is_error"] = public.pop("failed")
+    elif public["type"] == "error":
         public["message"] = "The Host could not finish this continuation"
-    elif kind != "session":
-        public["type"] = "status"
-        public["state"] = "thinking" if kind == "thinking" or event.get("state") == "thinking" else "working"
+    elif public["type"] == "update":
+        if event.get("type") == "session":
+            public["type"] = "session"
+        else:
+            public["type"] = "status"
+            public["state"] = "thinking" if event.get("state") == "thinking" else "working"
     return (json.dumps(public, ensure_ascii=False) + "\n").encode()
 
 
@@ -4579,11 +4582,14 @@ class GuiShare:
         self.title = title or CAPABILITIES[sess.harness]["label"]
         self.expires = now + self.ttl
 
-    def public(self, sess, after, now):
+    def status(self, now):
         remaining = min(self.ttl, max(0, math.ceil(self.expires - now)))
-        return {"session_id": self.alias, "title": self.title,
+        return {"title": self.title, "expires_in": remaining}
+
+    def public(self, sess, after, now):
+        return {"session_id": self.alias, **self.status(now),
                 "harness": sess.harness, "model": sess.model, "receipt": self.receipt,
-                "after": after, "expires_in": remaining}
+                "after": after}
 
 
 class Bridge:
@@ -4668,6 +4674,21 @@ class Bridge:
             for alias, share in list(self.gui_shares.items()):
                 if share.sid == sid:
                     del self.gui_shares[alias]
+
+    def gui_share_status(self, sid, expected_native=None):
+        with self.gui_share_lock:
+            if not self.gui_sharing_enabled or self.closing.is_set():
+                return None
+            now = time.monotonic()
+            self.prune_gui_shares(now)
+            share = next((entry for entry in self.gui_shares.values() if entry.sid == sid), None)
+            if share is None:
+                return None
+            sess = self.registry.get(sid)
+            if self.gui_share_binding(sess) != share.binding or (
+                    expected_native is not None and expected_native != sess.native):
+                return None
+            return share.status(now)
 
     def list_gui_shares(self):
         with self.gui_share_lock:
@@ -6319,6 +6340,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        publication = GUI_SHARE_PATH.fullmatch(self.path)
+        if publication:
+            if not self.authorized():
+                self.send_json(401, {"ok": False, "code": "unauthorized"})
+                return
+            if not self.gui_share_owner():
+                self.send_json(403, {"ok": False, "code": "local_owner_required"})
+                return
+            native = self.headers.get_all("X-Ox-Expected-Native-Session", [])
+            if len(native) > 1 or (native and not NATIVE_ID_RE.fullmatch(native[0])):
+                self.send_json(400, {"ok": False, "code": "invalid_native_identity"})
+                return
+            status = self.bridge.gui_share_status(publication[1], native[0] if native else None)
+            self.send_json(200, {"ok": True, "share": status})
+            return
         if self.path == "/v1/gui-shares":
             if not self.server.sharing or not self.authorized():
                 self.send_json(403, {"ok": False, "code": "device_sharing_required"})
