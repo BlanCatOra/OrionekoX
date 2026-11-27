@@ -4,7 +4,7 @@
 
 ## 本机 Ubuntu
 
-在 Agent 的 Harness 设置选择后端和「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接使用容器内的 Python 3，并从同一环境启动所选 CLI。留空工作目录时使用 `/root/workspace`。
+在 Agent 的 Harness 设置选择后端和「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
 App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
 
@@ -51,6 +51,67 @@ supports_websockets = false
 回到「Harness 连接配置」点「测试连接」并保存。显示「Codex：就绪」后，打开聊天发送一条消息，核对实际回复。Codex 通过 App Server 接收消息，工具卡可展开查看输入、输出和错误。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
 在 Android 7.1 x86_64 模拟器的 Ubuntu 22.04 中，Codex 0.172.0 可以返回正文并调用已配置的只读 MCP 工具。默认 shell 沙箱在此环境可能无法建立。若 `terminal` 卡片显示「失败」和 `error building bubblewrap command`，该命令未执行。需要运行 shell 命令时，可在支持该沙箱的 Linux 主机上连接 Codex。
+
+### 在 Ubuntu 终端使用 Pi
+
+Pi 的 npm 发行包需要 Node.js 22.19 或更高版本。先在 Ubuntu 终端运行 `python3 --version` 和 `node --version`。下面的命令把 Pi 安装到当前 Ubuntu 用户的目录。已有 Pi 时可直接运行 `pi --version`。[Pi 安装说明](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/README.md) · [Node.js 下载](https://nodejs.org/en/download)
+
+```sh
+mkdir -p "$HOME/.local/bin"
+npm install --prefix "$HOME/.local/opt/pi" --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
+ln -s "$HOME/.local/opt/pi/node_modules/.bin/pi" "$HOME/.local/bin/pi"
+pi --version
+```
+
+在 Pi 中配置模型并确认可以回复。在 Ox 的「Harness 连接配置」选「Pi」和「本机 Ubuntu」，点「测试连接」后保存。普通聊天会显示 Pi 的正文、可展开的思考文本和工具卡。后续消息继续使用当前对话的 Pi 原生会话。[Pi 模型配置](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/models.md)
+
+部分 Android x86_64 环境运行 Pi 的 Linux 独立二进制会在 Bun 启动时退出。这个环境可以运行上面的 Node.js 发行包。若安装 Python 时 apt 或 dpkg 报 `rename: Function not implemented`，可以在用户目录安装可迁移的 CPython。下例适用于 `dpkg --print-architecture` 显示 `amd64` 的 Ubuntu，使用随 Ubuntu Base 提供的下载工具校验已发布的文件。[CPython 发行文件与校验和](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)
+
+```sh
+name=cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+url=https://releases.astral.sh/github/python-build-standalone/releases/download/20261026
+digest=ce4f6d0a6cfdb3bed6e44c2f9affd85943c76a42e25ad3a259002f31d6fb8a20
+/usr/lib/apt/apt-helper download-file "$url/$name" "/tmp/$name" "SHA256:$digest"
+prefix="$HOME/.local/opt/cpython-3.12.16"
+mkdir -p "$prefix" "$HOME/.local/bin"
+tar xzf "/tmp/$name" -C "$prefix" --strip-components=1
+ln -s "$prefix/bin/python3" "$HOME/.local/bin/python3"
+python3 --version
+```
+
+同一环境缺少 Node.js 时，可以用以上 Python 解开官方 Linux x64 归档。下面安装的是已在 Ubuntu 22.04 amd64 中运行过的版本。[Node.js 22.22.0 发行文件与 SHA-256](https://nodejs.org/dist/v22.22.0/SHASUMS256.txt)
+
+```sh
+name=node-v22.22.0-linux-x64.tar.xz
+digest=9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37
+/usr/lib/apt/apt-helper download-file "https://nodejs.org/dist/v22.22.0/$name" "/tmp/$name" "SHA256:$digest"
+mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+python3 -m tarfile -e "/tmp/$name" "$HOME/.local/opt" --filter data
+prefix="$HOME/.local/opt/node-v22.22.0-linux-x64"
+ln -s "$prefix/bin/node" "$HOME/.local/bin/node"
+ln -s "$prefix/bin/npm" "$HOME/.local/bin/npm"
+node --version
+```
+
+手机无法访问 npm 仓库时，可在同架构、同系统类型的联网 Linux 电脑准备锁文件和缓存。下列命令会生成可以校验的离线包。
+
+```sh
+mkdir -p pi-offline
+npm install --prefix "$PWD/pi-offline" --cache "$PWD/pi-offline/cache" --ignore-scripts @earendil-works/pi-coding-agent@1.6.1
+tar czf pi-offline.tar.gz -C pi-offline package.json package-lock.json cache/_cacache
+sha256sum pi-offline.tar.gz
+```
+
+把归档传入 Ubuntu，核对 SHA-256 后执行以下命令。如果电脑临时提供 HTTP 下载，可以用上面的 `apt-helper download-file` 并指定电脑计算的 SHA-256。
+
+```sh
+prefix="$HOME/.local/opt/pi"
+mkdir -p "$prefix" "$HOME/.local/bin"
+tar xzf pi-offline.tar.gz -C "$prefix"
+npm ci --prefix "$prefix" --cache "$prefix/cache" --offline --ignore-scripts --no-audit --no-fund
+ln -s "$prefix/node_modules/.bin/pi" "$HOME/.local/bin/pi"
+pi --version
+```
 
 ## 远端主机
 

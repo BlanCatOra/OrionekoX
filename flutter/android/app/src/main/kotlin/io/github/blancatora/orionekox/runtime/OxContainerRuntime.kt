@@ -822,6 +822,7 @@ class OxContainerRuntime internal constructor(
         // 使用容器内的程序目录与主目录，供 shell 查找已安装的 Linux 命令。
         env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         env["HOME"] = "/root"
+        env["TMPDIR"] = "/tmp"
         env["TERM"] = "xterm"
         env["PROOT_NO_SECCOMP"] = "1"
         val nativeLibDir = context.applicationInfo.nativeLibraryDir?.trim().orEmpty()

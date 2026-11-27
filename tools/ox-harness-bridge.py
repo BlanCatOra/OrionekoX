@@ -1334,6 +1334,14 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
            "exit_code": p.returncode, "transport": "cli-session"}
 
 
+def pi_content_text(message, separator=""):
+    blocks = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(blocks, list):
+        return ""
+    return separator.join(block["text"] for block in blocks if isinstance(block, dict)
+                          and block.get("type") == "text" and isinstance(block.get("text"), str))
+
+
 class PiTurnEvents:
     def __init__(self, native):
         self.native = native
@@ -1362,8 +1370,11 @@ class PiTurnEvents:
             raise ValueError("Pi 未返回原生会话标识")
         elif kind == "message_update":
             event = obj.get("assistantMessageEvent") or {}
-            if isinstance(event, dict) and event.get("type") == "text_delta" and isinstance(event.get("delta"), str):
-                yield {"type": "text", "text": event["delta"]}
+            if isinstance(event, dict) and isinstance(event.get("delta"), str) and event["delta"]:
+                if event.get("type") == "text_delta":
+                    yield {"type": "text", "text": event["delta"]}
+                elif event.get("type") == "thinking_delta":
+                    yield {"type": "thinking", "text": event["delta"]}
         elif kind in ("tool_execution_start", "tool_execution_end"):
             tool_id, name = obj.get("toolCallId"), obj.get("toolName")
             if not isinstance(tool_id, str) or not isinstance(name, str):
@@ -1372,9 +1383,9 @@ class PiTurnEvents:
                 yield {"type": "tool_call", "id": tool_id, "name": name,
                        "arguments": clip(json.dumps(obj.get("args") or {}, ensure_ascii=False), 12_000)}
             else:
+                text = pi_content_text(obj.get("result"), "\n")
                 yield {"type": "tool_result", "id": tool_id, "name": name,
-                       "content": clip(json.dumps(obj.get("result") or {}, ensure_ascii=False), 12_000),
-                       "is_error": obj.get("isError") is True}
+                       "content": clip(text, 12_000), "is_error": obj.get("isError") is True}
         elif kind in ("auto_retry_start", "compaction_start", "summarization_retry_scheduled"):
             # Additional model calls can take place outside the ordinary assistant turns.
             state["result_seen"] = False
@@ -1406,9 +1417,7 @@ class PiTurnEvents:
             self.last_step = step
             self.stop_reason = message.get("stopReason")
             self.error = message.get("errorMessage") or ""
-            state["final"] = "".join(part["text"] for part in (message.get("content") or [])
-                                    if isinstance(part, dict) and part.get("type") == "text"
-                                    and isinstance(part.get("text"), str))
+            state["final"] = pi_content_text(message)
             for receipt in receipts:
                 self.add_usage(receipt)
         elif kind == "agent_settled":

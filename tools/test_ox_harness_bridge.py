@@ -1108,15 +1108,18 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertNotIn("usage", obj["context"])
 
     def test_fake_attachment_is_written(self):
-        sess = self.create()
+        workspace = Path(self.tmp.name) / "inline-file"
+        workspace.mkdir()
+        sess = self.create(cwd=str(workspace))
         payload = {"name": "../evil name.txt", "mime": "text/plain",
                    "kind": "file",
                    "base64": "aGVsbG8tYXR0YWNobWVudA=="}
         events = self.turn(sess["session_id"], "with file", [payload])
         joined = " ".join(e.get("text", "") for e in events)
         self.assertIn("attachments=", joined)
-        files = list((Path(self.tmp.name) / ".ox-attachments").glob("*"))
-        self.assertTrue(files)
+        files = list((workspace / ".ox-attachments").iterdir())
+        self.assertEqual(len(files), 1)
+        self.assertTrue(files[0].is_file())
         self.assertNotIn("evil name", files[0].name)
         self.assertEqual(files[0].read_text(), "hello-attachment")
 
@@ -1313,6 +1316,14 @@ def step(index, reason, *, missing=False, nested=None):
            "content": [{"type": "text", "text": "answer"}], "usage": usage}
     receipt = [{"role": "toolResult", "usage": nested}] if nested is not None else []
     send("turn_start")
+    if index == 1:
+        send("message_update", assistantMessageEvent={"type": "thinking_start", "contentIndex": 0})
+        for delta in ("checking ", "file"):
+            send("message_update", assistantMessageEvent={"type": "thinking_delta", "contentIndex": 0,
+                "delta": delta, "thinkingSignature": "opaque-marker"})
+        send("message_update", assistantMessageEvent={"type": "thinking_delta", "delta": {"data": "opaque-marker"}})
+        send("message_update", assistantMessageEvent={"type": "thinking_end", "content": "checking file"})
+        send("message_update", assistantMessageEvent={"type": "toolcall_delta", "delta": "opaque-marker"})
     send("message_update", assistantMessageEvent={"type": "text_delta", "delta": "answer"})
     send("message_end", message=msg)
     send("turn_end", message=msg, toolResults=receipt)
@@ -1322,7 +1333,9 @@ if prompt in ("first", "missing-input", "missing-output"):
     nested = {"input": 1, "cacheRead": 1, "cacheWrite": 0, "output": 2} if prompt == "first" else None
     step(1, "toolUse", nested=nested)
     send("tool_execution_start", toolCallId="read-1", toolName="read", args={"path": "day.txt"})
-    send("tool_execution_end", toolCallId="read-1", toolName="read", result={"content": [{"type": "text", "text": "Friday"}]}, isError=False)
+    send("tool_execution_end", toolCallId="read-1", toolName="read", result={
+        "content": [{"type": "text", "text": "Friday"}, {"type": "image", "data": "opaque-marker"}],
+        "details": {"artifact": "opaque-marker"}}, isError=False)
 last = step(2, "length" if prompt == "limit" else "stop", missing=prompt == "partial")
 send("agent_end", messages=[last], willRetry=False)
 if prompt == "unterminated":
@@ -1347,6 +1360,9 @@ if prompt == "new-unsettled-step": send("turn_start")
                 self.assertGreaterEqual(metrics.pop("elapsed_ms"), 0)
                 self.assertEqual(metrics, expected)
                 if prompt == "first":
+                    self.assertEqual([e["text"] for e in events if e["type"] == "thinking"], ["checking ", "file"])
+                    self.assertEqual([e["content"] for e in events if e["type"] == "tool_result"], ["Friday"])
+                    self.assertNotIn("opaque-marker", json.dumps(events))
                     self.assertEqual([e["id"] for e in events if e["type"] in ("tool_call", "tool_result")],
                                      ["read-1", "read-1"])
             for prompt in ("truncated", "unterminated", "aborted", "limit", "foreign", "malformed", "new-unsettled-step"):

@@ -249,7 +249,6 @@ public class OxContainerProcessesTest {
         Files.createDirectories(root);
         Path dash = Files.writeString(root.resolve("dash"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
         assertTrue(dash.toFile().setExecutable(true));
-        Files.createFile(root.resolve("python3"));
         Files.createFile(libs.toPath().resolve("libproot-loader.so"));
         Path proot = libs.toPath().resolve("libproot.so");
         Files.writeString(proot, "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n"
@@ -286,6 +285,7 @@ public class OxContainerProcessesTest {
                 Files.createLink(Path.of(call.<String>getArgument(1)), Path.of(call.<String>getArgument(0)));
                 return null;
             });
+            assertEquals("/tmp", runtime.runCommand("printf '%s' \"$TMPDIR\"", 3000).get("output"));
             var normal = runtime.runCommand("printf 'complete'; exit 9", 3000);
             assertEquals(9, normal.get("exit"));
             assertEquals("complete", normal.get("output"));
@@ -335,6 +335,30 @@ public class OxContainerProcessesTest {
             assertTrue(starting.get(6, TimeUnit.SECONDS).containsKey("error"));
             until(() -> !executing(pid) && !threadExists("ox-container-harness") && !threadExists("ox-container-harness-stop"));
             assertTrue(bridge.ensureStarted().containsKey("error"));
+        } finally {
+            bridge.close();
+        }
+    }
+
+    @Test public void bridgeFindsPythonInGuestPathAfterInstallation() throws Exception {
+        var ctx = containerContext();
+        supplyBridgeAsset(ctx);
+        var root = new File(ctx.getFilesDir(), "ubuntu-rootfs");
+        Path commands = temp.newFolder("guest-bin").toPath();
+        Path token = root.toPath().resolve("root/.orionekox-harness/bridge-token");
+        var bridge = new OxContainerHarnessBridge(ctx, () -> root, command -> {
+            var builder = new ProcessBuilder(command);
+            builder.environment().put("PATH", commands.toString());
+            builder.environment().put("OX_TEST_TOKEN_FILE", token.toString());
+            return builder;
+        }, processes(26));
+        try (MockedStatic<Os> os = hostRename()) {
+            assertTrue(bridge.ensureStarted().get("error").contains("python3 --version"));
+            Path python = Files.writeString(commands.resolve("python3"),
+                    "#!/bin/sh\n[ \"$1\" = /root/.orionekox-harness/bridge.py ] || exit 7\n"
+                    + "printf fixture >\"$OX_TEST_TOKEN_FILE\"\nprintf '{\"port\":8765}\\n'\n/bin/cat >/dev/null\n");
+            assertTrue(python.toFile().setExecutable(true));
+            assertEquals("http://127.0.0.1:8765", bridge.ensureStarted().get("endpoint"));
         } finally {
             bridge.close();
         }

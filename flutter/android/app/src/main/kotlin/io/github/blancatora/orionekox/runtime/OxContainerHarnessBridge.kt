@@ -31,9 +31,6 @@ internal class OxContainerHarnessBridge(
                 return connection(runningPort, tokenFile)
             }
             stopProcess()
-            if (!File(rootfs(), "usr/bin/python3").exists()) {
-                return mapOf("error" to "请在 Ubuntu 终端安装 Python 3 后重试")
-            }
             if (!runtimeDir.isDirectory && !runtimeDir.mkdirs()) {
                 return mapOf("error" to "无法创建 Harness 运行目录")
             }
@@ -41,7 +38,7 @@ internal class OxContainerHarnessBridge(
             val prefix = "/root/.orionekox-harness"
             val builder = processBuilder(
                 listOf(
-                    "/usr/bin/python3", "$prefix/bridge.py",
+                    "/usr/bin/env", "python3", "$prefix/bridge.py",
                     "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
                     "--stop-on-stdin-eof",
                     "--workdir", "/root/workspace", "--allow-root", "/root",
@@ -53,7 +50,14 @@ internal class OxContainerHarnessBridge(
             check(!closed.get()) { "容器运行时已释放" }
             val ready = FutureTask {
                 started.inputStream.bufferedReader().use { reader ->
-                    JSONObject(reader.readLine() ?: error("Harness 桥接启动失败")).getInt("port")
+                    val announcement = reader.readLine()
+                    if (announcement == null) {
+                        if (processes.waitFor(started, 250) && started.exitValue() == 127) {
+                            error("请在 Ubuntu 终端安装 Python 3，确认 python3 --version 可运行后重试")
+                        }
+                        error("Harness 桥接启动失败")
+                    }
+                    JSONObject(announcement).getInt("port")
                 }
             }
             Thread(ready, "ox-container-harness").apply { isDaemon = true }.start()
