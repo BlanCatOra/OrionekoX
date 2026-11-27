@@ -25,6 +25,8 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.onJumpToSession,
     this.providers,
     this.onOpenSource,
+    this.onOpenMatch,
+    this.initialQuery = '',
     this.onOpenTimeline,
     this.sourceAvailable,
     this.dreamingChatSource,
@@ -32,6 +34,8 @@ class MemoryWorkbenchPage extends StatefulWidget {
   });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final void Function(OxMemoryRecord, String)? onOpenMatch;
+  final String initialQuery;
   final VoidCallback? onOpenTimeline;
   final bool Function(OxMemoryRecord)? sourceAvailable;
   final OxDreamingChatSource Function(String, {String? epoch})? dreamingChatSource;
@@ -103,6 +107,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     _recall.addListener(_displayRecall);
     _shownAgentId = _agentId;
     widget.providers?.addListener(_onChanged);
+    if (widget.initialQuery.isNotEmpty) {
+      _tab = _MemoryViewTab.recall;
+      _recallCtrl.text = widget.initialQuery;
+      _runRecall(widget.initialQuery);
+    }
   }
 
   @override
@@ -203,7 +212,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   void _openHit(OxMemoryFtsHit hit) {
     try {
       final record = _store?.resolveRecallHit(_agentId, hit);
-      if (record != null) widget.onOpenSource?.call(record);
+      if (record == null) return;
+      final openMatch = widget.onOpenMatch;
+      if (openMatch != null) {
+        openMatch(record, _recall.query);
+      } else {
+        widget.onOpenSource?.call(record);
+      }
     } on OxMemoryStorageException catch (error) {
       OxToast.show(context, error.message);
     }
@@ -464,13 +479,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       if (_recallHits[i].similarity case final similarity?)
                         '语义命中 · 余弦相似度 ${similarity.toStringAsFixed(2)}'
                       else
-                        '全文命中',
+                        _recallHits[i].matchLabel,
                       if (_recallHits[i].sourceSession.isNotEmpty)
                         _recallHits[i].sourceSession,
                     ].join(' · '),
                     showDivider: i < _recallHits.length - 1,
-                    showChevron: widget.onOpenSource != null,
-                    onTap: widget.onOpenSource == null
+                    showChevron: widget.onOpenMatch != null || widget.onOpenSource != null,
+                    onTap: widget.onOpenMatch == null && widget.onOpenSource == null
                         ? null
                         : () => _openHit(_recallHits[i]),
                   ),

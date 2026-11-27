@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
+import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 
 /// 只展示当前页面最近一次查询的结果。
@@ -39,7 +40,7 @@ class MemoryRecallController extends ChangeNotifier {
     notifyListeners();
     if (store == null || query.isEmpty) return;
     try {
-      final response = await store.recall(agent, query, model: model);
+      final response = await store.recall(agent, query, model: model, literalFallback: true);
       if (request != _request) return;
       result = response;
     } on OxMemoryStorageException catch (failure) {
@@ -55,5 +56,20 @@ class MemoryRecallController extends ChangeNotifier {
   void dispose() {
     _request++;
     super.dispose();
+  }
+}
+
+extension MemoryMatchLabel on OxMemoryFtsHit {
+  String get matchLabel {
+    if (isLiteral) return '原文匹配';
+    return similarity == null ? '全文命中' : '语义命中';
+  }
+
+  String get scoreLabel {
+    if (isLiteral) return matchLabel;
+    final score = similarity;
+    return score == null
+        ? 'BM25 ${rank.toStringAsPrecision(3)}'
+        : '余弦相似度 ${score.toStringAsFixed(2)}';
   }
 }

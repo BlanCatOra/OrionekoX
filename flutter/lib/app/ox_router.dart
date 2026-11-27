@@ -348,7 +348,7 @@ class OxRouter extends ChangeNotifier {
 
   OxMainTab _tab = OxMainTab.chat;
   final List<OxMainTab> _tabHistory = <OxMainTab>[];
-  final _searchReturn = Expando<OxRouteEntry>();
+  final _resultOrigin = Expando<OxRouteEntry>();
   final Map<OxMainTab, List<OxRouteEntry>> _subStacks =
       <OxMainTab, List<OxRouteEntry>>{
     for (final t in OxMainTab.values) t: <OxRouteEntry>[],
@@ -442,7 +442,7 @@ class OxRouter extends ChangeNotifier {
     OxMainTab? onTab,
     String? targetId,
     String? title,
-    bool returnToSearch = false,
+    bool returnToResults = false,
     Map<String, String> params = const <String, String>{},
   }) {
     _memoryVisit = null;
@@ -460,11 +460,11 @@ class OxRouter extends ChangeNotifier {
     );
     final stack = _subStacks[targetTab]!;
     if (stack.length >= maxSubDepth && subRoute != OxSubRouteId.search) {
-      // 在最深层保留搜索入口及其查询，供结果页和后续设置页返回。
+      // 最深层的详情可以返回对应的搜索结果。
       final previous = stack.last;
-      _searchReturn[next] = returnToSearch && previous.subRoute == OxSubRouteId.search
+      _resultOrigin[next] = returnToResults
           ? previous
-          : _searchReturn[previous];
+          : _resultOrigin[previous];
     }
     _pushBounded(targetTab, next);
     notifyListeners();
@@ -498,7 +498,7 @@ class OxRouter extends ChangeNotifier {
     }
     final stack = _subStacks[_tab]!;
     if (stack.isNotEmpty) {
-      final origin = _searchReturn[stack.removeLast()];
+      final origin = _resultOrigin[stack.removeLast()];
       if (origin != null) stack.add(origin);
       notifyListeners();
       return true;

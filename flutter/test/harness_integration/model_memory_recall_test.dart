@@ -16,6 +16,7 @@ void main() {
     final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => root.delete(recursive: true));
     addTearDown(() => api.close(force: true));
+    var query = 'metro';
     final requests = <Map>[];
     api.listen((request) async {
       final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
@@ -31,7 +32,7 @@ void main() {
                   'index': 0,
                   'function': {
                     'name': 'memory_search',
-                    'arguments': jsonEncode({'query': 'metro'}),
+                    'arguments': jsonEncode({'query': query}),
                   },
                 },
               ],
@@ -160,5 +161,24 @@ void main() {
     final lexical = await turn('全文检索');
     expect(lexical['n2']?['snippet'], 'station [metro]');
     expect(lexical.containsKey('n4'), isFalse);
+    query = 'route42';
+    for (final (id, content) in [
+      ('full', "route42 ${'z' * 2400}"),
+      ('part', "开头标志${'İ🌙' * 1000}MyRoute42V2${'p' * 1000}末尾标志"),
+    ]) {
+      app.memoryStore.upsert(OxMemoryRecord(
+        id: id, agentId: 'rail', layer: OxMemoryLayer.l2, content: content,
+      ));
+    }
+    final mixed = await turn('检索长记录中的标识符');
+    expect(mixed.keys.toList(), ['full', 'part']);
+    expect(mixed['full']?['snippet'], contains('route42'));
+    expect((mixed['full']?['snippet'] as String).length, lessThan(320));
+    final excerpt = mixed['part']!['content'] as String;
+    expect(mixed['part']!['match'], 'substring');
+    expect(excerpt, contains('MyRoute42V2'));
+    expect(excerpt.length, lessThan(240));
+    expect(excerpt, isNot(contains('标志')));
+    expect(utf8.decode(utf8.encode(excerpt)), excerpt);
   });
 }

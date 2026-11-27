@@ -26,6 +26,7 @@ class SearchResultHit {
     this.messageId = '',
     this.agentId = '',
     this.memory,
+    this.memoryQuery = '',
     this.setting,
     this.workspace,
     this.tool,
@@ -41,6 +42,7 @@ class SearchResultHit {
   final String messageId;
   final String agentId;
   final OxMemoryRecord? memory;
+  final String memoryQuery;
   final OxSearchSetting? setting;
   final OxWorkspaceSearchHit? workspace;
   final OxToolSpec? tool;
@@ -210,6 +212,7 @@ class _SearchPageState extends State<SearchPage> {
               sessionId: hit.sessionId,
               messageId: hit.messageId,
               memory: hit.memory,
+              memoryQuery: hit.memory == null ? '' : q,
               tool: hit.tool,
             ),
           );

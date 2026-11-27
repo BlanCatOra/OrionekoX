@@ -150,6 +150,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late bool _wasOverlaySecondary;
   Widget? _cachedOverlayWidget;
   final _searchHistory = Expando<PageStorageBucket>();
+  final _memoryQuery = Expando<String>();
+  final _memoryResults = Expando<({String agent, String query})>();
+  final _memoryTabOrigin = Object();
 
   @override
   void initState() {
@@ -2639,7 +2642,20 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   Future<void> _openUserProfileSheet(BuildContext context) =>
       OxUserProfileSheet.show(context, widget.providers, trigger: context);
 
-  Widget _memoryWorkbench() => MemoryWorkbenchPage(
+  String _recallQueryFor(Object origin) {
+    final saved = _memoryResults[origin];
+    return saved?.agent == widget.providers.currentAgentId ? saved!.query : '';
+  }
+
+  void _openRecallMatch(OxMemoryRecord record, String query) {
+    final origin = widget.router.activeSubEntry ?? _memoryTabOrigin;
+    _memoryResults[origin] = (agent: record.agentId, query: query);
+    _openMemorySource(record, query: query, fromResults: true);
+  }
+
+  Widget _memoryWorkbench([OxRouteEntry? entry]) => MemoryWorkbenchPage(
+    initialQuery: _recallQueryFor(entry ?? _memoryTabOrigin),
+    onOpenMatch: _openRecallMatch,
     providers: widget.providers,
     sourceAvailable: _chatRuntime.memorySourceAvailable,
     dreamingChatSource: _chatRuntime.dreamingChatSource,
@@ -2649,13 +2665,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
   );
 
-  void _openMemorySource(OxMemoryRecord record) {
+  void _openMemorySource(OxMemoryRecord record, {String query = '', bool fromResults = false}) {
     if (record.agentId != widget.providers.currentAgentId) return;
     widget.router.pushSubRoute(
       OxSubRouteId.memorySource,
       targetId: record.id,
       params: {'agent': record.agentId, 'layer': record.layer.key},
+      returnToResults: fromResults,
     );
+    final entry = widget.router.activeSubEntry;
+    if (entry != null && query.isNotEmpty) _memoryQuery[entry] = query;
   }
 
   Widget _keepMemoryOrigin({
@@ -2739,7 +2758,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.providers:
         return ProvidersPage(providersState: widget.providers);
       case OxSubRouteId.memoryWorkbench:
-        return _memoryWorkbench();
+        return _memoryWorkbench(entry);
       case OxSubRouteId.toolSettings:
         return ToolsPage(
           providers: widget.providers,
@@ -2807,10 +2826,12 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         );
       case OxSubRouteId.memoryRecall:
         return RecallTestPage(
+          initialQuery: _recallQueryFor(entry), onOpenMatch: _openRecallMatch,
           providers: widget.providers, onOpenSource: _openMemorySource,
         );
       case OxSubRouteId.memorySource:
         return MemorySourcePage(
+          query: _memoryQuery[entry] ?? '',
           providers: widget.providers, runtime: _chatRuntime,
           memoryId: entry.targetId, agentId: entry.params['agent'], layer: entry.params['layer'],
           onOpenMessage: (agent, session, message) =>
@@ -3011,7 +3032,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
               case SearchScope.memory:
                 final record = hit.memory;
-                if (record != null) _openMemorySource(record);
+                if (record != null) _openMemorySource(record, query: hit.memoryQuery, fromResults: true);
               case SearchScope.file:
                 final file = hit.workspace;
                 if (file != null) {
@@ -3034,7 +3055,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       if (tool.server.isNotEmpty) 'server': tool.server,
                       if (tool.remoteName.isNotEmpty) 'remoteName': tool.remoteName,
                     },
-                    returnToSearch: true,
+                    returnToResults: true,
                   );
                 }
               case SearchScope.settings:
@@ -3042,7 +3063,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 if (setting == OxSearchSetting.startup) {
                   unawaited(_openStartupRootSheet(context));
                 } else if (setting?.route case final route?) {
-                  widget.router.pushSubRoute(route, returnToSearch: true);
+                  widget.router.pushSubRoute(route, returnToResults: true);
                 }
               case SearchScope.all:
                 widget.router.pop();

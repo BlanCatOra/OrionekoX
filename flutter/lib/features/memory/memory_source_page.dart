@@ -8,6 +8,8 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+import 'memory_passage.dart';
+
 /// 记忆来源追溯。
 ///
 /// 展示指定记忆的记录内容、所属层、来源会话与更新时间。
@@ -20,6 +22,7 @@ class MemorySourcePage extends StatefulWidget {
     this.memoryId,
     this.agentId,
     this.layer,
+    this.query = '',
     this.onOpenMessage,
     this.onOpenVersions,
   });
@@ -27,6 +30,7 @@ class MemorySourcePage extends StatefulWidget {
   final OxChatRuntimeController? runtime;
   final String? agentId;
   final String? layer;
+  final String query;
   final void Function(String agent, String session, String message)? onOpenMessage;
   final ValueChanged<OxMemoryRecord>? onOpenVersions;
 
@@ -221,8 +225,9 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                         ),
                       ),
                     ),
-                    child: Text(
-                      record.content,
+                    child: OxMemoryPassage(
+                      key: ValueKey((record.agentId, record.id, record.layer)),
+                      text: record.content, query: widget.query,
                       style: (t.typography.bodyReading ?? t.typography.body)
                           .copyWith(height: 1.55),
                     ),
@@ -261,7 +266,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   style: t.typography.cardTitle,
                 ),
                 SizedBox(height: sp.xs),
-                if (excerpt != null) Text(excerpt, style: t.typography.body),
+                if (excerpt != null)
+                  OxMemoryPassage(
+                    text: excerpt, query: widget.query, style: t.typography.body,
+                  ),
                 if (chat != null)
                   OxListTile(
                     title: '定位来源消息',

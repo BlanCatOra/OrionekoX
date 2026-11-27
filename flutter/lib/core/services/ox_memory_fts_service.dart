@@ -1,5 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import 'chat_features/ox_search_text.dart';
 import 'memory/ox_memory_markdown_codec.dart';
 import 'memory/ox_memory_record.dart';
 
@@ -164,7 +165,7 @@ class OxMemoryFtsService {
           layer: row['layer'] as String,
           snippet: useTerms
               ? _hanSnippet(row['content'] as String, [sanitized, ...hanRuns])
-              : row['snippet'] as String,
+              : _rankedSnippet(row['snippet'] as String, sanitized),
           sourceSession: row['source_session'] as String,
           rank: (row['rank'] as num).toDouble(),
         ),
@@ -179,25 +180,29 @@ class OxMemoryFtsService {
   static String _indexedTerms(String content) =>
       _han.hasMatch(content) ? _splitHan(content) : '';
 
+  static String _rankedSnippet(String snippet, String query) {
+    if (snippet.length <= 320) return snippet;
+    final match = OxSearchText.literal(query).firstMatch(snippet);
+    if (match != null) return OxSearchText.snippet(snippet, match);
+    // FTS 可以按去重音后的词项命中。用 SQLite 标出的词定位原文。
+    final marker = snippet.indexOf('[');
+    final start = marker < 0 ? 0 : marker;
+    final closing = snippet.indexOf(']', start);
+    return _excerpt(snippet, start, closing < 0 ? start : closing + 1);
+  }
+
+  static String _excerpt(String text, int start, int end) {
+    final part = OxSearchText.window(text, start, end, before: 40, after: 56);
+    return '${part.start > 0 ? '…' : ''}${text.substring(part.start, part.end)}${part.end < text.length ? '…' : ''}';
+  }
+
   static String _hanSnippet(String content, List<String> phrases) {
     for (final phrase in phrases) {
       final position = content.indexOf(phrase);
-      if (position < 0) continue;
-      final matchEnd = position + phrase.length;
-      var start = (position - 40).clamp(0, content.length);
-      var end = (matchEnd + 56).clamp(0, content.length);
-      if (start > 0 && _lowSurrogate(content.codeUnitAt(start))) start--;
-      if (end < content.length && _lowSurrogate(content.codeUnitAt(end))) end++;
-      return [
-        if (start > 0) '…',
-        content.substring(start, end),
-        if (end < content.length) '…',
-      ].join();
+      if (position >= 0) return _excerpt(content, position, position + phrase.length);
     }
-    return String.fromCharCodes(content.runes.take(96));
+    return OxSearchText.snippet(content);
   }
-
-  static bool _lowSurrogate(int code) => code >= 0xdc00 && code <= 0xdfff;
 
   static String _tableName(String agentId) {
     if (agentId.isEmpty) return _defaultTable;

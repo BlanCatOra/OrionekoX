@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../chat_features/ox_search_text.dart';
 import '../ox_memory_fts_service.dart';
 import 'ox_local_lsa.dart';
 import 'ox_bge_index.dart';
@@ -292,34 +293,41 @@ class _RecallIndex {
           : null;
       _model = r.model;
     }
-    final lexical = r.query.isEmpty || r.limit <= 0
-        ? <OxMemoryFtsHit>[]
-        : _fts!.query(r.query, agentId: r.agent, limit: r.limit);
-    OxMemoryRecallResult finish(List<OxMemoryFtsHit> hits, String description) {
-      if (hits.isEmpty &&
-          r.literalFallback &&
-          r.query.isNotEmpty &&
-          r.limit > 0) {
-        final needle = r.query.toLowerCase();
-        hits = [
-          for (final row
-              in rows
-                  .where((row) => row.content.toLowerCase().contains(needle))
-                  .take(r.limit))
-            OxMemoryFtsHit(
-              id: row.id,
-              layer: row.layer.key,
-              snippet: row.content,
-              sourceSession: row.source,
-              rank: 0,
-              isLiteral: true,
-            ),
-        ];
+    final lexical = <OxMemoryFtsHit>[
+      if (r.query.isNotEmpty && r.limit > 0)
+        ..._fts!.query(r.query, agentId: r.agent, limit: r.limit),
+    ];
+    Iterable<OxMemoryFtsHit> literalMatches() sync* {
+      if (r.query.isEmpty || r.limit <= 0) return;
+      final pattern = OxSearchText.literal(r.query);
+      for (final row in rows) {
+        final match = pattern.firstMatch(row.content);
+        if (match == null) continue;
+        yield OxMemoryFtsHit(
+          id: row.id,
+          layer: row.layer.key,
+          sourceSession: row.source,
+          snippet: OxSearchText.snippet(row.content, match),
+          rank: 0,
+          isLiteral: true,
+        );
       }
-      return OxMemoryRecallResult(hits, description, rows.length);
     }
 
-    if (r.model == OxBgePackage.model && r.path != null) {
+    final usingBge = r.model == OxBgePackage.model && r.path != null;
+    void addLiteralMatches() {
+      if (!r.literalFallback || lexical.length >= r.limit) return;
+      final keys = {for (final hit in lexical) (hit.id, hit.layer)};
+      for (final hit in literalMatches()) {
+        if (keys.add((hit.id, hit.layer))) lexical.add(hit);
+        if (lexical.length >= r.limit) break;
+      }
+    }
+
+    OxMemoryRecallResult finish(List<OxMemoryFtsHit> hits, String description) =>
+        OxMemoryRecallResult(hits, description, rows.length);
+
+    if (usingBge) {
       final directory = File(r.path!).parent.path;
       try {
         final matches = await _neural.search(
@@ -333,18 +341,9 @@ class _RecallIndex {
         void add(OxMemoryFtsHit hit) {
           if (hits.length < r.limit && keys.add((hit.id, hit.layer))) hits.add(hit);
         }
-        final phrase = r.query.toLowerCase();
-        if (phrase.isNotEmpty) {
-          for (final row in rows) {
-            final index = row.content.toLowerCase().indexOf(phrase);
-            if (index < 0) continue;
-            var start = (index - 45).clamp(0, row.content.length);
-            if (start > 0 && (row.content.codeUnitAt(start) & 0xfc00) == 0xdc00) start--;
-            final excerpt = String.fromCharCodes(row.content.substring(start).runes.take(160));
-            add(OxMemoryFtsHit(id: row.id, layer: row.layer.key, sourceSession: row.source,
-                snippet: excerpt, rank: 0, isLiteral: true));
-            if (hits.length == r.limit) break;
-          }
+        for (final hit in literalMatches()) {
+          add(hit);
+          if (hits.length >= r.limit) break;
         }
         Iterable<({int row, double similarity})> candidates = matches;
         if (r.purpose == OxMemoryRecallPurpose.modelTool) {
@@ -365,13 +364,16 @@ class _RecallIndex {
         for (final hit in lexical) { add(hit); }
         return finish(hits, 'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维');
       } on FormatException catch (e) {
+        addLiteralMatches();
         return finish(lexical, '全文检索 · ${e.message}');
       } on OxMemoryStorageException {
         rethrow;
       } on Object {
+        addLiteralMatches();
         return finish(lexical, '全文检索 · ONNX 运行或索引读取失败，请校验模型并重建索引');
       }
     }
+    addLiteralMatches();
     final space = _space;
     if (space == null) {
       final description = switch (r.model) {

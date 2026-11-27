@@ -15,8 +15,10 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 /// 输入关键词后调用当前 Agent 的真实记忆检索，展示命中的片段、
 /// 所属层与相关度。没有命中就如实说没有，不展示示例结果。
 class RecallTestPage extends StatefulWidget {
-  const RecallTestPage({super.key, this.providers, this.onOpenSource});
+  const RecallTestPage({super.key, this.providers, this.onOpenSource, this.onOpenMatch, this.initialQuery = ''});
   final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final void Function(OxMemoryRecord, String)? onOpenMatch;
+  final String initialQuery;
 
   /// 共享状态；传入后执行真实检索。
   final OxAppProviders? providers;
@@ -41,6 +43,10 @@ class _RecallTestPageState extends State<RecallTestPage> {
     _recall.addListener(_displayRecall);
     _shownAgentId = widget.providers?.currentAgentId;
     widget.providers?.addListener(_onAgentChanged);
+    if (widget.initialQuery.isNotEmpty) {
+      _queryCtrl.text = widget.initialQuery;
+      _runSearch(widget.initialQuery);
+    }
   }
 
   @override
@@ -90,7 +96,13 @@ class _RecallTestPageState extends State<RecallTestPage> {
         providers.currentAgentId,
         hit,
       );
-      if (record != null) widget.onOpenSource?.call(record);
+      if (record == null) return;
+      final openMatch = widget.onOpenMatch;
+      if (openMatch != null) {
+        openMatch(record, _recall.query);
+      } else {
+        widget.onOpenSource?.call(record);
+      }
     } on OxMemoryStorageException catch (error) {
       OxToast.show(context, error.message);
     }
@@ -154,7 +166,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
           else ...[
             OxCitationStrip(
               heading: '命中溯源',
-              onTapItem: widget.onOpenSource == null
+              onTapItem: widget.onOpenSource == null && widget.onOpenMatch == null
                   ? null
                   : (item) => _openHit(hits[item.index - 1]),
               items: <OxCitationItem>[
@@ -162,7 +174,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                   OxCitationItem(
                     index: i + 1,
                     title: '${hits[i].id} · ${hits[i].layer}',
-                    subtitle: hits[i].similarity == null ? '全文命中' : '语义命中',
+                    subtitle: hits[i].matchLabel,
                   ),
               ],
               backgroundColor: t.colors.surfaceSubtle,
@@ -184,7 +196,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                 padding: EdgeInsets.only(bottom: sp.sm),
                 child: OxCard(
                   highlighted: true,
-                  onTap: widget.onOpenSource == null
+                  onTap: widget.onOpenSource == null && widget.onOpenMatch == null
                       ? null
                       : () => _openHit(hit),
                   child: Column(
@@ -199,9 +211,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                             ),
                           ),
                           OxBadge(
-                            label: similarity == null
-                                ? 'BM25 ${hit.rank.toStringAsPrecision(3)}'
-                                : '余弦相似度 ${similarity.toStringAsFixed(2)}',
+                            label: hit.scoreLabel,
                             tone: OxBadgeTone.success,
                           ),
                         ],
