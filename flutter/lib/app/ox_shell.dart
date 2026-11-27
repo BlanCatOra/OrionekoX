@@ -890,16 +890,33 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   Future<bool> _reviewSystemShare(OxIncomingShare share) async {
     if (_chatRuntime.hasAcceptedShare(share.id)) return true;
+    final binding = widget.providers.systemAssistantBinding;
+    final assistantSession = share.isAssistantScreen && binding != null
+        ? _chatRuntime.sessions
+              .where(
+                (session) =>
+                    session.id == binding.session &&
+                    session.agentId == binding.agent &&
+                    !session.usesDesktopSettings &&
+                    _chatRuntime.canReceiveShare(session),
+              )
+              .firstOrNull
+        : null;
     final result = await OxSheet.show<OxShareReview>(
       context,
-      title: '接收系统分享',
+      title: share.isAssistantScreen ? '问屏' : '接收系统分享',
       child: OxIncomingShareSheet(
         share: share,
         runtime: _chatRuntime,
         editorDraft: (id) => _chatPageKey.currentState?.visibleDraft(id),
+        assistantTarget: assistantSession == null
+            ? null
+            : (session: assistantSession, agent: assistantSession.agentId),
       ),
     );
-    if (mounted && result != null && _chatRuntime.canReceiveShare(result.target.session) &&
+    if (mounted &&
+        result != null &&
+        _chatRuntime.canReceiveShare(result.target.session) &&
         result.target.session.agentId == result.target.agent) {
       final id = result.target.session.id;
       if (result.openChat) {

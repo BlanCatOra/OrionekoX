@@ -14,6 +14,7 @@ class OxIncomingShare {
       text = data['text'] as String? ?? '',
       error = data['error'] as String?,
       batch = data['batch'] == true,
+      isAssistantScreen = data['source'] == 'assistantScreen',
       attachments = [
         for (final (i, file) in _files(data).indexed)
           OxChatAttachment.local(
@@ -51,8 +52,17 @@ class OxIncomingShare {
   final String text;
   final String? error;
   final bool batch;
+  final bool isAssistantScreen;
   final List<OxChatAttachment> attachments;
   final Map<String, int> _changed;
+
+  OxChatAttachment? get _screenshot {
+    if (!isAssistantScreen || error != null || attachments.length != 1) {
+      return null;
+    }
+    final image = attachments.single;
+    return image.bytes > 0 && image.mime.startsWith('image/') ? image : null;
+  }
 
   bool get hasReadableFiles {
     if (attachments.isEmpty) return false;
@@ -205,10 +215,12 @@ class OxIncomingShareSheet extends StatefulWidget {
     required this.share,
     required this.runtime,
     required this.editorDraft,
+    this.assistantTarget,
   });
   final OxIncomingShare share;
   final OxChatRuntimeController runtime;
   final String? Function(String session) editorDraft;
+  final OxShareDestination? assistantTarget;
 
   @override
   State<OxIncomingShareSheet> createState() => _OxIncomingShareSheetState();
@@ -218,11 +230,37 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   OxShareDestination? _target;
   String? _error;
   late bool _readable;
+  ResizeImage? _screenPreview;
+  bool? _screenReady;
   bool _done = false;
   bool _openChat = true;
 
-  bool get _canMerge {
+  OxShareDestination? get _reviewTarget {
+    final target = _target;
+    if (widget.share.isAssistantScreen &&
+        target != null &&
+        (target.session.agentId != target.agent ||
+            !widget.runtime.canReceiveShare(target.session))) {
+      return null;
+    }
+    return target;
+  }
+
+  bool get _canLeaveCurrentDraft =>
+      (widget.editorDraft(widget.runtime.activeSessionId)?.length ?? 0) <=
+      OxChatRuntimeController.maxDraftChars;
+
+  bool get _canOpenTarget =>
+      !widget.share.isAssistantScreen || _canLeaveCurrentDraft;
+
+  bool get _previewReady =>
+      !widget.share.isAssistantScreen || _screenReady == true;
+
+  bool get _hasContent {
     final share = widget.share;
+    if (share.isAssistantScreen) {
+      return _readable && _screenPreview != null && _screenReady != false;
+    }
     if (share.batch &&
         (share.error != null || (share.attachments.isNotEmpty && !_readable))) {
       return false;
@@ -234,10 +272,43 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   void initState() {
     super.initState();
     final active = widget.runtime.activeSession;
-    if (widget.runtime.canReceiveShare(active)) {
+    if (widget.share.isAssistantScreen) {
+      _target = widget.assistantTarget;
+    } else if (widget.runtime.canReceiveShare(active)) {
       _target = (session: active, agent: active.agentId);
     }
     _readable = widget.share.hasReadableFiles;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final screenshot = widget.share._screenshot;
+    if (_screenPreview != null || screenshot == null || !_readable) return;
+    final preview = ResizeImage(
+      FileImage(File(screenshot.path)),
+      width: 1024,
+      height: 1024,
+      policy: ResizeImagePolicy.fit,
+    );
+    _screenPreview = preview;
+    unawaited(_loadScreenPreview(preview));
+  }
+
+  Future<void> _loadScreenPreview(ResizeImage preview) async {
+    var decoded = true;
+    await precacheImage(preview, context, onError: (_, _) => decoded = false);
+    if (!mounted) {
+      unawaited(preview.evict());
+      return;
+    }
+    setState(() => _screenReady = decoded);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_screenPreview?.evict());
+    super.dispose();
   }
 
   Future<void> _choose() async {
@@ -245,22 +316,20 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final result = await chooseOxDraftDestination(
       context,
       runtime,
-      selected: _target,
+      selected: _reviewTarget,
     );
     if (mounted && result != null) {
       setState(() {
         _target = result;
         _error = null;
-        _openChat =
-            (widget.editorDraft(runtime.activeSessionId)?.length ?? 0) <=
-            OxChatRuntimeController.maxDraftChars;
+        _openChat = _canLeaveCurrentDraft;
       });
     }
   }
 
   void _merge() {
-    final target = _target;
-    if (_done || target == null || !_canMerge) return;
+    final target = _reviewTarget;
+    if (_done || target == null || !_hasContent || !_previewReady) return;
     final share = widget.share;
     if (_readable && !share.hasReadableFiles) {
       setState(() {
@@ -273,7 +342,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       id: share.id,
       session: target.session,
       agent: target.agent,
-      text: share.text,
+      text: share.isAssistantScreen ? '' : share.text,
       visibleDraft: widget.editorDraft(target.session.id),
       attachments: _readable ? share.attachments : const [],
     );
@@ -286,21 +355,35 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       target: target,
       keepFile: _readable,
       openChat:
-          target.session.id == widget.runtime.activeSessionId || _openChat,
+          target.session.id == widget.runtime.activeSessionId ||
+          (_openChat && _canOpenTarget),
     ));
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => widget.share.isAssistantScreen
+      ? ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.runtime,
+            widget.runtime.appProviders,
+          ]),
+          builder: (context, _) => _buildReview(context),
+        )
+      : _buildReview(context);
+
+  Widget _buildReview(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
-    final target = _target;
-    final content = _canMerge;
+    final target = _reviewTarget;
+    final content = _hasContent;
     final problem =
         share.error ??
-        (share.attachments.isNotEmpty && !_readable
-            ? '文件已更改或无法读取，请重新分享。'
-            : null);
+        switch (share.isAssistantScreen) {
+          true when !content => '截图不可用，请重新问屏。',
+          false when share.attachments.isNotEmpty && !_readable =>
+            '文件已更改或无法读取，请重新分享。',
+          _ => null,
+        };
     final existing = target == null
         ? ''
         : widget.editorDraft(target.session.id) ??
@@ -313,14 +396,32 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (share.text.isNotEmpty)
+        if (!share.isAssistantScreen && share.text.isNotEmpty)
           Text(
             share.text,
             style: theme.typography.body,
             maxLines: 5,
             overflow: TextOverflow.ellipsis,
           ),
-        if (_readable)
+        if (share.isAssistantScreen && content)
+          ClipRRect(
+            borderRadius: theme.radius.controlBorderRadius,
+            child: ColoredBox(
+              color: theme.colors.surfaceSubtle,
+              child: Image(
+                image: _screenPreview!,
+                width: double.infinity,
+                height: (MediaQuery.sizeOf(context).height * 0.32).clamp(
+                  80.0,
+                  256.0,
+                ),
+                fit: BoxFit.contain,
+                semanticLabel: '屏幕截图',
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        if (!share.isAssistantScreen && _readable)
           for (final attachment in share.attachments)
             OxListTile(
               leading: Icon(
@@ -353,9 +454,11 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
             OxListTile(
               title: '加入后打开目标会话',
               trailing: OxSwitch(
-                value: _openChat,
+                value: _openChat && _canOpenTarget,
                 semanticLabel: '加入后打开目标会话',
-                onChanged: (open) => setState(() => _openChat = open),
+                onChanged: _canOpenTarget
+                    ? (open) => setState(() => _openChat = open)
+                    : null,
               ),
               showDivider: false,
             ),
@@ -401,7 +504,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
                     ? '追加到草稿'
                     : '加入草稿',
                 tone: OxButtonTone.primary,
-                onPressed: target == null ? null : _merge,
+                onPressed: target == null || !_previewReady ? null : _merge,
               ),
           ],
         ),

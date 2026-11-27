@@ -4,6 +4,10 @@
     <string name="ox_assistant_text">打字</string>
     <string name="ox_assistant_close">关闭</string>
     <string name="ox_assistant_open_failed">无法打开聊天，请重试。</string>
+    <string name="ox_assistant_screen">问当前屏幕</string>
+    <string name="ox_assistant_screen_disabled">请在 Android 助手设置中开启屏幕访问。</string>
+    <string name="ox_assistant_screen_unavailable">当前屏幕无法截取，可以从系统截图分享。</string>
+    <string name="ox_assistant_screen_save_failed">截图未保存。请检查可用空间并处理待确认的分享。</string>
     <string name="ox_assistant_tile_label">OrionekoX 语音</string>
     <string name="ox_assistant_launcher_label">语音助手</string>
     <string name="ox_assistant_process_text">问 OrionekoX</string>

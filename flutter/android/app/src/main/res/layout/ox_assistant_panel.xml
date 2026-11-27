@@ -67,6 +67,17 @@
                 android:text="@string/ox_assistant_text"
                 android:textAllCaps="false" />
         </LinearLayout>
+        <Button
+            android:id="@+id/ox_assistant_screen"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:filterTouchesWhenObscured="true"
+            android:minHeight="48dp"
+            android:text="@string/ox_assistant_screen"
+            android:textAllCaps="false"
+            android:visibility="gone" />
         <TextView
             android:id="@+id/ox_assistant_error"
             android:layout_width="match_parent"

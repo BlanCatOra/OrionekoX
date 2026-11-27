@@ -18,12 +18,14 @@ internal class OxAssistantPanel(
     private val source: OxAssistantSource,
     private val open: (OxAssistantMode) -> Boolean,
     private val dismiss: () -> Unit,
+    askScreen: (() -> Unit)? = null,
 ) {
     val view: View = LayoutInflater.from(context).inflate(R.layout.ox_assistant_panel, null)
     private val name = view.findViewById<TextView>(R.id.ox_assistant_name)
     private val error = view.findViewById<TextView>(R.id.ox_assistant_error)
     private val voice = view.findViewById<Button>(R.id.ox_assistant_voice)
     private val text = view.findViewById<Button>(R.id.ox_assistant_text)
+    private val screen = view.findViewById<Button>(R.id.ox_assistant_screen)
     private var opening = false
 
     init {
@@ -31,6 +33,10 @@ internal class OxAssistantPanel(
         view.findViewById<Button>(R.id.ox_assistant_close).setOnClickListener { dismiss() }
         voice.setOnClickListener { launch(OxAssistantMode.Voice) }
         text.setOnClickListener { launch(OxAssistantMode.Text) }
+        if (askScreen != null) {
+            screen.visibility = View.VISIBLE
+            screen.setOnClickListener { askScreen() }
+        }
         view.setOnApplyWindowInsetsListener { root, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -57,8 +63,13 @@ internal class OxAssistantPanel(
             dismiss()
         } else {
             opening = false
-            error.visibility = View.VISIBLE
+            showError(R.string.ox_assistant_open_failed)
         }
+    }
+
+    fun showError(message: Int) {
+        error.setText(message)
+        error.visibility = View.VISIBLE
     }
 
     fun prepare() {

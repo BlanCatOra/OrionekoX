@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import io.github.blancatora.orionekox.MainActivity
+import io.github.blancatora.orionekox.runtime.OxIncomingShares
 import java.util.UUID
 
 internal enum class OxAssistantMode(val wireName: String) {
@@ -117,7 +118,19 @@ internal object OxAssistantActivations {
 class OxAssistantLaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        OxAssistantActivations.forward(this, intent)
+        if (intent.action == OxIncomingShares.OPEN) {
+            val opened = OxSystemAssistant.canOpen(this, OxAssistantSource.VoiceInteraction) &&
+                OxSystemAssistant.tryStart { startActivity(Intent(this, MainActivity::class.java).apply {
+                    action = OxIncomingShares.OPEN
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }) }
+            if (!opened) {
+                val id = intent.getStringExtra(OxAssistantScreen.REQUEST_ID)
+                if (id != null) runCatching { OxIncomingShares.cancel(applicationContext, id) }
+            }
+        } else {
+            OxAssistantActivations.forward(this, intent)
+        }
         finish()
     }
 }

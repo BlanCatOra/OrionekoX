@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
@@ -668,6 +671,211 @@ void main() {
     expect(files.every((file) => file.existsSync()), isTrue);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('问屏预览实际图片，取消释放副本，确认只追加到助手绑定会话的草稿', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    providers.setSystemAssistantBinding((agent: 'notebook', session: 'desk'));
+    final incoming = _ScreenshotInbox()..attach();
+    final png = await _screenshotPng(tester);
+    final runtime = await _launchShareApp(tester, storage, providers);
+    final canceled = File('${directory.path}/cancel.png')
+      ..writeAsBytesSync(png);
+    final accepted = File('${directory.path}/accept.png')
+      ..writeAsBytesSync(png);
+
+    await incoming.deliver(tester, canceled, 'screen-cancel');
+    final preview = await _waitForScreenshot(tester);
+    expect(preview.height, 1024);
+    expect(preview.width / preview.height, closeTo(1080 / 2400, 0.001));
+    expect(tester.getSize(_screenshotPreview).height, lessThan(256));
+    expect(find.text('问屏'), findsOneWidget);
+    expect(_shareControl('书桌笔记'), findsOneWidget);
+    expect(runtime.activeSessionId, 'field');
+    expect(runtime.draftAttachmentCount('desk'), 0);
+    await _tapShareControl(tester, '取消');
+    expect(canceled.existsSync(), isFalse);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿');
+
+    await incoming.deliver(tester, accepted, 'screen-accept');
+    await _waitForScreenshot(tester);
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.currentDraft, '书桌旧稿');
+    expect(runtime.savedDraftOf('field'), '山野旧稿');
+    expect(runtime.pendingAttachments.single.path, accepted.path);
+    expect(
+      runtime.pendingAttachments.single.sha256,
+      sha256.convert(png).toString(),
+    );
+    expect(runtime.messagesOf('desk'), isEmpty);
+    expect(storage.loadSync()['chatPendingAttachments']['desk'], hasLength(1));
+    expect(incoming.finished, [
+      ('screen-cancel', false),
+      ('screen-accept', true),
+    ]);
+    expect(accepted.existsSync(), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('无效的助手绑定和已删除的目标需要显式选择会话，损坏截图无法加入', (tester) async {
+    providers.setSystemAssistantBinding((agent: 'map', session: 'desk'));
+    final incoming = _ScreenshotInbox()..attach();
+    final png = await _screenshotPng(tester);
+    final runtime = await _launchShareApp(tester, storage, providers);
+    final file = File('${directory.path}/screen.png')..writeAsBytesSync(png);
+    await incoming.deliver(tester, file, 'screen-choose');
+    await _waitForScreenshot(tester);
+
+    Finder confirm() => find.widgetWithText(OxButton, '加入草稿');
+    expect(tester.widget<OxButton>(confirm()).onPressed, isNull);
+    expect(_shareControl('选择会话'), findsOneWidget);
+    await _tapShareControl(tester, '选择会话');
+    await tester.tap(find.text('书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(_shareControl('书桌笔记'), findsOneWidget);
+    runtime.deleteSession('desk');
+    await tester.pumpAndSettle();
+    expect(_shareControl('选择会话'), findsOneWidget);
+    expect(tester.widget<OxButton>(confirm()).onPressed, isNull);
+    await _tapShareControl(tester, '选择会话');
+    await tester.tap(find.text('山野笔记').last);
+    await tester.pumpAndSettle();
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.draftAttachmentCount('field'), 1);
+    expect(runtime.messagesOf('field').map((message) => message.id), ['old']);
+    expect(incoming.finished, [('screen-choose', true)]);
+
+    final corrupt = File('${directory.path}/bad.png')
+      ..writeAsStringSync('corrupt');
+    await incoming.deliver(tester, corrupt, 'screen-corrupt');
+    final error = find.text('截图不可用，请重新问屏。');
+    await _pumpUntil(tester, () => error.evaluate().isNotEmpty);
+    expect(error, findsOneWidget);
+    expect(confirm(), findsNothing);
+    await _tapShareControl(tester, '取消');
+    expect(corrupt.existsSync(), isFalse);
+    expect(runtime.draftAttachmentCount('field'), 1);
+    expect(incoming.finished.last, ('screen-corrupt', false));
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+}
+
+Future<OxChatRuntimeController> _launchShareApp(
+  WidgetTester tester,
+  OxPersistenceService storage,
+  OxAppProviders providers,
+) async {
+  final router = OxRouter();
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    OxApp(persistence: storage, providers: providers, router: router),
+  );
+  await tester.pumpAndSettle();
+  return tester
+      .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+      .runtime!;
+}
+
+Future<Uint8List> _screenshotPng(WidgetTester tester) async =>
+    (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const Color(0xff3c7593), ui.BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(1080, 2400);
+      try {
+        return (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
+            .asUint8List();
+      } finally {
+        image.dispose();
+        picture.dispose();
+      }
+    }))!;
+
+final _screenshotPreview = find.byWidgetPredicate(
+  (widget) => widget is Image && widget.semanticLabel == '屏幕截图',
+);
+
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 100 && !ready(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+}
+
+Future<ui.Image> _waitForScreenshot(WidgetTester tester) async {
+  final raw = find.descendant(
+    of: _screenshotPreview,
+    matching: find.byType(RawImage),
+  );
+  ui.Image? pixels() => tester.widget<RawImage>(raw).image;
+  await _pumpUntil(tester, () => raw.evaluate().isNotEmpty && pixels() != null);
+  expect(pixels(), isNotNull);
+  await tester.pumpAndSettle();
+  return pixels()!;
+}
+
+Finder _shareControl(String text) => find.descendant(
+  of: find.byType(OxIncomingShareSheet),
+  matching: find.text(text),
+);
+
+Future<void> _tapShareControl(WidgetTester tester, String text) async {
+  final control = _shareControl(text);
+  await tester.ensureVisible(control);
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+}
+
+class _ScreenshotInbox {
+  static const _channel = MethodChannel('orionekox/incoming_share');
+  final _messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final _queue = <Map<String, Object?>>[];
+  final finished = <(String, bool)>[];
+
+  void attach() {
+    _messenger.setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'next') return _queue.firstOrNull;
+      if (call.method == 'finish') {
+        final args = call.arguments as Map;
+        final share = _queue.removeAt(0);
+        expect(args['id'], share['id']);
+        final keep = args['keepFile'] as bool;
+        if (!keep) File(share['path'] as String).deleteSync();
+        finished.add((share['id'] as String, keep));
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
+  }
+
+  Future<void> deliver(WidgetTester tester, File file, String id) async {
+    _queue.add({
+      'id': id,
+      'source': 'assistantScreen',
+      'name': file.uri.pathSegments.last,
+      'path': file.path,
+      'mime': 'image/png',
+      'bytes': file.lengthSync(),
+      'sha256': sha256.convert(file.readAsBytesSync()).toString(),
+    });
+    await _messenger.handlePlatformMessage(
+      _channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('available'),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+  }
 }
 
 class _DeferredPersistence extends OxPersistenceService {

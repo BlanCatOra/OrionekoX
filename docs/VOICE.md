@@ -18,6 +18,8 @@
 
 在支持 Android 文字选择扩展的应用里，选中文字后点「问 OrionekoX」。预览文字并选择会话，确认后将选区加入该会话草稿。回到原应用时，所选正文保留原样。
 
+在支持屏幕访问的 Android 助手面板点「问当前屏幕」。预览这次截图，核对目标会话，再点「加入草稿」或「追加到草稿」。回到聊天后可以补充问题，再发送给支持图片的模型。取消预览会清除此次截图。也可以从 Android 截图工具通过系统分享送入聊天草稿。[Android 助手屏幕访问](https://developer.android.com/reference/android/service/voice/VoiceInteractionSession#onHandleScreenshot(android.graphics.Bitmap))
+
 ## 语音服务
 
 在「模型与服务商」添加支持音频接口的 OpenAI 兼容服务商。打开语音页下方的「语音档案」，选择语音服务商，填写该服务提供的转写模型、合成模型和音色后保存。Android 助手设置可打开绑定 Agent 的同一档案。档案按 Agent 保存，应用内语音、系统面板和磁贴沿用这份配置。聊天继续使用会话已有的模型或 Harness 配置。

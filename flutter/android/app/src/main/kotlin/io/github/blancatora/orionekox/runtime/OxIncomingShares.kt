@@ -123,7 +123,8 @@ internal object OxIncomingShares {
         fun signature(item: JSONObject) = fileEntries(item).map { entry ->
             listOf("name", "mime", "sha256", "bytes").map { entry.optString(it) }
         }
-        return first.optString("text") == second.optString("text") &&
+        return first.optString("source") == second.optString("source") &&
+            first.optString("text") == second.optString("text") &&
             first.optString("error") == second.optString("error") && signature(first) == signature(second)
     }
 

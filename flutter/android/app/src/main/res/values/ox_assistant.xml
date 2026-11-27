@@ -6,6 +6,10 @@
     <string name="ox_assistant_text">Type</string>
     <string name="ox_assistant_close">Close</string>
     <string name="ox_assistant_open_failed">Couldn’t open chat. Try again.</string>
+    <string name="ox_assistant_screen">Ask about this screen</string>
+    <string name="ox_assistant_screen_disabled">Screen access is off in Android’s assistant settings.</string>
+    <string name="ox_assistant_screen_unavailable">This screen couldn’t be captured. You can share a screenshot instead.</string>
+    <string name="ox_assistant_screen_save_failed">Couldn’t prepare the screenshot. Check storage and finish any pending shares.</string>
     <string name="ox_assistant_tile_label">OrionekoX Voice</string>
     <string name="ox_assistant_launcher_label">Voice chat</string>
     <string name="ox_assistant_process_text">Ask OrionekoX</string>
