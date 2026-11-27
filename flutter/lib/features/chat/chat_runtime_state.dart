@@ -1296,6 +1296,25 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
+  /// 为一次手动整理按需核对本 Agent 的原消息。分支引用原消息，只计一次。
+  OxDreamingChatSource dreamingChatSource(String agentId) {
+    final owned = {for (final session in sessions) if (session.agentId == agentId) session.id};
+    final cache = <String, Map<String, OxChatMessage>>{};
+    OxChatMessage? message(String session, String id) {
+      if (!owned.contains(session)) return null;
+      return (cache[session] ??= {for (final row in messagesOf(session)) row.id: row})[id];
+    }
+    return (record) {
+      if (record.agentId != agentId) return null;
+      final row = message(record.sourceSession, record.sourceTurnId);
+      if (row == null) return null;
+      final (session, turn) = row._activitySource ?? (record.sourceSession, row.id);
+      final original = message(session, turn);
+      if (original == null || original.text != row.text) return null;
+      return (session: session, turn: turn, text: original.text);
+    };
+  }
+
   bool memorySourceAvailable(OxMemoryRecord record) {
     if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
       return sessions.where((session) =>

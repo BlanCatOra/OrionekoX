@@ -8,12 +8,13 @@ import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/memory/memory_dreaming_panel.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 
-enum _MemoryViewTab { library, recall, embedding }
+enum _MemoryViewTab { library, recall, embedding, dreaming }
 
 class MemoryWorkbenchPage extends StatefulWidget {
   const MemoryWorkbenchPage({
@@ -23,11 +24,13 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.onOpenSource,
     this.onOpenTimeline,
     this.sourceAvailable,
+    this.dreamingChatSource,
   });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final VoidCallback? onOpenTimeline;
   final bool Function(OxMemoryRecord)? sourceAvailable;
+  final OxDreamingChatSource Function(String)? dreamingChatSource;
 
   final void Function(String sessionId)? onJumpToSession;
   final OxAppProviders? providers;
@@ -257,10 +260,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           SizedBox(height: sp.md),
         ],
         OxSegmentedControl<_MemoryViewTab>(
-          items: const <OxSegmentItem<_MemoryViewTab>>[
+          items: <OxSegmentItem<_MemoryViewTab>>[
             OxSegmentItem(value: _MemoryViewTab.library, label: '记忆库'),
             OxSegmentItem(value: _MemoryViewTab.recall, label: '召回测试'),
             OxSegmentItem(value: _MemoryViewTab.embedding, label: '向量模型'),
+            if (widget.providers != null)
+              const OxSegmentItem(value: _MemoryViewTab.dreaming, label: '整理'),
           ],
           selectedValue: _tab,
           onChanged: (next) => setState(() => _tab = next),
@@ -272,6 +277,16 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             _MemoryViewTab.library => _buildLibraryTab(t),
             _MemoryViewTab.recall => _buildRecallTab(t),
             _MemoryViewTab.embedding => _buildEmbeddingTab(t),
+            _MemoryViewTab.dreaming =>
+              widget.providers == null
+                  ? const SizedBox.shrink()
+                  : MemoryDreamingPanel(
+                      key: ValueKey(_agentId),
+                      providers: widget.providers!,
+                      agent: _agentId,
+                      chatSource: widget.dreamingChatSource,
+                      onOpenSource: widget.onOpenSource,
+                    ),
           },
         ),
       ],

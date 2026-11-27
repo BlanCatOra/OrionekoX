@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'ox_memory_record.dart';
+import 'ox_memory_dreaming.dart';
 
 /// 记忆 Markdown 的导出和索引重建共用同一套记录格式。
 abstract final class OxMemoryMarkdownCodec {
@@ -24,10 +25,14 @@ abstract final class OxMemoryMarkdownCodec {
   static String encodeLibrary(
     Iterable<OxMemoryRecord> records, {
     String? appliedImportId,
+    Map<String, OxDreamingReview> reviews = const {},
   }) {
     final output = StringBuffer()..writeln(_libraryHeader);
     if (appliedImportId != null) {
       output.writeln('<!-- Applied import: $appliedImportId -->');
+    }
+    if (reviews.isNotEmpty) {
+      output.writeln('<!-- Dreaming: ${oxEncodeDreaming(reviews)} -->');
     }
     output.writeln();
     _encodeRecords(output, records, includeAgent: true);
@@ -71,8 +76,12 @@ abstract final class OxMemoryMarkdownCodec {
     }
   }
 
-  static ({List<OxMemoryRecord> records, String? appliedImportId})
-  decodeLibrary(String source) {
+  static ({
+    List<OxMemoryRecord> records,
+    String? appliedImportId,
+    Map<String, OxDreamingReview> reviews,
+  })
+  decodeLibrary(String source, {bool includeDreaming = true}) {
     final normalized = source.startsWith('$_libraryHeader\r\n')
         ? source.replaceAll('\r\n', '\n')
         : source;
@@ -81,7 +90,25 @@ abstract final class OxMemoryMarkdownCodec {
       throw const FormatException('记忆文件缺少完整的记录边界');
     }
     final lines = normalized.split('\n');
+    final reviewLines = lines
+        .skip(1)
+        .takeWhile((line) => line.isNotEmpty)
+        .where((line) => line.startsWith('<!-- Dreaming: '))
+        .toList();
+    final reviewLine = reviewLines.firstOrNull;
+    if (reviewLines.length > 1 ||
+        (reviewLine != null && !reviewLine.endsWith(' -->'))) {
+      throw const FormatException('整理进度缺少完整边界。');
+    }
     return (
+      reviews: !includeDreaming || reviewLine == null
+          ? {}
+          : oxDecodeDreaming(
+              reviewLine.substring(
+                '<!-- Dreaming: '.length,
+                reviewLine.length - 4,
+              ),
+            ),
       records: _decodeLines(lines, versioned: true),
       appliedImportId: _importHeader.firstMatch(lines[1])?.group(1),
     );

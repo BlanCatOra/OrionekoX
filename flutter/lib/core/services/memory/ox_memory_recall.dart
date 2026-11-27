@@ -194,7 +194,7 @@ class _RecallIndex {
     final text = file.readAsStringSync();
     if (text != _markdown) {
       final next = <String, List<_Row>>{};
-      for (final record in OxMemoryMarkdownCodec.decodeLibrary(text).records) {
+      for (final record in OxMemoryMarkdownCodec.decodeLibrary(text, includeDreaming: false).records) {
         (next[record.agentId] ??= []).add(_row(record));
       }
       _library = next;

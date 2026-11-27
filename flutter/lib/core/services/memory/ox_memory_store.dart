@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../backup/ox_java_memory_import.dart';
+import 'ox_memory_dreaming.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
@@ -13,9 +14,13 @@ import 'ox_memory_recall.dart';
 
 export 'ox_memory_markdown_file.dart' show OxMemoryStorageException;
 export 'ox_memory_record.dart';
+export 'ox_memory_dreaming.dart';
+
+part 'ox_dreaming_store.dart';
 
 typedef _MemoryRecords = Map<String, List<OxMemoryRecord>>;
-typedef _PendingImport = ({String id, _MemoryRecords records});
+typedef _Reviews = Map<String, OxDreamingReview>;
+typedef _PendingImport = ({String id, _MemoryRecords records, _Reviews reviews});
 
 /// 应用私有 Markdown 存放正文，SQLite 索引可从正文重建。
 class OxMemoryStore {
@@ -55,6 +60,7 @@ class OxMemoryStore {
   final OxMemoryMarkdownFile? _source;
   final Map<String, dynamic> Function()? _readState;
   _MemoryRecords _byAgent = {};
+  Map<String, OxDreamingReview> _dreaming = {};
   int _revision = 0;
   int get revision => _revision;
 
@@ -80,6 +86,7 @@ class OxMemoryStore {
     if (!_loaded) {
       _loaded = true;
       _byAgent = legacy.records;
+      _dreaming = legacy.reviews;
       _indexDirty = _byAgent.isNotEmpty;
     }
     _pendingImport = local[_importKey];
@@ -118,6 +125,7 @@ class OxMemoryStore {
       }
       _sourceText = text;
       _appliedImportId = snapshot.appliedImportId;
+      _dreaming = snapshot.reviews;
       _updateRecords(records, committed: true);
     } on FormatException {
       throw const OxMemoryStorageException('记忆文件格式不完整，无法读取。');
@@ -417,20 +425,24 @@ class OxMemoryStore {
     _MemoryRecords records, {
     void Function()? updateIndex,
     String? importId,
+    Map<String, OxDreamingReview>? reviews,
   }) {
     final source = _source;
     if (source == null) {
       _updateRecords(records, updateIndex: updateIndex);
+      if (reviews != null) _dreaming = reviews;
       return;
     }
     final appliedId = importId ?? _appliedImportId;
     final markdown = OxMemoryMarkdownCodec.encodeLibrary(
       records.values.expand((rows) => rows),
       appliedImportId: appliedId,
+      reviews: reviews ?? _dreaming,
     );
     if (markdown != _sourceText) source.write(markdown, expected: _sourceText);
     _sourceText = markdown;
     _appliedImportId = appliedId;
+    if (reviews != null) _dreaming = reviews;
     _storageError = null;
     _updateRecords(records, committed: true, updateIndex: updateIndex);
   }
@@ -585,12 +597,13 @@ class OxMemoryStore {
 
   Map<String, dynamic> toJson() {
     _ensureLoaded();
-    return _encodeJson(_byAgent);
+    return _encodeJson(_byAgent, _dreaming);
   }
 
   void restore(Map<String, dynamic> json) {
     _beforeWrite();
-    _commit(_decodeJson(json).records);
+    final snapshot = _decodeJson(json);
+    _commit(snapshot.records, reviews: _restoreReviews(snapshot.reviews));
   }
 
   /// 将实时记忆投影为兼容旧版的备份结构。
@@ -640,12 +653,15 @@ class OxMemoryStore {
     }
     updateStateReferences(state);
 
-    final records = _decodeJson(incomingMemory).records;
-    if (records.isEmpty) return null;
+    final snapshot = _decodeJson(incomingMemory);
+    if (snapshot.records.isEmpty && snapshot.reviews.isEmpty) return null;
     _refreshMarkdown();
     final random = Random.secure();
     final id = base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
-    state[_importKey] = {'id': id, backupKey: _encodeJson(records)};
+    state[_importKey] = {
+      'id': id,
+      backupKey: _encodeJson(snapshot.records, snapshot.reviews),
+    };
     return id;
   }
 
@@ -664,7 +680,7 @@ class OxMemoryStore {
         };
         next[entry.key] = records.values.toList();
       }
-      _commit(next, importId: pending.id);
+      _commit(next, importId: pending.id, reviews: _restoreReviews(pending.reviews));
     }
     _pendingImport = null;
   }
@@ -675,29 +691,55 @@ class OxMemoryStore {
       final id = raw['id'] as String;
       if (RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
         final parsed = _decodeJson(raw[backupKey]);
-        if (parsed.complete) return (id: id, records: parsed.records);
+        if (parsed.complete) {
+          return (id: id, records: parsed.records, reviews: parsed.reviews);
+        }
       }
     }
     throw const OxMemoryStorageException('待恢复的记忆导入记录格式不完整。');
   }
 
-  static Map<String, dynamic> _encodeJson(_MemoryRecords records) => {
+  _Reviews _restoreReviews(_Reviews incoming) => {
+    ..._dreaming,
+    for (final entry in incoming.entries)
+      entry.key: entry.value.mergedWithLocal(_dreaming[entry.key]),
+  };
+
+  static Map<String, dynamic> _encodeJson(_MemoryRecords records, _Reviews reviews) => {
+    if (reviews.isNotEmpty)
+      'dreaming': {for (final entry in reviews.entries) entry.key: entry.value.toJson()},
     'agents': records.map(
       (agent, rows) =>
           MapEntry(agent, rows.map((record) => record.toJson()).toList()),
     ),
   };
 
-  static ({_MemoryRecords records, bool complete}) _decodeJson(
+  static ({_MemoryRecords records, _Reviews reviews, bool complete}) _decodeJson(
     Object? raw, {
     bool preserveUnknown = false,
   }) {
     final decoded = _MemoryRecords();
-    if (raw == null) return (records: decoded, complete: true);
-    if (raw is! Map) return (records: decoded, complete: false);
+    final reviews = <String, OxDreamingReview>{};
+    if (raw == null) return (records: decoded, reviews: reviews, complete: true);
+    if (raw is! Map) return (records: decoded, reviews: reviews, complete: false);
     final agents = raw['agents'];
-    if (agents is! Map) return (records: decoded, complete: raw.isEmpty);
-    var complete = raw.keys.every((key) => key == 'agents');
+    if (agents is! Map) return (records: decoded, reviews: reviews, complete: raw.isEmpty);
+    var complete = raw.keys.every((key) => key == 'agents' || key == 'dreaming');
+    if (raw.containsKey('dreaming')) {
+      try {
+        final jobs = raw['dreaming'];
+        if (jobs is! Map<String, dynamic>) throw const FormatException();
+        for (final job in jobs.entries) {
+          if (job.key.trim().isEmpty) throw const FormatException();
+          reviews[job.key] = OxDreamingReview.decode(job.key, job.value);
+        }
+      } on FormatException {
+        if (!preserveUnknown) {
+          throw const OxMemoryStorageException('备份的记忆整理进度无效。');
+        }
+        complete = false;
+      }
+    }
     for (final entry in agents.entries) {
       final agentId = entry.key.toString();
       final list = entry.value;
@@ -743,7 +785,7 @@ class OxMemoryStore {
       }
       if (records.isNotEmpty) decoded[agentId] = records;
     }
-    return (records: decoded, complete: complete);
+    return (records: decoded, reviews: reviews, complete: complete);
   }
 
   void dispose() {

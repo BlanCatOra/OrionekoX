@@ -395,11 +395,13 @@ class OxBackupService {
     final memory = state['memoryStore'];
     if (memory is! Map) return <String, dynamic>{};
     final agents = memory['agents'];
-    if (agents is! Map) return <String, dynamic>{};
-    final list = agents[agentId];
-    if (list is! List) return <String, dynamic>{};
+    final list = agents is Map ? agents[agentId] : null;
+    final reviews = memory['dreaming'];
+    final review = reviews is Map ? reviews[agentId] : null;
+    if (list is! List && review == null) return <String, dynamic>{};
     return <String, dynamic>{
-      'agents': <String, dynamic>{agentId: list},
+      'agents': <String, dynamic>{if (list is List) agentId: list},
+      if (review != null) 'dreaming': <String, dynamic>{agentId: review},
     };
   }
 }
