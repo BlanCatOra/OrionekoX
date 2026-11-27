@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/harness/harness.dart' show oxContainerHarnessEndpoint;
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -17,6 +18,18 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/main.dart';
+
+const _screenApi = OxProviderConfig(
+  id: 'screen-api',
+  name: '图片能力夹具',
+  endpoint: 'http://127.0.0.1:9/v1',
+  models: ['plain-alias', 'gpt-6-text-route', 'unconfirmed'],
+  selectedModel: 'plain-alias',
+  modelCapabilities: {
+    'plain-alias': OxModelCapabilities(supportsVision: true),
+    'gpt-6-text-route': OxModelCapabilities(supportsVision: false),
+  },
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -102,6 +115,60 @@ void main() {
     );
     expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n链接');
     runtime.dispose();
+  });
+
+  test('问屏识别目标的 API 服务商、模型覆盖、旧开关和未知或 Harness 路由', () {
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    providers.upsertProvider(_screenApi);
+    const legacy = OxProviderConfig(
+      id: 'legacy',
+      name: '旧版配置',
+      endpoint: 'http://127.0.0.1:9/v1',
+      models: ['gpt-6-legacy'],
+      selectedModel: 'gpt-6-legacy',
+      supportsVision: false,
+    );
+    providers.upsertProvider(legacy);
+    final desk = runtime.sessions.singleWhere((session) => session.id == 'desk');
+    const api = OxAgentSummary(
+      id: 'notebook',
+      name: '笔记 Agent',
+      providerId: 'screen-api',
+      model: 'plain-alias',
+    );
+    providers.upsertAgent(api);
+    bool? support() => runtime.configuredShareImageSupport(desk);
+
+    expect(providers.activeProvider?.id, 'legacy');
+    expect(support(), isTrue);
+    desk.modelOverride = ' gpt-6-text-route ';
+    expect(support(), isFalse);
+    desk.modelOverride = 'unconfirmed';
+    expect(support(), isNull);
+    desk.modelOverride = 'suggestive-vision-vl';
+    expect(support(), isNull);
+    desk.modelOverride = '';
+    providers.upsertAgent(api.copyWith(providerId: 'legacy', model: ''));
+    expect(support(), isFalse);
+    desk.modelOverride = 'another-gpt-6-model';
+    expect(support(), isNull);
+    desk.modelOverride = 'gpt-6-text-route';
+    for (final endpoint in [
+      oxContainerHarnessEndpoint,
+      'https://bridge.example.test',
+    ]) {
+      providers.upsertAgent(
+        api.copyWith(harness: 'claude', harnessEndpoint: endpoint),
+      );
+      expect(support(), isNull);
+    }
+    providers.upsertAgent(api);
+    runtime.deleteSession(desk.id);
+    expect(support(), isNull);
   });
 
   test('桌面批量打开同名文件只按路径合并，原草稿、文件和重复交付保持一致', () async {
@@ -819,6 +886,71 @@ void main() {
     expect(corrupt.existsSync(), isFalse);
     expect(runtime.draftAttachmentCount('field'), 1);
     expect(incoming.finished.last, ('screen-corrupt', false));
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('问屏在原会话选择层提示图片能力，换目标或继续留草稿均可', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    providers.upsertProvider(_screenApi);
+    for (final (id, name) in [('map', '山野笔记'), ('notebook', '笔记 Agent')]) {
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: name,
+          providerId: _screenApi.id,
+          model: 'plain-alias',
+        ),
+      );
+    }
+    providers.setSystemAssistantBinding((agent: 'notebook', session: 'desk'));
+    final saved = storage.loadSync();
+    final sessions = saved['chatSessions'] as List;
+    final desk = sessions.singleWhere((row) => row['id'] == 'desk') as Map;
+    desk['modelOverride'] = 'gpt-6-text-route';
+    storage.saveSync(saved);
+    final incoming = _ScreenshotInbox()..attach();
+    final png = await _screenshotPng(tester);
+    final first = File('${directory.path}/reroute.png')..writeAsBytesSync(png);
+    final second = File('${directory.path}/keep.png')..writeAsBytesSync(png);
+    final runtime = await _launchShareApp(tester, storage, providers);
+
+    OxListTile row(String name) =>
+        tester.widget<OxListTile>(find.widgetWithText(OxListTile, name).last);
+    await incoming.deliver(tester, first, 'screen-reroute');
+    await _waitForScreenshot(tester);
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 当前模型不支持图片');
+    expect(runtime.draftAttachmentCount('desk'), 0);
+    await _tapShareControl(tester, '书桌笔记');
+    expect(find.text('选择目标会话'), findsOneWidget);
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 不支持图片');
+    expect(row('山野笔记').subtitle, '支持图片');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 当前模型不支持图片');
+    await _tapShareControl(tester, '书桌笔记');
+    await tester.tap(find.widgetWithText(OxListTile, '山野笔记').last);
+    await tester.pumpAndSettle();
+    expect(row('山野笔记').subtitle, isNull);
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.activeSessionId, 'field');
+    expect(runtime.draftAttachmentCount('desk'), 0);
+    expect(runtime.pendingAttachments.single.path, first.path);
+    expect(runtime.messagesOf('field').single.id, 'old');
+
+    await incoming.deliver(tester, second, 'screen-keep');
+    await _waitForScreenshot(tester);
+    expect(row('书桌笔记').subtitle, '笔记 Agent · 当前模型不支持图片');
+    await _tapShareControl(tester, '追加到草稿');
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.currentDraft, '书桌旧稿');
+    expect(runtime.pendingAttachments.single.path, second.path);
+    expect(runtime.messagesOf('desk'), isEmpty);
+    expect(incoming.finished, [('screen-reroute', true), ('screen-keep', true)]);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

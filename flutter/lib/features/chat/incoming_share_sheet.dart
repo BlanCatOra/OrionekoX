@@ -177,16 +177,29 @@ typedef OxShareReview = ({
 
 typedef OxShareDestination = ({OxChatSessionMeta session, String agent});
 
+String? _screenDestinationSubtitle(
+  OxChatRuntimeController runtime,
+  OxChatSessionMeta session, {
+  String? imageNote,
+}) {
+  final agent = runtime.agentLabelOf(session.agentId);
+  final details = [if (agent != session.title) agent, ?imageNote];
+  return details.isEmpty ? null : details.join(' · ');
+}
+
 Future<OxShareDestination?> chooseOxDraftDestination(
   BuildContext context,
   OxChatRuntimeController runtime, {
   OxShareDestination? selected,
+  bool showImageSupport = false,
 }) => OxSheet.show<OxShareDestination>(
   context,
   title: '选择目标会话',
   bodyHandlesScroll: true,
   child: AnimatedBuilder(
-    animation: runtime,
+    animation: showImageSupport
+        ? Listenable.merge([runtime, runtime.appProviders])
+        : runtime,
     builder: (context, _) {
       final sessions = runtime.sessions.where(runtime.canReceiveShare).toList();
       if (sessions.isEmpty) return const Text('没有可用的聊天会话。');
@@ -197,7 +210,19 @@ Future<OxShareDestination?> chooseOxDraftDestination(
           final session = sessions[index];
           return OxListTile(
             title: session.title,
-            subtitle: runtime.agentLabelOf(session.agentId),
+            subtitle: showImageSupport
+                ? _screenDestinationSubtitle(
+                    runtime,
+                    session,
+                    imageNote: switch (runtime.configuredShareImageSupport(
+                      session,
+                    )) {
+                      true => '支持图片',
+                      false => '不支持图片',
+                      null => null,
+                    },
+                  )
+                : runtime.agentLabelOf(session.agentId),
             selected: selected == (session: session, agent: session.agentId),
             onTap: () =>
                 Navigator.of(context)
@@ -326,6 +351,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       context,
       runtime,
       selected: _reviewTarget,
+      showImageSupport: widget.share.isAssistantScreen,
     );
     if (mounted && result != null) {
       setState(() {
@@ -402,6 +428,10 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
     final target = _reviewTarget;
+    final imageUnsupported =
+        share.isAssistantScreen &&
+        target != null &&
+        widget.runtime.configuredShareImageSupport(target.session) == false;
     final content = _hasContent;
     final problem =
         share.error ??
@@ -464,7 +494,20 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
             title: target?.session.title ?? '选择会话',
             subtitle: target == null
                 ? null
+                : share.isAssistantScreen
+                ? _screenDestinationSubtitle(
+                    widget.runtime,
+                    target.session,
+                    imageNote: imageUnsupported ? '当前模型不支持图片' : null,
+                  )
                 : widget.runtime.agentLabelOf(target.agent),
+            leading: imageUnsupported
+                ? Icon(
+                    Icons.hide_image_outlined,
+                    color: theme.colors.statusWarning,
+                    size: theme.components.iconMd,
+                  )
+                : null,
             showChevron: true,
             onTap: _choose,
           ),

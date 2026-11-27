@@ -20,6 +20,8 @@
 
 在支持屏幕访问的 Android 助手面板点「问当前屏幕」。预览这次截图，核对目标会话，再点「加入草稿」或「追加到草稿」。回到聊天后可以补充问题，再发送给支持图片的模型。取消预览会清除此次截图。也可以从 Android 截图工具通过系统分享送入聊天草稿。[Android 助手屏幕访问](https://developer.android.com/reference/android/service/voice/VoiceInteractionSession#onHandleScreenshot(android.graphics.Bitmap))
 
+会话已选定的模型明确不支持图片时，预览会提示「当前模型不支持图片」。点目标会话可以换到标有「支持图片」的会话。也可以先加入当前草稿，在聊天中换模型后再发送。
+
 ## 语音服务
 
 在「模型与服务商」添加支持音频接口的 OpenAI 兼容服务商。打开语音页下方的「语音档案」，选择语音服务商，填写该服务提供的转写模型、合成模型和音色后保存。Android 助手设置可打开绑定 Agent 的同一档案。档案按 Agent 保存，应用内语音、系统面板和磁贴沿用这份配置。聊天继续使用会话已有的模型或 Harness 配置。
