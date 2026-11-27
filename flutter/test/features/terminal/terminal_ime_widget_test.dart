@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +17,8 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
       StreamController<OxTerminalEvent>.broadcast();
   final List<Map<String, String>> writes = <Map<String, String>>[];
   int _seq = 0;
+  int historyLines = 0;
+  final frameReads = <int>[];
 
   @override
   bool get isPlatformSupported => true;
@@ -68,18 +71,20 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   }) async {}
 
   @override
-  Future<OxTerminalFrame?> getFrame(String sessionId, {int scroll = 0}) async =>
-      OxTerminalFrame(
+  Future<OxTerminalFrame?> getFrame(String sessionId, {int scroll = 0}) async {
+    frameReads.add(scroll);
+    return OxTerminalFrame(
         rows: 24,
         columns: 80,
         cursorRow: 0,
         cursorColumn: 0,
         cursorVisible: true,
-        history: 0,
-        scrollTotal: 0,
+        history: historyLines,
+        scrollTotal: historyLines,
         alternate: false,
         cells: Int32List(8),
       );
+  }
 
   @override
   Future<bool> stopSession(String sessionId) async => true;
@@ -170,6 +175,67 @@ void main() {
     await tester.pump();
     expect(bridge.writes.map((w) => w['text']), ['a', '你好']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('缓慢下拉逐行查看更早的输出，反向拖动回到末尾', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge()..historyLines = 80;
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+    final center = tester.getCenter(find.byType(OxTerminalCanvas));
+    final drag = await tester.startGesture(center);
+    await drag.moveBy(const Offset(0, 24));
+    for (var i = 0; i < 48; i++) {
+      await drag.moveBy(const Offset(0, 2));
+      await tester.pump();
+    }
+    expect(controller.activeSession!.scrollOffset, greaterThan(2));
+    expect(bridge.frameReads.last, controller.activeSession!.scrollOffset);
+    for (var i = 0; i < 64; i++) {
+      await drag.moveBy(const Offset(0, -2));
+      await tester.pump();
+    }
+    await drag.up();
+    expect(bridge.frameReads.last, 0);
+    expect(tester.testTextInput.isVisible, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('鼠标滚轮向上查看历史、向下回到当前输出', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge()..historyLines = 30;
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+    final center = tester.getCenter(find.byType(OxTerminalCanvas));
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(PointerScrollEvent(
+        position: center,
+        kind: PointerDeviceKind.mouse,
+        scrollDelta: Offset(0, dy),
+      ));
+      await tester.pump();
+    }
+    for (var i = 0; i < 28; i++) {
+      await wheel(-2);
+    }
+    expect(bridge.frameReads.last, greaterThan(0));
+    await wheel(2000);
+    expect(bridge.frameReads.last, 0);
+  });
 
   testWidgets('扩展快捷栏在键盘上方滚动，终端和返回按钮保持可用', (tester) async {
     tester.view.devicePixelRatio = 1;

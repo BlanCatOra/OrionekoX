@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -30,6 +31,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   String _composingPreview = '';
   double _cellWidth = 8.0;
   double _lineHeight = 18.0;
+  double _scrollRemainder = 0;
 
   @override
   void initState() {
@@ -217,6 +219,33 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     return KeyEventResult.ignored;
   }
 
+  void _scrollPixels(double pixels) {
+    if (!_isBindingCurrent) return;
+    final session = widget.controller.activeSession!;
+    final frame = session.frame;
+    if (frame == null || frame.alternate ||
+        (session.scrollOffset == 0 && pixels < 0) ||
+        (session.scrollOffset >= frame.history && pixels > 0)) {
+      _scrollRemainder = 0;
+      return;
+    }
+    _scrollRemainder += pixels;
+    final lines = (_scrollRemainder / _lineHeight).truncate();
+    if (lines == 0) return;
+    _scrollRemainder -= lines * _lineHeight;
+    widget.controller.scrollByLines(lines);
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    final session = widget.controller.activeSession;
+    final frame = session?.frame;
+    if (session == null || frame == null || frame.alternate || frame.history == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      _scrollPixels(-event.scrollDelta.dy);
+    });
+  }
+
   void _measureCellMetrics(TextStyle monoStyle) {
     const sample = 'MMMMMMMMMM';
     final painter = TextPainter(
@@ -245,7 +274,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     final bgColor = isV4 ? const Color(0xFF0B0C0B) : t.colors.readingSurface;
     final cursorColor = isV4 ? const Color(0xFFE8D9B5) : t.colors.accent;
 
-    return AnimatedBuilder(
+    final canvas = AnimatedBuilder(
       animation: widget.controller,
       builder: (context, _) {
         final monoStyle = t.typography.mono.copyWith(
@@ -280,12 +309,10 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _focusAndShowIme,
-                onVerticalDragUpdate: (details) {
-                  final deltaLines = (-details.delta.dy / _lineHeight).round();
-                  if (deltaLines != 0) {
-                    widget.controller.scrollByLines(deltaLines);
-                  }
-                },
+                onVerticalDragStart: (_) => _scrollRemainder = 0,
+                onVerticalDragUpdate: (details) => _scrollPixels(details.delta.dy),
+                onVerticalDragEnd: (_) => _scrollRemainder = 0,
+                onVerticalDragCancel: () => _scrollRemainder = 0,
                 child: Container(
                   width: double.infinity,
                   height: double.infinity,
@@ -364,6 +391,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         );
       },
     );
+    return Listener(onPointerSignal: _handlePointerSignal, child: canvas);
   }
 }
 
