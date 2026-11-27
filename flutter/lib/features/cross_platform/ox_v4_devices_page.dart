@@ -47,10 +47,10 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
   late final TextEditingController _endpointCtrl;
 
   bool _inPairView = false;
-  bool _scanning = false;
+  final _scan = OxDeviceDiscoveryScan();
+  bool get _scanning => _scan.scanning;
   bool _verifying = false;
-  List<OxDiscoveredHost>? _discovered;
-  String _scanMessage = '';
+  List<OxDiscoveredHost>? get _discovered => _scan.hosts;
   String _otpCode = '';
   String _verifyFeedback = '';
   bool _verifyError = false;
@@ -72,6 +72,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
   }
 
   void enterPairView({String? presetEndpoint}) {
+    _scan.cancel();
     if (presetEndpoint != null && presetEndpoint.trim().isNotEmpty) {
       _endpointCtrl.text = presetEndpoint.trim();
     } else if (_endpointCtrl.text.trim().isEmpty &&
@@ -102,11 +103,13 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
       text: widget.initialPairEndpoint ?? widget.providers.wirelessPairing.target,
     );
     widget.providers.addListener(_onChanged);
+    _scan.addListener(_onChanged);
   }
 
   @override
   void dispose() {
     widget.providers.removeListener(_onChanged);
+    _scan.dispose();
     _endpointCtrl.dispose();
     super.dispose();
   }
@@ -115,40 +118,14 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _scanLanHosts() async {
-    final service = widget.discovery ?? OxDeviceDiscoveryService();
-    setState(() {
-      _scanning = true;
-      _scanMessage = '';
-    });
-    try {
-      final supported = await service.isSupported();
-      if (!supported) {
-        if (!mounted) return;
-        setState(() {
-          _scanning = false;
-          _discovered = const <OxDiscoveredHost>[];
-          _scanMessage = '当前运行环境不支持局域网 mDNS 扫描。';
-        });
-        return;
-      }
-      final hosts = await service.discover();
-      if (!mounted) return;
-      setState(() {
-        _scanning = false;
-        _discovered = hosts;
-        _scanMessage = hosts.isEmpty
-            ? '未发现 Harness 主机。请确认电脑端已启动桥接服务并开启局域网发现。'
-            : '发现 ${hosts.length} 台 Harness 主机';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _scanning = false;
-        _discovered = const <OxDiscoveredHost>[];
-        _scanMessage = '扫描失败：$e';
-      });
-    }
+  Future<void> _scanLanHosts() =>
+      _scan.start(widget.discovery ?? OxDeviceDiscoveryService());
+
+  void _openHost([OxDiscoveredHost? host]) {
+    _scan.cancel();
+    HarnessConnectionPage.openRemoteDraft(
+      context, widget.providers, endpoint: host == null ? '' : 'http://${host.endpoint}',
+    );
   }
 
   void _clearVerificationFeedback() {
@@ -426,21 +403,18 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
           label: '输入地址',
           tone: OxButtonTone.ghost,
           size: OxButtonSize.compact,
-          onPressed: () => HarnessConnectionPage.openRemoteDraft(
-            context,
-            widget.providers,
-          ),
+          onPressed: () => _openHost(),
         ),
       ),
       if (_scanning) ...[
         const OxBlueFlutedGlassBanner(label: '正在扫描局域网 mDNS 服务…'),
         const SizedBox(height: 10),
       ],
-      if (_scanMessage.isNotEmpty) ...[
+      if (_scan.message.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
-            _scanMessage,
+            _scan.message,
             style: t.typography.bodyMuted.copyWith(
               color: c.contentSecondary,
             ),
@@ -544,25 +518,21 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                   label: '配置连接',
                   tone: OxButtonTone.secondary,
                   size: OxButtonSize.compact,
-                  onPressed: () => HarnessConnectionPage.openRemoteDraft(
-                    context,
-                    widget.providers,
-                    endpoint: 'http://${host.endpoint}',
-                  ),
+                  onPressed: () => _openHost(host),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 10),
         ],
-      if (_discovered != null && !_scanning)
+      if (_scan.canCancel || (_discovered != null && !_scanning))
         Align(
           alignment: Alignment.centerRight,
           child: OxButton(
-            label: '重新扫描',
+            label: _scan.canCancel ? '取消扫描' : '重新扫描',
             tone: OxButtonTone.secondary,
             size: OxButtonSize.compact,
-            onPressed: _scanLanHosts,
+            onPressed: _scan.canCancel ? _scan.cancel : _scanLanHosts,
           ),
         ),
     ];

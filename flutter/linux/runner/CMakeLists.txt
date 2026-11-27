@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME}
   "ox_vault_channel.cc"
   "ox_file_picker_channel.cc"
   "ox_document_writer.cc"
+  "ox_device_discovery.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 

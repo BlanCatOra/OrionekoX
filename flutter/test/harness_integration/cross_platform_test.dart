@@ -84,6 +84,49 @@ void main() {
       expect(await service.isSupported(), isFalse);
     });
 
+    testWidgets('取消只撤销对应轮次，稍后到达的旧结果不会改写新扫描', (tester) async {
+      const channel = MethodChannel('test/discovery_cancel');
+      final pending = <int, Completer<List<Object?>>>{};
+      final cancelled = <int>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'isSupported') return true;
+        final id = (call.arguments as Map)['scanId'] as int;
+        if (call.method == 'cancel') {
+          cancelled.add(id);
+          return null;
+        }
+        final reply = Completer<List<Object?>>();
+        pending[id] = reply;
+        return reply.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final service = OxDeviceDiscoveryService(channel: channel);
+      final oldPage = OxDeviceDiscoveryScan();
+      final newPage = OxDeviceDiscoveryScan();
+      addTearDown(newPage.dispose);
+      final oldScan = oldPage.start(service);
+      await tester.pump();
+      final oldId = pending.keys.single;
+      final newScan = newPage.start(service);
+      await tester.pump();
+      final newId = pending.keys.last;
+      expect(newId, isNot(oldId));
+      oldPage.dispose();
+      await tester.pump();
+      expect(cancelled, [oldId]);
+      pending[oldId]!.complete([
+        {'name': '旧结果', 'host': '192.0.2.1', 'port': 80},
+      ]);
+      await oldScan;
+      expect(newPage.scanning, isTrue);
+      pending[newId]!.complete([
+        {'name': '新结果', 'host': '192.0.2.2', 'port': 81},
+      ]);
+      await newScan;
+      expect(newPage.hosts!.single.endpoint, '192.0.2.2:81');
+    }, skip: !Platform.isLinux);
+
     test('通道缺失时 discover 返回空列表', () async {
       final service = OxDeviceDiscoveryService(
         channel: const MethodChannel('test/missing_discovery'),

@@ -78,12 +78,12 @@ class CrossPlatformPage extends StatefulWidget {
 
 class _CrossPlatformPageState extends State<CrossPlatformPage> {
   _CrossTab _tab = _CrossTab.lanDiscovery;
-  bool _scanning = false;
+  final _lan = OxDeviceDiscoveryScan();
+  bool _demoScanning = false;
+  bool get _scanning => _lan.scanning || _demoScanning;
   final TextEditingController _pinCtrl = TextEditingController(text: '482910');
 
-  /// 真实扫描结果；null 表示还没扫描。
-  List<OxDiscoveredHost>? _found;
-  String _scanNote = '';
+  List<OxDiscoveredHost>? get _found => _lan.hosts;
   bool get _demoMode => widget.providers == null && widget.discovery == null;
 
   /// 演示主机：仅在没有 discovery 服务时使用。
@@ -152,7 +152,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
             id: h.endpoint,
             name: h.name,
             address: h.endpoint,
-            platform: 'NSD',
+            platform: 'mDNS',
           ),
         )
         .toList();
@@ -175,36 +175,17 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     ];
   }
 
-  /// 执行一次真实扫描。
-  Future<void> _scan() async {
-    final service = widget.discovery ?? OxDeviceDiscoveryService();
-    setState(() {
-      _scanning = true;
-      _scanNote = '';
-    });
-    final supported = await service.isSupported();
-    if (!supported) {
-      if (mounted) {
-        setState(() {
-          _scanning = false;
-          _found = const <OxDiscoveredHost>[];
-          _scanNote = '当前平台不支持设备发现。';
-        });
-      }
-      return;
-    }
-    final hosts = await service.discover();
-    if (mounted) {
-      setState(() {
-        _scanning = false;
-        _found = hosts;
-        _scanNote = hosts.isEmpty ? '未发现可连接的主机。' : '发现 ${hosts.length} 台主机。';
-      });
-    }
+  @override
+  void initState() {
+    super.initState();
+    _lan.addListener(_scanChanged);
   }
+
+  void _scanChanged() => setState(() {});
 
   @override
   void dispose() {
+    _lan.dispose();
     _pinCtrl.dispose();
     super.dispose();
   }
@@ -212,13 +193,13 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
   /// 扫描入口：有真实服务时走通道，否则保留演示行为。
   Future<void> _scanLan() async {
     if (!_demoMode) {
-      await _scan();
+      await _lan.start(widget.discovery ?? OxDeviceDiscoveryService());
       return;
     }
-    setState(() => _scanning = true);
+    setState(() => _demoScanning = true);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
-    setState(() => _scanning = false);
+    setState(() => _demoScanning = false);
   }
 
   Future<void> _pairDemoHost(_DiscoveredHost host) async {
@@ -275,11 +256,12 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     }
     final providers = widget.providers;
     if (providers == null) return null;
-    return () => HarnessConnectionPage.openRemoteDraft(
-      context,
-      providers,
-      endpoint: host == null ? '' : 'http://${host.address}',
-    );
+    return () {
+      _lan.cancel();
+      HarnessConnectionPage.openRemoteDraft(
+        context, providers, endpoint: host == null ? '' : 'http://${host.address}',
+      );
+    };
   }
 
   @override
@@ -329,7 +311,10 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         OxSegmentItem(value: _CrossTab.desktopLayout, label: '桌面键鼠适配'),
       ],
       selectedValue: _tab,
-      onChanged: (next) => setState(() => _tab = next),
+      onChanged: (next) {
+        if (next != _CrossTab.lanDiscovery) _lan.cancel();
+        setState(() => _tab = next);
+      },
     );
   }
 
@@ -361,9 +346,9 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           children: [
             Expanded(child: Text('局域网 mDNS 发现', style: t.typography.sectionTitle)),
             OxButton(
-              label: _scanning ? '扫描中…' : '重新扫描',
+              label: _lan.canCancel ? '取消扫描' : _scanning ? '扫描中…' : '重新扫描',
               tone: OxButtonTone.secondary,
-              onPressed: _scanning ? null : _scanLan,
+              onPressed: _lan.canCancel ? _lan.cancel : _scanning ? null : _scanLan,
             ),
           ],
         ),
@@ -375,16 +360,14 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           ),
           SizedBox(height: sp.sm),
         ],
-        if (_scanNote.isNotEmpty) ...[
-          Text(_scanNote, style: t.typography.bodyMuted),
+        if (_lan.message.isNotEmpty) ...[
+          Text(_lan.message, style: t.typography.bodyMuted),
           SizedBox(height: sp.sm),
         ],
-        if (!_demoMode && _discovered.isEmpty && !_scanning)
+        if (!_demoMode && _found == null && !_scanning)
           OxCard(
             child: Text(
-              _found == null
-                  ? '扫描同一局域网中的 Harness 主机。'
-                  : '未发现可连接的桌面端。请确认桌面端已启动并开启局域网发现。',
+              '扫描同一局域网中的 Harness 主机。',
               style: t.typography.bodyMuted,
             ),
           ),
