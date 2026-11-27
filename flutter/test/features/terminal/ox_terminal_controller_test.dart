@@ -419,6 +419,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       final closeGate = Completer<OxTerminalFrame?>();
       bridge.frameGates[s2.id] = closeGate;
+      final revealed = Completer<OxTerminalFrame?>();
+      bridge.frameGates[s1.id] = revealed;
       unawaited(ctrl.scrollByLines(1));
       await ctrl.closeSession(1);
       final notifyAfterClose = notifyCount;
@@ -426,6 +428,10 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(ctrl.sessions.any((entry) => entry.id == s2.id), isFalse);
       expect(notifyCount, notifyAfterClose);
+      revealed.complete(bridge.makeTextFrame('REVEALED_S1'));
+      await Future<void>.delayed(Duration.zero);
+      expect(s1.frame!.extractPlainText().trim(), 'REVEALED_S1');
+      expect(notifyCount, notifyAfterClose + 1);
 
       final pauseGate = Completer<OxTerminalFrame?>();
       bridge.frameGates[s1.id] = pauseGate;

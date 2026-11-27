@@ -1521,13 +1521,17 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (origin == null) continue;
       final rows = messagesOf(session.id);
       if (!rows.any((row) => row.backend == config.harness && !row.isUser &&
-          row.remoteOrigin.isEmpty && row.deliveryState == 'sent')) continue;
+          row.remoteOrigin.isEmpty && row.deliveryState == 'sent')) {
+        continue;
+      }
       try {
         final record = await _harnessService.sessions.read(session.id, config);
         if (_disposed) return;
         final current = providers.activeAgentById(session.agentId);
         if (!sessions.contains(session) || current == null ||
-            providers.resolveHarnessConfig(current).binding != config.binding) continue;
+            providers.resolveHarnessConfig(current).binding != config.binding) {
+          continue;
+        }
         final pending = record.pending;
         if (record.bridge.isEmpty || pending == null || pending['generated'] is! String) continue;
         final matching = messagesOf(session.id).where((row) =>

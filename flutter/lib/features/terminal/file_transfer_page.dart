@@ -125,7 +125,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
               ],
             ),
           ),
-          if (providers?.transferringContainerFile == true) ...[
+          if (providers.transferringContainerFile) ...[
             SizedBox(height: theme.spacing.sm),
             const LinearProgressIndicator(semanticsLabel: '正在传输文件'),
           ],
@@ -179,14 +179,20 @@ class _FileTransferPageState extends State<FileTransferPage> {
         size: 20,
       ),
       showDivider: divider,
-      trailing: IconButton(
-        tooltip: '移除 ${record.name} 的记录',
-        icon: const Icon(Icons.close, size: 17),
-        onPressed: () {
-          providers.transferStore.remove(record.id);
-          providers.persistNow();
-          setState(() {});
-        },
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (record.failed) const OxBadge(label: '失败', tone: OxBadgeTone.danger),
+          IconButton(
+            tooltip: '移除 ${record.name} 的记录',
+            icon: const Icon(Icons.close, size: 17),
+            onPressed: () {
+              providers.transferStore.remove(record.id);
+              providers.persistNow();
+              setState(() {});
+            },
+          ),
+        ],
       ),
     );
   }

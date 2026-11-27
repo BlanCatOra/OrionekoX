@@ -179,10 +179,15 @@ void main() {
       expect(restored.map((e) => e.name).toList(), ['note.txt']);
     },
   );
-  test('rejecting multiple files does not poison later text turns', () async {
-    await addFile('one.txt');
-    await addFile('two.txt');
+  test('rejecting an oversized file selection preserves the draft and later text turns', () async {
+    final count = OxHarnessAttachment.countLimit + 1;
+    for (var index = 0; index < count; index++) {
+      await addFile('document_$index.txt');
+    }
     expect(await runtime.sendMessageWithActiveConfig('files'), isFalse);
+    expect(runtime.pendingAttachments, hasLength(count));
+    expect(service.entered.isCompleted, isFalse);
+    expect(service.turns, 0);
     runtime.clearPendingAttachments();
     final second = await runtime.sendMessageWithActiveConfig('plain text');
     expect(second, isTrue);
