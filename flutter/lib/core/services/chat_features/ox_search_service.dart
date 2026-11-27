@@ -1,3 +1,4 @@
+import 'ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -75,14 +76,15 @@ class OxSearchService {
 
   /// 执行检索。
   List<OxSearchHit> search(String query, OxSearchScope scope) {
-    final q = query.trim().toLowerCase();
+    final q = query.trim();
     if (q.isEmpty) return const <OxSearchHit>[];
 
+    final pattern = OxSearchText.literal(q);
     final hits = <OxSearchHit>[];
 
     if (scope == OxSearchScope.all || scope == OxSearchScope.session) {
       for (final session in sessions()) {
-        final titleHit = session.title.toLowerCase().contains(q);
+        final titleHit = pattern.hasMatch(session.title);
         if (titleHit) {
           hits.add(
             OxSearchHit(
@@ -99,14 +101,15 @@ class OxSearchService {
         final messages = messagesOf(session.id);
         for (var i = 0; i < messages.length; i++) {
           final m = messages[i];
-          if (!m.text.toLowerCase().contains(q)) continue;
+          final match = pattern.firstMatch(m.text);
+          if (match == null) continue;
           hits.add(
             OxSearchHit(
               id: 'm_${m.id}',
               scope: OxSearchScope.session,
               title: session.title,
               locationPath: '${session.title} > 第 ${i + 1} 条消息',
-              snippet: _snippetAround(m.text, q),
+              snippet: OxSearchText.snippet(m.text, match),
               score: 0.85,
               sessionId: session.id,
               messageId: m.id,
@@ -119,7 +122,8 @@ class OxSearchService {
     if (scope == OxSearchScope.all || scope == OxSearchScope.memory) {
       final owner = agentId();
       for (final record in memoryStore.recordsOf(owner)) {
-        if (!record.content.toLowerCase().contains(q)) continue;
+        final match = pattern.firstMatch(record.content);
+        if (match == null) continue;
         hits.add(
           OxSearchHit(
             id: 'mem_${record.id}_${record.layer.key}',
@@ -127,7 +131,7 @@ class OxSearchService {
             memory: record,
             title: '${record.layer.label} · ${record.id}',
             locationPath: '记忆 > ${record.layer.key}',
-            snippet: _snippetAround(record.content, q),
+            snippet: OxSearchText.snippet(record.content, match),
             score: 0.8,
           ),
         );
@@ -137,9 +141,8 @@ class OxSearchService {
     if (scope == OxSearchScope.all || scope == OxSearchScope.tool) {
       for (final tool in toolRegistry.tools) {
         final haystack =
-            '${tool.name} ${tool.description} ${tool.permissions.join(' ')}'
-                .toLowerCase();
-        if (!haystack.contains(q)) continue;
+            '${tool.name} ${tool.description} ${tool.permissions.join(' ')}';
+        if (!pattern.hasMatch(haystack)) continue;
         hits.add(
           OxSearchHit(
             id: 'tool_${tool.name}',
@@ -157,16 +160,4 @@ class OxSearchService {
     return hits;
   }
 
-  /// 取命中词附近的片段，避免整段正文塞进结果。
-  String _snippetAround(String text, String query) {
-    final lower = text.toLowerCase();
-    final index = lower.indexOf(query);
-    if (index < 0) return text.length > 80 ? '${text.substring(0, 80)}…' : text;
-    final start = index - 30 < 0 ? 0 : index - 30;
-    final end = index + query.length + 50;
-    final slice = text.substring(start, end > text.length ? text.length : end);
-    final prefix = start > 0 ? '…' : '';
-    final suffix = end < text.length ? '…' : '';
-    return '$prefix$slice$suffix';
-  }
 }

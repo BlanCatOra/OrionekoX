@@ -28,6 +28,30 @@ abstract final class OxWorkspaceDocuments {
     return name;
   }
 
+  static String? displayName(OxWorkspaceFile file) {
+    final display = file.sourceName;
+    return basename(display != null && display.trim().isNotEmpty ? display : file.path);
+  }
+
+  static String? basename(String name) {
+    try {
+      if (name.contains('://')) {
+        final uri = Uri.tryParse(name);
+        final segments = uri?.pathSegments;
+        if (uri == null ||
+            !uri.hasScheme ||
+            segments == null ||
+            segments.isEmpty) {
+          return null;
+        }
+        name = segments.last;
+      }
+      return filename(name.split(RegExp(r'[/\\]')).last);
+    } on FormatException {
+      return null;
+    }
+  }
+
   static OxWorkspaceFile decode(String name, Uint8List bytes) {
     filename(name);
     if (bytes.length > maxBytes) throw const FormatException('文本文件超过 16 MiB');
@@ -55,16 +79,22 @@ abstract final class OxWorkspaceDocuments {
   static void validateVersion(String name, String text, {required bool bom}) {
     filename(name);
     _validateText(OxWorkspaceFileKind.fromPath(name), text);
-    if (RegExp(r'[\uD800-\uDFFF]', unicode: true).hasMatch(text)) {
+    if (!canEncodeUtf8(text)) {
       throw const FormatException('工作区文本含有无法保存为 UTF-8 的字符');
     }
     encode(text, bom: bom);
   }
 
+  static final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
+  static bool canEncodeUtf8(String text) => !_unpairedSurrogate.hasMatch(text);
+
+  static bool isTextContent(String text) =>
+      !text.startsWith('%PDF-') && !_binary.hasMatch(text);
+
+  static final _binary = RegExp(r'[\x00-\x08\x0b\x0e-\x1f\x7f]');
+
   static void _validateText(OxWorkspaceFileKind kind, String text) {
-    if (!kind.isText ||
-        text.startsWith('%PDF-') ||
-        text.contains(RegExp(r'[\x00-\x08\x0b\x0e-\x1f\x7f]'))) {
+    if (!kind.isText || !isTextContent(text)) {
       throw const FormatException('该文件包含二进制内容，请选择 UTF-8 文本或代码');
     }
   }

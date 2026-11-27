@@ -38,28 +38,8 @@ class OxBackupWorkspace {
   final List<OxWorkspaceFile> files;
   final int skipped;
 
-  static String? displayName(OxWorkspaceFile file) {
-    final display = file.sourceName;
-    var name = display != null && display.trim().isNotEmpty
-        ? display
-        : file.path;
-    try {
-      if (name.contains('://')) {
-        final uri = Uri.tryParse(name);
-        final segments = uri?.pathSegments;
-        if (uri == null ||
-            !uri.hasScheme ||
-            segments == null ||
-            segments.isEmpty) {
-          return null;
-        }
-        name = segments.last;
-      }
-      return OxWorkspaceDocuments.filename(name.split(RegExp(r'[/\\]')).last);
-    } on FormatException {
-      return null;
-    }
-  }
+  static String? displayName(OxWorkspaceFile file) =>
+      OxWorkspaceDocuments.displayName(file);
 
   static bool eligible(OxWorkspaceFile file) {
     final name = displayName(file);

@@ -3002,8 +3002,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 final record = hit.memory;
                 if (record != null) _openMemorySource(record);
               case SearchScope.file:
-                widget.router.switchTab(OxMainTab.life);
-                widget.router.popToRootOfTab();
+                final file = hit.workspace;
+                if (file != null) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => WorkspacePage(providers: widget.providers, searchHit: file),
+                  ));
+                } else {
+                  widget.router.switchTab(OxMainTab.life);
+                  widget.router.popToRootOfTab();
+                }
               case SearchScope.settings:
                 final setting = hit.setting;
                 if (setting == OxSearchSetting.startup) {

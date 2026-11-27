@@ -7,6 +7,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -14,7 +16,8 @@ import 'package:ox_chat/ox_chat.dart';
 enum _VersionView { current, previous, diff }
 
 class WorkspacePage extends StatefulWidget {
-  const WorkspacePage({super.key, this.providers});
+  const WorkspacePage({super.key, this.providers, this.searchHit});
+  final OxWorkspaceSearchHit? searchHit;
   final OxAppProviders? providers;
 
   @override
@@ -27,6 +30,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
       '导入的 UTF-8 文本（最多 16 MiB）可由获准的 Agent 工具在共享工作区读写。发送附件请在聊天中选择。';
   final _editor = TextEditingController();
   String? _selectedPath;
+  OxWorkspaceSearchHit? _focus;
+  bool _fromBeginning = false;
   _VersionView _view = _VersionView.current;
   OxWorkspaceFile? _editBase;
   String _editSource = '';
@@ -39,16 +44,19 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void initState() {
     super.initState();
-    widget.providers?.addListener(_changed);
+    _focus = widget.searchHit;
+    _selectedPath = _focus?.file.path;
+    widget.providers?.workspaceStore.addListener(_changed);
   }
 
   @override
   void didUpdateWidget(WorkspacePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.providers, widget.providers)) {
-      oldWidget.providers?.removeListener(_changed);
-      widget.providers?.addListener(_changed);
+      oldWidget.providers?.workspaceStore.removeListener(_changed);
+      widget.providers?.workspaceStore.addListener(_changed);
       _selectedPath = null;
+      _focus = null;
       _editBase = null;
       _view = _VersionView.current;
       _error = null;
@@ -57,7 +65,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   @override
   void dispose() {
-    widget.providers?.removeListener(_changed);
+    widget.providers?.workspaceStore.removeListener(_changed);
     _editor.dispose();
     super.dispose();
   }
@@ -90,6 +98,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   void _display(String? path) {
     _selectedPath = path;
+    _focus = null;
     _view = _VersionView.current;
     _editBase = null;
     _error = null;
@@ -264,7 +273,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final store = widget.providers?.workspaceStore;
     final files = store?.files ?? const <OxWorkspaceFile>[];
     final file =
-        _editBase ?? store?.byPath(_selectedPath ?? '') ?? files.firstOrNull;
+        _editBase ??
+        store?.byPath(_selectedPath ?? '') ??
+        (_focus == null ? files.firstOrNull : null);
     final importing = OxButton(
       label: '导入文本',
       icon: Icons.file_open_outlined,
@@ -275,7 +286,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
       title: '文件工作区',
       trailing: files.isNotEmpty && _canPick ? importing : null,
       children: [
-        if (files.isEmpty && _editBase == null)
+        if (_focus != null) ...[
+          if (file == null)
+            Text('这个工作区文件已移除。', style: t.typography.bodyMuted)
+          else
+            _panel(file, t),
+          SizedBox(height: t.spacing.md),
+        ],
+        if (files.isEmpty && _editBase == null && _focus == null)
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -317,7 +335,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
             style: t.typography.body.copyWith(color: t.colors.danger),
           ),
         ],
-        if (file != null) ...[SizedBox(height: t.spacing.md), _panel(file, t)],
+        if (_focus == null && file != null) ...[
+          SizedBox(height: t.spacing.md),
+          _panel(file, t),
+        ],
       ],
     );
   }
@@ -391,6 +412,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
         onRetry: selectable && _canPick && !_busy ? () => _import(file) : null,
       );
     }
+    if (identical(file, _focus?.file) && _focus?.readable == false) {
+      return OxCard(
+        child: Text(
+          '${_focus!.title} · 没有可预览的 UTF-8 正文。',
+          style: t.typography.bodyMuted,
+        ),
+      );
+    }
     final previous = file.hasPreviousVersion && _view == _VersionView.previous;
     final shortDiff =
         file.content.length <= _previewLimit &&
@@ -403,6 +432,24 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _measuredText = content;
       _measuredBytes = utf8.encode(content).length;
     }
+    final focus = _focus;
+    final matched =
+        !previous &&
+        !diff &&
+        focus != null &&
+        focus.start != null &&
+        identical(file.content, focus.file.content);
+    final region = matched
+        ? OxSearchText.window(
+            content,
+            focus.start!,
+            focus.end!,
+            before: 55,
+            after: 320,
+          )
+        : null;
+    final partial =
+        region != null && (region.start > 0 || region.end < content.length);
     final lang = _detectLanguage(file.name);
     return OxCard(
       child: Column(
@@ -460,6 +507,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: _busy ? null : () => _edit(file),
               ),
+              if (partial)
+                OxButton(
+                  label: _fromBeginning ? '定位匹配处' : '从头查看',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: () =>
+                      setState(() => _fromBeginning = !_fromBeginning),
+                ),
               if (!diff && _canPick)
                 OxButton(
                   label: '保存到文件',
@@ -480,9 +535,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 brightness: t.brightness,
               ),
             )
+          else if (region != null && !_fromBeginning)
+            _matchPreview(content, focus!, region, t)
           else if (content.isEmpty)
             Text(bom ? '仅含 UTF-8 BOM' : '空文件', style: t.typography.bodyMuted)
           else ...[
+            if (!previous &&
+                focus?.start != null &&
+                !identical(file.content, focus!.file.content))
+              Text('当前版本已更新，返回搜索可查看新的匹配位置。', style: t.typography.bodyMuted),
             SelectableText.rich(
               OxSyntaxHighlighter.highlight(
                 content.length <= _previewLimit
@@ -507,6 +568,42 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _matchPreview(
+    String text,
+    OxWorkspaceSearchHit hit,
+    ({int start, int end}) region,
+    OxThemeTokens t,
+  ) {
+    final start = hit.start!, end = hit.end!;
+    final shownEnd = end.clamp(start, region.end);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectableText.rich(
+          TextSpan(
+            style: t.typography.mono,
+            children: [
+              if (region.start < start)
+                TextSpan(text: text.substring(region.start, start)),
+              TextSpan(
+                text: text.substring(start, shownEnd),
+                style: TextStyle(
+                  color: t.colors.accentInk,
+                  backgroundColor: t.colors.accentSoft,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (shownEnd < region.end)
+                TextSpan(text: text.substring(shownEnd, region.end)),
+            ],
+          ),
+        ),
+        if (region.start != 0 || region.end != text.length)
+          Text('已显示匹配处附近。编辑和导出使用完整内容。', style: t.typography.bodyMuted),
+      ],
     );
   }
 }

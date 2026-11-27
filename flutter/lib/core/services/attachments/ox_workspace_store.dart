@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+
 /// 工作区文件类型。
 enum OxWorkspaceFileKind {
   code('代码'),
@@ -193,8 +195,10 @@ class OxWorkspaceConflict implements Exception {
 ///
 /// 路径是唯一键：同一路径再次登记视为更新。原件缺失或无权限时保留记录，
 /// 由状态字段表达，不静默丢弃。
-class OxWorkspaceStore {
+class OxWorkspaceStore extends ChangeNotifier {
   final List<OxWorkspaceFile> _files = <OxWorkspaceFile>[];
+
+  bool get hasFiles => _files.isNotEmpty;
 
   /// 全部文件，按登记顺序。
   List<OxWorkspaceFile> get files =>
@@ -219,6 +223,7 @@ class OxWorkspaceStore {
     } else {
       _files.add(file);
     }
+    notifyListeners();
   }
 
   String availablePath(String name) => availableKey(name, (path) => byPath(path) != null);
@@ -238,7 +243,9 @@ class OxWorkspaceStore {
 
   /// 移除一个文件。
   void remove(String path) {
+    final length = _files.length;
     _files.removeWhere((f) => f.path == path);
+    if (_files.length != length) notifyListeners();
   }
 
   /// 更新文件内容，并把原内容记入 previousVersion。
@@ -253,6 +260,7 @@ class OxWorkspaceStore {
       previousUtf8Bom: old.utf8Bom,
       origin: OxWorkspaceOrigin.agentModified,
     );
+    notifyListeners();
   }
 
   /// 设置选中摘录。
@@ -260,6 +268,7 @@ class OxWorkspaceStore {
     final index = _files.indexWhere((f) => f.path == path);
     if (index < 0) return;
     _files[index] = _files[index].copyWith(selectedExcerpt: excerpt);
+    notifyListeners();
   }
 
   /// 设置状态。
@@ -267,6 +276,7 @@ class OxWorkspaceStore {
     final index = _files.indexWhere((f) => f.path == path);
     if (index < 0) return;
     _files[index] = _files[index].copyWith(status: status);
+    notifyListeners();
   }
 
   /// 序列化。
@@ -282,8 +292,7 @@ class OxWorkspaceStore {
   void restore(Map<String, dynamic> json) {
     _files.clear();
     final raw = json['files'];
-    if (raw is! List) return;
-    for (final item in raw) {
+    for (final item in raw is List ? raw : const []) {
       if (item is! Map) continue;
       try {
         final file = OxWorkspaceFile.fromJson(
@@ -294,5 +303,6 @@ class OxWorkspaceStore {
         // 单条损坏不影响其他文件。
       }
     }
+    notifyListeners();
   }
 }

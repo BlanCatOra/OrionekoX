@@ -4067,6 +4067,7 @@ class OxAppProviders extends ChangeNotifier {
     themeSkinService.dispose();
     themeController.dispose();
     memoryStore.dispose();
+    workspaceStore.dispose();
     // Harness 服务没有常驻连接，只有按需请求；外部注入的实例由注入方
     // 管理生命周期，这里不替换也不关闭。
     if (_ownsHarnessService) {

@@ -3,6 +3,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_service.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -24,6 +26,7 @@ class SearchResultHit {
     this.agentId = '',
     this.memory,
     this.setting,
+    this.workspace,
   });
 
   final String id;
@@ -37,6 +40,7 @@ class SearchResultHit {
   final String agentId;
   final OxMemoryRecord? memory;
   final OxSearchSetting? setting;
+  final OxWorkspaceSearchHit? workspace;
 }
 
 class SearchPage extends StatefulWidget {
@@ -61,26 +65,52 @@ class _SearchPageState extends State<SearchPage> {
   final TextEditingController _queryController = TextEditingController();
   SearchScope _scope = SearchScope.all;
   String _query = '';
+  final _workspace = OxWorkspaceSearch();
 
   @override
   void initState() {
     super.initState();
     final saved = widget.history?.readState(
-      context, identifier: widget.providers?.currentAgentId ?? '',
+      context,
+      identifier: widget.providers?.currentAgentId ?? '',
     );
     if (saved is ({String query, SearchScope scope})) {
       _query = saved.query;
       _queryController.text = saved.query;
       _scope = saved.scope;
     }
+    _syncWorkspace();
+    _workspace.addListener(_onChanged);
     widget.providers?.addListener(_onChanged);
     widget.runtime?.addListener(_onChanged);
+  }
+
+  void _syncWorkspace() => _workspace.update(
+    _scope == SearchScope.all || _scope == SearchScope.file
+        ? widget.providers?.workspaceStore
+        : null,
+    _query,
+  );
+
+  @override
+  void didUpdateWidget(SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.providers, widget.providers)) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.addListener(_onChanged);
+      _syncWorkspace();
+    }
+    if (!identical(oldWidget.runtime, widget.runtime)) {
+      oldWidget.runtime?.removeListener(_onChanged);
+      widget.runtime?.addListener(_onChanged);
+    }
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
     widget.runtime?.removeListener(_onChanged);
+    _workspace.dispose();
     _queryController.dispose();
     super.dispose();
   }
@@ -90,10 +120,15 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _openHit(SearchResultHit hit) {
-    widget.history?.writeState(
-      context, (query: _query, scope: _scope),
-      identifier: widget.providers?.currentAgentId ?? '',
-    );
+    final file = hit.workspace?.file;
+    if (file != null &&
+        !identical(widget.providers?.workspaceStore.byPath(file.path), file)) {
+      return;
+    }
+    widget.history?.writeState(context, (
+      query: _query,
+      scope: _scope,
+    ), identifier: widget.providers?.currentAgentId ?? '');
     widget.onNavigateHit?.call(hit);
   }
 
@@ -120,21 +155,22 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   List<SearchResultHit> get _results {
-    final q = _query.trim().toLowerCase();
+    final q = _query.trim();
     if (q.isEmpty) return const <SearchResultHit>[];
 
+    final pattern = OxSearchText.literal(q);
     final hits = <SearchResultHit>[];
     final providers = widget.providers;
     final runtime = widget.runtime;
 
-    if (providers != null && runtime != null) {
-      if (_scope == SearchScope.all ||
-          _scope == SearchScope.session ||
-          _scope == SearchScope.memory) {
+    if (providers != null) {
+      if (runtime != null &&
+          (_scope == SearchScope.all ||
+              _scope == SearchScope.session ||
+              _scope == SearchScope.memory)) {
         final service = OxSearchService(
-          sessions: () => runtime.sessions
-              .map((s) => (id: s.id, title: s.title))
-              .toList(),
+          sessions: () =>
+              runtime.sessions.map((s) => (id: s.id, title: s.title)).toList(),
           messagesOf: (sessionId) => runtime
               .messagesOf(sessionId)
               .map((m) => (id: m.id, isUser: m.isUser, text: m.text))
@@ -173,16 +209,17 @@ class _SearchPageState extends State<SearchPage> {
 
       if (_scope == SearchScope.all || _scope == SearchScope.agent) {
         for (final ag in providers.agents) {
-          if (ag.name.toLowerCase().contains(q) ||
-              ag.systemPrompt.toLowerCase().contains(q)) {
+          final match = pattern.firstMatch(ag.systemPrompt);
+          if (pattern.hasMatch(ag.name) || match != null) {
             hits.add(
               SearchResultHit(
                 id: 'ag_${ag.id}',
                 scope: SearchScope.agent,
                 title: ag.name,
-                locationPath:
-                    '智能体 · ${ag.model.isEmpty ? "跟随默认" : ag.model}',
-                snippet: ag.systemPrompt.isEmpty ? '无系统提示词' : ag.systemPrompt,
+                locationPath: '智能体 · ${ag.model.isEmpty ? "跟随默认" : ag.model}',
+                snippet: ag.systemPrompt.isEmpty
+                    ? '无系统提示词'
+                    : OxSearchText.snippet(ag.systemPrompt, match),
                 score: 0.9,
                 agentId: ag.id,
               ),
@@ -192,16 +229,29 @@ class _SearchPageState extends State<SearchPage> {
       }
 
       if (_scope == SearchScope.all || _scope == SearchScope.file) {
+        for (final file in _workspace.hits) {
+          hits.add(
+            SearchResultHit(
+              id: 'workspace_${file.file.path}',
+              scope: SearchScope.file,
+              title: file.title,
+              locationPath: file.location,
+              snippet: file.snippet,
+              score: 0.85,
+              workspace: file,
+            ),
+          );
+        }
         for (final app in providers.homeAppsStore.apps) {
-          if (app.title.toLowerCase().contains(q) ||
-              app.content.toLowerCase().contains(q)) {
+          final match = pattern.firstMatch(app.content);
+          if (pattern.hasMatch(app.title) || match != null) {
             hits.add(
               SearchResultHit(
                 id: 'desk_${app.id}',
                 scope: SearchScope.file,
                 title: app.title,
                 locationPath: '应用桌面 · ${app.type.label}',
-                snippet: app.content,
+                snippet: OxSearchText.snippet(app.content, match),
                 score: 0.85,
               ),
             );
@@ -211,8 +261,9 @@ class _SearchPageState extends State<SearchPage> {
     }
 
     if (providers != null && (_scope == SearchScope.all || _scope == SearchScope.settings)) {
+      final term = q.toLowerCase();
       for (final setting in OxSearchSetting.values) {
-        final score = setting.score(q);
+        final score = setting.score(term);
         if (score == 0) continue;
         hits.add(SearchResultHit(
           id: 'setting_${setting.name}',
@@ -245,24 +296,15 @@ class _SearchPageState extends State<SearchPage> {
         style: baseStyle,
       );
     }
-    final lower = text.toLowerCase();
-    final qLower = q.toLowerCase();
     final spans = <TextSpan>[];
     var start = 0;
-    while (true) {
-      final idx = lower.indexOf(qLower, start);
-      if (idx == -1) {
-        if (start < text.length) {
-          spans.add(TextSpan(text: text.substring(start)));
-        }
-        break;
-      }
-      if (idx > start) {
-        spans.add(TextSpan(text: text.substring(start, idx)));
+    for (final match in OxSearchText.literal(q).allMatches(text)) {
+      if (match.start > start) {
+        spans.add(TextSpan(text: text.substring(start, match.start)));
       }
       spans.add(
         TextSpan(
-          text: text.substring(idx, idx + q.length),
+          text: text.substring(match.start, match.end),
           style: baseStyle.copyWith(
             color: t.colors.accentInk,
             fontWeight: FontWeight.w700,
@@ -270,8 +312,9 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ),
       );
-      start = idx + q.length;
+      start = match.end;
     }
+    if (start < text.length) spans.add(TextSpan(text: text.substring(start)));
     return Text.rich(
       TextSpan(style: baseStyle, children: spans),
       maxLines: maxLines,
@@ -303,7 +346,9 @@ class _SearchPageState extends State<SearchPage> {
       width: 34,
       height: 34,
       decoration: BoxDecoration(
-        color: iconColor.withValues(alpha: t.brightness == Brightness.dark ? 0.16 : 0.10),
+        color: iconColor.withValues(
+          alpha: t.brightness == Brightness.dark ? 0.16 : 0.10,
+        ),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: iconColor.withValues(alpha: 0.24),
@@ -331,7 +376,10 @@ class _SearchPageState extends State<SearchPage> {
           hint: '搜索本机内容与设置',
           prefixIcon: Icons.search_rounded,
           showClearButton: true,
-          onChanged: (v) => setState(() => _query = v),
+          onChanged: (v) {
+            setState(() => _query = v);
+            _syncWorkspace();
+          },
         ),
         SizedBox(height: sp.sm),
         OxChoiceChipGroup<SearchScope>(
@@ -339,14 +387,15 @@ class _SearchPageState extends State<SearchPage> {
           compact: true,
           items: SearchScope.values
               .map(
-                (s) => OxSegmentItem<SearchScope>(
-                  value: s,
-                  label: _scopeLabel(s),
-                ),
+                (s) =>
+                    OxSegmentItem<SearchScope>(value: s, label: _scopeLabel(s)),
               )
               .toList(),
           selectedValue: _scope,
-          onChanged: (s) => setState(() => _scope = s),
+          onChanged: (s) {
+            setState(() => _scope = s);
+            _syncWorkspace();
+          },
         ),
         SizedBox(height: sp.md),
         if (hits.isEmpty) ...[
@@ -368,9 +417,12 @@ class _SearchPageState extends State<SearchPage> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      hasQuery
-                          ? '未找到“$_query”的相关记录'
-                          : '输入关键词检索本机内容',
+                      _workspace.error ??
+                          (_workspace.pending
+                              ? '正在查询工作区文件…'
+                              : hasQuery
+                              ? '未找到“$_query”的相关记录'
+                              : '输入关键词检索本机内容'),
                       textAlign: TextAlign.center,
                       style: t.typography.bodyMuted,
                     ),
