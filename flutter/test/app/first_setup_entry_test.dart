@@ -106,6 +106,35 @@ void main() {
     });
   }
 
+  for (final choice in [('设备', 'devices'), ('设置', 'settings')]) {
+    testWidgets('可选${choice.$1}作为启动页，冷启动保留对应目的地', (tester) async {
+      file.writeAsStringSync(jsonEncode({
+        'onboardingCompleted': true, 'defaultStartupRoot': 'settings',
+      }));
+      await launch(tester);
+      final row = find.byWidgetPredicate((w) => w is OxListTile && w.title == '默认起始页');
+      expect(find.descendant(of: row, matching: find.text('设置')), findsOneWidget);
+      await tapText(tester, '默认起始页');
+      for (final title in ['对话', '终端', '应用', '设备', '设置']) {
+        expect(find.text(title).hitTestable(), findsWidgets);
+      }
+      await tester.tap(find.text(choice.$1).hitTestable().last);
+      await tester.pumpAndSettle();
+      expect(providers.defaultStartupRoot, choice.$2);
+      await providers.flushPersistence(throwOnError: true);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      providers.dispose();
+      router.dispose();
+      providers = OxAppProviders(persistence: storage);
+      router = OxRouter();
+      await launch(tester);
+      expect(router.tab, OxMainTab.settings);
+      expect(router.activeSubEntry?.subRoute,
+          choice.$2 == 'devices' ? OxSubRouteId.crossPlatform : null);
+    });
+  }
+
   testWidgets('缺失总设置且保留记忆的旧安装进入原有主页', (tester) async {
     File('${file.path}.memory/memory.md')
       ..parent.createSync(recursive: true)

@@ -45,6 +45,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final OxTerminalController _controller;
   late final bool _ownsController;
   bool _v4ExtraKeysExpanded = false;
+  bool _popped = false;
 
   @override
   void initState() {
@@ -57,14 +58,18 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           defaultShell: widget.ubuntu ? 'ox-container' : '/system/bin/sh',
         );
     if (widget.ubuntu && _ownsController) {
-      _controller.createNewSession(name: 'Ubuntu');
+      _controller.openInitialSession(name: 'Ubuntu');
     }
   }
 
   @override
   void dispose() {
     if (_ownsController) {
-      _controller.dispose();
+      if (_popped) {
+        _controller.dispose();
+      } else {
+        _controller.detach();
+      }
     }
     super.dispose();
   }
@@ -169,6 +174,17 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   Widget build(BuildContext context) {
+    final page = _buildPage(context);
+    if (!_ownsController) return page;
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _popped = true;
+      },
+      child: page,
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     if (widget.v4ShellMode) {
       return _buildV4FullBleedTerminal(context);
     }
@@ -473,7 +489,9 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        supported ? '暂无活动终端会话' : '当前环境无原生 PTY 桥接',
+                        supported
+                            ? (_controller.attachError ?? '暂无活动终端会话')
+                            : '当前环境无原生 PTY 桥接',
                         style: t.typography.mono.copyWith(
                           fontSize: t.typography.sp(15.5, max: 21.4),
                           fontWeight: FontWeight.w600,
@@ -483,7 +501,9 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                       const SizedBox(height: 8),
                       Text(
                         supported
-                            ? '点击下方创建真实本地 Shell 会话；进入后轻点终端画布即可唤起系统输入法。'
+                            ? (_controller.attachError == null
+                                  ? '创建本地 Shell 后，轻点终端画布即可使用系统输入法。'
+                                  : '点下方按钮重新读取终端。')
                             : _controller.unsupportedReason,
                         style: t.typography.mono.copyWith(
                           fontSize: t.typography.sp(12.5, max: 17.2),
@@ -914,7 +934,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     return Center(
       child: OxEmptyState(
         title: '暂无终端会话',
-        actionHint: '点击「+ 新会话」创建真实本地终端会话，点击终端屏幕直接唤起输入法。',
+        actionHint:
+            _controller.attachError ?? '点击「+ 新会话」创建真实本地终端会话，点击终端屏幕直接唤起输入法。',
         actionLabel: '创建本地 Shell',
         onAction: () => _controller.createNewSession(),
       ),

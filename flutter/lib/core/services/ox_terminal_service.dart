@@ -147,18 +147,28 @@ abstract class OxTerminalBridge {
   Future<bool> isAlive(String sessionId);
 }
 
+typedef OxRunningTerminal = ({
+  OxTerminalSpawnInfo process,
+  String name,
+  bool selected,
+  String? agent,
+});
+
 class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   MethodChannelOxTerminalBridge({
     MethodChannel? methodChannel,
-    EventChannel? eventChannel,
+    this.eventChannel,
     this.platformSupportedOverride,
+    this.owner = 'main',
   }) : _methodChannel =
-           methodChannel ?? const MethodChannel('orionekox/terminal'),
-       _eventChannel =
-           eventChannel ?? const EventChannel('orionekox/terminal_events');
+           methodChannel ?? const MethodChannel('orionekox/terminal');
 
   final MethodChannel _methodChannel;
-  final EventChannel _eventChannel;
+  final EventChannel? eventChannel;
+  // 所有页面共用一次 EventChannel 订阅，关闭 Ubuntu 页不会断开普通终端。
+  static final _nativeEvents = const EventChannel('orionekox/terminal_events')
+      .receiveBroadcastStream();
+  final String owner;
   final bool? platformSupportedOverride;
   Stream<OxTerminalEvent>? _cachedStream;
 
@@ -175,29 +185,78 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     if (!isPlatformSupported) {
       return const Stream<OxTerminalEvent>.empty();
     }
-    return _cachedStream ??= _eventChannel.receiveBroadcastStream().map((raw) {
-      if (raw is! Map) {
-        return const OxTerminalErrorEvent('', '收到无效的终端事件负载');
-      }
-      final sessionId = raw['sessionId'] as String? ?? '';
-      final type = raw['type'] as String? ?? '';
-      switch (type) {
-        case 'frame':
-          return OxTerminalFrameEvent(sessionId, OxTerminalFrame.fromMap(raw));
-        case 'exit':
-          return OxTerminalExitEvent(
-            sessionId,
-            (raw['status'] as num?)?.toInt() ?? -1,
-          );
-        case 'error':
-        default:
-          return OxTerminalErrorEvent(
-            sessionId,
-            raw['message'] as String? ?? '未知终端异常',
-          );
-      }
-    });
+    return _cachedStream ??=
+        (eventChannel?.receiveBroadcastStream() ?? _nativeEvents).map((raw) {
+          if (raw is! Map) {
+            return const OxTerminalErrorEvent('', '收到无效的终端事件负载');
+          }
+          final sessionId = raw['sessionId'] as String? ?? '';
+          final type = raw['type'] as String? ?? '';
+          switch (type) {
+            case 'frame':
+              return OxTerminalFrameEvent(
+                sessionId,
+                OxTerminalFrame.fromMap(raw),
+              );
+            case 'exit':
+              return OxTerminalExitEvent(
+                sessionId,
+                (raw['status'] as num?)?.toInt() ?? -1,
+              );
+            case 'error':
+            default:
+              return OxTerminalErrorEvent(
+                sessionId,
+                raw['message'] as String? ?? '未知终端异常',
+              );
+          }
+        });
   }
+
+  Future<List<OxRunningTerminal>> runningSessions() async {
+    final rows = await _methodChannel.invokeListMethod<Object?>(
+      'runningSessions',
+      {'owner': owner},
+    );
+    if (rows == null) throw PlatformException(code: 'EMPTY_RESPONSE');
+    return rows.map((row) {
+      if (row case {
+        'sessionId': String id,
+        'pid': int pid,
+        'shell': String shell,
+        'cwd': String cwd,
+        'name': String name,
+        'selected': bool selected,
+        'agent': String? agent,
+      }) {
+        return (
+          process: OxTerminalSpawnInfo(
+            sessionId: id,
+            pid: pid,
+            shell: shell,
+            cwd: cwd,
+          ),
+          name: name,
+          selected: selected,
+          agent: agent,
+        );
+      }
+      throw PlatformException(code: 'INVALID_RESPONSE');
+    }).toList();
+  }
+
+  Future<void> updateSession(
+    String id,
+    String name,
+    String? agent,
+    bool selected,
+  ) => _methodChannel.invokeMethod<void>('updateSession', {
+    'owner': owner,
+    'sessionId': id,
+    'name': name,
+    'agent': agent,
+    'selected': selected,
+  });
 
   @override
   Future<OxTerminalSpawnInfo> createSession({
@@ -214,6 +273,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     final res = await _methodChannel.invokeMapMethod<String, dynamic>(
       'createSession',
       <String, dynamic>{
+        'owner': owner,
         'sessionId': sessionId,
         'shell': shell,
         'cwd': ?cwd,
@@ -237,6 +297,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   Future<void> writeText(String sessionId, String text) async {
     if (!isPlatformSupported || text.isEmpty) return;
     await _methodChannel.invokeMethod<void>('writeText', <String, dynamic>{
+      'owner': owner,
       'sessionId': sessionId,
       'text': text,
     });
@@ -251,6 +312,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   }) async {
     if (!isPlatformSupported) return;
     await _methodChannel.invokeMethod<void>('sendKey', <String, dynamic>{
+      'owner': owner,
       'sessionId': sessionId,
       'key': key,
       'modifiers': modifiers,
@@ -262,6 +324,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   Future<void> pasteText(String sessionId, String text) async {
     if (!isPlatformSupported || text.isEmpty) return;
     await _methodChannel.invokeMethod<void>('pasteText', <String, dynamic>{
+      'owner': owner,
       'sessionId': sessionId,
       'text': text,
     });
@@ -275,6 +338,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   }) async {
     if (!isPlatformSupported) return;
     await _methodChannel.invokeMethod<void>('resize', <String, dynamic>{
+      'owner': owner,
       'sessionId': sessionId,
       'rows': rows,
       'columns': columns,
@@ -286,7 +350,11 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     if (!isPlatformSupported) return null;
     final raw = await _methodChannel.invokeMapMethod<Object?, Object?>(
       'getFrame',
-      <String, dynamic>{'sessionId': sessionId, 'scroll': scroll},
+      <String, dynamic>{
+        'owner': owner,
+        'sessionId': sessionId,
+        'scroll': scroll,
+      },
     );
     if (raw == null) return null;
     return OxTerminalFrame.fromMap(raw);
@@ -297,7 +365,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     if (!isPlatformSupported) return false;
     return await _methodChannel.invokeMethod<bool>(
           'stopSession',
-          <String, dynamic>{'sessionId': sessionId},
+          <String, dynamic>{'owner': owner, 'sessionId': sessionId},
         ) ??
         false;
   }
@@ -307,7 +375,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     if (!isPlatformSupported) return false;
     return await _methodChannel.invokeMethod<bool>(
           'closeSession',
-          <String, dynamic>{'sessionId': sessionId},
+          <String, dynamic>{'owner': owner, 'sessionId': sessionId},
         ) ??
         false;
   }
@@ -317,7 +385,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     if (!isPlatformSupported) return null;
     return await _methodChannel.invokeMethod<String>(
       'getCwd',
-      <String, dynamic>{'sessionId': sessionId},
+      <String, dynamic>{'owner': owner, 'sessionId': sessionId},
     );
   }
 
@@ -325,6 +393,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
   Future<bool> isAlive(String sessionId) async {
     if (!isPlatformSupported) return false;
     return await _methodChannel.invokeMethod<bool>('isAlive', <String, dynamic>{
+          'owner': owner,
           'sessionId': sessionId,
         }) ??
         false;

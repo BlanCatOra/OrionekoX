@@ -16,7 +16,19 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
 /// v4 主导航分区，对应左侧窄竖栏的五个入口。
-enum OxV4NavDestination { chat, terminal, apps, devices, settings }
+enum OxV4NavDestination {
+  chat('chat', '对话', OxIconGlyph.navChat),
+  terminal('terminal', '终端', OxIconGlyph.navTerminal),
+  apps('life', '应用', OxIconGlyph.navWorkspace),
+  devices('devices', '设备', OxIconGlyph.navDevices),
+  settings('settings', '设置', OxIconGlyph.navSettings);
+
+  const OxV4NavDestination(this.startupKey, this.label, this.icon);
+
+  final String startupKey;
+  final String label;
+  final OxIconGlyph icon;
+}
 
 /// 左侧导航栏和会话抽屉，搜索与新建操作位于底部。
 class OxV4DrawerPanel extends StatefulWidget {
@@ -791,30 +803,6 @@ class _RailItemsStack extends StatelessWidget {
 
     final pillBg = c.brandPrimary.withValues(alpha: isDark ? 0.22 : 0.12);
 
-    const items = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
-      (dest: OxV4NavDestination.chat, label: '对话', icon: OxIconGlyph.navChat),
-      (
-        dest: OxV4NavDestination.terminal,
-        label: '终端',
-        icon: OxIconGlyph.navTerminal,
-      ),
-      (
-        dest: OxV4NavDestination.apps,
-        label: '应用',
-        icon: OxIconGlyph.navWorkspace,
-      ),
-      (
-        dest: OxV4NavDestination.devices,
-        label: '设备',
-        icon: OxIconGlyph.navDevices,
-      ),
-      (
-        dest: OxV4NavDestination.settings,
-        label: '设置',
-        icon: OxIconGlyph.navSettings,
-      ),
-    ];
-
     return SizedBox(
       width: 52,
       height: totalHeight,
@@ -857,19 +845,19 @@ class _RailItemsStack extends StatelessWidget {
             height: 1.0,
             child: ColoredBox(color: dividerColor),
           ),
-          for (final item in items)
+          for (final item in OxV4NavDestination.values)
             Positioned(
               left: 0,
               right: 0,
-              top: _topFor(item.dest),
+              top: _topFor(item),
               height: _itemH,
               child: _RailItemButton(
                 label: item.label,
                 icon: item.icon,
-                selected: activeDestination == item.dest,
-                onHover: (hovering) => onHover(hovering ? item.dest : null),
-                onFocusChange: (focused) => onFocus(focused ? item.dest : null),
-                onTap: () => onTap(item.dest),
+                selected: activeDestination == item,
+                onHover: (hovering) => onHover(hovering ? item : null),
+                onFocusChange: (focused) => onFocus(focused ? item : null),
+                onTap: () => onTap(item),
               ),
             ),
         ],

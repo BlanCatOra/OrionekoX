@@ -66,8 +66,11 @@ class OxTerminalController extends ChangeNotifier {
     OxTerminalBridge? bridge,
     this.configuredSecret = '',
     this.defaultShell = '/system/bin/sh',
-  })
-    : _bridge = bridge ?? MethodChannelOxTerminalBridge() {
+  }) : _bridge =
+           bridge ??
+           MethodChannelOxTerminalBridge(
+             owner: defaultShell == 'ox-container' ? 'ubuntu' : 'main',
+           ) {
     _eventSub = _bridge.events.listen(_onBridgeEvent);
   }
 
@@ -82,6 +85,18 @@ class OxTerminalController extends ChangeNotifier {
   int? _imeRequestedEpoch;
   int _sessionSeq = 0;
   bool _disposed = false;
+  bool _closeAfterDispose = true;
+  bool _attached = false;
+  Future<bool>? _attaching;
+  final _exitsDuringAttach = <String, int>{};
+  String? _attachError;
+  String? get attachError => _attachError;
+
+  MethodChannelOxTerminalBridge? get _native => switch (_bridge) {
+    MethodChannelOxTerminalBridge bridge when bridge.isPlatformSupported =>
+      bridge,
+    _ => null,
+  };
   int _lastRows = 24;
   int _lastColumns = 80;
 
@@ -133,12 +148,93 @@ class OxTerminalController extends ChangeNotifier {
 
   String? get activeOccupiedByAgentName => activeSession?.occupiedByAgentName;
 
+  Future<bool> restoreRunning() {
+    final bridge = _native;
+    if (_disposed) return Future.value(false);
+    if (_attached || bridge == null) return Future.value(true);
+    return _attaching ??= _restoreRunning(bridge).whenComplete(() {
+      _attaching = null;
+      _exitsDuringAttach.clear();
+    });
+  }
+
+  Future<bool> _restoreRunning(MethodChannelOxTerminalBridge bridge) async {
+    try {
+      final entries = await bridge.runningSessions();
+      if (_disposed) return false;
+      for (final item in entries) {
+        final process = item.process;
+        final entry = OxPtySessionEntry(
+          id: process.sessionId,
+          name: item.name,
+          shell: process.shell,
+          cwd: process.cwd,
+          pid: process.pid,
+          alive: !_exitsDuringAttach.containsKey(process.sessionId),
+          exitCode: _exitsDuringAttach[process.sessionId],
+          occupiedByAgentName: item.agent,
+        );
+        _sessions.add(entry);
+        if (item.selected) _activeIndex = _sessions.length - 1;
+        final seq = int.tryParse(process.sessionId.split('_').last) ?? 0;
+        if (seq > _sessionSeq) _sessionSeq = seq;
+      }
+      _attached = true;
+      _attachError = null;
+      if (entries.isNotEmpty) {
+        if (_activeIndex < 0) _activeIndex = _sessions.length - 1;
+        _inputEpoch++;
+        notifyListeners();
+        try {
+          await _refreshActiveFrame();
+        } on PlatformException {
+          // 等待下一帧，已接回的句柄仍然有效。
+        }
+      }
+      return !_disposed;
+    } on MissingPluginException {
+      // 旧平台桥没有进程内接回接口，沿用原有创建行为。
+      _attached = true;
+      return !_disposed;
+    } on PlatformException {
+      if (!_disposed) {
+        _attachError = '无法读取已有终端，请重试。';
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<OxPtySessionEntry?> openInitialSession({String? name}) async {
+    if (!await restoreRunning() || _disposed) return null;
+    return activeSession ?? await createNewSession(name: name);
+  }
+
+  Future<void> _remember(OxPtySessionEntry entry) async {
+    final bridge = _native;
+    if (bridge == null || _disposed) return;
+    try {
+      await bridge.updateSession(
+        entry.id,
+        entry.name,
+        entry.occupiedByAgentName,
+        activeSession == entry,
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      // 会话可在更新标签之前结束。
+      return;
+    }
+  }
+
   /// 重命名指定终端会话。
   void renameSession(int index, String newName) {
     if (_disposed || index < 0 || index >= _sessions.length) return;
     final trimmed = newName.trim();
     if (trimmed.isEmpty || _sessions[index].name == trimmed) return;
     _sessions[index].name = trimmed;
+    unawaited(_remember(_sessions[index]));
     notifyListeners();
   }
 
@@ -157,6 +253,7 @@ class OxTerminalController extends ChangeNotifier {
     final next = (normalized == null || normalized.isEmpty) ? null : normalized;
     if (_sessions[idx].occupiedByAgentName == next) return;
     _sessions[idx].occupiedByAgentName = next;
+    unawaited(_remember(_sessions[idx]));
     notifyListeners();
   }
 
@@ -180,7 +277,12 @@ class OxTerminalController extends ChangeNotifier {
 
   void _onBridgeEvent(OxTerminalEvent event) {
     final idx = _sessions.indexWhere((s) => s.id == event.sessionId);
-    if (idx < 0) return;
+    if (idx < 0) {
+      if (_attaching != null && event is OxTerminalExitEvent) {
+        _exitsDuringAttach[event.sessionId] = event.status;
+      }
+      return;
+    }
     final session = _sessions[idx];
 
     if (event is OxTerminalFrameEvent) {
@@ -222,8 +324,11 @@ class OxTerminalController extends ChangeNotifier {
     String? cwd,
   }) async {
     if (_disposed || !_bridge.isPlatformSupported) return null;
+    if (!_attached && _native != null && !await restoreRunning()) return null;
+    if (_disposed) return null;
     _sessionSeq += 1;
-    final id = 'pty_${DateTime.now().millisecondsSinceEpoch}_$_sessionSeq';
+    final id =
+        'pty_${_native?.owner ?? 'main'}_${DateTime.now().microsecondsSinceEpoch}_$_sessionSeq';
     final sessionShell = shell ?? defaultShell;
     final entry = OxPtySessionEntry(
       id: id,
@@ -245,9 +350,10 @@ class OxTerminalController extends ChangeNotifier {
         columns: _lastColumns,
       );
       if (_disposed || !_sessions.any((s) => s.id == id)) {
-        await _bridge.closeSession(id);
+        if (!_disposed || _closeAfterDispose) await _bridge.closeSession(id);
         return null;
       }
+      unawaited(_remember(entry));
       entry.pid = info.pid;
       entry.shell = info.shell;
       entry.cwd = info.cwd;
@@ -255,7 +361,7 @@ class OxTerminalController extends ChangeNotifier {
       entry.errorMessage = null;
       final initialFrame = await _bridge.getFrame(id);
       if (_disposed || !_sessions.any((s) => s.id == id)) {
-        await _bridge.closeSession(id);
+        if (!_disposed || _closeAfterDispose) await _bridge.closeSession(id);
         return null;
       }
       if (initialFrame != null) {
@@ -295,6 +401,7 @@ class OxTerminalController extends ChangeNotifier {
       return;
     }
     _activeIndex = index;
+    unawaited(_remember(_sessions[index]));
     _inputEpoch += 1;
     notifyListeners();
     final current = activeSession;
@@ -680,13 +787,21 @@ class OxTerminalController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 关闭界面时允许 Android 前台服务继续持有活动 PTY。
+  void detach() {
+    _closeAfterDispose = _native == null;
+    dispose();
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _activeIndex = -1;
     _inputEpoch += 1;
     _eventSub?.cancel();
-    final toClose = _sessions.toList();
+    final toClose = _closeAfterDispose
+        ? _sessions.toList()
+        : <OxPtySessionEntry>[];
     _sessions.clear();
     for (final s in toClose) {
       // dispose 是同步的，无法 await；但必须吞掉异常，

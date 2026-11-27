@@ -79,6 +79,7 @@ import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/terminal/terminal_settings_page.dart';
@@ -165,8 +166,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.addListener(_checkMemoryVisit);
     FocusManager.instance.addEarlyKeyEventHandler(_chatReturnKey);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
-    _replyNotifications = OxChatTaskNotifications(_chatRuntime, widget.providers, _openReplyTask)..attach();
+    _replyNotifications = OxChatTaskNotifications(
+      _chatRuntime,
+      widget.providers,
+      _openReplyTask,
+    )..attach();
     _terminalController = OxTerminalController();
+    unawaited(_terminalController.restoreRunning());
+    TerminalBackgroundPage.attach(() {
+      if (mounted) unawaited(TerminalBackgroundPage.show(context));
+    });
     _syncTerminalSettings();
     widget.providers.addListener(_syncTerminalSettings);
     widget.router.addListener(_handleRouterChanged);
@@ -320,7 +329,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.removeListener(_checkMemoryVisit);
     FocusManager.instance.removeEarlyKeyEventHandler(_chatReturnKey);
     _runningFromRoot.dispose();
-    _terminalController.dispose();
+    TerminalBackgroundPage.detach();
+    _terminalController.detach();
     _chatRuntime.flushDraftNow();
     _chatRuntime.dispose();
     _lifecycle.detach();
@@ -613,7 +623,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  void _selectDestination(OxV4NavDestination dest) {
+  void _selectDestination(
+    OxV4NavDestination dest, {
+    bool openInitialTerminal = true,
+  }) {
     _closeDrawer();
     _closeMoreMenu();
     if (dest != OxV4NavDestination.devices && _devicesInPairMode) {
@@ -624,9 +637,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         widget.router.switchTab(OxMainTab.chat);
         widget.router.popToRootOfTab();
       case OxV4NavDestination.terminal:
-        if (_terminalController.sessions.isEmpty &&
+        if (openInitialTerminal &&
+            _terminalController.sessions.isEmpty &&
             _terminalController.isPlatformSupported) {
-          unawaited(_terminalController.createNewSession());
+          unawaited(_terminalController.openInitialSession());
         }
         widget.router.switchTab(OxMainTab.chat);
         widget.router.popToRootOfTab();
@@ -778,7 +792,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   Future<void> _createNewTerminal() async {
-    _selectDestination(OxV4NavDestination.terminal);
+    _selectDestination(OxV4NavDestination.terminal, openInitialTerminal: false);
     if (_terminalController.isPlatformSupported) {
       await _terminalController.createNewSession();
     }
@@ -828,7 +842,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (_terminalController.sessions.isEmpty &&
         _terminalController.isPlatformSupported) {
       unawaited(
-        _terminalController.createNewSession().then((entry) {
+        _terminalController.openInitialSession().then((entry) {
           if (entry != null) {
             _terminalController.setSessionOccupiedBy(entry.id, activeAgentName);
           }
@@ -1649,7 +1663,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             constraints: const BoxConstraints(minHeight: 44),
             alignment: Alignment.centerLeft,
             child: Text(
-              _destinationTitle(_activeDestination),
+              _activeDestination.label,
               style: t.typography.topBarTitle.copyWith(
                 fontSize: t.typography.sp(17.0, max: 20.0),
                 color: fgColor,
@@ -2139,13 +2153,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final railBg = c.railSurface;
     final activeDest = _activeDestination;
 
-    const entries = <({OxV4NavDestination dest, String label, OxIconGlyph icon})>[
-      (dest: OxV4NavDestination.chat, label: '对话', icon: OxIconGlyph.navChat),
-      (dest: OxV4NavDestination.terminal, label: '终端', icon: OxIconGlyph.navTerminal),
-      (dest: OxV4NavDestination.apps, label: '应用', icon: OxIconGlyph.navWorkspace),
-      (dest: OxV4NavDestination.devices, label: '设备', icon: OxIconGlyph.navDevices),
-      (dest: OxV4NavDestination.settings, label: '设置', icon: OxIconGlyph.navSettings),
-    ];
+    const entries = OxV4NavDestination.values;
 
     return Container(
       width: 72,
@@ -2190,13 +2198,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
                 child: Material(
-                  color: activeDest == entries[i].dest
+                  color: activeDest == entries[i]
                       ? c.surfaceTinted
                       : const Color(0x00000000),
                   borderRadius: BorderRadius.circular(14),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
-                    onTap: () => _selectDestination(entries[i].dest),
+                    onTap: () => _selectDestination(entries[i]),
                     child: SizedBox(
                       width: 56,
                       height: 54,
@@ -2206,7 +2214,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           OxIcon(
                             entries[i].icon,
                             size: 18,
-                            color: activeDest == entries[i].dest
+                            color: activeDest == entries[i]
                                 ? c.accent
                                 : c.inkSecondary,
                           ),
@@ -2217,7 +2225,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.label.copyWith(
                               fontSize: t.typography.sp(11, max: 13),
-                              color: activeDest == entries[i].dest
+                              color: activeDest == entries[i]
                                   ? c.accent
                                   : c.inkSecondary,
                             ),
@@ -3018,10 +3026,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   Future<void> _openStartupRootSheet(BuildContext context) async {
-    const options = <({String key, String label})>[
-      (key: 'life', label: '应用'),
-      (key: 'chat', label: '对话'),
-      (key: 'terminal', label: '终端'),
+    final options = [
+      for (final dest in OxV4NavDestination.values)
+        (key: dest.startupKey, label: dest.label),
+      if (widget.providers.defaultStartupRoot == 'memory')
+        (key: 'memory', label: '记忆'),
+      if (widget.providers.defaultStartupRoot == 'workspace')
+        (key: 'workspace', label: '工作区'),
     ];
     await OxSheet.show<void>(
       context,
@@ -3047,15 +3058,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   String _startupRootLabel(String key) {
-    switch (key) {
-      case 'life':
-        return '应用';
-      case 'terminal':
-        return '终端';
-      case 'chat':
-      default:
-        return '对话';
+    for (final destination in OxV4NavDestination.values) {
+      if (destination.startupKey == key) return destination.label;
     }
+    return switch (key) {
+      'memory' => '记忆',
+      'workspace' => '工作区',
+      _ => OxV4NavDestination.chat.label,
+    };
   }
 
   String _themeLabel(OxThemeVariant v) {
@@ -3071,18 +3081,4 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  String _destinationTitle(OxV4NavDestination dest) {
-    switch (dest) {
-      case OxV4NavDestination.chat:
-        return '对话';
-      case OxV4NavDestination.terminal:
-        return '终端';
-      case OxV4NavDestination.apps:
-        return '应用';
-      case OxV4NavDestination.devices:
-        return '设备';
-      case OxV4NavDestination.settings:
-        return '设置';
-    }
-  }
 }

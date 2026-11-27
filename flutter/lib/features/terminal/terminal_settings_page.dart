@@ -6,6 +6,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:orionekox/features/terminal/terminal_background_page.dart';
 import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
@@ -260,6 +261,13 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
+              if (TerminalBackgroundPage.supported)
+                OxListTile(
+                  leading: Icon(Icons.terminal_rounded, size: 20, color: c.contentSecondary),
+                  title: '后台运行',
+                  showChevron: true,
+                  onTap: () => TerminalBackgroundPage.show(context),
+                ),
               OxListTile(
                 leading: Icon(
                   Icons.history_rounded,

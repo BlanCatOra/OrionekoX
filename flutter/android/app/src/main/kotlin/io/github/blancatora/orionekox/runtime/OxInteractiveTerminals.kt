@@ -1,0 +1,385 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import org.telegram.ox.terminalnative.TerminalPty
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+/** 交互式 PTY 由应用进程持有，Activity 只订阅画面并转发当前界面的输入。 */
+internal object OxInteractiveTerminals {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessions = ConcurrentHashMap<String, ManagedPty>()
+    private val selected = mutableMapOf<String, String>()
+    private var order = 0L
+    private var connection: Any? = null
+    @Volatile private var sink: EventChannel.EventSink? = null
+
+    private class ManagedPty(
+        val sessionId: String, val pty: TerminalPty, val owner: String, val order: Long,
+        var name: String, val shell: String, val cwd: String, var agent: String? = null,
+        @Volatile var frameDirty: Boolean = false,
+        @Volatile var frameScheduled: Boolean = false,
+    )
+
+    private fun owner(call: MethodCall) = if (call.argument<String>("owner") == "ubuntu") "ubuntu" else "main"
+
+    class Connection(app: Context, messenger: BinaryMessenger, guest: () -> ProcessBuilder?) {
+        private val token = Any()
+        private val commands = MethodChannel(messenger, "orionekox/terminal")
+        private val events = EventChannel(messenger, "orionekox/terminal_events")
+
+        init {
+            connection = token
+            sink = null
+            events.setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    if (connection === token) sink = events
+                }
+                override fun onCancel(arguments: Any?) {
+                    if (connection === token) sink = null
+                }
+            })
+            commands.setMethodCallHandler { call, result ->
+                if (connection !== token) {
+                    result.error("DETACHED", "终端界面已关闭。", null)
+                } else {
+                    val ubuntu = call.method == "createSession" && call.argument<String>("shell") == "ox-container"
+                    handle(app, if (ubuntu) guest() else null, call, result)
+                }
+            }
+        }
+
+        fun close() {
+            if (connection !== token) return
+            connection = null
+            sink = null
+            commands.setMethodCallHandler(null)
+            events.setStreamHandler(null)
+            for (entry in sessions.values) releaseEnded(entry)
+        }
+    }
+
+    private fun releaseEnded(entry: ManagedPty) {
+        if (entry.pty.isAlive || !sessions.remove(entry.sessionId, entry)) return
+        entry.pty.close()
+    }
+
+    private fun handle(applicationContext: Context, guest: ProcessBuilder?, call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "createSession" -> {
+                val sessionId = call.argument<String>("sessionId")
+                if (sessionId.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sessionId is required", null)
+                    return
+                }
+                val shellArg = call.argument<String>("shell")
+                val ubuntu = shellArg == "ox-container"
+                if (ubuntu && guest == null) {
+                    result.error("CONTAINER_NOT_READY", "请先安装 Ubuntu 容器", null)
+                    return
+                }
+                val executable = if (!shellArg.isNullOrBlank() && File(shellArg).canExecute()) {
+                    shellArg
+                } else {
+                    "/system/bin/sh"
+                }
+                val canonicalHome = runCatching {
+                    applicationContext.filesDir.canonicalPath
+                }.getOrElse {
+                    applicationContext.filesDir.absolutePath
+                }
+                val cwdArg = call.argument<String>("cwd")
+                val workDir = if (!cwdArg.isNullOrBlank() && File(cwdArg).isDirectory) {
+                    runCatching { File(cwdArg).canonicalPath }.getOrElse { cwdArg }
+                } else {
+                    canonicalHome
+                }
+                val rows = (call.argument<Int>("rows") ?: 24).coerceIn(2, 300)
+                val columns = (call.argument<Int>("columns") ?: 80).coerceIn(2, 512)
+                val history = (call.argument<Int>("history") ?: 5000).coerceIn(500, 50000)
+
+                sessions[sessionId]?.let { old ->
+                    if (old.owner != owner(call)) {
+                        result.error("SESSION_CONFLICT", "终端会话标识已被使用。", null)
+                        return
+                    }
+                    runCatching { old.pty.close() }
+                    if (old.pty.isAlive) {
+                        result.error("PTY_STILL_RUNNING", "已有终端未能关闭。", null)
+                        return
+                    }
+                    sessions.remove(sessionId, old)
+                    OxTerminalSessionService.ended(applicationContext, sessionId, old.pty)
+                }
+
+                val env = LinkedHashMap<String, String>()
+                env["TERM"] = "xterm-256color"
+                env["COLORTERM"] = "truecolor"
+                env["CLICOLOR"] = "1"
+                env["HOME"] = canonicalHome
+                env["PATH"] = System.getenv("PATH") ?: "/system/bin:/system/xbin"
+                env["LANG"] = "C.UTF-8"
+                if (guest != null) {
+                    env.putAll(guest.environment())
+                    env["TERM"] = "xterm-256color"
+                } else if (executable == "/system/bin/sh") {
+                    val rcFile = File(applicationContext.filesDir, ".ox_mkshrc")
+                    runCatching {
+                        rcFile.writeText(
+                            "[ -r /system/etc/mkshrc ] && . /system/etc/mkshrc\n" +
+                                "_ox_user=\$(id -un 2>/dev/null || echo shell)\n" +
+                                "_ox_host=\$(getprop ro.product.device 2>/dev/null || hostname 2>/dev/null || echo android)\n" +
+                                "PS1=\$'\u0001\\r\u0001\\e[32m\u0001'\"\${_ox_user}@\${_ox_host}:\"\$'\u0001\\e[0m\u0001''\${PWD/#\$HOME/\\~}\$ '\n"
+                        )
+                    }
+                    if (rcFile.exists()) {
+                        env["ENV"] = rcFile.absolutePath
+                    }
+                }
+
+                var holder: ManagedPty? = null
+                val listener = object : TerminalPty.Listener {
+                    override fun changed() {
+                        val current = holder ?: return
+                        if (sink == null || sessions[sessionId] !== current) return
+                        current.frameDirty = true
+                        if (current.frameScheduled) return
+                        current.frameScheduled = true
+                        mainHandler.postDelayed({
+                            current.frameScheduled = false
+                            if (sink == null || sessions[sessionId] !== current || !current.frameDirty) return@postDelayed
+                            current.frameDirty = false
+                            val frame = try {
+                                current.pty.frame(0)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (frame != null) {
+                                emitEvent(
+                                    mapOf(
+                                        "type" to "frame",
+                                        "sessionId" to sessionId,
+                                        "rows" to frame.rows,
+                                        "columns" to frame.columns,
+                                        "cursorRow" to frame.cursorRow,
+                                        "cursorColumn" to frame.cursorColumn,
+                                        "cursorVisible" to frame.cursorVisible,
+                                        "history" to frame.history,
+                                        "scrollTotal" to frame.scrollTotal,
+                                        "alternate" to frame.alternate,
+                                        "cells" to frame.cells,
+                                    )
+                                )
+                            }
+                        }, 16L)
+                    }
+
+                    override fun exited(status: Int) {
+                        mainHandler.post {
+                            val current = holder ?: return@post
+                            OxTerminalSessionService.ended(applicationContext, sessionId, current.pty)
+                            if (sessions[sessionId] !== current) return@post
+                            if (connection == null) {
+                                releaseEnded(current)
+                                return@post
+                            }
+                            emitEvent(
+                                mapOf(
+                                    "type" to "exit",
+                                    "sessionId" to sessionId,
+                                    "status" to status,
+                                )
+                            )
+                        }
+                    }
+
+                    override fun failed(message: String) {
+                        mainHandler.post {
+                            val current = holder ?: return@post
+                            if (sessions[sessionId] !== current) return@post
+                            emitEvent(
+                                mapOf(
+                                    "type" to "error",
+                                    "sessionId" to sessionId,
+                                    "message" to message,
+                                )
+                            )
+                        }
+                    }
+                }
+
+                try {
+                    val launch = TerminalPty.Launch(
+                        guest?.command()?.first() ?: executable,
+                        workDir,
+                        guest?.command()?.toTypedArray() ?: arrayOf(executable),
+                        env,
+                    )
+                    val pty = TerminalPty(launch, rows, columns, history, "", listener)
+                    val owner = owner(call)
+                    val name = if (owner == "ubuntu") "Ubuntu" else "tty${sessionId.substringAfterLast('_')}"
+                    val managed = ManagedPty(sessionId, pty, owner, ++order, name, if (ubuntu) "Ubuntu" else executable, if (ubuntu) "/root" else workDir)
+                    selected[owner] = sessionId
+                    holder = managed
+                    sessions[sessionId] = managed
+                    pty.start()
+                    OxTerminalSessionService.started(applicationContext, sessionId, pty)
+                    result.success(
+                        mapOf(
+                            "sessionId" to sessionId,
+                            "pid" to pty.pid,
+                            "shell" to if (ubuntu) "Ubuntu" else executable,
+                            "cwd" to if (ubuntu) "/root" else workDir,
+                        )
+                    )
+                } catch (t: Throwable) {
+                    holder?.let { failed ->
+                        runCatching { failed.pty.close() }
+                        if (!failed.pty.isAlive) sessions.remove(sessionId, failed)
+                        OxTerminalSessionService.ended(applicationContext, sessionId, failed.pty)
+                    }
+                    result.error("PTY_SPAWN_FAILED", t.message ?: "Failed to spawn PTY", null)
+                }
+            }
+
+            "runningSessions" -> {
+                val owner = owner(call)
+                val live = sessions.values.filter { it.owner == owner && it.pty.isAlive }.sortedBy { it.order }
+                val active = selected[owner]?.takeIf { id -> live.any { it.sessionId == id } } ?: live.lastOrNull()?.sessionId
+                result.success(live.map { entry ->
+                    mapOf("sessionId" to entry.sessionId, "name" to entry.name, "shell" to entry.shell,
+                        "cwd" to (if (entry.shell == "Ubuntu") entry.cwd else entry.pty.directory() ?: entry.cwd),
+                        "pid" to entry.pty.pid, "selected" to (entry.sessionId == active), "agent" to entry.agent)
+                })
+            }
+
+            "updateSession" -> {
+                val entry = requireSession(call, result) ?: return
+                call.argument<String>("name")?.takeIf { it.isNotBlank() }?.let { entry.name = it }
+                entry.agent = call.argument<String>("agent")
+                if (call.argument<Boolean>("selected") == true) selected[entry.owner] = entry.sessionId
+                result.success(null)
+            }
+
+            "writeText" -> {
+                val session = requireSession(call, result) ?: return
+                val text = call.argument<String>("text") ?: ""
+                session.pty.text(text)
+                result.success(true)
+            }
+
+            "sendKey" -> {
+                val session = requireSession(call, result) ?: return
+                val key = call.argument<Int>("key") ?: 0
+                val modifiers = call.argument<Int>("modifiers") ?: 0
+                val unicode = call.argument<Boolean>("unicode") ?: false
+                session.pty.key(key, modifiers, unicode)
+                result.success(true)
+            }
+
+            "pasteText" -> {
+                val session = requireSession(call, result) ?: return
+                val text = call.argument<String>("text") ?: ""
+                session.pty.paste(text)
+                result.success(true)
+            }
+
+            "resize" -> {
+                val session = requireSession(call, result) ?: return
+                val rows = call.argument<Int>("rows") ?: 24
+                val columns = call.argument<Int>("columns") ?: 80
+                session.pty.resize(rows, columns)
+                result.success(true)
+            }
+
+            "getFrame" -> {
+                val session = requireSession(call, result) ?: return
+                val scroll = call.argument<Int>("scroll") ?: 0
+                val frame = session.pty.frame(scroll)
+                if (frame == null) {
+                    result.success(null)
+                } else {
+                    result.success(
+                        mapOf(
+                            "sessionId" to session.sessionId,
+                            "rows" to frame.rows,
+                            "columns" to frame.columns,
+                            "cursorRow" to frame.cursorRow,
+                            "cursorColumn" to frame.cursorColumn,
+                            "cursorVisible" to frame.cursorVisible,
+                            "history" to frame.history,
+                            "scrollTotal" to frame.scrollTotal,
+                            "alternate" to frame.alternate,
+                            "cells" to frame.cells,
+                        )
+                    )
+                }
+            }
+
+            "stopSession" -> {
+                val session = requireSession(call, result) ?: return
+                val stopped = session.pty.stop()
+                OxTerminalSessionService.ended(applicationContext, session.sessionId, session.pty)
+                result.success(stopped)
+            }
+
+            "closeSession" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                val target = sessions[sessionId]
+                if (target == null || target.owner != owner(call)) {
+                    result.success(false)
+                    return
+                }
+                var closed = false
+                try {
+                    target.pty.close()
+                    closed = !target.pty.isAlive
+                } catch (_: Throwable) {
+                    closed = false
+                }
+                if (closed) {
+                    sessions.remove(sessionId, target)
+                    OxTerminalSessionService.ended(applicationContext, sessionId, target.pty)
+                }
+                result.success(closed)
+            }
+
+            "getCwd" -> {
+                val session = requireSession(call, result) ?: return
+                result.success(session.pty.directory())
+            }
+
+            "isAlive" -> {
+                val sessionId = call.argument<String>("sessionId") ?: ""
+                val session = sessions[sessionId]
+                result.success(session != null && session.owner == owner(call) && session.pty.isAlive)
+            }
+
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun requireSession(call: MethodCall, result: MethodChannel.Result): ManagedPty? {
+        val sessionId = call.argument<String>("sessionId")
+        if (sessionId.isNullOrBlank()) {
+            result.error("INVALID_ARGS", "sessionId is required", null)
+            return null
+        }
+        val session = sessions[sessionId]
+        if (session == null || session.owner != owner(call)) {
+            result.error("SESSION_NOT_FOUND", "Unknown session: $sessionId", null)
+            return null
+        }
+        return session
+    }
+
+    private fun emitEvent(payload: Map<String, Any?>) {
+        sink?.success(payload)
+    }
+}
