@@ -5,6 +5,8 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_motion/ox_motion.dart';
 
+import 'context_compaction_originals.dart';
+
 class ContextGovernancePage extends StatefulWidget {
   const ContextGovernancePage({super.key, this.runtime});
 
@@ -386,6 +388,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             ),
           ),
         ],
+        if (!_usesHarness && rt != null)
+          for (final summary in rt.messages.where((row) => row.isLocalSummary))
+            OxCompactionOriginalsTile(runtime: rt, summary: summary),
         if (messages.isNotEmpty) ...[
           SizedBox(height: sp.md),
           OxSectionHeader(

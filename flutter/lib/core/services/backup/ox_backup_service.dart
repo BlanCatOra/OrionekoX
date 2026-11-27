@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
 import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 /// 备份导出范围。
@@ -502,7 +503,10 @@ class OxBackupService {
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     final merged = Map<String, dynamic>.of(current);
-    final data = archive.workflows == null ? archive.data : _ownedChatData(current, archive.data).data;
+    final hasArchives = archive.data.containsKey('chatMessages') &&
+        (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(archive.data));
+    final data = archive.workflows != null || hasArchives
+        ? _ownedChatData(current, archive.data).data : archive.data;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = readMemory!();
@@ -513,7 +517,29 @@ class OxBackupService {
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
-      merged[key] = _mergeValue(merged[key], incoming, <String>[key]);
+      if (hasArchives && key == 'chatMessages' && incoming is Map && current[key] is Map) {
+        final local = current[key] as Map;
+        final owners = OxWorkflowBackup.sessionOwners(data);
+        final chats = Map<String, dynamic>.from(local);
+        for (final entry in incoming.entries) {
+          final id = entry.key;
+          final rows = local[id];
+          final incomingRows = entry.value;
+          if (id is! String) continue;
+          if (rows is List && incomingRows is List &&
+              (OxLocalCompaction.archivedRows(rows) || OxLocalCompaction.archivedRows(incomingRows))) {
+            final agent = owners[id];
+            if (agent != null) {
+              chats[id] = OxLocalCompaction.mergeSession(rows, incomingRows, id, agent);
+            }
+          } else {
+            chats[id] = _mergeValue(rows, incomingRows, [key, id]);
+          }
+        }
+        merged[key] = chats;
+      } else {
+        merged[key] = _mergeValue(merged[key], incoming, [key]);
+      }
     }
     final workspace = archive.workspace;
     if (workspace != null && workspace.files.isNotEmpty) {
@@ -565,6 +591,7 @@ class OxBackupService {
     if (data.containsKey(OxWorkflowBackup.pendingKey) || data.containsKey(OxBackupWaifu.pendingKey)) {
       throw const FormatException('备份包含设备内部的恢复记录。');
     }
+    OxLocalCompaction.validateBackup(data, OxWorkflowBackup.sessionOwners(data));
     final scope = envelope['scope'];
     if (data.containsKey(OxWorkflowBackup.key) &&
         !OxBackupScope.values.any((value) => value.name == scope)) {

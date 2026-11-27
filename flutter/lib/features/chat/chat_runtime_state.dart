@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
@@ -28,6 +29,7 @@ export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' s
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
+part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
 part 'chat_native_adoption.dart';
@@ -672,6 +674,11 @@ class OxChatMessage {
   final String? transcriptAuthor;
   final bool isTranscriptSummary;
   bool get isModelHistory => !isCardGreeting && !isTranscriptSummary;
+  OxLocalCompaction? _localCompaction;
+  bool get isLocalSummary => _localCompaction != null ||
+      (!isUser && !fromTranscript && !isTranscriptSummary &&
+       id.startsWith('compact_') && text.startsWith('【结构化上下文压缩摘要'));
+  int get localOriginalCount => _localCompaction?.messages.length ?? 0;
 
   String? get sourceAuthorLabel {
     final author = transcriptAuthor;
@@ -1340,11 +1347,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     final rawMessages = data['chatMessages'];
     _sessionMessages.clear();
     if (rawMessages is Map<String, dynamic>) {
+      final owners = {for (final s in sessions) s.id: s.agentId};
       for (final entry in rawMessages.entries) {
         if (entry.value is List<dynamic>) {
           final rows = (entry.value as List<dynamic>)
               .whereType<Map<String, dynamic>>()
-              .map(OxChatMessage.fromJson)
+              .map((row) => _readLocalMessage(row, entry.key, owners[entry.key]))
               .toList();
           if (rows.length > 1 && rows.first.isCardGreeting) {
             rows.first._greetingLocked = true;
@@ -1463,8 +1471,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         final messages = state['chatMessages'];
         final rows = messages is Map ? messages[session.id] : null;
         if (rows is List) {
-          existing.insertAll(0, rows.whereType<Map<String, dynamic>>()
-              .where((row) => !ids.contains(row['id'])).map(OxChatMessage.fromJson));
+          if (OxLocalCompaction.archivedRows(rows) ||
+              existing.any((row) => row._localCompaction != null)) {
+            _mergeActiveLocalHistory(existing, rows, session);
+          } else {
+            existing.insertAll(0, rows.whereType<Map<String, dynamic>>()
+                .where((row) => !ids.contains(row['id'])).map(OxChatMessage.fromJson));
+          }
         }
       }
     }
@@ -1479,6 +1492,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       return;
     }
     final existing = service.loadSync();
+    existing.addAll(_chatState(clearReplay: existing.containsKey('chatHarnessReplay')));
+    service.saveSync(existing);
+    _releaseCommittedReplies();
+  }
+
+  Map<String, dynamic> _chatState({List<OxChatMessage>? activeRows, bool clearReplay = false}) {
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
       if (v.trim().isNotEmpty) {
@@ -1487,24 +1506,21 @@ class OxChatRuntimeController extends ChangeNotifier {
             : v;
       }
     });
-    existing.addAll(<String, dynamic>{
+    return <String, dynamic>{
       'activeChatSessionId': activeSessionId,
       'sessionId': activeSessionId,
       'agentId': activeSession.agentId,
       'chatSessions': sessions.map((s) => s.toJson()).toList(),
       'chatMessages': _sessionMessages.map(
-        (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList()),
+        (k, v) => MapEntry(k, (k == activeSessionId ? activeRows ?? v : v).map(_localMessageJson).toList()),
       ),
       'chatDrafts': nonEmptyDrafts,
       if (_acceptedShare.isNotEmpty) 'chatAcceptedShare': _acceptedShare,
-      if (_harnessReplay != null || existing.containsKey('chatHarnessReplay'))
-        'chatHarnessReplay': _harnessReplay?.toJson(),
+      if (_harnessReplay != null || clearReplay) 'chatHarnessReplay': _harnessReplay?.toJson(),
       'chatPendingAttachments': _pendingAttachments.map(
         (k, v) => MapEntry(k, v.map((a) => a.toJson()).toList()),
       ),
-    });
-    service.saveSync(existing);
-    _releaseCommittedReplies();
+    };
   }
 
   void _releaseCommittedReplies() {
@@ -2034,6 +2050,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         session.memoryScope = OxHarnessMemoryScope.off;
         session.memoryBinding = '';
         session.desktopPetId = '';
+        for (final message in messagesOf(session.id)) {
+          final archive = message._localCompaction;
+          if (archive != null && archive.sessionId == session.id && archive.agentId == session.agentId) {
+            message._localCompaction = archive.forAgent(nextAgent);
+          }
+        }
         session.agentId = nextAgent;
         if (_harnessSessionId == session.id) {
           _interruptReboundHarnessTurn(session.id);
@@ -3623,7 +3645,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final pathRx = RegExp(r'(?:/[\w.\-]+){2,}|[\w.\-/]+\.(?:dart|kt|java|md|json|yaml|yml|ts|js|py|sh)');
 
     for (final m in older) {
-      if (m.isTranscriptSummary) continue;
+      if (!m.isModelHistory) continue;
       final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (clean.isNotEmpty) {
         final preview = clean.length > 140 ? '${clean.substring(0, 140)}…' : clean;
@@ -3695,12 +3717,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   ({bool ok, String message, int removedCount}) compactLocalSessionHistory({
     int? keepRecent,
   }) {
-    if (activeSession.usesDesktopSettings) {
-      return (ok: false, message: '请在电脑会话中使用 Harness 压缩。', removedCount: 0);
+    if (activeSession.usesDesktopSettings || activeAgentUsesHarness) {
+      return (ok: false, message: '请在当前会话使用 Harness 压缩。', removedCount: 0);
     }
     final effectiveKeep =
         (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
-    if (_activeOperationToken != null) {
+    if (_activeOperationToken != null || isCompacting || hasPendingApproval(activeSessionId)) {
       return (ok: false, message: '当前有生成任务进行中，请稍后再压缩。', removedCount: 0);
     }
     final sid = activeSessionId;
@@ -3712,25 +3734,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         removedCount: 0,
       );
     }
-    final cut = list.length - effectiveKeep;
-    final older = list.sublist(0, cut);
-    final recent = list.sublist(cut);
-    final summaryText = _buildStructuredCompactionSummary(older);
-    final summaryMsg = OxChatMessage(
-      id: 'compact_${DateTime.now().millisecondsSinceEpoch}',
-      isUser: false,
-      text: summaryText,
-      rawMarkdown: summaryText,
-      deliveryState: 'sent',
-    );
-    _sessionMessages[sid] = <OxChatMessage>[summaryMsg, ...recent];
-    _persistSafely();
-    notifyListeners();
-    return (
-      ok: true,
-      message: '已按结构化交接格式收拢 $cut 条历史，保留最近 $effectiveKeep 条原文。',
-      removedCount: cut,
-    );
+    return _compactRows(activeSession, list, effectiveKeep);
   }
 
   /// 查询当前会话的 Harness 上下文。

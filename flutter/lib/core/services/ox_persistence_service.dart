@@ -262,6 +262,26 @@ class OxPersistenceService {
     _keyRevision['motion'] = ++_revision;
   }
 
+  /// 原子提交聊天记录与草稿，通过写盘后才发布新的摘要或恢复原文。
+  void saveCompactedChatSync(Map<String, dynamic> chat) {
+    final raw = _readRawDiskMapSync(strict: true);
+    _ensureDiskStateInitializedSync(raw);
+    final fields = <String, dynamic>{
+      for (final entry in chat.entries)
+        if ((entry.value != null || raw.containsKey(entry.key)) &&
+            (!OxStateSecretCodec.deepEquals(raw[entry.key], entry.value) ||
+                !OxStateSecretCodec.deepEquals(_committedLogicalBase[entry.key], entry.value)))
+          entry.key: OxStateSecretCodec.deepCopyValue(entry.value),
+    };
+    raw.addAll(fields);
+    _writeAtomicSync(raw);
+    final revision = ++_revision;
+    for (final entry in fields.entries) {
+      _committedLogicalBase[entry.key] = entry.value;
+      _keyRevision[entry.key] = revision;
+    }
+  }
+
   /// 读取供备份导出的磁盘状态副本：保留设备绑定密文，剥离任何未加密明文，不解封密文。
   Map<String, dynamic> loadForBackupExportSync() {
     final raw = _readRawDiskMapSync();
