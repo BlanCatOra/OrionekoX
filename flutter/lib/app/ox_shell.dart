@@ -39,6 +39,7 @@ import 'package:orionekox/features/appearance/theme_presets_page.dart';
 import 'package:orionekox/features/appearance/wallpaper_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
+import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
@@ -1944,17 +1945,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
         _popoverMenuItem(t, '导出对话', '', itemFg, () {
-          if (_chatRuntime.messages.isEmpty) {
-            OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
-            return;
-          }
-          final md = _chatRuntime.exportMessages(OxExportFormat.markdown);
-          unawaited(Clipboard.setData(ClipboardData(text: md)));
-          OxToast.show(
-            context,
-            '已复制 ${_chatRuntime.messages.length} 条消息（Markdown）',
-            tone: OxToastTone.success,
-          );
+          unawaited(OxChatExportSheet.show(context, _chatRuntime.captureTranscript()));
         }, icon: Icons.ios_share_rounded),
         _popoverMenuItem(t, '上下文压缩', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.contextGovernance);

@@ -536,6 +536,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (source == null) {
       return widget.providers.resolveAgent(_runtime.activeSession.agentId);
     }
+    if (message.fromTranscript) {
+      return OxAgentSummary(id: source.agentId, name: source.name, archived: true);
+    }
     return widget.providers.activeAgentById(source.agentId) ??
         OxAgentSummary(id: source.agentId, name: source.name, archived: true);
   }

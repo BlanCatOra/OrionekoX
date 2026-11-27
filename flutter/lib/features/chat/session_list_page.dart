@@ -1,6 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -25,6 +27,7 @@ class _SessionListPageState extends State<SessionListPage> {
   String _groupBy = '时间';
   String _query = '';
   bool _batchMode = false;
+  bool _importing = false;
   final Set<String> _selected = <String>{};
 
   @override
@@ -61,9 +64,9 @@ class _SessionListPageState extends State<SessionListPage> {
     return runtime.sessions.map((s) {
       final msgs = runtime.messagesOf(s.id);
       final lastMsg = msgs.isEmpty ? null : msgs.last;
-      final preview = lastMsg == null
-          ? ''
-          : lastMsg.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final text = lastMsg?.text ?? '';
+      final excerpt = _query.trim().isEmpty ? text.characters.take(140).toString() : text;
+      final preview = excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
       final resolved = pv?.resolveAgent(s.agentId);
       return (
         id: s.id,
@@ -107,6 +110,94 @@ class _SessionListPageState extends State<SessionListPage> {
     OxToast.show(context, '已更新对话标题', tone: OxToastTone.success);
   }
 
+  Future<void> _importTranscript() async {
+    final runtime = widget.runtime;
+    if (runtime == null || _importing) return;
+    final agentId = runtime.activeSession.agentId;
+    final agentName = runtime.agentLabelOf(agentId);
+    setState(() => _importing = true);
+    try {
+      final doc = await OxImportedTranscript.open();
+      if (!mounted || doc == null) return;
+      final existing = runtime.importedTranscriptSession(agentId, doc.digest);
+      final theme = OxThemeScope.of(context);
+      var title = doc.title.trim().isEmpty ? '导入的对话' : doc.title;
+      final confirmed = await OxSheet.show<bool>(
+        context,
+        title: '导入对话',
+        child: StatefulBuilder(
+          builder: (context, update) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('归属 Agent · $agentName', style: theme.typography.body),
+              SizedBox(height: theme.spacing.xs),
+              Text(
+                '文件中有 ${doc.rows.length} 条消息',
+                style: theme.typography.bodyMuted,
+              ),
+              SizedBox(height: theme.spacing.md),
+              if (existing == null)
+                OxTextField(
+                  label: '会话标题',
+                  initialValue: title,
+                  onChanged: (value) => update(() => title = value),
+                )
+              else
+                Text(
+                  '此文件已导入到「${existing.title}」。',
+                  style: theme.typography.body,
+                ),
+              SizedBox(height: theme.spacing.md),
+              OxButton(
+                label: existing == null ? '导入并打开' : '打开已有会话',
+                onPressed: existing != null || title.trim().isNotEmpty
+                    ? () => Navigator.pop(context, true)
+                    : null,
+              ),
+              OxButton(
+                label: '取消',
+                tone: OxButtonTone.ghost,
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      if (existing != null &&
+          runtime.importedTranscriptSession(agentId, doc.digest) != existing) {
+        throw const FormatException('已有会话发生变化，请重新选择文件。');
+      }
+      final session = runtime.importTranscript(
+        doc,
+        agentId: agentId,
+        title: title,
+      );
+      (widget.onOpenSession ?? runtime.switchSession)(session.id);
+    } on FormatException catch (error) {
+      if (mounted) {
+        OxToast.show(context, error.message, tone: OxToastTone.error);
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        OxToast.show(
+          context,
+          error.code == 'TRANSCRIPT_DOCUMENT'
+              ? '无法读取对话文件，请选择不超过 16 MiB 的 JSON 文件。'
+              : '无法打开文件选择器，请重试。',
+          tone: OxToastTone.error,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        OxToast.show(context, '无法导入对话，请检查文件和本机存储。', tone: OxToastTone.error);
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -131,6 +222,18 @@ class _SessionListPageState extends State<SessionListPage> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (!_batchMode && widget.runtime != null) ...[
+            Tooltip(
+              message: '导入对话',
+              child: OxButton(
+                label: '导入',
+                size: OxButtonSize.compact,
+                tone: OxButtonTone.secondary,
+                onPressed: _importing ? null : _importTranscript,
+              ),
+            ),
+            SizedBox(width: sp.xs),
+          ],
           if (_batchMode && _selected.isNotEmpty) ...[
             OxButton(
               label: '删除 ${_selected.length}',

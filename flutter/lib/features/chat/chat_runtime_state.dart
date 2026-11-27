@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
+import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -487,6 +488,7 @@ class OxChatSessionMeta {
     this.memoryScope = OxHarnessMemoryScope.off,
     this.memoryBinding = '',
     this.desktopPetId = '',
+    this.transcriptDigest = '',
   });
 
   final String id;
@@ -497,6 +499,7 @@ class OxChatSessionMeta {
   OxHarnessMemoryScope memoryScope;
   String memoryBinding;
   String desktopPetId;
+  final String transcriptDigest;
   _ReplyFork? _fork;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -508,6 +511,7 @@ class OxChatSessionMeta {
     if (memoryScope != OxHarnessMemoryScope.off) 'memoryScope': memoryScope.name,
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
+    if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
     if (_fork != null) 'replyFork': _fork!.toJson(),
   };
 
@@ -518,6 +522,7 @@ class OxChatSessionMeta {
       agentId: json['agentId'] as String? ?? 'ox',
       updatedAt: json['updatedAt'] as String? ?? '刚刚',
       modelOverride: json['modelOverride'] as String? ?? '',
+      transcriptDigest: json['transcriptDigest'] is String ? json['transcriptDigest'] as String : '',
       desktopPetId: json['desktopPetId'] is String ? json['desktopPetId'] as String : '',
       memoryScope: OxHarnessMemoryScope.fromKey(json['memoryScope']),
       memoryBinding: json['memoryBinding'] is String
@@ -540,6 +545,7 @@ class OxChatMessage {
     required this.text,
     this.inputSource = OxChatInputSource.chat,
     this.cardGreeting,
+    this.fromTranscript = false,
     this.rawMarkdown = '',
     this.thinkingText = '',
     List<OxToolCallTrace>? toolChain,
@@ -584,6 +590,7 @@ class OxChatMessage {
   final bool isUser;
   final OxChatInputSource inputSource;
   final ({String agentId, String name})? cardGreeting;
+  final bool fromTranscript;
   bool get isCardGreeting => cardGreeting != null;
   bool _greetingLocked = false;
   String text;
@@ -718,6 +725,7 @@ class OxChatMessage {
     if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
       'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
+    if (fromTranscript) 'fromTranscript': true,
     if (cardGreeting case final source?)
       'cardGreeting': {
         'agentId': source.agentId,
@@ -773,6 +781,7 @@ class OxChatMessage {
     final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
+      fromTranscript: json['fromTranscript'] == true,
       cardGreeting: switch (json['cardGreeting']) {
         {'agentId': String owner, 'name': String name}
             when owner.isNotEmpty && json['isUser'] != true =>
@@ -1579,7 +1588,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 分支中继承的消息与原记录共用一次活动计数。删除原会话后仍可从存留的分支统计。
   Iterable<OxChatMessage> uniqueActivityOf(String sessionId, Set<(String, String)> counted) sync* {
     for (final row in messagesOf(sessionId)) {
-      if (row.isCardGreeting) continue;
+      if (row.isCardGreeting || row.fromTranscript) continue;
       if (counted.add(row._activitySource ?? (sessionId, row.id))) yield row;
     }
   }
@@ -1734,6 +1743,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   List<String> cardGreetingChoices(OxChatMessage message) {
     final source = message.cardGreeting;
     if (source == null ||
+        message.fromTranscript ||
         message._greetingLocked ||
         messages.length != 1 ||
         !identical(messages.first, message) ||
@@ -1775,6 +1785,51 @@ class OxChatRuntimeController extends ChangeNotifier {
       rows.first._greetingLocked = true;
     }
     rows.add(user);
+  }
+
+  OxChatSessionMeta? importedTranscriptSession(String agentId, String digest) =>
+      sessions.where((s) => s.agentId == agentId && s.transcriptDigest == digest).firstOrNull;
+
+  OxChatSessionMeta importTranscript(
+    OxImportedTranscript document, {
+    required String agentId,
+    required String title,
+  }) {
+    if (_appProviders != null && _appProviders.activeAgentById(agentId) == null) {
+      throw const FormatException('所选 Agent 已不可用，请返回会话列表。');
+    }
+    final existing = importedTranscriptSession(agentId, document.digest);
+    if (existing != null) return existing;
+    final id = _allocateSessionId();
+    final session = OxChatSessionMeta(
+      id: id,
+      agentId: agentId,
+      title: _deduplicateSessionTitle(title.trim().isEmpty ? '导入的对话' : title.trim()),
+      updatedAt: '刚刚',
+      transcriptDigest: document.digest,
+    );
+    _sessionMessages[id] = [
+      for (final (index, row) in document.rows.indexed)
+        OxChatMessage(
+          id: 'import_${id}_$index',
+          isUser: row.user,
+          text: row.text,
+          fromTranscript: true,
+          cardGreeting: row.greeting,
+          createdAtMs: 0,
+          timestampLabel: '导入记录',
+        ),
+    ];
+    sessions.insert(0, session);
+    try {
+      _persistNow();
+    } catch (_) {
+      sessions.remove(session);
+      _sessionMessages.remove(id);
+      rethrow;
+    }
+    notifyListeners();
+    return session;
   }
 
   void createSession(
