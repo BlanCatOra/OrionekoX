@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Download](https://github.com/BlanCatOra/OrionekoX/releases/latest) · [Changelog](CHANGELOG.md)
 
-OrionekoX is a local-first AI agent app for Android. Use your model provider or chat with a CLI running on your computer or in Ubuntu on your phone. Manage conversations, files, and memories on your device.
+OrionekoX is a local-first AI agent app. Install the Android APK or build the Linux desktop app from source. Use your model provider or chat with a CLI running on your computer or in Ubuntu on your phone. Manage conversations, files, and memories on your device.
 
 ## Get started
 
