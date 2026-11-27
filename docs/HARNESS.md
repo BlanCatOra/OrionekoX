@@ -3,10 +3,11 @@
 在手机上提问，CLI 在你选定的电脑或手机 Ubuntu 里工作，回复和工具调用显示在 Ox 聊天里。先在运行 CLI 的终端用自己的账号登录，并发送一句话确认所选模型可用。
 
 - **使用电脑上已安装的 CLI**。在项目目录启动 Ox Host，再从手机配对。两台设备可以使用同一局域网或已有的 Tailscale 网络。[启动主机](#远端主机) · [使用配对码](#使用一次性配对码)
+- **在 Linux 桌面使用本机 CLI**。首次配置选择「本机 Linux」，或在设置中打开目标 Agent 的 Harness 设置。[选择本机项目目录](#本机-linux)
 - **在手机上运行 CLI**。安装本机 Ubuntu，在容器终端安装并登录 CLI，再从 Agent 设置选择「本机 Ubuntu」。[设置 Ubuntu](#本机-ubuntu)
 - **打开电脑上已有的对话**。配对后，在「设备 → 远程会话 → 从电脑终端接入」选择 Agent 和原工作目录。Codex、AGY 和 OpenCode 可接续原会话。Pi、Claude Code 和 Grok Build 可将已保存的问答导入独立聊天。[浏览电脑对话](#接续在电脑终端直接创建的原生会话)
 
-在 Agent 的「Harness 连接」里先选「远端主机」或「本机 Ubuntu」。远端可以填写地址和令牌，或粘贴连接码。点「读取已安装 CLI」，选择后端，再点「测试连接」和「保存」。OrionekoX 会将聊天消息发给保存的后端，并显示回复和工具事件。
+在 Agent 的「Harness 连接」里选择运行 CLI 的位置。远端可以填写地址和令牌，或粘贴连接码。点「读取已安装 CLI」，选择后端，再点「测试连接」和「保存」。OrionekoX 会将聊天消息发给保存的后端，并显示回复和工具事件。
 
 Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。
 
@@ -22,6 +23,16 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 | Pi | RPC 的 `get_available_models`，模型 ID 包含 Provider |
 
 主机会在所选项目目录读取 CLI 的模型清单。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+## 本机 Linux
+
+在桌面用户的终端中确认 `python3` 和所需 CLI 可运行，并完成该 CLI 的登录。打开 Ox，按以下步骤连接。
+
+1. 首次配置选择「本机 Linux → 配置 Harness」。已有 Agent 可从「设置 → Agent」打开对应卡片的「Harness」，选择「本机 Linux」。
+2. 在「工作目录」旁点文件夹，选择已存在的项目目录。留空时，Ox 使用应用数据中的独立工作目录。
+3. 点「读取已安装 CLI」，选择后端。点「测试连接」，看到「就绪」后保存，回到聊天发消息。
+
+Ox 按所选目录启动本机 Host。更换项目时，回到同一入口选择目录并保存。要在聊天中确认 OpenCode 的工具调用，打开「运行参数 → 在 Ox 中审批工具」。[配置项目审批](#从对话中审批-opencode-工具)
 
 ## 本机 Ubuntu
 
@@ -419,7 +430,7 @@ Ox Host 0.61.14 可以通过 OpenCode 的 ACP 接口将工具请求发到当前�
 {"permission": {"read": "ask"}}
 ```
 
-在手机的 Agent 设置中选择「本机 Ubuntu」和「OpenCode」，在「运行参数」打开「在 Ox 中审批工具」并保存。开关按 Agent 保存。开启后使用单独的 ACP 会话，关闭后可接回该聊天原有的 run 会话。
+在 Agent 的 Harness 设置中选择「本机 Linux」（桌面）或「本机 Ubuntu」（Android），再选择「OpenCode」，在「运行参数」打开「在 Ox 中审批工具」并保存。开关按 Agent 保存。开启后使用单独的 ACP 会话，关闭后可接回该聊天原有的 run 会话。
 
 收到请求时，在发起端查看工具与参数，再选择允许一次或拒绝。OpenCode 结束该轮后，可以在同一原生会话继续提问。使用 ACP 时，附件通过 Host 的会话内文件路径交给 OpenCode，读取遵循项目的工具权限。按默认方式启动 Host 时，未开启审批的会话使用 OpenCode 的 `run` 接口。
 

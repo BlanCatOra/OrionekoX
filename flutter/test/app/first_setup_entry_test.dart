@@ -8,6 +8,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/onboarding/first_setup_page.dart';
@@ -385,6 +387,49 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Linux 首装从本机 CLI 进入 Agent 配置，保存后可继续引导', (tester) async {
+    await launch(tester);
+    await toConnection(tester);
+    await tapText(tester, '本机 Linux');
+    await tapText(tester, '继续');
+    expect(find.text('现在安装'), findsNothing);
+    expect(find.text('稍后连接'), findsOneWidget);
+    await tapText(tester, '配置 Harness');
+    expect(find.byType(HarnessConnectionPage), findsOneWidget);
+    expect(find.text('桥接地址'), findsNothing);
+    expect(find.text('Ubuntu 容器'), findsNothing);
+    expect(find.byTooltip('选择本机工作目录'), findsOneWidget);
+    await tapText(tester, '手动选择 CLI');
+    await tapText(tester, 'OpenCode');
+    await tapText(tester, '保存');
+    expect(find.byType(HarnessConnectionPage), findsNothing);
+    expect(providers.currentAgent.harness, 'opencode');
+    expect(providers.currentAgent.harnessEndpoint, oxDesktopHarnessEndpoint);
+    await tapText(tester, '继续');
+    expect(find.text('Agent'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Linux 从设置进入对应 Agent 的 Harness，点取消保留原连接', (tester) async {
+    file.writeAsStringSync(jsonEncode({
+      'onboardingCompleted': true, 'defaultStartupRoot': 'settings',
+      'agentId': 'desk',
+      'agents': [{'id': 'desk', 'name': '编目员', 'harness': 'api'}],
+    }));
+    await launch(tester);
+    await tapText(tester, 'Agent');
+    final card = find.ancestor(of: find.text('编目员').first, matching: find.byType(OxCard)).first;
+    final button = find.descendant(of: card, matching: find.text('Harness'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byType(HarnessConnectionPage), findsOneWidget);
+    await tapText(tester, '本机 Linux');
+    expect(find.byTooltip('选择本机工作目录'), findsOneWidget);
+    await tapText(tester, '取消');
+    expect(providers.resolveAgent('desk').harness, 'api');
+    expect(find.byType(AgentWorkspacePage), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('容器选择复用安装页，返回后稍后安装不重复触发平台安装', (tester) async {
     const channel = MethodChannel('orionekox/container');

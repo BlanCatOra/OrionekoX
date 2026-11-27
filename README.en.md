@@ -9,7 +9,7 @@ OrionekoX is a local-first AI agent app. Install the Android APK or build the Li
 These steps describe the current source build. For changes in published APKs, see the [changelog](CHANGELOG.md).
 
 1. Download the release APK ending in `arm64-v8a.apk` for most Android phones. Use the dual-architecture package for an x86_64 emulator. [Latest release](https://github.com/BlanCatOra/OrionekoX/releases/latest)
-2. Choose how your agent connects. For an API, open **Provider**, enter the endpoint and API key, and select a model. Supported protocols include OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini. For a CLI you already use, open **Harness**, choose your remote host or local Ubuntu, load the installed CLIs, test the connection, and save. [CLI setup](docs/HARNESS.md)
+2. Choose how your agent connects. For an API, open **Provider**, enter the endpoint and API key, and select a model. Supported protocols include OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini. For a CLI, open **Harness** and choose where it runs. Select local Linux on the Linux desktop, local Ubuntu on Android, or a remote host for another computer. Choose a working directory, load the installed CLIs, test the connection, and save. [CLI setup](docs/HARNESS.md)
 3. Start a chat and send a message. Expand a tool call to inspect its inputs and result.
 
 ## What you can do

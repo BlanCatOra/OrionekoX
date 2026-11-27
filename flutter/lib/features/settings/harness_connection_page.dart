@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -5,10 +6,23 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
+
+String? get oxAvailableLocalHarness => kIsWeb ? null : switch (defaultTargetPlatform) {
+  TargetPlatform.linux => oxDesktopHarnessEndpoint,
+  TargetPlatform.android => oxContainerHarnessEndpoint,
+  _ => null,
+};
+
+String oxLocalHarnessLabel(String endpoint) =>
+    endpoint == oxDesktopHarnessEndpoint ? '本机 Linux' : '本机 Ubuntu';
+
+bool _isLocalEndpoint(String endpoint) =>
+    endpoint == oxContainerHarnessEndpoint || endpoint == oxDesktopHarnessEndpoint;
 
 class HarnessConnectionPage extends StatefulWidget {
   const HarnessConnectionPage({
@@ -16,10 +30,12 @@ class HarnessConnectionPage extends StatefulWidget {
     required this.providers,
     this.agentId,
     this.remoteEndpointDraft,
+    this.preferLocal = false,
   });
 
   final OxAppProviders providers;
   final String? agentId;
+  final bool preferLocal;
 
   /// 从设备页打开时为待配置地址，手动填写时为空串。
   final String? remoteEndpointDraft;
@@ -61,7 +77,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late String _permissionMode;
   final _pairingFocus = FocusNode(skipTraversal: true);
   String? _credentialTarget;
-  late bool _localContainer;
+  String? _localEndpoint;
+  bool get _local => _localEndpoint != null;
+  bool get _available => !_local || _localEndpoint == oxAvailableLocalHarness;
+  bool get _desktopLocal => _localEndpoint == oxDesktopHarnessEndpoint && _available;
   late bool _editingHost;
   OxHarnessCall? _backendRequest;
   OxHarnessCall? _modelRequest;
@@ -101,6 +120,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
   void _bindTarget() {
     _targetRevision++;
+    _saving = false;
+    _saveErrorMessage = null;
+    _connectionCodeError = null;
     _targetAgentId = widget.agentId ?? widget.providers.currentAgentId;
     final agent = widget.providers.agents
         .where((a) => a.id == _targetAgentId)
@@ -115,6 +137,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _checkTarget() {
+    if (widget.agentId == null && _targetAgentId != widget.providers.currentAgentId) {
+      setState(_bindTarget);
+      return;
+    }
     if (!_targetUnavailable &&
         !widget.providers.agents.any((a) => a.id == _targetAgentId)) {
       setState(() {
@@ -129,14 +155,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.providers, widget.providers) &&
         oldWidget.agentId == widget.agentId &&
-        oldWidget.remoteEndpointDraft == widget.remoteEndpointDraft) {
+        oldWidget.remoteEndpointDraft == widget.remoteEndpointDraft &&
+        oldWidget.preferLocal == widget.preferLocal) {
       return;
     }
     oldWidget.providers.removeListener(_checkTarget);
     widget.providers.addListener(_checkTarget);
-    _saving = false;
-    _saveErrorMessage = null;
-    _connectionCodeError = null;
     _bindTarget();
   }
 
@@ -144,29 +168,35 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _clearBackendList();
     final savedEndpoint = _savedAgent.harnessEndpoint;
     _harness = _savedAgent.harness;
-    _editingHost = remoteEndpoint != null || oxHarnessSupports(_harness);
-    _localContainer =
-        remoteEndpoint == null && savedEndpoint == oxContainerHarnessEndpoint;
-    _endpointCtrl.text =
-        remoteEndpoint ?? (_localContainer ? '' : savedEndpoint);
-    _credentialTarget = OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
-    final sameTarget =
-        _credentialTarget != null &&
-        _credentialTarget == OxAppProviders.harnessCredentialTarget(savedEndpoint);
-    _loadHostSettings(
-      remoteEndpoint == null || sameTarget ? _savedAgent : null,
-    );
+    final savedLocal = _isLocalEndpoint(savedEndpoint);
+    _localEndpoint = null;
+    if (remoteEndpoint == null) {
+      if (savedLocal) {
+        _localEndpoint = savedEndpoint;
+      } else if (widget.preferLocal) {
+        _localEndpoint = oxAvailableLocalHarness;
+      }
+    }
+    _editingHost = remoteEndpoint != null || oxHarnessSupports(_harness) ||
+        (widget.preferLocal && _local);
+    _endpointCtrl.text = remoteEndpoint ?? (savedLocal ? '' : savedEndpoint);
+    _credentialTarget = _local ? null : OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
+    final sameTarget = _local
+        ? _localEndpoint == savedEndpoint
+        : _credentialTarget != null &&
+            _credentialTarget == OxAppProviders.harnessCredentialTarget(savedEndpoint);
+    _loadHostSettings(sameTarget || (remoteEndpoint == null && !_local) ? _savedAgent : null);
   }
 
   void _loadHostSettings(OxAgentSummary? agent) {
     _tokenFieldKey = UniqueKey();
-    _authType = _normalizeAuthType(agent?.harnessAuthType ?? 'bearer');
-    _transport = agent?.harnessTransport ?? '';
+    _authType = _normalizeAuthType(_local ? 'bearer' : agent?.harnessAuthType ?? 'bearer');
+    _transport = _local ? '' : agent?.harnessTransport ?? '';
     _permissionMode = agent?.harnessPermissionMode ?? '';
-    _tokenCtrl.text = agent?.harnessToken ?? '';
-    _headerNameCtrl.text = agent?.harnessHeaderName ?? '';
-    _customHeadersCtrl.text = agent?.harnessCustomHeaders ?? '';
-    _keyPoolCtrl.text = agent?.harnessKeyPool ?? '';
+    _tokenCtrl.text = _local ? '' : agent?.harnessToken ?? '';
+    _headerNameCtrl.text = _local ? '' : agent?.harnessHeaderName ?? '';
+    _customHeadersCtrl.text = _local ? '' : agent?.harnessCustomHeaders ?? '';
+    _keyPoolCtrl.text = _local ? '' : agent?.harnessKeyPool ?? '';
     _listedWorkspace = agent?.harnessCwd;
     _cwdCtrl.text = _listedWorkspace ?? '';
     _modelCtrl.text = agent?.harnessModel ?? '';
@@ -185,9 +215,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   bool get _canSave =>
       !_saving &&
       !_targetUnavailable &&
-      (!_editingHost || _backendSelected) &&
+      (!_editingHost || (_available && _backendSelected &&
+          (_local || !_isLocalEndpoint(_endpointCtrl.text.trim())))) &&
       (widget.remoteEndpointDraft == null ||
-          (!_localContainer && _credentialTarget != null));
+          (!_local && _credentialTarget != null));
 
   @override
   void dispose() {
@@ -227,9 +258,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (!_editingHost) return _savedAgent.copyWith(harness: _harness);
     return _savedAgent.copyWith(
       harness: _harness,
-      harnessEndpoint: _localContainer
-          ? oxContainerHarnessEndpoint
-          : _endpointCtrl.text.trim(),
+      harnessEndpoint: _localEndpoint ?? _endpointCtrl.text.trim(),
       harnessToken: _tokenCtrl.text.trim(),
       harnessAuthType: _authType,
       harnessHeaderName: _headerNameCtrl.text.trim(),
@@ -264,8 +293,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       !_saving &&
       !_targetUnavailable &&
       _editingHost &&
+      _available &&
       _backendRequest == null &&
-      (_localContainer || _credentialTarget != null);
+      (_local || _credentialTarget != null);
 
   void _clearWorkspaceRequest() {
     _workspaceRequest?.cancel();
@@ -285,36 +315,56 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       _workspaceRequest = call;
     });
     try {
-      final paths = await widget.providers.harnessService.workspaces(
-        _buildDraftConnectionConfig(), call: call,
-      );
-      if (!mounted || !current()) return;
-      if (paths == null || paths.isEmpty) {
-        setState(() => _workspaceMessage = paths == null
-            ? '此版本的 Host 支持手动填写工作目录。' : '主机未列出工作目录，可手动填写。');
-        return;
+      final String? path;
+      if (_desktopLocal) {
+        path = await OxFilePickerService.pickDesktopArchive(directory: true);
+      } else {
+        final paths = await widget.providers.harnessService.workspaces(
+          _buildDraftConnectionConfig(), call: call,
+        );
+        if (!mounted || !current()) return;
+        if (paths == null || paths.isEmpty) {
+          setState(() => _workspaceMessage = paths == null
+              ? '此版本的 Host 支持手动填写工作目录。' : '主机未列出工作目录，可手动填写。');
+          return;
+        }
+        path = await showOxSearchPicker(
+          context,
+          title: '主机工作目录',
+          choices: {for (final path in paths) path: path},
+          selectedId: _cwdCtrl.text,
+          searchHint: '搜索路径',
+          emptyLabel: '没有匹配的目录',
+        );
       }
-      final path = await showOxSearchPicker(
-        context,
-        title: '主机工作目录',
-        choices: {for (final path in paths) path: path},
-        selectedId: _cwdCtrl.text,
-        searchHint: '搜索路径',
-        emptyLabel: '没有匹配的目录',
-      );
-      if (path != null && current()) {
+      if (path case final selected? when current()) {
         setState(() {
-          _clearModels();
-          _listedWorkspace = path;
-          _cwdCtrl.text = path;
+          if (_desktopLocal) {
+            _clearBackendList();
+          } else {
+            _clearModels();
+          }
+          _listedWorkspace = selected;
+          _cwdCtrl.text = selected;
         });
       }
     } on OxHarnessException catch (error) {
       if (current()) setState(() => _workspaceMessage = error.message);
+    } catch (_) {
+      if (current()) setState(() => _workspaceMessage = '无法打开工作目录，请重新选择或手动填写。');
     } finally {
       if (mounted && identical(_workspaceRequest, call)) {
         setState(() => _workspaceRequest = null);
       }
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final onTop = ModalRoute.isCurrentOf(context);
+    if (_desktopLocal && onTop == false) {
+      _clearWorkspaceRequest();
     }
   }
 
@@ -407,7 +457,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   String get _source =>
-      !_editingHost ? _harness : (_localContainer ? 'container' : 'remote');
+      !_editingHost ? _harness : (_localEndpoint ?? 'remote');
 
   void _selectSource(String source) {
     if (source == _source) return;
@@ -415,15 +465,15 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       _clearBackendList();
       _saveErrorMessage = null;
       _connectionCodeError = null;
-      _editingHost = source == 'container' || source == 'remote';
+      _editingHost = _isLocalEndpoint(source) || source == 'remote';
       if (!_editingHost) {
         _harness = source;
         return;
       }
-      final local = source == 'container';
-      if (local != _localContainer) _loadHostSettings(null);
-      _localContainer = local;
-      _credentialTarget = local ? null : OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
+      final previous = _localEndpoint;
+      _localEndpoint = _isLocalEndpoint(source) ? source : null;
+      if (previous != _localEndpoint) _loadHostSettings(null);
+      _credentialTarget = _local ? null : OxAppProviders.harnessCredentialTarget(_endpointCtrl.text);
     });
   }
 
@@ -451,7 +501,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (endpoint == null) return;
     final revision = _hostRevision;
     final target = _targetRevision;
-    bool sameTarget() => mounted && !_targetUnavailable && !_localContainer &&
+    bool sameTarget() => mounted && !_targetUnavailable && !_local &&
         _editingHost && target == _targetRevision && revision == _hostRevision &&
         _credentialTarget == endpoint;
     _pairingFocus.requestFocus();
@@ -485,7 +535,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         !_targetUnavailable &&
         revision == _hostRevision &&
         ModalRoute.of(context)?.isActive != false &&
-        !_localContainer &&
+        !_local &&
         _editingHost;
     try {
       final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
@@ -508,7 +558,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final config = _buildDraftConnectionConfig();
     final service = widget.providers.harnessService;
     if (!config.isConfigured ||
-        (!_localContainer && _credentialTarget == null) ||
+        (!_local && _credentialTarget == null) ||
         service.pendingHealth(config) != null) {
       return;
     }
@@ -524,6 +574,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final updated = _buildDraftAgent();
 
     setState(() {
+      _clearWorkspaceRequest();
       _backendRequest?.cancel();
       _backendRequest = null;
       _saving = true;
@@ -604,10 +655,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
           SizedBox(height: sp.md),
         ],
         _buildConnectionCard(t),
-        if (_editingHost) ...[SizedBox(height: sp.md), _buildBackendCard(t)],
-        if (_editingHost && _backendSelected) ...[
+        if (_editingHost && _available) ...[SizedBox(height: sp.md), _buildBackendCard(t)],
+        if (_editingHost && _available && _backendSelected) ...[
           SizedBox(height: sp.md),
           _buildHealthCard(t),
+        ],
+        if (_editingHost && _available && (_backendSelected || _desktopLocal)) ...[
           SizedBox(height: sp.md),
           _buildRuntimeCard(t),
         ],
@@ -679,7 +732,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               ],
               selectedValue: _harness,
               onChanged: (id) => setState(() {
-                if (_harness != id) _clearModels();
+                if (_harness != id) {
+                  _clearWorkspaceRequest();
+                  _clearModels();
+                }
                 _harness = id;
               }),
             ),
@@ -718,7 +774,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (testing) {
       badgeTone = OxBadgeTone.accent;
       badgeLabel = '测试中';
-      statusDetail = '正在连接${_localContainer ? '本机 Ubuntu' : '远端主机'}…';
+      statusDetail = '正在连接${_local ? oxLocalHarnessLabel(_localEndpoint!) : '远端主机'}…';
       detailColor = c.inkSecondary;
     } else if (!hasEndpoint) {
       badgeTone = OxBadgeTone.neutral;
@@ -776,7 +832,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             size: OxButtonSize.compact,
             onPressed: hasEndpoint &&
                     !testing &&
-                    (_localContainer || _credentialTarget != null)
+                    (_local || _credentialTarget != null)
                 ? _testConnection
                 : null,
           ),
@@ -806,12 +862,17 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                     label: _backendDisplayName(_harness),
                   ),
                 const OxSegmentItem(value: 'remote', label: '远端主机'),
-                const OxSegmentItem(value: 'container', label: '本机 Ubuntu'),
+                if (oxAvailableLocalHarness case final local?)
+                  OxSegmentItem(value: local, label: oxLocalHarnessLabel(local)),
+                if (_editingHost && _local && !_available)
+                  OxSegmentItem(value: _localEndpoint!, label: oxLocalHarnessLabel(_localEndpoint!)),
               ],
               selectedValue: _source,
               onChanged: _selectSource,
             ),
-          if (_editingHost && _localContainer) ...[
+          if (_editingHost && !_available)
+            Text('此配置来自另一种系统。请选择此设备的连接方式。', style: t.typography.bodyMuted),
+          if (_editingHost && _available && _localEndpoint == oxContainerHarnessEndpoint) ...[
             SizedBox(height: sp.sm),
             OxListTile(
               title: 'Ubuntu 容器',
@@ -825,7 +886,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               ),
             ),
           ],
-          if (_editingHost && !_localContainer) ...[
+          if (_editingHost && !_local) ...[
             if (widget.remoteEndpointDraft != null &&
                 _savedAgent.harnessEndpoint.isNotEmpty &&
                 _credentialTarget != OxAppProviders.harnessCredentialTarget(_savedAgent.harnessEndpoint))
@@ -946,7 +1007,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('运行参数', style: t.typography.sectionTitle),
-          if (_localContainer && _harness == 'opencode') ...[
+          if (_local && _harness == 'opencode') ...[
             SizedBox(height: sp.sm),
             OxListTile(
               title: '在 Ox 中审批工具',
@@ -968,18 +1029,22 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               Expanded(
                 child: OxTextField(
                   label: '工作目录',
-                  hint: '/workspace/project',
+                  hint: _desktopLocal ? '留空使用应用工作目录' : '/workspace/project',
                   controller: _cwdCtrl,
                   mono: true,
                   onChanged: (_) => setState(() {
                     _listedWorkspace = null;
-                    _clearWorkspaceRequest();
-                    _clearModels();
+                    if (_desktopLocal) {
+                      _clearBackendList();
+                    } else {
+                      _clearWorkspaceRequest();
+                      _clearModels();
+                    }
                   }),
                 ),
               ),
               IconButton(
-                tooltip: '从主机选择工作目录',
+                tooltip: _desktopLocal ? '选择本机工作目录' : '从主机选择工作目录',
                 icon: const Icon(Icons.folder_open_rounded),
                 onPressed: _canReadBackends && _workspaceRequest == null
                     ? _pickWorkspace : null,
@@ -993,43 +1058,45 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               liveRegion: true,
               child: Text(_workspaceMessage!, style: t.typography.bodyMuted),
             ),
-          SizedBox(height: sp.sm),
-          OxTextField(
-            label: '指定模型 (model)',
-            hint: '留空使用后端默认模型',
-            controller: _modelCtrl,
-            mono: true,
-            onChanged: (_) => setState(_clearModels),
-          ),
-          if (oxHarnessCatalogBackends.contains(_harness))
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: OxButton(
-                label: _modelRequest == null ? '从主机选择模型' : '正在读取模型',
-                icon: Icons.manage_search_rounded, tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed: _modelRequest == null && _workspaceRequest == null && _canReadBackends && _backendSelected
-                    ? _pickHostModel : null,
-              ),
+          if (_backendSelected) ...[
+            SizedBox(height: sp.sm),
+            OxTextField(
+              label: '指定模型 (model)',
+              hint: '留空使用后端默认模型',
+              controller: _modelCtrl,
+              mono: true,
+              onChanged: (_) => setState(_clearModels),
             ),
-          if (_modelMessage != null)
-            Semantics(liveRegion: true, child: Text(_modelMessage!, style: t.typography.bodyMuted)),
-          SizedBox(height: sp.sm),
-          OxTextField(
-            label: '目标 Agent 名称',
-            hint: 'OpenClaw 等多 Agent 后端使用',
-            controller: _harnessAgentCtrl,
-            mono: true,
-            onChanged: (_) => setState(() {}),
-          ),
-          SizedBox(height: sp.sm),
-          OxTextField(
-            label: 'Compact 命令模板',
-            hint: '可选，支持 {session} 与 {cwd} 占位符',
-            controller: _compactCmdCtrl,
-            mono: true,
-            onChanged: (_) => setState(() {}),
-          ),
+            if (oxHarnessCatalogBackends.contains(_harness))
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: OxButton(
+                  label: _modelRequest == null ? '从主机选择模型' : '正在读取模型',
+                  icon: Icons.manage_search_rounded, tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed: _modelRequest == null && _workspaceRequest == null && _canReadBackends && _backendSelected
+                      ? _pickHostModel : null,
+                ),
+              ),
+            if (_modelMessage != null)
+              Semantics(liveRegion: true, child: Text(_modelMessage!, style: t.typography.bodyMuted)),
+            SizedBox(height: sp.sm),
+            OxTextField(
+              label: '目标 Agent 名称',
+              hint: 'OpenClaw 等多 Agent 后端使用',
+              controller: _harnessAgentCtrl,
+              mono: true,
+              onChanged: (_) => setState(() {}),
+            ),
+            SizedBox(height: sp.sm),
+            OxTextField(
+              label: 'Compact 命令模板',
+              hint: '可选，支持 {session} 与 {cwd} 占位符',
+              controller: _compactCmdCtrl,
+              mono: true,
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
         ],
       ),
     );

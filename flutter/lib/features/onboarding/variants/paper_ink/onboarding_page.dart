@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
-    show oxContainerHarnessEndpoint;
+    show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
@@ -44,6 +44,8 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   late final OnboardingController _controller;
   bool _submitting = false;
   bool _opening = false;
+
+  bool get _desktopLocal => oxAvailableLocalHarness == oxDesktopHarnessEndpoint;
 
   @override
   void initState() {
@@ -286,13 +288,13 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                configured ? '配置已保存' : (deferred ? '稍后配置 Ubuntu' : '待配置连接'),
+                configured ? '配置已保存' : (deferred ? (_desktopLocal ? '稍后连接 CLI' : '稍后配置 Ubuntu') : '待配置连接'),
                 style: _heading(t),
               ),
               SizedBox(height: t.spacing.md),
               Text(
                 deferred
-                    ? '可从设置继续安装 Ubuntu 和连接 Harness。'
+                    ? (_desktopLocal ? '可在设置中打开当前 Agent 的 Harness 连接。' : '可从设置继续安装 Ubuntu 和连接 Harness。')
                     : [
                         agent.name,
                         if (harness)
@@ -427,14 +429,16 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           subtitle: '连接本机或在线模型服务。',
           selected: draft.connectionMode == ConnectionMode.apiKeyDirect,
         ),
-        SizedBox(height: sp.sm),
-        _buildModeOption(
-          t,
-          mode: ConnectionMode.localContainer,
-          title: '本地容器运行时',
-          subtitle: '在设备的 Ubuntu 环境中运行命令行工具。',
-          selected: draft.connectionMode == ConnectionMode.localContainer,
-        ),
+        if (oxAvailableLocalHarness != null) ...[
+          SizedBox(height: sp.sm),
+          _buildModeOption(
+            t,
+            mode: ConnectionMode.localContainer,
+            title: _desktopLocal ? '本机 Linux' : '本地容器运行时',
+            subtitle: _desktopLocal ? '使用电脑上已安装的 CLI。' : '在设备的 Ubuntu 环境中运行命令行工具。',
+            selected: draft.connectionMode == ConnectionMode.localContainer,
+          ),
+        ],
         SizedBox(height: sp.sm),
         _buildModeOption(
           t,
@@ -458,7 +462,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         switch (draft.connectionMode) {
           ConnectionMode.apiKeyDirect => Text('配置模型', style: _heading(t)),
           ConnectionMode.localContainer => Text(
-            '本机 Ubuntu',
+            _desktopLocal ? '本机 Linux' : '本机 Ubuntu',
             style: _heading(t),
           ),
           ConnectionMode.lanService => Text('局域网服务', style: _heading(t)),
@@ -527,20 +531,23 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             ),
           ],
         ] else if (draft.connectionMode == ConnectionMode.localContainer) ...[
-          OxButton(
-            label: providers.containerService.state.usable
-                ? '管理 Ubuntu'
-                : '现在安装',
-            onPressed: () => _openSettings(
-              ContainerManagePage(providers: providers, installIfMissing: true),
+          if (oxAvailableLocalHarness == oxContainerHarnessEndpoint) ...[
+            OxButton(
+              label: providers.containerService.state.usable
+                  ? '管理 Ubuntu'
+                  : '现在安装',
+              onPressed: () => _openSettings(
+                ContainerManagePage(providers: providers, installIfMissing: true),
+              ),
             ),
-          ),
-          SizedBox(height: sp.sm),
+            SizedBox(height: sp.sm),
+          ],
           OxButton(
             label: '配置 Harness',
-            tone: OxButtonTone.secondary,
+            tone: _desktopLocal ? OxButtonTone.primary : OxButtonTone.secondary,
             onPressed: () => _openSettings(
               HarnessConnectionPage(
+                preferLocal: true,
                 providers: providers,
                 agentId: providers.currentAgentId,
               ),
@@ -548,7 +555,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           ),
           SizedBox(height: sp.sm),
           OxButton(
-            label: providers.containerService.state.usable ? '稍后连接' : '稍后到设置安装',
+            label: _desktopLocal || providers.containerService.state.usable ? '稍后连接' : '稍后到设置安装',
             tone: OxButtonTone.secondary,
             onPressed: () => _controller.jumpTo(OnboardingStep.firstAgent),
           ),
@@ -917,8 +924,9 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final config = providers.resolveHarnessConfig(agent);
     return harness &&
         config.isConfigured &&
-        (config.endpoint == oxContainerHarnessEndpoint) ==
-            (mode == ConnectionMode.localContainer);
+        (mode == ConnectionMode.localContainer
+            ? config.endpoint == oxAvailableLocalHarness
+            : OxAppProviders.harnessCredentialTarget(config.endpoint) != null);
   }
 
   Widget _buildBottomBar(OxThemeTokens t, OnboardingDraft draft) {

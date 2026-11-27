@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -579,6 +580,130 @@ void main() {
     expect(toggle, findsNothing);
     expect(providers.currentAgent.harnessPermissionMode, oxOpenCodeApprovalMode);
   });
+
+  testWidgets('Linux 从 Agent 设置选本机目录、读取 CLI、保存后重开', (tester) async {
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opens = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      opens.add(call.method);
+      return ['/work/自然 手记'];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '本机 Linux');
+    expect(find.text('Ubuntu 容器'), findsNothing);
+    expect(field('桥接地址'), findsNothing);
+    expect(textOf(tester, '工作目录'), isEmpty);
+    await tester.ensureVisible(find.byTooltip('选择本机工作目录'));
+    await tester.tap(find.byTooltip('选择本机工作目录'));
+    await tester.pumpAndSettle();
+    expect(opens, ['pickDirectory']);
+    expect(transport.paths, isEmpty);
+    expect(textOf(tester, '工作目录'), '/work/自然 手记');
+    await tester.ensureVisible(find.text('读取已安装 CLI'));
+    await tester.tap(find.text('读取已安装 CLI'));
+    await tester.pump();
+    final request = transport.inventories.single;
+    expect(request.config.endpoint, oxDesktopHarnessEndpoint);
+    expect(request.config.cwd, '/work/自然 手记');
+    expect(request.config.token, isEmpty);
+    expect(request.config.customHeaders, isEmpty);
+    expect(request.config.keyPool, isEmpty);
+    request.reply.complete(['opencode']);
+    await tester.pumpAndSettle();
+    await tap(tester, 'OpenCode');
+    final toggle = find.byWidgetPredicate((w) =>
+        w is OxSwitch && w.semanticLabel == '在 Ox 中审批工具');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tap(tester, '保存');
+    final saved = providers.currentAgent;
+    expect(saved.harnessEndpoint, oxDesktopHarnessEndpoint);
+    expect(saved.harnessCwd, '/work/自然 手记');
+    expect(saved.harnessPermissionMode, oxOpenCodeApprovalMode);
+    expect(saved.harnessToken, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    expect(textOf(tester, '工作目录'), '/work/自然 手记');
+    expect(tester.widget<OxSwitch>(toggle).value, isTrue);
+    await tap(tester, '远端主机');
+    expect(textOf(tester, '工作目录'), isEmpty);
+    expect(textOf(tester, '访问令牌 (token)'), isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('本机目录面板迟到时保留手填值、所选连接与新 Agent', (tester) async {
+    const channel = MethodChannel('orionekox/file_picker');
+    final replies = <Completer<List<String>?>>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) {
+      final reply = Completer<List<String>?>();
+      replies.add(reply);
+      return reply.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '本机 Linux');
+    Future<void> choose() async {
+      final button = find.byTooltip('选择本机工作目录');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+    }
+    await choose();
+    await enter(tester, '工作目录', '/work/手填');
+    replies.last.complete(['/wrong/manual']);
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '工作目录'), '/work/手填');
+    await choose();
+    await tap(tester, '远端主机');
+    replies.last.complete(['/wrong/source']);
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '工作目录'), isEmpty);
+    await tap(tester, '本机 Linux');
+    await choose();
+    providers.upsertAgent(OxAgentSummary.fromJson({..._agent.toJson(), 'id': 'sketch', 'name': '素描'}));
+    providers.setAgent('sketch');
+    replies.last.complete(['/wrong/owner']);
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '工作目录'), _agent.harnessCwd);
+    await tap(tester, '本机 Linux');
+    await choose();
+    final nav = Navigator.of(tester.element(field('工作目录')));
+    unawaited(nav.push<void>(MaterialPageRoute(builder: (_) =>
+        const Scaffold(body: Text('项目说明')))));
+    await tester.pumpAndSettle();
+    nav.pop();
+    await tester.pumpAndSettle();
+    replies.last.complete(['/wrong/closed']);
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '工作目录'), isEmpty);
+    await choose();
+    await tester.pumpWidget(const SizedBox());
+    replies.last.complete(['/wrong/page']);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(providers.currentAgent.harnessCwd, _agent.harnessCwd);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('导入另一平台的本机地址，明确选本机后启用连接', (tester) async {
+    final desktop = oxAvailableLocalHarness == oxDesktopHarnessEndpoint;
+    final foreign = desktop ? oxContainerHarnessEndpoint : oxDesktopHarnessEndpoint;
+    providers.upsertAgent(_agent.copyWith(harnessEndpoint: foreign));
+    await pump(tester, HarnessConnectionPage(providers: providers, preferLocal: true));
+    expect(find.text(oxLocalHarnessLabel(foreign)), findsOneWidget);
+    expect(find.text('读取已安装 CLI'), findsNothing);
+    expect(providers.currentAgent.harnessEndpoint, foreign);
+    expect(transport.inventories, isEmpty);
+    await tap(tester, oxLocalHarnessLabel(oxAvailableLocalHarness!));
+    expect(find.text('读取已安装 CLI'), findsOneWidget);
+    expect(textOf(tester, '工作目录'), isEmpty);
+    expect(providers.currentAgent.harnessEndpoint, foreign);
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harnessEndpoint, oxAvailableLocalHarness);
+    expect(providers.currentAgent.harnessToken, isEmpty);
+  }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}));
 
   test('发现结果处理带网络接口的 IPv6 及无效端口', () {
     final scoped = OxDiscoveredHost.fromMap({
