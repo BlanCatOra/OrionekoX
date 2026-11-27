@@ -40,6 +40,7 @@ import 'package:orionekox/features/appearance/wallpaper_page.dart';
 import 'package:orionekox/features/backup/backup_page.dart';
 import 'package:orionekox/features/chat/attachments_page.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
+import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/message_branches_page.dart';
@@ -119,6 +120,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
   late final OxChatTaskNotifications _replyNotifications;
+  OxIncomingShareInbox? _incomingShares;
   OxWorkflowRuntime? _workflows;
   String? _workflowOpenError;
   OxChatTaskRef? _pendingReplyTask;
@@ -181,6 +183,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       widget.providers,
       _openReplyTask,
     )..attach();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _incomingShares = OxIncomingShareInbox(
+        canReview: () => mounted && ModalRoute.isCurrentOf(context) != false && !_popGuardCtrl.hasGuards,
+        review: _reviewSystemShare,
+        onError: () => OxToast.show(context, '无法读取待处理的分享，请重新打开应用。'),
+      )..attach();
+      _popGuardCtrl.addListener(_scheduleSystemShare);
+    }
     _terminalController = OxTerminalController();
     unawaited(_terminalController.restoreRunning());
     TerminalBackgroundPage.attach(() {
@@ -331,6 +341,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _navOverlayVisible.dispose();
     _chatAttachmentTrayOpen.dispose();
     _workflows?.dispose();
+    _incomingShares?.dispose();
+    _popGuardCtrl.removeListener(_scheduleSystemShare);
     _replyNotifications.dispose();
     _popGuardCtrl.removeListener(_scheduleReplyNavigation);
     _popGuardCtrl.dispose();
@@ -726,6 +738,32 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
+  void _scheduleSystemShare() => _incomingShares?.schedule();
+
+  Future<bool> _reviewSystemShare(OxIncomingShare share) async {
+    if (_chatRuntime.hasAcceptedShare(share.id)) return true;
+    final result = await OxSheet.show<OxShareReview>(
+      context,
+      title: '接收系统分享',
+      child: OxIncomingShareSheet(
+        share: share,
+        runtime: _chatRuntime,
+        editorDraft: (id) => _chatPageKey.currentState?.visibleDraft(id),
+      ),
+    );
+    if (mounted && result != null && _chatRuntime.canReceiveShare(result.target.session) &&
+        result.target.session.agentId == result.target.agent) {
+      final id = result.target.session.id;
+      if (result.openChat) {
+        _selectChatSession(id);
+        _chatPageKey.currentState?.refreshSharedDraft(id);
+      } else {
+        OxToast.show(context, '已加入「${result.target.session.title}」草稿');
+      }
+    }
+    return result?.keepFile == true;
+  }
+
   void _openReplyTask(OxChatTaskRef task) {
     if (!mounted || _chatRuntime.notificationMessage(task) == null) return;
     _pendingReplyTask = task;
@@ -736,6 +774,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     ModalRoute.isCurrentOf(context);
+    _scheduleSystemShare();
     _scheduleReplyNavigation();
   }
 

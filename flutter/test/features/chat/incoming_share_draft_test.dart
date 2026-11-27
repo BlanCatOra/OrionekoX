@@ -1,0 +1,225 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/main.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory directory;
+  late OxPersistenceService storage;
+  late OxAppProviders providers;
+
+  setUp(() {
+    directory = Directory.systemTemp.createTempSync('ox-shared-draft-');
+    storage = OxPersistenceService(filePath: '${directory.path}/state.json');
+    storage.saveSync({
+      'onboardingCompleted': true,
+      'activeChatSessionId': 'field',
+      'agentId': 'map',
+      'agents': [
+        for (final id in ['map', 'notebook'])
+          OxAgentSummary(id: id, name: id).toJson(),
+      ],
+      'chatSessions': [
+        for (final (id, title, agent) in [
+          ('field', '山野笔记', 'map'),
+          ('desk', '书桌笔记', 'notebook'),
+        ])
+          OxChatSessionMeta(
+            id: id,
+            title: title,
+            agentId: agent,
+            updatedAt: '',
+          ).toJson(),
+      ],
+      'chatMessages': {
+        'field': [
+          OxChatMessage(id: 'old', isUser: true, text: '已保存的山野笔记').toJson(),
+        ],
+        'desk': [],
+      },
+      'chatDrafts': {'field': '山野旧稿', 'desk': '书桌旧稿'},
+    });
+    providers = OxAppProviders(persistence: storage)..restoreFromDisk();
+  });
+  tearDown(() {
+    providers.dispose();
+    directory.deleteSync(recursive: true);
+  });
+
+  test('旧会话归属、超长草稿及重复交付保护', () {
+    var runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    final desk = runtime.sessions.last;
+    String? append(String id, String agent, String text) => runtime
+        .appendSystemShare(id: id, session: desk, agent: agent, text: text);
+    expect(append('delivery', 'map', '链接'), isNotNull);
+    expect(
+      append(
+        'delivery',
+        'notebook',
+        '文' * OxChatRuntimeController.maxDraftChars,
+      ),
+      isNotNull,
+    );
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿');
+    expect(runtime.hasAcceptedShare('delivery'), isFalse);
+    expect(append('delivery', 'notebook', '链接'), isNull);
+    expect(runtime.activeSessionId, 'field');
+    expect(runtime.currentDraft, '山野旧稿');
+    expect(runtime.messagesOf('desk'), isEmpty);
+    runtime.dispose();
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    expect(runtime.hasAcceptedShare('delivery'), isTrue);
+    expect(
+      runtime.appendSystemShare(
+        id: 'delivery',
+        session: runtime.sessions.last,
+        agent: 'notebook',
+        text: '链接',
+      ),
+      isNull,
+    );
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n链接');
+    runtime.dispose();
+  });
+
+  test('暂缓落盘时保留原草稿、附件和可重试的交付', () {
+    final deferred = _DeferredPersistence(storage.filePath);
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: deferred,
+      seedInitialDemo: false,
+    );
+    final file = OxChatAttachment.local(
+      id: 'local-file',
+      name: 'note.txt',
+      path: '/sample/note.txt',
+      bytes: 3,
+    );
+    String? append() => runtime.appendSystemShare(
+      id: 'note-delivery',
+      session: runtime.activeSession,
+      agent: runtime.activeSession.agentId,
+      text: '附注',
+      attachment: file,
+    );
+    deferred.delayNext = true;
+    expect(append(), contains('草稿未保存'));
+    expect(runtime.currentDraft, '山野旧稿');
+    expect(runtime.pendingAttachments, isEmpty);
+    expect(runtime.hasAcceptedShare('note-delivery'), isFalse);
+    expect(deferred.loadSync()['chatDrafts']['field'], '山野旧稿');
+    expect(append(), isNull);
+    expect(runtime.pendingAttachments.single.id, file.id);
+    expect(deferred.loadSync()['chatDrafts']['field'], '山野旧稿\n\n附注');
+    runtime.dispose();
+  });
+
+  testWidgets('来源文件失效后明确选择文字，取消、编辑和目标各自保留', (tester) async {
+    const channel = MethodChannel('orionekox/incoming_share');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final file = File('${directory.path}/note.txt')..writeAsStringSync('notes');
+    final queue = <Map<String, Object?>>[];
+    final outcomes = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'next') return queue.firstOrNull;
+      if (call.method == 'finish') {
+        expect((call.arguments as Map)['id'], queue.removeAt(0)['id']);
+        outcomes.add(call.arguments['keepFile']);
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> share(Map<String, Object?> item) async {
+      queue.add(item);
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('available'),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final router = OxRouter();
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    await tester.enterText(find.byType(EditableText).last, '现场未发草稿');
+    await tester.tap(find.bySemanticsLabel(RegExp('会话标题：山野笔记')));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名对话'), findsOneWidget);
+    await share({'id': 'cancel', 'text': '撤销这段文字'});
+    expect(find.text('接收系统分享'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('接收系统分享'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(runtime.currentDraft, '现场未发草稿');
+    expect(outcomes, [false]);
+
+    await share({
+      'id': 'document',
+      'text': '来源段落',
+      'name': 'note.txt',
+      'path': file.path,
+      'bytes': file.lengthSync(),
+    });
+    expect(find.text('note.txt'), findsOneWidget);
+    await tester.tap(find.text('山野笔记').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(find.text('书桌旧稿'), findsOneWidget);
+    file.deleteSync();
+    await tester.tap(find.text('追加到草稿'));
+    await tester.pumpAndSettle();
+    expect(find.text('仅加入文字'), findsOneWidget);
+    expect(runtime.activeSessionId, 'field');
+    await tester.tap(find.text('仅加入文字'));
+    await tester.pumpAndSettle();
+    expect(find.text('书桌旧稿\n\n来源段落'), findsOneWidget);
+    expect(providers.currentAgentId, 'notebook');
+    expect(runtime.savedDraftOf('field'), '现场未发草稿');
+    expect(runtime.pendingAttachments, isEmpty);
+    expect(runtime.messagesOf('desk'), isEmpty);
+    expect(outcomes, [false, false]);
+    await tester.pumpWidget(const SizedBox());
+    router.dispose();
+  });
+}
+
+class _DeferredPersistence extends OxPersistenceService {
+  _DeferredPersistence(String path) : super(filePath: path);
+  bool delayNext = false;
+
+  @override
+  void saveSync(Map<String, dynamic> state) {
+    if (delayNext) {
+      delayNext = false;
+      return;
+    }
+    super.saveSync(state);
+  }
+}

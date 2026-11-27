@@ -514,6 +514,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _initialMessageIds
       ..clear()
       ..addAll(_runtime.messages.map((m) => m.id));
+    refreshSharedDraft(_boundSessionId);
+  }
+
+  String? visibleDraft(String session) =>
+      _boundSessionId == session ? _inputCtrl.text : null;
+
+  void refreshSharedDraft(String session) {
+    if (_boundSessionId != session || _runtime.activeSessionId != session) return;
     final nextDraft = _runtime.currentDraft;
     _inputCtrl.value = TextEditingValue(
       text: nextDraft,
@@ -626,13 +634,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         final saved = _runtime.addPendingAttachments(
           [
             for (final (index, file) in files.indexed)
-              OxChatAttachment(
+              OxChatAttachment.local(
                 id: '${prefix}_${timestamp}_$index',
                 name: file.name,
-                kind: imagesOnly
-                    ? OxAttachmentKind.image
-                    : _attachmentKindOf(file.name),
-                sizeLabel: _formatBytes(file.sizeBytes),
+                kind: imagesOnly ? OxAttachmentKind.image : null,
                 path: file.path,
                 bytes: file.sizeBytes,
               ),
@@ -3993,31 +3998,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         selectedOnly: selectedOnly,
       );
 
-  OxAttachmentKind _attachmentKindOf(String name) {
-    final lower = name.toLowerCase();
-    if (lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.gif')) {
-      return OxAttachmentKind.image;
-    }
-    if (lower.endsWith('.m4a') ||
-        lower.endsWith('.mp3') ||
-        lower.endsWith('.wav') ||
-        lower.endsWith('.ogg')) {
-      return OxAttachmentKind.audio;
-    }
-    return OxAttachmentKind.file;
-  }
 
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
 }
 
 class _ChatMessageEntrance extends StatelessWidget {

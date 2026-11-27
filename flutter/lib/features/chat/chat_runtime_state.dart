@@ -26,6 +26,7 @@ export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' s
 
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
+part 'chat_shared_draft.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
 
@@ -71,6 +72,47 @@ class OxChatAttachment {
     this.sha256 = '',
     this.bytes = -1,
   });
+
+  factory OxChatAttachment.local({
+    required String id,
+    required String name,
+    required String path,
+    required int bytes,
+    String mime = '',
+    String sha256 = '',
+    OxAttachmentKind? kind,
+  }) => OxChatAttachment(
+    id: id, name: name, path: path, bytes: bytes, sizeLabel: _formatBytes(bytes),
+    mime: mime, sha256: sha256,
+    kind: kind ?? (mime.startsWith('image/') ? OxAttachmentKind.image
+        : mime.startsWith('audio/') ? OxAttachmentKind.audio : _kindOf(name)),
+  );
+
+  static OxAttachmentKind _kindOf(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif')) {
+      return OxAttachmentKind.image;
+    }
+    if (lower.endsWith('.m4a') ||
+        lower.endsWith('.mp3') ||
+        lower.endsWith('.wav') ||
+        lower.endsWith('.ogg')) {
+      return OxAttachmentKind.audio;
+    }
+    return OxAttachmentKind.file;
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
 
   final String id;
   final String name;
@@ -1243,6 +1285,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
+  String _acceptedShare = '';
   final Map<String, String> _drafts = <String, String>{};
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
@@ -1301,6 +1344,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    final receipt = data['chatAcceptedShare'];
+    _acceptedShare = receipt is String ? receipt : '';
     final rawDrafts = data['chatDrafts'];
     _drafts.clear();
     if (rawDrafts is Map<String, dynamic>) {
@@ -1429,6 +1474,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList()),
       ),
       'chatDrafts': nonEmptyDrafts,
+      if (_acceptedShare.isNotEmpty) 'chatAcceptedShare': _acceptedShare,
       if (_harnessReplay != null || existing.containsKey('chatHarnessReplay'))
         'chatHarnessReplay': _harnessReplay?.toJson(),
       'chatPendingAttachments': _pendingAttachments.map(

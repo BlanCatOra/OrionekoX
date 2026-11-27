@@ -26,6 +26,7 @@ import io.github.blancatora.orionekox.runtime.OxContainerRuntime
 import io.github.blancatora.orionekox.runtime.OxWorkflowJob
 import io.github.blancatora.orionekox.runtime.OxDreamingJob
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
+import io.github.blancatora.orionekox.runtime.OxIncomingShares
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
@@ -36,6 +37,8 @@ class MainActivity : FlutterActivity() {
     private var terminalConnection: OxInteractiveTerminals.Connection? = null
     private var terminalBackground: OxTerminalBackgroundBridge? = null
     private var replyNotifications: OxReplyNotifications? = null
+
+    private var incomingShares: MethodChannel? = null
 
     /// 文件选择器运行时；onActivityResult 需要转发给它。
     private var filePicker: OxFilePickerRuntime? = null
@@ -169,6 +172,25 @@ class MainActivity : FlutterActivity() {
             container.handle(call, result)
         }
 
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        incomingShares = MethodChannel(
+            messenger, OxIncomingShares.CHANNEL, StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "next" -> result.success(OxIncomingShares.next(applicationContext))
+                        "finish" -> result.success(OxIncomingShares.finish(
+                            applicationContext, call.argument<String>("id"), call.argument<Boolean>("keepFile") == true,
+                        ))
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    result.error("SHARE_STORAGE", "无法更新待处理的分享，请重试。", null)
+                }
+            }
+        }
         // 文件选择器：用 SAF，不靠存储权限。
         //
         // Dart 侧一直在调 orionekox/file_picker，但这里从未注册——
@@ -314,6 +336,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == OxIncomingShares.OPEN) incomingShares?.invokeMethod("available", null)
         OxWorkflowJob.receive(applicationContext, intent)
         replyNotifications?.receive(intent)
         terminalBackground?.receive(intent)
@@ -327,6 +350,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        incomingShares?.setMethodCallHandler(null)
+        incomingShares = null
         OxWorkflowJob.detach(flutterEngine)
         releaseVoiceAudio()
         replyNotifications?.detach()

@@ -5,12 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.UUID
 import java.util.zip.ZipFile
 import org.hjson.JsonValue
 
@@ -535,7 +533,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 files.forEach { discardIncompleteCopy(it) }
                 val code = when (error) {
                     is SecurityException -> "PERMISSION_DENIED"
-                    is PickedFileTooLarge -> "FILE_TOO_LARGE"
+                    is OxPickedAttachment.TooLarge -> "FILE_TOO_LARGE"
                     else -> "COPY_FAILED"
                 }
                 activity.runOnUiThread {
@@ -571,8 +569,6 @@ class OxFilePickerRuntime(private val activity: Activity) {
      * 文件名优先取 SAF 提供的显示名；取不到就用 URI 末段。
      * 每个选择结果拥有独立目录，同名文件保留各自的显示名。
      */
-    private class PickedFileTooLarge : Exception("所选文件超过 16 MB 上限。")
-
     private fun prepareAvatarDirectory(): File = synchronized(avatarLock) {
         val dir = File(activity.cacheDir, AVATAR_CACHE)
         if (!avatarCachePrepared) {
@@ -583,62 +579,24 @@ class OxFilePickerRuntime(private val activity: Activity) {
         dir
     }
 
-    private fun allocatePickedFile(uri: Uri): File {
-        val dir = File(activity.cacheDir, "picked").apply { mkdirs() }
-        val raw = displayName(uri) ?: uri.lastPathSegment.orEmpty()
-        val name = File(raw).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "picked.bin"
-        val selection = File(dir, "selection-${UUID.randomUUID()}")
-        check(selection.mkdir()) { "无法暂存所选文件" }
-        return File(selection, name)
-    }
-
     private fun discardIncompleteCopy(file: File) {
-        file.delete()
-        val folder = file.parentFile ?: return
-        if (folder.parentFile == File(activity.cacheDir, "picked") && folder.name.startsWith("selection-")) {
-            folder.delete()
-        }
+        if (file.parentFile == File(activity.cacheDir, AVATAR_CACHE)) file.delete()
+        else OxPickedAttachment.discard(activity, file)
     }
 
     private fun copyToCache(uri: Uri, temporary: Boolean): File {
-        val target = if (temporary) {
-            val dir = prepareAvatarDirectory().apply { mkdirs() }
-            File.createTempFile("photo-", ".tmp", dir)
-        } else allocatePickedFile(uri)
-        var complete = false
+        if (!temporary) return OxPickedAttachment.copy(activity, uri)
+        val target = File.createTempFile("photo-", ".tmp", prepareAvatarDirectory().apply { mkdirs() })
         try {
-            val input = activity.contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("无法打开所选文件")
-            input.use { source ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = source.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > 16L * 1024 * 1024) throw PickedFileTooLarge()
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
-            complete = true
+            OxPickedAttachment.copyInto(activity, uri, target)
             return target
-        } finally {
-            if (!complete) discardIncompleteCopy(target)
+        } catch (error: Exception) {
+            target.delete()
+            throw error
         }
     }
 
-    private fun displayName(uri: Uri): String? {
-        return try {
-            activity.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
-            }
-        } catch (t: Throwable) {
-            null
-        }
-    }
+    private fun displayName(uri: Uri): String? = OxPickedAttachment.displayName(activity, uri)
 
     companion object {
         private const val MAX_THEME_BYTES = 16 * 1024 * 1024 + ((16 * 1024 * 1024 + 2) / 3) * 4

@@ -1,0 +1,143 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.app.Activity
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Process
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Toast
+import io.github.blancatora.orionekox.MainActivity
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.UUID
+
+/** 在分享授予的读取期内暂存附件，再打开 Ox 已有任务。 */
+class OxShareReceiverActivity : Activity() {
+    private lateinit var delivery: String
+    private var reader: Thread? = null
+    private val cancel = CancellationSignal()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        if (intent.action != Intent.ACTION_SEND ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && state == null) {
+            finish()
+            return
+        }
+        delivery = state?.getString("delivery") ?: UUID.randomUUID().toString()
+        window.decorView.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                setContentView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    addView(ProgressBar(context).apply { contentDescription = "正在读取分享" })
+                    addView(Button(context).apply {
+                        text = "取消"
+                        setOnClickListener { finish() }
+                    })
+                })
+            }
+        }, 250)
+        reader = Thread({
+            val item = JSONObject().put("id", delivery)
+            try {
+                readShare(item)
+            } catch (_: OxPickedAttachment.TooLarge) {
+                item.put("error", "分享的文件超过 16 MB 上限。")
+            } catch (_: Exception) {
+                item.put("error", "无法读取分享的文件，请从来源应用重新分享。")
+            }
+            if (Thread.currentThread().isInterrupted || isFinishing || isDestroyed) {
+                OxIncomingShares.discardFile(this, item)
+                return@Thread
+            }
+            val saved = try { OxIncomingShares.add(this, item) } catch (_: Exception) { false }
+            if (!saved) OxIncomingShares.discardFile(this, item)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    if (saved && isFinishing) {
+                        Thread({ runCatching { OxIncomingShares.cancel(applicationContext, delivery) } }, "ox-share-cancel").start()
+                    }
+                    return@runOnUiThread
+                }
+                if (!saved) {
+                    Toast.makeText(this, "未接收这项分享，请先处理已有分享并检查存储空间。", Toast.LENGTH_LONG).show()
+                }
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    action = OxIncomingShares.OPEN
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                })
+                finish()
+            }
+        }, "ox-share-reader").also { it.start() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::delivery.isInitialized) outState.putString("delivery", delivery)
+    }
+
+    override fun onDestroy() {
+        cancel.cancel()
+        reader?.interrupt()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readShare(item: JSONObject) {
+        val clip = intent.clipData
+        val first = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: first?.text
+        if ((text?.length ?: 0) > 8000) {
+            item.put("error", "分享的文字超过草稿的 8000 字符上限，请缩短后重新分享。")
+            return
+        }
+        if (text != null && text.isNotBlank()) item.put("text", text.toString())
+        val uris = mutableSetOf<Uri>()
+        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(uris::add)
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let(uris::add)
+                if (uris.size > 1) {
+                    item.put("error", "请每次分享一个文件。")
+                    return
+                }
+            }
+        }
+        val uri = uris.singleOrNull()
+        if (uri == null) {
+            if (!item.has("text")) item.put("error", "这项分享没有可加入草稿的文字或文件。")
+            return
+        }
+        if (uri.scheme == "http" || uri.scheme == "https") {
+            val link = uri.toString()
+            val caption = item.optString("text")
+            val body = if (caption.isEmpty()) link else if (link in caption) caption else "$caption\n$link"
+            if (body.length <= 8000) item.put("text", body)
+            else {
+                item.remove("text")
+                item.put("error", "分享的文字和链接超过 8000 字符，请缩短后重新分享。")
+            }
+            return
+        }
+        val mode = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val authority = uri.authority.orEmpty().substringAfterLast('@')
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || authority.isEmpty() ||
+            intent.flags and mode == 0 || checkUriPermission(uri, Process.myPid(), Process.myUid(), mode) != PackageManager.PERMISSION_GRANTED ||
+            packageManager.resolveContentProvider(authority, 0)?.applicationInfo?.uid == Process.myUid()) {
+            throw SecurityException()
+        }
+        val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
+        val sha = MessageDigest.getInstance("SHA-256")
+        val file = OxPickedAttachment.copy(this, uri, sha, cancel)
+        item.put("path", file.path).put("name", file.name).put("bytes", file.length())
+            .put("mime", mime ?: intent.type.orEmpty()).put("sha256", sha.digest().joinToString("") { "%02x".format(it) })
+    }
+}
