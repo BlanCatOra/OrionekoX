@@ -232,6 +232,20 @@ class OxCharacterCard {
     return value;
   }
 
+  /// 新建会话时按原卡显示开场白。原卡资料不完整时仍可正常创建会话。
+  static String openingFor(OxAgentSummary? agent) {
+    final source = agent?.characterCardJson ?? '';
+    if (source.isEmpty || source.length > maxJsonBytes) return '';
+    try {
+      final saved = jsonDecode(source);
+      final data = saved is Map ? (saved['data'] ?? saved) : null;
+      final value = data is Map ? data['first_mes'] : null;
+      return value is String && value.length <= _maxField ? value.trim() : '';
+    } on FormatException {
+      return '';
+    }
+  }
+
   static OxCharacterCard fromAgent(OxAgentSummary agent) {
     final stored = agent.characterCardJson;
     if (utf8.encode(stored).length > maxJsonBytes) {

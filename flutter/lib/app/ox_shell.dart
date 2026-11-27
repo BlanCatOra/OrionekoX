@@ -813,8 +813,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _openChatAgentProfile(String agentId) {
-    if (_chatRuntime.activeSession.agentId != agentId ||
-        widget.providers.activeAgentById(agentId) == null) {
+    final inThisChat = _chatRuntime.activeSession.agentId == agentId ||
+        _chatRuntime.messages.any((message) => message.cardGreeting?.agentId == agentId);
+    if (!inThisChat || widget.providers.activeAgentById(agentId) == null) {
       OxToast.show(context, '这段会话的 Agent 资料已不可用。');
       return;
     }

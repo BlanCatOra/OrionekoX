@@ -206,6 +206,28 @@ void main() {
   });
 
   group('发送分流', () {
+    test('角色卡开场白不进入首次宿主回合', () async {
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: 'station_card',
+          name: '夜班员',
+          harness: 'claude',
+          harnessEndpoint: bridge.baseUrl,
+          harnessAuthType: 'none',
+          harnessCwd: tempDir.path,
+          characterCardJson: '{"version":2,"data":{"first_mes":"LOCAL_CARD_GREETING"}}',
+        ),
+      );
+      runtime.createSession('独立车站', agentId: 'station_card');
+      expect(runtime.messages.single.text, 'LOCAL_CARD_GREETING');
+      expect(bridge.turnTexts, isEmpty);
+      expect(await runtime.sendMessageWithActiveConfig('校对班次'), true);
+      await bridge.firstTurnReached.future.timeout(const Duration(seconds: 5));
+      expect(bridge.turnTexts, hasLength(1));
+      expect(bridge.turnTexts.single, contains('校对班次'));
+      expect(bridge.turnTexts.single, isNot(contains('LOCAL_CARD_GREETING')));
+    });
+
     test('配置了 Harness 的 Agent 无需 Provider 即可发送', () async {
       // 未配置任何 Provider 的可用性检查：Harness 分支不应依赖它。
       final sent = await runtime.sendMessageWithActiveConfig('你好');

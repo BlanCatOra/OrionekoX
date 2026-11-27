@@ -103,6 +103,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     final latencyLabel = msg?.formatLatency() ?? '';
     final senderLabel = msg == null
         ? '消息检查器'
+        : msg.isCardGreeting
+        ? '${msg.cardGreeting!.name} · 角色卡开场白'
         : (msg.isUser ? '用户消息' : (msg.backend.isEmpty ? '助手回复' : msg.backend));
 
     return OxPageScaffold(
@@ -180,6 +182,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                       tone: OxBadgeTone.accent,
                     ),
                   if (msg != null &&
+                      !msg.isCardGreeting &&
                       msg.inputTokens == 0 &&
                       msg.outputTokens == 0)
                     const OxBadge(

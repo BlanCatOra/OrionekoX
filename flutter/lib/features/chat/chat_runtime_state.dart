@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
@@ -536,6 +537,7 @@ class OxChatMessage {
     required this.isUser,
     required this.text,
     this.inputSource = OxChatInputSource.chat,
+    this.cardGreeting,
     this.rawMarkdown = '',
     this.thinkingText = '',
     List<OxToolCallTrace>? toolChain,
@@ -578,6 +580,8 @@ class OxChatMessage {
   bool? _suppliedAttachmentCaption;
   final bool isUser;
   final OxChatInputSource inputSource;
+  final ({String agentId, String name})? cardGreeting;
+  bool get isCardGreeting => cardGreeting != null;
   String text;
   String rawMarkdown;
   OxReplyRules? replyRules;
@@ -707,6 +711,8 @@ class OxChatMessage {
     if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
       'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
+    if (cardGreeting case final source?)
+      'cardGreeting': {'agentId': source.agentId, 'name': source.name},
     if (isUser && inputSource != OxChatInputSource.chat) 'inputSource': inputSource.name,
     'text': text,
     'rawMarkdown': rawMarkdown,
@@ -755,6 +761,12 @@ class OxChatMessage {
     final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
+      cardGreeting: switch (json['cardGreeting']) {
+        {'agentId': String owner, 'name': String name}
+            when owner.isNotEmpty && json['isUser'] != true =>
+          (agentId: owner, name: name),
+        _ => null,
+      },
       inputSource: OxChatInputSource.values.where((value) => value.name == json['inputSource']).firstOrNull ?? OxChatInputSource.chat,
       text: json['text'] as String? ?? '',
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
@@ -851,6 +863,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatStreamService? streamService,
     OxHarnessService? harnessService,
     bool seedInitialDemo = true,
+    bool seedCardGreeting = true,
     bool resumeHarness = true,
   }) : _appProviders = appProviders,
        _persistence = persistence ?? appProviders?.persistence,
@@ -872,8 +885,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           updatedAt: '刚刚',
         ),
       );
-      _sessionMessages[defaultId] = <OxChatMessage>[];
       activeSessionId = defaultId;
+      final initial = seedCardGreeting
+          ? _newChatMessages(defaultId, sessions.single.agentId)
+          : <OxChatMessage>[];
+      _sessionMessages[defaultId] = initial;
+      if (initial.isNotEmpty) _persistSafely();
     }
     _syncSelectionToAppProviders(restoring: true);
     _appProviders?.addListener(_checkPetAgents);
@@ -1456,6 +1473,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 分支中继承的消息与原记录共用一次活动计数。删除原会话后仍可从存留的分支统计。
   Iterable<OxChatMessage> uniqueActivityOf(String sessionId, Set<(String, String)> counted) sync* {
     for (final row in messagesOf(sessionId)) {
+      if (row.isCardGreeting) continue;
       if (counted.add(row._activitySource ?? (sessionId, row.id))) yield row;
     }
   }
@@ -1592,6 +1610,21 @@ class OxChatRuntimeController extends ChangeNotifier {
     return candidate;
   }
 
+  List<OxChatMessage> _newChatMessages(String sessionId, String agentId) {
+    final agent = _appProviders?.activeAgentById(agentId);
+    final opening = OxCharacterCard.openingFor(agent);
+    return [
+      if (agent != null && opening.isNotEmpty)
+        OxChatMessage(
+          id: 'card_greeting_$sessionId',
+          isUser: false,
+          cardGreeting: (agentId: agent.id, name: agent.name),
+          text: opening,
+          rawMarkdown: opening,
+        ),
+    ];
+  }
+
   void createSession(
     String title, {
     String? agentId,
@@ -1612,7 +1645,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         modelOverride: modelOverride,
       ),
     );
-    _sessionMessages[id] = <OxChatMessage>[];
+    _sessionMessages[id] = _newChatMessages(id, targetAgentId);
     activeSessionId = id;
     highlightedMessageId = null;
     multiSelect = false;
@@ -2102,7 +2135,9 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final prior = inputSource == OxChatInputSource.desktopPet ? null : _sessionMessages[session.id];
     for (final m in prior ?? const <OxChatMessage>[]) {
-      if (identical(m, retry) || !m.isUser && m.deliveryState == 'failed') {
+      if (m.isCardGreeting ||
+          identical(m, retry) ||
+          !m.isUser && m.deliveryState == 'failed') {
         continue;
       }
       if (m.text.trim().isEmpty && m.attachments.isEmpty) continue;
@@ -2365,7 +2400,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 只有完整回复才算 finalRow，中断与失败的行不参与完成回执。
     final rows = <OxHarnessHistoryRow>[
       for (final message in snapshot)
-        if (message.text.trim().isNotEmpty &&
+        if (!message.isCardGreeting &&
+            message.text.trim().isNotEmpty &&
             (message.isUser || message.deliveryState != 'failed'))
           OxHarnessHistoryRow(
             id: message.id,
@@ -5132,7 +5168,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   Future<bool> regenerateMessage(String msgId) async {
-    final idx = messages.indexWhere((m) => m.id == msgId && !m.isUser);
+    final idx = messages.indexWhere(
+      (m) => m.id == msgId && !m.isUser && !m.isCardGreeting,
+    );
     if (idx < 0) return false;
     final source = activeSession;
     final target = messages[idx];
@@ -5329,7 +5367,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return source
           .map(
             (m) =>
-                '### ${m.isUser ? 'User' : 'Agent'} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}',
+                '### ${m.cardGreeting?.name ?? (m.isUser ? 'User' : 'Agent')} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}',
           )
           .join('\n\n');
     }
@@ -5340,6 +5378,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           {
             'id': message.id,
             'role': message.isUser ? 'user' : 'assistant',
+            if (message.cardGreeting case final source?)
+              'cardGreeting': {'agentId': source.agentId, 'name': source.name},
             'tokens': message.inputTokens + message.outputTokens,
             'text': message.text,
           },

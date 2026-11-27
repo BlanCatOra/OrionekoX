@@ -152,7 +152,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
     Widget field(String key) => Padding(
       padding: EdgeInsets.only(bottom: t.spacing.md),
       child: OxTextField(
-        label: key == 'first_mes' ? '开场白（随卡保存）' : OxCharacterCard.fields[key]!,
+        label: key == 'first_mes' ? '新会话开场白' : OxCharacterCard.fields[key]!,
         controller: _inputs[key],
         minLines: key == 'name' ? 1 : 2,
         maxLines: key == 'name' ? 1 : 8,

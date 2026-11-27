@@ -511,10 +511,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     setState(() => _showSearch = false);
   }
 
+  OxAgentSummary _messageAgent(OxChatMessage message) {
+    final source = message.cardGreeting;
+    if (source == null) {
+      return widget.providers.resolveAgent(_runtime.activeSession.agentId);
+    }
+    return widget.providers.activeAgentById(source.agentId) ??
+        OxAgentSummary(id: source.agentId, name: source.name, archived: true);
+  }
+
   void _setPendingQuote(OxChatMessage m) {
-    final activeAgent = widget.providers.resolveAgent(
-      _runtime.activeSession.agentId,
-    );
+    final activeAgent = _messageAgent(m);
     final author = m.isUser
         ? widget.providers.userNickname
         : activeAgent.name;
@@ -1278,6 +1285,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       final message = messages[index - 1];
       final previous = index > 1 ? messages[index - 2] : null;
       final sameSender = previous?.isUser == message.isUser &&
+          previous?.cardGreeting?.agentId == message.cardGreeting?.agentId &&
           (message.isUser || previous?.modelLabel == message.modelLabel);
       final item = _buildMessageItem(tokens, message, showSenderHeader: !sameSender);
       final gap = switch (widget.providers.chatDensity) {
@@ -1427,9 +1435,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final showAvatars = widget.providers.showChatAvatars && showSenderHeader;
     final showTimestamps = widget.providers.showChatTimestamps;
     final bubbleStyle = widget.providers.chatBubbleStyle;
-    final activeAgent = widget.providers.resolveAgent(
-      _runtime.activeSession.agentId,
-    );
+    final activeAgent = _messageAgent(m);
+    final openProfile = widget.onOpenAgentProfile;
+    final canOpenProfile = !_runtime.multiSelect && !activeAgent.archived && openProfile != null;
     final userNick = widget.providers.userNickname;
     final userAvatar = widget.providers.userAvatar;
     final double bodySize = t.typography.body.fontSize ?? 15.0;
@@ -1630,12 +1638,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       avatarSpec: activeAgent.avatar,
                       size: 24,
                       isAssistant: true,
-                      onTap: _runtime.multiSelect || widget.onOpenAgentProfile == null
-                          ? null
-                          : () => widget.onOpenAgentProfile!(_runtime.activeSession.agentId),
-                      semanticLabel: _runtime.multiSelect || widget.onOpenAgentProfile == null
-                          ? null
-                          : '查看${activeAgent.name}的资料',
+                      onTap: canOpenProfile ? () => openProfile(activeAgent.id) : null,
+                      semanticLabel: canOpenProfile ? '查看${activeAgent.name}的资料' : null,
                     ),
                     const SizedBox(width: 8),
                     Flexible(
@@ -1896,13 +1900,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 labelStyle: t.typography.label,
                 monoStyle: t.typography.mono,
                 actions: <OxMessageQuickAction>[
-                  OxMessageQuickAction(
-                    icon: Icons.refresh_rounded,
-                    label: '重生成',
-                    onTap: _requestInFlight
-                        ? null
-                        : () => _runtime.regenerateMessage(m.id),
-                  ),
+                  if (!m.isCardGreeting)
+                    OxMessageQuickAction(
+                      icon: Icons.refresh_rounded,
+                      label: '重生成',
+                      onTap: _requestInFlight
+                          ? null
+                          : () => _runtime.regenerateMessage(m.id),
+                    ),
                   OxMessageQuickAction(
                     icon: Icons.format_quote_rounded,
                     label: '引用',
@@ -3316,7 +3321,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _openEditMessageSheet(m);
             },
           ),
-          if (!m.isUser)
+          if (!m.isUser && !m.isCardGreeting)
             OxListTile(
               leading: Icon(
                 Icons.refresh_rounded,
@@ -3735,9 +3740,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Future<void> _openMessageDetailSheet(OxChatMessage m) async {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final activeAgent = widget.providers.resolveAgent(
-      _runtime.activeSession.agentId,
-    );
+    final activeAgent = _messageAgent(m);
     final senderName = m.isUser
         ? widget.providers.userNickname
         : activeAgent.name;
@@ -3779,6 +3782,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         ),
                         Text(
                           [
+                            if (m.isCardGreeting) '角色卡开场白',
                             if (m.backend.isNotEmpty) m.backend,
                             if (m.timestampLabel.isNotEmpty) m.timestampLabel,
                             m.id,

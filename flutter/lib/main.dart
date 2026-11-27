@@ -41,6 +41,7 @@ Future<void> workflowWorker() async {
   final chat = OxChatRuntimeController(
     appProviders: providers,
     seedInitialDemo: false,
+    seedCardGreeting: false,
     resumeHarness: false,
   );
   providers.ensureWorkflowBackupRestored();
