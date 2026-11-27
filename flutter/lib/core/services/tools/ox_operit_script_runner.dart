@@ -53,7 +53,7 @@ class OxOperitScriptRunner {
     if (registered == null || !canRun(installed, registered)) {
       throw const FormatException('工具清单没有可执行的同名工具');
     }
-    _validateArguments(registered, arguments);
+    validateArguments(registered, arguments);
     final parts = registered.name.split(':');
     final fields = current.package.environmentFor(registered.name);
     final environment = await store.environmentForRun(
@@ -148,7 +148,7 @@ class OxOperitScriptRunner {
       ? value
       : const JsonEncoder.withIndent('  ').convert(value);
 
-  static void _validateArguments(
+  static void validateArguments(
     OxOperitTool tool,
     Map<String, dynamic> arguments,
   ) {

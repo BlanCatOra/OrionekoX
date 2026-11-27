@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -18,6 +16,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
+import 'package:orionekox/features/tools/operit_arguments_sheet.dart';
 import 'package:orionekox/features/tools/operit_environment_sheet.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 
@@ -759,18 +758,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           if (configured != true || !sheetContext.mounted || !isCurrent()) return;
         }
       }
-      final raw = await OxDialog.prompt(
-        sheetContext,
-        title: tool.name,
-        label: '参数 JSON',
-        initialValue: '{}',
-        confirmLabel: '运行',
-      );
-      if (raw == null || !sheetContext.mounted || !isCurrent()) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('参数需要是 JSON 对象');
-      }
+      final arguments = await showOperitArguments(sheetContext, tool);
+      if (arguments == null || !sheetContext.mounted || !isCurrent()) return;
       late final String output;
       try {
         if (linuxTrial != null) {
@@ -778,7 +767,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           onTrialChanged(linuxTrial);
         }
         output = await OxOperitScriptRunner(store).run(
-          installed, tool, decoded, linuxRun: linuxTrial,
+          installed, tool, arguments, linuxRun: linuxTrial,
           manualLinuxTrial: linuxTrial != null,
         );
       } finally {
