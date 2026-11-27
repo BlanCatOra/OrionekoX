@@ -854,6 +854,42 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
         self.assertNotEqual(invalid.returncode, 0)
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 2)
 
+    def test_terminal_watch_recovers_from_temporary_gateway_errors_at_last_event(self):
+        def stream(*records):
+            body = io.BytesIO(b"".join(json.dumps(r).encode() + b"\n" for r in records))
+            response = mock.Mock(status=200)
+            response.readline = body.readline
+            response.getheader.return_value = "application/x-ndjson"
+            return response
+
+        first = stream({"seq": 1, "type": "text", "text": "北"})
+        final = stream({"seq": 2, "type": "done", "text": "北星"})
+        attempts = [first, *(mock.Mock(status=n) for n in (408, 502, 503, 504)), final]
+        output, status = io.StringIO(), io.StringIO()
+        with mock.patch.object(bridge, "terminal_request",
+                               side_effect=[nullcontext(r) for r in attempts]) as request, \
+                mock.patch.object(bridge.time, "sleep") as sleep:
+            bridge.watch_from_terminal("http://127.0.0.1", self.token, "A" * 12, output, status)
+        self.assertEqual(output.getvalue(), "北星\n")
+        self.assertEqual(status.getvalue().count("正在重新连接"), 1)
+        self.assertEqual([c.args[2:] for c in request.call_args_list],
+                         [("POST", "/v1/watch", {"code": "A" * 12, "after": n})
+                          for n in [0, 1, 1, 1, 1, 1]])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [.5, 1, 2, 4, 8])
+
+    def test_terminal_watch_bounds_retries_and_rejects_invalid_code_or_token_immediately(self):
+        for code, attempts, message in ((503, 6, "连接已中断"), (401, 1, "令牌无效"),
+                                        (404, 1, "观看码已失效"), (409, 1, "移出主机回放")):
+            with self.subTest(code=code), \
+                    mock.patch.object(bridge, "terminal_request",
+                                      return_value=nullcontext(mock.Mock(status=code))) as request, \
+                    mock.patch.object(bridge.time, "sleep") as sleep:
+                with self.assertRaisesRegex(ValueError, message):
+                    bridge.watch_from_terminal("http://127.0.0.1", self.token, "B" * 12,
+                                               io.StringIO(), io.StringIO())
+                self.assertEqual(request.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+
     def test_terminal_attachments_keep_order_and_ownership_only_on_first_prompt(self):
         class Keyboard(io.StringIO):
             def isatty(self):

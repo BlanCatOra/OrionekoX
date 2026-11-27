@@ -68,7 +68,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.30"
+BRIDGE_VERSION = "0.61.31"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -5431,6 +5431,8 @@ def watch_from_terminal(endpoint, token, code, output, status):
     while True:
         try:
             with terminal_request(uri, token, "POST", "/v1/watch", {"code": code, "after": cursor}) as response:
+                if response.status in (408, 502, 503, 504):
+                    raise ConnectionError("观看连接暂不可用")
                 if response.status != 200:
                     message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
                                409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
@@ -5444,10 +5446,12 @@ def watch_from_terminal(endpoint, token, code, output, status):
                         return
         except (OSError, http.client.HTTPException):
             pass
-        retries += 1
-        if retries > 3:
+        if retries >= 5:
             raise ValueError("连接已中断，请确认主机在线后重新观看")
-        time.sleep(0.25 * retries)
+        if retries == 0:
+            print("连接中断，正在重新连接主机", file=status, flush=True)
+        time.sleep(0.5 * (2 ** retries))
+        retries += 1
 
 
 def check_chat_response(response, *expected):
