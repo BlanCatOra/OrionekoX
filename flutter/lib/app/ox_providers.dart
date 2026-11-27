@@ -504,6 +504,7 @@ class OxAgentSummary {
     this.harnessCustomHeaders = '',
     this.harnessKeyPool = '',
     this.harnessTransport = '',
+    this.harnessPermissionMode = '',
     this.harnessCwd = '',
     this.harnessModel = '',
     this.harnessAgent = '',
@@ -558,6 +559,9 @@ class OxAgentSummary {
   /// 传输层偏好，空表示按地址自动判断。
   final String harnessTransport;
 
+  /// 用户为本机 OpenCode 会话选择的工具审批模式。
+  final String harnessPermissionMode;
+
   /// 桥接侧工作目录。
   final String harnessCwd;
 
@@ -604,6 +608,7 @@ class OxAgentSummary {
     String? harnessCustomHeaders,
     String? harnessKeyPool,
     String? harnessTransport,
+    String? harnessPermissionMode,
     String? harnessCwd,
     String? harnessModel,
     String? harnessAgent,
@@ -634,6 +639,7 @@ class OxAgentSummary {
       harnessCustomHeaders: harnessCustomHeaders ?? this.harnessCustomHeaders,
       harnessKeyPool: harnessKeyPool ?? this.harnessKeyPool,
       harnessTransport: harnessTransport ?? this.harnessTransport,
+      harnessPermissionMode: harnessPermissionMode ?? this.harnessPermissionMode,
       harnessCwd: harnessCwd ?? this.harnessCwd,
       harnessModel: harnessModel ?? this.harnessModel,
       harnessAgent: harnessAgent ?? this.harnessAgent,
@@ -669,6 +675,7 @@ class OxAgentSummary {
     'harnessCustomHeaders': harnessCustomHeaders,
     'harnessKeyPool': harnessKeyPool,
     'harnessTransport': harnessTransport,
+    if (harnessPermissionMode.isNotEmpty) 'harnessPermissionMode': harnessPermissionMode,
     'harnessCwd': harnessCwd,
     'harnessModel': harnessModel,
     'harnessAgent': harnessAgent,
@@ -717,6 +724,7 @@ class OxAgentSummary {
       harnessCustomHeaders: _readString(json, 'harnessCustomHeaders'),
       harnessKeyPool: _readString(json, 'harnessKeyPool'),
       harnessTransport: _readString(json, 'harnessTransport'),
+      harnessPermissionMode: _readString(json, 'harnessPermissionMode'),
       harnessCwd: _readString(json, 'harnessCwd'),
       harnessModel: _readString(json, 'harnessModel'),
       harnessAgent: _readString(json, 'harnessAgent'),
@@ -2328,6 +2336,10 @@ class OxAppProviders extends ChangeNotifier {
           ? oxHarnessApiBackend
           : agent.harness.trim(),
       endpoint: agent.harnessEndpoint,
+      openCodeApprovalOwner: local && agent.harness == 'opencode' &&
+              agent.harnessPermissionMode == oxOpenCodeApprovalMode
+          ? agent.id
+          : '',
       token: local ? '' : agent.harnessToken,
       authType: local ? 'bearer' : agent.harnessAuthType,
       headerName: agent.harnessHeaderName,
@@ -3426,6 +3438,7 @@ class OxAppProviders extends ChangeNotifier {
       a.harnessEndpoint == b.harnessEndpoint &&
       _sameHarnessAuth(a, b) &&
       a.harnessTransport == b.harnessTransport &&
+      a.harnessPermissionMode == b.harnessPermissionMode &&
       a.harnessCwd == b.harnessCwd &&
       a.harnessModel == b.harnessModel &&
       a.harnessAgent == b.harnessAgent &&
@@ -3486,6 +3499,7 @@ class OxAppProviders extends ChangeNotifier {
           harnessCustomHeaders: merge((a) => a.harnessCustomHeaders),
           harnessKeyPool: merge((a) => a.harnessKeyPool),
           harnessTransport: merge((a) => a.harnessTransport),
+          harnessPermissionMode: merge((a) => a.harnessPermissionMode),
           harnessCwd: merge((a) => a.harnessCwd),
           harnessModel: merge((a) => a.harnessModel),
           harnessAgent: merge((a) => a.harnessAgent),

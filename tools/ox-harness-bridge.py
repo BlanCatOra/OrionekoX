@@ -61,8 +61,9 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.15"
+BRIDGE_VERSION = "0.61.16"
 PROTOCOL_VERSION = 1
+OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
     "claude", "commandcode", "opencode", "openclaw",
@@ -2502,6 +2503,8 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
                 "interactivePermissions": harness in ("codex", "agy", "grok") or (harness == "opencode" and opencode_acp),
             },
         })
+        if harness == "opencode":
+            cap["capabilities"]["sessionPermissionModes"] = [OPENCODE_APPROVAL_MODE]
         out[harness] = cap
     return out
 
@@ -2848,6 +2851,17 @@ class Bridge:
             "bind": f"{self.args.host}:{self.args.port}",
         }
 
+    def opencode_uses_acp(self, sess: Session) -> bool:
+        return sess.harness == "opencode" and (
+            self.args.opencode_acp or sess.permission_mode == OPENCODE_APPROVAL_MODE
+        )
+
+    def session_info(self, sess: Session) -> dict:
+        info = sess.public()
+        if sess.harness == "opencode":
+            info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
+        return info
+
     def create_session(self, body: dict) -> Session:
         harness = str(body.get("harness") or "").strip()
         if harness not in HARNESSES:
@@ -3089,7 +3103,7 @@ class Bridge:
         sess.last_used = int(time.time())
         self.registry.save()
         turner = TURNERS[sess.harness]
-        if sess.harness == "opencode" and self.args.opencode_acp:
+        if self.opencode_uses_acp(sess):
             turner = acp_turn
         options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
         if turner in (acp_turn, codex_turn) and body.get("interactive_permissions") is True:
@@ -3745,7 +3759,7 @@ class Handler(BaseHTTPRequestHandler):
             if not sess:
                 self.send_json(404, {"ok": False, "error": "session not found"})
                 return
-            self.send_json(200, {"ok": True, "session": sess.public()})
+            self.send_json(200, {"ok": True, "session": self.bridge.session_info(sess)})
             return
         self.send_json(404, {"ok": False, "error": "not found"})
 
@@ -3836,7 +3850,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_body()
                 sess = self.bridge.create_session(body)
                 log(f"session created {sess.id} harness={sess.harness} cwd={sess.cwd}")
-                self.send_json(201, {"ok": True, "session": sess.public()})
+                self.send_json(201, {"ok": True, "session": self.bridge.session_info(sess)})
                 return
             m = re.match(r"^/v1/sessions/([^/]+)/(turns|compact)$", self.path)
             if not m:
@@ -3852,7 +3866,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.bridge.session_operation(sid) as sess:
                 if action == "compact":
                     result = self.bridge.compact(sess)
-                    result["session"] = sess.public()
+                    result["session"] = self.bridge.session_info(sess)
                     self.send_json(200, result)
                 elif body.get("text") is None or not str(body.get("text")).strip():
                     self.send_json(400, {"ok": False, "error": "text is required"})

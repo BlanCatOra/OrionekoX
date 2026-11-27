@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
 
 void main() {
   group('Agent 配置序列化', () {
@@ -172,6 +173,23 @@ void main() {
 
     setUp(() {
       providers = OxAppProviders();
+    });
+
+    test('本机 OpenCode 审批绑定按 Agent 隔离，默认和远端沿用已有绑定', () {
+      const plain = OxAgentSummary(id: 'a', name: 'A', harness: 'opencode', harnessEndpoint: oxContainerHarnessEndpoint);
+      final chosen = plain.copyWith(harnessPermissionMode: oxOpenCodeApprovalMode);
+      final other = OxAgentSummary.fromJson({...chosen.toJson(), 'id': 'b'});
+      final baseline = providers.resolveHarnessConfig(plain);
+      final enabled = providers.resolveHarnessConfig(chosen);
+      expect(baseline.binding, OxHarnessDigest.sha256Hex(
+        [baseline.harness, baseline.bindingEndpoint, baseline.token, baseline.cwd, baseline.model, baseline.agent].join('\u0000'),
+      ));
+      expect(enabled.binding, isNot(baseline.binding));
+      expect(providers.resolveHarnessConfig(other).binding, isNot(enabled.binding));
+      expect(OxAgentSummary.fromJson(chosen.toJson()).harnessPermissionMode, oxOpenCodeApprovalMode);
+      expect(providers.resolveHarnessConfig(chosen.copyWith(harness: 'codex')).requestsOpenCodeApproval, isFalse);
+      expect(providers.resolveHarnessConfig(chosen.copyWith(harnessEndpoint: 'https://example.com')).requestsOpenCodeApproval, isFalse);
+      expect(providers.resolveHarnessConfig(chosen.copyWith(harnessPermissionMode: '')).binding, baseline.binding);
     });
 
     test('未配置 Harness 的 Agent 走本地 Provider', () {

@@ -78,6 +78,9 @@ class _FakeBridge {
 
   /// 上传回执是否故意不一致。
   bool corruptUploadReceipt = false;
+  String sessionHarness = 'claude';
+  String? sessionTransport;
+  String? readbackSessionId;
 
   int _sessionCounter = 0;
 
@@ -170,7 +173,8 @@ class _FakeBridge {
         'ok': true,
         'session': <String, dynamic>{
           'session_id': id,
-          'harness': 'claude',
+          'harness': sessionHarness,
+          if (sessionTransport != null) 'transport': sessionTransport,
           'native_session': 'native-$_sessionCounter',
           'cwd': '/work',
           'model': '',
@@ -265,8 +269,9 @@ class _FakeBridge {
       _json(request, 200, <String, dynamic>{
         'ok': true,
         'session': <String, dynamic>{
-          'session_id': sessionId,
-          'harness': 'claude',
+          'session_id': readbackSessionId ?? sessionId,
+          'harness': sessionHarness,
+          if (sessionTransport != null) 'transport': sessionTransport,
           'native_session': 'native-1',
         },
       });
@@ -661,6 +666,67 @@ void main() {
   });
 
   group('轮次与 done 边界', () {
+    test('本机审批在创建和复用会话时都要求 Host 确认 ACP', () async {
+      final transport = OxHarnessTransport(
+        resolveContainer: () async => (endpoint: bridge.baseUrl, token: 'local'),
+      );
+      final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
+      const config = OxHarnessConnectionConfig(
+        harness: 'opencode',
+        endpoint: oxContainerHarnessEndpoint,
+        openCodeApprovalOwner: 'agent-a',
+      );
+      final acceptedRows = <OxHarnessHistoryRow>[];
+      Future<_TurnRecorder> send(String id) async {
+        final recorder = _TurnRecorder();
+        final user = _row(id, 'user', '读取文档');
+        await transport.turn(
+          config: config,
+          sessions: sessions,
+          owner: 'chat',
+          userId: id,
+          rows: [...acceptedRows, user],
+          callbacks: recorder.callbacks,
+        ).done;
+        if (recorder.dones.isNotEmpty) {
+          acceptedRows.addAll([
+            user,
+            OxHarnessHistoryRow(
+              id: 'reply-$id',
+              role: 'assistant',
+              turn: id,
+              content: recorder.dones.single,
+              finalRow: true,
+            ),
+          ]);
+        }
+        return recorder;
+      }
+      Iterable<_RecordedRequest> turns() =>
+          bridge.requests.where((r) => r.path.endsWith('/turns'));
+      bridge.sessionHarness = 'opencode';
+      expect((await send('m1')).errors.single, contains('未确认'));
+      expect(turns(), isEmpty);
+      expect(bridge.requests.single.json['permission_mode'], oxOpenCodeApprovalMode);
+      bridge.sessionTransport = 'acp';
+      expect((await send('m2')).errors, isEmpty);
+      expect(turns(), hasLength(1));
+      for (final receipt in [null, 'run-session']) {
+        bridge.sessionTransport = receipt;
+        expect((await send('m3')).errors.single, contains('未确认'));
+        expect(turns(), hasLength(1));
+        expect(bridge.requests.last.method, 'GET');
+      }
+      bridge.sessionTransport = 'acp';
+      bridge.readbackSessionId = 'another-session';
+      expect((await send('m3')).errors.single, contains('未确认'));
+      expect(turns(), hasLength(1));
+      bridge.readbackSessionId = null;
+      bridge.sessionHarness = 'codex';
+      expect((await send('m3')).errors.single, contains('未确认'));
+      expect(turns(), hasLength(1));
+    });
+
     test('首轮创建会话并完整投影事件', () async {
       final transport = OxHarnessTransport();
       final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());

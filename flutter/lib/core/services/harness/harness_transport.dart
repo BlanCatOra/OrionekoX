@@ -291,7 +291,6 @@ class OxHarnessTransport {
       }
       final found = handshake['found'] == true;
       final binaryVersion = handshake['version']?.toString() ?? '';
-      final transport = handshake['transport']?.toString() ?? '';
       if (!found) {
         return OxHarnessHealthResult(
           ok: false,
@@ -299,6 +298,19 @@ class OxHarnessTransport {
           capability: OxHarnessCapability.failed(config.harness, '后端未安装'),
         );
       }
+      final caps = handshake['capabilities'];
+      final modes = caps is Map ? caps['sessionPermissionModes'] : null;
+      final requested = config.requestsOpenCodeApproval;
+      if (requested &&
+          (modes is! List || !modes.contains(oxOpenCodeApprovalMode))) {
+        const notice = '当前 Host 未确认支持按会话审批工具，请更新本机 Ubuntu 桥接。';
+        return OxHarnessHealthResult(
+          ok: false,
+          message: notice,
+          capability: OxHarnessCapability.failed(config.harness, notice),
+        );
+      }
+      final transport = requested ? 'acp' : handshake['transport']?.toString() ?? '';
       final suffix = <String>[
         if (binaryVersion.isNotEmpty) binaryVersion else '已安装',
         if (transport.isNotEmpty) transport,
@@ -309,6 +321,7 @@ class OxHarnessTransport {
         capability: OxHarnessCapability.ready(
           config.harness,
           handshake,
+          sessionApprovals: requested,
           memoryContext:
               body['memory_context'] is int && body['memory_context'] == 1,
         ),
@@ -337,6 +350,7 @@ class OxHarnessTransport {
     try {
       final body = <String, dynamic>{
         'harness': config.harness,
+        if (config.requestsOpenCodeApproval) 'permission_mode': oxOpenCodeApprovalMode,
         if (config.cwd.trim().isNotEmpty) 'cwd': config.cwd.trim(),
         if (config.model.trim().isNotEmpty) 'model': config.model.trim(),
         if (config.agent.trim().isNotEmpty) 'agent': config.agent.trim(),
@@ -367,9 +381,7 @@ class OxHarnessTransport {
       if (session is! Map) {
         throw OxHarnessException('桥接未返回会话');
       }
-      final info = OxHarnessSessionInfo.fromJson(
-        Map<String, dynamic>.from(session),
-      );
+      final info = _sessionReceipt(config, session);
       if (info.sessionId.isEmpty) {
         throw OxHarnessException('桥接会话 id 为空');
       }
@@ -403,13 +415,29 @@ class OxHarnessTransport {
         throw OxHarnessException('读取桥接会话失败 HTTP $code');
       }
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
-      final session = decoded['session'];
-      if (session is! Map) return null;
-      return OxHarnessSessionInfo.fromJson(Map<String, dynamic>.from(session));
+      final session = decoded is Map ? decoded['session'] : null;
+      if (session is! Map && !config.requestsOpenCodeApproval) return null;
+      return _sessionReceipt(config, session, expectedId: bridge);
     } finally {
       client.close(force: true);
     }
+  }
+
+  OxHarnessSessionInfo _sessionReceipt(
+    OxHarnessConnectionConfig config,
+    Object? session, {
+    String? expectedId,
+  }) {
+    if (config.requestsOpenCodeApproval &&
+        (session is! Map ||
+            session['harness'] != 'opencode' ||
+            session['transport'] != 'acp' ||
+            session['session_id'] is! String ||
+            !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(session['session_id'] as String) ||
+            (expectedId != null && session['session_id'] != expectedId))) {
+      throw OxHarnessException('本机 Host 未确认这个会话使用 OpenCode ACP，消息尚未发送。');
+    }
+    return OxHarnessSessionInfo.fromJson(Map<String, dynamic>.from(session as Map));
   }
 
   /// 发起一轮请求。
@@ -524,8 +552,9 @@ class OxHarnessTransport {
         }
         call.throwIfCancelled();
 
-        // 有附件时先确认会话仍然可用，过期就重建一次。
-        if (prepared.inputRowIds.any(attachments.containsKey)) {
+        // 重用审批会话前核对实际传输；附件也要确认宿主会话仍然存在。
+        if ((prepared.bridge.isNotEmpty && config.requestsOpenCodeApproval) ||
+            prepared.inputRowIds.any(attachments.containsKey)) {
           final existing = await readSession(config, bridge, call: call);
           if (existing == null && !retried) {
             await sessions.expired(

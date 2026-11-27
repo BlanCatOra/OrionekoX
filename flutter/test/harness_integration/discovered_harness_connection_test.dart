@@ -390,6 +390,31 @@ void main() {
     expect(transport.probes, isEmpty);
   });
 
+  testWidgets('本机 OpenCode 审批只在保存后应用于选择的 Agent', (tester) async {
+    final local = _agent.copyWith(harness: 'opencode', harnessEndpoint: oxContainerHarnessEndpoint);
+    providers.upsertAgent(local);
+    Future<void> open() => pump(tester, HarnessConnectionPage(providers: providers, agentId: local.id));
+    final toggle = find.byWidgetPredicate(
+      (widget) => widget is OxSwitch && widget.semanticLabel == '在 Ox 中审批工具',
+    );
+    await open();
+    expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tap(tester, '取消');
+    expect(providers.currentAgent.harnessPermissionMode, isEmpty);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tap(tester, '保存');
+    expect(providers.currentAgent.harnessPermissionMode, oxOpenCodeApprovalMode);
+    expect(tester.widget<OxSwitch>(toggle).value, isTrue);
+    await tap(tester, '远端主机');
+    expect(toggle, findsNothing);
+    expect(providers.currentAgent.harnessPermissionMode, oxOpenCodeApprovalMode);
+  });
+
   test('发现结果处理带网络接口的 IPv6 及无效端口', () {
     final scoped = OxDiscoveredHost.fromMap({
       'name': 'Bridge',

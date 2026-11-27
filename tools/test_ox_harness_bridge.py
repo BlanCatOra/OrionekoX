@@ -611,6 +611,32 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                     self.assertIn("你好", answer.getvalue())
                     self.assertIn("demo.txt" if stream.isatty() else "已拒绝", status.getvalue())
 
+    def test_opencode_session_approval_survives_reload_without_changing_other_sessions(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        with self.executable_fixture("opencode", ACP_FIXTURE):
+            plain = self.create("opencode", model="fixture-model")
+            approved = self.create("opencode", model="fixture-model", permission_mode=bridge.OPENCODE_APPROVAL_MODE)
+            self.assertEqual((plain["transport"], approved["transport"]), ("run-session", "acp"))
+            args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", approved["session_id"]])
+            answer, status = io.StringIO(), io.StringIO()
+            bridge.chat_from_terminal(args, self.token, Keyboard("approve fixture\ny\n"), answer, status)
+            self.assertIn("demo.txt", status.getvalue())
+            self.assertIn("你好", answer.getvalue())
+            cold = bridge.Bridge(self.bridge.args)
+            legacy = cold.registry.get(plain["session_id"])
+            selected = cold.registry.get(approved["session_id"])
+            self.assertFalse(cold.opencode_uses_acp(legacy))
+            self.assertTrue(cold.opencode_uses_acp(selected))
+            self.assertEqual((legacy.turn_count, selected.turn_count), (0, 1))
+            _, live = self.request("GET", "/v1/sessions/" + plain["session_id"])
+            self.assertEqual(live["session"]["transport"], "run-session")
+            with mock.patch.object(self.bridge.args, "opencode_acp", True):
+                self.assertTrue(cold.opencode_uses_acp(legacy))
+                self.assertTrue(cold.opencode_uses_acp(selected))
+
     def test_opencode_health_reports_selected_transport_and_permissions(self):
         for enabled, transport in ((False, "run-session"), (True, "acp")):
             with mock.patch.object(self.bridge.args, "opencode_acp", enabled), \
@@ -618,6 +644,7 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 health = self.bridge.health("opencode")["harnesses"]["opencode"]
             self.assertEqual(health["transport"], transport)
             self.assertEqual(health["capabilities"]["interactivePermissions"], enabled)
+            self.assertIn(bridge.OPENCODE_APPROVAL_MODE, health["capabilities"]["sessionPermissionModes"])
 
     def test_terminal_selects_detected_cli_before_creating_session(self):
         class Keyboard(io.StringIO):

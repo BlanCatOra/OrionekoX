@@ -57,6 +57,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late String _harness;
   late String _authType;
   late String _transport;
+  late String _permissionMode;
   String? _credentialOrigin;
   late bool _localContainer;
   late bool _editingHost;
@@ -158,6 +159,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _tokenFieldKey = UniqueKey();
     _authType = _normalizeAuthType(agent?.harnessAuthType ?? 'bearer');
     _transport = agent?.harnessTransport ?? '';
+    _permissionMode = agent?.harnessPermissionMode ?? '';
     _tokenCtrl.text = agent?.harnessToken ?? '';
     _headerNameCtrl.text = agent?.harnessHeaderName ?? '';
     _customHeadersCtrl.text = agent?.harnessCustomHeaders ?? '';
@@ -227,6 +229,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       harnessCustomHeaders: _customHeadersCtrl.text.trim(),
       harnessKeyPool: _keyPoolCtrl.text.trim(),
       harnessTransport: _transport,
+      harnessPermissionMode: _permissionMode,
       harnessCwd: _cwdCtrl.text.trim(),
       harnessModel: _modelCtrl.text.trim(),
       harnessAgent: _harnessAgentCtrl.text.trim(),
@@ -830,6 +833,21 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('运行参数', style: t.typography.sectionTitle),
+          if (_localContainer && _harness == 'opencode') ...[
+            SizedBox(height: sp.sm),
+            OxListTile(
+              title: '在 Ox 中审批工具',
+              subtitle: '在聊天中处理 OpenCode 项目要求确认的调用。',
+              horizontalPadding: 0,
+              trailing: OxSwitch(
+                value: _permissionMode == oxOpenCodeApprovalMode,
+                semanticLabel: '在 Ox 中审批工具',
+                onChanged: (enabled) => setState(() {
+                  _permissionMode = enabled ? oxOpenCodeApprovalMode : '';
+                }),
+              ),
+            ),
+          ],
           SizedBox(height: sp.sm),
           OxTextField(
             label: '工作目录',

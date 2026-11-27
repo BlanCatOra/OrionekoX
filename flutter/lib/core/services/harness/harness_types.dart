@@ -49,6 +49,7 @@ class OxHarnessCapability {
     this.resume = false,
     this.nonTextEvents = false,
     this.memoryContext = false,
+    this.interactivePermissions = false,
     this.error = '',
   });
 
@@ -78,11 +79,13 @@ class OxHarnessCapability {
     String harness,
     Map<String, dynamic>? handshake, {
     bool memoryContext = false,
+    bool sessionApprovals = false,
   }) {
     var protocolVersion = '';
     var compact = 'none';
     var resume = false;
     var nonTextEvents = false;
+    var interactivePermissions = sessionApprovals;
     if (handshake != null) {
       final version = handshake['protocolVersion'];
       if (version is String) protocolVersion = version;
@@ -95,6 +98,7 @@ class OxHarnessCapability {
       if (caps is Map) {
         resume = caps['resume'] == true;
         nonTextEvents = caps['nonTextEvents'] == true;
+        interactivePermissions = sessionApprovals || caps['interactivePermissions'] == true;
       }
     }
     return OxHarnessCapability(
@@ -105,6 +109,7 @@ class OxHarnessCapability {
       resume: resume,
       nonTextEvents: nonTextEvents,
       memoryContext: memoryContext,
+      interactivePermissions: interactivePermissions,
     );
   }
 
@@ -125,6 +130,9 @@ class OxHarnessCapability {
 
   /// 连接支持有界的本地记忆上下文。
   final bool memoryContext;
+
+  /// 当前配置请求的工具审批可由 Ox 接收。
+  final bool interactivePermissions;
 
   /// 失败原因；成功为空串。
   final String error;
@@ -150,6 +158,7 @@ class OxHarnessCapability {
           if (resume) '可续聊',
           if (compact == 'harness') '支持 compact',
           if (nonTextEvents) '工具事件',
+          if (interactivePermissions) '可在 Ox 中审批工具',
         ];
         return features.join(' · ');
     }
@@ -212,6 +221,9 @@ const oxHarnessCatalogBackends = {'codex', 'opencode', 'pi'};
 bool oxHarnessSupports(String? harness) =>
     harness != null && oxHarnessBridgeBackends.contains(harness);
 
+/// OpenCode 使用 Ox 作为工具审批端时的会话协议值。
+const oxOpenCodeApprovalMode = 'ox-approval';
+
 /// 一次 Harness 连接的配置。
 ///
 /// 连接指纹把后端、地址、令牌、工作目录、模型与 agent 名一起纳入：
@@ -229,6 +241,7 @@ class OxHarnessConnectionConfig {
     this.model = '',
     this.agent = '',
     this.compactCommand = '',
+    this.openCodeApprovalOwner = '',
   });
 
   final String harness;
@@ -267,6 +280,12 @@ class OxHarnessConnectionConfig {
   /// 与 `{cwd}` 会被替换。
   final String compactCommand;
 
+  /// 选择本机 OpenCode 工具审批的 Agent 标识。
+  final String openCodeApprovalOwner;
+
+  bool get requestsOpenCodeApproval =>
+      usesContainer && harness == 'opencode' && openCodeApprovalOwner.isNotEmpty;
+
   /// 是否已经填写桥接地址。
   bool get isConfigured => endpoint.trim().isNotEmpty;
 
@@ -285,6 +304,7 @@ class OxHarnessConnectionConfig {
     String? model,
     String? agent,
     String? compactCommand,
+    String? openCodeApprovalOwner,
   }) {
     return OxHarnessConnectionConfig(
       harness: harness ?? this.harness,
@@ -298,6 +318,7 @@ class OxHarnessConnectionConfig {
       model: model ?? this.model,
       agent: agent ?? this.agent,
       compactCommand: compactCommand ?? this.compactCommand,
+      openCodeApprovalOwner: openCodeApprovalOwner ?? this.openCodeApprovalOwner,
     );
   }
 
@@ -324,8 +345,10 @@ class OxHarnessConnectionConfig {
 
   /// 连接指纹。同一指纹共享同一份会话记录。
   String get binding => OxHarnessDigest.sha256Hex(
-        <String>[harness, bindingEndpoint, token, cwd, model, agent]
-            .join('\u0000'),
+        <String>[
+          harness, bindingEndpoint, token, cwd, model, agent,
+          if (requestsOpenCodeApproval) ...[oxOpenCodeApprovalMode, openCodeApprovalOwner],
+        ].join('\u0000'),
       );
 
   /// 记忆授权同时约束请求的鉴权配置。
