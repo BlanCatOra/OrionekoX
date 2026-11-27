@@ -23,6 +23,18 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
   int _limit = 24;
 
   @override
+  void initState() {
+    super.initState();
+    widget.runtime?.recoverRemoteOrigins();
+  }
+
+  @override
+  void didUpdateWidget(covariant OxRemoteConversations oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime) widget.runtime?.recoverRemoteOrigins();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final runtime = widget.runtime;
     final tokens = OxThemeScope.of(context);

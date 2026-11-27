@@ -241,6 +241,31 @@ void main() {
       expect(OxChatMessage.fromJson(entry.reply.toJson()).remoteOrigin, bridge.baseUrl);
     });
 
+    test('旧会话只有在主机回执、原生 ID 和回复正文都相符时恢复来源', () async {
+      await runtime.sendMessageWithActiveConfig('找到旧记录');
+      final latest = runtime.messages.last;
+      for (var i = 0; latest.deliveryState == 'streaming' && i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(latest.deliveryState, 'sent');
+      expect(latest.nativeSession, isNotEmpty);
+      latest.remoteOrigin = '';
+      final agent = providers.activeAgentById('harness_agent')!;
+      providers.upsertAgent(agent.copyWith(harnessEndpoint: 'https://other.example'));
+      await runtime.recoverRemoteOrigins();
+      expect(runtime.remoteConversations, isEmpty);
+      providers.upsertAgent(agent);
+      final original = latest.text;
+      latest.text = '手动改写的消息';
+      await runtime.recoverRemoteOrigins();
+      expect(runtime.remoteConversations, isEmpty);
+      latest.text = original;
+      await runtime.recoverRemoteOrigins();
+      expect(runtime.remoteConversations.single.reply.remoteOrigin, bridge.baseUrl);
+      final saved = providers.persistence!.loadSync()['chatMessages'][runtime.activeSessionId] as List;
+      expect(saved.last['remoteOrigin'], bridge.baseUrl);
+    });
+
     test('配置了 Harness 的 Agent 无需 Provider 即可发送', () async {
       // 未配置任何 Provider 的可用性检查：Harness 分支不应依赖它。
       final sent = await runtime.sendMessageWithActiveConfig('你好');

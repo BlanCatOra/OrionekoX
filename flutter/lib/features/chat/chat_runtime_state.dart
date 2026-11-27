@@ -681,7 +681,7 @@ class OxChatMessage {
   String backend;
 
   /// 发起这轮对话的远端来源，只保存协议、主机与端口。
-  final String remoteOrigin;
+  String remoteOrigin;
 
   /// 发起本轮请求时选用的模型。旧消息可能没有记录。
   final String model;
@@ -1490,6 +1490,50 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 读取指定会话的消息，用于晚回结果与跨会话核对。
   List<OxChatMessage> messagesOf(String sessionId) =>
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
+
+  /// 旧对话从本机已保存的桥接回执找回来源。回执对应同一连接、轮次和回复正文。
+  Future<void> recoverRemoteOrigins() async {
+    final providers = _appProviders;
+    if (_disposed || providers == null) return;
+    var changed = false;
+    for (final session in List.of(sessions)) {
+      final agent = providers.activeAgentById(session.agentId);
+      if (agent == null || !oxHarnessSupports(agent.harness) || agent.harness == 'fake') continue;
+      final config = providers.resolveHarnessConfig(agent);
+      final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
+      if (origin == null) continue;
+      final rows = messagesOf(session.id);
+      if (!rows.any((row) => row.backend == config.harness && !row.isUser &&
+          row.remoteOrigin.isEmpty && row.deliveryState == 'sent')) continue;
+      try {
+        final record = await _harnessService.sessions.read(session.id, config);
+        if (_disposed) return;
+        final current = providers.activeAgentById(session.agentId);
+        if (!sessions.contains(session) || current == null ||
+            providers.resolveHarnessConfig(current).binding != config.binding) continue;
+        final pending = record.pending;
+        if (record.bridge.isEmpty || pending == null || pending['generated'] is! String) continue;
+        final matching = messagesOf(session.id).where((row) =>
+          !row.isUser && row._activitySource == null && row.deliveryState == 'sent' &&
+          row.backend == config.harness && row.turnId.isNotEmpty && row.turnId == pending['user'] &&
+          row.nativeSession.isNotEmpty && row.nativeSession == record.nativeSession &&
+          OxHarnessHistoryRow(id: row.id, role: 'assistant', content: row.text).digest == pending['generated'],
+        ).singleOrNull;
+        if (matching != null && matching.remoteOrigin.isEmpty) {
+          matching.remoteOrigin = origin;
+          changed = true;
+        }
+      } on OxHarnessException {
+        continue;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    if (changed && !_disposed) {
+      _persistSafely();
+      notifyListeners();
+    }
+  }
 
   /// 每个对话最近发起的远端轮次。分支继承的旧消息仍归原对话。
   List<({OxChatSessionMeta session, OxChatMessage reply})> get remoteConversations {
