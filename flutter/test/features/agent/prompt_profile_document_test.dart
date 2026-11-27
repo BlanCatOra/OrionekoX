@@ -431,6 +431,173 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('完整配置从人设页对照草稿、规则、块属性和超长原文，保留冲突版本', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(510, 1040);
+    addTearDown(tester.view.reset);
+    final disk = OxPersistenceService(filePath: '${dir.path}/review.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    final shared = '字' * 7000;
+    OxPromptProfile profile(bool incoming) => OxPromptProfile(
+      id: 'shared',
+      name: incoming ? '新编本' : '旧编本',
+      version: incoming ? 2 : 4,
+      params: {'temperature': incoming ? '0.7' : '0.1'},
+      blocks: [
+        OxProfileBlock(
+          key: 'system',
+          content: '$shared\n${incoming ? '新' : '旧'}定位词\n\n末尾定位词',
+          role: incoming ? 'developer' : 'system',
+          budget: incoming ? 128 : 256,
+        ),
+        if (!incoming) const OxProfileBlock(key: 'examples', content: '旧示例'),
+        if (incoming) const OxProfileBlock(key: 'tools', content: '新工具'),
+      ],
+    );
+    final local = OxPromptProfiles(
+      profiles: [
+        profile(false),
+        const OxPromptProfile(id: 'local', name: '留本'),
+      ],
+      rules: const [
+        OxProfileRule(profileId: 'shared', model: 'local-*', priority: 10),
+      ],
+    );
+    final bundle = OxPromptProfiles(
+      includeRecall: true,
+      profiles: [profile(true)],
+      rules: const [
+        OxProfileRule(profileId: 'shared', model: 'new-*', priority: 2),
+      ],
+    );
+    app.upsertAgent(OxAgentSummary(id: 'a', name: '校订', promptProfiles: local));
+    app.upsertAgent(
+      OxAgentSummary(id: 'b', name: '另一位', promptProfiles: local),
+    );
+    await _enter(tester, app, 'a');
+    final enabled = find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == '使用匹配规则',
+    );
+    await tester.ensureVisible(enabled);
+    await tester.tap(enabled);
+    await tester.pumpAndSettle();
+    await _tap(tester, '导入配置');
+    await tester.enterText(
+      find.byType(EditableText).last,
+      jsonEncode(bundle.toJson()),
+    );
+    await _tap(tester, '应用到草稿');
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '合并到草稿')).onPressed,
+      isNull,
+    );
+    await _tap(tester, '对照当前草稿');
+    expect(find.text('合并'), findsNothing);
+    expect(find.text('使用匹配规则  开启 → 关闭'), findsOneWidget);
+    expect(find.text('允许请求附带召回摘要  关闭 → 开启'), findsOneWidget);
+    expect(find.text('移除 · local'), findsOneWidget);
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    Finder original(String includes) => find.byWidgetPredicate(
+      (w) => w is SelectableText && (w.data ?? '').contains(includes),
+    );
+    await _tap(tester, '匹配规则');
+    await _tap(tester, '当前草稿');
+    expect(original('local-*'), findsOneWidget);
+    await _tap(tester, '还原结果');
+    expect(original('new-*'), findsOneWidget);
+    await back();
+    await _tap(tester, '新编本');
+    expect(find.text('新增块'), findsOneWidget);
+    expect(find.text('移除块'), findsOneWidget);
+    await _tap(tester, '配置属性');
+    await _tap(tester, '当前草稿');
+    expect(original('"temperature": "0.1"'), findsOneWidget);
+    await _tap(tester, '还原结果');
+    expect(original('"temperature": "0.7"'), findsOneWidget);
+    await back();
+    await _tap(tester, '系统 · 块属性');
+    await _tap(tester, '还原结果');
+    expect(original('"token_budget": 128'), findsOneWidget);
+    expect(original('"role": "developer"'), findsOneWidget);
+    await back();
+    await _tap(tester, '系统 · 正文');
+    await _tap(tester, '当前草稿');
+    await tester.enterText(find.byType(EditableText).hitTestable().last, '定位词');
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一处匹配'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    await _tap(tester, '还原结果');
+    await tester.enterText(
+      find.byType(EditableText).hitTestable().last,
+      '新定位词',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 1'), findsOneWidget);
+    await back();
+    await back();
+    await back();
+    await _tap(tester, '整套还原到草稿');
+    expect(app.resolveAgent('a').promptProfiles.toJson(), local.toJson());
+    await _tap(tester, '保存');
+    final reopened = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(reopened.dispose);
+    expect(reopened.resolveAgent('a').promptProfiles.toJson(), bundle.toJson());
+    expect(reopened.resolveAgent('b').promptProfiles.toJson(), local.toJson());
+  });
+
+  testWidgets('合并对照保留草稿中的其他配置和开关，顺序变化能核对', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    const a = OxPromptProfile(id: 'a', name: '第一份'),
+        b = OxPromptProfile(id: 'b', name: '第二份');
+    const ar = OxProfileRule(profileId: 'a'),
+        br = OxProfileRule(profileId: 'b');
+    const local = OxPromptProfiles(
+      enabled: true,
+      profiles: [a, b],
+      rules: [ar, br],
+    );
+    const incoming = OxPromptProfiles(profiles: [b, a], rules: [br, ar]);
+    app.upsertAgent(
+      const OxAgentSummary(id: 'other', name: '编目', promptProfiles: local),
+    );
+    await _enter(tester, app, 'other');
+    await _tap(tester, '导入配置');
+    final raw = jsonEncode(incoming.toJson());
+    await tester.enterText(find.byType(EditableText).last, raw);
+    await _tap(tester, '应用到草稿');
+    await _tap(tester, '对照当前草稿');
+    expect(find.text('使用匹配规则  开启 → 关闭'), findsOneWidget);
+    expect(find.text('匹配规则'), findsOneWidget);
+    await _tap(tester, '配置列表顺序');
+    await _tap(tester, '还原结果');
+    expect(find.text('"b"\n"a"'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, '合并');
+    expect(find.text('与当前草稿一致'), findsOneWidget);
+    expect(find.text('配置列表顺序'), findsNothing);
+    expect(find.text('使用匹配规则  开启 → 关闭'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, '取消');
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).last)
+          .controller
+          .text,
+      raw,
+    );
+    expect(app.resolveAgent('other').promptProfiles.toJson(), local.toJson());
+  });
+
   testWidgets('旧文件可按原文合并，大于 16 MiB 的多字节草稿留在编辑页', (tester) async {
     final app = OxAppProviders();
     addTearDown(app.dispose);

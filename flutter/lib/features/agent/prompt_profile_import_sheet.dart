@@ -1,7 +1,13 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_document_comparison.dart';
+
+part 'prompt_profile_comparison.dart';
 
 String oxProfileRuleLabel(OxProfileRule rule) {
   if (rule.providerDefault) {
@@ -67,6 +73,20 @@ Future<OxPromptProfiles?> showOxPromptProfileImport(
                         ? '按导入设置，当前对话沿用已有的人设。'
                         : '按导入设置，当前对话匹配「${match.profile.name}」。',
                     style: t.typography.body,
+                  ),
+                  OxListTile(
+                    title: '对照当前草稿',
+                    showChevron: true,
+                    onTap: () => OxSheet.show<void>(
+                      sheet,
+                      title: '对照当前草稿',
+                      bodyHandlesScroll: true,
+                      child: _ProfileComparison(
+                        draft: draft,
+                        bundle: bundle,
+                        merged: merged,
+                      ),
+                    ),
                   ),
                   SizedBox(height: t.spacing.sm),
                 ],

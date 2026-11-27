@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
-import 'package:ox_chat/ox_chat.dart';
+import 'package:orionekox/core/widgets/ox_document_comparison.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
