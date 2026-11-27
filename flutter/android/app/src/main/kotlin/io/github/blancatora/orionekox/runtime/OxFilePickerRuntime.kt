@@ -80,6 +80,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openThemeJson", "saveThemeJson", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
+            "pickUbuntuArchive" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -298,7 +299,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     putExtra(Intent.EXTRA_TITLE, "orionekox.oxbak")
                 }
             }
-            "openOxBackup" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            "openOxBackup", "pickUbuntuArchive" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
@@ -396,6 +397,13 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     val value: Any = when (document) {
                         "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
                         "exportUbuntuFile" -> exchange.send(requireNotNull(outgoingFile), uri)
+                        "pickUbuntuArchive" -> {
+                            val release = OxUbuntuRelease.current()
+                            release.verifyDocument(activity, uri)
+                            val name = displayName(uri)?.let { File(it).name }?.take(200)
+                            mapOf("uri" to uri.toString(), "name" to name.orEmpty().ifBlank { release.filename },
+                                "release" to release.label)
+                        }
                         "openThemeJson" -> OxJavaMemoryFiles.copyBackup(activity, uri, MAX_THEME_BYTES.toLong())
                         "saveThemeJson", "saveTranscript" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
@@ -436,6 +444,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
+                                document == "pickUbuntuArchive" -> "UBUNTU_ARCHIVE_READ"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
                                 else -> "JAVA_MEMORY_READ"
                             },
@@ -444,6 +453,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"
+                                document == "pickUbuntuArchive" -> error.message ?: "无法读取 Ubuntu 归档，请重新选择"
                                 document == "openCharacterCard" || document == "saveCharacterCard" ->
                                     error.message ?: "无法完成角色卡文件操作"
                                 else -> error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆"

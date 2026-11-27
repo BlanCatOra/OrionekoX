@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../harness/harness_types.dart';
@@ -12,7 +13,7 @@ import 'ox_container_service.dart';
 /// 每次调用会抛 [MissingPluginException]，由 [OxContainerService] 统一
 /// 落到 error 状态并保留原因——不静默假装成功。
 class OxPlatformContainerChannel
-    with OxContainerCommandRunner, OxScopedContainerDiagnostics
+    with OxContainerCommandRunner, OxScopedContainerDiagnostics, OxContainerArchiveInstaller
     implements OxContainerChannel {
   OxPlatformContainerChannel({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel(OxContainerRuntime.channelName);
@@ -33,10 +34,27 @@ class OxPlatformContainerChannel
   Future<bool> install() async =>
       await _channel.invokeMethod<bool>('install') ?? false;
 
-  /// 取消安装。
-  ///
-  /// 原生没有真正的取消入口（`ensureInstalled` 一旦开始就跑到结束），
-  /// 平台侧会如实返回 false 并给出原因。这里不把它包装成「成功取消」。
+  @override
+  bool get supportsArchive => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<OxContainerArchive?> pickArchive() async {
+    const picker = MethodChannel('orionekox/file_picker');
+    final data = await picker.invokeMapMethod<String, String>('pickUbuntuArchive');
+    if (data == null) return null;
+    final uri = data['uri'];
+    final name = data['name'];
+    final release = data['release'];
+    if (uri == null || name == null || release == null) {
+      throw const FormatException('无法读取归档信息，请重新选择');
+    }
+    return (uri: uri, name: name, release: release);
+  }
+
+  @override
+  Future<bool> installArchive(OxContainerArchive archive) async =>
+      await _channel.invokeMethod<bool>('install', {'archiveUri': archive.uri}) ?? false;
+
   @override
   Future<void> cancelInstall() async {
     await _channel.invokeMethod<bool>('cancelInstall');

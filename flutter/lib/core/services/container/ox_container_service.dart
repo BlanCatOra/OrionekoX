@@ -49,6 +49,15 @@ abstract class OxContainerChannel {
   Future<String> diagnostics();
 }
 
+typedef OxContainerArchive = ({String uri, String name, String release});
+
+/// 选择已通过本机发行版校验的系统文档。
+mixin OxContainerArchiveInstaller {
+  bool get supportsArchive;
+  Future<OxContainerArchive?> pickArchive();
+  Future<bool> installArchive(OxContainerArchive archive);
+}
+
 /// 支持按页面取消的原生磁盘诊断。
 mixin OxScopedContainerDiagnostics {
   Future<String> diagnosticsFor(int owner);
@@ -153,6 +162,13 @@ class OxContainerService {
   /// 运行时是否在跑。
   bool get isRunning => _running;
 
+  OxContainerArchiveInstaller? get archiveInstaller {
+    final channel = _channel;
+    if (channel is! OxContainerArchiveInstaller) return null;
+    final installer = channel as OxContainerArchiveInstaller;
+    return installer.supportsArchive ? installer : null;
+  }
+
   /// 刷新状态、运行标志与诊断。
   ///
   /// 通道在离线、平台通道缺失或实现抛异常时不应让调用方崩溃：
@@ -183,12 +199,21 @@ class OxContainerService {
   }
 
   /// 安装。已在安装中时直接返回 false，不重复触发。
-  Future<bool> install({OxContainerRefreshScope? scope}) async {
+  Future<bool> install({
+    OxContainerRefreshScope? scope,
+    OxContainerArchive? archive,
+  }) async {
     if (_state.busy) return false;
     _state = OxContainerState.installing;
     _error = '';
     try {
-      final ok = await _channel.install();
+      final installer = archiveInstaller;
+      if (archive != null && installer == null) {
+        throw UnsupportedError('当前平台不支持从文件安装 Ubuntu');
+      }
+      final ok = archive == null
+          ? await _channel.install()
+          : await installer!.installArchive(archive);
       if (ok) {
         _state = OxContainerState.ready;
         await refresh(scope: scope);

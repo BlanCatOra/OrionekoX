@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -21,12 +22,17 @@ class ContainerManagePage extends StatefulWidget {
   State<ContainerManagePage> createState() => _ContainerManagePageState();
 }
 
+enum _ArchiveStep { checking, confirming }
+
 class _ContainerManagePageState extends State<ContainerManagePage> {
   /// 演示状态：仅在没有 providers 时使用。
   bool _demoRunning = true;
 
   /// 操作进行中，避免重复触发。
   bool _busy = false;
+  _ArchiveStep? _archiveStep;
+  bool _loaded = false;
+  String? _archiveError;
   final _refreshScope = OxContainerRefreshScope();
 
   @override
@@ -47,6 +53,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     if (service == null) return;
     await service.refresh(scope: _refreshScope);
     if (!mounted) return;
+    _loaded = true;
     if (installIfMissing && service.state == OxContainerState.none) {
       await _install();
     } else {
@@ -58,9 +65,49 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   Future<void> _install() async {
     final service = widget.providers?.containerService;
     if (service == null || _busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _archiveError = null;
+    });
     await service.install(scope: _refreshScope);
     if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _installFromFile() async {
+    final service = widget.providers?.containerService;
+    final installer = service?.archiveInstaller;
+    if (service == null || installer == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _archiveStep = _ArchiveStep.checking;
+      _archiveError = null;
+    });
+    try {
+      final archive = await installer.pickArchive();
+      if (!mounted || archive == null || ModalRoute.of(context)?.isCurrent == false) return;
+      if (service.state.usable || service.state.busy) return;
+      setState(() => _archiveStep = _ArchiveStep.confirming);
+      final confirmed = await OxDialog.confirm(
+        context,
+        title: '安装 Ubuntu Base？',
+        message: '${archive.name}\n${archive.release}\n已通过官方 SHA-256 校验。',
+        confirmLabel: '安装',
+      );
+      if (!mounted || !confirmed || service.state.usable || service.state.busy) return;
+      setState(() => _archiveStep = null);
+      await service.install(scope: _refreshScope, archive: archive);
+    } on PlatformException catch (error) {
+      _archiveError = error.message ?? '无法读取 Ubuntu 归档，请重新选择';
+    } catch (error) {
+      _archiveError = '无法读取 Ubuntu 归档：$error';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _archiveStep = null;
+        });
+      }
+    }
   }
 
   /// 取消安装。
@@ -112,7 +159,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     // 有真实服务时用它的状态，否则用演示状态。
     final state = service?.state ?? OxContainerState.ready;
     final running = service?.isRunning ?? _demoRunning;
-    final error = service?.error ?? '';
+    final error = _archiveError ?? service?.error ?? '';
     final diagnostics =
         service?.diagnostics ?? '磁盘占用 1.8 GB · Python 3.12 / Node 22 已就绪';
     final diskSize = RegExp(r'(?:^|; )size=([^;]+)').firstMatch(diagnostics)?.group(1);
@@ -177,9 +224,9 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                 children: [
                   if (state == OxContainerState.none)
                     OxButton(
-                      label: _busy ? '安装中…' : '安装容器',
+                      label: _busy && _archiveStep == null ? '安装中…' : '安装容器',
                       icon: Icons.download_rounded,
-                      busy: _busy,
+                      busy: _busy && _archiveStep == null,
                       onPressed: _busy ? null : _install,
                     ),
                   if (state == OxContainerState.installing)
@@ -190,9 +237,17 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                     ),
                   if (state == OxContainerState.error)
                     OxButton(
-                      label: _busy ? '重试中…' : '重试安装',
-                      busy: _busy,
+                      label: _busy && _archiveStep == null ? '重试中…' : '重试安装',
+                      busy: _busy && _archiveStep == null,
                       onPressed: _busy ? null : _install,
+                    ),
+                  if (_loaded && !state.usable && !state.busy && service?.archiveInstaller != null)
+                    OxButton(
+                      label: _archiveStep == _ArchiveStep.checking ? '核对归档…' : '从文件安装',
+                      icon: Icons.folder_open_outlined,
+                      tone: OxButtonTone.secondary,
+                      busy: _archiveStep == _ArchiveStep.checking,
+                      onPressed: _busy ? null : _installFromFile,
                     ),
                   if (state.usable)
                     OxButton(

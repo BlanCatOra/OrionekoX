@@ -1,6 +1,7 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +12,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,13 +51,6 @@ class OxContainerRuntime internal constructor(
                 "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/{version}/release",
             "aliyun" to
                 "https://mirrors.aliyun.com/ubuntu-cdimage/ubuntu-base/releases/{version}/release",
-        )
-
-        /** 版本 → 该版本在官方目录里真实存在的小版本号。 */
-        private val PATCH_OF = mapOf(
-            "20.04" to "20.04.5",
-            "22.04" to "22.04.5",
-            "24.04" to "24.04.5",
         )
     }
 
@@ -99,8 +92,9 @@ class OxContainerRuntime internal constructor(
                     return
                 }
                 // 安装是阻塞的（下载 + 解包），放到后台线程，不卡主线程。
+                val archive = call.argument<String>("archiveUri")?.let(Uri::parse)
                 Thread {
-                    val outcome = ensureInstalled()
+                    val outcome = ensureInstalled(archive)
                     mainHandler.post { result.success(outcome == "ready") }
                 }.start()
             }
@@ -318,7 +312,7 @@ class OxContainerRuntime internal constructor(
      *
      * 可重复调用；已就绪时直接返回。
      */
-    fun ensureInstalled(): String {
+    fun ensureInstalled(offlineArchive: Uri? = null): String {
         synchronized(installLock) {
             if (released.get()) return "error: 容器运行时已释放"
             if (isRootfsReady() && isProotAvailable()) {
@@ -338,7 +332,9 @@ class OxContainerRuntime internal constructor(
             try {
                 OxUbuntuArchive.recover(rootfsDir())
                 val tar = tarFile()
-                if (!tar.exists() || tar.length() < MIN_TAR_BYTES) {
+                if (offlineArchive != null) {
+                    importArchive(offlineArchive, tar)
+                } else if (!tar.exists() || tar.length() < MIN_TAR_BYTES) {
                     downloadWithFallback(tar)
                 }
                 if (!installing.get()) {
@@ -369,6 +365,10 @@ class OxContainerRuntime internal constructor(
                 state = STATE_READY
                 return "ready"
             } catch (t: Throwable) {
+                if (!installing.get() && !released.get()) {
+                    state = STATE_NONE
+                    return "cancelled"
+                }
                 state = STATE_ERROR
                 errorText = t.message ?: t.toString()
                 return "error: $errorText"
@@ -378,7 +378,7 @@ class OxContainerRuntime internal constructor(
         }
     }
 
-    /** 取消安装：只对下载阶段生效。 */
+    /** 请求取消；在读取归档或发布根目录之前检查。 */
     fun cancelInstall(): Boolean {
         if (!installing.get()) return false
         installing.set(false)
@@ -387,19 +387,18 @@ class OxContainerRuntime internal constructor(
 
     // ---------------------------------------------------------------- 下载
 
-    private fun rootfsUrl(version: String, arm64: Boolean): String {
-        val arch = if (arm64) "arm64" else "amd64"
-        val patch = PATCH_OF[version] ?: version
-        val base = MIRROR_BASE["official"]!!
-        var url = base
-            .replace("{version}", version)
-            .replace("{patch}", patch)
-            .replace("{arch}", arch)
-        if (!url.endsWith(".tar.gz")) {
-            if (!url.endsWith("/")) url += "/"
-            url += "ubuntu-base-$patch-base-$arch.tar.gz"
+    private fun importArchive(uri: Uri, dst: File) {
+        val partial = File(dst.parentFile, "${dst.name}.part")
+        try {
+            FileOutputStream(partial).use { out ->
+                OxUbuntuRelease.current().verifyDocument(context, uri, out) { !installing.get() || released.get() }
+                out.fd.sync()
+            }
+            if (!installing.get() || released.get()) throw InterruptedException("已取消")
+            if (!partial.renameTo(dst)) throw IllegalStateException("无法保存已校验的 Ubuntu 归档")
+        } finally {
+            partial.delete()
         }
-        return url
     }
 
     /**
@@ -409,14 +408,14 @@ class OxContainerRuntime internal constructor(
      * 每个源重试 [DOWNLOAD_RETRY] 次，全部失败才抛。
      */
     private fun downloadWithFallback(dst: File) {
-        val arm64 = isArm64()
+        val release = OxUbuntuRelease.current()
         val order = listOf("official", "tuna", "aliyun")
         val failures = StringBuilder()
 
         for (mirror in order) {
             if (!installing.get()) return
             val url = try {
-                rootfsUrlFor(mirror, arm64)
+                rootfsUrlFor(mirror, release)
             } catch (t: Throwable) {
                 failures.append("\n  $mirror: 无法拼 URL（${t.message}）")
                 continue
@@ -438,33 +437,18 @@ class OxContainerRuntime internal constructor(
         throw IllegalStateException("rootfs 下载失败：$failures")
     }
 
-    private fun rootfsUrlFor(mirror: String, arm64: Boolean): String {
-        val arch = if (arm64) "arm64" else "amd64"
-        val version = "22.04"
-        val patch = PATCH_OF[version] ?: version
-        val base = MIRROR_BASE[mirror] ?: MIRROR_BASE["official"]!!
-        var url = base
-            .replace("{version}", version)
-            .replace("{patch}", patch)
-            .replace("{arch}", arch)
-        if (!url.endsWith(".tar.gz")) {
-            if (!url.endsWith("/")) url += "/"
-            url += "ubuntu-base-$patch-base-$arch.tar.gz"
-        }
-        return url
+    private fun rootfsUrlFor(mirror: String, release: OxUbuntuRelease): String {
+        val base = MIRROR_BASE.getValue(mirror).replace("{version}", OxUbuntuRelease.SERIES)
+        return "$base/${release.filename}"
     }
 
     private fun archiveMatchesRelease(archive: File): Boolean {
-        val hash = MessageDigest.getInstance("SHA-256")
-        archive.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                hash.update(buffer, 0, n)
-            }
+        return try {
+            archive.inputStream().use { OxUbuntuRelease.current().verifyStream(it) }
+            true
+        } catch (_: IllegalArgumentException) {
+            false
         }
-        return OxUbuntuArchive.digest(hash.digest()) == OxUbuntuArchive.expectedDigest(isArm64())
     }
 
     private fun download(url: String, dst: File) {
@@ -507,11 +491,6 @@ class OxContainerRuntime internal constructor(
             partial.delete()
             conn.disconnect()
         }
-    }
-
-    private fun isArm64(): Boolean {
-        val abis = android.os.Build.SUPPORTED_ABIS
-        return abis.isNotEmpty() && abis[0].contains("arm64")
     }
 
     // ---------------------------------------------------------------- 修复

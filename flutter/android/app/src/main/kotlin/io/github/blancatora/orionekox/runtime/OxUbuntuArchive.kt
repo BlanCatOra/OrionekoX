@@ -20,14 +20,6 @@ internal object OxUbuntuArchive {
     private data class Link(val path: File, val target: File)
     private data class Mode(val path: File, val mode: Int, val mtime: Long)
 
-    fun expectedDigest(arm64: Boolean): String = if (arm64) {
-        "075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f"
-    } else {
-        "242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a"
-    }
-
-    fun digest(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
-
     fun hasShell(root: File): Boolean = sequenceOf("usr/bin/dash", "bin/sh")
         .map { File(root, it) }
         .any { it.isFile && it.canExecute() && it.length() > 0 }
