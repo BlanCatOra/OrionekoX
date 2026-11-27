@@ -44,17 +44,14 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
 
   OxAgentSummary? get _targetAgent {
     final p = widget.providers;
-    final id = widget.agentId;
-    return id == null
-        ? p?.currentAgent
-        : p?.agents.where((a) => a.id == id).firstOrNull;
+    return p?.activeAgentById(widget.agentId ?? p.currentAgentId);
   }
 
   String get _composedPrompt {
     final p = widget.providers;
     final agent = _targetAgent;
-    if (p != null && agent != null) {
-      return p.composeModularSystemPrompt(agent);
+    if (p != null) {
+      return agent == null ? '' : p.composeModularSystemPrompt(agent);
     }
     return _fallbackModules
         .where((m) => m.enabled && m.content.trim().isNotEmpty)
@@ -100,7 +97,13 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
       '自定义',
       ?existing?.category,
     };
-    final agent = _targetAgent;
+    final agent = agentId == null
+        ? _targetAgent
+        : widget.providers?.activeAgentById(agentId);
+    if (agentId != null && agent == null) {
+      OxToast.show(context, '此 Agent 已归档或移除');
+      return;
+    }
     final variables = agent == null
         ? const <String>['{{assistant_name}}', '{{user_nickname}}']
         : widget.providers!.promptVariablesForAgent(agent).keys;
@@ -108,7 +111,9 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     var saving = false;
     await OxSheet.show<void>(
       context,
-      title: existing == null ? '新增提示词模块' : '编辑模块 · ${existing.title}',
+      title: existing != null
+          ? '编辑模块 · ${existing.title}'
+          : (agentId == null ? '新增全局模块' : '新增模块 · ${agent!.name}'),
       child: OxModalControllers(
         create: () => <TextEditingController>[
           TextEditingController(text: existing?.title ?? ''),
@@ -345,12 +350,15 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
   Future<void> _openOxMdSheet() async {
     final t = OxThemeScope.of(context);
     final agent = _targetAgent;
-    final oxMd = agent == null
-        ? '# OX.md\n\n本机桌面工具、记忆系统（L0–L3）与 Agent 操控协议清单。'
-        : widget.providers!.buildAgentOxMdContext(agent);
+    final providers = widget.providers;
+    final harness = agent != null && providers?.agentUsesHarness(agent) == true;
+    final oxMd = agent == null ? '' : providers!.buildAgentOxMdContext(agent);
+    final empty = agent == null
+        ? '尚未选择 Agent'
+        : (harness ? '此会话的工具由 Harness 提供' : '此 Agent 当前没有可用的本机工具');
     await OxSheet.show<void>(
       context,
-      title: 'OX.md（Agent 应用操控协议）',
+      title: 'OX.md',
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 440),
         child: SingleChildScrollView(
@@ -366,29 +374,42 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   border: Border.all(color: t.colors.borderDefault),
                 ),
                 child: SelectableText(
-                  oxMd,
+                  oxMd.isEmpty ? empty : oxMd,
                   style: t.typography.mono.copyWith(
                     fontSize: t.typography.sp(11.8, max: 16.0),
                     height: 1.5,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              OxButton(
-                label: '复制 OX.md',
-                icon: Icons.copy_rounded,
-                tone: OxButtonTone.secondary,
-                expanded: true,
-                onPressed: () {
-                  unawaited(Clipboard.setData(ClipboardData(text: oxMd)));
-                  OxToast.show(context, '已复制 OX.md', tone: OxToastTone.success);
-                },
-              ),
+              if (oxMd.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                OxButton(
+                  label: '复制 OX.md',
+                  icon: Icons.copy_rounded,
+                  tone: OxButtonTone.secondary,
+                  expanded: true,
+                  onPressed: () => _copy(oxMd, '已复制 OX.md'),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _copy(String text, String successMessage) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on Exception {
+      if (mounted) {
+        OxToast.show(context, '无法写入剪贴板', tone: OxToastTone.error);
+      }
+      return;
+    }
+    if (mounted) {
+      OxToast.show(context, successMessage, tone: OxToastTone.success);
+    }
   }
 
   void _openPreviewSheet() {
@@ -418,16 +439,20 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   style: t.typography.body,
                 ),
               ),
+              if (composed.isNotEmpty) ...[
+                SizedBox(height: t.spacing.xs),
+                Text(
+                  '共 ${composed.characters.length} 字',
+                  style: t.typography.resolvedTimestamp,
+                ),
+              ],
               const SizedBox(height: 12),
               OxButton(
                 label: '复制合成提示词',
                 icon: Icons.copy_rounded,
                 tone: OxButtonTone.secondary,
                 expanded: true,
-                onPressed: () {
-                  unawaited(Clipboard.setData(ClipboardData(text: composed)));
-                  OxToast.show(context, '已复制系统提示词', tone: OxToastTone.success);
-                },
+                onPressed: composed.isEmpty ? null : () => _copy(composed, '已复制系统提示词'),
               ),
             ],
           ),
@@ -443,28 +468,25 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final sp = t.spacing;
     final modules = _modules;
     final agent = _targetAgent;
-    final enabledCount = modules.where((m) => m.enabled).length;
+    if (widget.agentId != null && agent == null) {
+      return const OxPageScaffold(
+        title: '人设与资料',
+        children: [Text('此 Agent 已归档或移除')],
+      );
+    }
+    final groups = <OxAgentSummary?>[
+      if (widget.agentId != null && agent != null) agent,
+      null,
+      if (widget.agentId == null && agent != null) agent,
+    ];
 
     return OxPageScaffold(
       title: '人设与资料',
-      subtitle: '全局系统提示词模块 · 已启用 $enabledCount/${modules.length} 项',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OxButton(
-            label: '预览',
-            tone: OxButtonTone.ghost,
-            size: OxButtonSize.compact,
-            onPressed: _openPreviewSheet,
-          ),
-          SizedBox(width: sp.xs),
-          OxButton(
-            label: '新增',
-            icon: Icons.add_rounded,
-            size: OxButtonSize.compact,
-            onPressed: () => _openModuleEditor(),
-          ),
-        ],
+      trailing: OxButton(
+        label: '预览',
+        tone: OxButtonTone.ghost,
+        size: OxButtonSize.compact,
+        onPressed: _openPreviewSheet,
       ),
       children: [
         OxCard(
@@ -488,17 +510,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               ),
               SizedBox(width: sp.sm),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('OX.md 实时协议文档', style: t.typography.cardTitle),
-                    const SizedBox(height: 2),
-                    Text(
-                      '查看当前自动生成的桌面工具、记忆系统与 Agent 操控清单',
-                      style: t.typography.bodyMuted,
-                    ),
-                  ],
-                ),
+                child: Text('OX.md 实时协议文档', style: t.typography.cardTitle),
               ),
               Icon(
                 Icons.chevron_right_rounded,
@@ -509,26 +521,18 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
           ),
         ),
         SizedBox(height: sp.md),
-        OxSectionHeader(
-          title: '全局模块',
-          trailing: OxBadge(label: '共 ${_composedPrompt.length} 字'),
-        ),
-        for (final module in modules) ...[
-          _moduleCard(context, module),
-          SizedBox(height: sp.sm),
-        ],
-        if (agent != null) ...[
+        for (final owner in groups) ...[
           OxSectionHeader(
-            title: '${agent.name} 的模块',
+            title: owner == null ? '全局模块' : '${owner.name} 的模块',
             trailing: OxButton(
-              label: '添加模块',
+              label: owner == null ? '新增' : '添加模块',
               tone: OxButtonTone.ghost,
               size: OxButtonSize.compact,
-              onPressed: () => _openModuleEditor(agentId: agent.id),
+              onPressed: () => _openModuleEditor(agentId: owner?.id),
             ),
           ),
-          for (final module in agent.promptModules) ...[
-            _moduleCard(context, module, agentId: agent.id),
+          for (final module in owner?.promptModules ?? modules) ...[
+            _moduleCard(context, module, agentId: owner?.id),
             SizedBox(height: sp.sm),
           ],
         ],

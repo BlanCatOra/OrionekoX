@@ -1159,7 +1159,9 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   String buildAgentOxMdContext(OxAgentSummary agent) {
-    if (!agent.allowsAppToolCalls) return '';
+    if (!agent.allowsAppToolCalls || agentUsesHarness(agent)) {
+      return '';
+    }
     return OxBuiltinTools.buildOxMdContext(
       registry: toolRegistry,
       disabledTools: agent.disabledTools,

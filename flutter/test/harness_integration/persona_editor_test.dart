@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -91,6 +93,87 @@ void main() {
       expect(find.textContaining('资料整理规则。'), findsOneWidget);
       expect(find.textContaining('默认内容。'), findsNothing);
       expect(providers.currentAgentId, 'main');
+    });
+
+    testWidgets('从指定 Agent 打开时，专属模块和添加入口排在全局模块之前', (tester) async {
+      providers.upsertAgent(const OxAgentSummary(id: 'library', name: '资料助手'));
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: 'library'));
+      final own = find.text('资料助手 的模块');
+      expect(tester.getTopLeft(own).dy, lessThan(tester.getTopLeft(find.text('全局模块')).dy));
+      await tester.tap(find.text('添加模块'));
+      await tester.pumpAndSettle();
+      expect(find.text('新增模块 · 资料助手'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(0), '馆藏资料');
+      await tester.enterText(find.byType(TextField).at(1), '保留馆藏编号。');
+      await tester.ensureVisible(find.text('保存模块'));
+      await tester.tap(find.text('保存模块'));
+      await tester.pumpAndSettle();
+      expect(providers.activeAgentById('library')!.promptModules.single.title, '馆藏资料');
+      expect(providers.promptModules.any((m) => m.title == '馆藏资料'), isFalse);
+    });
+
+    testWidgets('停用本机工具时协议预览有真实空态，归档后关闭原档案的编辑入口', (tester) async {
+      const agent = OxAgentSummary(id: 'library', name: '资料助手', toolPolicy: 'never');
+      providers.upsertAgent(agent);
+      providers.ensureBuiltinTools();
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
+      await tester.tap(find.text('OX.md 实时协议文档'));
+      await tester.pumpAndSettle();
+      expect(find.text('此 Agent 当前没有可用的本机工具'), findsOneWidget);
+      expect(find.text('复制 OX.md'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      providers.upsertAgent(agent.copyWith(archived: true));
+      await tester.pumpAndSettle();
+      expect(find.text('此 Agent 已归档或移除'), findsOneWidget);
+      expect(find.text('新增'), findsNothing);
+      expect(find.text('预览'), findsNothing);
+    });
+
+    testWidgets('Harness 预览显示工具来源', (tester) async {
+      const agent = OxAgentSummary(id: 'remote', name: '远端', harness: 'codex');
+      providers.upsertAgent(agent);
+      providers.ensureBuiltinTools();
+      expect(providers.buildAgentOxMdContext(agent), isEmpty);
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
+      await tester.tap(find.text('OX.md 实时协议文档'));
+      await tester.pumpAndSettle();
+      expect(find.text('此会话的工具由 Harness 提供'), findsOneWidget);
+      expect(find.text('复制 OX.md'), findsNothing);
+    });
+
+    testWidgets('系统完成剪贴板写入后才显示结果', (tester) async {
+      const agent = OxAgentSummary(id: 'local', name: '写作', systemPrompt: '写作测试。');
+      providers.upsertAgent(agent);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var response = Completer<void>();
+      final writes = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes.add((call.arguments as Map)['text'] as String);
+          await response.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+      final copy = find.text('复制合成提示词');
+      await tester.ensureVisible(copy);
+      await tester.tap(copy);
+      await tester.pump();
+      expect(writes.single, contains('写作测试。'));
+      expect(find.text('已复制系统提示词'), findsNothing);
+      response.completeError(PlatformException(code: 'clipboard_unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.text('无法写入剪贴板'), findsOneWidget);
+      expect(find.text('已复制系统提示词'), findsNothing);
+      response = Completer<void>();
+      await tester.tap(copy);
+      response.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('已复制系统提示词'), findsOneWidget);
     });
 
     testWidgets('新增模块写回 providers 且保留 Agent 其他字段', (tester) async {

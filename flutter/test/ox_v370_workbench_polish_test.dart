@@ -98,7 +98,6 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('共 '), findsOneWidget);
       expect(find.textContaining('OX.md'), findsWidgets);
 
       // 点击首个提示词模块卡片弹出抽屉并包含动态变量插入按钮
@@ -112,6 +111,8 @@ void main() {
 
       await tester.tap(find.text('预览'));
       await tester.pumpAndSettle();
+      final prompt = providers.composeModularSystemPrompt(providers.currentAgent);
+      expect(find.text('共 ${prompt.characters.length} 字'), findsOneWidget);
       expect(find.text('复制合成提示词'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
