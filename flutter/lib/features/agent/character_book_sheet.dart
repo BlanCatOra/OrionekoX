@@ -11,12 +11,16 @@ class CharacterBookTile extends StatelessWidget {
     required this.pausedEntries,
     this.onChanged,
     this.onEntryChanged,
+    this.sourceAction,
+    this.onManageSource,
   });
   final OxCharacterBook book;
   final bool enabled;
   final Set<int> pausedEntries;
   final Future<bool> Function(bool value)? onChanged;
   final Future<bool> Function(int index, bool enabled)? onEntryChanged;
+  final String? sourceAction;
+  final Future<void> Function()? onManageSource;
 
   @override
   Widget build(BuildContext context) => OxListTile(
@@ -28,17 +32,21 @@ class CharacterBookTile extends StatelessWidget {
       if (enabled) '已启用' else '未启用',
     ].join(' · '),
     showChevron: true,
-    onTap: () => OxSheet.show<void>(
-      context,
-      title: book.name == '角色书' ? book.name : '角色书 · ${book.name}',
-      child: _BookEntries(
-        book: book,
-        enabled: enabled,
-        pausedEntries: pausedEntries,
-        onChanged: onChanged,
-        onEntryChanged: onEntryChanged,
-      ),
-    ),
+    onTap: () async {
+      final manage = await OxSheet.show<bool>(
+        context,
+        title: book.name == '角色书' ? book.name : '角色书 · ${book.name}',
+        child: _BookEntries(
+          book: book,
+          enabled: enabled,
+          pausedEntries: pausedEntries,
+          onChanged: onChanged,
+          onEntryChanged: onEntryChanged,
+          sourceAction: sourceAction,
+        ),
+      );
+      if (manage == true && context.mounted) await onManageSource?.call();
+    },
   );
 }
 
@@ -49,12 +57,14 @@ class _BookEntries extends StatefulWidget {
     required this.pausedEntries,
     required this.onChanged,
     required this.onEntryChanged,
+    required this.sourceAction,
   });
   final OxCharacterBook book;
   final bool enabled;
   final Set<int> pausedEntries;
   final Future<bool> Function(bool)? onChanged;
   final Future<bool> Function(int, bool)? onEntryChanged;
+  final String? sourceAction;
 
   @override
   State<_BookEntries> createState() => _BookEntriesState();
@@ -142,6 +152,15 @@ class _BookEntriesState extends State<_BookEntries> {
                     '按最近 ${book.scanDepth} 条对话正文匹配，角色书预算约 ${book.tokenBudget} token。',
                     style: t.typography.bodyMuted,
                   ),
+                  if (widget.sourceAction case final label?)
+                    OxListTile(
+                      title: label,
+                      leading: const Icon(Icons.folder_open_outlined),
+                      showChevron: true,
+                      onTap: _saving
+                          ? null
+                          : () => Navigator.pop(context, true),
+                    ),
                   if (_failed) Text('开关未保存，请重试。', style: t.typography.body),
                   if (book.entries.isEmpty)
                     Text('这本角色书没有条目。', style: t.typography.body),

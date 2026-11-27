@@ -21,22 +21,28 @@ String _label(String text) =>
     text.characters.take(80).toString().replaceAll(RegExp(r'\s+'), ' ');
 
 class OxCharacterBookEntry {
-  OxCharacterBookEntry(this.index, Map row)
-    : name = _text(row['name']),
-      comment = _text(row['comment']),
-      body = _text(row['content']),
-      keys = _keys(row['keys']),
-      secondaryKeys = _keys(row['secondary_keys']),
-      enabled = row['enabled'] == true,
-      constant = row['constant'] == true,
-      selective = row['selective'] == true,
-      caseSensitive = row['case_sensitive'] == true,
-      usesRegex = row['use_regex'] == true,
-      position = _text(row['position']),
-      order = _integer(row['insertion_order'], 0),
-      priority = _integer(row['priority'], 0);
+  OxCharacterBookEntry(
+    this.index,
+    Map row, {
+    this.retainedReason,
+    this.standalone = false,
+  }) : name = _text(row['name']),
+       comment = _text(row['comment']),
+       body = _text(row['content']),
+       keys = _keys(row['keys']),
+       secondaryKeys = _keys(row['secondary_keys']),
+       enabled = row['enabled'] == true,
+       constant = row['constant'] == true,
+       selective = row['selective'] == true,
+       caseSensitive = row['case_sensitive'] == true,
+       usesRegex = row['use_regex'] == true,
+       position = _text(row['position']),
+       order = _integer(row['insertion_order'], 0),
+       priority = _integer(row['priority'], 0);
 
   final int index, order, priority;
+  final String? retainedReason;
+  final bool standalone;
   final String name, comment, body, position;
   final List<String> keys, secondaryKeys;
   final bool enabled, constant, selective, caseSensitive, usesRegex;
@@ -46,11 +52,13 @@ class OxCharacterBookEntry {
   bool get afterCharacter => position == 'after_char';
 
   String? get inactiveReason {
-    if (!enabled) return '原卡已停用';
-    if (usesRegex) return '正则条目，仅随卡保存';
-    if (body.startsWith('@@')) return '带有 V3 装饰指令，仅随卡保存';
+    if (!enabled) return standalone ? '原书已停用' : '原卡已停用';
+    if (retainedReason != null) return retainedReason;
+    final retained = standalone ? '仅随书保存' : '仅随卡保存';
+    if (usesRegex) return '正则条目，$retained';
+    if (body.startsWith('@@')) return '带有 V3 装饰指令，$retained';
     if (!const {'', 'before_char', 'after_char'}.contains(position)) {
-      return '未支持的插入位置，仅随卡保存';
+      return '未支持的插入位置，$retained';
     }
     if (body.isEmpty) return '正文为空';
     if (!constant && keys.isEmpty) return '缺少关键词';
@@ -91,16 +99,27 @@ class OxCharacterBook {
     }
   }
 
-  static OxCharacterBook? read(Object? data) {
+  static OxCharacterBook? read(
+    Object? data, {
+    String fallbackName = '角色书',
+    Map<int, String> retainedReasons = const {},
+    bool standalone = false,
+  }) {
     if (data is! Map || data['entries'] is! List) return null;
     final rows = data['entries'] as List;
     return OxCharacterBook._(
-      _text(data['name']).isEmpty ? '角色书' : _text(data['name']),
+      _text(data['name']).isEmpty ? fallbackName : _text(data['name']),
       _integer(data['scan_depth'], 2).clamp(0, 0x7fffffff),
       _integer(data['token_budget'], 2048).clamp(0, 0x7fffffff),
       [
         for (final (index, row) in rows.indexed)
-          if (row is Map) OxCharacterBookEntry(index, row),
+          if (row is Map)
+            OxCharacterBookEntry(
+              index,
+              row,
+              retainedReason: retainedReasons[index],
+              standalone: standalone,
+            ),
       ],
     );
   }

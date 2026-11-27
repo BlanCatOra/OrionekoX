@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
+import 'package:orionekox/features/agent/standalone_book_sheet.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -39,6 +40,20 @@ class AgentDetailPage extends StatefulWidget {
 
 class _AgentDetailPageState extends State<AgentDetailPage> {
   bool _exportingCard = false;
+  bool _managingBook = false;
+
+  Future<void> _manageBook(OxAgentSummary owner) async {
+    if (_managingBook) return;
+    _managingBook = true;
+    try {
+      final app = providers!;
+      await manageStandaloneBook(context, app, owner, stillHere: () =>
+          mounted && (widget.agentId ?? app.currentAgentId) == owner.id &&
+          app.activeAgentById(owner.id) != null);
+    } finally {
+      _managingBook = false;
+    }
+  }
 
   Future<void> _exportCard(OxAppProviders app, String id) async {
     if (_exportingCard) return;
@@ -411,12 +426,26 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
               if (targetAgent?.characterBook case final book?)
                 CharacterBookTile(
                   book: book,
-                  enabled: targetAgent!.characterBookEnabled,
-                  pausedEntries: targetAgent.pausedCharacterBookEntries,
+                  enabled: targetAgent!.activeBookEnabled,
+                  pausedEntries: targetAgent.pausedBookEntries,
+                  sourceAction: targetAgent.standaloneBook == null
+                      ? '导入独立角色书'
+                      : '管理独立角色书',
+                  onManageSource: () => _manageBook(targetAgent),
                   onEntryChanged: (index, value) => providers!
                       .saveCharacterBookEntryUse(targetAgent, index, value),
                   onChanged: (value) =>
                       providers!.saveCharacterBookUse(targetAgent, value),
+                )
+              else if (providers != null && targetAgent != null)
+                OxListTile(
+                  title: '角色书',
+                  subtitle: targetAgent.standaloneBook == null
+                      ? '从 JSON 导入独立角色书'
+                      : '当前独立角色书无法读取，点击管理',
+                  leading: const Icon(Icons.menu_book_outlined),
+                  showChevron: true,
+                  onTap: () => _manageBook(targetAgent),
                 ),
               if (providers != null && targetAgent != null)
                 OxListTile(

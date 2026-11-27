@@ -123,7 +123,7 @@ abstract final class OxWorkspaceDocuments {
     return edited.replaceAll(RegExp(r'(?<!\r)\n'), ending);
   }
 
-  static Future<OxWorkspaceFile?> open() async {
+  static Future<OxWorkspaceFile?> open({List<String>? extensions}) async {
     if (defaultTargetPlatform == TargetPlatform.android) {
       final data = await _channel.invokeMapMethod<String, Object?>(
         'openWorkspaceText',
@@ -141,6 +141,7 @@ abstract final class OxWorkspaceDocuments {
     }
     final paths = await _channel.invokeListMethod<String>('pickFiles', {
       'allowMultiple': false,
+      'extensions': ?extensions,
     });
     final path = paths?.firstOrNull;
     if (path == null) return null;

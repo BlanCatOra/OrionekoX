@@ -1,5 +1,6 @@
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/agents/ox_character_book.dart';
+import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/agents/ox_profile_delivery.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
@@ -493,6 +494,7 @@ class OxAgentSummary {
     this.characterCardJson = '',
     this.characterBookEnabled = false,
     this.pausedCharacterBookEntries = const {},
+    this.standaloneBook,
     this.promptModules = const <OxPromptModule>[],
     this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
@@ -532,9 +534,23 @@ class OxAgentSummary {
 
   /// 此 Agent 暂停的原卡条目序号，从零开始。
   final Set<int> pausedCharacterBookEntries;
+  final OxAgentBookAttachment? standaloneBook;
+
+  bool get activeBookEnabled => standaloneBook?.enabled ?? characterBookEnabled;
+  Set<int> get pausedBookEntries => standaloneBook?.paused ?? pausedCharacterBookEntries;
+
+  bool sameBookSource(OxAgentSummary other) {
+    if (id != other.id || characterCardJson != other.characterCardJson) return false;
+    final source = standaloneBook?.source;
+    final otherSource = other.standaloneBook?.source;
+    return source == null || otherSource == null
+        ? source == otherSource
+        : source.sameFile(otherSource);
+  }
 
   static final _books = Expando<({OxCharacterBook? book})>();
   OxCharacterBook? get characterBook {
+    if (standaloneBook case final attached?) return attached.source.book;
     if (characterCardJson.isEmpty) return null;
     final cached = _books[this] ??= (
       book: OxCharacterBook.fromStored(characterCardJson),
@@ -613,6 +629,8 @@ class OxAgentSummary {
     String? systemPrompt,
     bool? characterBookEnabled,
     Set<int>? pausedCharacterBookEntries,
+    OxAgentBookAttachment? standaloneBook,
+    bool removeStandaloneBook = false,
     List<OxPromptModule>? promptModules,
     OxPromptProfiles? promptProfiles,
     Set<String>? disabledTools,
@@ -649,6 +667,7 @@ class OxAgentSummary {
       characterBookEnabled: characterBookEnabled ?? this.characterBookEnabled,
       pausedCharacterBookEntries:
           pausedCharacterBookEntries ?? this.pausedCharacterBookEntries,
+      standaloneBook: removeStandaloneBook ? null : standaloneBook ?? this.standaloneBook,
       disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
@@ -682,6 +701,7 @@ class OxAgentSummary {
     'systemPrompt': systemPrompt,
     if (characterCardJson.isNotEmpty) 'characterCardJson': characterCardJson,
     if (characterBookEnabled) 'characterBookEnabled': true,
+    if (standaloneBook != null) 'standaloneBook': standaloneBook!.toJson(),
     if (pausedCharacterBookEntries.isNotEmpty)
       'pausedCharacterBookEntries': (pausedCharacterBookEntries.toList()..sort()),
     if (!promptProfiles.isEmpty || promptProfiles.unreadable != null)
@@ -729,6 +749,7 @@ class OxAgentSummary {
       systemPrompt: _readString(json, 'systemPrompt'),
       promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
       characterBookEnabled: json['characterBookEnabled'] == true,
+      standaloneBook: OxAgentBookAttachment.restore(json['standaloneBook']),
       pausedCharacterBookEntries: paused is List
           ? Set.unmodifiable(paused.whereType<int>().where((i) => i >= 0))
           : const {},
@@ -1581,7 +1602,7 @@ class OxAppProviders extends ChangeNotifier {
     bool desktopPet = false,
     List<String>? characterBookConversation,
   }) {
-    final book = agent.characterBookEnabled && !desktopPet && !workflowTools
+    final book = agent.activeBookEnabled && !desktopPet && !workflowTools
         ? agent.characterBook
         : null;
     final startContext = promptProfileContext(agent, model: model);
@@ -1596,7 +1617,7 @@ class OxAppProviders extends ChangeNotifier {
         ? book.match(
             characterBookConversation,
             variables,
-            pausedEntries: agent.pausedCharacterBookEntries,
+            pausedEntries: agent.pausedBookEntries,
           )
         : null;
     final modules = <({String text, List<String> notes, bool desktop})>[];
@@ -1710,15 +1731,15 @@ class OxAppProviders extends ChangeNotifier {
           .toList();
       final useBook =
           book != null &&
-          current.characterBookEnabled &&
-          current.characterCardJson == agent.characterCardJson &&
+          current.activeBookEnabled &&
+          current.sameBookSource(agent) &&
           const {'chat', 'voice', 'tool'}.contains(source);
       var lore = const OxCharacterBookMatch([], 0);
       if (useBook) {
-        final paused = current.pausedCharacterBookEntries;
+        final paused = current.pausedBookEntries;
         final sameSelection = setEquals(
           paused,
-          agent.pausedCharacterBookEntries,
+          agent.pausedBookEntries,
         );
         // 工具跟进沿用发起时的扫描正文；期间暂停的条目立即退出，恢复从下一轮起生效。
         lore =
@@ -1729,7 +1750,7 @@ class OxAppProviders extends ChangeNotifier {
               variables,
               pausedEntries: sameSelection
                   ? paused
-                  : {...agent.pausedCharacterBookEntries, ...paused},
+                  : {...agent.pausedBookEntries, ...paused},
             );
       }
       final bookSources = lore.sources;
@@ -3726,11 +3747,14 @@ class OxAppProviders extends ChangeNotifier {
         () => _saveAgentLocked(original.id, (current) {
           if (current == null ||
               current.archived ||
-              current.characterCardJson != original.characterCardJson ||
+              !current.sameBookSource(original) ||
               (enabled && current.characterBook?.canUse != true)) {
             return null;
           }
-          return current.copyWith(characterBookEnabled: enabled);
+          final attached = current.standaloneBook;
+          return attached == null
+              ? current.copyWith(characterBookEnabled: enabled)
+              : current.copyWith(standaloneBook: attached.copyWith(enabled: enabled));
         }),
       );
 
@@ -3742,21 +3766,42 @@ class OxAppProviders extends ChangeNotifier {
     () => _saveAgentLocked(original.id, (current) {
       if (current == null ||
           current.archived ||
-          current.characterCardJson != original.characterCardJson ||
+          !current.sameBookSource(original) ||
           current.characterBook?.entries.any(
                 (entry) => entry.index == index && entry.inactiveReason == null,
               ) != true) {
         return null;
       }
-      final paused = {...current.pausedCharacterBookEntries};
+      final paused = {...current.pausedBookEntries};
       if (enabled) {
         paused.remove(index);
       } else {
         paused.add(index);
       }
-      return current.copyWith(
-        pausedCharacterBookEntries: Set.unmodifiable(paused),
-      );
+      final next = Set<int>.unmodifiable(paused);
+      final attached = current.standaloneBook;
+      return attached == null
+          ? current.copyWith(pausedCharacterBookEntries: next)
+          : current.copyWith(standaloneBook: attached.copyWith(paused: next));
+    }),
+  );
+
+  Future<bool> replaceStandaloneBook(
+    OxAgentSummary original,
+    OxStandaloneBookSource? source,
+  ) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(original.id, (current) {
+      if (current == null || current.archived || !current.sameBookSource(original) ||
+          current.activeBookEnabled != original.activeBookEnabled ||
+          !setEquals(current.pausedBookEntries, original.pausedBookEntries)) {
+        return null;
+      }
+      final attached = current.standaloneBook;
+      if (source == null) return attached == null ? null : current.copyWith(removeStandaloneBook: true);
+      final book = source.book;
+      if (book == null) return null;
+      if (attached != null && attached.source.sameFile(source)) return current;
+      return current.copyWith(standaloneBook: OxAgentBookAttachment(source, enabled: book.canUse));
     }),
   );
 

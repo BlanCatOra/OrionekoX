@@ -18,4 +18,12 @@
 
 正则条目、V3 装饰指令和自定义插入位置在条目列表标为「仅随卡保存」。检索只扫描对话正文。重新导出角色卡会携带原角色书及可迁移的扩展资料。通过 Harness 聊天时，命中设定发生变化会沿用宿主已有的系统提示词更新和历史重放流程。[Character Card V2](https://github.com/malfoyslastname/character-card-spec-v2/blob/main/spec_v2.md) · [Character Card V3](https://github.com/kwaroran/character-card-spec-v3/blob/main/SPEC_V3.md#lorebook-fields)
 
+## 为已有 Agent 导入独立角色书
+
+在「Agent 资料 → 角色书」选择 JSON。如果已有角色书，打开后点「导入独立角色书」或「管理独立角色书 → 更换独立角色书」。确认页显示文件名、书名和可用于聊天的条数。点「导入并启用」后，普通聊天与提示词预览使用新书。每个 Agent 同时使用一本。移除独立书后，卡内角色书恢复原有的整本和单条开关。
+
+支持标准 Character Book 对象、CCv3 的 `lorebook_v3` 封装，以及 SillyTavern 的原生 World Info JSON。文件上限为 4 MiB。World Info 的普通关键词、常驻条目、辅助词 AND ANY 和角色设定前后的位置使用 Ox 的角色书匹配规则。使用正则、低于 100% 的启用概率、分组、计时或未支持位置的词条仅供查阅。SillyTavern 单独配置在应用中的全局搜索偏好不会随 JSON 导入。[CCv3 Lorebook](https://github.com/kwaroran/character-card-spec-v3/blob/main/SPEC_V3.md#lorebook-fields) · [SillyTavern World Info](https://docs.sillytavern.app/usage/core-concepts/worldinfo/)
+
+「管理独立角色书 → 导出独立角色书」可另存导入的原文件，保留原始字段、换行和 UTF-8 BOM。导出角色卡时仍使用角色卡自带的角色书。
+
 从 Operit 或 Operit2 迁移一组角色、标签或角色库时，可使用备份页的专用入口。[Operit 数据导入](operit-import.md)
