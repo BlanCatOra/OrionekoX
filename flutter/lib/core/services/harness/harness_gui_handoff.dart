@@ -64,10 +64,12 @@ class OxGuiShare {
     required this.after,
     required this.expiresIn,
     this.recentMessageCount = 0,
+    this.supportsAttachment = false,
   });
 
   final String id, title, harness, model, receipt;
   final int after, expiresIn, recentMessageCount;
+  final bool supportsAttachment;
 
   static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
   static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -100,6 +102,7 @@ class OxGuiShare {
         after: after,
         expiresIn: expiresIn,
         recentMessageCount: _guiRecentCount(raw['recent_message_count']),
+        supportsAttachment: raw['supports_attachments'] == true,
       );
     }
     throw const OxHarnessException('主机返回的共享对话无效。');
@@ -200,6 +203,11 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       'gui_share_limit' => '当前项目共享的对话已达上限。',
       'continuation_changed' => '主机已有更新，请刷新对话后再发送。',
       'session_busy' => '主机正在处理上一轮，请稍候。',
+      'gui_attachment_busy' => '主机正在接收附件，请稍候重试。',
+      'gui_attachment_invalid' => '附件校验失败，请重新选择。',
+      'gui_attachment_storage' => '电脑无法保存附件。请检查项目目录和剩余空间后重试。',
+      'gui_attachment_timeout' => '附件传输超时，可以重试同一轮。',
+      'gui_attachment_too_large' => '每次可以附上一个不超过 16 MiB 的文件。',
       _ => switch (status) {
         404 => '主机尚无可用的聊天接续入口。',
         409 => '当前会话已有更新或正在处理，请刷新后重试。',
@@ -405,6 +413,8 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    OxHarnessAttachment? attachment,
+    Directory? staging,
   }) async {
     _checkGuiReceiver(config, share);
     if (!_validGuiCursor(after) ||
@@ -413,20 +423,43 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         utf8.encode(jsonEncode(text)).length > 512 * 1024) {
       throw const OxHarnessException('请核对消息和共享对话后重试。');
     }
+    if (attachment != null) {
+      if (!share.supportsAttachment) {
+        throw const OxHarnessException('更新电脑端后即可在这里发送附件。');
+      }
+      if (staging == null) {
+        throw const OxHarnessException('附件暂存目录未就绪。');
+      }
+      if (attachment.bytes > OxHarnessAttachment.imageLimit) {
+        throw const OxHarnessException('每次可以附上一个不超过 16 MiB 的文件。');
+      }
+      attachment.verifyOwnership(owner: share.id, rowId: turnId);
+    }
     final client = HttpClient()..connectionTimeout = connectTimeout;
+    File? staged;
     try {
+      if (attachment != null) {
+        staged = await attachment.stage(
+          staging!,
+          checkCancelled: call.throwIfCancelled,
+        );
+      }
       final response = await _open(
         client,
         config,
         '/v1/sessions/${share.id}/gui-continuations',
         'POST',
-        requestReadTimeout,
+        attachment == null ? requestReadTimeout : uploadReadTimeout,
         body: {
           'receipt': share.receipt,
           'turn_id': turnId,
           'after': after,
           'text': text,
+          if (attachment != null) 'attachment': attachment.toManifest(),
         },
+        upload: staged == null
+            ? null
+            : (file: staged, bytes: attachment!.bytes),
         call: call,
         followRedirects: false,
       );
@@ -488,6 +521,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       throw const OxHarnessException('等待主机回复超时，可以重试同一轮。');
     } finally {
       client.close(force: true);
+      if (staged != null && await staged.exists()) await staged.delete();
     }
   }
 

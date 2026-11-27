@@ -6,6 +6,9 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_gui_drafts.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/settings/ox_data_usage.dart'
+    show formatBytes;
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_motion/ox_motion.dart';
 
@@ -48,11 +51,14 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   OxGuiShare? _share;
   List<OxHarnessContinuation> _turns = const [];
   List<OxGuiRecentMessage> _recentMessages = const [];
-  Timer? _recentExpiry;
+  Timer? _shareExpiry;
   bool _recentOpen = false;
   int _nextAfter = 0;
   int? _sendAfter;
   OxGuiHandoffSubmission? _submission;
+  OxGuiDraftAttachment? _attachment;
+  Object? _picker;
+  bool _shareUnavailable = false;
   DateTime? _sharesReadAt, _draftUntil;
   String? _draftScope;
   Timer? _draftTimer;
@@ -70,6 +76,14 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   bool get _busy => _call != null;
   bool get _remoteRunning => _turns.lastOrNull?.status == 'running';
   bool get _retry => _submission != null && !_sent;
+  bool get _shareAvailable =>
+      !_shareUnavailable && _draftUntil?.isAfter(DateTime.now()) == true;
+  bool get _canEditAttachment =>
+      _share?.supportsAttachment == true &&
+      _shareAvailable &&
+      !_busy &&
+      _picker == null &&
+      _submission == null;
 
   @override
   void initState() {
@@ -90,7 +104,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     widget.providers.removeListener(_configurationChanged);
     _flushDraft();
     _detach();
-    _clearRecent();
+    _shareExpiry?.cancel();
+    _picker = null;
     _input.dispose();
     _timeline.dispose();
     super.dispose();
@@ -102,9 +117,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         state == AppLifecycleState.paused) {
       _flushDraft(report: true);
     } else if (state == AppLifecycleState.resumed &&
-        _recentMessages.isNotEmpty &&
-        _draftUntil?.isAfter(DateTime.now()) != true) {
-      setState(_clearRecent);
+        _share != null &&
+        !_shareUnavailable &&
+        !_shareAvailable) {
+      _expireShare();
     }
   }
 
@@ -130,7 +146,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _draftTimer = null;
     if (!_draftChanged || _submission != null) return;
     try {
-      _saveDraft((text: _input.text, submission: null));
+      _saveDraft((
+        text: _input.text,
+        submission: null,
+        attachment: _attachment,
+      ));
     } on Exception catch (error) {
       if (report && mounted) {
         setState(() {
@@ -154,6 +174,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _share = null;
     _draftScope = null;
     _draftUntil = null;
+    _shareExpiry?.cancel();
+    _shareExpiry = null;
+    _shareUnavailable = false;
+    _attachment = null;
+    _picker = null;
     _draftChanged = false;
     _turns = const [];
     _clearRecent();
@@ -167,23 +192,50 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   }
 
   void _clearRecent() {
-    _recentExpiry?.cancel();
-    _recentExpiry = null;
     _recentMessages = const [];
     _recentOpen = false;
   }
 
   void _showRecent(List<OxGuiRecentMessage> rows) {
-    final remaining = _draftUntil?.difference(DateTime.now()) ?? Duration.zero;
-    if (rows.isEmpty || remaining <= Duration.zero) {
+    if (rows.isEmpty || !_shareAvailable) {
       _clearRecent();
       return;
     }
-    _recentExpiry?.cancel();
     _recentMessages = rows;
-    _recentExpiry = Timer(remaining, () {
-      if (mounted) setState(_clearRecent);
+  }
+
+  void _expireShare() {
+    if (!mounted) return;
+    setState(() {
+      _detach();
+      _invalidateShare();
+      _notice = '这条共享对话已到期，请回到列表。';
     });
+  }
+
+  void _invalidateShare() {
+    if (_share == null) return;
+    _shareExpiry?.cancel();
+    _shareUnavailable = true;
+    _sendAfter = null;
+    _picker = null;
+    _clearRecent();
+    if (_attachment != null) {
+      _forgetAttachment();
+      _clearSubmission();
+    }
+  }
+
+  void _forgetAttachment() {
+    final attachment = _attachment;
+    if (attachment == null) return;
+    _attachment = null;
+    try {
+      _saveDraft((text: _input.text, submission: null, attachment: null));
+    } on Exception {
+      widget.providers.guiHandoffDrafts.discardAttachment(attachment);
+      _draftChanged = true;
+    }
   }
 
   void _showShareList() {
@@ -313,7 +365,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     } on Exception catch (error) {
       if (_current(call)) {
         setState(() {
-          if (error is OxGuiShareAccessDenied) _clearRecent();
+          if (error is OxGuiShareAccessDenied) _invalidateShare();
           _notice = error is OxHarnessException ? error.message : fallback;
         });
       }
@@ -371,7 +423,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       );
       _input.text = draft?.text ?? '';
       _submission = draft?.submission;
+      _attachment = draft?.attachment;
     });
+    _shareExpiry?.cancel();
+    _shareExpiry = Timer(_draftUntil!.difference(DateTime.now()), _expireShare);
     await _refreshHistory();
     if (mounted && identical(_share, share) && draftUnavailable) {
       setState(() => _notice ??= '无法读取这条对话的本机草稿。');
@@ -380,7 +435,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   Future<void> _refreshHistory() async {
     final share = _share;
-    if (_busy || share == null) return;
+    if (_busy || share == null || !_shareAvailable) return;
     setState(() => _sendAfter = null);
     await _request(
       (config, call) => _readHistory(config, share, call, after: _nextAfter),
@@ -443,6 +498,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     if (match != null && match.isTerminal) {
       if (match.status == 'completed') {
         _input.clear();
+        _forgetAttachment();
       } else {
         _notice = '电脑上的本轮未完成，已保留输入。';
       }
@@ -462,10 +518,83 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _flushDraft();
   }
 
+  Future<void> _pickAttachment() async {
+    final scope = _draftScope;
+    if (!_canEditAttachment || scope == null) return;
+    final picker = Object();
+    final drafts = widget.providers.guiHandoffDrafts;
+    bool active() => mounted && identical(_picker, picker) && _shareAvailable;
+    FocusScope.of(context).unfocus();
+    setState(() => _picker = picker);
+    OxGuiDraftAttachment? copy;
+    try {
+      final result = await OxFilePickerService().pickFiles(
+        allowMultiple: false,
+      );
+      if (!active() || result.outcome == OxPickOutcome.cancelled) return;
+      if (result.files.singleOrNull case final picked?
+          when result.outcome == OxPickOutcome.selected) {
+        copy = await drafts.copyAttachment(scope, picked, active: active);
+        if (!active()) return;
+        _saveDraft((text: _input.text, submission: null, attachment: copy));
+        setState(() {
+          _attachment = copy;
+          _notice = null;
+        });
+        copy = null;
+      } else {
+        setState(() {
+          _notice = switch (result.outcome) {
+            OxPickOutcome.permissionDenied => '未获得文件读取权限。',
+            OxPickOutcome.overSizeLimit => '单个附件最大为 16 MiB。',
+            _ => '无法选择附件，请重试。',
+          };
+        });
+      }
+    } on Exception catch (error) {
+      if (active()) {
+        setState(() {
+          _notice = error is FormatException
+              ? error.message
+              : '无法保存所选附件，请检查本机存储。';
+        });
+      }
+    } finally {
+      if (copy case final unused?) drafts.discardAttachment(unused);
+      if (mounted && identical(_picker, picker)) {
+        setState(() => _picker = null);
+      }
+    }
+  }
+
+  void _removeAttachment() {
+    if (!_canEditAttachment) return;
+    try {
+      _saveDraft((text: _input.text, submission: null, attachment: null));
+      setState(() {
+        _attachment = null;
+        _notice = null;
+      });
+    } on Exception {
+      setState(() => _notice = '无法更新本机草稿，请检查存储后重试。');
+    }
+  }
+
   Future<void> _send() async {
     final share = _share;
+    final scope = _draftScope;
+    final draftAttachment = _attachment;
     final text = _submission?.text ?? _input.text;
-    if (_busy || share == null || _sent || text.trim().isEmpty) return;
+    if (_busy ||
+        _picker != null ||
+        share == null ||
+        scope == null ||
+        !_shareAvailable ||
+        _sent ||
+        text.trim().isEmpty ||
+        (draftAttachment != null && !share.supportsAttachment)) {
+      return;
+    }
     final after = _sendAfter;
     if (_submission == null && after == null) return;
     if (_submission == null && !OxGuiHandoffDrafts.fits(text)) {
@@ -474,21 +603,42 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
     final submission =
         _submission ?? (id: _newTurnId(), text: text, after: after!);
-    if (_submission == null) {
-      try {
-        _saveDraft((text: text, submission: submission));
-      } on Exception {
-        setState(() => _notice = '无法在本机保存本轮。请检查存储空间后重试。');
-        return;
-      }
-    }
     FocusScope.of(context).unfocus();
-    setState(() {
-      _submission = submission;
-      _clearTurnProgress();
-      _following = true;
-    });
     await _request((config, call) async {
+      OxHarnessAttachment? attachment;
+      if (draftAttachment != null) {
+        try {
+          attachment = await widget.providers.guiHandoffDrafts
+              .describeAttachment(
+                scope,
+                draftAttachment,
+                owner: share.id,
+                messageId: submission.id,
+                active: () => _current(call),
+              );
+        } on Exception {
+          throw OxHarnessException(
+            _submission == null ? '本机附件已不可用，请移除后重新选择。' : '本机附件已不可用，可以刷新查看这一轮。',
+          );
+        }
+        if (!_current(call)) return;
+      }
+      if (_submission == null) {
+        try {
+          _saveDraft((
+            text: text,
+            submission: submission,
+            attachment: draftAttachment,
+          ));
+        } on Exception {
+          throw const OxHarnessException('无法在本机保存本轮。请检查存储空间后重试。');
+        }
+      }
+      setState(() {
+        _submission = submission;
+        _clearTurnProgress();
+        _following = true;
+      });
       final answer = await widget.providers.harnessService.continueGuiShare(
         config,
         share,
@@ -500,6 +650,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           if (_current(call) && !_sent) setState(() => _reply.write(chunk));
         },
         onEvent: (event) => _receiveProgress(call, event),
+        attachment: attachment,
       );
       if (!_current(call)) return;
       setState(() {
@@ -508,6 +659,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           ..clear()
           ..write(answer);
         _input.clear();
+        _forgetAttachment();
         _sendAfter = null;
       });
       try {
@@ -653,27 +805,46 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           icon: Icons.refresh_rounded,
           semanticLabel: '刷新历史',
           tooltip: '刷新历史',
-          onPressed: _busy ? null : _refreshHistory,
+          onPressed: _busy || !_shareAvailable ? null : _refreshHistory,
         ),
       ],
     );
+    final attachment = share.supportsAttachment ? _attachment : null;
+    final attachmentUnsupported = _attachment != null && attachment == null;
+    final canSubmit =
+        _shareAvailable && !_busy && _picker == null && !attachmentUnsupported;
     final canSend =
-        !_busy && _sendAfter != null && _input.text.trim().isNotEmpty;
+        canSubmit && _sendAfter != null && _input.text.trim().isNotEmpty;
     final composer = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_busy && (submission == null || _sent)) _status(context, '正在读取历史…'),
+        if (_busy && (submission == null || _sent))
+          _status(
+            context,
+            attachment != null && _sendAfter != null ? '正在准备发送…' : '正在读取历史…',
+          ),
         if (_notice case final notice?) _status(context, notice),
+        if (attachmentUnsupported) _status(context, '电脑端当前不支持附件，草稿已保留。'),
+        if (attachment != null) _attachmentChip(context, attachment),
         if (submission == null)
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              if (share.supportsAttachment) ...[
+                OxIconButton(
+                  icon: Icons.attach_file_rounded,
+                  semanticLabel: attachment == null ? '添加附件' : '更换附件',
+                  tooltip: attachment == null ? '添加附件' : '更换附件',
+                  onPressed: _canEditAttachment ? _pickAttachment : null,
+                ),
+                SizedBox(width: t.spacing.xs),
+              ],
               Expanded(
                 child: OxTextField(
                   semanticLabel: '下一条消息',
                   hint: '发给电脑',
                   controller: _input,
-                  enabled: !_busy,
+                  enabled: !_busy && _shareAvailable,
                   maxLines: 3,
                   minLines: 1,
                   onChanged: (_) => _editDraft(),
@@ -692,7 +863,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               ),
             ],
           )
-        else if (_retry && !_busy)
+        else if (_retry && canSubmit)
           Align(
             alignment: Alignment.centerRight,
             child: OxButton(label: '重试发送', onPressed: _send),
@@ -750,6 +921,76 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           ],
         );
       },
+    );
+  }
+
+  Widget _attachmentChip(
+    BuildContext context,
+    OxGuiDraftAttachment attachment,
+  ) {
+    final t = OxThemeScope.of(context);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 244),
+        margin: EdgeInsets.only(bottom: t.spacing.xs),
+        padding: EdgeInsetsDirectional.only(
+          start: t.spacing.sm,
+          end: t.spacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: t.colors.surfaceElevated,
+          borderRadius: t.radius.controlBorderRadius,
+          border: Border.all(
+            color: t.colors.borderDefault,
+            width: t.components.borderThin,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              attachment.isImage
+                  ? Icons.image_outlined
+                  : Icons.description_outlined,
+              size: 18,
+              color: t.colors.contentSecondary,
+            ),
+            SizedBox(width: t.spacing.sm),
+            Flexible(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      attachment.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.label,
+                    ),
+                    Text(
+                      formatBytes(attachment.bytes),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        color: t.colors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_submission == null)
+              OxIconButton(
+                icon: Icons.close_rounded,
+                semanticLabel: '移除附件 ${attachment.name}',
+                tooltip: '移除附件',
+                onPressed: _canEditAttachment ? _removeAttachment : null,
+              ),
+          ],
+        ),
+      ),
     );
   }
 

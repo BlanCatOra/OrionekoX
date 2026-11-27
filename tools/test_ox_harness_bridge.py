@@ -718,7 +718,8 @@ class ManagedSharingTest(unittest.TestCase):
             fields = {"Content-Type": "application/json", "Connection": "close", **(headers or {})}
             if token is not None:
                 fields["Authorization"] = "Bearer " + token
-            conn.request(method, path, json.dumps(body) if body is not None else None, fields)
+            data = body if isinstance(body, bytes) or body is None else json.dumps(body)
+            conn.request(method, path, data, fields)
             with conn.getresponse() as response:
                 self.assertIsNone(response.getheader("Location"))
                 if expected_turn is not None:
@@ -847,7 +848,7 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(status, 201)
         share = published["session"]
         self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after",
-                                      "expires_in", "recent_message_count"})
+                                      "expires_in", "recent_message_count", "supports_attachments"})
         self.assertEqual(share["recent_message_count"], 2)
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
@@ -936,6 +937,131 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(phone("GET", "/v1/gui-shares")[1]["sessions"], [])
         self.assertEqual(phone("GET", sid)[0], 404)
         self.assertEqual(owner("GET", sid)[0], 200)
+
+    def test_gui_attachment_reaches_original_cli_once(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "claude"
+        cli.write_text(f"#!{sys.executable}\n" + r"""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv
+flag = "--resume" if "--resume" in args else "--session-id"
+native = args[args.index(flag) + 1]
+prompt = args[-1]
+answer = "ready"
+if prompt.startswith("Read this file"):
+    assert flag == "--resume"
+    path = Path(prompt.splitlines()[-1].split(": ", 1)[1])
+    answer = hashlib.sha256(path.read_bytes()).hexdigest()
+    with (Path(__file__).resolve().parent.parent / "attachment-calls").open("a") as trace:
+        trace.write(native + "\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": native}), flush=True)
+print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_error": False}), flush=True)
+""")
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, device = self.pair()
+
+        def owner(method, path, body=None):
+            return self.request(method, path, body, token=self.token)
+
+        _, created = owner("POST", "/v1/sessions", {"harness": "claude"})
+        sid = "/v1/sessions/" + created["session"]["session_id"]
+        _, initialized = owner("POST", sid + "/turns", {"text": "ready"})
+        self.assertEqual(initialized[-1]["type"], "done")
+        native = initialized[-1]["native_session"]
+        _, published = owner("POST", sid + "/gui-share", {"title": "Shared project"})
+        share = published["session"]
+        self.assertIs(share["supports_attachments"], True)
+        alias = share["session_id"]
+        remote = f"/v1/sessions/{alias}"
+        data = ("样稿\n".encode() + b"\0\x81\x0A") * 9000
+        digest = hashlib.sha256(data).hexdigest()
+        turn_id = bridge.uuid.uuid4().hex
+        source = hashlib.sha256((alias + "\0" + turn_id).encode()).hexdigest()
+        name, mime, kind = "样稿.txt", "application/octet-stream", "file"
+        key = bridge.Bridge.upload_id(digest, mime, kind, name, source)
+        manifest = {"id": key, "name": name, "mime": mime, "kind": kind, "bytes": len(data),
+                    "sha256": digest, "source": source}
+        payload = {"receipt": share["receipt"], "turn_id": turn_id, "after": share["after"],
+                   "text": "Read this file", "attachment": manifest}
+
+        def frame(body, asset):
+            prefix = json.dumps(body, ensure_ascii=False).encode()
+            return prefix + asset, {"Content-Type": "application/octet-stream", "X-Ox-Input-Bytes": str(len(prefix))}
+
+        def phone(body, asset=data, token=device, expected_turn=None):
+            wire, headers = frame(body, asset)
+            return self.request("POST", remote + "/gui-continuations", wire, token=token, shared=True,
+                                headers=headers, expected_turn=expected_turn)
+
+        self.assertEqual(phone(payload, token=None)[0], 401)
+        self.assertEqual(phone(dict(payload, receipt=bridge.secrets.token_urlsafe(32)))[0], 404)
+        self.assertEqual(phone(dict(payload, turn_id=bridge.uuid.uuid4().hex))[1]["code"], "gui_attachment_invalid")
+        self.assertEqual(phone(payload, data[:-1] + b"?")[1]["code"], "gui_attachment_invalid")
+        attachments = self.work / ".ox-attachments"
+        self.assertFalse(attachments.exists())
+        attachments.write_text("directory temporarily unavailable")
+        self.assertEqual(phone(payload)[1]["code"], "gui_attachment_storage")
+        self.assertFalse((self.root / "attachment-calls").exists())
+        attachments.unlink()
+        status, result = phone(payload, expected_turn=turn_id)
+        self.assertEqual(status, 200)
+        self.assertEqual((result[-1]["type"], result[-1]["text"]), ("done", digest))
+        self.assertTrue(all(event["session_id"] == alias for event in result))
+        self.assertEqual(phone(payload), (200, result))
+        self.assertEqual((self.root / "attachment-calls").read_text().splitlines(), [native])
+        self.assertEqual(phone(dict(payload, text="Read this file again"))[1]["code"], "continuation_conflict")
+        self.assertEqual(self.request("GET", sid + f"/attachments/{key}", token=device, shared=True)[0], 404)
+        _, history = owner("GET", sid + "/continuations?after=0")
+        row, = history["continuations"]
+        self.assertEqual((row["turn_id"], row["user_text"], row["assistant_text"]), (turn_id, "Read this file", digest))
+
+        new_id = bridge.uuid.uuid4().hex
+        new_source = hashlib.sha256((alias + "\0" + new_id).encode()).hexdigest()
+        new_key = bridge.Bridge.upload_id(digest, mime, kind, name, new_source)
+        new_manifest = dict(manifest, id=new_key, source=new_source)
+        new_payload = dict(payload, turn_id=new_id, after=row["seq"], attachment=new_manifest)
+        wire, headers = frame(new_payload, data)
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as upload:
+            upload.putrequest("POST", remote + "/gui-continuations")
+            for header, value in dict(headers, Authorization="Bearer " + device).items():
+                upload.putheader(header, value)
+            upload.putheader("Content-Length", str(len(wire)))
+            upload.endheaders(wire[:-4096])
+            self.assertEqual(owner("DELETE", sid + "/gui-share")[0], 200)
+            upload.send(wire[-4096:])
+            with upload.getresponse() as response:
+                self.assertEqual(response.status, 404)
+        self.assertEqual((self.root / "attachment-calls").read_text().splitlines(), [native])
+        self.assertEqual(owner("GET", sid + f"/attachments/{new_key}")[0], 404)
+
+    def test_revoke_gui_share_stops_public_stream_without_stopping_desktop_turn(self):
+        self.start_host()
+        self.share()
+        _, device = self.pair()
+        sid = self.session()
+        publication = sid + "/gui-share"
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)[0], 200)
+        _, publication_result = self.request("POST", publication, token=self.token)
+        share = publication_result["session"]
+        turn_id = bridge.uuid.uuid4().hex
+        prompt = {"receipt": share["receipt"], "after": share["after"], "turn_id": turn_id, "text": "slow GUI chat"}
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + device}
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", f"/v1/sessions/{share['session_id']}/gui-continuations", json.dumps(prompt), headers)
+            with conn.getresponse() as response:
+                self.assertEqual(response.getheader("X-Ox-Turn-Id"), turn_id)
+                self.assertEqual(json.loads(response.readline())["session_id"], share["session_id"])
+                self.assertEqual(self.request("DELETE", publication, token=self.token)[0], 200)
+                self.assertNotIn(b'"type": "done"', response.read())
+        _, events = self.request("GET", f"{sid}/turns/{turn_id}?after=0", token=self.token)
+        self.assertEqual((events[-1]["type"], events[-1]["text"]), ("done", "fake:slow GUI chat"))
 
     def test_running_gui_share_can_be_rediscovered_and_resumed_after_disconnect(self):
         fixture_bin = self.root / "bin"

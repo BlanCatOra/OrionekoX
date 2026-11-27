@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -35,6 +38,7 @@ class _LateReplyService extends OxHarnessService {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    OxHarnessAttachment? attachment,
   }) {
     this.call = call;
     this.onText = onText;
@@ -47,6 +51,7 @@ class _LateReplyService extends OxHarnessService {
 void main() {
   _RealHttpBinding();
   const share = 'oxg_0123456789abcdef0123456789abcdef';
+  const secondShare = 'oxg_fedcba9876543210fedcba9876543210';
   const title = '日程整理';
   const input = '补充下周的日程';
   const answer = '下周日程已整理。';
@@ -59,11 +64,13 @@ void main() {
   late List<String> auth;
   late List<int> cursors;
   late List<Map<String, dynamic>> submissions;
+  late List<({String mime, List<int> bytes})> uploads;
   late Completer<void> streamStarted, releaseStream;
   late Completer<void> releaseIncrement, incrementSent;
   bool completed = false, running = false;
   bool withProgress = false, reconnect = false;
   bool withRecent = false, recentDenied = false;
+  bool withAttachment = false, withSecondShare = false;
   late Completer<void> reattached;
 
   Map<String, dynamic> turn(int seq, String id, String user, String reply) => {
@@ -80,6 +87,7 @@ void main() {
     auth = [];
     cursors = [];
     submissions = [];
+    uploads = [];
     streamStarted = Completer<void>();
     releaseStream = Completer<void>();
     releaseIncrement = Completer<void>();
@@ -90,6 +98,8 @@ void main() {
     reconnect = false;
     withRecent = false;
     recentDenied = false;
+    withAttachment = false;
+    withSecondShare = false;
     reattached = Completer<void>();
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     agent = OxAgentSummary(
@@ -116,11 +126,24 @@ void main() {
                   'receipt': receipt,
                   'after': 3,
                   'expires_in': 600,
+                  if (withAttachment) 'supports_attachments': true,
                 },
+                if (withSecondShare)
+                  {
+                    'session_id': secondShare,
+                    'title': '另一条聊天',
+                    'harness': 'codex',
+                    'model': 'fixture-model',
+                    'receipt': receipt,
+                    'after': 3,
+                    'expires_in': 600,
+                    'supports_attachments': true,
+                  },
               ],
             }),
           );
         case '/project/v1/sessions/$share/gui-history':
+        case '/project/v1/sessions/$secondShare/gui-history':
           final body =
               jsonDecode(await utf8.decoder.bind(request).join()) as Map;
           expect(body['receipt'], receipt);
@@ -172,7 +195,7 @@ void main() {
           response.write(
             jsonEncode({
               'ok': true,
-              'session_id': share,
+              'session_id': request.uri.pathSegments[3],
               'harness': 'codex',
               'after': completed || resumed ? head + 1 : head,
               'retained_after': 0,
@@ -190,9 +213,25 @@ void main() {
             }),
           );
         case '/project/v1/sessions/$share/gui-continuations':
-          final body = jsonDecode(
-            await utf8.decoder.bind(request).join(),
-          ) as Map<String, dynamic>;
+          final int? inputBytes = int.tryParse(
+            request.headers.value('x-ox-input-bytes') ?? '',
+          );
+          final String encoded;
+          if (inputBytes == null) {
+            encoded = await utf8.decoder.bind(request).join();
+          } else {
+            final received = await request.fold(
+              BytesBuilder(copy: false),
+              (buffer, chunk) => buffer..add(chunk),
+            );
+            final payload = received.takeBytes();
+            encoded = utf8.decode(payload.sublist(0, inputBytes));
+            uploads.add((
+              mime: request.headers.contentType?.mimeType ?? '',
+              bytes: payload.sublist(inputBytes),
+            ));
+          }
+          final body = jsonDecode(encoded) as Map<String, dynamic>;
           submissions.add(body);
           response
             ..bufferOutput = false
@@ -298,13 +337,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> selectShare(WidgetTester tester) async {
+  Future<void> selectShare(WidgetTester tester, {String target = share}) async {
     final tile = tester.widget<OxRemoteHarnessAgentTile>(
       find.byType(OxRemoteHarnessAgentTile),
     );
     await tester.runAsync(tile.onTap as Future<void> Function());
     await tester.pumpAndSettle();
-    final row = tester.widget<OxListTile>(find.byKey(const ValueKey(share)));
+    final row = tester.widget<OxListTile>(find.byKey(ValueKey(target)));
     await tester.runAsync(row.onTap! as Future<void> Function());
     await tester.pumpAndSettle();
   }
@@ -330,6 +369,190 @@ void main() {
     providers.dispose();
   }
 
+  void mockFilePicker(
+    WidgetTester tester,
+    Future<List<String>> Function() paths,
+  ) {
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) {
+      expect(call.method, 'pickFiles');
+      expect(call.arguments, {'allowMultiple': false});
+      return paths();
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
+  Iterable<File> privateCopies(String path) {
+    final folder = Directory('$path.handoff/attachments');
+    return folder.existsSync() ? folder.listSync().whereType<File>() : [];
+  }
+
+  testWidgets('附件等到正文发送才走 HTTP，重启和失败重试用同一附件与轮次', (tester) async {
+    withAttachment = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 650);
+    addTearDown(tester.view.reset);
+    final folder = Directory.systemTemp.createTempSync('ox-remote-file-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final image = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/'
+      'ax7LKsAAAAASUVORK5CYII=',
+    );
+    final picked = File('${folder.path}/参考图.png')..writeAsBytesSync(image);
+    mockFilePicker(tester, () async => [picked.path]);
+    OxHarnessService service() => OxHarnessService.withRoot(folder);
+
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('参考图.png'), findsOneWidget);
+    expect(tester.widget<OxIconButton>(iconButton('发送')).onPressed, isNull);
+    expect(submissions, isEmpty);
+    expect(uploads, isEmpty);
+    final draftFile = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    final saved = jsonDecode(draftFile.readAsStringSync()) as Map;
+    final metadata = saved['attachment'] as Map;
+    expect(saved['text'], isEmpty);
+    expect(saved.containsKey('turn'), isFalse);
+    expect(metadata.keys, unorderedEquals(['file', 'name', 'bytes', 'sha256']));
+    expect(metadata['name'], '参考图.png');
+    expect(metadata['bytes'], image.length);
+    expect(metadata['sha256'], sha256.convert(image).toString());
+    expect(draftFile.readAsStringSync(), isNot(contains(picked.path)));
+    expect(draftFile.readAsStringSync(), isNot(contains(token)));
+    expect(draftFile.readAsStringSync(), isNot(contains(receipt)));
+    expect(privateCopies(path).single.readAsBytesSync(), image);
+    await tester.enterText(composer(), input);
+    await closeApp(tester);
+    picked.deleteSync();
+
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    expect(find.text('参考图.png'), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(submissions, isEmpty);
+    final submit = send(tester, '发送');
+    late Future<void> first;
+    await tester.runAsync(() async {
+      first = submit();
+      await streamStarted.future.timeout(const Duration(seconds: 3));
+    });
+    await tester.pumpAndSettle();
+    expect(uploads, hasLength(1));
+    expect(uploads.single.mime, 'application/octet-stream');
+    expect(uploads.single.bytes, image);
+    final firstInput = submissions.single;
+    expect(firstInput['receipt'], receipt);
+    expect(firstInput['text'], input);
+    expect(firstInput['after'], 3);
+    expect(firstInput['attachment'], containsPair('kind', 'image'));
+    expect(firstInput['attachment'], containsPair('mime', 'image/png'));
+    expect(
+      firstInput['attachment'],
+      containsPair('sha256', metadata['sha256']),
+    );
+    expect(
+      firstInput['attachment'],
+      containsPair(
+        'source',
+        OxHarnessAttachment.sourceOf(share, firstInput['turn_id'] as String),
+      ),
+    );
+    expect(
+      jsonDecode(draftFile.readAsStringSync())['turn'],
+      firstInput['turn_id'],
+    );
+    expect(iconButton('移除附件 参考图.png'), findsNothing);
+    expect(iconButton('更换附件'), findsNothing);
+    await tester.runAsync(() async {
+      releaseStream.complete();
+      await first;
+    });
+    await tester.pumpAndSettle();
+    expect(button('重试发送'), findsOneWidget);
+    expect(privateCopies(path), hasLength(1));
+    await closeApp(tester);
+
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    expect(find.text('参考图.png'), findsOneWidget);
+    await tester.runAsync(send(tester, '重试发送'));
+    await tester.pumpAndSettle();
+    expect(submissions, [firstInput, firstInput]);
+    expect(uploads.map((upload) => upload.bytes), [image, image]);
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text('参考图.png'), findsNothing);
+    expect(privateCopies(path), isEmpty);
+    expect(draftFile.existsSync(), isFalse);
+    expect(chat.currentDraft, '本机的日程草稿');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('文件与分享绑定，校验失败保留正文，移除或失去分享授权后清理副本', (tester) async {
+    withAttachment = true;
+    withSecondShare = true;
+    final folder = Directory.systemTemp.createTempSync(
+      'ox-remote-file-errors-',
+    );
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final picked = File('${folder.path}/备忘.txt')..writeAsStringSync('123');
+    mockFilePicker(tester, () async => [picked.path]);
+    await show(tester, OxHarnessService.withRoot(folder), statePath: path);
+    await selectShare(tester);
+    await tester.enterText(composer(), input);
+    await tester.pump();
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('备忘.txt'), findsOneWidget);
+    await tester.tap(iconButton('更换聊天'));
+    await tester.pumpAndSettle();
+    await selectShare(tester, target: secondShare);
+    expect(find.text('备忘.txt'), findsNothing);
+    expect(tester.widget<EditableText>(composer()).controller.text, isEmpty);
+    await tester.tap(iconButton('更换聊天'));
+    await tester.pumpAndSettle();
+    await selectShare(tester);
+    expect(find.text('备忘.txt'), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+
+    privateCopies(path).single.writeAsStringSync('456');
+    await tester.runAsync(send(tester, '发送'));
+    await tester.pumpAndSettle();
+    expect(find.text('本机附件已不可用，请移除后重新选择。'), findsOneWidget);
+    expect(submissions, isEmpty);
+    expect(uploads, isEmpty);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    await tester.tap(iconButton('移除附件 备忘.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('备忘.txt'), findsNothing);
+    expect(privateCopies(path), isEmpty);
+    expect(picked.readAsStringSync(), '123');
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    expect(privateCopies(path), hasLength(1));
+    recentDenied = true;
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('这条共享对话已结束，请回到列表。'), findsOneWidget);
+    expect(find.text('备忘.txt'), findsNothing);
+    expect(privateCopies(path), isEmpty);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    final saved = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    final draft = jsonDecode(saved.readAsStringSync()) as Map;
+    expect(draft['text'], input);
+    expect(draft.containsKey('attachment'), isFalse);
+  });
+
   testWidgets('重新创建应用时恢复同一分享的草稿和已接收轮次', (tester) async {
     reconnect = true;
     final folder = Directory.systemTemp.createTempSync('ox-remote-draft-');
@@ -337,6 +560,7 @@ void main() {
     final path = '${folder.path}/state.json';
     await show(tester, OxHarnessService(), statePath: path);
     await selectShare(tester);
+    expect(iconButton('添加附件'), findsNothing);
     await tester.enterText(composer(), input);
     await tester.pump();
     await tester.binding.handlePopRoute();

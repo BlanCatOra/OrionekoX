@@ -1592,6 +1592,7 @@ class OxHarnessTransport {
     String method,
     Duration readTimeout, {
     Map<String, dynamic>? body,
+    ({File file, int bytes})? upload,
     Map<String, String> headers = const {},
     OxHarnessCall? call,
     bool followRedirects = true,
@@ -1617,8 +1618,18 @@ class OxHarnessTransport {
         call?.throwIfCancelled();
         beforeBody?.call(network.memoryBinding);
         final encoded = utf8.encode(jsonEncode(body));
-        request.contentLength = encoded.length;
-        request.add(encoded);
+        if (upload == null) {
+          request.contentLength = encoded.length;
+          request.add(encoded);
+        } else {
+          request.headers.contentType = ContentType.binary;
+          request.headers.set('X-Ox-Input-Bytes', encoded.length);
+          request.contentLength = encoded.length + upload.bytes;
+          request.add(encoded);
+          await request
+              .addStream(upload.file.openRead())
+              .timeout(uploadReadTimeout);
+        }
       }
       final response = await request.close().timeout(readTimeout);
       call?.throwIfCancelled();

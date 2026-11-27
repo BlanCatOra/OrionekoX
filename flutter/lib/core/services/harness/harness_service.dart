@@ -238,6 +238,7 @@ class OxHarnessService {
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
+    OxHarnessAttachment? attachment,
   }) => _transport.continueGuiShare(
     config,
     share,
@@ -247,6 +248,8 @@ class OxHarnessService {
     call: call,
     onText: onText,
     onEvent: onEvent,
+    attachment: attachment,
+    staging: stagingDirectory,
   );
 
   Future<void> decidePermission(
