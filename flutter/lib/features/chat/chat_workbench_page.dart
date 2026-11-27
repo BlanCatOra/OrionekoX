@@ -34,6 +34,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     required this.providers,
     this.runtime,
     this.attachmentTrayOpen,
+    this.desktopContinuation,
     this.filePicker,
     this.onOpenProviders,
     this.onOpenContextGov,
@@ -54,6 +55,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   /// 聊天页与壳层共用的托盘可见状态，用于处理系统返回。
   final ValueNotifier<bool>? attachmentTrayOpen;
 
+  final Widget? desktopContinuation;
   final OxFilePickerService? filePicker;
   final VoidCallback? onOpenProviders;
   final VoidCallback? onOpenContextGov;
@@ -2333,6 +2335,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.desktopContinuation case final notice?) notice,
           if (slashMatches.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

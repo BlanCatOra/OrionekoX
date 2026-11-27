@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
+import 'package:ox_chat/ox_chat.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -208,9 +210,13 @@ class OxDesktopContinuationReceiver extends StatefulWidget {
     super.key,
     required this.chat,
     required this.providers,
+    required this.review,
+    required this.desktopFocus,
   });
   final OxChatRuntimeController chat;
   final OxAppProviders providers;
+  final ValueChanged<OxDesktopTarget> review;
+  final ValueListenable<bool?> desktopFocus;
   @override
   State<OxDesktopContinuationReceiver> createState() => _ReceiverState();
 }
@@ -220,13 +226,19 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   Timer? _timer;
   OxHarnessCall? _call;
   OxDesktopTarget? _target;
-  bool _foreground = true;
+  AppLifecycleState? _lifecycle;
+  ({OxDesktopTarget target, bool gap})? _notice;
+
+  void _setNotice(({OxDesktopTarget target, bool gap})? next) {
+    if (mounted && next != _notice) setState(() => _notice = next);
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final state = WidgetsBinding.instance.lifecycleState;
-    _foreground = state == null || state == AppLifecycleState.resumed;
+    _lifecycle = WidgetsBinding.instance.lifecycleState;
+    widget.desktopFocus.addListener(_update);
     widget.chat.addListener(_update);
     widget.providers.addListener(_update);
     _update();
@@ -234,7 +246,15 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
 
   void _update() {
     final chat = widget.chat;
-    final target = _foreground && chat.desktopAutoReceiveConfigured
+    final visible = switch (_lifecycle) {
+      AppLifecycleState.hidden ||
+      AppLifecycleState.paused ||
+      AppLifecycleState.detached => false,
+      _ =>
+        widget.desktopFocus.value ??
+            (_lifecycle == null || _lifecycle == AppLifecycleState.resumed),
+    };
+    final target = visible && chat.desktopAutoReceiveConfigured
         ? chat.desktopTarget
         : null;
     final next = target != null && chat.desktopSyncEnabled(target)
@@ -244,6 +264,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
     _timer?.cancel();
     _call?.cancel();
     _target = next;
+    _setNotice(null);
     if (next != null) _timer = Timer(Duration.zero, () => _poll(next));
   }
 
@@ -263,16 +284,24 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
       );
       if (!mounted || call.isCancelled || _target != target) return;
       if (!handoff.page.supportsSync ||
-          handoff.page.hasGap ||
           !widget.chat.desktopSyncMatches(handoff)) {
         pollAgain = false;
         return;
       }
+      if (handoff.page.hasGap) {
+        _setNotice((target: target, gap: true));
+        pollAgain = false;
+        return;
+      }
+      final running = handoff.page.turns.any((turn) => !turn.isTerminal);
+      _setNotice(running ? (target: target, gap: false) : null);
+      if (running) delay = const Duration(seconds: 2);
       if (handoff.page.nextAfter > handoff.page.after) {
         await widget.chat.importDesktopContinuation(handoff, automatic: true);
         if (handoff.page.hasMore) delay = const Duration(milliseconds: 250);
       }
     } catch (_) {
+      if (mounted && !call.isCancelled && _target == target) _setNotice(null);
       delay = const Duration(seconds: 30);
     } finally {
       if (pollAgain && mounted && !call.isCancelled && _target == target) {
@@ -283,7 +312,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    _lifecycle = state;
     _update();
   }
 
@@ -291,6 +320,7 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   void dispose() {
     _timer?.cancel();
     _call?.cancel();
+    widget.desktopFocus.removeListener(_update);
     widget.chat.removeListener(_update);
     widget.providers.removeListener(_update);
     WidgetsBinding.instance.removeObserver(this);
@@ -298,5 +328,37 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final notice = _notice;
+    if (notice == null || notice.target != _target) {
+      return const SizedBox.shrink();
+    }
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    return Padding(
+      padding: EdgeInsets.only(bottom: t.spacing.sm),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: notice.gap
+            ? OxButton(
+                label: '部分电脑记录已过期 · 查看',
+                icon: Icons.history_rounded,
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: () => widget.review(notice.target),
+              )
+            : Semantics(
+                liveRegion: true,
+                child: OxStreamingStatusPill(
+                  statusLabel: '电脑正在回复',
+                  backgroundColor: c.surfaceSubtle,
+                  borderColor: c.borderSubtle,
+                  accentColor: c.brandPrimary,
+                  textColor: c.contentSecondary,
+                  labelStyle: t.typography.label,
+                ),
+              ),
+      ),
+    );
+  }
 }

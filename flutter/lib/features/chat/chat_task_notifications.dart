@@ -41,7 +41,9 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   OxChatTaskRef? _tracked;
   _Notice? _desired;
   bool _background = false;
-  bool? _desktopWindowActive;
+  final _nativeFocus = ValueNotifier<bool?>(null);
+  ValueListenable<bool?> get desktopFocus => _nativeFocus;
+  bool? get _desktopWindowActive => _nativeFocus.value;
   bool _dirty = false;
   bool _reported = false;
   bool _sawEndInForeground = false;
@@ -85,7 +87,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   }
 
   void _setDesktopFocus(bool active) {
-    _desktopWindowActive = active;
+    _nativeFocus.value = active;
     _background = !active;
     if (active) unawaited(_consumeAction());
     _refresh();
@@ -278,6 +280,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
 
   void dispose() {
     _disposed = true;
+    _nativeFocus.dispose();
     if (!supported) return;
     WidgetsBinding.instance.removeObserver(this);
     runtime.removeListener(_refresh);

@@ -1317,8 +1317,6 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                           child: Stack(
                                             fit: StackFit.expand,
                                             children: [
-                                              if (!_desktopSheetOpen && !rootSubActive && _activeDestination == OxV4NavDestination.chat)
-                                                OxDesktopContinuationReceiver(chat: _chatRuntime, providers: widget.providers),
                                               Offstage(
                                                 offstage: rootSubActive,
                                                 child: TickerMode(
@@ -1340,6 +1338,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           providers:
                                                               widget.providers,
                                                           runtime: _chatRuntime,
+                                                          desktopContinuation: !_desktopSheetOpen && !rootSubActive &&
+                                                                  _activeDestination == OxV4NavDestination.chat
+                                                              ? OxDesktopContinuationReceiver(
+                                                                  chat: _chatRuntime,
+                                                                  providers: widget.providers,
+                                                                  review: _reviewDesktopContinuation,
+                                                                  desktopFocus: _replyNotifications.desktopFocus,
+                                                                )
+                                                              : null,
                                                           attachmentTrayOpen:
                                                               _chatAttachmentTrayOpen,
                                                           showTopBar: false,
@@ -1956,14 +1963,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
         if (_chatRuntime.desktopTarget case final target?)
-          _popoverMenuItem(t, '在电脑上继续', '', itemFg, () async {
-            setState(() => _desktopSheetOpen = true);
-            try {
-              await showDesktopContinuation(context, _chatRuntime, target);
-            } finally {
-              if (mounted) setState(() => _desktopSheetOpen = false);
-            }
-          }, icon: Icons.computer_rounded),
+          _popoverMenuItem(t, '在电脑上继续', '', itemFg,
+            () => _reviewDesktopContinuation(target), icon: Icons.computer_rounded),
         if (_chatRuntime.currentWatchReply case final reply?)
           _popoverMenuItem(t, '本轮观看码', '', itemFg, () {
             unawaited(showTurnWatchCode(context, _chatRuntime, _chatRuntime.activeSessionId, reply));
@@ -2130,6 +2131,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  Future<void> _reviewDesktopContinuation(OxDesktopTarget target) async {
+    if (_desktopSheetOpen || _chatRuntime.desktopTarget != target) return;
+    setState(() => _desktopSheetOpen = true);
+    try {
+      await showDesktopContinuation(context, _chatRuntime, target);
+    } finally {
+      if (mounted) setState(() => _desktopSheetOpen = false);
+    }
   }
 
   Widget _popoverMenuItem(
