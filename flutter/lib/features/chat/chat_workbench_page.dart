@@ -15,6 +15,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
@@ -1999,6 +2000,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       text: text,
       canOpenLink: (target) => _webAddress(target) != null,
       onTapLink: _runtime.multiSelect ? null : _openReplyLink,
+      onOpenCode: (language, code) => OxSheet.show<void>(
+        context,
+        title: language,
+        bodyHandlesScroll: true,
+        child: OxExcerptReader(
+          text: code,
+          style: t.typography.mono,
+          searchLabel: '查找代码',
+          searchShortText: true,
+        ),
+      ),
       streaming: streaming,
       theme: OxEditorialMarkdownTheme(
         bodyStyle: t.typography.resolvedBodyReading.copyWith(

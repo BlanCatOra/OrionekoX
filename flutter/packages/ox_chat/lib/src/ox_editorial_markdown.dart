@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
 
@@ -5,6 +6,8 @@ import '../ox_markdown_syntax.dart';
 import 'ox_code_diff_view.dart';
 import 'ox_streaming_caret.dart';
 import 'ox_syntax_highlighter.dart';
+
+part 'ox_editorial_code_fence.dart';
 
 /// 纸墨编排式 Markdown 渲染主题配置。
 @immutable
@@ -60,6 +63,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.streaming = false,
     this.onTapLink,
     this.canOpenLink,
+    this.onOpenCode,
   });
 
   final String text;
@@ -67,6 +71,9 @@ class OxEditorialMarkdown extends StatelessWidget {
   final bool streaming;
   final ValueChanged<String>? onTapLink;
   final bool Function(String target)? canOpenLink;
+
+  /// 提供全文入口后，普通长代码块只在消息中排版开头的片段。
+  final void Function(String language, String code)? onOpenCode;
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +95,7 @@ class OxEditorialMarkdown extends StatelessWidget {
 
   List<_MdBlock> _parseBlocks(String source) {
     final blocks = <_MdBlock>[];
-    final lines = source.replaceAll('\r\n', '\n').split('\n');
+    final lines = _MarkdownLines(source);
     var i = 0;
 
     while (i < lines.length) {
@@ -103,17 +110,12 @@ class OxEditorialMarkdown extends StatelessWidget {
       // 围栏代码块（支持未闭合流式输出）
       final fence = OxMarkdownFence.open(line);
       if (fence != null) {
-        final buf = <String>[];
-        i++;
-        while (i < lines.length) {
-          if (fence.closes(lines[i])) {
-            i++;
-            break;
-          }
-          buf.add(lines[i]);
+        final first = ++i;
+        while (i < lines.length && !lines.closes(fence, i)) {
           i++;
         }
-        blocks.add(_MdCodeBlock(language: fence.info, code: buf.join('\n')));
+        blocks.add(lines.code(fence.info, first, i));
+        if (i < lines.length) i++;
         continue;
       }
 
@@ -317,11 +319,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     required bool attachCaret,
   }) {
     if (block is _MdCodeBlock) {
-      return _buildCodeFence(
-        block.language,
-        block.code,
-        attachCaret: attachCaret,
-      );
+      return _buildCodeFence(block, attachCaret: attachCaret);
     }
     if (block is _MdDividerBlock) {
       return Column(
@@ -775,13 +773,14 @@ class OxEditorialMarkdown extends StatelessWidget {
   }
 
   Widget _buildCodeFence(
-    String lang,
-    String code, {
+    _MdCodeBlock block, {
     bool attachCaret = false,
   }) {
-    if (lang.trim().toLowerCase() == 'diff' && code.trim().isNotEmpty) {
+    final lang = block.language;
+    final diff = lang.trim().toLowerCase() == 'diff' ? block.code : null;
+    if (diff != null && diff.trim().isNotEmpty) {
       final diffView = OxCodeDiffView.fromUnified(
-        code,
+        diff,
         fileLabel: 'DIFF',
         palette: _resolveDiffPalette(),
       );
@@ -796,8 +795,13 @@ class OxEditorialMarkdown extends StatelessWidget {
       );
     }
 
-    final lines = code.isEmpty ? const <String>[''] : code.split('\n');
-    final showLineNumbers = lines.length >= theme.showLineNumbersThreshold;
+    final limited = onOpenCode != null && block.hasMore;
+    final displayed = (limited ? block.preview : block.code)
+        .replaceAll('\r\n', '\n');
+    final visibleLines = limited
+        ? 1 + '\n'.allMatches(displayed).length
+        : block.lineCount;
+    final showLineNumbers = block.lineCount >= theme.showLineNumbersThreshold;
     final codeStyle = theme.monoStyle.copyWith(
       fontSize: ((theme.monoStyle.fontSize ?? 12.5) * 0.96).clamp(11.0, 18.0),
       height: 1.52,
@@ -845,7 +849,7 @@ class OxEditorialMarkdown extends StatelessWidget {
                 if (showLineNumbers) ...<Widget>[
                   const SizedBox(width: 8),
                   Text(
-                    '${lines.length} 行',
+                    '${block.lineCount} 行',
                     style: theme.monoStyle.copyWith(
                       fontSize: 10.5,
                       color: theme.mutedColor.withValues(alpha: 0.8),
@@ -853,8 +857,8 @@ class OxEditorialMarkdown extends StatelessWidget {
                   ),
                 ],
                 const Spacer(),
-                OxCopyFeedbackButton.clipboard(
-                  textToCopy: code,
+                OxCopyFeedbackButton(
+                  onCopy: () => Clipboard.setData(ClipboardData(text: block.code)),
                   semanticLabel: '复制代码片段',
                   copiedLabel: '已复制',
                   badgeBackgroundColor: theme.copyBadgeBg,
@@ -914,9 +918,9 @@ class OxEditorialMarkdown extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 11),
                     child: Text(
                       List<String>.generate(
-                        lines.length,
+                        visibleLines,
                         (idx) => '${idx + 1}'.padLeft(
-                          lines.length >= 10 ? 2 : 1,
+                          visibleLines >= 10 ? 2 : 1,
                           ' ',
                         ),
                       ).join('\n'),
@@ -931,38 +935,31 @@ class OxEditorialMarkdown extends StatelessWidget {
                   ),
                   Container(
                     width: 0.8,
-                    height: lines.length * 18.6,
+                    height: visibleLines * 18.6,
                     margin: const EdgeInsets.only(right: 11),
                     color: theme.borderColor.withValues(alpha: 0.55),
                   ),
                 ],
-                Text.rich(
-                  () {
-                    final highlighted = OxSyntaxHighlighter.highlight(
-                      code,
-                      language: lang,
-                      baseStyle: codeStyle,
-                      palette: theme.syntaxPalette,
-                    );
-                    if (!attachCaret) return highlighted;
-                    return TextSpan(
-                      style: highlighted.style,
-                      children: <InlineSpan>[
-                        ...?highlighted.children,
-                        WidgetSpan(
-                          alignment: PlaceholderAlignment.middle,
-                          child: OxStreamingCaret(
-                            color: theme.accentColor,
-                            height: 13.0,
-                          ),
-                        ),
-                      ],
-                    );
-                  }(),
+                _FenceHighlight(
+                  code: displayed,
+                  language: lang,
+                  style: codeStyle,
+                  palette: theme.syntaxPalette,
+                  caretColor: attachCaret ? theme.accentColor : null,
                 ),
               ],
             ),
           ),
+          if (limited)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: theme.accentColor),
+                icon: const Icon(Icons.article_outlined, size: 16),
+                label: const Text('查看完整代码'),
+                onPressed: () => onOpenCode!(displayLang, block.code),
+              ),
+            ),
         ],
       ),
     );
@@ -1138,14 +1135,6 @@ class _MdHeadingBlock extends _MdBlock {
 class _MdParagraphBlock extends _MdBlock {
   const _MdParagraphBlock(this.lines);
   final List<String> lines;
-}
-
-class _MdCodeBlock extends _MdBlock {
-  const _MdCodeBlock({required this.language, required this.code});
-  final String language;
-  final String code;
-  @override
-  double get topSpacing => 11.0;
 }
 
 class _MdQuoteBlock extends _MdBlock {
