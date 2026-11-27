@@ -198,7 +198,7 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('ox-search-route-');
     addTearDown(() => dir.deleteSync(recursive: true));
     const needle = '第 K 号 [42]';
-    final long = '${'书卷\n' * 11800}中段旁注 $needle，检验天球。\n${'尾行\n' * 100}';
+    final long = '${'书卷\n' * 11800}中段旁注 $needle，检验天球。\n${'尾行\n' * 100}附录 $needle，核对终页。';
     final second = two.copyWith(content: long, previousVersion: '旧本 $needle');
     final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
     disk.saveSync({
@@ -256,6 +256,12 @@ void main() {
       isTrue,
     );
     expect(find.byType(SelectableText).first.hitTestable(), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一处匹配'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(tester.widget<SelectableText>(find.byType(SelectableText).first).textSpan!.toPlainText(),
+        contains('核对终页'));
     await tester.tap(find.text('从头查看'));
     await tester.pumpAndSettle();
     expect(
@@ -265,8 +271,24 @@ void main() {
           .toPlainText(),
       startsWith('书卷'),
     );
+    final pages = StringBuffer();
+    String currentText() =>
+        tester.widget<SelectableText>(find.byType(SelectableText).first).textSpan!.toPlainText();
+    pages.write(currentText());
+    while (!currentText().endsWith('核对终页。')) {
+      await tester.ensureVisible(find.byTooltip('文件下一页'));
+      await tester.tap(find.byTooltip('文件下一页'));
+      await tester.pumpAndSettle();
+      pages.write(currentText());
+    }
+    expect(pages.toString(), long);
+    await Scrollable.ensureVisible(tester.element(find.text('定位匹配处')), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(find.text('定位匹配处').hitTestable(), findsOneWidget);
     await tester.tap(find.text('定位匹配处'));
     await tester.pumpAndSettle();
+    expect(find.text('从头查看'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(
       tester
           .widget<SelectableText>(find.byType(SelectableText).first)

@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 enum _VersionView { current, previous, diff }
@@ -32,6 +33,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
   String? _selectedPath;
   OxWorkspaceSearchHit? _focus;
   bool _fromBeginning = false;
+  OxTextMatches _matches = OxTextMatches.empty;
+  RegExp? _queryPattern;
+  Match? _selectedMatch;
+  int _matchIndex = 0;
+
   _VersionView _view = _VersionView.current;
   OxWorkspaceFile? _editBase;
   String _editSource = '';
@@ -46,7 +52,28 @@ class _WorkspacePageState extends State<WorkspacePage> {
     super.initState();
     _focus = widget.searchHit;
     _selectedPath = _focus?.file.path;
+    _indexMatches();
     widget.providers?.workspaceStore.addListener(_changed);
+  }
+
+  void _indexMatches() {
+    _fromBeginning = false;
+    _matches = OxTextMatches.empty;
+    _selectedMatch = null;
+    _matchIndex = 0;
+    final hit = _focus;
+    if (hit == null || hit.start == null || hit.end == null || !hit.readable) return;
+    final text = hit.file.content;
+    final query = hit.query.isNotEmpty ? hit.query : text.substring(hit.start!, hit.end!);
+    if (query.isEmpty) return;
+    _queryPattern = OxSearchText.literal(query);
+    if (text.length <= OxTextMatches.backgroundThreshold) {
+      _matches = OxTextMatches.scan(text, query);
+    } else {
+      OxTextMatches.scanLong(text, query).then((matches) {
+        if (mounted && identical(_focus, hit)) setState(() => _matches = matches);
+      });
+    }
   }
 
   @override
@@ -60,6 +87,12 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _editBase = null;
       _view = _VersionView.current;
       _error = null;
+    }
+    if (!identical(oldWidget.searchHit, widget.searchHit) ||
+        !identical(oldWidget.providers, widget.providers)) {
+      _focus = widget.searchHit;
+      _selectedPath = _focus?.file.path;
+      _indexMatches();
     }
   }
 
@@ -442,8 +475,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final region = matched
         ? OxSearchText.window(
             content,
-            focus.start!,
-            focus.end!,
+            _selectedMatch?.start ?? focus.start!,
+            _selectedMatch?.end ?? focus.end!,
             before: 55,
             after: 320,
           )
@@ -544,27 +577,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 focus?.start != null &&
                 !identical(file.content, focus!.file.content))
               Text('当前版本已更新，返回搜索可查看新的匹配位置。', style: t.typography.bodyMuted),
-            SelectableText.rich(
-              OxSyntaxHighlighter.highlight(
-                content.length <= _previewLimit
-                    ? content
-                    : content.substring(
-                        0,
-                        content.codeUnitAt(_previewLimit) >= 0xdc00 &&
-                                content.codeUnitAt(_previewLimit) <= 0xdfff
-                            ? _previewLimit - 1
-                            : _previewLimit,
-                      ),
-                language: lang,
-                baseStyle: t.typography.mono,
-                palette: OxSyntaxPalette.resolve(
-                  brightness: t.brightness,
-                  themeId: t.id,
-                ),
-              ),
+            _WorkspaceFileText(
+              key: ValueKey((file.path, previous)),
+              content: content,
+              language: lang,
             ),
-            if (content.length > _previewLimit)
-              Text('已显示文件开头。编辑和导出使用完整内容。', style: t.typography.bodyMuted),
           ],
         ],
       ),
@@ -577,11 +594,21 @@ class _WorkspacePageState extends State<WorkspacePage> {
     ({int start, int end}) region,
     OxThemeTokens t,
   ) {
-    final start = hit.start!, end = hit.end!;
+    final start = _selectedMatch?.start ?? hit.start!;
+    final end = _selectedMatch?.end ?? hit.end!;
     final shownEnd = end.clamp(start, region.end);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_matches.count > 1)
+          OxTextMatchNavigation(
+            selected: _matchIndex,
+            count: _matches.count,
+            onSelected: (index) => setState(() {
+              _matchIndex = index;
+              _selectedMatch = _matches.at(text, _queryPattern!, index);
+            }),
+          ),
         SelectableText.rich(
           TextSpan(
             style: t.typography.mono,
@@ -603,6 +630,75 @@ class _WorkspacePageState extends State<WorkspacePage> {
         ),
         if (region.start != 0 || region.end != text.length)
           Text('已显示匹配处附近。编辑和导出使用完整内容。', style: t.typography.bodyMuted),
+      ],
+    );
+  }
+}
+
+class _WorkspaceFileText extends StatefulWidget {
+  const _WorkspaceFileText({super.key, required this.content, required this.language});
+  final String content, language;
+
+  @override
+  State<_WorkspaceFileText> createState() => _WorkspaceFileTextState();
+}
+
+class _WorkspaceFileTextState extends State<_WorkspaceFileText> {
+  static const _pageSize = 4096;
+  int _page = 0;
+
+  @override
+  void didUpdateWidget(_WorkspaceFileText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content != widget.content) _page = 0;
+  }
+
+  int _edge(int page) {
+    final text = widget.content;
+    final offset = page * _pageSize;
+    if (offset >= text.length) return text.length;
+    if (offset == 0) return 0;
+    // 在分界线附近优先保留完整的代码行和 CRLF。
+    final start = offset - 160;
+    final endOfLine = text.substring(start, offset).lastIndexOf('\n');
+    if (endOfLine >= 0) return start + endOfLine + 1;
+    if (text.codeUnitAt(offset - 1) == 13 && text.codeUnitAt(offset) == 10) return offset - 1;
+    return OxSearchText.codePointBoundary(text, offset);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final text = widget.content;
+    final pages = text.length <= _WorkspacePageState._previewLimit
+        ? 1 : (text.length + _pageSize - 1) ~/ _pageSize;
+    final shown = pages == 1 ? text : text.substring(_edge(_page), _edge(_page + 1));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (pages > 1)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(tooltip: '文件首页', icon: const Icon(Icons.first_page_rounded),
+                onPressed: _page == 0 ? null : () => setState(() => _page = 0)),
+              IconButton(tooltip: '文件上一页', icon: const Icon(Icons.chevron_left),
+                onPressed: _page == 0 ? null : () => setState(() => _page--)),
+              Semantics(label: '第 ${_page + 1} 页，共 $pages 页', excludeSemantics: true,
+                child: Text('${_page + 1} / $pages', style: t.typography.label)),
+              IconButton(tooltip: '文件下一页', icon: const Icon(Icons.chevron_right),
+                onPressed: _page + 1 == pages ? null : () => setState(() => _page++)),
+              IconButton(tooltip: '文件末页', icon: const Icon(Icons.last_page_rounded),
+                onPressed: _page + 1 == pages ? null : () => setState(() => _page = pages - 1)),
+            ],
+          ),
+        SelectableText.rich(
+          OxSyntaxHighlighter.highlight(
+            shown, language: widget.language, baseStyle: t.typography.mono,
+            palette: OxSyntaxPalette.resolve(brightness: t.brightness, themeId: t.id),
+          ),
+          key: ValueKey(_page),
+        ),
       ],
     );
   }

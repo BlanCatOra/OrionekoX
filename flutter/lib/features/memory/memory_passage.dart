@@ -1,48 +1,10 @@
-import 'dart:isolate';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
-
-/// 密集命中按序号稀疏存储，间隔较远的命中直接记录位置。
-class _PassageMatches {
-  const _PassageMatches(this.count, this.anchors);
-  final int count;
-  final List<({int index, int start})> anchors;
-
-  static _PassageMatches scan(String text, String query) {
-    final anchors = <({int index, int start})>[];
-    var count = 0;
-    for (final match in OxSearchText.literal(query).allMatches(text)) {
-      if (count % 32 == 0 || match.start - anchors.last.start >= 1024) {
-        anchors.add((index: count, start: match.start));
-      }
-      count++;
-    }
-    return _PassageMatches(count, anchors);
-  }
-
-  static Future<_PassageMatches> scanLong(String text, String query) =>
-      Isolate.run(() => scan(text, query));
-
-  Match at(String text, RegExp pattern, int index) {
-    var left = 0;
-    var right = anchors.length;
-    while (right - left > 1) {
-      final middle = (left + right) ~/ 2;
-      if (anchors[middle].index <= index) {
-        left = middle;
-      } else {
-        right = middle;
-      }
-    }
-    final anchor = anchors[left];
-    return pattern
-        .allMatches(text, anchor.start)
-        .elementAt(index - anchor.index);
-  }
-}
+import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
 
 /// 在当前版本的原文中定位匹配。长记录按段阅读，避免一次排版整份正文。
 class OxMemoryPassage extends StatefulWidget {
@@ -64,21 +26,17 @@ class OxMemoryPassage extends StatefulWidget {
 class _OxMemoryPassageState extends State<OxMemoryPassage> {
   static const _length = 1600;
   Match? _match;
-  _PassageMatches _matches = const _PassageMatches(0, []);
+  OxTextMatches _matches = OxTextMatches.empty;
   RegExp? _pattern;
   int _selected = 0;
   int _revision = 0;
   bool _loading = false;
+  bool _scanning = false;
   int _page = 0;
   int _focus = 0;
 
-  int _boundary(int offset) {
-    if (offset > 0 && offset < widget.text.length) {
-      final code = widget.text.codeUnitAt(offset);
-      if (code >= 0xdc00 && code <= 0xdfff) return offset - 1;
-    }
-    return offset;
-  }
+  int _boundary(int offset) =>
+      OxSearchText.codePointBoundary(widget.text, offset);
 
   int _edge(int page) =>
       _boundary((_focus + page * _length).clamp(0, widget.text.length));
@@ -105,28 +63,43 @@ class _OxMemoryPassageState extends State<OxMemoryPassage> {
   }
 
   void _locate() {
-    final generation = ++_revision;
+    _revision++;
     final text = widget.text;
     final query = widget.query.trim();
     _pattern = query.isEmpty ? null : OxSearchText.literal(query);
-    _matches = const _PassageMatches(0, []);
+    _matches = OxTextMatches.empty;
     _loading = false;
     _select(0);
     if (query.isEmpty) return;
-    if (text.length <= 48 * 1024) {
-      _matches = _PassageMatches.scan(text, query);
+    if (text.length <= OxTextMatches.backgroundThreshold) {
+      _matches = OxTextMatches.scan(text, query);
       _select(0);
       return;
     }
     _loading = true;
-    _PassageMatches.scanLong(text, query).then((matches) {
-      if (!mounted || _revision != generation) return;
-      setState(() {
-        _loading = false;
-        _matches = matches;
-        _select(0);
-      });
-    });
+    if (!_scanning) unawaited(_scanLong());
+  }
+
+  Future<void> _scanLong() async {
+    _scanning = true;
+    try {
+      while (mounted && _loading) {
+        final generation = _revision;
+        final matches = await OxTextMatches.scanLong(
+          widget.text,
+          widget.query.trim(),
+        );
+        if (!mounted || !_loading) return;
+        if (generation != _revision) continue;
+        setState(() {
+          _loading = false;
+          _matches = matches;
+          _select(0);
+        });
+      }
+    } finally {
+      _scanning = false;
+    }
   }
 
   @override
@@ -185,41 +158,14 @@ class _OxMemoryPassageState extends State<OxMemoryPassage> {
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (showCount) ...[
-              Semantics(
-                liveRegion: true,
-                label: count > 0 ? '第 ${_selected + 1} 处，共 $count 处匹配' : null,
-                excludeSemantics: count > 0,
-                child: Text(
-                  _loading
-                      ? '查找中'
-                      : count == 0
-                      ? '未找到'
-                      : '${_selected + 1} / $count',
-                  style: t.typography.label,
-                ),
+            if (showCount)
+              OxTextMatchNavigation(
+                selected: _selected,
+                count: count,
+                loading: _loading,
+                onSelected: (index) =>
+                    setState(() => _select(index, keepVisible: true)),
               ),
-              if (count > 1) ...[
-                IconButton(
-                  tooltip: '上一处匹配',
-                  icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                  onPressed: _selected == 0
-                      ? null
-                      : () => setState(
-                          () => _select(_selected - 1, keepVisible: true),
-                        ),
-                ),
-                IconButton(
-                  tooltip: '下一处匹配',
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                  onPressed: _selected + 1 >= count
-                      ? null
-                      : () => setState(
-                          () => _select(_selected + 1, keepVisible: true),
-                        ),
-                ),
-              ],
-            ],
             if (paged) ...[
               IconButton(
                 tooltip: '上一段原文',

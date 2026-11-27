@@ -32,12 +32,14 @@ class OxWorkspaceSearchHit {
     this.snippet,
     this.readable,
     this.start,
-    this.end,
-  );
+    this.end, {
+    this.query = '',
+  });
   final OxWorkspaceFile file;
   final String title, location, snippet;
   final bool readable;
   final int? start, end;
+  final String query;
 }
 
 List<OxWorkspaceSearchRow> _find(_Input input) {
@@ -156,6 +158,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
             row.readable,
             row.start,
             row.end,
+            query: _query,
           ),
       ];
     } catch (_) {

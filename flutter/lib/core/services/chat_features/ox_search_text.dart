@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 
 /// 在原文匹配并返回 UTF-16 偏移，供 Flutter 文本选区和高亮共同使用。
@@ -10,6 +11,14 @@ abstract final class OxSearchText {
     unicode: true,
   );
 
+  static int codePointBoundary(String text, int offset) {
+    if (offset > 0 && offset < text.length) {
+      final code = text.codeUnitAt(offset);
+      if (code >= 0xdc00 && code <= 0xdfff) return offset - 1;
+    }
+    return offset;
+  }
+
   static ({int start, int end}) window(
     String text,
     int start,
@@ -18,19 +27,14 @@ abstract final class OxSearchText {
     int after = 50,
     int maxMatch = 160,
   }) {
-    int boundary(int i) {
-      if (i > 0 && i < text.length) {
-        final code = text.codeUnitAt(i);
-        if (code >= 0xdc00 && code <= 0xdfff) return i - 1;
-      }
-      return i;
-    }
-
-    var left = boundary(math.max(0, start - before));
+    var left = codePointBoundary(text, math.max(0, start - before));
     final leading = text.substring(left, start);
     left += math.max(leading.lastIndexOf('\r'), leading.lastIndexOf('\n')) + 1;
     final shownEnd = math.min(start + maxMatch, end);
-    var right = boundary(math.min(text.length, shownEnd + after));
+    var right = codePointBoundary(
+      text,
+      math.min(text.length, shownEnd + after),
+    );
     var lines = 0;
     for (var i = shownEnd; i < right; i++) {
       final c = text.codeUnitAt(i);
@@ -52,5 +56,46 @@ abstract final class OxSearchText {
       after: match == null ? 80 : 50,
     );
     return '${part.start > 0 ? '…' : ''}${text.substring(part.start, part.end)}${part.end < text.length ? '…' : ''}';
+  }
+}
+
+/// 密集命中按序号稀疏存储，间隔较远的命中直接记录位置。
+class OxTextMatches {
+  const OxTextMatches._(this.count, this._anchors);
+  static const empty = OxTextMatches._(0, []);
+  static const backgroundThreshold = 48 * 1024;
+  final int count;
+  final List<({int index, int start})> _anchors;
+
+  static OxTextMatches scan(String text, String query) {
+    final anchors = <({int index, int start})>[];
+    var count = 0;
+    for (final match in OxSearchText.literal(query).allMatches(text)) {
+      if (count % 32 == 0 || match.start - anchors.last.start >= 1024) {
+        anchors.add((index: count, start: match.start));
+      }
+      count++;
+    }
+    return OxTextMatches._(count, anchors);
+  }
+
+  static Future<OxTextMatches> scanLong(String text, String query) =>
+      Isolate.run(() => scan(text, query));
+
+  Match at(String text, RegExp pattern, int index) {
+    var left = 0;
+    var right = _anchors.length;
+    while (right - left > 1) {
+      final middle = (left + right) ~/ 2;
+      if (_anchors[middle].index <= index) {
+        left = middle;
+      } else {
+        right = middle;
+      }
+    }
+    final anchor = _anchors[left];
+    return pattern
+        .allMatches(text, anchor.start)
+        .elementAt(index - anchor.index);
   }
 }
