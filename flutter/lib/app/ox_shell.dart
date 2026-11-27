@@ -85,6 +85,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
+import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
@@ -115,10 +116,10 @@ class OxShell extends StatefulWidget {
   final Map<String, String>? Function()? onRestoreSnapshot;
 
   @override
-  State<OxShell> createState() => _OxShellState();
+  State<OxShell> createState() => OxShellState();
 }
 
-class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
+class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
   late final OxChatTaskNotifications _replyNotifications;
@@ -786,6 +787,42 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     _selectChatSession(id);
     _chatPageKey.currentState?.refreshSharedDraft(id);
+  }
+
+  Future<String?> attachContainerFile(BuildContext page, OxExchangeFile file) async {
+    final navigator = Navigator.of(page);
+    final selection = _chatRuntime.sessionSelectionRevision;
+    final origin = widget.router.activeSubEntry;
+    final tab = widget.router.tab;
+    final originAgent = widget.providers.currentAgentId;
+    bool current() => mounted && page.mounted &&
+        ModalRoute.isCurrentOf(page) != false && _chatRuntime.sessionSelectionRevision == selection &&
+        widget.router.tab == tab && widget.router.activeSubEntry == origin &&
+        widget.providers.currentAgentId == originAgent;
+    final target = await chooseOxDraftDestination(page, _chatRuntime);
+    if (target == null || !current()) return null;
+    final staged = await OxContainerExchange.stage(file);
+    var accepted = false;
+    try {
+      if (!current()) return null;
+      final id = target.session.id;
+      final error = _chatRuntime.appendLocalAttachment(
+        session: target.session, agent: target.agent,
+        attachment: OxChatAttachment.local(
+          id: staged.id, name: file.name, path: staged.path, bytes: file.bytes,
+          mime: staged.mime, sha256: staged.sha256,
+        ),
+        visibleDraft: _chatPageKey.currentState?.visibleDraft(id),
+      );
+      if (error != null) return error;
+      accepted = true;
+      navigator.popUntil((route) => route.isFirst);
+      _selectChatSession(id);
+      _chatPageKey.currentState?.refreshSharedDraft(id);
+      return null;
+    } finally {
+      if (!accepted) await OxContainerExchange.discard(staged.path);
+    }
   }
 
   void _openReplyTask(OxChatTaskRef task) {

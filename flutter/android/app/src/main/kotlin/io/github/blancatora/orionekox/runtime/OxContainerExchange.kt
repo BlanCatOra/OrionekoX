@@ -1,6 +1,8 @@
 package io.github.blancatora.orionekox.runtime
 
 import android.content.Context
+import android.os.Build
+import android.system.StructStat
 import android.net.Uri
 import android.system.ErrnoException
 import android.system.Os
@@ -8,6 +10,8 @@ import android.system.OsConstants
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.security.MessageDigest
+import android.webkit.MimeTypeMap
 
 /** 手机与 Ubuntu 共用的文件目录；所有选择器条目均为目录中的普通文件。 */
 internal class OxContainerExchange(private val context: Context) {
@@ -24,8 +28,38 @@ internal class OxContainerExchange(private val context: Context) {
         return files.mapNotNull { file ->
             val info = runCatching { Os.lstat(file.path) }.getOrNull() ?: return@mapNotNull null
             if (!OsConstants.S_ISREG(info.st_mode)) return@mapNotNull null
-            mapOf<String, Any>("name" to file.name, "bytes" to info.st_size)
+            mapOf<String, Any>("name" to file.name, "bytes" to info.st_size, "revision" to revision(info))
         }.sortedBy { it["name"].toString() }
+    }
+
+    private fun revision(info: StructStat): String {
+        val time = if (Build.VERSION.SDK_INT >= 27) {
+            "${info.st_mtim.tv_sec}.${info.st_mtim.tv_nsec}/${info.st_ctim.tv_sec}.${info.st_ctim.tv_nsec}"
+        } else "${info.st_mtime}/${info.st_ctime}"
+        return "${info.st_dev}/${info.st_ino}/${info.st_size}/$time"
+    }
+
+    fun attach(name: String, expected: String): Map<String, Any> {
+        require(name.isNotBlank() && name != "." && name != ".." && File(name).name == name)
+        val file = File(directory(), name)
+        val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+        try {
+            val stat = Os.fstat(fd)
+            check(OsConstants.S_ISREG(stat.st_mode) && revision(stat) == expected) { "文件已更改，请重新选择。" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val copy = OxPickedAttachment.selection(context, name) { target ->
+                FileInputStream(fd).use { input ->
+                    OxPickedAttachment.write(input, target, digest)
+                    check(target.length() == stat.st_size && revision(Os.fstat(fd)) == expected &&
+                        revision(Os.lstat(file.path)) == expected) { "文件已更改，请重新选择。" }
+                }
+            }
+            return mapOf("name" to name, "path" to copy.path, "id" to copy.parentFile!!.name,
+                "bytes" to stat.st_size, "sha256" to digest.digest().joinToString("") { "%02x".format(it) },
+                "mime" to (MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: ""))
+        } finally {
+            if (fd.valid()) Os.close(fd)
+        }
     }
 
     fun receive(uri: Uri, displayName: String?): Map<String, Any> {

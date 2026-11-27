@@ -67,6 +67,25 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
                 result.success(null)
             }
+            "stageUbuntuAttachment" -> Thread {
+                try {
+                    val name = call.argument<String>("name") ?: error("缺少文件名")
+                    val revision = call.argument<String>("revision") ?: error("缺少文件版本")
+                    val file = exchange.attach(name, revision)
+                    activity.runOnUiThread { result.success(file) }
+                } catch (error: Exception) {
+                    val message = when (error) {
+                        is OxPickedAttachment.TooLarge, is IllegalStateException -> error.message
+                        else -> "无法读取这个文件，请重新选择。"
+                    }
+                    activity.runOnUiThread { result.error("EXCHANGE_ATTACHMENT", message, null) }
+                }
+            }.start()
+            "discardUbuntuAttachment" -> {
+                val path = call.argument<String>("path") ?: ""
+                if (path.isNotEmpty()) OxPickedAttachment.discard(activity, File(path))
+                result.success(null)
+            }
             "listUbuntuExchange" -> Thread {
                 try {
                     val files = exchange.entries()

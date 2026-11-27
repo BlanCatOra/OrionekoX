@@ -8,6 +8,23 @@ import 'package:orionekox/core/services/terminal_features/ox_terminal_history_st
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+/// 容器管理和终端可通过独立导航页打开文件列表，共用当前应用的聊天草稿。
+class OxContainerDraftScope extends InheritedWidget {
+  const OxContainerDraftScope({
+    super.key,
+    required this.attach,
+    required super.child,
+  });
+  final Future<String?> Function(BuildContext, OxExchangeFile) attach;
+
+  static OxContainerDraftScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<OxContainerDraftScope>();
+
+  @override
+  bool updateShouldNotify(OxContainerDraftScope oldWidget) =>
+      oldWidget.attach != attach;
+}
+
 class FileTransferPage extends StatefulWidget {
   const FileTransferPage({super.key, this.providers});
   final OxAppProviders? providers;
@@ -40,19 +57,19 @@ class _FileTransferPageState extends State<FileTransferPage> {
     }
   }
 
-  Future<void> _chooseFile() async {
+  Future<void> _chooseFile({bool attach = false}) async {
     setState(() {
       _reading = true;
       _feedback = null;
     });
     try {
       final files = await OxContainerExchange.listFiles();
-      if (!mounted) return;
-      final name = await OxSheet.show<String>(
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      final selection = await OxSheet.show<OxExchangeFile>(
         context,
         title: OxContainerExchange.directory,
         child: files.isEmpty
-            ? const Text('将文件放入 /mnt/ox 后，就可以保存到手机。')
+            ? const Text('将文件放入 /mnt/ox 后可在这里选择。')
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -60,12 +77,25 @@ class _FileTransferPageState extends State<FileTransferPage> {
                     OxListTile(
                       title: file.name,
                       showChevron: true,
-                      onTap: () => Navigator.of(context).pop(file.name),
+                      onTap: () => Navigator.of(context).pop(file),
                     ),
                 ],
               ),
       );
-      if (name != null && mounted) await _transfer(name);
+      if (selection == null ||
+          !mounted ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      if (attach) {
+        final error = await OxContainerDraftScope.of(context)
+            ?.attach(context, selection);
+        if (mounted && error != null) setState(() => _feedback = error);
+      } else {
+        await _transfer(selection.name);
+      }
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _feedback = error.message ?? '无法读取这个文件，请重试。');
     } catch (_) {
       if (mounted) setState(() => _feedback = '无法读取交换目录，请重试。');
     } finally {
@@ -118,8 +148,17 @@ class _FileTransferPageState extends State<FileTransferPage> {
                       label: '保存到手机',
                       icon: Icons.download_rounded,
                       tone: OxButtonTone.secondary,
-                      onPressed: busy ? null : _chooseFile,
+                      onPressed: busy ? null : () => _chooseFile(),
                     ),
+                    if (OxContainerDraftScope.of(context) != null)
+                      OxButton(
+                        label: '加入聊天附件',
+                        icon: Icons.attach_file_rounded,
+                        tone: OxButtonTone.secondary,
+                        onPressed: busy
+                            ? null
+                            : () => _chooseFile(attach: true),
+                      ),
                   ],
                 ),
               ],

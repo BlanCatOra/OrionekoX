@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -198,6 +199,91 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     router.dispose();
   });
+
+  testWidgets('从终端文件传输选择目标，取消、切会话与重名附件分别保留草稿', (tester) async {
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final router = OxRouter();
+    var copies = 0;
+    final released = <String>[];
+    Completer<void>? hold;
+    const name = 'result.txt';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'listUbuntuExchange':
+          return [
+            {'name': name, 'bytes': 4, 'revision': 'v1'},
+          ];
+        case 'stageUbuntuAttachment':
+          expect(call.arguments, {'name': name, 'revision': 'v1'});
+          final index = ++copies;
+          if (hold case final signal?) await signal.future;
+          return {
+            'name': name,
+            'bytes': 4,
+            'path': '/cache/$index/$name',
+            'id': 'copy_$index',
+            'mime': 'text/plain',
+            'sha256': 'a' * 64,
+          };
+        case 'discardUbuntuAttachment':
+          released.add(call.arguments['path'] as String);
+          return null;
+        default:
+          throw StateError(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    Future<void> chooseFile() async {
+      if (router.activeSubEntry?.subRoute != OxSubRouteId.fileTransfer) {
+        router.pushSubRoute(OxSubRouteId.fileTransfer);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('加入聊天附件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+      expect(find.text('选择目标会话'), findsOneWidget);
+    }
+
+    await chooseFile();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(copies, 0);
+    await chooseFile();
+    hold = Completer();
+    await tester.tap(find.text('书桌笔记').last);
+    await tester.pumpAndSettle();
+    runtime.switchSession('desk');
+    runtime.switchSession('field');
+    hold.complete();
+    hold = null;
+    await tester.pumpAndSettle();
+    expect(released, ['/cache/1/$name']);
+    expect(runtime.draftAttachmentCount('desk'), 0);
+    for (var i = 0; i < 2; i++) {
+      await chooseFile();
+      await tester.tap(find.text('书桌笔记').last);
+      await tester.pumpAndSettle();
+      expect(find.text('书桌旧稿'), findsOneWidget);
+      expect(runtime.activeSessionId, 'desk');
+      expect(runtime.savedDraftOf('field'), '山野旧稿');
+      expect(runtime.messagesOf('desk'), isEmpty);
+    }
+    final files = storage.loadSync()['chatPendingAttachments']['desk'] as List;
+    expect(files.map((e) => e['path']), ['/cache/2/$name', '/cache/3/$name']);
+    expect(files.map((e) => e['name']), [name, name]);
+    await tester.pumpWidget(const SizedBox());
+    router.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   test('暂缓落盘时保留原草稿、附件和可重试的交付', () {
     final deferred = _DeferredPersistence(storage.filePath);

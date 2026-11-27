@@ -1215,6 +1215,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxStreamPhase phase = OxStreamPhase.idle;
   String _selectedSession = 's_main';
   int _sessionSelectionRevision = 0;
+  int get sessionSelectionRevision => _sessionSelectionRevision;
   String get activeSessionId => _selectedSession;
   set activeSessionId(String value) {
     if (value == _selectedSession) return;

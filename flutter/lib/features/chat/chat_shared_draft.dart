@@ -43,6 +43,19 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     visibleDraft: visibleDraft,
   );
 
+  String? appendLocalAttachment({
+    required OxChatSessionMeta session,
+    required String agent,
+    required OxChatAttachment attachment,
+    String? visibleDraft,
+  }) => _appendShare(
+    session: session,
+    agent: agent,
+    text: '',
+    attachment: attachment,
+    visibleDraft: visibleDraft,
+  );
+
   String? _appendShare({
     required OxChatSessionMeta session,
     required String agent,
@@ -87,7 +100,17 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       final stored = _persistence?.loadSync();
       if (stored != null) {
         final drafts = stored['chatDrafts'];
+        final pending = stored['chatPendingAttachments'];
+        final rows = pending is Map ? pending[session.id] : null;
         if ((deliveryId != null && stored['chatAcceptedShare'] != deliveryId) ||
+            (attachment != null &&
+                (rows is! List ||
+                    !rows.any(
+                      (row) =>
+                          row is Map &&
+                          row['id'] == attachment.id &&
+                          row['path'] == attachment.path,
+                    ))) ||
             (combined.isNotEmpty &&
                 (drafts is! Map || drafts[session.id] != combined))) {
           throw const FileSystemException('草稿等待写入');
