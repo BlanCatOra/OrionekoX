@@ -179,13 +179,14 @@ class OxHarnessTransport {
         body: {'cwd': config.cwd},
       );
       final status = response.statusCode;
-      if (status == 404 || status == 405 || status == 501) return null;
+      if (status == 404 || status == 405 || status == 422 || status == 501) return null;
       if (status != 200) {
         final reason = switch (status) {
           400 => '请检查工作目录及主机允许的路径。',
           401 || 403 => '请检查主机鉴权设置。',
           409 => '请先在主机安装所选 CLI。',
           429 => '主机正在读取其他模型清单，请稍后重试。',
+          502 => 'CLI 未返回可读取的模型清单，可手动填写模型。',
           504 => 'CLI 读取模型超时。',
           _ => '请在主机检查所选 CLI 的模型配置。',
         };

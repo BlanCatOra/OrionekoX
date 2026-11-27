@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.20"
+BRIDGE_VERSION = "0.61.21"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2491,6 +2491,43 @@ def installed_backends() -> list[str]:
     return installed
 
 
+def claude_models(binary, cwd, timeout):
+    request_id = uuid.uuid4().hex
+    request = {"type": "control_request", "request_id": request_id, "request": {"subtype": "initialize"}}
+    command = [binary, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+               "--verbose", "--safe-mode", "--no-session-persistence"]
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(command, cwd=cwd, input=(json.dumps(request) + "\n").encode(),
+                                    stdout=output, stderr=subprocess.DEVNULL, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("Claude model query timed out") from None
+        if result.returncode:
+            raise ValueError("Claude could not list models")
+        if output.seek(0, os.SEEK_END) > 8 * 1024 * 1024:
+            raise ValueError("Claude initialization response is too large")
+        output.seek(0)
+        for line in output:
+            if not line.strip():
+                continue
+            message = json.loads(line)
+            if not isinstance(message, dict) or message.get("type") != "control_response":
+                continue
+            reply = message.get("response")
+            if not isinstance(reply, dict) or reply.get("request_id") != request_id:
+                continue
+            info = reply.get("response")
+            if (reply.get("subtype") != "success" or not isinstance(info, dict)
+                    or not isinstance(info.get("models"), list)):
+                raise ValueError("Claude did not return a model catalog")
+            for row in info["models"]:
+                if not isinstance(row, dict):
+                    raise ValueError("invalid Claude model entry")
+                yield row.get("value"), row.get("displayName") or row.get("value")
+            return
+    raise ValueError("Claude did not answer the model query")
+
+
 def codex_models(binary, cwd, timeout):
     connection = CodexConnection(binary, cwd, timeout)
     try:
@@ -2572,7 +2609,7 @@ def pi_models(binary, cwd, timeout):
 
 
 def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
-    reader = {"codex": codex_models, "opencode": opencode_models, "pi": pi_models}.get(harness)
+    reader = {"claude": claude_models, "codex": codex_models, "opencode": opencode_models, "pi": pi_models}.get(harness)
     if reader is None:
         raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
     binary = shutil.which(harness)
@@ -4844,8 +4881,8 @@ def parse_args(argv=None):
         if args.resume and (args.workdir or args.model):
             parser.error("--resume uses the original working directory and model")
     elif args.list_models:
-        if args.harness not in ("codex", "opencode", "pi"):
-            parser.error("--list-models requires --harness codex, opencode or pi")
+        if args.harness not in ("claude", "codex", "opencode", "pi"):
+            parser.error("--list-models requires --harness claude, codex, opencode or pi")
         if args.resume or args.model or args.share or args.sync or args.attach:
             parser.error("--list-models accepts a backend and an optional working directory")
     elif args.harness or args.resume or args.model or args.share or args.sync or args.attach:

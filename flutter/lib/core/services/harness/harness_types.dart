@@ -224,7 +224,7 @@ const Set<String> oxHarnessBridgeBackends = <String>{
 };
 
 /// 支持从 CLI 查询模型目录的后端。
-const oxHarnessCatalogBackends = {'codex', 'opencode', 'pi'};
+const oxHarnessCatalogBackends = {'claude', 'codex', 'opencode', 'pi'};
 
 /// 该后端能不能走宿主桥接。
 bool oxHarnessSupports(String? harness) =>

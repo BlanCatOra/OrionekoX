@@ -1770,6 +1770,28 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
             self.assertEqual(reply, {"ok": True, "backend": "codex", "models": [{"id": "sample", "label": "Sample"}]})
             lookup.assert_called_once_with("codex", str(Path(self.tmp.name).resolve()))
 
+    def test_claude_model_catalog_uses_only_initialize_and_preserves_cli_choices(self):
+        script = """
+import json, sys
+assert "--no-session-persistence" in sys.argv and "--safe-mode" in sys.argv
+requests = [json.loads(row) for row in sys.stdin]
+assert len(requests) == 1
+message = requests[0]
+assert message["type"] == "control_request" and message["request"] == {"subtype": "initialize"}
+reply = {"type": "control_response", "response": {"subtype": "success",
+         "request_id": message["request_id"], "response": {"account": "private account",
+         "models": [{"value": "default", "displayName": "Recommended by CLI", "resolvedModel": "example-pro"},
+                    {"value": "custom-alias", "displayName": "Workshop model", "description": "private option"}]}}}
+print(json.dumps({"type": "system", "subtype": "ui_invalidate"}))
+print(json.dumps(reply))
+"""
+        count = self.bridge.registry.count()
+        with self.executable_fixture("catalog-probe", script):
+            _, result = self.request("POST", "/v1/backends/claude/models", {"cwd": self.tmp.name})
+        self.assertEqual(result["models"], [{"id": "default", "label": "Recommended by CLI"},
+                                            {"id": "custom-alias", "label": "Workshop model"}])
+        self.assertEqual(self.bridge.registry.count(), count)
+
     def test_codex_catalog_uses_model_id_and_paginates_without_opening_threads(self):
         with mock.patch.object(bridge.shutil, "which", return_value="/cli"), \
                 mock.patch.object(bridge, "CodexConnection") as client:
