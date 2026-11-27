@@ -139,6 +139,19 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
     }
   });
 
+  void _back() {
+    _call?.cancel();
+    if (_preview == null) {
+      widget.onBack();
+    } else {
+      setState(() {
+        _call = null;
+        _preview = null;
+        _notice = '';
+      });
+    }
+  }
+
   @override
   void dispose() {
     _call?.cancel();
@@ -167,14 +180,23 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
         onBack: () => setState(() => _reading = false),
       );
     }
-    return PopScope<String>(
-      onPopInvokedWithResult: (popped, _) {
-        if (popped) _call?.cancel();
-      },
+    return OxSheetBackStep(
+      onBack: _back,
+      onClosed: () => _call?.cancel(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OxButton(
+              label: p == null ? '返回接入方式' : '返回会话列表',
+              icon: Icons.arrow_back,
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: _back,
+            ),
+          ),
           Row(
             children: [
               Expanded(
@@ -253,22 +275,6 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               child: Text(_notice, style: t.typography.body),
             ),
           if (busy && ModalRoute.isCurrentOf(context) != false) const LinearProgressIndicator(),
-          OxButton(
-            label: p == null ? '返回接入方式' : '返回会话列表',
-            tone: OxButtonTone.ghost,
-            onPressed: () {
-              _call?.cancel();
-              if (p == null) {
-                widget.onBack();
-              } else {
-                setState(() {
-                  _call = null;
-                  _preview = null;
-                  _notice = '';
-                });
-              }
-            },
-          ),
         ],
       ),
     );

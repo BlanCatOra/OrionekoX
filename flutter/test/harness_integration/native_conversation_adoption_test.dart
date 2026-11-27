@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -484,6 +485,122 @@ void main() {
       paths.where((p) => p.endsWith('/adopt') || p.endsWith('/turns')),
       isEmpty,
     );
+  });
+
+  testWidgets('设备阅读按层返回并保留搜索位置，显式关闭面板后可再次接入', (tester) async {
+    nativeRows = [
+      for (var i = 1; i <= 42; i++)
+        {'role': i.isOdd ? 'user' : 'assistant', 'text': '潮汐观察第 $i 条'},
+    ];
+    final original = chat.activeSessionId;
+    final opened = <String>[];
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 760);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(
+            body: OxRemoteConversations(
+              runtime: chat,
+              providers: providers,
+              onOpen: (_) {},
+              onOpenSession: opened.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> list() async {
+      await tap(tester, '从电脑终端接入');
+      await tester.pumpAndSettle();
+      await tap(tester, providers.activeAgentById('desk')!.name);
+      await tap(tester, '浏览 AGY 会话');
+      await awaitLabel(tester, '夜间书目');
+    }
+    Future<void> preview() async {
+      await list();
+      await tap(tester, '夜间书目');
+      await awaitLabel(tester, '浏览完整对话');
+    }
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await preview();
+    await tap(tester, '浏览完整对话');
+    await tester.enterText(find.byType(EditableText), '潮汐');
+    await tester.pumpAndSettle();
+    await tap(tester, '显示更多消息');
+    final hit = find.text('用户 · 21');
+    await tester.ensureVisible(hit);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(hit).dy;
+    await tester.tap(hit);
+    await tester.pumpAndSettle();
+    expect(find.text('用户 · 21 / 42'), findsOneWidget);
+    final reads = List.of(paths);
+    await back();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '潮汐');
+    expect(tester.getTopLeft(hit).dy, closeTo(y, 1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('浏览完整对话'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('返回接入方式'), findsOneWidget);
+    await back();
+    expect(find.text('浏览 AGY 会话'), findsOneWidget);
+    expect(paths, reads);
+    await back();
+    expect(find.bySemanticsLabel('关闭面板'), findsNothing);
+
+    for (final backdrop in [false, true]) {
+      await preview();
+      await tap(tester, '浏览完整对话');
+      await tap(tester, '用户 · 1');
+      if (backdrop) {
+        await tester.tapAt(const Offset(3, 5));
+      } else {
+        await tester.tap(find.bySemanticsLabel('关闭面板'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(OxNativeConversationReader), findsNothing);
+      expect(find.bySemanticsLabel('关闭面板'), findsNothing);
+      expect(chat.activeSessionId, original);
+      expect(opened, isEmpty);
+    }
+
+    await list();
+    previewEntered = Completer<void>();
+    releasePreview = Completer<void>();
+    await tap(tester, '夜间书目');
+    for (var i = 0; i < 64 && !previewEntered!.isCompleted; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 12)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(previewEntered!.isCompleted, isTrue);
+    await back();
+    expect(find.text('浏览 AGY 会话'), findsOneWidget);
+    releasePreview!.complete();
+    previewEntered = releasePreview = null;
+    await tester.pumpAndSettle();
+    expect(find.text('浏览完整对话'), findsNothing);
+    await back();
+
+    await preview();
+    await tap(tester, '接入并打开');
+    for (var i = 0; i < 64 && opened.isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 12)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.pumpAndSettle();
+    expect(opened, [chat.sessions.singleWhere((s) => s.id != original).id]);
+    expect(find.bySemanticsLabel('关闭面板'), findsNothing);
   });
 
   testWidgets('已接入的 CLI 会话可直接从设备打开，续聊后保留唯一入口', (tester) async {

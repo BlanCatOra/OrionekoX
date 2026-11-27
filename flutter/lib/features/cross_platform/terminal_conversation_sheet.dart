@@ -15,7 +15,11 @@ Future<String?> showTerminalConversation(
 ) => OxSheet.show<String>(
   context,
   title: '从电脑终端接入',
-  child: _TerminalConversationSheet(providers: providers, chat: chat),
+  bodyHandlesScroll: true,
+  child: SingleChildScrollView(
+    physics: const ClampingScrollPhysics(),
+    child: _TerminalConversationSheet(providers: providers, chat: chat),
+  ),
 );
 
 List<OxHarnessContinuation> _completedTurns(OxHarnessContinuationPage page) =>

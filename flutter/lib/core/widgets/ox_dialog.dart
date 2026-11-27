@@ -552,6 +552,63 @@ abstract final class OxSheet {
   }
 }
 
+/// 系统返回键和 Escape 进入面板的上一级；关闭按钮、遮罩及下拉仍请求关闭面板。
+class OxSheetBackStep extends StatefulWidget {
+  const OxSheetBackStep({
+    super.key,
+    required this.onBack,
+    required this.child,
+    this.onClosed,
+  });
+
+  final VoidCallback onBack;
+  final VoidCallback? onClosed;
+  final Widget child;
+
+  @override
+  State<OxSheetBackStep> createState() => _OxSheetBackStepState();
+}
+
+class _OxSheetBackStepState extends State<OxSheetBackStep>
+    implements PopEntry<Object?> {
+  _OxSpringSheetRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final next = route is _OxSpringSheetRoute<Object?> ? route : null;
+    if (identical(next, _route)) return;
+    _route?.unregisterPopEntry(this);
+    _route = next;
+    _route?.registerPopEntry(this);
+  }
+
+  @override
+  ValueListenable<bool> get canPopNotifier => _route!._dismissing;
+
+  @override
+  void onPopInvokedWithResult(bool didPop, Object? result) {
+    if (didPop) {
+      widget.onClosed?.call();
+    } else if (_route?._dismissing.value == false) {
+      widget.onBack();
+    }
+  }
+
+  @override
+  void onPopInvoked(bool didPop) => onPopInvokedWithResult(didPop, null);
+
+  @override
+  void dispose() {
+    _route?.unregisterPopEntry(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _OxSheetBackdrop extends ValueNotifier<double> {
   _OxSheetBackdrop() : super(0);
 
@@ -615,9 +672,9 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   late final AnimationController _lift;
   double? _dragTravel;
   double? _popVelocity;
-  bool _popPending = false;
+  final _dismissing = ValueNotifier(false);
 
-  bool get _canInteract => isCurrent && !_popPending;
+  bool get _canInteract => isCurrent && !_dismissing.value;
   double get _progress => animation!.value;
 
   @override
@@ -655,6 +712,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
       animation!.removeListener(_syncBackdrop);
       backdrop.remove(this);
     }
+    _dismissing.dispose();
     _lift.dispose();
     super.dispose();
   }
@@ -769,13 +827,13 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
 
   Future<bool> _requestDismiss({double? velocity}) async {
     if (!_canInteract) return false;
-    _popPending = true;
+    _dismissing.value = true;
     _popVelocity = velocity;
     try {
       await navigator!.maybePop<T>();
       return !isActive;
     } finally {
-      _popPending = false;
+      if (navigator != null) _dismissing.value = false;
       _popVelocity = null;
     }
   }
