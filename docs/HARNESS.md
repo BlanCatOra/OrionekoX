@@ -320,6 +320,27 @@ python3 tools/ox-harness-bridge.py --chat http://127.0.0.1:8765 --harness pi --s
 
 在这条聊天中发送消息会继续电脑上的原生 CLI 会话，沿用它的模型、上下文和工具权限。再次打开电脑终端时，用同一 ID 加 `--resume` 和 `--sync`。打开手机上的对应聊天即可接收后续问答。
 
+### 接续在 Antigravity 终端直接创建的会话
+
+在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择已连接这台电脑的 AGY Agent，再点「浏览 AGY 会话」。选择会话可以先核对工作目录和原问原答。点「接入并打开」后直接在聊天中继续提问。
+
+Ox Host 0.61.24 支持接续 `agy` 在指定工作目录创建的原生对话。Host 应与终端使用同一系统用户和 AGY 登录配置，并允许访问该工作目录。AGY 1.5.18 会通过 ACP 提供会话目录、标题和可见问答。接入时 Host 将原生会话绑定到一个 `oxs_` ID，后续提问会继续使用该原生会话及 CLI 的当前设置。电脑直接发送的新消息可通过重新预览查看。[ACP 会话列表](https://agentclientprotocol.com/protocol/v1/session-list) · [ACP 会话加载](https://agentclientprotocol.com/protocol/v1/session-setup)
+
+客户端使用已配对的 Bearer 凭据，向 `/v1/backends/{harness}/native-sessions/` 后的操作发送 JSON POST 请求。每次传入同一个绝对 `cwd`，空字符串取 Host 默认工作目录。四项操作的成功状态码均为 200。
+
+| 操作 | 其他请求字段 | 成功回执 |
+| --- | --- | --- |
+| `capabilities` | 无 | `backend`、`cwd`、`list`、`load` 和 `state`。`available` 表示当前 CLI 可列出该目录的会话。 |
+| `list` | 可选 `cursor` | `sessions` 每页最多 25 条，包含 `native_session`、`title`、`updated_at`、`selection`。`next_cursor` 为空时已到末页。 |
+| `preview` | `selection` | `backend`、`cwd`、`native_session`、`title`、`model`、`messages` 和 `receipt`。每条消息只包含 `role` 和 `text`。 |
+| `adopt` | `selection`、该次预览的 `receipt` | `session` 采用已有 Host 会话格式，含 `native_adopted: true` 和 `terminal_sync: false`。同一原生会话重复接入返回原有 Host ID。 |
+
+`list`、`load` 表示 CLI 握手声明的能力。Host 仅在可核对真实工作目录时开放接入。OpenCode 2.4.1 在独立普通目录的会话列表中可能共用同一目录信息。Grok Build 1.0.89 的工作区归属尚未验证，两者在声明列表与历史能力时均返回 `unverified_scope`。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
+
+出现 `native_selection_expired` 或 `native_selection_changed` 时重新列表和选择。选择与分页句柄最长有效十分钟，重启 Host 后重新获取。正文或当前模型在确认前有变化时，`adopt` 会返回 409 `native_preview_changed`。CLI 没有可见正文时返回 422 `native_history_empty`。预览最多 512 条消息，正文 UTF-8 合计最多 1 MiB，整个 JSON 回执最多 2 MiB。超限返回 422 `native_history_limit`。
+
+客户端只接收原问与助手可见的纯文本。CLI 没有提供标题、更新时间或当前模型时，对应字符串为空。可见正文中用户或助手写下的路径随原文显示。原生历史没有 Host 的提交序号或完成回执，Host 的 `turn_count` 只计接入后的提交。预览及接入只读取会话，用户发送下一条时才使用普通 `POST /v1/sessions/{id}/turns` 接续。
+
 ### 在另一台设备观看当前回复
 
 Ox Host 0.61.13 支持两台设备观看同一轮回复。先让两台设备连到同一台已配对的 Host，在发起端打开聊天右上角「更多操作 → 本轮观看码 → 生成观看码」。点「复制观看码」，将 12 位码交给另一台设备。回复刚刚结束时也可以生成。

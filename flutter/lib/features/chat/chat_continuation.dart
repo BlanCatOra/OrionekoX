@@ -45,7 +45,10 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     if (_disposed || pv == null || sessions.isEmpty) return null;
     final session = activeSession;
     if (pv.currentAgentId != session.agentId) return null;
-    if (session.usesDesktopSettings) return _terminalTarget(session);
+    if (session.usesDesktopSettings) {
+      if (session._terminalLink?.nativeAdopted == true) return null;
+      return _terminalTarget(session);
+    }
     final agent = pv.activeAgentById(session.agentId);
     if (agent == null ||
         !pv.agentUsesHarness(agent) ||

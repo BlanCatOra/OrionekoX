@@ -1,0 +1,207 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+class OxNativeConversationBrowser extends StatefulWidget {
+  const OxNativeConversationBrowser({
+    super.key,
+    required this.agentId,
+    required this.chat,
+    required this.onBack,
+  });
+  final String agentId;
+  final OxChatRuntimeController chat;
+  final VoidCallback onBack;
+  @override
+  State<OxNativeConversationBrowser> createState() => _NativeBrowserState();
+}
+
+class _NativeBrowserState extends State<OxNativeConversationBrowser> {
+  OxHarnessCall? _call;
+  final _entries = <OxNativeSessionEntry>[], _cursors = <String>{};
+  String _cwd = '', _next = '', _notice = '';
+  OxNativeSessionPreview? _preview;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _request(Future<void> Function(OxHarnessCall) action) async {
+    if (_call != null) return;
+    final call = OxHarnessCall();
+    setState(() {
+      _call = call;
+      _notice = '';
+    });
+    try {
+      await action(call);
+    } catch (error) {
+      if (mounted && !call.isCancelled) {
+        setState(
+          () => _notice = error is OxHarnessException
+              ? error.message
+              : '读取 CLI 会话失败，请重试。',
+        );
+      }
+    } finally {
+      if (mounted && identical(_call, call) && !call.isCancelled) {
+        setState(() => _call = null);
+      }
+    }
+  }
+
+  Future<void> _load({bool more = false}) => _request((call) async {
+    final page = await widget.chat.listNativeConversations(
+      widget.agentId,
+      cursor: more ? _next : '',
+      call: call,
+    );
+    if (!mounted || call.isCancelled) return;
+    if (more &&
+        (page.cwd != _cwd ||
+            (page.nextCursor.isNotEmpty &&
+                _cursors.contains(page.nextCursor)))) {
+      throw OxHarnessException('主机的会话列表已变更，请刷新。');
+    }
+    setState(() {
+      if (!more) {
+        _entries.clear();
+        _cursors.clear();
+      }
+      final seen = _entries.map((e) => e.id).toSet();
+      _entries.addAll(page.entries.where((e) => seen.add(e.id)));
+      _cwd = page.cwd;
+      _next = page.nextCursor;
+      if (_next.isNotEmpty) _cursors.add(_next);
+      _loaded = true;
+    });
+  });
+
+  Future<void> _select(OxNativeSessionEntry entry) => _request((call) async {
+    final preview = await widget.chat.previewNativeConversation(
+      widget.agentId,
+      entry,
+      cwd: _cwd,
+      call: call,
+    );
+    if (mounted && !call.isCancelled) setState(() => _preview = preview);
+  });
+
+  Future<void> _adopt(OxNativeSessionPreview preview) => _request((call) async {
+    final owner = await widget.chat.acceptNativeConversation(
+      widget.agentId,
+      preview,
+      call: call,
+    );
+    if (mounted &&
+        !call.isCancelled &&
+        ModalRoute.isCurrentOf(context) != false) {
+      Navigator.of(context).pop(owner);
+    }
+  });
+
+  @override
+  void dispose() {
+    _call?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context), p = _preview, busy = _call != null;
+    return PopScope<String>(
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) _call?.cancel();
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p == null ? 'AGY 会话' : (p.title.isEmpty ? '会话预览' : p.title),
+                  style: t.typography.sectionTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (p == null)
+                IconButton(
+                  tooltip: '刷新会话',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: busy ? null : _load,
+                ),
+            ],
+          ),
+          if (_cwd.isNotEmpty)
+            SelectableText(_cwd, style: t.typography.bodyMuted),
+          if (p == null) ...[
+            if (_loaded && _entries.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: t.spacing.md),
+                child: Text('这个工作目录还没有 AGY 会话。', style: t.typography.body),
+              ),
+            for (final e in _entries)
+              OxListTile(
+                title: e.title.isEmpty ? e.id : e.title,
+                subtitle: e.updatedAt.isEmpty ? null : e.updatedAt,
+                onTap: busy ? null : () => _select(e),
+              ),
+            if (_next.isNotEmpty)
+              OxButton(
+                label: '显示更多',
+                tone: OxButtonTone.secondary,
+                onPressed: busy ? null : () => _load(more: true),
+              ),
+          ] else ...[
+            SizedBox(height: t.spacing.sm),
+            Text(
+              '${p.messages.length} 条消息${p.model.isEmpty ? '' : ' · ${p.model}'}',
+              style: t.typography.bodyMuted,
+            ),
+            for (final msg in [
+              p.messages.first,
+              if (p.messages.length > 1) p.messages.last,
+            ])
+              OxListTile(
+                title: msg.isUser ? '用户' : 'AGY',
+                subtitle: msg.text.characters.take(160).join(),
+                showChevron: false,
+              ),
+            SizedBox(height: t.spacing.md),
+            OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
+          ],
+          if (_notice.isNotEmpty)
+            Semantics(
+              liveRegion: true,
+              child: Text(_notice, style: t.typography.body),
+            ),
+          if (busy) const LinearProgressIndicator(),
+          OxButton(
+            label: p == null ? '返回接入方式' : '返回会话列表',
+            tone: OxButtonTone.ghost,
+            onPressed: () {
+              _call?.cancel();
+              if (p == null) {
+                widget.onBack();
+              } else {
+                setState(() {
+                  _call = null;
+                  _preview = null;
+                  _notice = '';
+                });
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

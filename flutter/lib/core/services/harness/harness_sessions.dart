@@ -31,6 +31,7 @@ class OxHarnessConversation {
   /// 当前桥接与原生会话已经确认的电脑终端轮次序号。
   int continuationAfter = 0;
 
+  bool nativeAdopted = false;
   String terminalAgent = '', terminalConnection = '', terminalReceipt = '';
 
   bool hasTerminalSettings(OxHarnessConnectionConfig config, String? agentId) =>
@@ -68,6 +69,7 @@ class OxHarnessConversation {
         'binding': binding,
         'bridge': bridge,
         'native': nativeSession,
+        if (nativeAdopted) 'native_adopted': true,
         if (terminalReceipt.isNotEmpty)
           'terminal_settings': {'agent': terminalAgent, 'connection': terminalConnection, 'receipt': terminalReceipt},
         if (continuationAfter > 0)
@@ -100,6 +102,7 @@ class OxHarnessConversation {
     final conversation = OxHarnessConversation(owner: owner, binding: binding);
     conversation.bridge = (data['bridge'] as String?) ?? '';
     conversation.nativeSession = (data['native'] as String?) ?? '';
+    conversation.nativeAdopted = data['native_adopted'] == true;
     final terminal = data['terminal_settings'];
     if (terminal is Map && terminal['agent'] is String && terminal['connection'] is String && terminal['receipt'] is String) {
       conversation.terminalAgent = terminal['agent'] as String;
@@ -622,14 +625,22 @@ class OxHarnessSessions {
   Future<void> bindTerminal(OxHarnessConnectionConfig config, OxHarnessTerminalPreview preview, {
     required bool Function() stillEmpty,
   }) {
-    final owner = preview.suggestedOwner, store = _store;
+    return bindDesktopSource(config, agentId: preview.agentId, settings: preview.settings, stillEmpty: stillEmpty);
+  }
+
+  Future<void> bindDesktopSource(OxHarnessConnectionConfig config, {
+    required String agentId, required OxHarnessTerminalSettings settings,
+    required bool Function() stillEmpty, Map<String, String> rows = const {},
+  }) {
+    final info = settings.info, store = _store;
+    final owner = OxHarnessTerminalPreview.ownerFor(config, info.sessionId);
     final lock = store is OxHarnessFileConversationStore
         ? File('${store._fileFor(owner, config.binding).parent.path}/terminal-owner')
         : null;
     return _locked(lock, 'terminal-owner:$owner', () => _withRecord(owner, config, (record) async {
-      await for (final candidate in store.terminalCandidates(owner, preview.bridge)) {
-        if (candidate.owner != owner && candidate.bridge == preview.bridge &&
-            candidate.nativeSession == preview.nativeSession) {
+      await for (final candidate in store.terminalCandidates(owner, info.sessionId)) {
+        if (candidate.owner != owner && candidate.bridge == info.sessionId &&
+            candidate.nativeSession == info.nativeSession) {
           throw OxHarnessTerminalConflict(candidate.owner);
         }
         if (candidate.owner == owner && candidate.binding != config.binding) {
@@ -640,18 +651,22 @@ class OxHarnessSessions {
       if (!stillEmpty() || active.containsKey(key)) throw OxHarnessTerminalConflict(owner);
       if (record.bridge.isNotEmpty || record.nativeSession.isNotEmpty || record.pending != null ||
           record.previous.isNotEmpty || record.acknowledged.isNotEmpty || record.terminalReceipt.isNotEmpty) {
-        if (!record.hasTerminalSettings(config, preview.agentId) || record.bridge != preview.bridge ||
-            record.nativeSession != preview.nativeSession || record.terminalReceipt != preview.settings.receipt ||
-            (record.pending != null && preview.settings.info.terminalSettings?['busy'] != false)) {
+        if (record.nativeAdopted != info.nativeAdopted || !record.hasTerminalSettings(config, agentId) || record.bridge != info.sessionId ||
+            record.nativeSession != info.nativeSession || record.terminalReceipt != settings.receipt ||
+            (info.nativeAdopted && (record.previous.isNotEmpty || record.pending != null ||
+              record.acknowledged.keys.any((key) => !rows.containsKey(key)))) ||
+            (record.pending != null && info.terminalSettings?['busy'] != false)) {
           throw OxHarnessTerminalConflict(owner);
         }
       }
       final bound = OxHarnessConversation(owner: owner, binding: config.binding)
-        ..bridge = preview.bridge
-        ..nativeSession = preview.nativeSession
-        ..terminalAgent = preview.agentId
+        ..bridge = info.sessionId
+        ..nativeSession = info.nativeSession
+        ..nativeAdopted = info.nativeAdopted
+        ..acknowledged = Map.of(rows)
+        ..terminalAgent = agentId
         ..terminalConnection = config.memoryBinding
-        ..terminalReceipt = preview.settings.receipt;
+        ..terminalReceipt = settings.receipt;
       await store.write(bound);
       if (!stillEmpty()) {
         await store.write(record);

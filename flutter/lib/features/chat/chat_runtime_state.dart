@@ -30,6 +30,7 @@ part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
+part 'chat_native_adoption.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 

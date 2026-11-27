@@ -558,6 +558,7 @@ class OxHarnessSessionInfo {
     this.agent = '',
     this.turnCount = 0,
     this.terminalSync,
+    this.nativeAdopted = false,
     this.terminalSettings,
   });
 
@@ -573,6 +574,7 @@ class OxHarnessSessionInfo {
   final String agent;
   final int turnCount;
   final bool? terminalSync;
+  final bool nativeAdopted;
   final Map<String, dynamic>? terminalSettings;
 
   factory OxHarnessSessionInfo.fromJson(Map<String, dynamic> json) {
@@ -584,6 +586,7 @@ class OxHarnessSessionInfo {
       model: (json['model'] as String?) ?? '',
       agent: (json['agent'] as String?) ?? '',
       turnCount: (json['turn_count'] as num?)?.toInt() ?? 0,
+      nativeAdopted: json['native_adopted'] == true,
       terminalSync: json['terminal_sync'] is bool ? json['terminal_sync'] as bool : null,
       terminalSettings: json['terminal_settings'] is Map
           ? Map<String, dynamic>.from(json['terminal_settings'] as Map)

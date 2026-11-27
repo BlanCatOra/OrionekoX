@@ -225,6 +225,54 @@ for raw in sys.stdin:
 """
 
 
+NATIVE_WORKSPACE_FIXTURE = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+def send(**fields):
+    print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg["method"]
+    args = msg["params"]
+    cwd = os.getcwd()
+    data = json.loads(Path("native-catalog.json").read_text())
+    with Path("native-rpc.log").open("a") as trace:
+        print(method, file=trace)
+    if method == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": data["capabilities"]}
+    elif method == "session/list":
+        assert args["cwd"] == cwd and set(args) <= {"cwd", "cursor"}
+        if data.get("login"):
+            send(id=msg["id"], error={"code": -32000, "message": "private-account-detail"})
+            continue
+        result = data["pages"][args.get("cursor", "")]
+    elif method == "session/load":
+        assert args == {"cwd": cwd, "sessionId": data["native"], "mcpServers": []}
+        for event in data["events"]:
+            send(method="session/update", params={"sessionId": event.get("session", args["sessionId"]),
+                                                  "update": event["update"]})
+        send(id="approval", method="session/request_permission",
+             params={"sessionId": args["sessionId"], "options": [{"kind": "allow_once", "optionId": "allow"}]})
+        assert json.loads(sys.stdin.readline())["result"]["outcome"] == {"outcome": "cancelled"}
+        result = {"sessionId": data.get("opened_id", args["sessionId"]), "models": {"currentModelId": data["model"]}}
+    elif method == "session/resume":
+        assert args == {"cwd": cwd, "sessionId": data["native"], "mcpServers": []}
+        result = {"sessionId": data.get("opened_id", args["sessionId"]), "models": {"currentModelId": data["model"]}}
+    elif method == "session/prompt":
+        assert args["sessionId"] == data["native"] and args["prompt"] == [{"type": "text", "text": "One more note"}]
+        send(method="session/update", params={"sessionId": args["sessionId"], "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Still the same notebook."}}})
+        result = {"stopReason": "end_turn"}
+    else:
+        raise AssertionError(method)
+    send(id=msg["id"], result=result)
+"""
+
+
 class DevicePairingTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2070,6 +2118,178 @@ print('  - sample-fast')"""
             self.assertEqual(rpc.call.call_args_list[1].args[1]["cursor"], "more")
             rpc.open_thread.assert_not_called()
             rpc.close.assert_called_once()
+
+    def native_fixture(self):
+        folder = tempfile.TemporaryDirectory(dir=self.tmp.name)
+        self.addCleanup(folder.cleanup)
+        cwd = Path(folder.name)
+        native = "session-" + cwd.name
+        row = {"sessionId": native, "cwd": str(cwd), "title": "Orchard", "updatedAt": "2026-01-02T03:04:05Z"}
+        data = {"native": native, "capabilities": {"loadSession": True, "sessionCapabilities": {"list": {}, "resume": {}}},
+                "model": "original-low", "pages": {"": {"sessions": [row]}}, "events": []}
+        (cwd / "native-catalog.json").write_text(json.dumps(data))
+        binary = self.executable_fixture("native-workspace-cli", NATIVE_WORKSPACE_FIXTURE)
+        binary.start()
+        self.addCleanup(binary.stop)
+        return cwd, data, row
+
+    def native_request(self, cwd, action, *, backend="agy", status=200, token=None, **fields):
+        try:
+            code, body = self.request("POST", f"/v1/backends/{backend}/native-sessions/{action}",
+                                      {"cwd": str(cwd), **fields}, token=token)
+        except urllib.error.HTTPError as error:
+            with error:
+                code, body = error.code, json.load(error)
+        self.assertEqual(code, status, body)
+        return body
+
+    def test_native_workspace_handshake_scope_and_login(self):
+        cwd, data, _ = self.native_fixture()
+        self.native_request(cwd, "capabilities", token="unknown", status=401)
+        self.assertEqual(self.native_request(cwd.parent.parent, "capabilities", status=403)["code"],
+                         "native_workspace_denied")
+        self.assertFalse((cwd / "native-rpc.log").exists())
+        for backend in ("opencode", "grok"):
+            result = self.native_request(cwd, "capabilities", backend=backend)
+            self.assertEqual((result["state"], result["list"], result["load"]), ("unverified_scope", True, True))
+            self.assertEqual(self.native_request(cwd, "list", backend=backend, status=409)["code"],
+                             "native_unverified_scope")
+        self.assertEqual((cwd / "native-rpc.log").read_text().splitlines(), ["initialize"] * 4)
+        data["login"] = True
+        (cwd / "native-catalog.json").write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "capabilities")["state"], "login_required")
+        result = self.native_request(cwd, "list", status=409)
+        self.assertEqual(result["code"], "native_login_required")
+        self.assertNotIn("private-account-detail", str(result))
+        data["capabilities"]["loadSession"] = False
+        (cwd / "native-catalog.json").write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "capabilities")["state"], "unsupported")
+        with mock.patch.object(bridge.shutil, "which", return_value=None):
+            self.assertEqual(self.native_request(cwd, "capabilities")["state"], "not_installed")
+
+    def test_native_workspace_pages_hide_other_roots_and_upstream_cursors(self):
+        cwd, data, row = self.native_fixture()
+        count = self.bridge.registry.count()
+        own = [{**row, "sessionId": f"{row['sessionId']}-{index}", "_meta": {"path": "external-detail"}}
+               for index in range(29)]
+        wrong = {**row, "cwd": str(cwd.parent), "title": "foreign-secrets"}
+        upstream = "upstream-internal-directory"
+        data["pages"] = {"": {"sessions": [wrong, row, *own[:27]], "nextCursor": upstream},
+                         upstream: {"sessions": own[27:]}}
+        (cwd / "native-catalog.json").write_text(json.dumps(data))
+        first = self.native_request(cwd, "list")
+        second = self.native_request(cwd, "list", cursor=first["next_cursor"])
+        self.assertEqual(len(first["sessions"]), 25)
+        self.assertEqual([r["native_session"] for r in first["sessions"] + second["sessions"]],
+                         [r["sessionId"] for r in own])
+        self.assertEqual(second["next_cursor"], "")
+        for value in ("foreign-secrets", "external-detail", upstream, str(cwd.parent) + '", "title": "foreign'):
+            self.assertNotIn(value, json.dumps([first, second]))
+        selection = first["sessions"][0]["selection"]
+        self.assertEqual(self.native_request(cwd.parent, "preview", selection=selection, status=409)["code"],
+                         "native_selection_expired")
+        self.assertEqual(self.native_request(cwd, "list", cursor=selection, status=409)["code"], "native_selection_expired")
+        self.assertEqual(self.native_request(cwd, "preview", selection=own[0]["sessionId"], status=409)["code"],
+                         "native_selection_expired")
+        handles = self.bridge.native_handles
+        with handles.lock:
+            handles.handles[selection] = (0, *handles.handles[selection][1:])
+        self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=409)["code"],
+                         "native_selection_expired")
+        data["pages"][upstream]["nextCursor"] = upstream
+        (cwd / "native-catalog.json").write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "list", cursor=first["next_cursor"], status=422)["code"],
+                         "native_list_limit")
+        self.assertEqual(self.bridge.registry.count(), count)
+        self.assertNotIn("session/load", (cwd / "native-rpc.log").read_text())
+
+    def test_native_workspace_preview_adopt_and_continue_same_session(self):
+        cwd, data, _ = self.native_fixture()
+        count = self.bridge.registry.count()
+        def chunk(kind, text, **kwargs):
+            return {"update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}, **kwargs}}
+        events = [chunk("user_message_chunk", "Cedar", messageId="q"),
+                  chunk("user_message_chunk", "?", messageId="q"),
+                  chunk("agent_thought_chunk", "private-thought"),
+                  chunk("tool_call_update", "private-tool", rawOutput={"details": "private-tool"}),
+                  {**chunk("agent_message_chunk", "foreign-history"), "session": "another-session"},
+                  {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "resource", "uri": "file:///secret"}}},
+                  {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "private-audience",
+                                                                                  "annotations": {"audience": ["assistant"]}}}},
+                  chunk("agent_message_chunk", "Blue", messageId="a"), chunk("agent_message_chunk", ".", messageId="a")]
+        data["events"] = events
+        storage = cwd / "native-catalog.json"
+        storage.write_text(json.dumps(data))
+        selection = self.native_request(cwd, "list")["sessions"][0]["selection"]
+        before = self.native_request(cwd, "preview", selection=selection)
+        self.assertEqual(before["messages"], [{"role": "user", "text": "Cedar?"}, {"role": "assistant", "text": "Blue."}])
+        self.assertEqual(before["model"], "original-low")
+        self.assertEqual(self.bridge.registry.count(), count)
+        events.append(chunk("user_message_chunk", "New terminal note"))
+        storage.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "adopt", selection=selection, receipt=before["receipt"], status=409)["code"],
+                         "native_preview_changed")
+        self.assertEqual(self.bridge.registry.count(), count)
+        current = self.native_request(cwd, "preview", selection=selection)
+        with mock.patch.object(self.bridge.registry, "_save_locked", side_effect=OSError("test persistence")):
+            self.assertEqual(self.native_request(cwd, "adopt", selection=selection, receipt=current["receipt"], status=503)["code"],
+                             "native_store_unavailable")
+        self.assertEqual(self.bridge.registry.count(), count)
+        def accept():
+            return self.native_request(cwd, "adopt", selection=selection, receipt=current["receipt"])["session"]
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            first, second = [future.result() for future in (pool.submit(accept), pool.submit(accept))]
+        self.assertEqual(first["session_id"], second["session_id"])
+        self.assertEqual(first["native_session"], data["native"])
+        self.assertIs(first["native_adopted"], True)
+        self.assertIs(first["terminal_sync"], False)
+        self.assertEqual(self.bridge.registry.count(), count + 1)
+        sid = first["session_id"]
+        restored = bridge.Registry(self.bridge.registry.path).get(sid)
+        self.assertTrue(restored.native_adopted)
+        self.assertEqual(restored.native, data["native"])
+        self.assertNotIn("session/prompt", (cwd / "native-rpc.log").read_text())
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.request("POST", f"/v1/sessions/{sid}/turns", {"text": "One more note", "system": "Another profile"})
+        with rejected.exception as error:
+            self.assertEqual((error.code, json.load(error)["code"]), (409, "native_settings_changed"))
+        loads = (cwd / "native-rpc.log").read_text().count("session/load")
+        with self.bridge.registry.get(sid).lock:
+            self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=409)["code"], "native_busy")
+        self.assertEqual((cwd / "native-rpc.log").read_text().count("session/load"), loads)
+        data["model"] = "terminal-updated-model"
+        storage.write_text(json.dumps(data))
+        self.assertEqual(self.turn(sid, "One more note")[-1]["text"], "Still the same notebook.")
+        self.assertEqual(self.request("GET", f"/v1/sessions/{sid}")[1]["session"]["model"], data["model"])
+        data["opened_id"] = "different-session"
+        storage.write_text(json.dumps(data))
+        self.assertEqual(self.turn(sid, "One more note")[-1]["code"], "native_selection_changed")
+        data["pages"][""]["sessions"] = []
+        storage.write_text(json.dumps(data))
+        self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=409)["code"], "native_selection_changed")
+        self.assertEqual(self.turn(sid, "One more note")[-1]["code"], "native_selection_changed")
+        trace = (cwd / "native-rpc.log").read_text().splitlines()
+        self.assertEqual(trace.count("session/prompt"), 1)
+        self.assertNotIn("session/new", trace)
+        self.assertNotIn("session/set_model", trace)
+        self.assertNotIn("session/set_config_option", trace)
+
+    def test_native_workspace_refuses_empty_oversized_or_existing_host_history(self):
+        cwd, data, _ = self.native_fixture()
+        count = self.bridge.registry.count()
+        selection = self.native_request(cwd, "list")["sessions"][0]["selection"]
+        self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=422)["code"], "native_history_empty")
+        for text in ("x" * (1024 * 1024 + 1), "\x01" * 400_000):
+            data["events"] = [{"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}]
+            (cwd / "native-catalog.json").write_text(json.dumps(data))
+            self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=422)["code"], "native_history_limit")
+        self.assertEqual(self.bridge.registry.count(), count)
+        old = self.bridge.create_session({"harness": "agy", "cwd": str(cwd), "terminal_sync": True})
+        old.native = data["native"]
+        self.bridge.registry.save()
+        self.assertEqual(self.native_request(cwd, "preview", selection=selection, status=409)["code"], "native_already_bound")
+        self.assertIs(old.terminal_sync, True)
+        self.assertFalse(old.native_adopted)
 
     def test_terminal_model_catalog_exits_without_reading_stdin_or_creating_sessions(self):
         endpoint = f"http://127.0.0.1:{self.port}"

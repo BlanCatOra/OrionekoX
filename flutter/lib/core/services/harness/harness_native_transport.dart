@@ -1,0 +1,81 @@
+part of 'harness_transport.dart';
+
+extension OxNativeSessionTransport on OxHarnessTransport {
+  Future<Map<String, dynamic>> nativeSessionRequest(
+    OxHarnessConnectionConfig config,
+    String action,
+    Map<String, String> fields, {
+    required OxHarnessCall call,
+  }) async {
+    if (config.usesContainer ||
+        !config.isConfigured ||
+        config.harness != 'agy' ||
+        config.authHeaders().values.every((value) => value.trim().isEmpty)) {
+      throw OxHarnessException('请选择已配置鉴权的 AGY 远端主机。');
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/backends/${config.harness}/native-sessions/$action',
+        'POST',
+        requestReadTimeout,
+        body: {'cwd': config.cwd, ...fields},
+        call: call,
+        followRedirects: false,
+      );
+      final raw = await _readAll(
+        response,
+        requestReadTimeout,
+        call: call,
+        strict: true,
+        maxBytes: action == 'preview' ? 7 * 1024 * 1024 : 128 * 1024,
+      );
+      if (response.statusCode == 401) {
+        throw OxHarnessException('主机拒绝访问，请检查设备凭据。');
+      }
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        throw OxHarnessException('当前主机缺少 CLI 会话浏览功能，请更新 Ox Host。');
+      }
+      final data = jsonDecode(raw);
+      if (response.statusCode == 200 &&
+          data is Map<String, dynamic> &&
+          data['ok'] == true) {
+        return data;
+      }
+      throw OxHarnessException(
+        oxNativeSessionNotice(data is Map ? data['code'] : null),
+      );
+    } on FormatException {
+      throw OxHarnessException('主机返回的 CLI 会话数据无效。');
+    } on TimeoutException {
+      throw OxHarnessException('CLI 响应超时，请重试。');
+    } on IOException {
+      call.throwIfCancelled();
+      throw OxHarnessException('暂时无法连接电脑，请检查主机连接。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+
+String oxNativeSessionNotice(Object? code) => switch (code) {
+  'native_login_required' || 'login_required' => '请先在电脑登录 AGY。',
+  'native_not_installed' || 'not_installed' => '电脑尚未安装 AGY。',
+  'native_workspace_denied' || 'native_workspace_invalid' => '主机未允许访问这个工作目录。',
+  'native_selection_expired' ||
+  'native_selection_changed' ||
+  'native_preview_changed' => '电脑会话已更新，请重新选择并预览。',
+  'native_already_bound' => '这条 CLI 会话已经关联其他 Host 会话。',
+  'native_store_unavailable' => '主机暂时无法保存会话，请重试。',
+  'native_busy' => '电脑正在处理会话，请稍后重试。',
+  'native_history_empty' => '这条 CLI 会话还没有可读取的消息。',
+  'native_history_limit' || 'native_list_limit' => '会话记录超出主机可读取的范围。',
+  'native_timeout' => 'CLI 响应超时，请重试。',
+  'native_unsupported' ||
+  'unsupported' ||
+  'native_unverified_scope' ||
+  'unverified_scope' => '当前 CLI 无法按工作目录提供会话。',
+  _ => '无法读取电脑上的 CLI 会话，请重试。',
+};

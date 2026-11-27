@@ -64,7 +64,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.23"
+BRIDGE_VERSION = "0.61.24"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -157,6 +157,7 @@ class Session:
         self.system = system
         self.permission_mode = permission_mode
         self.terminal_sync = terminal_sync
+        self.native_adopted = False
         self.native = ""
         self.native_ready = False
         self.openclaw_key = ""
@@ -177,6 +178,7 @@ class Session:
             "model": self.model, "agent": self.agent, "system": self.system,
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
+            "native_adopted": self.native_adopted,
             "openclaw_key": self.openclaw_key,
             "binary_override": self.binary_override,
             "last_context": self.last_context, "created": self.created,
@@ -191,6 +193,9 @@ class Session:
                 obj.get("system", ""), obj.get("permission_mode", ""))
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
+        s.native_adopted = obj.get("native_adopted", False)
+        if type(s.native_adopted) is not bool:
+            raise ValueError("invalid native adoption flag")
         if type(obj.get("terminal_sync")) is bool:
             s.terminal_sync = obj["terminal_sync"]
         s.openclaw_key = obj.get("openclaw_key", "")
@@ -315,13 +320,42 @@ class Registry:
         elif harness == "openclaw":
             s.native = "ox-" + uuid.uuid4().hex[:12]
         with self.lock:
-            self.sessions[sid] = s
+            return self._insert_locked(s)
+
+    def _insert_locked(self, session):
+        self.sessions[session.id] = session
+        try:
+            self._save_locked()
+        except BaseException:
+            del self.sessions[session.id]
+            raise
+        return session
+
+    def native_binding(self, harness, cwd, native):
+        with self.lock:
+            for session in self.sessions.values():
+                if session.native != native or session.harness != harness:
+                    continue
+                if session.cwd != cwd or not session.native_adopted:
+                    raise SessionOperationError(409, "native_already_bound",
+                                                "this native session already has a Host conversation")
+                return session
+        return None
+
+    def adopt_native(self, harness, cwd, native, model):
+        with self.lock:
+            existing = self.native_binding(harness, cwd, native)
+            if existing is not None:
+                return existing
+            session = Session("oxs_" + uuid.uuid4().hex[:16], harness, cwd, model,
+                              terminal_sync=False)
+            session.native = native
+            session.native_ready = True
+            session.native_adopted = True
             try:
-                self._save_locked()
-            except BaseException:
-                del self.sessions[sid]
-                raise
-        return s
+                return self._insert_locked(session)
+            except OSError:
+                raise SessionOperationError(503, "native_store_unavailable", "could not save the Host conversation")
 
     def get(self, sid: str) -> Session | None:
         with self.lock:
@@ -1727,6 +1761,8 @@ class ClientDisconnected(Exception):
 class StdioRpcConnection:
     """Line-delimited RPC over a subprocess with a single turn deadline."""
 
+    frame_limit = MAX_BODY
+
     def __init__(self, command, cwd, timeout, *, jsonrpc, on_idle=None):
         self.proc = subprocess.Popen(
             command, cwd=cwd, stdin=subprocess.PIPE,
@@ -1769,7 +1805,7 @@ class StdioRpcConnection:
                 raise TimeoutError("Harness turn timed out")
             line_end = self.buffer.find(b"\n")
             if line_end >= 0:
-                if line_end > MAX_BODY:
+                if line_end > self.frame_limit:
                     raise ValueError("Harness frame is too large")
                 line = bytes(self.buffer[:line_end])
                 del self.buffer[:line_end + 1]
@@ -1777,7 +1813,7 @@ class StdioRpcConnection:
                 if not isinstance(msg, dict) or (self.jsonrpc and msg.get("jsonrpc") != "2.0"):
                     raise ValueError("invalid Harness message")
                 return msg
-            if len(self.buffer) > MAX_BODY:
+            if len(self.buffer) > self.frame_limit:
                 raise ValueError("Harness frame is too large")
             wait = min(remaining, 0.5) if self.on_idle else remaining
             ready, _, _ = select.select([self.proc.stdout], [], [], wait)
@@ -1838,6 +1874,10 @@ ACP_COMMANDS = {
 }
 
 
+class AcpLoginRequired(ValueError):
+    pass
+
+
 class AcpConnection(StdioRpcConnection):
     def __init__(self, binary, harness, cwd, timeout, on_idle=None):
         args, self.login_hint = ACP_COMMANDS[harness]
@@ -1846,7 +1886,7 @@ class AcpConnection(StdioRpcConnection):
     def result(self, message):
         error = message.get("error")
         if isinstance(error, dict) and error.get("code") == -32000:
-            raise ValueError(self.login_hint)
+            raise AcpLoginRequired(self.login_hint)
         return super().result(message)
 
     def authenticate_grok(self, hello):
@@ -1904,6 +1944,13 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         caps = hello.get("agentCapabilities") or {}
         params = {"cwd": sess.cwd, "mcpServers": []}
         if sess.native:
+            if sess.native_adopted:
+                require_native_capabilities(sess.harness, hello)
+                connection.frame_limit = 8 * 1024 * 1024
+                try:
+                    find_native_row(connection, sess.cwd, sess.native)
+                finally:
+                    connection.frame_limit = MAX_BODY
             params["sessionId"] = sess.native
             if "resume" in (caps.get("sessionCapabilities") or {}):
                 opened = connection.call("session/resume", params)
@@ -1912,6 +1959,10 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             else:
                 raise ValueError("This ACP agent cannot resume its native session")
             native_session = sess.native
+            if sess.native_adopted:
+                if opened.get("sessionId", native_session) != native_session:
+                    raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
+                sess.model = native_current_model(opened)
         else:
             opened = connection.call("session/new", params)
             native_session = opened.get("sessionId", "")
@@ -1919,7 +1970,7 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                 raise ValueError("ACP agent returned an invalid session ID")
 
         # Only set the configured model when the agent exposes a model option.
-        if sess.model:
+        if sess.model and not sess.native_adopted:
             option = next((o for o in (opened.get("configOptions") or [])
                            if o.get("category") == "model"), None)
             models = opened.get("models") or {}
@@ -2042,8 +2093,13 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             yield {"type": "error", "message": f"ACP turn limit reached: {reason}"}
         else:
             yield {"type": "done", "text": "".join(text_parts), "stop_reason": reason}
+    except SessionOperationError as exc:
+        yield {"type": "error", "code": exc.code, "message": str(exc)}
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        yield {"type": "error", "message": clip(exc, 1000)}
+        if sess.native_adopted and not isinstance(exc, AcpLoginRequired):
+            yield {"type": "error", "code": "native_cli_error", "message": "the CLI could not continue this native session"}
+        else:
+            yield {"type": "error", "message": clip(exc, 1000)}
     finally:
         if connection:
             connection.close(native_session, prompting)
@@ -2777,6 +2833,214 @@ class SessionOperationError(Exception):
         self.code = code
 
 
+def native_capabilities(harness, hello):
+    capabilities = hello.get("agentCapabilities") or {}
+    session = capabilities.get("sessionCapabilities") or {}
+    version = hello.get("protocolVersion")
+    v1 = type(version) is int and version == 1
+    lists = v1 and isinstance(session.get("list"), dict)
+    loads = v1 and capabilities.get("loadSession") is True
+    if not lists or not loads:
+        state = "unsupported"
+    elif harness != "agy":
+        state = "unverified_scope"
+    else:
+        state = "available"
+    return {"state": state, "list": lists, "load": loads}
+
+
+def require_native_capabilities(harness, hello):
+    state = native_capabilities(harness, hello)["state"]
+    if state != "available":
+        raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
+
+
+def native_list_page(connection, cwd, cursor):
+    params = {"cwd": cwd}
+    if cursor:
+        params["cursor"] = cursor
+    reply = connection.call("session/list", params)
+    records = reply.get("sessions")
+    following = reply.get("nextCursor")
+    if (not isinstance(records, list) or len(records) > 16_384
+            or (following is not None and (not isinstance(following, str) or len(following) > 2048))):
+        raise ValueError("invalid ACP session page")
+    rows = {}
+    foreign = set()
+    for item in records:
+        if not isinstance(item, dict):
+            continue
+        native = item.get("sessionId")
+        if not isinstance(native, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}", native):
+            continue
+        # AGY can return other workspaces alongside the requested one.
+        if item.get("cwd") != cwd:
+            foreign.add(native)
+            continue
+        title = item.get("title")
+        updated = item.get("updatedAt")
+        title = " ".join(title[:300].split()) if isinstance(title, str) else ""
+        rows[native] = {"native_session": native,
+                        "title": "".join(char for char in title if char.isprintable()),
+                        "updated_at": updated if isinstance(updated, str) and re.fullmatch(
+                            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)", updated) else ""}
+    for native in foreign:
+        rows.pop(native, None)
+    return rows, following or ""
+
+
+def native_pages(connection, cwd, start="", earlier=()):
+    seen = set(earlier)
+    cursor = start
+    for _ in range(32):
+        if cursor in seen or len(seen) >= 32:
+            break
+        seen.add(cursor)
+        rows, following = native_list_page(connection, cwd, cursor)
+        if following and following in seen:
+            break
+        yield cursor, rows, following
+        if not following:
+            return
+        cursor = following
+    raise SessionOperationError(422, "native_list_limit", "the CLI returned too many or repeated pages")
+
+
+def find_native_row(connection, cwd, native):
+    for _, rows, _ in native_pages(connection, cwd):
+        if native in rows:
+            return rows[native]
+    raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
+
+
+class NativeWorkspaceHandles:
+    """Keep ACP cursors and the workspace that issued each selection on the Host."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.handles = {}
+
+    def issue(self, kind, backend, cwd, *reference):
+        with self.lock:
+            now = time.monotonic()
+            while self.handles:
+                oldest = next(iter(self.handles))
+                if len(self.handles) < 4096 and self.handles[oldest][0] > now:
+                    break
+                del self.handles[oldest]
+            key = secrets.token_hex(16)
+            self.handles[key] = (now + 600, kind, backend, cwd, reference)
+        return key
+
+    def get(self, key, kind, backend, cwd):
+        with self.lock:
+            record = self.handles.get(key) if isinstance(key, str) else None
+            if record and record[0] > time.monotonic() and record[1:4] == (kind, backend, cwd):
+                return record[4]
+        raise SessionOperationError(409, "native_selection_expired", "refresh the list and select the session again")
+
+    def list_sessions(self, connection, backend, cwd, handle):
+        start, previous, earlier = self.get(handle, "page", backend, cwd) if handle else ("", "", ())
+        sessions = []
+        seen = set()
+        for cursor, rows, following in native_pages(connection, cwd, start, earlier):
+            if previous and previous not in rows:
+                raise SessionOperationError(409, "native_selection_changed", "the list changed, refresh it")
+            for native, row in rows.items():
+                if previous:
+                    if native == previous:
+                        previous = ""
+                    continue
+                if native in seen:
+                    continue
+                seen.add(native)
+                sessions.append({**row, "selection": self.issue("selection", backend, cwd, cursor, native)})
+                if len(sessions) == 25:
+                    if native != next(reversed(rows)):
+                        next_handle = self.issue("page", backend, cwd, cursor, native, earlier)
+                    else:
+                        next_handle = self.issue("page", backend, cwd, following, "", (*earlier, cursor)) if following else ""
+                    return {"sessions": sessions, "next_cursor": next_handle}
+            earlier = (*earlier, cursor)
+        return {"sessions": sessions, "next_cursor": ""}
+
+
+def native_current_model(opened):
+    model = (opened.get("models") or {}).get("currentModelId")
+    if not isinstance(model, str) or not model:
+        model = next((option.get("currentValue") for option in (opened.get("configOptions") or [])
+                      if isinstance(option, dict) and option.get("category") == "model"), "")
+    return model if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+:-]{0,199}", model) else ""
+
+
+def native_history(connection, backend, cwd, row):
+    native = row["native_session"]
+    request = connection.request("session/load", {"cwd": cwd, "sessionId": native, "mcpServers": []})
+    chunks = []
+    ids = {}
+    last_key = None
+    total = 0
+    while True:
+        msg = connection.read()
+        if "method" not in msg:
+            if msg.get("id") != request:
+                continue
+            opened = connection.result(msg)
+            if opened.get("sessionId", native) != native:
+                raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
+            break
+        if "id" in msg:
+            connection.reply_to_agent(msg)
+            continue
+        params = msg.get("params")
+        if msg["method"] != "session/update" or not isinstance(params, dict) or params.get("sessionId") != native:
+            continue
+        update = params.get("update")
+        if not isinstance(update, dict):
+            continue
+        role = {"user_message_chunk": "user", "agent_message_chunk": "assistant"}.get(update.get("sessionUpdate"))
+        content = update.get("content")
+        if not role or not isinstance(content, dict) or content.get("type") != "text":
+            continue
+        annotations = content.get("annotations")
+        if annotations is not None:
+            if not isinstance(annotations, dict):
+                continue
+            audience = annotations.get("audience")
+            if audience is not None and (not isinstance(audience, list) or "user" not in audience):
+                continue
+        text = content.get("text")
+        if not isinstance(text, str) or not text:
+            continue
+        message_id = update.get("messageId")
+        if message_id is not None and (not isinstance(message_id, str) or len(message_id) > 256):
+            raise ValueError("invalid ACP message ID")
+        key = (role, message_id)
+        if message_id and key in ids:
+            parts = ids[key]
+        elif not message_id and last_key == key:
+            parts = chunks[-1][1]
+        else:
+            parts = []
+            chunks.append((role, parts))
+            if message_id:
+                ids[key] = parts
+        total += len(text.encode("utf-8"))
+        if total > 1024 * 1024 or len(chunks) > 512:
+            raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+        parts.append(text)
+        last_key = key
+    messages = [{"role": role, "text": "".join(parts)} for role, parts in chunks]
+    if not any(message["text"].strip() for message in messages):
+        raise SessionOperationError(422, "native_history_empty", "the CLI returned no visible conversation text")
+    public = {"backend": backend, "cwd": cwd, "native_session": native, "title": row["title"],
+              "model": native_current_model(opened), "messages": messages}
+    if len(json.dumps(public, ensure_ascii=False).encode()) > 2 * 1024 * 1024 - 256:
+        raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+    public["receipt"] = hashlib.sha256(json.dumps(public, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    return public
+
+
 class DevicePairing:
     """Exchange one-time codes and manage credentials in the Host's private SQLite database."""
     ttl = 300
@@ -3228,6 +3492,7 @@ class TurnReplay:
 class Bridge:
     def __init__(self, args):
         self.catalog_slots = threading.BoundedSemaphore(2)
+        self.native_handles = NativeWorkspaceHandles()
         self.args = args
         self.registry = Registry(Path(args.state_dir) / "sessions.json")
         self.started = time.time()
@@ -3492,6 +3757,93 @@ class Bridge:
                 continue
         raise ValueError(f"working directory is outside allowed roots: {path}")
 
+    def native_workspace(self, value):
+        if not isinstance(value, str) or len(value) > 4096 or (value and not os.path.isabs(value)):
+            raise SessionOperationError(400, "native_workspace_invalid", "use an absolute working directory")
+        try:
+            return self.check_cwd(value)
+        except (OSError, ValueError, RuntimeError):
+            raise SessionOperationError(403, "native_workspace_denied", "working directory is unavailable or outside allowed roots")
+
+    @contextmanager
+    def native_preview_operation(self, session):
+        if session is None:
+            yield
+            return
+        try:
+            with self.session_operation(session.id):
+                yield
+        except SessionOperationError as exc:
+            if exc.code == "session_busy":
+                raise SessionOperationError(409, "native_busy", "the Host conversation is running")
+            if exc.code == "session_not_found":
+                raise SessionOperationError(409, "native_selection_changed", "the Host conversation was removed")
+            raise
+
+    def native_workspace_request(self, backend, action, body):
+        fields = {"capabilities": (), "list": ("cursor",), "preview": ("selection",),
+                  "adopt": ("selection", "receipt")}
+        if set(body) - {"cwd", *fields[action]} or any(
+                not isinstance(body.get(field, ""), str) for field in fields[action]):
+            raise SessionOperationError(400, "native_request_invalid", "invalid native session request")
+        cwd = self.native_workspace(body.get("cwd", ""))
+        public = {"ok": True, "backend": backend, "cwd": cwd}
+        state = "unsupported"
+        binary = None
+        if backend in ACP_COMMANDS:
+            binary = shutil.which(backend)
+            state = "not_installed"
+        if not binary:
+            if action == "capabilities":
+                return {**public, "state": state, "list": False, "load": False}
+            raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
+        selection = None
+        if action in ("preview", "adopt"):
+            selection = self.native_handles.get(body.get("selection"), "selection", backend, cwd)
+        receipt = body.get("receipt", "")
+        if action == "adopt" and not re.fullmatch(r"[a-f0-9]{64}", receipt):
+            raise SessionOperationError(400, "native_request_invalid", "a valid preview receipt is required")
+        if not self.catalog_slots.acquire(blocking=False):
+            raise SessionOperationError(429, "native_busy", "native history lookup is busy")
+        capabilities = {"list": False, "load": False}
+        try:
+            with closing(AcpConnection(binary, backend, cwd, 25)) as connection:
+                connection.frame_limit = 8 * 1024 * 1024
+                hello = connection.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+                capabilities = native_capabilities(backend, hello)
+                if action == "capabilities":
+                    if capabilities["state"] == "available":
+                        native_list_page(connection, cwd, "")
+                    return {**public, **capabilities}
+                require_native_capabilities(backend, hello)
+                if action == "list":
+                    page = self.native_handles.list_sessions(connection, backend, cwd, body.get("cursor"))
+                    return {**public, **page}
+                cursor, native = selection
+                rows, _ = native_list_page(connection, cwd, cursor)
+                row = rows.get(native)
+                if row is None:
+                    raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
+                existing = self.registry.native_binding(backend, cwd, native)
+                with self.native_preview_operation(existing):
+                    preview = native_history(connection, backend, cwd, row)
+                    if action == "preview":
+                        return {"ok": True, **preview}
+                    if preview["receipt"] != receipt:
+                        raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
+                    session = self.registry.adopt_native(backend, cwd, native, preview["model"])
+                    return {"ok": True, "session": self.session_info(session)}
+        except AcpLoginRequired:
+            if action == "capabilities":
+                return {**public, **capabilities, "state": "login_required"}
+            raise SessionOperationError(409, "native_login_required", "sign in with the CLI on the Host")
+        except TimeoutError:
+            raise SessionOperationError(504, "native_timeout", "native history lookup timed out")
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+            raise SessionOperationError(502, "native_cli_error", "the CLI could not provide native session history")
+        finally:
+            self.catalog_slots.release()
+
     def health(self, selected: str | None = None, *, probe_startup: bool = True) -> dict:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
@@ -3514,6 +3866,8 @@ class Bridge:
 
     def session_info(self, sess: Session) -> dict:
         info = sess.public()
+        if sess.native_adopted:
+            info["native_adopted"] = True
         if sess.harness == "opencode":
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
         if sess.terminal_sync is not None:
@@ -3547,12 +3901,23 @@ class Bridge:
         return settings
 
     def verify_terminal_receiver(self, sess, body):
+        if sess.native_adopted:
+            self.verify_native_turn(sess, body)
         if "terminal_receipt" not in body:
             return
         settings = self.check_terminal_receipt(sess, body["terminal_receipt"])
         if ((body.get("interactive_permissions") is True) != settings["interactive_permissions"]
                 or body.get("memory_context") or body.get("history_attachments")):
             raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
+
+    def verify_native_turn(self, sess, body):
+        if (sess.harness != "agy" or not sess.native_ready or not isinstance(sess.native, str)
+                or not NATIVE_ID_RE.fullmatch(sess.native)):
+            raise SessionOperationError(409, "native_selection_changed", "the Host binding has lost its native session")
+        if self.native_workspace(sess.cwd) != sess.cwd:
+            raise SessionOperationError(403, "native_workspace_denied", "working directory is no longer allowed")
+        if body.get("memory_context") or body.get("history_attachments") or body.get("system"):
+            raise SessionOperationError(409, "native_settings_changed", "this native conversation uses its original context")
 
     def create_session(self, body: dict) -> Session:
         harness = str(body.get("harness") or "").strip()
@@ -3760,7 +4125,9 @@ class Bridge:
         return out
 
     def run_turn(self, sess: Session, body: dict, on_idle=None):
-        adopted_native = sess.native if "terminal_receipt" in body else None
+        adopted_native = sess.native if sess.native_adopted or "terminal_receipt" in body else None
+        if sess.native_adopted:
+            self.verify_native_turn(sess, body)
         text = clip(body.get("text"), MAX_TEXT)
         if not text.strip():
             raise ValueError("text is required")
@@ -4787,6 +5154,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
+            native = re.fullmatch(r"/v1/backends/([a-z]+)/native-sessions/(capabilities|list|preview|adopt)", self.path)
+            if native:
+                body = self.read_body(8192)
+                self.send_json(200, self.bridge.native_workspace_request(*native.groups(), body))
+                return
             sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", self.path)
             if sync:
                 body = self.read_body(3 * Continuations.text_limit + 64 * 1024)

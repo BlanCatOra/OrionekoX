@@ -23,6 +23,21 @@ class OxHarnessTerminalSettings {
   final String transport, receipt;
   final bool interactivePermissions;
 
+  String? get wireReceipt => info.nativeAdopted ? null : receipt;
+
+  factory OxHarnessTerminalSettings.fromNative(
+    OxHarnessConnectionConfig config, OxHarnessSessionInfo info,
+  ) {
+    if (!info.nativeAdopted || info.terminalSync != false || info.harness != config.harness ||
+        info.cwd.isEmpty || info.nativeSession.isEmpty || info.nativeSession.length > 256) {
+      throw OxHarnessException('主机未确认原 CLI 会话的归属。');
+    }
+    final stamp = OxHarnessDigest.sha256Hex(jsonEncode([
+      info.sessionId, info.harness, info.cwd, info.nativeSession,
+    ]));
+    return OxHarnessTerminalSettings._(info, 'acp', true, stamp);
+  }
+
   factory OxHarnessTerminalSettings.fromSession(
     OxHarnessConnectionConfig config,
     OxHarnessSessionInfo info,

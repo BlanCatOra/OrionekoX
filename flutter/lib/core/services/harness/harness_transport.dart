@@ -12,6 +12,7 @@ import 'harness_terminal.dart';
 import 'harness_types.dart';
 
 part 'harness_pairing.dart';
+part 'harness_native_transport.dart';
 part 'harness_watch.dart';
 
 /// Harness 桥接的 HTTP 客户端。
@@ -587,6 +588,15 @@ class OxHarnessTransport {
     return OxHarnessTerminalSettings.fromSession(config, info);
   }
 
+  Future<OxHarnessTerminalSettings> readBoundSettings(
+    OxHarnessConnectionConfig config, OxHarnessConversation record, {OxHarnessCall? call}
+  ) async {
+    if (!record.nativeAdopted) return readTerminalSettings(config, record.bridge, call: call);
+    final info = await readSession(config, record.bridge, call: call, verifyContinuation: true);
+    if (info == null) throw OxHarnessException('原 CLI 会话不存在（HTTP 404）。');
+    return OxHarnessTerminalSettings.fromNative(config, info);
+  }
+
   OxHarnessSessionInfo _sessionReceipt(
     OxHarnessConnectionConfig config,
     Object? session, {
@@ -676,7 +686,7 @@ class OxHarnessTransport {
         if (!record.hasTerminalSettings(config, boundAgent)) {
           throw OxHarnessException('电脑会话的绑定或已保存的 Agent 连接已改变。请核对原对话。');
         }
-        terminal = await readTerminalSettings(config, record.bridge, call: call);
+        terminal = await readBoundSettings(config, record, call: call);
         if (terminal.receipt != record.terminalReceipt || terminal.info.nativeSession != record.nativeSession) {
           throw OxHarnessException('原生会话或电脑设置已改变，无法继续发送。');
         }
@@ -760,7 +770,7 @@ class OxHarnessTransport {
         final interactive = terminal?.interactivePermissions ?? const {'agy', 'grok', 'codex', 'opencode'}.contains(config.harness);
         final body = <String, dynamic>{
           'text': prepared.prompt,
-          if (terminal != null) 'terminal_receipt': terminal.receipt,
+          'terminal_receipt': ?terminal?.wireReceipt,
           'timeout': 600,
           if (interactive) 'interactive_permissions': true,
           if (!config.usesContainer) 'resume_event_stream': true,
@@ -951,7 +961,7 @@ class OxHarnessTransport {
         final record = await sessions.read(replay.owner, config);
         if (OxHarnessTerminalPreview.isTerminalOwner(replay.owner) &&
             (!stillOwned() || !record.hasTerminalSettings(config, replay.agent) ||
-             (await readTerminalSettings(config, record.bridge, call: call)).receipt != record.terminalReceipt)) {
+             (await readBoundSettings(config, record, call: call)).receipt != record.terminalReceipt)) {
           throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
         }
         call.throwIfCancelled();
@@ -1311,6 +1321,7 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config,
     String bridge, {
     String? terminalReceipt,
+    bool sourceBound = false,
   }) async {
     if (!config.isConfigured || !oxHarnessSupports(config.harness)) {
       return 'transport-not-connected';
@@ -1325,7 +1336,7 @@ class OxHarnessTransport {
         'POST',
         compactReadTimeout,
         body: {'terminal_receipt': ?terminalReceipt},
-        followRedirects: terminalReceipt == null,
+        followRedirects: !sourceBound && terminalReceipt == null,
       );
       final code = response.statusCode;
       final raw = await _readAll(response, compactReadTimeout);
@@ -1490,7 +1501,7 @@ class OxHarnessTransport {
       );
       verifyOwner();
       if (config.usesContainer || terminal != null) request.followRedirects = false;
-      if (terminal != null) request.headers.set('X-Ox-Terminal-Receipt', terminal.receipt);
+      if (terminal?.wireReceipt case final stamp?) request.headers.set('X-Ox-Terminal-Receipt', stamp);
       request.headers.set(
         HttpHeaders.contentTypeHeader,
         'application/octet-stream',

@@ -9,9 +9,11 @@ class _TerminalLink {
     required this.native,
     required this.model,
     required this.cwd,
+    this.nativeAdopted = false,
   });
 
   final String agent, harness, binding, bridge, native, model, cwd;
+  final bool nativeAdopted;
 
   Map<String, dynamic> toJson() => {
     'agent': agent,
@@ -21,6 +23,7 @@ class _TerminalLink {
     'native': native,
     'model': model,
     'cwd': cwd,
+    if (nativeAdopted) 'nativeAdopted': true,
   };
 
   static _TerminalLink? read(Object? raw) {
@@ -47,6 +50,7 @@ class _TerminalLink {
         native: native,
         model: model,
         cwd: cwd,
+        nativeAdopted: raw['nativeAdopted'] == true,
       );
     }
     return null;

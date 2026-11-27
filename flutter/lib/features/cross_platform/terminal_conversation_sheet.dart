@@ -6,6 +6,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'remote_harness_agents.dart';
+import 'native_conversation_browser.dart';
 
 Future<String?> showTerminalConversation(
   BuildContext context,
@@ -50,6 +51,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
   OxHarnessCall? _call;
   String? _existing, _inputError;
   String _notice = '';
+  bool _browseNative = false;
 
   @override
   void initState() {
@@ -61,6 +63,7 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
     _call?.cancel();
     _call = null;
     _preview = null;
+    _browseNative = false;
     _existing = null;
     _notice = '';
     _inputError = null;
@@ -199,6 +202,10 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
         ? const <OxHarnessContinuation>[]
         : _completedTurns(preview.page);
     final busy = _call != null;
+    if (_browseNative && agent != null) {
+      return OxNativeConversationBrowser(key: ValueKey((agent.id, _binding)), agentId: agent.id, chat: widget.chat,
+          onBack: () => setState(() => _browseNative = false));
+    }
     return PopScope<String>(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _call?.cancel();
@@ -227,6 +234,11 @@ class _TerminalConversationState extends State<_TerminalConversationSheet> {
                 onTap: () => _choose(choice),
               ),
             SizedBox(height: t.spacing.md),
+            if (agent?.harness == 'agy') ...[
+              OxButton(label: '浏览 AGY 会话', icon: Icons.forum_outlined,
+                  onPressed: busy ? null : () => setState(() => _browseNative = true)),
+              SizedBox(height: t.spacing.md),
+            ],
             OxTextField(
               label: '电脑会话 ID',
               hint: 'oxs_…',
