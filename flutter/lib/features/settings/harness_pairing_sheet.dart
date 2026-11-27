@@ -12,9 +12,11 @@ class HarnessPairingSheet extends StatefulWidget {
     super.key,
     required this.endpoint,
     required this.redeem,
+    this.initialCode = '',
   });
 
   final String endpoint;
+  final String initialCode;
   final Future<OxHostPairingReceipt> Function(
     String code,
     String name,
@@ -33,7 +35,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
       _ => '我的电脑',
     },
   );
-  String _code = '';
+  late String _code = widget.initialCode;
   String? _error;
   bool _showCommand = false;
   OxHarnessCall? _request;
@@ -116,6 +118,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
           IgnorePointer(
             ignoring: _request != null,
             child: OxOtpCapsuleInput(
+              initialCode: widget.initialCode,
               onChanged: (value) => setState(() {
                 _code = value;
                 _error = null;

@@ -496,18 +496,19 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _saveErrorMessage = null;
   }
 
-  Future<void> _openHostPairing() async {
-    final endpoint = _credentialTarget;
+  Future<void> _openHostPairing({OxHarnessPairingInvite? invite}) async {
+    final currentEndpoint = _credentialTarget;
+    final endpoint = invite?.endpoint ?? currentEndpoint;
     if (endpoint == null) return;
     final revision = _hostRevision;
     final target = _targetRevision;
     bool sameTarget() => mounted && !_targetUnavailable && !_local &&
         _editingHost && target == _targetRevision && revision == _hostRevision &&
-        _credentialTarget == endpoint;
+        _credentialTarget == currentEndpoint;
     _pairingFocus.requestFocus();
     final receipt = await OxSheet.show<OxHostPairingReceipt>(context,
       title: '与 Ox Host 配对',
-      child: HarnessPairingSheet(endpoint: endpoint, redeem: (code, name, call) async {
+      child: HarnessPairingSheet(endpoint: endpoint, initialCode: invite?.code ?? '', redeem: (code, name, call) async {
         if (!sameTarget()) throw OxHarnessException('连接设置已更改，请重新打开配对。');
         _pairingRequest = call;
         try {
@@ -523,6 +524,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (receipt == null) return;
     setState(() {
       _clearBackendList();
+      if (invite != null) {
+        _updateCredentialTarget(endpoint);
+        _endpointCtrl.text = endpoint;
+      }
       _useBearerToken(receipt.token);
     });
     OxToast.show(context, '已配对「${receipt.name}」。保存后用于此 Agent。');
@@ -533,23 +538,33 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     bool canPaste() =>
         mounted &&
         !_targetUnavailable &&
+        !_saving &&
         revision == _hostRevision &&
-        ModalRoute.of(context)?.isActive != false &&
+        ModalRoute.of(context)?.isCurrent != false &&
         !_local &&
         _editingHost;
     try {
       final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
       if (!canPaste()) return;
-      final entry = parseOxHarnessConnectionCode(clipboard?.text ?? '');
+      final code = clipboard?.text?.trim() ?? '';
+      if (code.startsWith(oxHarnessPairingInvitePrefix)) {
+        final invite = parseOxHarnessPairingInvite(code);
+        await _openHostPairing(invite: invite);
+        return;
+      }
+      final entry = parseOxHarnessConnectionCode(code);
       setState(() {
         _clearBackendList();
         _updateCredentialTarget(entry.endpoint);
         _endpointCtrl.text = entry.endpoint;
         _useBearerToken(entry.token);
       });
-    } catch (_) {
+    } on FormatException catch (error) {
       if (!canPaste()) return;
-      setState(() => _connectionCodeError = '连接码无效，请重新从电脑复制。');
+      setState(() => _connectionCodeError = error.message);
+    } on PlatformException {
+      if (!canPaste()) return;
+      setState(() => _connectionCodeError = '无法读取剪贴板。');
     }
   }
 
@@ -933,7 +948,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                 label: '粘贴连接码',
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
-                onPressed: _pasteConnectionCode,
+                onPressed: _saving ? null : _pasteConnectionCode,
               ),
             ]),
             SizedBox(height: sp.md),

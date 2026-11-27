@@ -541,12 +541,14 @@ class OxOtpCapsuleInput extends StatefulWidget {
     super.key,
     required this.onChanged,
     this.onSubmitted,
+    this.initialCode = '',
     this.shakeEpoch = 0,
     this.hasError = false,
   });
 
   final ValueChanged<String> onChanged;
   final ValueChanged<String>? onSubmitted;
+  final String initialCode;
   final int shakeEpoch;
   final bool hasError;
 
@@ -564,9 +566,12 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
   @override
   void initState() {
     super.initState();
+    final digits = widget.initialCode.replaceAll(RegExp(r'\D'), '');
     _ctrls = List<TextEditingController>.generate(
       _length,
-      (_) => TextEditingController(),
+      (index) => TextEditingController(
+        text: index < digits.length ? digits[index] : '',
+      ),
     );
     _nodes = List<FocusNode>.generate(
       _length,

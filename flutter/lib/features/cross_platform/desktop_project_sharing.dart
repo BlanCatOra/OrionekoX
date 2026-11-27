@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -326,6 +327,25 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                   label: _code == null ? '生成配对码' : '重新生成',
                   onPressed: _busy ? null : () => _run(_issue),
                 ),
+                if (_code case final code?)
+                  OxButton(
+                    label: '复制配对邀请',
+                    tone: OxButtonTone.ghost,
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final invite = encodeOxHarnessPairingInvite((
+                              endpoint: endpoint.toString(),
+                              code: code,
+                            ));
+                            await Clipboard.setData(
+                              ClipboardData(text: invite),
+                            );
+                          if (context.mounted) {
+                              OxToast.show(context, '已复制配对邀请');
+                          }
+                          },
+                  ),
                 OxButton(
                   label: '复制地址',
                   tone: OxButtonTone.ghost,

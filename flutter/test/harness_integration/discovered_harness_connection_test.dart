@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
@@ -230,6 +231,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HarnessPairingSheet), findsNothing);
     expect(textOf(tester, '自定义请求头 (JSON)'), _agent.harnessCustomHeaders);
+    expect(providers.currentAgent.harnessToken, _agent.harnessToken);
+  });
+
+  testWidgets('粘贴邀请时先核对地址和名称，确认后才替换连接草稿', (tester) async {
+    const invite = (endpoint: 'https://office.example/bridge', code: '014926');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData'
+          ? {'text': encodeOxHarnessPairingInvite(invite)}
+          : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '粘贴连接码');
+    expect(find.text(invite.endpoint), findsOneWidget);
+    expect(tester.state<OxOtpCapsuleInputState>(
+      find.byType(OxOtpCapsuleInput),
+    ).currentCode, invite.code);
+    expect(pairing.requests, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '桥接地址'), _agent.harnessEndpoint);
+    expect(textOf(tester, '自定义请求头 (JSON)'), _agent.harnessCustomHeaders);
+
+    await tap(tester, '粘贴连接码');
+    await enter(tester, '设备名称', '随身设备');
+    await tester.tap(find.text('配对'));
+    await tester.pump();
+    final request = pairing.requests.single;
+    expect((request.endpoint, request.code, request.name),
+      (invite.endpoint, invite.code, '随身设备'));
+    request.reply.complete((id: 'device', name: '随身设备', token: 'new-device-credential'));
+    await tester.pumpAndSettle();
+    expect(textOf(tester, '桥接地址'), invite.endpoint);
+    expect(textOf(tester, '访问令牌 (token)'), 'new-device-credential');
+    expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
     expect(providers.currentAgent.harnessToken, _agent.harnessToken);
   });
 

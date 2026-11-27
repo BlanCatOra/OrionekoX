@@ -1,6 +1,50 @@
 import 'dart:convert';
 
 typedef OxHarnessConnectionCode = ({String endpoint, String token});
+typedef OxHarnessPairingInvite = ({String endpoint, String code});
+
+const oxHarnessPairingInvitePrefix = 'oxp1:';
+final _pairingDigits = RegExp(r'^[0-9]{6}$');
+const _invalidInvite = FormatException('配对邀请无效，请从电脑重新复制。');
+
+String encodeOxHarnessPairingInvite(OxHarnessPairingInvite invite) {
+  final json = <String, String>{
+    'endpoint': invite.endpoint,
+    'code': invite.code,
+  };
+  _readPairingInvite(json);
+  return oxHarnessPairingInvitePrefix +
+      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+}
+
+OxHarnessPairingInvite parseOxHarnessPairingInvite(String text) {
+  final invite = text.trim();
+  if (!invite.startsWith(oxHarnessPairingInvitePrefix) ||
+      invite.length > 4096) {
+    throw _invalidInvite;
+  }
+  try {
+    final data = base64Url.decode(
+      base64Url.normalize(
+        invite.substring(oxHarnessPairingInvitePrefix.length),
+      ),
+    );
+    return _readPairingInvite(jsonDecode(utf8.decode(data)));
+  } on FormatException {
+    throw _invalidInvite;
+  }
+}
+
+OxHarnessPairingInvite _readPairingInvite(Object? json) {
+  if (json case {'endpoint': final String endpoint, 'code': final String code}
+      when (json as Map).length == 2 &&
+          parseOxRemoteHarnessEndpoint(endpoint) != null &&
+          code.length == 6 &&
+          _pairingDigits.hasMatch(code)) {
+    return (endpoint: endpoint, code: code);
+  }
+  throw _invalidInvite;
+}
 
 OxHarnessConnectionCode parseOxHarnessConnectionCode(String text) {
   const prefix = 'oxh1:';

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 
 const _code = '012345';
 const _name = '我的手机 📱';
@@ -65,6 +66,34 @@ Matcher _message(String expected) => throwsA(
 );
 
 void main() {
+  group('配对邀请', () {
+    const invite = (endpoint: 'https://desk.example/project/ox', code: _code);
+
+    test('完整传递基路径和带前导零的配对码', () {
+      final encoded = encodeOxHarnessPairingInvite(invite);
+      expect(parseOxHarnessPairingInvite('  $encoded\n'), invite);
+    });
+
+    test('拒绝带用户信息的 Host、额外凭据和格式错误的配对码', () {
+      String encoded(Map<String, Object> fields) =>
+          '$oxHarnessPairingInvitePrefix${base64Url.encode(utf8.encode(jsonEncode(fields)))}';
+      for (final fields in [
+        {'endpoint': 'https://user@desk.example', 'code': _code},
+        {
+          'endpoint': invite.endpoint,
+          'code': _code,
+          'token': 'test-credential',
+        },
+        {'endpoint': invite.endpoint, 'code': '012345\n'},
+      ]) {
+        expect(
+          () => parseOxHarnessPairingInvite(encoded(fields)),
+          throwsFormatException,
+        );
+      }
+    });
+  });
+
   late HttpServer host;
   late String address;
   late OxHarnessService service;
