@@ -239,11 +239,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _syncTerminalSettings() {
-    _terminalController.setFontSize(widget.providers.terminalFontSize);
-    _terminalController.setCursorStyle(
-      widget.providers.terminalCursor == 'bar'
-          ? OxTerminalCursorStyle.bar
-          : OxTerminalCursorStyle.block,
+    _terminalController.applySettings(
+      fontSize: widget.providers.terminalFontSize,
+      cursor: widget.providers.terminalCursor,
+      scrollback: widget.providers.terminalScrollback,
     );
   }
 

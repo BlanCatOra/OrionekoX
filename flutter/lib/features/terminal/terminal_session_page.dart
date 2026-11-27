@@ -57,14 +57,41 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
           bridge: widget.bridge,
           defaultShell: widget.ubuntu ? 'ox-container' : '/system/bin/sh',
         );
+    if (_ownsController) {
+      widget.providers?.addListener(_syncSettings);
+      _syncSettings();
+    }
     if (widget.ubuntu && _ownsController) {
       _controller.openInitialSession(name: 'Ubuntu');
     }
   }
 
+  void _syncSettings() {
+    final providers = widget.providers;
+    if (providers == null) return;
+    _controller.applySettings(
+      fontSize: providers.terminalFontSize,
+      cursor: providers.terminalCursor,
+      scrollback: providers.terminalScrollback,
+    );
+  }
+
+  @override
+  void didUpdateWidget(TerminalSessionPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_ownsController && oldWidget.providers != widget.providers) {
+      oldWidget.providers?.removeListener(_syncSettings);
+      widget.providers?.addListener(_syncSettings);
+      _syncSettings();
+    }
+  }
+
   @override
   void dispose() {
-    if (_ownsController) _controller.detach();
+    if (_ownsController) {
+      widget.providers?.removeListener(_syncSettings);
+      _controller.detach();
+    }
     super.dispose();
   }
 

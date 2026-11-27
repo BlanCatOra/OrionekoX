@@ -106,6 +106,7 @@ class OxTerminalController extends ChangeNotifier {
   bool _shortcutCollapsed = false;
   OxTerminalCursorStyle _cursorStyle = OxTerminalCursorStyle.block;
   double _fontSize = 13.0;
+  int _historyLines = 5000;
 
   OxModifierState _ctrlState = OxModifierState.off;
   OxModifierState _altState = OxModifierState.off;
@@ -351,6 +352,7 @@ class OxTerminalController extends ChangeNotifier {
         cwd: cwd,
         rows: _lastRows,
         columns: _lastColumns,
+        history: _historyLines,
       );
       if (_disposed || !_sessions.any((s) => s.id == id)) {
         if (!_disposed || _closeAfterDispose) await _bridge.closeSession(id);
@@ -770,6 +772,18 @@ class OxTerminalController extends ChangeNotifier {
         ? OxTerminalCursorStyle.bar
         : OxTerminalCursorStyle.block;
     notifyListeners();
+  }
+
+  void applySettings({
+    required double fontSize,
+    required String cursor,
+    required int scrollback,
+  }) {
+    _historyLines = scrollback.clamp(1000, 50000);
+    setFontSize(fontSize);
+    setCursorStyle(
+      cursor == 'bar' ? OxTerminalCursorStyle.bar : OxTerminalCursorStyle.block,
+    );
   }
 
   /// 直接设置字号，供设置页写回时同步。

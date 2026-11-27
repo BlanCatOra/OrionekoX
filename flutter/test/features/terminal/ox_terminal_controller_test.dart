@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/features/terminal/terminal_session_page.dart';
+import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
@@ -98,6 +103,7 @@ class _FakeTerminalBridge implements OxTerminalBridge {
         'cwd': cwd,
         'rows': rows,
         'columns': columns,
+        'history': history,
       }),
     );
     if (createGate != null) {
@@ -223,6 +229,35 @@ class _FakeTerminalBridge implements OxTerminalBridge {
 
 void main() {
   group('OxTerminalController 终端桥协议与异步状态测试', () {
+    testWidgets('缓冲区步进控制下一会话的原生历史行数，Ubuntu 使用已保存的设置', (tester) async {
+      final bridge = _FakeTerminalBridge();
+      final preferences = OxAppProviders();
+      final controller = OxTerminalController(bridge: bridge);
+      addTearDown(preferences.dispose);
+      addTearDown(bridge.dispose);
+      addTearDown(controller.dispose);
+      Widget host(Widget child) => MaterialApp(
+        home: OxThemeHost(controller: preferences.themeController, child: child),
+      );
+      await tester.pumpWidget(host(TerminalSettingsPage(
+        providers: preferences, controller: controller,
+      )));
+      await controller.createNewSession();
+      await tester.tap(find.bySemanticsLabel('增加'));
+      await tester.pump();
+      await controller.createNewSession();
+      preferences.updateTerminalScrollback(100000);
+      await tester.pumpWidget(host(TerminalSessionPage(
+        providers: preferences, bridge: bridge, ubuntu: true,
+      )));
+      await tester.pump();
+      final calls = bridge.calls.where((item) => item.method == 'createSession').toList();
+      expect(calls.map((it) => it.args['history']), [5000, 6000, 50000]);
+      expect(calls.last.args['shell'], 'ox-container');
+      expect(bridge.calls.where((it) => it.method == 'stopSession'), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     test('未挂载平台能力时保持空会话且不调用创建接口', () async {
       final bridge = _FakeTerminalBridge(supported: false);
       final controller = OxTerminalController(bridge: bridge);

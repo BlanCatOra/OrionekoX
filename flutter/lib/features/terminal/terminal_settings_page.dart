@@ -53,11 +53,10 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
     final controller = widget.controller;
     final providers = widget.providers;
     if (controller == null || providers == null) return;
-    controller.setFontSize(providers.terminalFontSize);
-    controller.setCursorStyle(
-      providers.terminalCursor == 'bar'
-          ? OxTerminalCursorStyle.bar
-          : OxTerminalCursorStyle.block,
+    controller.applySettings(
+      fontSize: providers.terminalFontSize,
+      cursor: providers.terminalCursor,
+      scrollback: providers.terminalScrollback,
     );
   }
 
@@ -219,7 +218,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
               Row(
                 children: <Widget>[
                   Expanded(
-                    child: Text('滚动缓冲区', style: t.typography.body),
+                    child: Text('新会话滚动缓冲区', style: t.typography.body),
                   ),
                   OxSpringStepper(
                     value: scrollback.clamp(1000, 50000),
