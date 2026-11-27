@@ -412,6 +412,9 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 CharacterBookTile(
                   book: book,
                   enabled: targetAgent!.characterBookEnabled,
+                  pausedEntries: targetAgent.pausedCharacterBookEntries,
+                  onEntryChanged: (index, value) => providers!
+                      .saveCharacterBookEntryUse(targetAgent, index, value),
                   onChanged: (value) =>
                       providers!.saveCharacterBookUse(targetAgent, value),
                 ),

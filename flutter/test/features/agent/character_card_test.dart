@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_documents.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/agent/agent_detail_page.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 
 Uint8List encoded(Map<String, Object?> value) => utf8.encode(jsonEncode(value));
@@ -243,8 +244,17 @@ void main() {
     final svc = OxPersistenceService(filePath: '${dir.path}/state.json');
     final app = OxAppProviders(persistence: svc);
     addTearDown(app.dispose);
-    expect(await read.install(app, read.card), true);
+    expect(
+      await read.install(
+        app,
+        read.card,
+        useCharacterBook: true,
+        pausedEntries: {0, 8},
+      ),
+      true,
+    );
     final agent = app.activeAgentById(read.card.sourceId)!;
+    expect(agent.pausedCharacterBookEntries, {0});
     final exported = await OxCharacterCardFile.exportPng(
       OxCharacterCard.fromAgent(agent),
       agent,
@@ -399,6 +409,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第七站。').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+    final entry = find.bySemanticsLabel('此 Agent 使用条目 1');
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('已为此 Agent 暂停 · 关键词 · 雨灯'), findsOneWidget);
+    expect(find.text('第七站。').hitTestable(), findsOneWidget);
     final control = find.bySemanticsLabel(RegExp('此 Agent 启用角色书'));
     await tester.ensureVisible(control);
     await tester.tap(control);
@@ -414,6 +429,73 @@ void main() {
     expect(app.activeAgentById(readCard(sample()).sourceId), isNull);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('Agent 资料中可单独暂停和恢复同名可用词条，原卡停用项仅可查阅', (tester) async {
+    tester.view.physicalSize = const Size(680, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    final card = readCard({
+      ...sample(),
+      'character_book': {
+        'name': '两站时刻',
+        'entries': [
+          for (final name in ['首班', '末班', '停用'])
+            {
+              'name': '线路',
+              'keys': ['发车'],
+              'content': name,
+              'enabled': name != '停用',
+            },
+        ],
+      },
+    });
+    expect(
+      await OxCharacterCardFile(card)
+          .install(app, card, useCharacterBook: true),
+      true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            OxThemeHost(controller: app.themeController, child: child!),
+        home: AgentDetailPage(providers: app, agentId: card.sourceId),
+      ),
+    );
+    Future<void> open() async {
+      await tester.pumpAndSettle();
+      final book = find.text('角色书');
+      await tester.ensureVisible(book);
+      await tester.pumpAndSettle();
+      await tester.tap(book);
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    final first = find.bySemanticsLabel('此 Agent 使用条目 1，线路');
+    final second = find.bySemanticsLabel('此 Agent 使用条目 2，线路');
+    expect(first, findsOneWidget);
+    expect(second, findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('此 Agent 使用条目 3')), findsNothing);
+    expect(find.text('原卡已停用'), findsOneWidget);
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    expect(app.activeAgentById(card.sourceId)!.pausedCharacterBookEntries, {1});
+    expect(find.text('已为此 Agent 暂停 · 关键词 · 发车'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.text('已为此 Agent 暂停 · 关键词 · 发车'), findsOneWidget);
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    expect(
+      app.activeAgentById(card.sourceId)!.pausedCharacterBookEntries,
+      isEmpty,
+    );
+    expect(find.text('已为此 Agent 暂停 · 关键词 · 发车'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('保存选择器收到完整字形且系统可创建的文件名，取消不写文件', () async {
     const glyph = '👩🏽‍🚀';
     final name = List.filled(100, glyph).join();

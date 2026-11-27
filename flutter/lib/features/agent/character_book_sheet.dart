@@ -8,11 +8,15 @@ class CharacterBookTile extends StatelessWidget {
     super.key,
     required this.book,
     required this.enabled,
+    required this.pausedEntries,
     this.onChanged,
+    this.onEntryChanged,
   });
   final OxCharacterBook book;
   final bool enabled;
+  final Set<int> pausedEntries;
   final Future<bool> Function(bool value)? onChanged;
+  final Future<bool> Function(int index, bool enabled)? onEntryChanged;
 
   @override
   Widget build(BuildContext context) => OxListTile(
@@ -27,7 +31,13 @@ class CharacterBookTile extends StatelessWidget {
     onTap: () => OxSheet.show<void>(
       context,
       title: book.name == '角色书' ? book.name : '角色书 · ${book.name}',
-      child: _BookEntries(book: book, enabled: enabled, onChanged: onChanged),
+      child: _BookEntries(
+        book: book,
+        enabled: enabled,
+        pausedEntries: pausedEntries,
+        onChanged: onChanged,
+        onEntryChanged: onEntryChanged,
+      ),
     ),
   );
 }
@@ -36,11 +46,15 @@ class _BookEntries extends StatefulWidget {
   const _BookEntries({
     required this.book,
     required this.enabled,
+    required this.pausedEntries,
     required this.onChanged,
+    required this.onEntryChanged,
   });
   final OxCharacterBook book;
   final bool enabled;
+  final Set<int> pausedEntries;
   final Future<bool> Function(bool)? onChanged;
+  final Future<bool> Function(int, bool)? onEntryChanged;
 
   @override
   State<_BookEntries> createState() => _BookEntriesState();
@@ -48,21 +62,31 @@ class _BookEntries extends StatefulWidget {
 
 class _BookEntriesState extends State<_BookEntries> {
   late bool _enabled = widget.enabled;
+  late final _paused = Set<int>.of(widget.pausedEntries);
   bool _saving = false;
   bool _failed = false;
 
-  Future<void> _change(bool value) async {
+  Future<void> _change(bool value, {int? entry}) async {
     if (_saving) return;
     setState(() {
       _saving = true;
       _failed = false;
     });
-    final saved = await widget.onChanged!(value);
+    final saved = entry == null
+        ? await widget.onChanged!(value)
+        : await widget.onEntryChanged!(entry, value);
     if (!mounted) return;
     setState(() {
       _saving = false;
       _failed = !saved;
-      if (saved) _enabled = value;
+      if (!saved) return;
+      if (entry == null) {
+        _enabled = value;
+      } else if (value) {
+        _paused.remove(entry);
+      } else {
+        _paused.add(entry);
+      }
     });
   }
 
@@ -126,10 +150,14 @@ class _BookEntriesState extends State<_BookEntries> {
               );
             }
             final e = book.entries[index - 1];
-            final state =
-                e.inactiveReason ??
-                (e.constant ? '常驻' : '关键词 · ${e.keys.join('、')}');
-            return ExpansionTile(
+            final available = e.inactiveReason == null;
+            final useEntry = !_paused.contains(e.index);
+            final state = [
+              if (available && !useEntry) '已为此 Agent 暂停',
+              e.inactiveReason ??
+                  (e.constant ? '常驻' : '关键词 · ${e.keys.join('、')}'),
+            ].join(' · ');
+            final details = ExpansionTile(
               key: PageStorageKey(e.index),
               tilePadding: EdgeInsets.zero,
               title: Text(
@@ -170,6 +198,29 @@ class _BookEntriesState extends State<_BookEntries> {
                       if (e.body.isNotEmpty)
                         Text(e.body, style: t.typography.body),
                     ],
+                  ),
+                ),
+              ],
+            );
+            if (!available) return details;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: details),
+                Padding(
+                  padding: EdgeInsets.only(top: t.spacing.xs),
+                  child: Semantics(
+                    container: true,
+                    child: OxSwitch(
+                      value: useEntry,
+                      semanticLabel: [
+                        '此 Agent 使用条目 ${e.index + 1}',
+                        if (e.label.isNotEmpty) e.label,
+                      ].join('，'),
+                      onChanged: _saving || widget.onEntryChanged == null
+                          ? null
+                          : (value) => _change(value, entry: e.index),
+                    ),
                   ),
                 ),
               ],

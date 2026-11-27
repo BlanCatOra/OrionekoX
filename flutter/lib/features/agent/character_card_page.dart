@@ -105,6 +105,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
       key: TextEditingController(text: widget.file.card.field(key)),
   };
   bool _saving = false, _more = false, _useBook = false;
+  final _pausedEntries = <int>{};
   String? _error;
   @override
   void dispose() {
@@ -128,6 +129,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
         widget.providers,
         edited,
         useCharacterBook: _useBook,
+        pausedEntries: _pausedEntries,
       )) {
         if (mounted) Navigator.of(context).pop(true);
         return;
@@ -153,6 +155,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
     final card = widget.file.card;
     final greetings = card.alternateGreetings;
     final already = widget.providers.hasStoredAgent(card.sourceId);
+    final existing = widget.providers.activeAgentById(card.sourceId);
     final compact =
         MediaQuery.sizeOf(context).width <
         MediaQuery.textScalerOf(context).scale(340);
@@ -220,11 +223,23 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
             CharacterBookTile(
               book: book,
               enabled: already
-                  ? widget.providers
-                            .activeAgentById(card.sourceId)
-                            ?.characterBookEnabled ==
-                        true
+                  ? existing?.characterBookEnabled == true
                   : _useBook,
+              pausedEntries: already
+                  ? existing?.pausedCharacterBookEntries ?? const {}
+                  : _pausedEntries,
+              onEntryChanged: already || _saving
+                  ? null
+                  : (index, enabled) async {
+                      setState(() {
+                        if (enabled) {
+                          _pausedEntries.remove(index);
+                        } else {
+                          _pausedEntries.add(index);
+                        }
+                      });
+                      return true;
+                    },
               onChanged: already || _saving
                   ? null
                   : (value) async {

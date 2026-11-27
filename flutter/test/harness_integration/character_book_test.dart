@@ -127,6 +127,25 @@ void main() {
     expect(b.entries.where((e) => e.inactiveReason != null), hasLength(4));
   });
 
+  test('暂停按原卡数组位置区分同名词条，给其余命中保留预算', () {
+    final row = {'name': '同名', 'id': 4, 'priority': 3};
+    final book = OxCharacterBook.read({
+      'token_budget': 1,
+      'entries': [
+        null,
+        entry('索引', 'A', fields: row),
+        entry('索引', 'B', fields: row),
+      ],
+    })!;
+    final both = book.match(['索引'], {});
+    expect(both.hits.single.text, 'A');
+    expect(both.omitted, 1);
+    final one = book.match(['索引'], {}, pausedEntries: {1});
+    expect(one.hits.single.text, 'B');
+    expect(one.sources.single, contains('条目 3 · 同名'));
+    expect(one.omitted, 0);
+  });
+
   test('两张导入卡冷开后在真实 Provider 请求里按本轮原文匹配，来源只留本机', () async {
     final root = await Directory.systemTemp.createTemp('book_wire_');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -228,6 +247,34 @@ void main() {
     await send('到了雨水时节');
     expect(systemOf(requests.last), contains('南塘别称：绘云巷。'));
     expect(systemOf(requests.last), isNot(contains('桥铭：')));
+    final original = app.activeAgentById(a.sourceId)!;
+    final started = app.captureTurnPrompt(
+      original,
+      characterBookConversation: ['青汐桥 · 雨水南塘'],
+    );
+    expect(
+      await Future.wait([
+        app.saveCharacterBookEntryUse(original, 0, false),
+        app.saveCharacterBookEntryUse(original, 2, false),
+      ]),
+      [true, true],
+    );
+    expect(await app.saveCharacterBookEntryUse(original, 4, true), false);
+    expect(await app.saveCharacterBookEntryUse(original, 5, true), false);
+    expect(await app.saveCharacterBookEntryUse(original, 9, false), false);
+    final wrongCard = OxAgentSummary(
+      id: a.sourceId,
+      name: original.name,
+      characterCardJson: b.sourceJson,
+    );
+    expect(await app.saveCharacterBookEntryUse(wrongCard, 1, false), false);
+    final onToolFollowUp = started(
+      app.activeAgentById(a.sourceId)!,
+      'tool',
+      [],
+    );
+    expect(onToolFollowUp.characterBookSources, [contains('常驻')]);
+    expect(onToolFollowUp.hostText, isNot(contains('桥铭：')));
     chat.dispose();
     app.dispose();
     app = OxAppProviders(persistence: store)..restoreFromDisk();
@@ -239,6 +286,7 @@ void main() {
     );
     expect(app.activeAgentById(a.sourceId)!.characterBookEnabled, true);
     expect(app.activeAgentById(b.sourceId)!.characterBookEnabled, false);
+    expect(app.activeAgentById(a.sourceId)!.pausedCharacterBookEntries, {0, 2});
     await send('普通问题');
     expect(systemOf(requests.last), contains('常驻款：校史员。'));
     expect(systemOf(requests.last), isNot(contains('南塘别称')));
@@ -259,6 +307,21 @@ void main() {
       contains('青汐桥'),
     );
     expect(systemOf(requests.last), isNot(contains('桥铭：')));
+    const query = '青汐桥到了雨水时节，再查南塘';
+    final sampleHistory = [
+      {'role': 'user', 'content': query},
+    ];
+    final ownerA = app.activeAgentById(a.sourceId)!;
+    final pausedPreview = app.previewSystemPrompt(
+      ownerA,
+      history: sampleHistory,
+    );
+    await send(query);
+    expect(systemOf(requests.last), pausedPreview.text);
+    expect(pausedPreview.text, contains('常驻款：校史员。'));
+    expect(pausedPreview.text, isNot(contains('桥铭：')));
+    expect(pausedPreview.text, isNot(contains('南塘别称：')));
+    expect(chat.messages.last.characterBookSources, [contains('常驻')]);
     chat.createSession('乙', agentId: b.sourceId);
     await send('青汐桥');
     expect(systemOf(requests.last), isNot(contains('常驻款')));
@@ -299,6 +362,11 @@ void main() {
         {'role': 'user', 'content': '青汐桥'},
       ],
     );
+    expect(
+      app.activeAgentById(b.sourceId)!.pausedCharacterBookEntries,
+      isEmpty,
+    );
+    expect(systemOf(requests.last), contains('桥铭：云起七十六。'));
     expect(preview.notes, contains(contains('桥铭原件')));
     expect(preview.text, isNot(contains('桥铭原件')));
     expect(systemOf(requests.last), isNot(contains('常驻款：校史员。')));
@@ -330,6 +398,39 @@ void main() {
       false,
     );
     expect(app.activeAgentById(a.sourceId)!.characterBookEnabled, false);
+    expect(app.activeAgentById(a.sourceId)!.pausedCharacterBookEntries, {0, 2});
+    expect(await app.saveCharacterBookUse(updated, true), true);
+    final stillPaused = app.activeAgentById(a.sourceId)!;
+    final inFlight = app.captureTurnPrompt(
+      stillPaused,
+      characterBookConversation: [query],
+    );
+    expect(await app.saveCharacterBookEntryUse(stillPaused, 0, true), true);
+    final resumed = app.activeAgentById(a.sourceId)!;
+    expect(resumed.pausedCharacterBookEntries, {2});
+    expect(inFlight(resumed, 'tool', []).characterBookSources, [
+      contains('常驻'),
+    ]);
+    final restoredPreview = app.previewSystemPrompt(
+      resumed,
+      history: sampleHistory,
+    );
+    await send(query);
+    expect(systemOf(requests.last), restoredPreview.text);
+    expect(restoredPreview.text, contains('桥铭：云起七十六。'));
+    expect(restoredPreview.text, isNot(contains('南塘别称：')));
+    expect(chat.messages.last.characterBookSources, hasLength(2));
+    final fresh = card('塔楼员');
+    expect(
+      await OxCharacterCardFile(fresh)
+          .install(app, fresh, useCharacterBook: true),
+      true,
+    );
+    expect(
+      app.activeAgentById(fresh.sourceId)!.pausedCharacterBookEntries,
+      isEmpty,
+    );
+    expect(exported.toString(), isNot(contains('pausedCharacterBookEntries')));
   });
   test('普通 Harness 会话将角色书编入现有宿主上下文，正文和来源分别保存', () async {
     final dir = Directory.systemTemp.createTempSync('book_harness_');

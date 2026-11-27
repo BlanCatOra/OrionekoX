@@ -127,8 +127,9 @@ class OxCharacterBook {
   /// 只匹配当前会话的公开正文；最新一条排在最前。
   OxCharacterBookMatch match(
     Iterable<String> recent,
-    Map<String, String> variables,
-  ) {
+    Map<String, String> variables, {
+    Set<int> pausedEntries = const {},
+  }) {
     final texts = recent.take(scanDepth).toList();
     final folded = texts.map((value) => value.toLowerCase()).toList();
     String? findKey(List<String> keys, bool sensitive) {
@@ -145,7 +146,9 @@ class OxCharacterBook {
 
     final hits = <OxCharacterBookHit>[];
     for (final entry in entries) {
-      if (entry.inactiveReason != null) continue;
+      if (pausedEntries.contains(entry.index) || entry.inactiveReason != null) {
+        continue;
+      }
       String reason = '常驻';
       if (!entry.constant) {
         final key = findKey(entry.keys, entry.caseSensitive);

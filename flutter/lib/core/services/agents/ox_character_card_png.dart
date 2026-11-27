@@ -252,8 +252,12 @@ class OxCharacterCardFile {
     OxAppProviders providers,
     OxCharacterCard edited, {
     bool useCharacterBook = false,
+    Set<int> pausedEntries = const {},
   }) async {
     if (providers.hasStoredAgent(card.sourceId)) return false;
+    final book = useCharacterBook || pausedEntries.isNotEmpty
+        ? edited.book
+        : null;
     final choice = avatar != null
         ? OxAvatarChoice.photo(avatar!)
         : const OxAvatarChoice('');
@@ -269,7 +273,14 @@ class OxCharacterCardFile {
           avatar: spec,
           systemPrompt: edited.localPrompt,
           characterCardJson: edited.sourceJson,
-          characterBookEnabled: useCharacterBook && edited.book?.canUse == true,
+          characterBookEnabled: useCharacterBook && book?.canUse == true,
+          pausedCharacterBookEntries: Set.unmodifiable({
+            if (pausedEntries.isNotEmpty && book != null)
+              for (final entry in book.entries)
+                if (entry.inactiveReason == null &&
+                    pausedEntries.contains(entry.index))
+                  entry.index,
+          }),
         ),
       );
     });

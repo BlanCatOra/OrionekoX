@@ -492,6 +492,7 @@ class OxAgentSummary {
     this.systemPrompt = '',
     this.characterCardJson = '',
     this.characterBookEnabled = false,
+    this.pausedCharacterBookEntries = const {},
     this.promptModules = const <OxPromptModule>[],
     this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
@@ -528,6 +529,9 @@ class OxAgentSummary {
   /// 原卡的声明式资料，用于再次导出。
   final String characterCardJson;
   final bool characterBookEnabled;
+
+  /// 此 Agent 暂停的原卡条目序号，从零开始。
+  final Set<int> pausedCharacterBookEntries;
 
   static final _books = Expando<({OxCharacterBook? book})>();
   OxCharacterBook? get characterBook {
@@ -608,6 +612,7 @@ class OxAgentSummary {
     String? model,
     String? systemPrompt,
     bool? characterBookEnabled,
+    Set<int>? pausedCharacterBookEntries,
     List<OxPromptModule>? promptModules,
     OxPromptProfiles? promptProfiles,
     Set<String>? disabledTools,
@@ -642,6 +647,8 @@ class OxAgentSummary {
       promptProfiles: promptProfiles ?? this.promptProfiles,
       characterCardJson: characterCardJson,
       characterBookEnabled: characterBookEnabled ?? this.characterBookEnabled,
+      pausedCharacterBookEntries:
+          pausedCharacterBookEntries ?? this.pausedCharacterBookEntries,
       disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
@@ -675,6 +682,8 @@ class OxAgentSummary {
     'systemPrompt': systemPrompt,
     if (characterCardJson.isNotEmpty) 'characterCardJson': characterCardJson,
     if (characterBookEnabled) 'characterBookEnabled': true,
+    if (pausedCharacterBookEntries.isNotEmpty)
+      'pausedCharacterBookEntries': (pausedCharacterBookEntries.toList()..sort()),
     if (!promptProfiles.isEmpty || promptProfiles.unreadable != null)
       'promptProfiles': promptProfiles.stored,
     if (promptModules.isNotEmpty)
@@ -710,6 +719,7 @@ class OxAgentSummary {
     final harness = _readString(json, 'harness').trim();
     final modules = json['promptModules'];
     final disabledTools = json['disabledTools'];
+    final paused = json['pausedCharacterBookEntries'];
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
@@ -719,6 +729,9 @@ class OxAgentSummary {
       systemPrompt: _readString(json, 'systemPrompt'),
       promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
       characterBookEnabled: json['characterBookEnabled'] == true,
+      pausedCharacterBookEntries: paused is List
+          ? Set.unmodifiable(paused.whereType<int>().where((i) => i >= 0))
+          : const {},
       characterCardJson: json['characterCardJson'] is String
           ? json['characterCardJson'] as String
           : '',
@@ -1580,7 +1593,11 @@ class OxAppProviders extends ChangeNotifier {
       '{{date}}': variables['{{current_date}}']!,
     });
     late final capturedBook = book != null && characterBookConversation != null
-        ? book.match(characterBookConversation, variables)
+        ? book.match(
+            characterBookConversation,
+            variables,
+            pausedEntries: agent.pausedCharacterBookEntries,
+          )
         : null;
     final modules = <({String text, List<String> notes, bool desktop})>[];
     for (final mod in [..._promptModules, ...agent.promptModules]) {
@@ -1696,13 +1713,25 @@ class OxAppProviders extends ChangeNotifier {
           current.characterBookEnabled &&
           current.characterCardJson == agent.characterCardJson &&
           const {'chat', 'voice', 'tool'}.contains(source);
-      final lore = useBook
-          ? capturedBook ??
-                book.match(
+      var lore = const OxCharacterBookMatch([], 0);
+      if (useBook) {
+        final paused = current.pausedCharacterBookEntries;
+        final sameSelection = setEquals(
+          paused,
+          agent.pausedCharacterBookEntries,
+        );
+        // 工具跟进沿用发起时的扫描正文；期间暂停的条目立即退出，恢复从下一轮起生效。
+        lore =
+            (sameSelection ? capturedBook : null) ??
+            book.match(
+              characterBookConversation ??
                   OxCharacterBook.previewConversation(history),
-                  variables,
-                )
-          : const OxCharacterBookMatch([], 0);
+              variables,
+              pausedEntries: sameSelection
+                  ? paused
+                  : {...agent.pausedCharacterBookEntries, ...paused},
+            );
+      }
       final bookSources = lore.sources;
       final base = [
         for (final module in visible)
@@ -3704,6 +3733,32 @@ class OxAppProviders extends ChangeNotifier {
           return current.copyWith(characterBookEnabled: enabled);
         }),
       );
+
+  Future<bool> saveCharacterBookEntryUse(
+    OxAgentSummary original,
+    int index,
+    bool enabled,
+  ) => _enqueueConfirmedMutation(
+    () => _saveAgentLocked(original.id, (current) {
+      if (current == null ||
+          current.archived ||
+          current.characterCardJson != original.characterCardJson ||
+          current.characterBook?.entries.any(
+                (entry) => entry.index == index && entry.inactiveReason == null,
+              ) != true) {
+        return null;
+      }
+      final paused = {...current.pausedCharacterBookEntries};
+      if (enabled) {
+        paused.remove(index);
+      } else {
+        paused.add(index);
+      }
+      return current.copyWith(
+        pausedCharacterBookEntries: Set.unmodifiable(paused),
+      );
+    }),
+  );
 
   Future<bool> savePromptProfiles(
     String agentId,
