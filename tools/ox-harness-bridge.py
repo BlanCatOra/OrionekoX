@@ -37,12 +37,14 @@ import hashlib
 import ipaddress
 import json
 import math
+import mimetypes
 import os
 import re
 import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -107,6 +109,7 @@ MAX_TEXT = 1_000_000
 MAX_UPLOAD_IMAGE = 16 * 1024 * 1024
 MAX_UPLOAD_FILE = 64 * 1024 * 1024
 MAX_UPLOAD_TOTAL = 128 * 1024 * 1024
+MAX_UPLOAD_COUNT = 8
 MAX_ATTACHMENT = 12 * 1024 * 1024
 MAX_ATTACHMENTS_TOTAL = 32 * 1024 * 1024
 MAX_SYSTEM = 64_000
@@ -2881,7 +2884,7 @@ class Bridge:
             return []
         if not isinstance(raw, list):
             raise ValueError("attachments must be an array")
-        if len(raw) > 8:
+        if len(raw) > MAX_UPLOAD_COUNT:
             raise ValueError("at most eight attachments are accepted per turn")
         out = []
         total = 0
@@ -3136,12 +3139,16 @@ class TerminalReply:
 
 
 @contextmanager
-def terminal_request(uri, token, method, path, body=None):
+def terminal_request(uri, token, method, path, body=None, *, upload_headers=None, timeout=15):
     connect = http.client.HTTPSConnection if uri.scheme == "https" else http.client.HTTPConnection
-    with closing(connect(uri.hostname, uri.port, timeout=15)) as connection:
-        connection.request(method, uri.path.rstrip("/") + path,
-                           json.dumps(body) if body is not None else None,
-                           {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    headers = {"Authorization": "Bearer " + token, "Connection": "close"}
+    if upload_headers is None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(body) if body is not None else None
+    else:
+        headers.update(upload_headers)
+    with closing(connect(uri.hostname, uri.port, timeout=timeout)) as connection:
+        connection.request(method, uri.path.rstrip("/") + path, body, headers)
         with connection.getresponse() as response:
             yield response
 
@@ -3191,8 +3198,8 @@ def watch_from_terminal(endpoint, token, code, output, status):
         time.sleep(0.25 * retries)
 
 
-def check_chat_response(response, expected):
-    if response.status != expected:
+def check_chat_response(response, *expected):
+    if response.status not in expected:
         if response.status == 400:
             raw = response.read(2049)
             try:
@@ -3206,16 +3213,98 @@ def check_chat_response(response, expected):
         raise ValueError(messages.get(response.status, f"主机返回 HTTP {response.status}"))
 
 
+def terminal_receipt(response):
+    data = response.read(64 * 1024 + 1)
+    if len(data) > 64 * 1024:
+        raise ValueError("主机回执超过上限")
+    record = json.loads(data)
+    if not isinstance(record, dict):
+        raise ValueError("主机回执格式无效")
+    return record
+
+
 def terminal_json(uri, token, method, path, body=None, expected=200):
     with terminal_request(uri, token, method, path, body) as response:
         check_chat_response(response, expected)
-        data = response.read(64 * 1024 + 1)
-        if len(data) > 64 * 1024:
-            raise ValueError("主机回执超过上限")
-        record = json.loads(data)
-        if not isinstance(record, dict):
-            raise ValueError("主机回执格式无效")
-        return record
+        return terminal_receipt(response)
+
+
+def prepare_terminal_attachments(paths, stack):
+    if len(paths) > MAX_UPLOAD_COUNT:
+        raise ValueError(f"每条消息最多可发送 {MAX_UPLOAD_COUNT} 个附件")
+    staged = []
+    total = 0
+    for raw in paths:
+        path = Path(raw).expanduser()
+        name = path.name
+        if not name or len(name.encode("utf-8")) > 4096 or any(ord(c) < 32 for c in name):
+            raise ValueError("附件文件名无效，请另存后重试")
+        mime, encoding = mimetypes.guess_type(urllib.parse.quote(name, safe=""))
+        if encoding or not mime or not re.fullmatch(r"[!-~]{1,120}", mime):
+            mime = "application/octet-stream"
+        kind = "image" if mime.startswith("image/") else "file"
+        limit = MAX_UPLOAD_IMAGE if kind == "image" else MAX_UPLOAD_FILE
+        # A pipe or device must not block the terminal while checking its type.
+        nonblocking = getattr(os, "O_NONBLOCK", 0)
+        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | nonblocking)) as original:
+            before = os.fstat(original.fileno())
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError(f"请选择普通文件：{name}")
+            if not before.st_size:
+                raise ValueError(f"所选附件为空：{name}")
+            if before.st_size > limit:
+                raise ValueError(f"附件超过 {limit // (1024 * 1024)} MiB 上限：{name}")
+            if total + before.st_size > MAX_UPLOAD_TOTAL:
+                raise ValueError("本条消息的附件合计超过大小上限")
+            copy = stack.enter_context(tempfile.TemporaryFile())
+            digest = hashlib.sha256()
+            size = 0
+            for chunk in iter(lambda: original.read(65536), b""):
+                size += len(chunk)
+                if size > before.st_size:
+                    raise ValueError(f"读取时文件已更改：{name}")
+                copy.write(chunk)
+                digest.update(chunk)
+            after = os.fstat(original.fileno())
+            if (size != before.st_size or after.st_mtime_ns != before.st_mtime_ns
+                    or after.st_ctime_ns != before.st_ctime_ns):
+                raise ValueError(f"读取时文件已更改：{name}")
+        total += size
+        copy.seek(0)
+        staged.append(({"name": name, "kind": kind, "mime": mime,
+                        "bytes": size, "sha256": digest.hexdigest()}, copy))
+    return staged
+
+
+def upload_terminal_attachments(uri, token, sid, staged):
+    source = hashlib.sha256((sid + "\0" + uuid.uuid4().hex).encode()).hexdigest()
+    references = []
+    for meta, copy in staged:
+        key = Bridge.upload_id(meta["sha256"], meta["mime"], meta["kind"], meta["name"], source)
+        route = f"/v1/sessions/{sid}/attachments/{key}"
+        expected = dict(meta, id=key, source=source)
+        with terminal_request(uri, token, "GET", route, timeout=30) as response:
+            if response.status in (404, 409):
+                record = None
+            else:
+                check_chat_response(response, 200)
+                record = terminal_receipt(response)
+        if record is None:
+            headers = {"Content-Type": "application/octet-stream", "Content-Length": str(meta["bytes"]),
+                       "X-Ox-Name": urllib.parse.quote(meta["name"], safe=""), "X-Ox-Mime": meta["mime"],
+                       "X-Ox-Kind": meta["kind"], "X-Ox-SHA256": meta["sha256"], "X-Ox-Source": source}
+            with terminal_request(uri, token, "PUT", route, copy, upload_headers=headers, timeout=120) as response:
+                if response.status in (404, 405, 501):
+                    raise ValueError("主机找不到附件接口或会话，请核对会话并更新 Host")
+                check_chat_response(response, 200, 201)
+                record = terminal_receipt(response)
+        receipt = record.get("attachment")
+        if (record.get("ok", True) is not True or not isinstance(receipt, dict)
+                or type(receipt.get("bytes")) is not int
+                or any(receipt.get(k) != v for k, v in expected.items())):
+            raise ValueError(f"附件回执与本地文件不符，未发送消息：{meta['name']}")
+        references.append({"id": key})
+    return references
 
 
 def terminal_backends(uri, token):
@@ -3279,7 +3368,7 @@ def terminal_approval(uri, token, sid, event, input_stream, status):
                 raise
 
 
-def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status):
+def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=()):
     route = f"/v1/sessions/{sid}/turns"
     turn = None
     cursor = retries = 0
@@ -3287,9 +3376,12 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
     try:
         while True:
             if turn is None:
-                request = terminal_request(uri, token, "POST", route, {
+                body = {
                     "text": prompt, "resume_event_stream": True, "interactive_permissions": True,
-                })
+                }
+                if attachments:
+                    body["attachments"] = attachments
+                request = terminal_request(uri, token, "POST", route, body)
             else:
                 request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}")
             try:
@@ -3353,6 +3445,7 @@ def chat_from_terminal(args, token, input_stream, output, status):
         harness = select_terminal_backend(uri, token, input_stream, status)
         if harness is None:
             return
+    pending_files = args.attach
     while True:
         if interactive:
             print("发送 › ", file=status, end="", flush=True)
@@ -3366,16 +3459,22 @@ def chat_from_terminal(args, token, input_stream, output, status):
         if len(prompt) > MAX_TEXT:
             raise ValueError("消息超过主机长度上限")
         if prompt.strip():
-            if sid is None:
-                data = terminal_json(uri, token, "POST", "/v1/sessions", {
-                    "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
-                }, expected=201)
-                session = data.get("session")
-                sid = session.get("session_id") if isinstance(session, dict) else None
-                if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
-                    raise ValueError("主机未返回可接续的会话")
-                print(f"会话 {sid}", file=status, flush=True)
-            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status)
+            with ExitStack() as stack:
+                staged = prepare_terminal_attachments(pending_files, stack)
+                if sid is None:
+                    data = terminal_json(uri, token, "POST", "/v1/sessions", {
+                        "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
+                    }, expected=201)
+                    session = data.get("session")
+                    sid = session.get("session_id") if isinstance(session, dict) else None
+                    if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
+                        raise ValueError("主机未返回可接续的会话")
+                    print(f"会话 {sid}", file=status, flush=True)
+                files = upload_terminal_attachments(uri, token, sid, staged) if staged else []
+            pending_files = ()
+            if files:
+                print(f"主机已确认 {len(files)} 个附件", file=status, flush=True)
+            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files)
         if not interactive:
             return
 
@@ -3782,6 +3881,8 @@ def parse_args(argv=None):
     parser.add_argument("--harness", choices=[name for name in HARNESSES if name != "generic"], help="backend for a new terminal chat")
     parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
     parser.add_argument("--share", action="store_true", help="print a viewing code for each terminal chat turn")
+    parser.add_argument("--attach", metavar="PATH", action="append", default=[],
+                        help="attach a local file to the first submitted prompt (repeatable)")
     parser.add_argument("--model", help="model for a new terminal chat")
     mode.add_argument("--list-harnesses", metavar="URL", help="list installed CLI identifiers on the host")
     mode.add_argument("--watch", metavar="URL",
@@ -3805,8 +3906,8 @@ def parse_args(argv=None):
             parser.error("--harness and --resume cannot be used together")
         if args.resume and (args.workdir or args.model):
             parser.error("--resume uses the original working directory and model")
-    elif args.harness or args.resume or args.model or args.share:
-        parser.error("--harness, --resume, --model and --share require --chat")
+    elif args.harness or args.resume or args.model or args.share or args.attach:
+        parser.error("--harness, --resume, --model, --share and --attach require --chat")
     else:
         args.workdir = str(Path(args.workdir or Path.home() / "orionekox-harness").expanduser())
     if not args.allow_root:

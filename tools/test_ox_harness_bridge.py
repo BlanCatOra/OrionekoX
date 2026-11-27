@@ -29,7 +29,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -422,6 +422,174 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
         invalid = run(["--chat", endpoint, "--resume", "../bad"], "keep")
         self.assertNotEqual(invalid.returncode, 0)
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 2)
+
+    def test_terminal_attachments_keep_order_and_ownership_only_on_first_prompt(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        endpoint = f"http://127.0.0.1:{self.port}"
+        with tempfile.TemporaryDirectory() as local:
+            first = Path(local) / "说明 A.txt"
+            other = Path(local) / "同内容.txt"
+            image = Path(local) / "对照 #1.png"
+            data = "原始一行\r\n".encode() * 10000
+            first.write_bytes(data)
+            other.write_bytes(data)
+            image.write_bytes(base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+//1sAAAAASUVORK5CYII="))
+            files = [first, image, first, other]
+            flags = [part for path in files for part in ("--attach", str(path))]
+            args = bridge.parse_args(["--chat", endpoint, "--harness", "fake", *flags])
+            output, status = io.StringIO(), io.StringIO()
+            with mock.patch.object(self.bridge, "run_turn", wraps=self.bridge.run_turn) as turns, \
+                 mock.patch.object(self.bridge, "upload", wraps=self.bridge.upload) as uploads:
+                bridge.chat_from_terminal(args, self.token, Keyboard("\n  \n第一条\n继续\n"), output, status)
+            self.assertEqual((turns.call_count, uploads.call_count), (2, 3))
+            (session, body), (_, second) = [call.args[:2] for call in turns.call_args_list]
+            self.assertEqual((body["text"], second["text"]), ("第一条", "继续"))
+            self.assertNotIn("attachments", second)
+            self.assertNotIn(local, json.dumps(body))
+            self.assertEqual(status.getvalue().count("主机已确认 4 个附件"), 1)
+            refs = body["attachments"]
+            self.assertEqual(len(refs), len(files))
+            self.assertTrue(all(set(ref) == {"id"} for ref in refs))
+            self.assertEqual(refs[0], refs[2])
+            self.assertNotEqual(refs[0], refs[3])
+            records = [self.bridge.uploaded(session, ref["id"]) for ref in refs]
+            self.assertEqual(len({record["source"] for record in records}), 1)
+            for path, record in zip(files, records):
+                actual = path.read_bytes()
+                self.assertEqual((record["name"], record["bytes"], record["sha256"]),
+                                 (path.name, len(actual), hashlib.sha256(actual).hexdigest()))
+                self.assertEqual(Path(record["path"]).read_bytes(), actual)
+            self.assertEqual((records[1]["kind"], records[1]["mime"]), ("image", "image/png"))
+            self.assertEqual((records[0]["kind"], records[0]["mime"]), ("file", "text/plain"))
+            self.assertTrue(output.getvalue().endswith("fake:继续\n"))
+
+            # An explicit attachment on a later invocation belongs to that new message.
+            resumed = subprocess.run([
+                sys.executable, str(ROOT / "ox-harness-bridge.py"), "--chat", endpoint,
+                "--resume", session.id, "--attach", str(first)
+            ], input="再读", text=True, capture_output=True, timeout=12,
+                env={**os.environ, "OX_BRIDGE_TOKEN": self.token})
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            self.assertEqual(len(session.uploads), 4)
+            self.assertEqual(len({record["source"] for record in session.uploads.values()}), 2)
+
+    def test_terminal_attachments_require_verified_receipts_before_submitting(self):
+        sid = self.create()["session_id"]
+        endpoint = f"http://127.0.0.1:{self.port}"
+        original = bridge.Handler.send_json
+        with tempfile.TemporaryDirectory() as local:
+            first = Path(local) / "first.bin"
+            second = Path(local) / "second.bin"
+            first.write_bytes(b"a")
+            second.write_bytes(b"b")
+            for fail_on, wrong in (("PUT", {"bytes": True}), ("PUT", {"source": "0" * 64}),
+                                   ("GET", {"name": "different.bin"})):
+                with self.subTest(method=fail_on, wrong=wrong):
+                    def change_receipt(handler, code, obj):
+                        receipt = obj.get("attachment")
+                        if receipt and handler.command == fail_on and receipt["name"] == second.name:
+                            obj = dict(obj, attachment={**receipt, **wrong})
+                        return original(handler, code, obj)
+                    args = bridge.parse_args(["--chat", endpoint, "--resume", sid,
+                                              "--attach", str(first), "--attach", str(second), "--attach", str(second)])
+                    with mock.patch.object(bridge.Handler, "send_json", change_receipt), \
+                         mock.patch.object(self.bridge, "run_turn", wraps=self.bridge.run_turn) as turns:
+                        with self.assertRaisesRegex(ValueError, "附件回执与本地文件不符"):
+                            bridge.chat_from_terminal(args, self.token, io.StringIO("须完整发送"), io.StringIO(), io.StringIO())
+                    turns.assert_not_called()
+                    self.assertEqual(self.bridge.registry.get(sid).turn_count, 0)
+
+    def test_terminal_rechecks_repeated_attachments_using_the_selected_bytes(self):
+        original_upload = self.bridge.upload
+        send_json = bridge.Handler.send_json
+
+        def existing_receipt(handler, code, obj):
+            if handler.command == "PUT" and code == 201:
+                return send_json(handler, 200, {"attachment": obj["attachment"]})
+            return send_json(handler, code, obj)
+
+        for change in ("remove", "edit"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as local:
+                sid = self.create()["session_id"]
+                source = Path(local) / "说明.txt"
+                source.write_bytes(b"selected bytes\r\n")
+
+                def change_files_after_upload(*args):
+                    result = original_upload(*args)
+                    if uploads.call_count == 1:
+                        source.write_bytes(b"updated after selection")
+                        stored = self.bridge.uploaded(args[0], args[1])
+                        target = Path(stored["path"])
+                        if change == "edit":
+                            target.write_bytes(b"edited on host")
+                        else:
+                            target.unlink()
+                    return result
+
+                args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid,
+                                          "--attach", str(source), "--attach", str(source)])
+                expected = self.assertRaisesRegex(ValueError, "attachment file changed") if change == "edit" else nullcontext()
+                with mock.patch.object(bridge.Handler, "send_json", existing_receipt), \
+                     mock.patch.object(self.bridge, "upload", side_effect=change_files_after_upload) as uploads, expected:
+                    bridge.chat_from_terminal(args, self.token, io.StringIO("读取"), io.StringIO(), io.StringIO())
+                session = self.bridge.registry.get(sid)
+                self.assertEqual((uploads.call_count, len(session.uploads)), (2, 1))
+                self.assertEqual(session.turn_count, 0 if change == "edit" else 1)
+                record = next(iter(session.uploads.values()))
+                target = self.bridge.upload_directory(session) / record["file"]
+                self.assertEqual(target.read_bytes(), b"edited on host" if change == "edit" else b"selected bytes\r\n")
+                self.assertEqual(source.read_bytes(), b"updated after selection")
+
+    def test_terminal_attachment_failure_on_old_host_or_invalid_token_skips_turn(self):
+        sid = self.create()["session_id"]
+        with tempfile.TemporaryDirectory() as local:
+            source = Path(local) / "note.txt"
+            source.write_text("first")
+            args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid,
+                                      "--attach", str(source)])
+            def no_upload(handler):
+                handler.send_json(405, {"ok": False})
+            with mock.patch.object(bridge.Handler, "do_PUT", no_upload):
+                for token, message in (("invalid", "令牌无效"), (self.token, "找不到附件接口")):
+                    with self.assertRaisesRegex(ValueError, message):
+                        bridge.chat_from_terminal(args, token, io.StringIO("读取"), io.StringIO(), io.StringIO())
+            session = self.bridge.registry.get(sid)
+            self.assertEqual((session.turn_count, session.uploads), (0, {}))
+
+    def test_terminal_attachment_limits_and_empty_input_do_not_contact_host(self):
+        endpoint = f"http://127.0.0.1:{self.port}"
+        with tempfile.TemporaryDirectory() as local, mock.patch.object(bridge, "terminal_request") as network:
+            def send(files, text="发送"):
+                flags = [part for path in files for part in ("--attach", str(path))]
+                args = bridge.parse_args(["--chat", endpoint, "--harness", "fake", *flags])
+                bridge.chat_from_terminal(args, self.token, io.StringIO(text), io.StringIO(), io.StringIO())
+
+            missing = Path(local) / "missing"
+            with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+                bridge.parse_args(["--attach", str(missing)])
+            send([missing], "   \n")
+            first = Path(local) / "first.txt"
+            first.write_bytes(b"1234")
+            with self.assertRaises(FileNotFoundError):
+                send([first, missing])
+            with self.assertRaisesRegex(ValueError, "最多可发送 8"):
+                send([first] * 9)
+            with mock.patch.object(bridge, "MAX_UPLOAD_TOTAL", 7), self.assertRaisesRegex(ValueError, "合计"):
+                send([first, first])
+            first.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "为空"):
+                send([first])
+            for name, limit in (("photo.png", bridge.MAX_UPLOAD_IMAGE), ("file.bin", bridge.MAX_UPLOAD_FILE)):
+                path = Path(local) / name
+                with path.open("wb") as stream:
+                    stream.truncate(limit + 1)
+                with self.assertRaisesRegex(ValueError, "超过"):
+                    send([path])
+            network.assert_not_called()
 
     def test_chat_approval_uses_source_terminal_and_denies_piped_input(self):
         class Keyboard(io.StringIO):
