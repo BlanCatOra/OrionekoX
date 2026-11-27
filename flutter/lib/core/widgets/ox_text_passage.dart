@@ -13,6 +13,7 @@ class OxTextPassage extends StatefulWidget {
     super.key,
     required this.text,
     required this.query,
+    this.initialOffset = 0,
     required this.style,
     this.finding = false,
     this.scrollBody = false,
@@ -22,6 +23,7 @@ class OxTextPassage extends StatefulWidget {
   static const pageLength = 1600;
 
   final String text, query;
+  final int initialOffset;
   final TextStyle style;
   final bool finding, scrollBody;
   final Widget? footer;
@@ -62,11 +64,17 @@ class _OxTextPassageState extends State<OxTextPassage> {
         _page == 0 &&
         match != null &&
         match.start >= _start &&
-        match.end <= _end)
+        match.end <= _end) {
       return;
+    }
+    final origin =
+        _match?.start ??
+        (widget.query.trim().isEmpty
+            ? widget.initialOffset.clamp(0, widget.text.length)
+            : 0);
     _focus = widget.text.length <= _length
         ? 0
-        : _boundary(math.max(0, (_match?.start ?? 0) - 90));
+        : _boundary(math.max(0, origin - 90));
     _page = 0;
   }
 
@@ -125,7 +133,9 @@ class _OxTextPassageState extends State<OxTextPassage> {
   @override
   void didUpdateWidget(OxTextPassage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text || oldWidget.query != widget.query) {
+    if (oldWidget.text != widget.text ||
+        oldWidget.query != widget.query ||
+        oldWidget.initialOffset != widget.initialOffset) {
       _locate();
     }
   }
@@ -199,8 +209,9 @@ class _OxTextPassageState extends State<OxTextPassage> {
                 selected: _selected,
                 count: count,
                 loading: _loading,
-                onSelected: (index) =>
-                    _navigate(() => _select(index, keepVisible: !widget.scrollBody)),
+                onSelected: (index) => _navigate(
+                  () => _select(index, keepVisible: !widget.scrollBody),
+                ),
               ),
             if (paged) ...[
               IconButton(
@@ -238,9 +249,11 @@ class OxExcerptReader extends StatefulWidget {
     this.onSelection,
     this.footer,
     required this.searchLabel,
+    this.initialOffset = 0,
   });
 
   final String text, searchLabel;
+  final int initialOffset;
   final TextStyle style;
   final ValueChanged<String?>? onSelection;
   final Widget? footer;
@@ -273,6 +286,7 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
           child: long
               ? OxTextPassage(
                   text: widget.text,
+                  initialOffset: widget.initialOffset,
                   query: _query,
                   finding: _query.isNotEmpty,
                   style: widget.style,

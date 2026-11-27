@@ -7,6 +7,8 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/main.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -498,6 +500,156 @@ void main() {
       expect(saves, [originalBytes, originalBytes]);
       expect(find.text('已导出 SKILL.md'), findsOneWidget);
       expect(cold.skillStore.skills.single, same(before));
+    });
+
+    testWidgets('设置入口对照两版原文，忽略相同文件，保留并发修订', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 900);
+      addTearDown(tester.view.reset);
+      final head =
+          '---\nname: hill-log\ndescription: 山地踏勘\nmetadata:\n  version: "1.00"\nx-horizon: 旧地平线\n---\n';
+      final body = '${'松林路线记录。' * 11000}旧标记；第一处北岸${'溪谷记录。' * 900}第二处北岸。';
+      final beforeText = head.replaceAll('\n', '\r\n') + body;
+      final afterText =
+          head.replaceFirst('1.00', '2.00').replaceFirst('旧地平线', '新地平线') +
+          body.replaceFirst('旧标记', '新标记');
+      final beforeBytes = OxWorkspaceDocuments.encode(beforeText, bom: true);
+      final afterBytes = OxWorkspaceDocuments.encode(afterText, bom: false);
+      final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+      final original = OxSkillDocument.parse(
+        OxWorkspaceDocuments.decode('SKILL.md', beforeBytes),
+      ).copyWith(enabled: false);
+      await providers.replaceSkill(null, original);
+      disk.saveSync({
+        ...disk.loadSync(),
+        'onboardingCompleted': true,
+        'defaultStartupRoot': 'settings',
+      });
+
+      var selected = beforeBytes;
+      const channel = MethodChannel('orionekox/file_picker');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openWorkspaceText');
+        return {'name': 'SKILL.md', 'bytes': selected};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<void> waitFor(String title) async {
+        final text = find.text(title);
+        for (var i = 0; i < 100 && text.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(text, findsWidgets);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(String title, {String? ready}) async {
+        final control = find.text(title).last;
+        await tester.ensureVisible(control);
+        await tester.tap(control);
+        if (ready != null) {
+          await waitFor(ready);
+        } else {
+          await tester.pumpAndSettle();
+        }
+      }
+
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(OxApp(persistence: disk, providers: providers));
+      await tester.pumpAndSettle();
+      await tap('工具与 MCP');
+      await tap('MCP 与技能');
+      await tap('Skills 技能包');
+      final installed = providers.skillStore.skills.single;
+      final before = disk.loadSync()['skillStore'];
+      await tap('导入 SKILL.md', ready: '与本机的 SKILL.md 一致');
+      expect(find.text('确认更新'), findsNothing);
+      expect(providers.skillStore.skills.single, same(installed));
+      expect(disk.loadSync()['skillStore'], before);
+
+      selected = afterBytes;
+      await tap('导入 SKILL.md', ready: '确认更新');
+      expect(find.text('版本  1.00 → 2.00'), findsOneWidget);
+      expect(find.text('UTF-8 BOM  有 → 无'), findsOneWidget);
+      await tap('对照 YAML 文件头');
+      final lines = tester
+          .widget<OxCodeDiffView>(find.byType(OxCodeDiffView))
+          .lines;
+      expect(
+        lines.any(
+          (line) =>
+              line.kind == OxDiffLineKind.removed && line.text.contains('旧地平线'),
+        ),
+        isTrue,
+      );
+      expect(
+        lines.any(
+          (line) =>
+              line.kind == OxDiffLineKind.added && line.text.contains('新地平线'),
+        ),
+        isTrue,
+      );
+      expect(find.text('换行  CRLF → LF'), findsOneWidget);
+      await tap('本机原文');
+      expect(find.text(head.replaceAll('\n', '\r\n')), findsOneWidget);
+      await back();
+      await tap('对照 Markdown 正文', ready: '本机原文');
+      expect(find.textContaining('新标记', findRichText: true), findsOneWidget);
+      await tap('本机原文');
+      expect(find.textContaining('旧标记', findRichText: true), findsOneWidget);
+      await tester.enterText(find.byType(TextField).hitTestable().last, '北岸');
+      await waitFor('1 / 2');
+      await tester.tap(find.byTooltip('下一处匹配'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.textContaining('第二处北岸。', findRichText: true), findsOneWidget);
+      await back();
+
+      await providers.replaceSkill(
+        installed,
+        installed.copyWith(body: '另存的修订'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('本机技能已变更，请重新导入。'), findsOneWidget);
+      final save = tester.widget<OxButton>(
+        find.widgetWithText(OxButton, '确认更新'),
+      );
+      expect(save.onPressed, isNull);
+      await tap('取消');
+      expect(providers.skillStore.skills.single.body, '另存的修订');
+      await tap('导入 SKILL.md', ready: '确认更新');
+      await tap('确认更新');
+      final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+      addTearDown(cold.dispose);
+      final saved = cold.skillStore.skills.single;
+      expect(saved.enabled, isFalse);
+      expect(
+        OxWorkspaceDocuments.encode(
+          OxSkillDocument.exportText(saved),
+          bom: saved.utf8Bom,
+        ),
+        afterBytes,
+      );
+
+      selected = OxWorkspaceDocuments.encode(afterText, bom: true);
+      await tap('导入 SKILL.md', ready: '确认更新');
+      expect(find.text('YAML 文件头与正文一致'), findsOneWidget);
+      expect(find.text('UTF-8 BOM  无 → 有'), findsOneWidget);
+      await tap('取消');
+      expect(providers.skillStore.skills.single.utf8Bom, isFalse);
+      await tap('hill-log');
+      await tester.enterText(find.byType(TextField).hitTestable().last, '北岸');
+      await waitFor('1 / 2');
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {

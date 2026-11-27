@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -8,6 +9,9 @@ import 'package:orionekox/core/services/tools/ox_skill_document.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
+
+part 'skill_update_preview.dart';
 
 enum _SkillAction { install, export, remove }
 
@@ -54,18 +58,26 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
         : OxSkillDocument.parse(doc);
     if (!mounted || !_here(app)) return;
     final previous = app.skillStore.byName(skill.name);
+    if (previous != null &&
+        previous.frontmatter.isNotEmpty &&
+        previous.frontmatter == skill.frontmatter &&
+        previous.body == skill.body &&
+        previous.utf8Bom == skill.utf8Bom) {
+      OxToast.show(context, '与本机的 SKILL.md 一致');
+      return;
+    }
     final enabled = previous?.enabled ?? true;
     final accepted = await OxSheet.show<_SkillAction>(
       context,
-      title: '导入技能',
+      title: previous == null ? '导入技能' : '更新技能',
       bodyHandlesScroll: true,
-      child: _SkillPreview(
-        skill: skill,
-        action: previous == null ? '确认添加' : '确认更新',
-        message: previous == null
-            ? '将保存到本机并启用此技能。'
-            : '更新同名技能，保留当前${enabled ? '启用' : '停用'}状态。',
-      ),
+      child: previous == null
+          ? _SkillPreview(
+              skill: skill,
+              action: '确认添加',
+              message: '将保存到本机并启用此技能。',
+            )
+          : _SkillUpdatePreview(app: app, previous: previous, incoming: skill),
     );
     if (accepted != _SkillAction.install || !mounted || !_here(app)) return;
     await app.replaceSkill(previous, skill.copyWith(enabled: enabled));
@@ -256,74 +268,49 @@ class _SkillPreview extends StatelessWidget {
   final String? message;
   final bool deleting;
 
-  // 长正文按可视范围排版，保留原文全部字符。
-  static const _chunkSize = 4096;
-  int _boundary(int index) {
-    final body = skill.body;
-    final offset = index * _chunkSize;
-    if (offset == 0 || offset >= body.length) {
-      return offset.clamp(0, body.length);
-    }
-    final nearby = body.substring(offset - 256, offset);
-    final endOfLine = nearby.lastIndexOf('\n');
-    if (endOfLine >= 0) return offset - nearby.length + endOfLine + 1;
-    final next = body.codeUnitAt(offset);
-    return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final chunks = (skill.body.length + _chunkSize - 1) ~/ _chunkSize;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Flexible(
-          child: ListView.builder(
+          child: ListView(
             padding: EdgeInsets.zero,
-            shrinkWrap: chunks <= 1,
-            itemCount: 1 + chunks,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectableText(skill.name, style: t.typography.cardTitle),
-                    if (skill.version.isNotEmpty || deleting)
-                      Text(
-                        [
-                          skill.source.label,
-                          if (skill.version.isNotEmpty) skill.version,
-                        ].join(' · '),
-                        style: t.typography.label,
-                      ),
-                    if (skill.description.isNotEmpty) ...[
-                      SizedBox(height: t.spacing.xs),
-                      SelectableText(
-                        skill.description,
-                        style: t.typography.body,
-                      ),
-                    ],
-                    if (message != null) ...[
-                      SizedBox(height: t.spacing.sm),
-                      Text(message!, style: t.typography.bodyMuted),
-                    ],
-                    SizedBox(height: t.spacing.md),
-                    Text(
-                      skill.hasBody ? '技能正文' : '旧版记录尚无正文，可导入同名 SKILL.md。',
-                      style: t.typography.label,
-                    ),
-                    SizedBox(height: t.spacing.xs),
-                  ],
-                );
-              }
-              final text = skill.body.substring(
-                _boundary(index - 1),
-                _boundary(index),
-              );
-              return SelectableText(text, style: t.typography.body);
-            },
+            shrinkWrap: true,
+            children: [
+              SelectableText(skill.name, style: t.typography.cardTitle),
+              if (skill.version.isNotEmpty || deleting)
+                Text(
+                  [
+                    skill.source.label,
+                    if (skill.version.isNotEmpty) skill.version,
+                  ].join(' · '),
+                  style: t.typography.label,
+                ),
+              if (skill.description.isNotEmpty) ...[
+                SizedBox(height: t.spacing.xs),
+                SelectableText(skill.description, style: t.typography.body),
+              ],
+              if (message != null) ...[
+                SizedBox(height: t.spacing.sm),
+                Text(message!, style: t.typography.bodyMuted),
+              ],
+              SizedBox(height: t.spacing.md),
+              Text(
+                skill.hasBody ? '技能正文' : '旧版记录尚无正文，可导入同名 SKILL.md。',
+                style: t.typography.label,
+              ),
+              if (skill.hasBody) ...[
+                SizedBox(height: t.spacing.xs),
+                OxExcerptReader(
+                  text: skill.body,
+                  style: t.typography.body,
+                  searchLabel: '查找技能正文',
+                ),
+              ],
+            ],
           ),
         ),
         SizedBox(height: t.spacing.sm),
