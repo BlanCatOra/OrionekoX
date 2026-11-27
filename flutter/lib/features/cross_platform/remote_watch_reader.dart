@@ -27,6 +27,7 @@ class OxRemoteWatchReader extends ChangeNotifier {
   bool canRetry = false;
   String status = '正在连接主机';
   String get answer => _answer.toString();
+  bool get hasThinking => _thinking.isNotEmpty;
   String get thinking => _thinking.toString();
   OxHarnessCall? _call;
   Timer? _retry;

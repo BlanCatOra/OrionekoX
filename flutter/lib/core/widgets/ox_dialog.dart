@@ -524,11 +524,13 @@ abstract final class OxSheet {
   static ValueListenable<double> backdropOf(BuildContext context) =>
       _backdropFor(Navigator.of(context));
 
+  /// [bodyHandlesScroll] 固定面板标题，并把剩余高度交给带滚动区的正文。
   static Future<T?> show<T>(
     BuildContext context, {
     required String title,
     required Widget child,
     BuildContext? trigger,
+    bool bodyHandlesScroll = false,
   }) {
     final control = trigger?.findRenderObject();
     final triggerBounds = control is RenderBox && control.attached && control.hasSize
@@ -543,6 +545,7 @@ abstract final class OxSheet {
         motion: OxMotionScope.of(context),
         backdrop: _backdropFor(navigator),
         hostSafeBottom: MediaQuery.viewPaddingOf(context).bottom,
+        bodyHandlesScroll: bodyHandlesScroll,
         child: child,
       ),
     );
@@ -589,6 +592,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     required this.motion,
     required this.backdrop,
     required this.hostSafeBottom,
+    required this.bodyHandlesScroll,
     required this.child,
   }) : _opened = triggerBounds == null ? null : (Stopwatch()..start());
 
@@ -600,6 +604,7 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   final OxMotionConfig motion;
   final _OxSheetBackdrop backdrop;
   final double hostSafeBottom;
+  final bool bodyHandlesScroll;
   final Widget child;
 
   static const double _maxLift = 16;
@@ -881,6 +886,17 @@ class _OxSheetPanel extends StatefulWidget {
 class _OxSheetPanelState extends State<_OxSheetPanel> {
   final _surfaceKey = GlobalKey();
 
+  Widget _body({required EdgeInsets padding, required Widget child}) {
+    if (widget.route.bodyHandlesScroll) {
+      return Padding(padding: padding, child: child);
+    }
+    return SingleChildScrollView(
+      physics: const ClampingScrollPhysics(),
+      padding: padding,
+      child: child,
+    );
+  }
+
   double get _height {
     final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
     return box != null && box.hasSize ? math.max(1.0, box.size.height) : 1.0;
@@ -938,8 +954,7 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
               t: t,
               borderRadius: radius,
               topOnlyBorder: true,
-              child: SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
+              child: _body(
                 padding: EdgeInsets.fromLTRB(
                   sp.pageHorizontal,
                   12,
@@ -985,7 +1000,10 @@ class _OxSheetPanelState extends State<_OxSheetPanel> {
                       ),
                     ),
                     SizedBox(height: sp.md),
-                    widget.child,
+                    if (route.bodyHandlesScroll)
+                      Flexible(child: widget.child)
+                    else
+                      widget.child,
                   ],
                 ),
               ),

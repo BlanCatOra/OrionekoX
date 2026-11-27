@@ -1,0 +1,235 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_motion/ox_motion.dart';
+
+import 'remote_watch_reader.dart';
+
+enum _Detail { thinking, tools }
+
+class OxRemoteWatchReading extends StatefulWidget {
+  const OxRemoteWatchReading({
+    super.key,
+    required this.reader,
+    required this.owner,
+    required this.onExit,
+  });
+
+  final OxRemoteWatchReader reader;
+  final String owner;
+  final VoidCallback onExit;
+
+  @override
+  State<OxRemoteWatchReading> createState() => _OxRemoteWatchReadingState();
+}
+
+class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
+  _Detail? _expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final reader = widget.reader;
+    return ListenableBuilder(
+      listenable: reader,
+      builder: (context, _) {
+        final answer = reader.answer;
+        final latest = reader.activities.lastOrNull;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${widget.owner} · ${reader.status}',
+              style: t.typography.label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (latest != null)
+              Text(
+                latest,
+                style: t.typography.bodyMuted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (answer.isNotEmpty || reader.hasThinking || latest != null) ...[
+              SizedBox(height: t.spacing.sm),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    final details = reader.hasThinking || latest != null
+                        ? _details(bounds.maxHeight, answer.isNotEmpty)
+                        : null;
+                    if (answer.isEmpty) {
+                      return Align(
+                        alignment: Alignment.topCenter,
+                        child: details,
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _ReadingText(
+                            key: const ValueKey('watch-answer'),
+                            label: '回复',
+                            text: answer,
+                            style: t.typography.resolvedBodyReading,
+                            expand: true,
+                          ),
+                        ),
+                        if (details != null) ...[
+                          SizedBox(height: t.spacing.sm),
+                          details,
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+            SizedBox(height: t.spacing.sm),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: t.spacing.sm,
+              runSpacing: t.spacing.xs,
+              children: [
+                if (reader.canRetry)
+                  OxButton(
+                    label: '继续连接',
+                    size: OxButtonSize.compact,
+                    onPressed: reader.start,
+                  ),
+                OxButton(
+                  label: '退出观看',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: widget.onExit,
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _details(double height, bool hasAnswer) {
+    final t = OxThemeScope.of(context);
+    final reader = widget.reader;
+    Widget disclosure(_Detail detail, String title) {
+      final open = _expanded == detail;
+      return OxElasticAccordion(
+        title: title,
+        expanded: open,
+        onToggle: () => setState(() => _expanded = open ? null : detail),
+        titleStyle: t.typography.label,
+        chevronColor: t.colors.contentSecondary,
+        dividerColor: t.colors.borderSubtle,
+        headerPadding: EdgeInsets.symmetric(
+          horizontal: t.spacing.md,
+          vertical: t.spacing.sm,
+        ),
+        bodyPadding: EdgeInsets.all(t.spacing.sm),
+        body: open
+            ? ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: height * (hasAnswer ? 0.28 : 0.65),
+                ),
+                child: _ReadingText(
+                  key: ValueKey(detail),
+                  label: title,
+                  text: detail == _Detail.thinking
+                      ? reader.thinking
+                      : reader.activities.join('\n'),
+                  style: t.typography.body,
+                ),
+              )
+            : const SizedBox.shrink(),
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: height * (hasAnswer ? 0.60 : 1)),
+      child: SingleChildScrollView(
+        primary: false,
+        child: OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              if (reader.hasThinking) disclosure(_Detail.thinking, '公开思考'),
+              if (reader.activities.isNotEmpty)
+                disclosure(_Detail.tools, '工具动态 · ${reader.activities.length}'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 保留选区和阅读位置。源端若替换最终正文，只保留仍对应原文字的选区。
+class _ReadingText extends StatefulWidget {
+  const _ReadingText({
+    super.key,
+    required this.label,
+    required this.text,
+    required this.style,
+    this.expand = false,
+  });
+
+  final String label, text;
+  final TextStyle style;
+  final bool expand;
+
+  @override
+  State<_ReadingText> createState() => _ReadingTextState();
+}
+
+class _ReadingTextState extends State<_ReadingText> {
+  late final _text = TextEditingController(text: widget.text);
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(_ReadingText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text == widget.text) return;
+    var selection = _text.selection;
+    if (selection.isValid &&
+        (selection.end > widget.text.length ||
+            (!selection.isCollapsed &&
+                !widget.text.startsWith(
+                  oldWidget.text.substring(selection.start, selection.end),
+                  selection.start,
+                )))) {
+      selection = TextSelection.collapsed(
+        offset: selection.start.clamp(0, widget.text.length),
+      );
+    }
+    _text.value = TextEditingValue(text: widget.text, selection: selection);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: widget.label,
+    child: TextField(
+      controller: _text,
+      scrollController: _scroll,
+      readOnly: true,
+      showCursor: false,
+      keyboardType: TextInputType.none,
+      decoration: null,
+      maxLines: null,
+      expands: widget.expand,
+      textAlignVertical: TextAlignVertical.top,
+      style: widget.style,
+    ),
+  );
+}

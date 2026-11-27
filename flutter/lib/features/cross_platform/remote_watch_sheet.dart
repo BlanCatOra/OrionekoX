@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'remote_watch_reader.dart';
+import 'remote_watch_reading.dart';
 
 Future<void> showTurnWatchCode(
   BuildContext context,
@@ -158,6 +159,7 @@ class OxRemoteWatchSheet extends StatefulWidget {
       OxSheet.show<void>(
         context,
         title: '观看远程回复',
+        bodyHandlesScroll: true,
         child: OxRemoteWatchSheet(providers: providers),
       );
   @override
@@ -252,109 +254,68 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
         if (popped) _reader?.close();
       },
       child: reader == null
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (agents.isEmpty)
-                  Text(
-                    '请先在 Agent 的 Harness 连接中配置远端主机。',
-                    style: t.typography.body,
-                  )
-                else ...[
-                  Text('选择与源设备连接同一主机的 Agent', style: t.typography.body),
-                  for (final agent in agents)
-                    OxListTile(
-                      title: agent.name,
-                      subtitle: OxAppProviders.harnessEndpointOrigin(
-                        widget.providers.resolveHarnessConfig(agent).endpoint,
-                      ),
-                      leading: Icon(
-                        agent.id == _agent
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                      ),
-                      selected: agent.id == _agent,
-                      showChevron: false,
-                      onTap: () => setState(() {
-                        _agent = agent.id;
-                        _binding = widget.providers
-                            .resolveHarnessConfig(agent)
-                            .memoryBinding;
-                        _notice = '';
-                      }),
-                    ),
-                  SizedBox(height: t.spacing.md),
-                  OxTextField(
-                    label: '观看码',
-                    hint: '12 位字母或数字',
-                    controller: _code,
-                    onSubmitted: (_) => _start(),
-                  ),
-                  SizedBox(height: t.spacing.md),
-                  OxButton(
-                    label: '开始观看',
-                    onPressed: _agent == null ? null : _start,
-                  ),
-                ],
-                if (_notice.isNotEmpty)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(_notice, style: t.typography.body),
-                  ),
-              ],
-            )
-          : ListenableBuilder(
-              listenable: reader,
-              builder: (context, child) {
-                final owner = agents.where((a) => a.id == _agent).firstOrNull;
-                final thinking = reader.thinking;
-                final answer = reader.answer;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+          ? SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (agents.isEmpty)
                     Text(
-                      '${owner?.name ?? ''} · ${reader.status}',
-                      style: t.typography.label,
-                    ),
-                    if (thinking.isNotEmpty) ...[
-                      SizedBox(height: t.spacing.md),
-                      Text('公开思考', style: t.typography.label),
-                      SelectableText(thinking, style: t.typography.bodyMuted),
-                    ],
-                    if (reader.activities.isNotEmpty) ...[
-                      SizedBox(height: t.spacing.md),
-                      Text('工具动态', style: t.typography.label),
-                      SelectableText(
-                        reader.activities.join('\n'),
-                        style: t.typography.body,
-                      ),
-                    ],
-                    if (answer.isNotEmpty) ...[
-                      SizedBox(height: t.spacing.md),
-                      Text('回复', style: t.typography.label),
-                      SelectableText(answer, style: t.typography.body),
-                    ],
-                    SizedBox(height: t.spacing.md),
-                    Wrap(
-                      spacing: t.spacing.sm,
-                      runSpacing: t.spacing.sm,
-                      children: [
-                        if (reader.canRetry)
-                          OxButton(label: '继续连接', onPressed: reader.start),
-                        OxButton(
-                          label: '退出观看',
-                          tone: OxButtonTone.secondary,
-                          onPressed: () {
-                            reader.close();
-                            Navigator.pop(context);
-                          },
+                      '请先在 Agent 的 Harness 连接中配置远端主机。',
+                      style: t.typography.body,
+                    )
+                  else ...[
+                    Text('选择与源设备连接同一主机的 Agent', style: t.typography.body),
+                    for (final agent in agents)
+                      OxListTile(
+                        title: agent.name,
+                        subtitle: OxAppProviders.harnessEndpointOrigin(
+                          widget.providers.resolveHarnessConfig(agent).endpoint,
                         ),
-                      ],
+                        leading: Icon(
+                          agent.id == _agent
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                        ),
+                        selected: agent.id == _agent,
+                        showChevron: false,
+                        onTap: () => setState(() {
+                          _agent = agent.id;
+                          _binding = widget.providers
+                              .resolveHarnessConfig(agent)
+                              .memoryBinding;
+                          _notice = '';
+                        }),
+                      ),
+                    SizedBox(height: t.spacing.md),
+                    OxTextField(
+                      label: '观看码',
+                      hint: '12 位字母或数字',
+                      controller: _code,
+                      onSubmitted: (_) => _start(),
+                    ),
+                    SizedBox(height: t.spacing.md),
+                    OxButton(
+                      label: '开始观看',
+                      onPressed: _agent == null ? null : _start,
                     ),
                   ],
-                );
+                  if (_notice.isNotEmpty)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(_notice, style: t.typography.body),
+                    ),
+                ],
+              ),
+            )
+          : OxRemoteWatchReading(
+              key: ObjectKey(reader),
+              reader: reader,
+              owner:
+                  agents.where((a) => a.id == _agent).firstOrNull?.name ?? '',
+              onExit: () {
+                reader.close();
+                Navigator.pop(context);
               },
             ),
     );
