@@ -2465,6 +2465,106 @@ print('  - sample-fast')"""
                 self.assertEqual(denied.exception.code, "native_workspace_denied")
         self.assertEqual(methods, ["GET", "GET"])
 
+    def test_pi_workspace_reads_only_saved_branch_and_never_binds(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
+                os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):
+            base = Path(temp)
+            cwd, other = base / "fern-bed", base / "fern" / "bed"
+            cwd.mkdir()
+            other.mkdir(parents=True)
+            directory = bridge.pi_workspace_directory(str(cwd))
+            self.assertEqual(directory, bridge.pi_workspace_directory(str(other)))
+            directory.mkdir(parents=True)
+            def save(name, workspace, native, events):
+                path = directory / (name + ".jsonl")
+                rows = [{"type": "session", "version": 3, "cwd": str(workspace), "id": native}, *events]
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                return path
+            def message(key, parent, role, content):
+                return {"type": "message", "id": key, "parentId": parent, "message": {"role": role, "content": content}}
+            items = [
+                {"type": "model_change", "id": "model", "parentId": None, "provider": "garden", "modelId": "elm"},
+                message("first", "model", "user", "How tall?"),
+                message("other", "first", "assistant", "Abandoned branch."),
+                message("second", "first", "assistant", [{"type": "text", "text": "Eight"}, {"type": "thinking", "thinking": "private"},
+                                                       {"type": "text", "text": " metres."}]),
+                message("tool", "second", "toolResult", [{"type": "text", "text": "private tool transcript"}]),
+                {"type": "context_edit", "id": "edit", "parentId": "tool", "targetId": "first", "replacement": None},
+            ]
+            source = save("one", cwd, "pine", items)
+            before = source.read_bytes()
+            foreign = save("two", other, "fir", [message("x", None, "user", "Foreign room")])
+            (directory / "mirror.jsonl").symlink_to(foreign)
+            count = self.bridge.registry.count()
+            def request(action, **kwargs):
+                return self.native_request(cwd, action, backend="pi", **kwargs)
+            self.assertIs(request("capabilities")["adopt"], False)
+            rows = request("list")["sessions"]
+            self.assertEqual([(r["native_session"], r["title"]) for r in rows], [("pine", "How tall?")])
+            token = rows[0]["selection"]
+            result = request("preview", selection=token)
+            self.assertEqual(result["messages"], [{"role": "user", "text": "How tall?"},
+                                                   {"role": "assistant", "text": "Eight metres."}])
+            self.assertEqual(result["model"], "garden/elm")
+            self.assertIs(result["adopt"], False)
+            self.assertEqual(request("adopt", selection=token, receipt=result["receipt"], status=409)["code"], "native_read_only")
+            self.assertEqual(self.bridge.registry.count(), count)
+            self.assertEqual(source.read_bytes(), before)
+            save("one", other, "pine", items)
+            self.assertEqual(request("preview", selection=token, status=409)["code"], "native_selection_changed")
+
+    def test_pi_legacy_linear_history_and_latest_session_name(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
+                os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):
+            directory = bridge.pi_workspace_directory(temp)
+            directory.mkdir(parents=True)
+            path = directory / "book.jsonl"
+            def check(header, events, title, text):
+                raw = "\n\n".join(json.dumps(row) for row in [dict(type="session", cwd=temp, id="book", **header), *events])
+                path.write_text(raw)
+                row, = self.native_request(temp, "list", backend="pi")["sessions"]
+                preview = self.native_request(temp, "preview", backend="pi", selection=row["selection"])
+                self.assertEqual((row["title"], preview["title"]), (title, title))
+                self.assertEqual([m["text"] for m in preview["messages"]], text)
+                self.assertEqual(path.read_text(), raw)
+            def message(role, text, **ids):
+                return {"type": "message", "message": {"role": role, "content": text}, **ids}
+            legacy = [message("user", "Orchard"), message("assistant", "Cedar"),
+                      {"type": "compaction", "firstKeptEntryIndex": 1, "summary": "Earlier"},
+                      message("user", "Valley"), message("assistant", "Elm")]
+            for header in ({}, {"version": 1}):
+                check(header, legacy, "Orchard", ["Orchard", "Cedar", "Valley", "Elm"])
+            tree = [message("user", "Orchard", id="q", parentId=None),
+                    {"type": "session_info", "id": "name", "parentId": "q", "name": "First"},
+                    message("hookMessage", "Extension", id="extension", parentId="name"),
+                    message("assistant", "Other branch", id="other", parentId="extension"),
+                    {"type": "session_info", "id": "rename", "parentId": "other", "name": "Second"},
+                    message("assistant", "Cedar", id="reply", parentId="q")]
+            check({"version": 2}, tree, "Second", ["Orchard", "Cedar"])
+            tree.append({"type": "session_info", "id": "clear", "parentId": "reply", "name": " "})
+            check({"version": 2}, tree, "Orchard", ["Orchard", "Cedar"])
+
+    def test_pi_catalog_excludes_ambiguous_ids_and_bounds_reads(self):
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
+                os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):
+            cwd = Path(temp)
+            directory = bridge.pi_workspace_directory(temp)
+            directory.mkdir(parents=True)
+            header = json.dumps({"type": "session", "cwd": temp, "id": "orchard", "version": 1}) + "\n"
+            path = directory / "first.jsonl"
+            path.write_text(header + json.dumps({"type": "message", "message": {"role": "user", "content": "Legacy"}}) + "\n")
+            copy = directory / "second.jsonl"
+            copy.write_bytes(path.read_bytes())
+            def request(action, **kwargs):
+                return self.native_request(cwd, action, backend="pi", **kwargs)
+            self.assertEqual(request("list")["sessions"], [])
+            copy.unlink()
+            token = request("list")["sessions"][0]["selection"]
+            self.assertEqual(request("preview", selection=token)["messages"], [{"role": "user", "text": "Legacy"}])
+            with path.open("ab") as large:
+                large.truncate(17 * 1024 * 1024)
+            self.assertEqual(request("preview", selection=token, status=422)["code"], "native_history_limit")
+
     def test_native_workspace_handshake_scope_and_login(self):
         cwd, data, _ = self.native_fixture()
         self.native_request(cwd, "capabilities", token="unknown", status=401)

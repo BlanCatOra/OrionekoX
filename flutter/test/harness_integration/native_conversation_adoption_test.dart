@@ -275,6 +275,59 @@ void main() {
     expect(chat.currentDraft, '留在原对话里的草稿');
   });
 
+  testWidgets('从设备浏览 Pi 的已保存分支，读取原文后返回原草稿', (tester) async {
+    session['harness'] = 'pi';
+    final agent = providers.activeAgentById('desk')!;
+    providers.upsertAgent(agent.copyWith(harness: 'pi'));
+    final owner = chat.activeSessionId;
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(
+            body: OxRemoteConversations(
+              runtime: chat, providers: providers, onOpen: (_) {},
+              onOpenSession: chat.switchSession,
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      final item = find.text(label).last;
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pump();
+    }
+    Future<void> awaitLabel(String label) async {
+      for (var i = 0; i < 60 && find.text(label).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(find.text(label), findsWidgets);
+    }
+    await tester.pumpAndSettle();
+    await tap('从电脑终端接入');
+    await tester.pumpAndSettle();
+    await tap(agent.name);
+    await tap('浏览 Pi 会话');
+    await awaitLabel('夜间书目');
+    await tap('夜间书目');
+    await awaitLabel('浏览完整对话');
+    expect(find.text('接入并打开'), findsNothing);
+    await tap('浏览完整对话');
+    await tap('用户 · 3');
+    expect(find.textContaining('另一条用户消息', findRichText: true), findsWidgets);
+    await tap('返回消息列表');
+    await tap('返回会话预览');
+    await tap('返回会话列表');
+    expect(find.text('夜间书目'), findsOneWidget);
+    expect(paths.where((p) => p.endsWith('/adopt')), isEmpty);
+    expect(chat.activeSessionId, owner);
+    expect(chat.currentDraft, '留在原对话里的草稿');
+    expect(chat.sessions, hasLength(1));
+  });
+
   testWidgets('已接入的 CLI 会话可直接从设备打开，续聊后保留唯一入口', (tester) async {
     final owner = await tester.runAsync(
       () async => chat.acceptNativeConversation(

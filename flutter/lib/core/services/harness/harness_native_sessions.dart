@@ -23,6 +23,7 @@ typedef OxNativeMessage = ({bool isUser, String text});
 class OxNativeSessionPreview {
   const OxNativeSessionPreview({
     required this.entry,
+    this.canAdopt = true,
     required this.cwd,
     required this.model,
     required this.title,
@@ -32,6 +33,7 @@ class OxNativeSessionPreview {
     required this.agentId,
   });
   final OxNativeSessionEntry entry;
+  final bool canAdopt;
   final String cwd, model, title, receipt, binding, agentId;
   final List<OxNativeMessage> messages;
   bool belongsTo(String agent, OxHarnessConnectionConfig config) =>
@@ -119,6 +121,7 @@ OxNativeSessionPreview oxParseNativePreview(
   }
   return OxNativeSessionPreview(
     entry: entry,
+    canAdopt: config.harness != 'pi' && data['adopt'] != false,
     cwd: cwd,
     title: title,
     model: model,

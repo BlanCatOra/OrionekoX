@@ -216,8 +216,10 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               tone: OxButtonTone.secondary,
               onPressed: busy ? null : () => _read(null),
             ),
-            SizedBox(height: t.spacing.md),
-            OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
+            if (p.canAdopt) ...[
+              SizedBox(height: t.spacing.md),
+              OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
+            ],
           ],
           if (_notice.isNotEmpty)
             Semantics(

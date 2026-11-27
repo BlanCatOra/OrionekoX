@@ -202,6 +202,7 @@ const oxBrowsableNativeClis = <String, String>{
   'agy': 'AGY',
   'codex': 'Codex',
   'opencode': 'OpenCode',
+  'pi': 'Pi',
 };
 
 /// 取后端显示名，未知标识原样返回。

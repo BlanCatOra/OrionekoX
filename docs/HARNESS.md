@@ -332,6 +332,8 @@ Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`�
 
 Ox Host 0.61.26 增加 OpenCode。在 Agent 中选择 OpenCode 和原工作目录，让 Host 使用电脑终端的同一份 OpenCode 配置。Host 从 OpenCode 的目录清单读取会话，核对目录与模型，再通过 ACP 接回原生 ID。工具需要审批时，在 Ox 的聊天卡片查看请求并决定。普通文件夹也可以接入。已验证的 CLI 版本为 2.4.1。[OpenCode CLI](https://opencode.ai/docs/cli/) · [OpenCode ACP](https://opencode.ai/docs/cli/acp/)
 
+Ox Host 0.61.27 支持在同一入口点「浏览 Pi 会话」，查看这个工作目录最后写入磁盘的分支，搜索已保存的用户提问与助手正文。Host 读取 Pi 默认会话目录，沿用 `PI_CODING_AGENT_DIR`。在 Ox 聊天页可通过「导入对话」打开 Pi 的 JSONL 副本，在本地独立续聊。要在两端继续同一条对话，可从 Host 终端用 `--harness pi --sync` 新建。[Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/session-format.md)
+
 接入原生会话后，如果又在电脑的原会话提了问题，可回到对应聊天点「更多操作 → 同步电脑消息」。Ox 按原工作目录和 CLI 会话核对两端的已有正文，追加新的可见问答。原来在 Ox 发送的消息、工具卡和草稿会保留。两端已有记录出现差异时，页面会提示核对。电脑仍未回复的末尾提问留到下一次同步。
 
 客户端使用已配对的 Bearer 凭据，向 `/v1/backends/{harness}/native-sessions/` 后的操作发送 JSON POST 请求。每次传入同一个绝对 `cwd`，空字符串取 Host 默认工作目录。四项操作的成功状态码均为 200。
@@ -343,11 +345,11 @@ Ox Host 0.61.26 增加 OpenCode。在 Agent 中选择 OpenCode 和原工作目�
 | `preview` | `selection` | `backend`、`cwd`、`native_session`、`title`、`model`、`messages` 和 `receipt`。每条消息只包含 `role` 和 `text`。 |
 | `adopt` | `selection`、该次预览的 `receipt` | `session` 采用已有 Host 会话格式，含 `native_adopted: true` 和 `terminal_sync: false`。同一原生会话重复接入返回原有 Host ID。 |
 
-`list`、`load` 表示 CLI 握手声明的能力。Host 仅在可核对真实工作目录时开放接入。OpenCode 需要同时提供按目录筛选的 API 和可验证原会话的 ACP。缺少目录筛选能力时，Host 返回 `unverified_scope`。Grok Build 1.0.89 当前也返回此状态。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
+`list`、`load` 表示当前 Host 可以列出和读取会话。Pi 的能力与预览回执另含 `adopt: false`，请求接入会返回 409 `native_read_only`。Pi 支持默认会话目录中的 v1 至 v3 JSONL 文件，单个源文件最大为 16 MiB。Host 仅在可核对真实工作目录时开放接入。OpenCode 需要同时提供按目录筛选的 API 和可验证原会话的 ACP。缺少目录筛选能力时，Host 返回 `unverified_scope`。Grok Build 1.0.89 当前也返回此状态。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
 
 出现 `native_selection_expired` 或 `native_selection_changed` 时重新列表和选择。选择与分页句柄最长有效十分钟，重启 Host 后重新获取。正文或当前模型在确认前有变化时，`adopt` 会返回 409 `native_preview_changed`。Codex 无法核对原模型设置时返回 409 `native_settings_changed`。CLI 没有可见正文时返回 422 `native_history_empty`。预览最多 512 条消息，正文 UTF-8 合计最多 1 MiB，整个 JSON 回执最多 2 MiB。超限或 Codex 仅返回历史摘要时，Host 返回 422 `native_history_limit`。
 
-在手机的会话预览点「浏览完整对话」，可以按原顺序阅读，或查找某段原文再逐处查看匹配。回到预览后点「接入并打开」继续聊天。
+在手机的会话预览点「浏览完整对话」，可以按原顺序阅读，或查找某段原文再逐处查看匹配。Codex、AGY 和 OpenCode 可以回到预览后点「接入并打开」继续聊天。
 
 客户端只接收原问与助手可见的纯文本。CLI 没有提供标题、更新时间或当前模型时，对应字符串为空。可见正文中用户或助手写下的路径随原文显示。原生历史没有 Host 的提交序号或完成回执，Host 的 `turn_count` 只计接入后的提交。预览及接入只读取会话，用户发送下一条时才使用普通 `POST /v1/sessions/{id}/turns` 接续。
 

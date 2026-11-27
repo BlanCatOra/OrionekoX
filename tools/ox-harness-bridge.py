@@ -38,6 +38,7 @@ import functools
 import hmac
 import http.client
 import hashlib
+import io
 import ipaddress
 import json
 import math
@@ -65,7 +66,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.26"
+BRIDGE_VERSION = "0.61.27"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -3135,7 +3136,175 @@ def verified_opencode_model(info, opened):
     raise SessionOperationError(409, "native_settings_changed", "OpenCode could not confirm the session's model and variant")
 
 
+def pi_workspace_directory(cwd):
+    agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser()
+    bucket = "--" + re.sub(r"[/\\:]", "-", re.sub(r"^[/\\]", "", cwd)) + "--"
+    return agent_dir.resolve() / "sessions" / bucket
+
+
+@contextmanager
+def pi_session_file(path):
+    # Use only regular files in Pi's own session store, including when a file is replaced mid-read.
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or path.resolve() != path:
+        raise FileNotFoundError()
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(opened, before):
+            raise FileNotFoundError()
+        yield source, opened
+
+
+def pi_header(source, cwd):
+    line = source.readline(16 * 1024)
+    if not line.endswith(b"\n"):
+        return None
+    header = json.loads(line)
+    if (not isinstance(header, dict) or header.get("type") != "session" or header.get("cwd") != cwd or
+            type(header.get("version", 1)) is not int or header.get("version", 1) not in (1, 2, 3) or
+            not isinstance(header.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}", header["id"])):
+        return None
+    return header
+
+
+def pi_message_text(message):
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or any(not isinstance(block, dict) or
+            (block.get("type") == "text" and not isinstance(block.get("text"), str)) for block in content):
+        raise ValueError("invalid Pi message content")
+    return pi_content_text(message)
+
+
+class PiWorkspaceHistory:
+    """Read the last saved branch without opening, migrating or changing the Pi session."""
+    def __init__(self, cwd):
+        self.cwd = cwd
+        self.files = {}
+        folder = pi_workspace_directory(cwd)
+        if not folder.exists():
+            return
+        if folder.resolve() != folder:
+            raise ValueError("unavailable Pi session directory")
+        ambiguous = set()
+        with os.scandir(folder) as entries:
+            for index, item in enumerate(entries):
+                if index >= 4096:
+                    raise SessionOperationError(422, "native_list_limit", "too many Pi session files")
+                if not item.name.endswith(".jsonl") or not item.is_file(follow_symlinks=False):
+                    continue
+                path = Path(item.path)
+                try:
+                    with pi_session_file(path) as (source, info):
+                        header = pi_header(source, cwd)
+                    if header:
+                        native = header["id"]
+                        if native in self.files:
+                            ambiguous.add(native)
+                        self.files[native] = (path, info)
+                except (FileNotFoundError, ValueError, RecursionError):
+                    continue
+        for native in ambiguous:
+            self.files.pop(native, None)
+
+    def rows(self):
+        rows = {}
+        for native, (_, info) in sorted(self.files.items(), key=lambda item: (-item[1][1].st_mtime_ns, item[0])):
+            updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(info.st_mtime))
+            rows[native] = {"native_session": native, "title": "", "updated_at": updated}
+        return rows
+
+    def preview(self, row):
+        path, info = self.files[row["native_session"]]
+        return pi_file_preview(self.cwd, row, path, info)
+
+    def title(self, row):
+        path, info = self.files[row["native_session"]]
+        return pi_catalog_label(self.cwd, row["native_session"], path, info, info.st_mtime_ns)
+
+
+def pi_file_preview(cwd, row, path, original):
+    native = row["native_session"]
+    changed = SessionOperationError(409, "native_selection_changed", "the Pi session changed, refresh it")
+    try:
+        with pi_session_file(path) as (source, info):
+            header = pi_header(source, cwd)
+            if not header or header["id"] != native or not os.path.samestat(info, original):
+                raise changed
+            if info.st_size < source.tell():
+                raise changed
+            if info.st_size > 16 * 1024 * 1024:
+                raise SessionOperationError(422, "native_history_limit", "the Pi session exceeds the read limit")
+            # Bound this snapshot to the opened size even if another process keeps appending.
+            raw = source.read(info.st_size - source.tell())
+            end = os.fstat(source.fileno())
+            current = path.lstat()
+            if (not os.path.samestat(info, current) or end.st_mtime_ns != info.st_mtime_ns or end.st_size != info.st_size):
+                raise changed
+    except FileNotFoundError:
+        raise changed
+    version = header.get("version", 1)
+    entries = {}
+    leaf = title = None
+    for i, line in enumerate(io.BytesIO(raw), 1):
+        if i > 100000:
+            raise SessionOperationError(422, "native_history_limit", "too many Pi session entries")
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        kind = event["type"]
+        key = str(i) if version == 1 else event["id"]
+        parent = leaf if version == 1 else event["parentId"]
+        if (not isinstance(kind, str) or kind == "session" or not isinstance(key, str) or not 0 < len(key) <= 256 or
+                key in entries or (parent is not None and (not isinstance(parent, str) or parent not in entries))):
+            raise ValueError("invalid Pi session tree")
+        value = None
+        if kind == "session_info":
+            title = native_catalog_title(event.get("name"))
+        elif kind == "message":
+            msg = event["message"]
+            if msg["role"] in ("user", "assistant"):
+                value = (msg["role"], pi_message_text(msg))
+        elif kind == "model_change":
+            provider, model = event["provider"], event["modelId"]
+            if isinstance(provider, str) and isinstance(model, str):
+                value = qualified_native_model_id(provider + "/" + model)
+        entries[key] = (parent, kind, value)
+        leaf = key
+    messages, model, total = [], None, 0
+    while leaf is not None:
+        leaf, kind, value = entries[leaf]
+        if kind == "model_change" and model is None:
+            model = value
+        elif kind == "message" and value:
+            role, text = value
+            if text and text.strip():
+                total += len(text.encode())
+                if len(messages) >= 512 or total > 1024 * 1024:
+                    raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+                messages.append({"role": role, "text": text})
+    messages.reverse()
+    first = next((m["text"] for m in messages if m["role"] == "user"), "")
+    row = {**row, "title": title or native_catalog_title(first)}
+    return native_preview("pi", cwd, row, model or "", messages)
+
+
+@functools.lru_cache(maxsize=512)
+def pi_catalog_label(cwd, native, path, info, mtime_ns):
+    # Reading titles has a separate per-row budget. Large files remain browsable by date and ID.
+    if info.st_size <= 1024 * 1024:
+        try:
+            return pi_file_preview(cwd, {"native_session": native}, path, info)["title"]
+        except (SessionOperationError, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            pass
+    return ""
+
+
 def native_list_page(connection, backend, cwd, cursor):
+    if backend == "pi":
+        return connection.rows(), ""
     if backend == "opencode":
         return opencode_workspace_page(connection, cwd, cursor)
     params = {"cwd": cwd}
@@ -3242,6 +3411,8 @@ class NativeWorkspaceHandles:
                 if native in seen:
                     continue
                 seen.add(native)
+                if backend == "pi":
+                    row = {**row, "title": connection.title(row)}
                 sessions.append({**row, "selection": self.issue("selection", backend, cwd, cursor, native)})
                 if len(sessions) == 25:
                     if native != next(reversed(rows)):
@@ -4138,6 +4309,9 @@ class Bridge:
 
     @contextmanager
     def native_workspace_connection(self, binary, backend, cwd):
+        if backend == "pi":
+            yield PiWorkspaceHistory(cwd), {"state": "available", "list": True, "load": True, "adopt": False}
+            return
         if backend == "codex":
             capability = codex_workspace_capabilities(binary)
             if capability["state"] != "available":
@@ -4165,13 +4339,15 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         binary = None
-        if backend in ACP_COMMANDS or backend == "codex":
+        if backend in ACP_COMMANDS or backend in ("codex", "pi"):
             binary = shutil.which(backend)
             state = "not_installed"
         if not binary:
             if action == "capabilities":
                 return {**public, "state": state, "list": False, "load": False}
             raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
+        if backend == "pi" and action == "adopt":
+            raise SessionOperationError(409, "native_read_only", "Pi workspace history is read-only")
         selection = None
         if action in ("preview", "adopt"):
             selection = self.native_handles.get(body.get("selection"), "selection", backend, cwd)
@@ -4196,6 +4372,8 @@ class Bridge:
                 row = rows.get(native)
                 if row is None:
                     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
+                if backend == "pi":
+                    return {"ok": True, **connection.preview(row), "adopt": False}
                 existing = self.registry.native_binding(backend, cwd, native)
                 with self.native_preview_operation(existing):
                     if backend == "codex":
@@ -4216,7 +4394,7 @@ class Bridge:
             raise SessionOperationError(504, "native_timeout", "native history lookup timed out")
         except RpcFrameLimit:
             raise SessionOperationError(422, "native_history_limit", "the CLI response exceeds the preview limit")
-        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise SessionOperationError(502, "native_cli_error", "the CLI could not provide native session history")
         finally:
             self.catalog_slots.release()
