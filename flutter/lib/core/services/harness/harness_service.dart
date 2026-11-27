@@ -72,11 +72,11 @@ class OxHarnessService {
   }) => _transport.redeemPairing(endpoint, code: code, name: name, call: call);
 
   Future<OxNativeSessionPage> listNativeSessions(
-    OxHarnessConnectionConfig config, {String cursor = '', required OxHarnessCall call}
+    OxHarnessConnectionConfig config, {String cursor = '', String? cwd, required OxHarnessCall call}
   ) async {
     try {
       if (cursor.isEmpty) {
-        final cap = await _transport.nativeSessionRequest(config, 'capabilities', {}, call: call);
+        final cap = await _transport.nativeSessionRequest(config, 'capabilities', {'cwd': ?cwd}, call: call);
         if (cap['backend'] != config.harness || cap['state'] != 'available' ||
             cap['list'] != true || cap['load'] != true) {
           throw OxHarnessException(oxNativeSessionNotice(cap['state'], config.harness));
@@ -85,7 +85,7 @@ class OxHarnessService {
         throw const FormatException();
       }
       final raw = await _transport.nativeSessionRequest(config, 'list',
-          {if (cursor.isNotEmpty) 'cursor': cursor}, call: call);
+          {'cwd': ?cwd, if (cursor.isNotEmpty) 'cursor': cursor}, call: call);
       return oxParseNativePage(raw, config.harness);
     } on FormatException {
       throw OxHarnessException('主机返回的会话列表无效。');
@@ -94,12 +94,50 @@ class OxHarnessService {
 
   Future<OxNativeSessionPreview> previewNativeSession(OxHarnessConnectionConfig config,
       OxNativeSessionEntry entry, {required String cwd, required String agentId, required OxHarnessCall call}) async {
-    final data = await _transport.nativeSessionRequest(config, 'preview', {'selection': entry.selection}, call: call);
+    final data = await _transport.nativeSessionRequest(config, 'preview', {'cwd': cwd, 'selection': entry.selection}, call: call);
     try {
       return oxParseNativePreview(data, config: config, cwd: cwd, agentId: agentId, entry: entry);
     } on FormatException {
       throw OxHarnessException('主机返回的预览与所选会话不符。');
     }
+  }
+
+  Future<({OxNativeSessionPreview preview, OxHarnessConversation record})> readBoundNativeHistory(
+    OxHarnessConnectionConfig config, {
+    required String owner,
+    required String agentId,
+    required String bridge,
+    required String native,
+    required String cwd,
+    required OxHarnessCall call,
+  }) async {
+    final record = await _sessions.read(owner, config);
+    if (!record.nativeAdopted || !record.hasTerminalSettings(config, agentId) ||
+        record.bridge != bridge || record.nativeSession != native) {
+      throw OxHarnessException('本机保存的原会话绑定已改变。');
+    }
+    final settings = await _transport.readBoundSettings(config, record, call: call);
+    if (settings.receipt != record.terminalReceipt || settings.info.cwd != cwd) {
+      throw OxHarnessException('电脑上的原会话绑定已改变。');
+    }
+    var cursor = '';
+    final seenCursors = <String>{};
+    final deadline = Stopwatch()..start();
+    do {
+      call.throwIfCancelled();
+      if (!seenCursors.add(cursor) || deadline.elapsed > const Duration(minutes: 2)) {
+        throw OxHarnessException('未能在电脑的会话列表中定位这条对话，请稍后重试。');
+      }
+      final page = await listNativeSessions(config, cwd: cwd, cursor: cursor, call: call);
+      if (page.cwd != cwd) throw OxHarnessException('电脑返回了另一个工作目录的会话列表。');
+      final entry = page.entries.where((row) => row.id == native).firstOrNull;
+      if (entry != null) {
+        final preview = await previewNativeSession(config, entry, cwd: cwd, agentId: agentId, call: call);
+        return (preview: preview, record: record);
+      }
+      cursor = page.nextCursor;
+    } while (cursor.isNotEmpty);
+    throw OxHarnessException('这个工作目录中已找不到原先接入的 CLI 会话。');
   }
 
   Future<OxHarnessTerminalSettings> adoptNativeSession(OxHarnessConnectionConfig config,

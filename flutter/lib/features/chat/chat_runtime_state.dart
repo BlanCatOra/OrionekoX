@@ -557,6 +557,7 @@ class OxChatSessionMeta {
   String _desktopSync = '';
   String _desktopReceipt = '';
   int _desktopThrough = 0;
+  ({int length, String digest})? _nativeHistoryPrefix;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -572,6 +573,8 @@ class OxChatSessionMeta {
     if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
     if (_desktopSync.isNotEmpty) 'desktopSync': _desktopSync,
     if (_desktopReceipt.isNotEmpty) 'desktopReceipt': [_desktopReceipt, _desktopThrough],
+    if (_nativeHistoryPrefix case final prefix?)
+      'nativeHistoryPrefix': [prefix.length, prefix.digest],
   };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
@@ -593,6 +596,11 @@ class OxChatSessionMeta {
     if (json['desktopReceipt'] case [final String key, final int seq] when seq > 0) {
       meta._desktopReceipt = key;
       meta._desktopThrough = seq;
+    }
+    if (json['nativeHistoryPrefix'] case [final int length, final String digest]
+        when meta._terminalLink?.nativeAdopted == true && length > 0 &&
+            length <= 512 && RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+      meta._nativeHistoryPrefix = (length: length, digest: digest);
     }
     return meta;
   }
@@ -1057,6 +1065,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Object? _activeOperationToken;
   OxOperitLinuxTrial? _activeOperitRun;
   bool _desktopSaving = false;
+  OxHarnessCall? _nativeHistoryCall;
 
   /// 当前轮次的操作令牌（只读，供诊断与测试）。
   Object? get activeOperationToken => _activeOperationToken;
@@ -5929,6 +5938,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void dispose() {
     _activeOperitRun?.cancel();
+    _nativeHistoryCall?.cancel();
     _disposed = true;
     for (final item in _finishedWatches.values) {
       item.timer.cancel();

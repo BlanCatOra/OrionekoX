@@ -12,6 +12,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
@@ -2006,6 +2007,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (_chatRuntime.desktopTarget case final target?)
           _popoverMenuItem(t, '在电脑上继续', '', itemFg,
             () => _reviewDesktopContinuation(target), icon: Icons.computer_rounded),
+        if (_chatRuntime.nativeHistoryTarget case final target?)
+          _popoverMenuItem(t, _chatRuntime.syncingNativeHistory ? '正在同步电脑消息' : '同步电脑消息',
+            '', itemFg, () => _syncNativeHistory(target), icon: Icons.sync_rounded),
         if (_chatRuntime.currentWatchReply case final reply?)
           _popoverMenuItem(t, '本轮观看码', '', itemFg, () {
             unawaited(showTurnWatchCode(context, _chatRuntime, _chatRuntime.activeSessionId, reply));
@@ -2175,6 +2179,22 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  Future<void> _syncNativeHistory(OxDesktopTarget target) async {
+    if (_chatRuntime.syncingNativeHistory) return;
+    bool visible() => _activeDestination == OxV4NavDestination.chat &&
+        !widget.router.hasSubRoute && _chatRuntime.nativeHistoryTarget == target;
+    try {
+      final result = await _chatRuntime.syncNativeHistory(target, call: OxHarnessCall());
+      if (!mounted || !visible()) return;
+      final detail = result.awaitingReply ? '电脑还有提问正在等待回复' : '已同步至最新';
+      OxToast.show(context, result.added == 0 ? detail : '已接收 ${result.added} 条电脑消息');
+    } on OxHarnessCancelledException {
+      // 切换时由新页面显示对应会话。
+    } on OxHarnessException catch (error) {
+      if (mounted && visible()) OxToast.show(context, error.message);
+    }
   }
 
   Future<void> _reviewDesktopContinuation(OxDesktopTarget target) async {

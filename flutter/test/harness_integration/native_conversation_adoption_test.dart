@@ -33,6 +33,10 @@ void main() {
   late List<Map> turns;
   late List<String> paths;
   var previewChanged = false;
+  late List<Map<String, String>> nativeRows;
+  var secondPage = false;
+  var hostDefaultCwd = cwd;
+  Completer<void>? previewEntered, releasePreview;
 
   Future<void> open() async {
     providers = OxAppProviders(
@@ -55,6 +59,15 @@ void main() {
     paths = [];
     turns = [];
     previewChanged = false;
+    secondPage = false;
+    hostDefaultCwd = cwd;
+    previewEntered = releasePreview = null;
+    nativeRows = [
+      {'role': 'assistant', 'text': '开场文字'},
+      {'role': 'user', 'text': '原生问题'},
+      {'role': 'user', 'text': '另一条用户消息'},
+      {'role': 'assistant', 'text': '原生答复'},
+    ];
     session = {
       'session_id': bridge,
       'native_session': native,
@@ -83,34 +96,34 @@ void main() {
         'backend': session['harness'],
         'cwd': cwd,
       };
-      if (path.startsWith(prefix) && body['cwd'] != cwd) {
+      final requestedCwd = body['cwd'] == '' ? hostDefaultCwd : body['cwd'];
+      if (path.startsWith(prefix) && requestedCwd != cwd) {
         res.statusCode = 403;
       } else if (path == '${prefix}capabilities') {
         reply.addAll({'state': 'available', 'load': true, 'list': true});
       } else if (path == '${prefix}list') {
+        final more = secondPage && body['cursor'] == null;
         reply.addAll({
           'sessions': [
             {
-              'native_session': native,
+              'native_session': more ? 'another-notebook' : native,
               'title': '夜间书目',
-              'selection': handle,
+              'selection': secondPage ? (more ? 'c' : 'd') * 32 : handle,
               'updated_at': '',
             },
           ],
-          'next_cursor': '',
+          'next_cursor': more ? 'e' * 32 : '',
         });
-      } else if (path == '${prefix}preview' && body['selection'] == handle) {
+      } else if (path == '${prefix}preview' &&
+          body['selection'] == (secondPage ? 'd' * 32 : handle)) {
+        previewEntered?.complete();
+        await releasePreview?.future;
         reply.addAll({
           'native_session': native,
           'title': '夜间书目',
           'model': 'cli-native-model',
           'receipt': stamp,
-          'messages': [
-            {'role': 'assistant', 'text': '开场文字'},
-            {'role': 'user', 'text': '原生问题'},
-            {'role': 'user', 'text': '另一条用户消息'},
-            {'role': 'assistant', 'text': '原生答复'},
-          ],
+          'messages': nativeRows,
         });
       } else if (path == '${prefix}adopt' &&
           body['selection'] == handle &&
@@ -125,12 +138,35 @@ void main() {
         reply = {'ok': true, 'session': session};
       } else if (path == '/v1/sessions/$bridge/turns') {
         turns.add(body);
+        final multipart = body['text'] == '核对目录';
+        final parts = multipart ? ['我先核对目录。', '目录已经核对。'] : ['电脑继续回复'];
+        nativeRows.addAll([
+          {'role': 'user', 'text': body['text']},
+          for (final part in parts) {'role': 'assistant', 'text': part},
+        ]);
+        if (body['text'] == '查阅书目' || multipart) {
+          res.writeln(
+            jsonEncode({
+              'type': 'tool_call',
+              'id': 'read',
+              'name': 'Read',
+              'arguments': '{}',
+            }),
+          );
+          res.writeln(
+            jsonEncode({
+              'type': 'tool_result',
+              'id': 'read',
+              'output': 'one entry',
+            }),
+          );
+        }
         res.writeln(
           jsonEncode({
             'type': 'done',
             'session_id': bridge,
             'native_session': native,
-            'text': '电脑继续回复',
+            'text': parts.join(session['harness'] == 'codex' ? '\n\n' : ''),
           }),
         );
         await res.close();
@@ -180,8 +216,9 @@ void main() {
     final finished = Completer<void>();
     void observe() {
       if (chat.messagesOf(owner).last.deliveryState != 'streaming' &&
-          !finished.isCompleted)
+          !finished.isCompleted) {
         finished.complete();
+      }
     }
 
     chat.addListener(observe);
@@ -230,6 +267,161 @@ void main() {
     expect(find.text('夜间书目'), findsOneWidget);
     expect(find.text('已完成'), findsOneWidget);
   });
+
+  Future<String> adoptAndOpen() async {
+    final owner = await chat.acceptNativeConversation(
+      'desk',
+      await browse(),
+      call: OxHarnessCall(),
+    );
+    chat.switchSession(owner);
+    return owner;
+  }
+
+  Future<({int added, bool awaitingReply})> sync() =>
+      chat.syncNativeHistory(chat.nativeHistoryTarget!, call: OxHarnessCall());
+
+  test('旧版接入的会话使用绑定目录，主机默认目录改变后仍可同步', () async {
+    providers.upsertAgent(
+      providers.activeAgentById('desk')!.copyWith(harnessCwd: ''),
+    );
+    final owner = await adoptAndOpen();
+    await providers.persistence!.flush(throwOnError: true);
+    chat.dispose();
+    providers.dispose();
+    final file = File('${dir.path}/state.json');
+    final document = jsonDecode(await file.readAsString()) as Map;
+    final meta = (document['chatSessions'] as List).singleWhere(
+      (row) => row['id'] == owner,
+    ) as Map;
+    meta.remove('nativeHistoryPrefix');
+    await file.writeAsString(jsonEncode(document), flush: true);
+    hostDefaultCwd = '/different';
+    nativeRows.addAll([
+      {'role': 'user', 'text': '笔记编号'},
+      {'role': 'assistant', 'text': '六'},
+    ]);
+    await open();
+    expect((await sync()).added, 2);
+    session['native_session'] = 'another-notebook';
+    paths.clear();
+    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    expect(paths, ['/v1/sessions/$bridge']);
+    expect(chat.messagesOf(owner), hasLength(6));
+    expect(turns, isEmpty);
+  });
+
+  test('分页重新定位原会话，只追加电脑问答并保留手机工具卡、时间与草稿', () async {
+    final owner = await adoptAndOpen();
+    expect(await chat.sendMessageWithActiveConfig('查阅书目'), isTrue);
+    await waitForTurn(owner);
+    expect(chat.messagesOf(owner).last.toolChain, isNotEmpty);
+    final existing = chat.messagesOf(owner).map((r) => r.toJson()).toList();
+    chat.saveDraft('待写的段落');
+    chat.flushDraftNow();
+    nativeRows.addAll([
+      {'role': 'user', 'text': '查阅书目'},
+      {'role': 'assistant', 'text': '新的电脑回复'},
+      {'role': 'user', 'text': '尚未回复'},
+    ]);
+    secondPage = true;
+    paths.clear();
+    expect(await sync(), (added: 2, awaitingReply: true));
+    expect(paths.where((p) => p.endsWith('/list')), hasLength(2));
+    expect(
+      paths.where(
+        (p) =>
+            p.endsWith('/adopt') ||
+            p.endsWith('/turns') ||
+            p.endsWith('/continuations'),
+      ),
+      isEmpty,
+    );
+    expect(chat.currentDraft, '待写的段落');
+    expect(
+      chat.messagesOf(owner).take(existing.length).map((r) => r.toJson()),
+      existing,
+    );
+    final added = chat.messagesOf(owner).skip(existing.length).toList();
+    expect(added.map((r) => r.text), ['查阅书目', '新的电脑回复']);
+    expect(added.map((r) => r.createdAtMs), everyElement(0));
+    expect(added.map((r) => r.timestampLabel), everyElement(isEmpty));
+    await providers.persistence!.flush(throwOnError: true);
+    chat.dispose();
+    providers.dispose();
+    await open();
+    expect(await sync(), (added: 0, awaitingReply: true));
+    nativeRows.add({'role': 'assistant', 'text': '回答'});
+    expect(await sync(), (added: 2, awaitingReply: false));
+    expect(await chat.sendMessageWithActiveConfig('仅发送这一问'), isTrue);
+    await waitForTurn(owner);
+    expect(turns.map((r) => r['text']), ['查阅书目', '仅发送这一问']);
+    expect(
+      turns.last.keys.toSet().intersection({
+        'history',
+        'system',
+        'memory_context',
+      }),
+      isEmpty,
+    );
+  });
+
+  test('原生历史改写、缩短和本机删除已同步末行时保留两边记录', () async {
+    final owner = await adoptAndOpen();
+    final before = chat.messagesOf(owner).map((r) => r.toJson()).toList();
+    nativeRows.last['text'] = '更改的原答复';
+    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    nativeRows.removeLast();
+    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    expect(chat.messagesOf(owner).map((r) => r.toJson()), before);
+    nativeRows.addAll([
+      {'role': 'assistant', 'text': '原生答复'},
+      {'role': 'user', 'text': '新的电脑问题'},
+      {'role': 'assistant', 'text': '新的电脑答案'},
+    ]);
+    expect((await sync()).added, 2);
+    chat.deleteMessage(chat.messagesOf(owner).last.id);
+    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    expect(chat.messagesOf(owner).last.text, '新的电脑问题');
+    expect(turns, isEmpty);
+  });
+
+  for (final change in ['session', 'send', 'config']) {
+    test('读取期间改变 $change 会撤销迟到的同步', () async {
+      final original = chat.activeSessionId, owner = await adoptAndOpen();
+      nativeRows.addAll([
+        {'role': 'user', 'text': '延迟的提问'},
+        {'role': 'assistant', 'text': '延迟的回复'},
+      ]);
+      previewEntered = Completer<void>();
+      releasePreview = Completer<void>();
+      final cancelled = expectLater(
+        sync(),
+        throwsA(isA<OxHarnessCancelledException>()),
+      );
+      await previewEntered!.future.timeout(const Duration(seconds: 4));
+      if (change == 'session') {
+        chat.switchSession(original);
+        chat.switchSession(owner);
+      } else if (change == 'config') {
+        final profile = providers.activeAgentById('desk')!;
+        providers.upsertAgent(
+          profile.copyWith(harnessToken: 'different-device'),
+        );
+        providers.upsertAgent(profile);
+      } else {
+        expect(await chat.sendMessageWithActiveConfig('手机先发送'), isTrue);
+        await waitForTurn(owner);
+      }
+      releasePreview!.complete();
+      await cancelled;
+      expect(
+        chat.messagesOf(owner).map((r) => r.text),
+        isNot(contains('延迟的回复')),
+      );
+      expect(chat.syncingNativeHistory, isFalse);
+    });
+  }
 
   test('从原 CLI 历史接入、冷启和续聊，保留顺序并只发新输入', () async {
     final original = chat.activeSessionId;
@@ -308,6 +500,56 @@ void main() {
       isTrue,
     );
   });
+
+  for (final (backend, label, separator) in [
+    ('codex', 'Codex', '\n\n'),
+    ('agy', 'AGY', ''),
+  ]) {
+    test('$label 原会话回读分段助手消息，保留本机工具卡并只追加电脑的新问答', () async {
+      session['harness'] = backend;
+      providers.upsertAgent(
+        providers.activeAgentById('desk')!.copyWith(harness: backend),
+      );
+      final owner = await adoptAndOpen();
+      await chat.sendMessageWithActiveConfig('核对目录');
+      await waitForTurn(owner);
+      final before = chat.messagesOf(owner).map((row) => row.toJson()).toList();
+      expect(chat.messagesOf(owner).last.text, '我先核对目录。$separator目录已经核对。');
+      expect(chat.messagesOf(owner).last.toolChain, isNotEmpty);
+      nativeRows.addAll([
+        {'role': 'user', 'text': '从电脑补上新章'},
+        {'role': 'assistant', 'text': '已补入第七章。'},
+      ]);
+      paths.clear();
+      expect(await sync(), (added: 2, awaitingReply: false));
+      expect(paths, [
+        '/v1/sessions/$bridge',
+        '/v1/backends/$backend/native-sessions/capabilities',
+        '/v1/backends/$backend/native-sessions/list',
+        '/v1/backends/$backend/native-sessions/preview',
+      ]);
+      final messages = chat.messagesOf(owner);
+      expect(messages.take(before.length).map((row) => row.toJson()), before);
+      expect(messages.skip(before.length).map((row) => row.text), [
+        '从电脑补上新章',
+        '已补入第七章。',
+      ]);
+      expect(messages.last.id, '${owner}_cli_${nativeRows.length - 1}');
+      await providers.persistence!.flush(throwOnError: true);
+      chat.dispose();
+      providers.dispose();
+      await open();
+      expect(chat.activeSessionId, owner);
+      expect(await sync(), (added: 0, awaitingReply: false));
+      nativeRows[5]['text'] = '电脑改写了一段文字。';
+      await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+      expect(
+        chat.messagesOf(owner).take(before.length).map((row) => row.toJson()),
+        before,
+      );
+      expect(turns.map((turn) => turn['text']), ['核对目录']);
+    });
+  }
 
   test('预览更新和接入后原生 ID 改变，各自保留原对话', () async {
     final preview = await browse();

@@ -1,5 +1,66 @@
 part of 'chat_runtime_state.dart';
 
+String _nativeHistoryDigest(Iterable<OxNativeMessage> rows) =>
+    OxHarnessDigest.sha256Hex(
+      jsonEncode([
+        for (final row in rows) [row.isUser, row.text],
+      ]),
+    );
+
+// Codex 与 AGY 的 Host 会把同一轮的可见分段合成一条流式回执。
+// 只在核对已有本机回复时按相应的分隔符匹配，原生历史行的边界保持不变。
+int _matchingNativeEnd(
+  List<OxNativeMessage> remote,
+  int start,
+  OxChatMessage local, {
+  String? assistantSeparator,
+}) {
+  if (start >= remote.length || remote[start].isUser != local.isUser) return -1;
+  final first = remote[start].text;
+  if (local.text == first) return start + 1;
+  if (assistantSeparator == null || !local.text.startsWith(first)) return -1;
+  var offset = first.length, end = start + 1;
+  while (offset < local.text.length && end < remote.length) {
+    final next = remote[end];
+    if (next.isUser ||
+        !local.text.startsWith(assistantSeparator, offset) ||
+        !local.text.startsWith(next.text, offset + assistantSeparator.length)) {
+      return -1;
+    }
+    offset += assistantSeparator.length + next.text.length;
+    end++;
+  }
+  return offset == local.text.length ? end : -1;
+}
+
+OxChatMessage _nativeTranscriptMessage(
+  String owner,
+  String binding,
+  String bridge,
+  int index,
+  OxNativeMessage msg,
+) {
+  final row = OxHarnessHistoryRow(
+    id: '${owner}_cli_$index',
+    role: msg.isUser ? 'user' : 'assistant',
+    content: msg.text,
+  );
+  return OxChatMessage(
+      id: row.id,
+      isUser: msg.isUser,
+      text: msg.text,
+      fromTranscript: true,
+      timestampLabel: '',
+      createdAtMs: 0,
+    )
+    .._desktopSource = (
+      owner: owner,
+      binding: binding,
+      bridge: bridge,
+      digest: row.digest,
+    );
+}
+
 extension OxChatNativeAdoption on OxChatRuntimeController {
   OxHarnessConnectionConfig _nativeConfig(String agentId) {
     final cfg = _terminalConfig(agentId);
@@ -98,29 +159,15 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       bool available() => current() && !_hasTerminalOwner(owner);
       final messages = <OxChatMessage>[], digests = <String, String>{};
       for (final (index, msg) in preview.messages.indexed) {
-        final id = '${owner}_cli_$index';
-        final row = OxHarnessHistoryRow(
-          id: id,
-          role: msg.isUser ? 'user' : 'assistant',
-          content: msg.text,
+        final row = _nativeTranscriptMessage(
+          owner,
+          cfg.memoryBinding,
+          info.sessionId,
+          index,
+          msg,
         );
-        digests[id] = row.digest;
-        messages.add(
-          OxChatMessage(
-              id: id,
-              isUser: msg.isUser,
-              text: msg.text,
-              fromTranscript: true,
-              timestampLabel: '',
-              createdAtMs: 0,
-            )
-            .._desktopSource = (
-              owner: owner,
-              binding: cfg.memoryBinding,
-              bridge: info.sessionId,
-              digest: row.digest,
-            ),
-        );
+        digests[row.id] = row._desktopSource!.digest;
+        messages.add(row);
       }
       await _harnessService.sessions.bindDesktopSource(
         cfg,
@@ -137,9 +184,15 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       final session =
           OxChatSessionMeta(
               id: owner,
-              title: title.isEmpty ? '${oxBrowsableNativeClis[cfg.harness]} 会话' : title,
+              title: title.isEmpty
+                  ? '${oxBrowsableNativeClis[cfg.harness]} 会话'
+                  : title,
               agentId: agentId,
               updatedAt: '刚刚',
+            )
+            .._nativeHistoryPrefix = (
+              length: messages.length,
+              digest: _nativeHistoryDigest(preview.messages),
             )
             .._terminalLink = _TerminalLink(
               agent: agentId,
@@ -165,5 +218,199 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       _desktopSaving = false;
       _notifySafely();
     }
+  }
+
+  OxDesktopTarget? get nativeHistoryTarget {
+    if (_disposed ||
+        sessions.isEmpty ||
+        activeSession._terminalLink?.nativeAdopted != true ||
+        _appProviders?.currentAgentId != activeSession.agentId) {
+      return null;
+    }
+    return _terminalTarget(activeSession);
+  }
+
+  bool get syncingNativeHistory => _nativeHistoryCall != null;
+
+  Future<({int added, bool awaitingReply})> syncNativeHistory(
+    OxDesktopTarget target, {
+    required OxHarnessCall call,
+  }) async {
+    call.throwIfCancelled();
+    if (syncingNativeHistory ||
+        _activeOperationToken != null ||
+        isCompacting ||
+        _desktopSaving) {
+      throw OxHarnessException('请在当前操作结束后同步电脑消息。');
+    }
+    if (nativeHistoryTarget != target) {
+      throw OxHarnessException('当前对话或主机连接已改变。');
+    }
+    final session = activeSession, revision = _sessionSelectionRevision;
+    final link = session._terminalLink!, providers = _appProviders!;
+    void cancelIfChanged() {
+      if (_sessionSelectionRevision != revision ||
+          nativeHistoryTarget != target ||
+          !identical(activeSession, session) ||
+          _activeOperationToken != null ||
+          isCompacting ||
+          _desktopSaving) {
+        call.cancel();
+      }
+    }
+
+    _nativeHistoryCall = call;
+    addListener(cancelIfChanged);
+    providers.addListener(cancelIfChanged);
+    _notifySafely();
+    try {
+      final result = await _harnessService.readBoundNativeHistory(
+        _nativeConfig(target.agent),
+        owner: target.owner,
+        agentId: target.agent,
+        bridge: link.bridge,
+        native: link.native,
+        cwd: link.cwd,
+        call: call,
+      );
+      cancelIfChanged();
+      call.throwIfCancelled();
+      return _appendNativeHistory(
+        session,
+        link,
+        result.record,
+        result.preview.messages,
+      );
+    } on FileSystemException {
+      call.throwIfCancelled();
+      throw OxHarnessException('本机暂时无法读取原会话记录，请重试。');
+    } finally {
+      providers.removeListener(cancelIfChanged);
+      removeListener(cancelIfChanged);
+      _nativeHistoryCall = null;
+      _notifySafely();
+    }
+  }
+
+  ({int added, bool awaitingReply}) _appendNativeHistory(
+    OxChatSessionMeta session,
+    _TerminalLink link,
+    OxHarnessConversation record,
+    List<OxNativeMessage> remote,
+  ) {
+    final list = _sessionMessages[session.id]!;
+    final local = list
+        .where((m) => m.isModelHistory && m.text.trim().isNotEmpty)
+        .toList();
+    final conflict = OxHarnessException('本机和电脑的已有消息不同，请核对两边的原会话。');
+    if (local.isEmpty ||
+        local.length > remote.length ||
+        list.any((m) => m.isModelHistory && m.deliveryState != 'sent')) {
+      throw conflict;
+    }
+    final digests = <String, String>{};
+    var matched = 0;
+    for (final (i, row) in local.indexed) {
+      if (row.nativeSession.isNotEmpty && row.nativeSession != link.native) {
+        throw conflict;
+      }
+      final start = matched;
+      final phoneReply =
+          !row.fromTranscript &&
+          !row.isUser &&
+          row.backend == link.harness &&
+          i > 0 &&
+          local[i - 1].isUser &&
+          row.turnId == local[i - 1].id;
+      matched = _matchingNativeEnd(
+        remote,
+        start,
+        row,
+        assistantSeparator: phoneReply
+            ? switch (link.harness) {
+                'codex' => '\n\n',
+                'agy' => '',
+                _ => null,
+              }
+            : null,
+      );
+      if (matched < 0) throw conflict;
+      final digest = OxHarnessHistoryRow(
+        id: row.id,
+        role: row.isUser ? 'user' : 'assistant',
+        content: row.text,
+      ).digest;
+      if (row.fromTranscript &&
+          (row.id != '${session.id}_cli_$start' ||
+              row._desktopSource !=
+                  (
+                    owner: session.id,
+                    binding: link.binding,
+                    bridge: link.bridge,
+                    digest: digest,
+                  ))) {
+        throw conflict;
+      }
+      digests[row.id] = digest;
+    }
+    if (record.acknowledged.entries.any((e) => digests[e.key] != e.value)) {
+      throw conflict;
+    }
+    if (record.pending case final pending?) {
+      final staged = pending['rows'];
+      if (staged is! Map ||
+          staged.entries.any((e) => digests[e.key] != e.value) ||
+          !local.any(
+            (row) =>
+                !row.isUser &&
+                row.turnId == record.pendingUser &&
+                digests[row.id] == pending['generated'],
+          )) {
+        throw conflict;
+      }
+    }
+    final previous = session._nativeHistoryPrefix;
+    if (previous != null &&
+        (previous.length > matched ||
+            _nativeHistoryDigest(remote.take(previous.length)) !=
+                previous.digest)) {
+      throw conflict;
+    }
+
+    // 原生预览只含可见文本，末尾尚未收到回复的问题留到下次读取。
+    var through = remote.length;
+    while (through > matched && remote[through - 1].isUser) {
+      through--;
+    }
+    final awaitingReply = through < remote.length;
+    final oldLength = list.length;
+    final prefix = (
+      length: through,
+      digest: _nativeHistoryDigest(remote.take(through)),
+    );
+    if (through == matched && previous == prefix) {
+      return (added: 0, awaitingReply: awaitingReply);
+    }
+    final ids = list.map((row) => row.id).toSet();
+    final added = <OxChatMessage>[];
+    for (var i = matched; i < through; i++) {
+      final row = _nativeTranscriptMessage(
+        session.id,
+        link.binding,
+        link.bridge,
+        i,
+        remote[i],
+      );
+      if (!ids.add(row.id)) throw conflict;
+      added.add(row);
+    }
+    list.addAll(added);
+    session._nativeHistoryPrefix = prefix;
+    if (!_persistSafely()) {
+      list.removeRange(oldLength, list.length);
+      session._nativeHistoryPrefix = previous;
+      throw OxHarnessException('本机暂时无法保存电脑消息，请重试。');
+    }
+    return (added: added.length, awaitingReply: awaitingReply);
   }
 }

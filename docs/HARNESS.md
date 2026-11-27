@@ -324,9 +324,11 @@ python3 tools/ox-harness-bridge.py --chat http://127.0.0.1:8765 --harness pi --s
 
 在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择已连接这台电脑的 Agent，再点「浏览 Codex 会话」或「浏览 AGY 会话」。选择会话可以先核对工作目录和原问原答。点「接入并打开」后直接在聊天中继续提问。
 
-Ox Host 0.61.24 支持接续 `agy` 在指定工作目录创建的原生对话。Host 应与终端使用同一系统用户和 AGY 登录配置，并允许访问该工作目录。AGY 1.5.18 会通过 ACP 提供会话目录、标题和可见问答。接入时 Host 将原生会话绑定到一个 `oxs_` ID，后续提问会继续使用该原生会话及 CLI 的当前设置。电脑直接发送的新消息可通过重新预览查看。[ACP 会话列表](https://agentclientprotocol.com/protocol/v1/session-list) · [ACP 会话加载](https://agentclientprotocol.com/protocol/v1/session-setup)
+Ox Host 0.61.24 支持接续 `agy` 在指定工作目录创建的原生对话。Host 应与终端使用同一系统用户和 AGY 登录配置，并允许访问该工作目录。AGY 1.5.18 会通过 ACP 提供会话目录、标题和可见问答。接入时 Host 将原生会话绑定到一个 `oxs_` ID，后续提问会继续使用该原生会话及 CLI 的当前设置。[ACP 会话列表](https://agentclientprotocol.com/protocol/v1/session-list) · [ACP 会话加载](https://agentclientprotocol.com/protocol/v1/session-setup)
 
 Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`，在接入页选择 Codex 和原工作目录。Host 根据已安装 App Server 的协议查询当前账号、该目录下由 `codex` 或 `codex exec` 创建的持久会话。标题优先显示已命名的 thread，未命名时采用 Codex 提供的首段文字。预览保留可见用户文字与助手回复。确认后继续原 thread，沿用 Codex 恢复的模型、provider、工具审批和沙箱设置。若安装的 CLI 缺少目录或账号筛选能力，Host 会报告 `unverified_scope`。[OpenAI Docs · Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+接入 Codex 或 AGY 后，如果又在电脑的原会话提了问题，可回到对应聊天点「更多操作 → 同步电脑消息」。Ox 按原工作目录和 CLI 会话核对两端的已有正文，追加新的可见问答。原来在 Ox 发送的消息、工具卡和草稿会保留。两端已有记录出现差异时，页面会提示核对。电脑仍未回复的末尾提问留到下一次同步。
 
 客户端使用已配对的 Bearer 凭据，向 `/v1/backends/{harness}/native-sessions/` 后的操作发送 JSON POST 请求。每次传入同一个绝对 `cwd`，空字符串取 Host 默认工作目录。四项操作的成功状态码均为 200。
 
