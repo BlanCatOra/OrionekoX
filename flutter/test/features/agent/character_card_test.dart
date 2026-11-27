@@ -382,6 +382,16 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('角色卡预览'), findsOneWidget);
+    final alternatives = find.text('候选开场白');
+    await tester.ensureVisible(alternatives);
+    await tester.pumpAndSettle();
+    expect(find.text('下一班车。'), findsOneWidget);
+    await tester.tap(alternatives);
+    await tester.pumpAndSettle();
+    expect(find.text('下一班车。').hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(EditableText).first);
     await tester.enterText(find.byType(EditableText).first, '无需保存');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

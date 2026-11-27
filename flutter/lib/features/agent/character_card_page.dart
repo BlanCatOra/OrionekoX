@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/agents/ox_character_card_documents.dart'
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 
 String _message(Object error) => switch (error) {
   FormatException e => e.message,
@@ -145,6 +146,7 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final card = widget.file.card;
+    final greetings = card.alternateGreetings;
     final already = widget.providers.hasStoredAgent(card.sourceId);
     final compact =
         MediaQuery.sizeOf(context).width <
@@ -198,6 +200,17 @@ class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
               ),
             ),
           for (final key in ['name', 'description', 'first_mes']) field(key),
+          if (greetings.isNotEmpty)
+            OxListTile(
+              title: '候选开场白',
+              subtitle: greetings.first,
+              trailing: Text(
+                '${greetings.length} 条',
+                style: t.typography.label,
+              ),
+              showChevron: true,
+              onTap: () => showCardGreetings(context, greetings: greetings),
+            ),
           OxListTile(
             title: '其他角色设定',
             leading: const Icon(Icons.tune),

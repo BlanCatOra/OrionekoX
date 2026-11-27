@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
@@ -1872,6 +1873,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     : OxBadgeTone.warning,
               ),
             ],
+            if (!_runtime.multiSelect &&
+                _pendingQuote == null &&
+                _runtime.cardGreetingChoices(m).isNotEmpty)
+              OxButton(
+                label: '更换开场白',
+                icon: Icons.swap_horiz_rounded,
+                size: OxButtonSize.compact,
+                tone: OxButtonTone.ghost,
+                onPressed: () => _chooseGreeting(m),
+              ),
             if (versions.length > 1) ...[
               const SizedBox(height: 8),
               OxPressScale(
@@ -3244,6 +3255,29 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
     if (mounted && saved) {
       OxToast.show(context, '记忆已保存', tone: OxToastTone.success);
+    }
+  }
+
+  Future<void> _chooseGreeting(OxChatMessage message) async {
+    final session = _runtime.activeSessionId;
+    final previous = message.text;
+    final choices = _runtime.cardGreetingChoices(message);
+    if (choices.isEmpty) return;
+    final selected = await showCardGreetings(
+      context,
+      greetings: choices,
+      selected: previous,
+    );
+    if (!mounted || selected == null || _runtime.activeSessionId != session) {
+      return;
+    }
+    if (!_runtime.chooseCardGreeting(
+      session,
+      message,
+      previous: previous,
+      selected: selected,
+    )) {
+      OxToast.show(context, '这条开场白未更改');
     }
   }
 

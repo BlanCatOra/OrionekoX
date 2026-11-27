@@ -2,11 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown;
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 
 class _Loopback extends HttpOverrides {}
 
@@ -22,13 +26,18 @@ void main() {
     () => chat.sendMessageWithActiveConfig(text),
     _Loopback(),
   );
-  Future<String> addCard(String name, String opening) async {
+  Future<String> addCard(
+    String name,
+    String opening, [
+    List<String> alternatives = const [],
+  ]) async {
     final card = OxCharacterCard.read(
       utf8.encode(
         jsonEncode({
           'name': name,
           'description': '一本资料。',
           'first_mes': opening,
+          'alternate_greetings': alternatives,
         }),
       ),
     );
@@ -187,6 +196,126 @@ void main() {
     chat.createSession('已归档', agentId: a);
     expect(chat.messages, isEmpty);
   });
+  test('只在未开始的本会话替换原作者的开场白，同步原文并持久化', () async {
+    final a = await addCard('校勘员', '卷一', ['  卷二\n目录  ', ' ', '卷一', '卷二\n目录']);
+    final b = await addCard('票务员', '', ['  站台  ', '检票']);
+    chat.createSession('第一本', agentId: a);
+    final first = chat.activeSessionId;
+    final row = chat.messages.single;
+    expect(chat.cardGreetingChoices(row), ['卷一', '卷二\n目录']);
+    final created = row.createdAtMs;
+    chat.createSession('第二本', agentId: a);
+    final second = chat.activeSessionId;
+    expect(
+      chat.chooseCardGreeting(first, row, previous: '卷一', selected: '卷二\n目录'),
+      false,
+    );
+    expect(chat.messages.single.text, '卷一');
+    chat.switchSession(first);
+    chat.updateActiveSessionBinding(agentId: b);
+    expect(
+      chat.chooseCardGreeting(first, row, previous: '卷一', selected: '站台'),
+      false,
+    );
+    chat.saveDraft('还在输入');
+    expect(chat.cardGreetingChoices(row), isEmpty);
+    chat.saveDraft('');
+    expect(
+      chat.chooseCardGreeting(first, row, previous: '卷一', selected: '卷二\n目录'),
+      true,
+    );
+    expect(
+      chat.chooseCardGreeting(first, row, previous: '卷一', selected: '卷一'),
+      false,
+    );
+    expect(row.rawMarkdown, '卷二\n目录');
+    expect(row.createdAtMs, created);
+    expect(row.cardGreeting?.agentId, a);
+    expect(requests, isEmpty);
+    chat.dispose();
+    app.dispose();
+    app = OxAppProviders(persistence: store)..restoreFromDisk();
+    chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+      resumeHarness: false,
+    );
+    expect(chat.activeSessionId, first);
+    expect(chat.activeSession.agentId, b);
+    expect(chat.messages.single.id, row.id);
+    expect(chat.messages.single.cardGreeting?.agentId, a);
+    expect(chat.messages.single.text, '卷二\n目录');
+    expect(chat.cardGreetingChoices(chat.messages.single), ['卷一', '卷二\n目录']);
+    expect(await send('核对车站'), true);
+    expect(requests, hasLength(1));
+    expect(jsonEncode(requests.single['messages']), isNot(contains('卷二')));
+    final original = chat.messages.first;
+    expect(chat.cardGreetingChoices(original), isEmpty);
+    for (final later in chat.messages.skip(1).toList()) {
+      chat.deleteMessage(later.id);
+    }
+    expect(chat.messages.single, same(original));
+    expect(
+      chat.chooseCardGreeting(
+        first,
+        original,
+        previous: original.text,
+        selected: '卷一',
+      ),
+      false,
+    );
+    chat.switchSession(second);
+    expect(chat.messages.single.text, '卷一');
+    chat.createSession('夜班新会话', agentId: b);
+    expect(chat.messages.single.text, '站台');
+    expect(chat.cardGreetingChoices(chat.messages.single), ['站台', '检票']);
+  });
+
+  testWidgets('开场白内选候选，取消和草稿不改消息', (tester) async {
+    tester.view.physicalSize = const Size(400, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final owner = await tester.runAsync(() => addCard('校勘员', '卷一', ['卷二\n目录']));
+    chat.createSession('新卷', agentId: owner!);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            OxThemeHost(controller: app.themeController, child: child!),
+        home: Scaffold(
+          body: ChatWorkbenchPage(providers: app, runtime: chat),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final choose = find.text('更换开场白');
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(find.text('卷二\n目录'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(chat.messages.single.text, '卷一');
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('卷二\n目录'));
+    await tester.pumpAndSettle();
+    expect(chat.messages.single.text, '卷二\n目录');
+    final rendered = tester.widget<OxEditorialMarkdown>(
+      find.byType(OxEditorialMarkdown),
+    );
+    expect(rendered.text, '卷二\n目录');
+    await tester.enterText(find.byType(EditableText).last, '我的草稿');
+    await tester.pump();
+    expect(choose, findsNothing);
+    expect(chat.messages.single.text, '卷二\n目录');
+    await tester.enterText(find.byType(EditableText).last, '');
+    await tester.pump();
+    expect(choose, findsOneWidget);
+    expect(requests, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
   test('本地开场白不会触发请求、重生成或混入下一轮模型历史', () async {
     final owner = await addCard('票务员', 'LOCAL_CARD_GREETING');
     chat.createSession('北站', agentId: owner);

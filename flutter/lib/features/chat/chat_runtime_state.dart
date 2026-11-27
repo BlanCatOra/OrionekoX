@@ -583,6 +583,7 @@ class OxChatMessage {
   final OxChatInputSource inputSource;
   final ({String agentId, String name})? cardGreeting;
   bool get isCardGreeting => cardGreeting != null;
+  bool _greetingLocked = false;
   String text;
   String rawMarkdown;
   OxReplyRules? replyRules;
@@ -716,7 +717,11 @@ class OxChatMessage {
       'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
     if (cardGreeting case final source?)
-      'cardGreeting': {'agentId': source.agentId, 'name': source.name},
+      'cardGreeting': {
+        'agentId': source.agentId,
+        'name': source.name,
+        if (_greetingLocked) 'locked': true,
+      },
     if (isUser && inputSource != OxChatInputSource.chat) 'inputSource': inputSource.name,
     'text': text,
     'rawMarkdown': rawMarkdown,
@@ -826,6 +831,9 @@ class OxChatMessage {
     message._providerEnd = OxStreamCompletion.values
         .where((end) => end.name == json['providerEnd'])
         .firstOrNull;
+    if (json['cardGreeting'] case {'locked': true}) {
+      message._greetingLocked = true;
+    }
     message._reportedInput = json['reportedInput'] == true;
     message._reportedOutput = json['reportedOutput'] == true;
     message._reportedLatency = json['reportedLatency'] == true;
@@ -1183,10 +1191,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (rawMessages is Map<String, dynamic>) {
       for (final entry in rawMessages.entries) {
         if (entry.value is List<dynamic>) {
-          _sessionMessages[entry.key] = (entry.value as List<dynamic>)
+          final rows = (entry.value as List<dynamic>)
               .whereType<Map<String, dynamic>>()
               .map(OxChatMessage.fromJson)
               .toList();
+          if (rows.length > 1 && rows.first.isCardGreeting) {
+            rows.first._greetingLocked = true;
+          }
+          _sessionMessages[entry.key] = rows;
         }
       }
     }
@@ -1653,6 +1665,52 @@ class OxChatRuntimeController extends ChangeNotifier {
     ];
   }
 
+  List<String> cardGreetingChoices(OxChatMessage message) {
+    final source = message.cardGreeting;
+    if (source == null ||
+        message._greetingLocked ||
+        messages.length != 1 ||
+        !identical(messages.first, message) ||
+        currentDraft.isNotEmpty ||
+        (_pendingAttachments[activeSessionId]?.isNotEmpty ?? false)) {
+      return const [];
+    }
+    final author = _appProviders?.activeAgentById(source.agentId);
+    final choices = OxCharacterCard.openingsFor(author);
+    return choices.length > 1 ? choices : const [];
+  }
+
+  bool chooseCardGreeting(
+    String sessionId,
+    OxChatMessage message, {
+    required String previous,
+    required String selected,
+  }) {
+    if (activeSessionId != sessionId ||
+        message.text != previous ||
+        !cardGreetingChoices(message).contains(selected)) {
+      return false;
+    }
+    if (selected == previous) return true;
+    final markdown = message.rawMarkdown;
+    message.text = selected;
+    message.rawMarkdown = selected;
+    if (!_persistSafely()) {
+      message.text = previous;
+      message.rawMarkdown = markdown;
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void _appendUserMessage(List<OxChatMessage> rows, OxChatMessage user) {
+    if (rows.isNotEmpty && rows.first.isCardGreeting) {
+      rows.first._greetingLocked = true;
+    }
+    rows.add(user);
+  }
+
   void createSession(
     String title, {
     String? agentId,
@@ -1881,7 +1939,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       activeSessionId,
       () => <OxChatMessage>[],
     );
-    list.add(
+    _appendUserMessage(
+      list,
       OxChatMessage(
         id: 'u_${DateTime.now().millisecondsSinceEpoch}',
         isUser: true,
@@ -2373,7 +2432,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (retry == null) {
       if (pending.isNotEmpty) userMessage._suppliedAttachmentCaption = suppliedCaption;
       _enrollDreamingTurn(originSession.agentId, userMessage);
-      list.add(userMessage);
+      _appendUserMessage(list, userMessage);
     }
     // 附件已绑定到消息，待发送列表清空。
     if (retry == null && pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
@@ -3611,7 +3670,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (retryUser == null) {
       if (userAttachments.isNotEmpty) userMsg._suppliedAttachmentCaption = suppliedCaption ?? trimmed.isNotEmpty;
       _enrollDreamingTurn(originSession.agentId, userMsg);
-      list.add(userMsg);
+      _appendUserMessage(list, userMsg);
     }
     final reply = OxChatMessage(
       id: workflow?.message ?? 'a_${now + 1}',
@@ -5117,6 +5176,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   void editMessage(String msgId, String newText) {
     final idx = messages.indexWhere((m) => m.id == msgId);
     if (idx == -1 || newText.trim().isEmpty) return;
+    if (messages[idx].isCardGreeting && messages[idx].text != newText.trim()) {
+      messages[idx]._greetingLocked = true;
+    }
     messages[idx].replySegments = const [];
     messages[idx].text = newText.trim();
     messages[idx].rawMarkdown = newText.trim();

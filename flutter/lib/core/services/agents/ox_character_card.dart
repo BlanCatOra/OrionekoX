@@ -45,9 +45,9 @@ class OxCharacterCard {
   String field(String key) => _data[key] is String ? _data[key] as String : '';
   List<String> get tags => List<String>.from(_data['tags'] as List);
   String get author => field('creator');
+  List<String> get alternateGreetings =>
+      _openings(null, _data['alternate_greetings']);
   List<String> get extraSummary => [
-    if ((_data['alternate_greetings'] as List).isNotEmpty)
-      '候选开场白 ${(_data['alternate_greetings'] as List).length} 条',
     if (_data['character_book'] != null) '随卡保留角色书',
     if ((_data['extensions'] as Map).isNotEmpty) '随卡保留扩展资料',
   ];
@@ -232,18 +232,46 @@ class OxCharacterCard {
     return value;
   }
 
-  /// 新建会话时按原卡显示开场白。原卡资料不完整时仍可正常创建会话。
-  static String openingFor(OxAgentSummary? agent) {
-    final source = agent?.characterCardJson ?? '';
-    if (source.isEmpty || source.length > maxJsonBytes) return '';
+  static List<String> _openings(Object? first, Object? alternatives) {
+    final ordered = <String>{};
+    void add(Object? value) {
+      if (value is! String || value.length > _maxField) return;
+      final text = value.trim();
+      if (text.isNotEmpty) ordered.add(text);
+    }
+
+    add(first);
+    if (alternatives is List && alternatives.length <= 512) {
+      for (final value in alternatives) {
+        add(value);
+      }
+    }
+    return List.unmodifiable(ordered);
+  }
+
+  // Agent 资料不可变，正在输入和滚动时可以复用已经解析的卡片。
+  static final _storedOpenings = Expando<List<String>>();
+
+  static String openingFor(OxAgentSummary? author) =>
+      openingsFor(author).firstOrNull ?? '';
+
+  static List<String> openingsFor(OxAgentSummary? author) {
+    if (author == null || author.characterCardJson.isEmpty) return const [];
+    return _storedOpenings[author] ??= _readOpenings(author.characterCardJson);
+  }
+
+  static List<String> _readOpenings(String source) {
+    if (source.length > maxJsonBytes) return const [];
     try {
       final saved = jsonDecode(source);
       final data = saved is Map ? (saved['data'] ?? saved) : null;
-      final value = data is Map ? data['first_mes'] : null;
-      return value is String && value.length <= _maxField ? value.trim() : '';
+      if (data is Map) {
+        return _openings(data['first_mes'], data['alternate_greetings']);
+      }
     } on FormatException {
-      return '';
+      return const [];
     }
+    return const [];
   }
 
   static OxCharacterCard fromAgent(OxAgentSummary agent) {
