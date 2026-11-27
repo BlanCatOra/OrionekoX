@@ -28,7 +28,7 @@ done
 exec_path=$(printf '%s' "$root/bundle/orionekox" | sed -z 's/[\\"$`]/\\&/g; s/\\/\\\\/g; s/%/%%/g; s/\n/\\n/g; s/\r/\\r/g; s/\t/\\t/g')
 while IFS= read -r line; do
   case $line in
-    Exec=*) printf 'Exec=/usr/bin/env "%s"\n' "$exec_path" ;;
+    Exec=*) printf 'Exec=/usr/bin/env "%s" %%F\n' "$exec_path" ;;
     *) printf '%s\n' "$line" ;;
   esac
 done < "$work/bundle/share/applications/$id.desktop" > "$work/$id.desktop"
@@ -52,6 +52,9 @@ mv -fT -- "$work/current" "$root/bundle"
 mv -fT -- "$work/$id.svg" "$icons/$id.svg"
 mv -fT -- "$work/$id.desktop" "$apps/$id.desktop"
 touch -- "$data_home/icons/hicolor"
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$apps"
+fi
 if [ -n "$previous" ] && [ -x "$root/$previous/install-desktop.sh" ] && [ -f "$root/$previous/share/applications/$id.desktop" ]; then
   rm -rf -- "$root/$previous"
 fi

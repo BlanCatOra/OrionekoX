@@ -1161,18 +1161,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_disposed || attachments.isEmpty || !sessions.contains(session)) {
       return false;
     }
-    final list = _pendingAttachments.putIfAbsent(
-      session.id,
-      () => <OxChatAttachment>[],
-    );
-    for (final attachment in attachments) {
-      final index = list.indexWhere((item) => item.path == attachment.path);
-      if (index >= 0) {
-        list[index] = attachment;
-      } else {
-        list.add(attachment);
-      }
-    }
+    _pendingAttachments[session.id] =
+        _mergeDraftAttachments(_pendingAttachments[session.id], attachments);
     _persistNow();
     notifyListeners();
     return true;

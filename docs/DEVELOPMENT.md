@@ -28,6 +28,8 @@ flutter build apk --debug --target-platform android-arm64
 
 在 `flutter/` 运行 `flutter build linux --release`，然后在生成的 `build/linux/<架构>/release/bundle/` 中运行 `./install-desktop.sh`。应用菜单中会出现 OrionekoX。升级前退出应用，再运行新版安装脚本。
 
+在文件管理器中选中本机文本、Markdown 或 PNG、JPEG、GIF、WebP 图片，选择“用 OrionekoX 打开”。可一次选择多个文件，确认后会一起加入目标聊天的草稿。草稿引用原文件，发送前请保留文件位置。
+
 安装脚本将可执行文件 `orionekox`、Flutter 资源 `data/`、运行库 `lib/`、工具 `libexec/`、桌面资源 `share/` 和安装脚本复制到 `$XDG_DATA_HOME/orionekox-desktop/bundle/`。菜单入口与图标分别安装至同一数据目录的 `applications/` 和 `icons/hicolor/scalable/apps/`。未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/`。也可保留完整构建目录，在其中直接运行 `./orionekox`。
 
 ## 测试

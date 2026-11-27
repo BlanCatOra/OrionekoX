@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -97,6 +98,55 @@ void main() {
     );
     expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n链接');
     runtime.dispose();
+  });
+
+  test('桌面批量打开同名文件只按路径合并，原草稿、文件和重复交付保持一致', () async {
+    final west = Directory('${directory.path}/西')..createSync();
+    final east = Directory('${directory.path}/东')..createSync();
+    final first = File('${west.path}/编目 A.md')..writeAsStringSync('甲' * 30000);
+    final second = File('${east.path}/编目 A.md')..writeAsStringSync('乙');
+    final alias = Link('${west.path}/alias.md')..createSync(first.path);
+    final share = await OxIncomingShare.load({
+      'id': 'selection', 'paths': [first.path, alias.path, second.path, first.path],
+    });
+    expect(share.error, isNull);
+    expect(share.hasReadableFiles, isTrue);
+    expect(share.attachments.map((a) => a.path), [first.path, second.path]);
+    expect(share.attachments.map((a) => a.name), ['编目 A.md', '编目 A.md']);
+    expect(share.attachments.first.sha256, hasLength(64));
+    final runtime = OxChatRuntimeController(appProviders: providers, seedInitialDemo: false);
+    addTearDown(runtime.dispose);
+    final desk = runtime.sessions.last;
+    String? accept(String id, String owner) => runtime.appendSystemShare(
+      id: id, session: desk, agent: owner, text: '', attachments: share.attachments,
+    );
+    expect(accept('selection', 'map'), isNotNull);
+    expect(runtime.draftAttachmentCount(desk.id), 0);
+    expect(accept('selection', 'notebook'), isNull);
+    expect(accept('selection', 'notebook'), isNull);
+    expect(accept('selected-again', 'notebook'), isNull);
+    expect(runtime.draftAttachmentCount(desk.id), 2);
+    expect(runtime.currentDraft, '山野旧稿');
+    expect(runtime.savedDraftOf(desk.id), '书桌旧稿');
+    expect(runtime.messagesOf(desk.id), isEmpty);
+    second.writeAsStringSync('丙');
+    expect(share.hasReadableFiles, isFalse);
+    expect(first.lengthSync(), 90000);
+  });
+
+  test('缺失、二进制、目录和过大的文件在确认前显示错误，整批保留原件', () async {
+    final good = File('${directory.path}/plain')..writeAsStringSync('随笔');
+    final binary = File('${directory.path}/image.bin')..writeAsBytesSync([0xff, 0, 2]);
+    final huge = File('${directory.path}/big.txt');
+    final handle = huge.openSync(mode: FileMode.write);
+    handle.truncateSync(16 * 1024 * 1024 + 1);
+    handle.closeSync();
+    for (final path in ['${directory.path}/gone', binary.path, directory.path, huge.path]) {
+      final share = await OxIncomingShare.load({'id': 'invalid', 'paths': [good.path, path]});
+      expect(share.error, isNotEmpty);
+      expect(share.attachments, isEmpty);
+      expect(good.readAsStringSync(), '随笔');
+    }
   });
 
   test('终端画面加入目标草稿后保留系统分享回执', () {

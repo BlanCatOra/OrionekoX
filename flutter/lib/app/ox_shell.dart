@@ -193,7 +193,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       widget.providers,
       _openReplyTask,
     )..attach();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb && {TargetPlatform.android, TargetPlatform.linux}.contains(defaultTargetPlatform)) {
       _incomingShares = OxIncomingShareInbox(
         canReview: () => mounted && ModalRoute.isCurrentOf(context) != false && !_popGuardCtrl.hasGuards,
         review: _reviewSystemShare,

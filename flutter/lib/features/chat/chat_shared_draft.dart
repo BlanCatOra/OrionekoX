@@ -1,5 +1,21 @@
 part of 'chat_runtime_state.dart';
 
+List<OxChatAttachment> _mergeDraftAttachments(
+  List<OxChatAttachment>? previous,
+  List<OxChatAttachment> added,
+) {
+  final merged = [...?previous];
+  for (final file in added) {
+    final index = merged.indexWhere((item) => item.path == file.path);
+    if (index < 0) {
+      merged.add(file);
+    } else {
+      merged[index] = file;
+    }
+  }
+  return merged;
+}
+
 extension OxSharedChatDraft on OxChatRuntimeController {
   String savedDraftOf(String session) => _drafts[session] ?? '';
   int draftAttachmentCount(String session) =>
@@ -19,6 +35,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     required String text,
     String? visibleDraft,
     OxChatAttachment? attachment,
+    List<OxChatAttachment> attachments = const [],
   }) {
     if (id.isEmpty) return '系统分享已失效。';
     return _appendShare(
@@ -26,7 +43,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       agent: agent,
       text: text,
       visibleDraft: visibleDraft,
-      attachment: attachment,
+      attachments: [?attachment, ...attachments],
       deliveryId: id,
     );
   }
@@ -79,7 +96,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     session: session,
     agent: agent,
     text: '',
-    attachment: attachment,
+    attachments: [attachment],
     visibleDraft: visibleDraft,
   );
 
@@ -89,14 +106,14 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     required String text,
     String? visibleDraft,
     String? deliveryId,
-    OxChatAttachment? attachment,
+    List<OxChatAttachment> attachments = const [],
     OxChatAttachment? replacePending,
   }) {
     if (_disposed || !canReceiveShare(session) || session.agentId != agent) {
       return '目标会话已更改，请重新选择。';
     }
     if (deliveryId != null && hasAcceptedShare(deliveryId)) return null;
-    if (text.trim().isEmpty && attachment == null) return '没有可加入草稿的内容。';
+    if (text.trim().isEmpty && attachments.isEmpty) return '没有可加入草稿的内容。';
     final previous = _drafts[session.id];
     final original = visibleDraft ?? previous ?? '';
     final separatorLength = original.isNotEmpty && text.isNotEmpty ? 2 : 0;
@@ -110,17 +127,18 @@ extension OxSharedChatDraft on OxChatRuntimeController {
         ? text
         : '$original\n\n$text';
     final files = _pendingAttachments[session.id];
-    if (attachment != null &&
+    final merged = _mergeDraftAttachments(files, attachments);
+    if (attachments.isNotEmpty &&
         _appProviders?.agentUsesHarness(_appProviders.resolveAgent(agent)) ==
             true &&
-        (files?.length ?? 0) >= OxHarnessAttachment.countLimit) {
+        merged.length > OxHarnessAttachment.countLimit) {
       return '这条消息最多可带 ${OxHarnessAttachment.countLimit} 个附件。';
     }
     final previousReceipt = _acceptedShare;
     if (deliveryId != null) _acceptedShare = deliveryId;
     if (combined.isNotEmpty) _drafts[session.id] = combined;
-    if (attachment != null) {
-      _pendingAttachments[session.id] = [...?files, attachment];
+    if (attachments.isNotEmpty) {
+      _pendingAttachments[session.id] = merged;
     }
     if (replacePending != null) {
       final remaining = [...?files]..remove(replacePending);
@@ -139,13 +157,15 @@ extension OxSharedChatDraft on OxChatRuntimeController {
         final pending = stored['chatPendingAttachments'];
         final rows = pending is Map ? pending[session.id] : null;
         if ((deliveryId != null && stored['chatAcceptedShare'] != deliveryId) ||
-            (attachment != null &&
+            (attachments.isNotEmpty &&
                 (rows is! List ||
-                    !rows.any(
-                      (row) =>
-                          row is Map &&
-                          row['id'] == attachment.id &&
-                          row['path'] == attachment.path,
+                    !merged.every(
+                      (file) => rows.any(
+                        (item) =>
+                            item is Map &&
+                            item['id'] == file.id &&
+                            item['path'] == file.path,
+                      ),
                     ))) ||
             (replacePending != null &&
                 (rows is List ? rows.length : 0) != files!.length - 1) ||

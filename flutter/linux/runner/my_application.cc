@@ -1,4 +1,5 @@
 #include "my_application.h"
+#include "ox_open_files.h"
 
 #include "ox_terminal_channel.h"
 #include "ox_vault_channel.h"
@@ -15,7 +16,7 @@
 
 struct _MyApplication {
   GtkApplication parent_instance;
-  char** dart_entrypoint_arguments;
+  OxOpenFiles* inbox;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -25,10 +26,28 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// The file manager can deliver the same local file list by dropping it on the window.
+static void receive_drop(GtkWidget*, GdkDragContext*, gint, gint,
+                         GtkSelectionData* data, guint, guint, gpointer user_data) {
+  g_auto(GStrv) uris = gtk_selection_data_get_uris(data);
+  if (!uris) return;
+  g_autoptr(GPtrArray) files = g_ptr_array_new_with_free_func(g_object_unref);
+  for (gchar** uri = uris; *uri; ++uri)
+    g_ptr_array_add(files, g_file_new_for_uri(*uri));
+  ox_open_files_enqueue(MY_APPLICATION(user_data)->inbox,
+                        reinterpret_cast<GFile**>(files->pdata), files->len);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  // The window is registered before Flutter renders its first frame.
+  if (GList* windows = gtk_application_get_windows(GTK_APPLICATION(self))) {
+    auto* current = GTK_WINDOW(windows->data);
+    if (gtk_widget_get_visible(GTK_WIDGET(current))) gtk_window_present(current);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
@@ -55,8 +74,6 @@ static void my_application_activate(GApplication* application) {
   if (g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
     fl_dart_project_set_enable_impeller(project, FALSE);
   }
-  fl_dart_project_set_dart_entrypoint_arguments(
-      project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
@@ -66,6 +83,9 @@ static void my_application_activate(GApplication* application) {
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, nullptr, 0, GDK_ACTION_COPY);
+  gtk_drag_dest_add_uri_targets(GTK_WIDGET(view));
+  g_signal_connect(view, "drag-data-received", G_CALLBACK(receive_drop), self);
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.
@@ -75,6 +95,7 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   auto* messenger = fl_engine_get_binary_messenger(fl_view_get_engine(view));
+  ox_open_files_attach(self->inbox, messenger);
   ox_register_terminal_channel(messenger, window);
   ox_register_vault_channel(messenger);
   ox_register_device_discovery(messenger);
@@ -84,25 +105,10 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
-  MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
-
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
-  }
-
+// GApplication forwards local file arguments to the running GTK instance.
+static void my_application_open(GApplication* application, GFile** files, gint count, const gchar*) {
+  ox_open_files_enqueue(MY_APPLICATION(application)->inbox, files, count);
   g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
 }
 
 // Implements GApplication::startup.
@@ -129,20 +135,19 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->inbox, ox_open_files_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) { self->inbox = ox_open_files_new(); }
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems
@@ -154,5 +159,5 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_HANDLES_OPEN, nullptr));
 }

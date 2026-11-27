@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_desktop_open_files.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -12,30 +13,62 @@ class OxIncomingShare {
     : id = data['id'] as String,
       text = data['text'] as String? ?? '',
       error = data['error'] as String?,
-      attachment = data['path'] is String
-          ? OxChatAttachment.local(
-              id: 'share_${data['id']}',
-              name: data['name'] as String,
-              bytes: data['bytes'] as int,
-              path: data['path'] as String,
-              mime: data['mime'] as String? ?? '',
-              sha256: data['sha256'] as String? ?? '',
-            )
-          : null;
+      attachments = [
+        for (final (i, file) in _files(data).indexed)
+          OxChatAttachment.local(
+            id: 'share_${data['id']}${i == 0 ? '' : '_$i'}',
+            name: file['name'] as String,
+            bytes: file['bytes'] as int,
+            path: file['path'] as String,
+            mime: file['mime'] as String? ?? '',
+            sha256: file['sha256'] as String? ?? '',
+          ),
+      ],
+      _changed = {
+        for (final file in _files(data))
+          if (file['changed'] case final int stamp)
+            file['path'] as String: stamp,
+      };
+
+  static Iterable<Map> _files(Map data) => data['files'] is List
+      ? (data['files'] as List).whereType<Map>()
+      : [if (data['path'] is String) data];
+
+  static Future<OxIncomingShare> load(Map<Object?, Object?> data) async {
+    if (data['paths'] case final List raw) {
+      try {
+        final files = await oxReadDesktopOpenFiles(raw.cast<String>());
+        return OxIncomingShare({...data, 'files': files});
+      } on FormatException catch (error) {
+        return OxIncomingShare({...data, 'error': error.message});
+      }
+    }
+    return OxIncomingShare(data);
+  }
 
   final String id;
   final String text;
   final String? error;
-  final OxChatAttachment? attachment;
+  final List<OxChatAttachment> attachments;
+  final Map<String, int> _changed;
 
-  bool get hasReadableFile {
-    final item = attachment;
-    if (item == null) return false;
+  bool get hasReadableFiles {
+    if (attachments.isEmpty) return false;
     try {
-      return File(item.path).lengthSync() == item.bytes;
+      for (final item in attachments) {
+        final stat = File(item.path).statSync();
+        final changed = _changed[item.path];
+        if (stat.type != FileSystemEntityType.file ||
+            stat.size != item.bytes ||
+            (changed != null &&
+                stat.changed.microsecondsSinceEpoch != changed)) {
+          return false;
+        }
+      }
     } on FileSystemException {
       return false;
     }
+    return true;
   }
 }
 
@@ -91,7 +124,12 @@ class OxIncomingShareInbox with WidgetsBindingObserver {
         _waiting = true;
         return;
       }
-      final item = OxIncomingShare(data);
+      final item = await OxIncomingShare.load(data);
+      if (!_attached) return;
+      if (!canReview()) {
+        _waiting = true;
+        return;
+      }
       final keep = await review(item);
       if (!_attached) return;
       await _channel.invokeMethod<bool>('finish', {
@@ -188,7 +226,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     if (widget.runtime.canReceiveShare(active)) {
       _target = (session: active, agent: active.agentId);
     }
-    _readable = widget.share.hasReadableFile;
+    _readable = widget.share.hasReadableFiles;
   }
 
   Future<void> _choose() async {
@@ -213,7 +251,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final target = _target;
     if (_done || target == null) return;
     final share = widget.share;
-    if (_readable && !share.hasReadableFile) {
+    if (_readable && !share.hasReadableFiles) {
       setState(() {
         _readable = false;
         _error = null;
@@ -226,7 +264,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
       agent: target.agent,
       text: share.text,
       visibleDraft: widget.editorDraft(target.session.id),
-      attachment: _readable ? share.attachment : null,
+      attachments: _readable ? share.attachments : const [],
     );
     if (error != null) {
       setState(() => _error = error);
@@ -249,7 +287,9 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     final content = share.text.isNotEmpty || _readable;
     final problem =
         share.error ??
-        (share.attachment != null && !_readable ? '暂存文件已失效，请从来源应用重新分享。' : null);
+        (share.attachments.isNotEmpty && !_readable
+            ? '文件已更改或无法读取，请重新分享。'
+            : null);
     final existing = target == null
         ? ''
         : widget.editorDraft(target.session.id) ??
@@ -270,16 +310,17 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
             overflow: TextOverflow.ellipsis,
           ),
         if (_readable)
-          OxListTile(
-            leading: Icon(
-              share.attachment!.kind == OxAttachmentKind.image
-                  ? Icons.image_outlined
-                  : Icons.attach_file_rounded,
+          for (final attachment in share.attachments)
+            OxListTile(
+              leading: Icon(
+                attachment.kind == OxAttachmentKind.image
+                    ? Icons.image_outlined
+                    : Icons.attach_file_rounded,
+              ),
+              title: attachment.name,
+              subtitle: attachment.sizeLabel,
+              showDivider: false,
             ),
-            title: share.attachment!.name,
-            subtitle: share.attachment!.sizeLabel,
-            showDivider: false,
-          ),
         if (problem != null)
           Semantics(
             liveRegion: true,

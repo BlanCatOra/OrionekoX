@@ -9,6 +9,7 @@ project(runner LANGUAGES C CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "ox_open_files.cc"
   "ox_terminal_channel.cc"
   "ox_pty_session.cc"
   "ox_secret_key.cc"
