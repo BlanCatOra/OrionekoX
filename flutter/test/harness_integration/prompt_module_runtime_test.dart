@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class _PromptPersistence extends OxPersistenceService {
@@ -129,6 +131,79 @@ void main() {
       runtime.removeListener(observeDelivery);
     }
   }
+
+  test('API 常驻记忆按会话所属 Agent 发送，并在每一轮核对来源与授权', () async {
+    providers.upsertProvider(OxProviderConfig(
+      id: 'local', name: '本机模型', endpoint: 'http://127.0.0.1:${server.port}/v1',
+      models: const ['local-model'], selectedModel: 'local-model',
+    ));
+    const agent = OxAgentSummary(id: 'archivist', name: '资料助手', providerId: 'local');
+    providers.upsertAgent(agent);
+    runtime.createSession('摘录', agentId: agent.id);
+    await sendAndWait('归档一本书');
+    final source = runtime.activeSessionId;
+    final turn = runtime.messages.last.id;
+    void add(String id, String content, {String owner = 'archivist',
+      OxMemoryLayer layer = OxMemoryLayer.l3, String session = '', String message = ''}) {
+      providers.memoryStore.upsert(OxMemoryRecord(
+        id: id, layer: layer, content: content, agentId: owner,
+        sourceSession: session, sourceTurnId: message,
+      ));
+    }
+    add('manual', '纸张选象牙白');
+    add('linked', '装订采用线装', session: source, message: turn);
+    add('missing', '已移除书签', session: source, message: 'missing');
+    add('lower', '稿纸背景图', layer: OxMemoryLayer.l2);
+    add('foreign', '另一人的印章', owner: 'ox');
+    runtime.createSession('下一本书', agentId: agent.id);
+    final chat = runtime.activeSessionId;
+    providers.setAgent('ox');
+    String system() => (requests['/v1/chat/completions']!.last['messages'] as List)
+        .firstWhere((message) => message['role'] == 'system')['content'] as String;
+    await sendAndWait('早上好');
+    expect(system(), contains('纸张选象牙白'));
+    expect(system(), contains('装订采用线装'));
+    for (final excluded in ['已移除书签', '稿纸背景图', '另一人的印章']) {
+      expect(system(), isNot(contains(excluded)));
+    }
+    runtime.switchSession(source);
+    runtime.deleteMessage(turn);
+    runtime.switchSession(chat);
+    await sendAndWait('今天的任务');
+    expect(system(), contains('纸张选象牙白'));
+    expect(system(), isNot(contains('装订采用线装')));
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.ask);
+    await sendAndWait('再来一本');
+    expect(system(), isNot(contains('纸张选象牙白')));
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+    expect(await providers.setPromptModuleEnabled('mod_memory', false), isTrue);
+    await sendAndWait('收尾');
+    expect(system(), isNot(contains('纸张选象牙白')));
+    expect(providers.memoryStore.recordsOf(agent.id), hasLength(4));
+  });
+
+  test('同一轮更换服务商地址或放宽权限后，新的常驻记忆从下一轮生效', () async {
+    final provider = OxProviderConfig(
+      id: 'reading', name: '图书馆', endpoint: 'http://127.0.0.1:${server.port}/v1',
+      models: const ['catalog'], selectedModel: 'catalog',
+    );
+    providers.upsertProvider(provider);
+    const agent = OxAgentSummary(id: 'library', name: '书库', providerId: 'reading');
+    providers.upsertAgent(agent);
+    providers.memoryStore.upsert(const OxMemoryRecord(
+      id: 'catalog', agentId: 'library', layer: OxMemoryLayer.l3, content: '书签用紫罗兰色',
+    ));
+    final earlier = providers.captureSystemPrompt(agent);
+    expect(earlier(agent), contains('书签用紫罗兰色'));
+    providers.upsertProvider(provider.copyWith(endpoint: 'https://other.invalid/v1'));
+    expect(earlier(agent), isNot(contains('书签用紫罗兰色')));
+    expect(providers.composeModularSystemPrompt(agent), contains('书签用紫罗兰色'));
+    providers.toolRegistry.setEnabled('memory_search', false);
+    final restricted = providers.captureSystemPrompt(agent);
+    providers.toolRegistry.setEnabled('memory_search', true);
+    expect(restricted(agent), isNot(contains('书签用紫罗兰色')));
+    expect(providers.composeModularSystemPrompt(agent), contains('书签用紫罗兰色'));
+  });
 
   test('API 系统消息与 Agent 预览一致，下一轮反映模块开关', () async {
     providers.upsertProvider(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -18,10 +19,12 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.providers,
     this.onOpenSource,
     this.onOpenTimeline,
+    this.sourceAvailable,
   });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final VoidCallback? onOpenTimeline;
+  final bool Function(OxMemoryRecord)? sourceAvailable;
 
   final void Function(String sessionId)? onJumpToSession;
   final OxAppProviders? providers;
@@ -263,6 +266,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
     final l2Count = all.where((r) => r.layer == OxMemoryLayer.l2).length;
     final l3Count = all.where((r) => r.layer == OxMemoryLayer.l3).length;
+    final core = _layerFilter == 'l3'
+        ? OxCoreMemory.select(_agentId, all, sourceAvailable: widget.sourceAvailable)
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -281,6 +287,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           onChanged: (v) => setState(() => _layerFilter = v),
         ),
         SizedBox(height: sp.md),
+        if (core != null) ...[
+          Text(
+            '预算内 ${core.entries.length}/${OxCoreMemory.maxEntries} 条 · '
+            '约 ${core.tokens}/${OxCoreMemory.maxTokens} token',
+            style: t.typography.bodyMuted,
+          ),
+          SizedBox(height: sp.sm),
+        ],
         if (records.isEmpty)
           OxCard(
             child: Padding(

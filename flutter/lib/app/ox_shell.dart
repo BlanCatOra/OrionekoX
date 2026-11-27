@@ -2515,6 +2515,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   Widget _memoryWorkbench() => MemoryWorkbenchPage(
     providers: widget.providers,
+    sourceAvailable: _chatRuntime.memorySourceAvailable,
     onOpenSource: _openMemorySource,
     onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
   );
@@ -2635,7 +2636,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
         );
       case OxSubRouteId.agentPersona:
-        return PersonaEditorPage(providers: widget.providers);
+        return PersonaEditorPage(
+          providers: widget.providers,
+          sourceAvailable: _chatRuntime.memorySourceAvailable,
+        );
       case OxSubRouteId.agentQuiz:
         return PersonalityQuizPage(providers: widget.providers);
       case OxSubRouteId.agentStats:

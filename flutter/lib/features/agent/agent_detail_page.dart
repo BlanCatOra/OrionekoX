@@ -369,6 +369,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   OxPageRoute<void>(
                     builder: (_) => PersonaEditorPage(
                       providers: providers,
+                      sourceAvailable: widget.runtime?.memorySourceAvailable,
                       agentId: targetAgentId,
                     ),
                   ),

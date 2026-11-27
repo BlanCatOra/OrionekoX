@@ -4,7 +4,7 @@ import 'dart:io' show FileSystemException;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
+    show TargetPlatform, defaultTargetPlatform, listEquals, mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
@@ -30,6 +30,7 @@ import 'package:orionekox/core/services/container/ox_container_service.dart';
 import 'package:orionekox/core/services/container/ox_platform_container_channel.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
@@ -1174,12 +1175,18 @@ class OxAppProviders extends ChangeNotifier {
   String composeModularSystemPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
-  }) => captureSystemPrompt(agent, keepDateVariable: keepDateVariable)(agent);
+    bool Function(OxMemoryRecord)? sourceAvailable,
+  }) => captureSystemPrompt(
+    agent,
+    keepDateVariable: keepDateVariable,
+    sourceAvailable: sourceAvailable,
+  )(agent);
 
-  /// 人设、模块和变量取发起时的值，工具说明按每次请求实际授权生成。
+  /// 人设和变量取发起时的值；每次请求前核对可用工具和常驻记忆。
   String Function(OxAgentSummary) captureSystemPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
+    bool Function(OxMemoryRecord)? sourceAvailable,
   }) {
     final variables = promptVariablesForAgent(agent);
     // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
@@ -1198,6 +1205,36 @@ class OxAppProviders extends ChangeNotifier {
     }
     final agentPrompt = agent.systemPrompt.trim();
     final usesLocalTools = !agentUsesHarness(agent);
+    bool memoryModuleEnabled() => _promptModules.any(
+      (module) => module.id == 'mod_memory' && module.builtIn && module.enabled,
+    );
+    bool canReadMemory(OxAgentSummary owner) {
+      final tool = toolRegistry.byName('memory_search');
+      return _builtinToolsEnabled &&
+          !agentUsesHarness(owner) &&
+          owner.allowsAppToolCalls &&
+          tool != null &&
+          tool.source == OxToolSource.builtin &&
+          tool.enabled &&
+          tool.policy == OxToolPolicy.auto &&
+          !tool.disabledFor(owner.disabledTools);
+    }
+    final initialProvider = resolveProviderForAgent(agent);
+    final includeCore = memoryModuleEnabled() && canReadMemory(agent);
+
+    bool sameDestination(OxAgentSummary current) {
+      final destination = resolveProviderForAgent(current);
+      if (identical(initialProvider, destination)) return true;
+      return initialProvider != null && destination != null &&
+          initialProvider.id == destination.id &&
+          initialProvider.endpoint == destination.endpoint &&
+          initialProvider.protocol == destination.protocol &&
+          initialProvider.authType == destination.authType &&
+          initialProvider.authHeaderName == destination.authHeaderName &&
+          initialProvider.apiKey == destination.apiKey &&
+          mapEquals(initialProvider.customHeaders, destination.customHeaders);
+    }
+
     return (current) {
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
       final tools = _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
@@ -1206,10 +1243,23 @@ class OxAppProviders extends ChangeNotifier {
       final hasDesktopTools = tools.any(
         (tool) => tool.source == OxToolSource.builtin && tool.name.startsWith('desk_'),
       );
+      var core = '';
+      if (includeCore && memoryModuleEnabled() &&
+          canReadMemory(current) && sameDestination(current)) {
+        try {
+          core = OxCoreMemory.select(
+            current.id, memoryStore.recordsForSharing(current.id),
+            sourceAvailable: sourceAvailable,
+          ).prompt;
+        } on OxMemoryStorageException {
+          // 事实源尚不可读时，本轮仍可使用人设与普通对话。
+        }
+      }
       return [
         for (final module in modules)
           if (!module.desktop || hasDesktopTools) module.text,
         if (agentPrompt.isNotEmpty) agentPrompt,
+        if (core.isNotEmpty) core,
         if (tools.isNotEmpty) buildAgentOxMdContext(current),
       ].join('\n\n');
     };

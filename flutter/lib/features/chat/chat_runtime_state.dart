@@ -1106,6 +1106,22 @@ class OxChatRuntimeController extends ChangeNotifier {
   List<OxChatMessage> messagesOf(String sessionId) =>
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
 
+  bool memorySourceAvailable(OxMemoryRecord record) {
+    if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
+      return sessions.where((session) =>
+          session.agentId == record.agentId &&
+          messagesOf(session.id).any((row) => row.id == record.sourceTurnId),
+      ).take(2).length == 1;
+    }
+    final session = sessions.where((s) => s.id == record.sourceSession).firstOrNull;
+    if (session == null) {
+      return record.sourceTurnId.isEmpty && !record.sourceSession.startsWith('s_');
+    }
+    return session.agentId == record.agentId &&
+        (record.sourceTurnId.isEmpty ||
+            messagesOf(session.id).any((row) => row.id == record.sourceTurnId));
+  }
+
   OxChatSessionMeta get activeSession => sessions.firstWhere(
     (s) => s.id == activeSessionId,
     orElse: () => sessions.first,
@@ -1617,7 +1633,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       prompt: effectivePrompt,
       model: model,
       historyMessages: history,
-      systemPrompt: providersState.captureSystemPrompt(agent),
+      systemPrompt: providersState.captureSystemPrompt(
+        agent, sourceAvailable: memorySourceAvailable,
+      ),
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: provider.timeoutSec,
@@ -1930,7 +1948,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           sessionId: originSessionId,
           scope: scope,
           query: prompt,
-          records: providersState.memoryStore.recordsForHarness(originAgentId),
+          records: providersState.memoryStore.recordsForSharing(originAgentId),
           allowedTurns: {
             for (final session in sessions)
               if (session.agentId == originAgentId &&

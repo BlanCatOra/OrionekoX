@@ -69,6 +69,41 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('L3 预算对应当前 Agent 的可用来源，选择层级后再显示用途', (tester) async {
+    for (final record in [
+      entry.copyWith(layer: OxMemoryLayer.l3, content: '甲乙丙'),
+      entry.copyWith(id: 'missing', layer: OxMemoryLayer.l3,
+          content: '已删来源', sourceSession: chat.activeSessionId, sourceTurnId: 'removed'),
+    ]) {
+      providers.memoryStore.upsert(record);
+    }
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(1.6)),
+        child: child!,
+      ),
+      home: MemoryWorkbenchPage(
+        providers: providers, sourceAvailable: chat.memorySourceAvailable,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('预算内'), findsNothing);
+    await tester.tap(find.text('L3 (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('预算内 1/20 条 · 约 3/2000 token'), findsOneWidget);
+    await tester.tap(find.text('甲乙丙'));
+    await tester.pumpAndSettle();
+    expect(find.text('可随此 Agent 的 API 对话发送。'), findsOneWidget);
+    await tester.tap(find.text('L2'));
+    await tester.pumpAndSettle();
+    expect(find.text('可随此 Agent 的 API 对话发送。'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('打开记忆后原 Agent 被归档，保存和删除均保留原资料', (tester) async {
     await editLibrary(tester);
     await tester.enterText(find.byType(TextField).first, '本次草稿');

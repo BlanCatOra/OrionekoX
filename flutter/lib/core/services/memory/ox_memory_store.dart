@@ -137,7 +137,7 @@ class OxMemoryStore {
   }
 
   /// 外发时重新核对事实源，避免沿用已删除的记录。
-  List<OxMemoryRecord> recordsForHarness(String agentId) {
+  List<OxMemoryRecord> recordsForSharing(String agentId) {
     _ensureLoaded();
     _refreshMarkdown();
     return recordsOf(agentId);

@@ -118,6 +118,13 @@ Future<bool> showMemoryEditor(
                         writeError = null;
                       }),
                     ),
+                    if (layer == OxMemoryLayer.l3) ...[
+                      SizedBox(height: sp.sm),
+                      Text(
+                        '可随此 Agent 的 API 对话发送。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ],
                     SizedBox(height: sp.md),
                     OxTextField(
                       label: '记忆内容',

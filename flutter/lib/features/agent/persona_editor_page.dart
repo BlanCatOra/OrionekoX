@@ -4,15 +4,17 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 编辑全局与 Agent 专用提示词模块，预览发送时的系统提示词。
 class PersonaEditorPage extends StatefulWidget {
-  const PersonaEditorPage({super.key, this.providers, this.agentId});
+  const PersonaEditorPage({super.key, this.providers, this.agentId, this.sourceAvailable});
 
   final OxAppProviders? providers;
   final String? agentId;
+  final bool Function(OxMemoryRecord)? sourceAvailable;
 
   @override
   State<PersonaEditorPage> createState() => _PersonaEditorPageState();
@@ -51,7 +53,9 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final p = widget.providers;
     final agent = _targetAgent;
     if (p != null) {
-      return agent == null ? '' : p.composeModularSystemPrompt(agent);
+      return agent == null ? '' : p.composeModularSystemPrompt(
+        agent, sourceAvailable: widget.sourceAvailable,
+      );
     }
     return _fallbackModules
         .where((m) => m.enabled && m.content.trim().isNotEmpty)
