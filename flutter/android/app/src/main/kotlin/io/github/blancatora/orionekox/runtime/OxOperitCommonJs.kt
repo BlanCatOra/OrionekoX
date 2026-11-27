@@ -1,5 +1,7 @@
 package io.github.blancatora.orionekox.runtime
 
+import org.json.JSONObject
+
 /** 工具与生命周期回调共享同一套包内 CommonJS 解析规则。 */
 internal object OxOperitCommonJs {
     val loader = """
@@ -55,4 +57,42 @@ internal object OxOperitCommonJs {
                 }
               }
     """.trimIndent()
+    fun registration(entry: String, source: String, methodName: String, hostApi: String = ""): String {
+        val method = JSONObject.quote(methodName)
+        return """
+          ${OxOperitCommonJs.loader}
+          const hooks = new Map();
+          let collecting = false;
+          const ignore = () => {};
+          const registrations = Object.create(null);
+          for (const name of [
+            '_m', 'registerToolboxUiModule', 'registerUiRoute', 'registerNavigationEntry',
+            'registerDesktopWidget', 'registerAppLifecycleHook', 'registerMessageProcessingPlugin',
+            'registerXmlRenderPlugin', 'registerInputMenuTogglePlugin', 'registerChatInputHook',
+            'registerChatViewHook', 'registerChatMessageHook', 'registerChatMessageMenuItem',
+            'registerChatRuntimeHook', 'registerToolLifecycleHook', 'registerPromptInputHook',
+            'registerPromptFinalizeHook', 'registerPromptHistoryHook', 'registerPromptEstimateHistoryHook', 'registerSystemPromptComposeHook',
+            'registerToolPromptComposeHook', 'registerPromptEstimateFinalizeHook', 'registerSummaryGenerateHook',
+            'registerAiProvider'
+          ]) registrations[name] = ignore;
+          registrations[$method] = spec => {
+            if (!collecting) return;
+            const id = typeof spec?.id === 'string' ? spec.id.trim() : '';
+            if (!id || typeof spec.function !== 'function') throw new Error('Invalid hook registration');
+            if (!hooks.has(id)) hooks.set(id, spec.function);
+          };
+          globalThis.ToolPkg = Object.freeze(registrations);
+          globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
+          const readEnv = globalThis.__oxReadEnv;
+          globalThis.getEnv = key => typeof key === 'string' ? readEnv(key) : '';
+          const readEvent = globalThis.__oxFinalizeEvent;
+          $hostApi
+          const main = load(${JSONObject.quote(entry)}, ${JSONObject.quote(source)}).exports;
+          if (main && owns(main, 'registerToolPkg') && typeof main.registerToolPkg === 'function') {
+            collecting = true;
+            try { await main.registerToolPkg(); }
+            finally { collecting = false; }
+          }
+        """.trimIndent()
+    }
 }

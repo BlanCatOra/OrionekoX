@@ -72,3 +72,9 @@ ToolPkg 子包可通过 `require('./helper')` 或 `require('../shared/units.json
 在 Android 上打开已安装的 ToolPkg，选择「对话预处理」和目标 Agent，开启所需的回调。使用 API 服务商聊天时，回调可读取本轮的对话文本，在发送前裁剪历史或调整正文与系统提示。聊天页保留完整记录。关闭开关后，下一次发送立即恢复原来的历史范围。每个 Agent 分别配置，替换工具包后需要重新选择。
 
 Ox 从归档的 `main` 加载 `registerPromptFinalizeHook`，依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。
+
+### 聊天插件菜单
+
+在 Android 聊天页打开右上角的「更多操作 → 聊天插件」。安装多个 ToolPkg 时，先选择要使用的包。菜单显示插件为当前会话提供的操作及其状态。例如，在「楼层限制器」中可以开关限制器，也可以点「调节楼层数」切换保留轮数。要让它处理某个 Agent 的发送历史，还需为该 Agent 开启「对话预处理」。
+
+Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送 `create` 和当前会话 ID，点击时向对应回调发送 `toggle` 及选项 ID。确认过的配置改动保存在该工具包的安装记录中，菜单随后从插件重新读取。

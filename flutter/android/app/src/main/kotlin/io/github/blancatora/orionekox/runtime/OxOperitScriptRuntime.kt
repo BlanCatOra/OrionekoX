@@ -39,6 +39,9 @@ class OxOperitScriptRuntime(private val context: Context) {
             "run" -> OxOperitScriptService.RUN_TOOL
             "discoverFinalize" -> OxOperitScriptService.DISCOVER_FINALIZE
             "runFinalize" -> OxOperitScriptService.RUN_FINALIZE
+            "discoverInputMenu" -> OxOperitInputMenu.DISCOVER
+            "createInputMenu" -> OxOperitInputMenu.CREATE
+            "toggleInputMenu" -> OxOperitInputMenu.TOGGLE
             else -> { result.notImplemented(); return }
         }
         val isHook = action != OxOperitScriptService.RUN_TOOL
@@ -48,7 +51,8 @@ class OxOperitScriptRuntime(private val context: Context) {
         val environment = call.argument<String>("environment") ?: "{}"
         val archive = call.argument<ByteArray>("archive")
         val entry = call.argument<String>("entry")
-        val maxArguments = if (isHook) OxOperitHookFiles.MAX_BYTES else OxOperitScriptService.MAX_JSON
+        val isMenu = OxOperitInputMenu.isMenu(action)
+        val maxArguments = if (isHook && !isMenu) OxOperitHookFiles.MAX_BYTES else OxOperitScriptService.MAX_JSON
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
             args.length > maxArguments || (!isHook && tool.length !in 1..64) ||
             environment.length > OxOperitScriptService.MAX_SOURCE
@@ -112,8 +116,9 @@ class OxOperitScriptRuntime(private val context: Context) {
                     val prepared = runCatching {
                         val modules = OxOperitModuleFiles.open(context.cacheDir, archive)
                         try {
+                            if (isMenu) modules.verifyInputMenu(requireNotNull(entry), source, action, args, environment)
                             CallFiles(modules, if (isHook) OxOperitHookFiles.open(context.cacheDir, args) else null)
-                        } catch (error: Exception) {
+                        } catch (error: Throwable) {
                             modules.close()
                             throw error
                         }

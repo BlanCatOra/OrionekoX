@@ -13,6 +13,27 @@ import org.junit.Test
 import org.mockito.Mockito.*
 
 class OxOperitScriptRuntimeTest {
+    @Test fun menuMethodsRequireAnArchiveBeforeBinding() {
+        val platform = mock(Looper::class.java)
+        val context = mock(Context::class.java)
+        mockStatic(Looper::class.java).use { loopers ->
+            loopers.`when`<Looper> { Looper.getMainLooper() }.thenReturn(platform)
+            loopers.`when`<Looper> { Looper.myLooper() }.thenReturn(platform)
+            mockConstruction(Handler::class.java) { handler, _ ->
+                `when`(handler.looper).thenReturn(platform)
+            }.use {
+                val runtime = OxOperitScriptRuntime(context)
+                for (method in listOf("discoverInputMenu", "createInputMenu", "toggleInputMenu")) {
+                    val result = mock(MethodChannel.Result::class.java)
+                    runtime.handle(MethodCall(method, mapOf("source" to "exports.a = 1;", "arguments" to "{}")), result)
+                    verify(result).error(eq("INVALID_SCRIPT"), anyString(), isNull())
+                    verifyNoMoreInteractions(result)
+                }
+                verifyNoInteractions(context)
+            }
+        }
+    }
+
     @Test fun platformQueueOwnsBindingAndReleaseCompletesOnlyOnce() {
         val platform = mock(Looper::class.java)
         val context = mock(Context::class.java)

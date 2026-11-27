@@ -3,6 +3,7 @@ package io.github.blancatora.orionekox.runtime
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -32,6 +33,9 @@ internal class OxOperitModuleFiles private constructor(
         reply.writeString(source)
         return true
     }
+
+    fun verifyInputMenu(entry: String, source: String, action: Int, arguments: String, environment: String) =
+        OxOperitMenuPackage.verify(zip, entry, source, action, arguments, JSONObject(environment))
 
     private fun read(path: String): String? {
         if (path.length > 384 || !isModulePath(path)) return null

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 
+part 'ox_operit_input_menu.dart';
+
 /// 同一轮复用已校验的安装包，每次回调在独立的脚本环境里运行。
 class OxOperitPromptModule {
   const OxOperitPromptModule(
@@ -51,21 +53,9 @@ class OxOperitPromptRunner {
     final bytes = await store.readSource(current);
     final main = await OxOperitToolPackageReader().readMainScript(bytes);
     if (main == null) return null;
-    final groups = <String, List<OxOperitEnvironmentField>>{};
-    for (final field in current.package.environment) {
-      (groups[field.name] ??= []).add(field);
-    }
-    // 主包可读自己的配置。子包同名项只有在主清单指定了同名项时才有唯一取值。
-    final fields = <String, OxOperitEnvironmentField>{};
-    for (final entry in groups.entries) {
-      final field = entry.value.length == 1
-          ? entry.value.single
-          : entry.value.where((f) => f.scope.isEmpty).firstOrNull;
-      if (field != null) fields[entry.key] = field;
-    }
     final env = await store.environmentForRun(
       current,
-      fields,
+      current.package.mainEnvironment,
       requireConfigured: false,
     );
     final module = OxOperitPromptModule(
@@ -82,7 +72,7 @@ class OxOperitPromptRunner {
   void ensureCurrent(OxOperitPromptModule module) {
     if (store.currentInstallation(module.installed).environmentRevision !=
         module.installed.environmentRevision) {
-      throw const FormatException('工具包配置已更改，请重新发送');
+      throw const FormatException('工具包配置已更改，请重试');
     }
   }
 
@@ -106,12 +96,12 @@ class OxOperitPromptRunner {
         'arguments': jsonEncode(event),
       });
       ensureCurrent(module);
-      if (json == null) throw const FormatException('预处理没有返回结果');
+      if (json == null) throw const FormatException('工具包没有返回结果');
       return jsonDecode(json);
     } on PlatformException catch (e) {
-      throw FormatException(e.message ?? '对话预处理失败');
+      throw FormatException(e.message ?? '工具包运行失败');
     } on MissingPluginException {
-      throw const FormatException('此设备缺少 Operit 预处理运行环境');
+      throw const FormatException('此设备缺少 Operit 运行环境');
     }
   }
 }

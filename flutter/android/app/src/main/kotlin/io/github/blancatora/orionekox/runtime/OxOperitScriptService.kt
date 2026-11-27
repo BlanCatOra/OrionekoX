@@ -37,7 +37,8 @@ class OxOperitScriptService : Service() {
     private val busy = AtomicBoolean(false)
     private val inbox = Messenger(Handler(Looper.getMainLooper()) { request ->
         val action = request.what
-        if (action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE) return@Handler false
+        if (action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
+            !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
         @Suppress("DEPRECATION")
@@ -130,8 +131,11 @@ class OxOperitScriptService : Service() {
                 if (action != RUN_TOOL) {
                     require(entry != null && hookOutput != null)
                     engine.function("__oxFinalizeEvent") { arguments }
-                    val script = OxOperitPromptFinalize.script(entry, source, action == DISCOVER_FINALIZE)
-                    val json = engine.evaluate<String>(script)
+                    val json = if (OxOperitInputMenu.isMenu(action)) {
+                        OxOperitInputMenu.evaluate(engine, entry, source, action, environment)
+                    } else {
+                        engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, action == DISCOVER_FINALIZE))
+                    }
                     OxOperitHookFiles.write(hookOutput, json)
                     return@withTimeout Bundle().apply { putBoolean("hookReady", true) }
                 }

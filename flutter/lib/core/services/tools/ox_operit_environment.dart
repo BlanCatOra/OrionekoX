@@ -47,8 +47,9 @@ extension OxOperitEnvironment on OxOperitPackageStore {
   /// 将改动与原包原子替换。用户打开表单或工具运行后发生的其它编辑会使旧版本失效。
   Future<void> saveEnvironment(
     OxInstalledOperitPackage snapshot,
-    Map<String, String> changes,
-  ) async {
+    Map<String, String> changes, {
+    void Function()? checkBeforeSave,
+  }) async {
     if (changes.isEmpty) return;
     final current = currentInstallation(snapshot);
     if (current.environmentRevision != snapshot.environmentRevision) {
@@ -99,6 +100,10 @@ extension OxOperitEnvironment on OxOperitPackageStore {
       replaceDigest: snapshot.sourceDigest,
       editing: snapshot,
       sealed: sealed,
+      confirmReplacement: checkBeforeSave == null ? null : (commit) async {
+        checkBeforeSave();
+        commit();
+      },
     );
   }
 }

@@ -59,6 +59,22 @@ class OxOperitToolPackage {
   final List<OxOperitTool> tools;
   final List<OxOperitEnvironmentField> environment;
 
+  Map<String, OxOperitEnvironmentField> get mainEnvironment {
+    final groups = <String, List<OxOperitEnvironmentField>>{};
+    for (final field in environment) {
+      (groups[field.name] ??= []).add(field);
+    }
+    // 主包可读自己的配置。子包同名项只有在主清单指定了同名项时才有唯一取值。
+    final fields = <String, OxOperitEnvironmentField>{};
+    for (final entry in groups.entries) {
+      final field = entry.value.length == 1
+          ? entry.value.single
+          : entry.value.where((f) => f.scope.isEmpty).firstOrNull;
+      if (field != null) fields[entry.key] = field;
+    }
+    return fields;
+  }
+
   Map<String, OxOperitEnvironmentField> environmentFor(String tool) {
     final scope = tool.contains(':') ? tool.split(':').first : '';
     return {
