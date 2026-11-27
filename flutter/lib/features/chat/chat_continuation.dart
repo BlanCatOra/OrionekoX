@@ -28,11 +28,13 @@ class OxDesktopHandoff {
   final OxDesktopTarget target;
   final OxHarnessContinuationPage page;
 
-  String get command {
+  String get command => terminalCommand();
+
+  String terminalCommand({bool live = false}) {
     final endpoint = Uri.parse(target.endpoint)
         .toString()
         .replaceAll("'", '%27');
-    final sync = page.supportsSync ? ' --sync' : '';
+    final sync = live && page.supportsLiveView ? ' --live-sync' : (page.supportsSync ? ' --sync' : '');
     return "python3 tools/ox-harness-bridge.py --chat '$endpoint' --resume ${page.bridge}$sync";
   }
 }

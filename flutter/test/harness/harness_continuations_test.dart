@@ -421,6 +421,22 @@ void main() {
     await expectLater(read(), invalid);
     expect((await record()).continuationAfter, 0);
   });
+  test('实时观看入口取自支持该功能的主机当前正在回复的一轮', () {
+    const code = 'ABCDEFGHIJKL';
+    OxHarnessContinuationPage page(String status, Object value, {bool enabled = true}) {
+      final row = {...turn(1, status: status), 'live_view': value};
+      return OxHarnessContinuationPage.fromJson(
+        {...receipt([row]), if (enabled) 'supports_live_view': true},
+        owner: owner, binding: host.config.memoryBinding, bridge: bridge,
+        nativeSession: native, harness: 'opencode', after: 0,
+      );
+    }
+    expect(page('running', code).turns.single.liveView, code);
+    expect(page('completed', code).turns.single.liveView, isNull);
+    expect(page('running', code, enabled: false).turns.single.liveView, isNull);
+    expect(page('running', 'invalid').turns.single.liveView, isNull);
+    expect(page('running', 12).nextAfter, 0);
+  });
   test('拒绝跨序号、错类型、无终帧、重复轮次以及超限正文', () {
     OxHarnessContinuationPage decode(Map<String, dynamic> r) =>
         OxHarnessContinuationPage.fromJson(

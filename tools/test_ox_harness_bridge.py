@@ -784,6 +784,54 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         with self.bridge.continuations.connection() as db:
             self.assertFalse(db.execute("SELECT 1 FROM turns WHERE sid=?", (sid,)).fetchone())
 
+    def test_terminal_live_link_is_directed_to_running_synced_turn_only(self):
+        for flags in (["--live-sync"], ["--sync", "--share"]):
+            with self.subTest(flags=flags):
+                sid = self.create()["session_id"]
+                other = self.create()["session_id"]
+                path = f"/v1/sessions/{sid}/continuations"
+                args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid, *flags])
+                issued, release = threading.Event(), threading.Event()
+                original_issue = self.bridge.issue_watch
+                original_turn = self.bridge.run_turn
+
+                def issue(*args):
+                    receipt = original_issue(*args)
+                    issued.set()
+                    return receipt
+
+                def gated(*args, **kwargs):
+                    release.wait(8)
+                    yield from original_turn(*args, **kwargs)
+
+                answer, status = io.StringIO(), io.StringIO()
+                with mock.patch.object(self.bridge, "issue_watch", issue), mock.patch.object(self.bridge, "run_turn", gated), concurrent.futures.ThreadPoolExecutor() as pool:
+                    client = pool.submit(bridge.chat_from_terminal, args, self.token, io.StringIO("书号"), answer, status)
+                    try:
+                        self.assertTrue(issued.wait(4))
+                        page = self.request("GET", path)[1]
+                        self.assertIs(page["supports_live_view"], True)
+                        row, = page["continuations"]
+                        self.assertEqual((row["status"], page["next_after"]), ("running", 0))
+                        self.assertFalse(self.request("GET", f"/v1/sessions/{other}/continuations")[1]["continuations"])
+                        if args.live_sync:
+                            code = row["live_view"]
+                            self.assertEqual(self.bridge.find_watch(code).id, row["turn_id"])
+                            turn = f"/v1/sessions/{sid}/turns/{row['turn_id']}"
+                            self.request("DELETE", turn + "/watch")
+                            self.assertNotIn("live_view", self.request("GET", path)[1]["continuations"][0])
+                        else:
+                            self.assertNotIn("live_view", row)
+                    finally:
+                        release.set()
+                    client.result(timeout=5)
+                final, = self.request("GET", path)[1]["continuations"]
+                self.assertNotIn("live_view", final)
+                self.assertEqual(final["assistant_text"], "fake:书号")
+                if args.live_sync:
+                    self.assertNotIn(code, status.getvalue())
+                    self.assertNotIn(code, json.dumps(self.bridge.registry.get(sid).to_json()))
+
     def test_continuation_retries_active_progress_and_stale_data(self):
         sid = self.create()["session_id"]
         path = f"/v1/sessions/{sid}/continuations"

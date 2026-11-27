@@ -154,7 +154,31 @@ class _ShareState extends State<_Share> {
 }
 
 class OxRemoteWatchSheet extends StatefulWidget {
-  const OxRemoteWatchSheet({super.key, required this.providers});
+  const OxRemoteWatchSheet({super.key, required this.providers}) : _link = null;
+
+  const OxRemoteWatchSheet._linked(this.providers, this._link);
+
+  final ({OxChatRuntimeController chat, OxDesktopTarget target, String code})? _link;
+
+  static Future<void> showDesktopTurn(
+    BuildContext context,
+    OxChatRuntimeController chat,
+    OxDesktopTarget target,
+    String code,
+  ) async {
+    final providers = chat.appProviders;
+    if (providers == null || chat.desktopTarget != target) return;
+    await OxSheet.show<void>(
+      context,
+      title: '电脑实时回复',
+      bodyHandlesScroll: true,
+      child: OxRemoteWatchSheet._linked(
+        providers,
+        (chat: chat, target: target, code: code),
+      ),
+    );
+  }
+
   final OxAppProviders providers;
   static Future<void> show(BuildContext context, OxAppProviders providers) =>
       OxSheet.show<void>(
@@ -179,15 +203,34 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   void initState() {
     super.initState();
     widget.providers.addListener(_checkSelection);
+    final link = widget._link;
+    if (link != null) {
+      link.chat.addListener(_checkSelection);
+      if (link.chat.desktopTarget == link.target) {
+        _agent = link.target.agent;
+        _binding = link.target.binding;
+        _code.text = link.code;
+        _start();
+      }
+    }
   }
 
   void _checkSelection() {
     if (!mounted) return;
+    final link = widget._link;
+    if (link != null && link.chat.desktopTarget != link.target) {
+      _discard();
+      _agent = null;
+      _notice = '本轮所属的对话已切换。';
+      setState(() {});
+      return;
+    }
     final selected = _agents.where((a) => a.id == _agent).firstOrNull;
+    final config = selected == null ? null : widget.providers.resolveHarnessConfig(selected);
     if (_agent != null &&
-        (selected == null ||
-            widget.providers.resolveHarnessConfig(selected).memoryBinding !=
-                _binding)) {
+        (config == null ||
+            config.memoryBinding != _binding ||
+            (_reader != null && config.token != _reader!.config.token))) {
       _discard();
       _agent = null;
       _binding = null;
@@ -218,7 +261,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
       setState(() => _notice = '请输入 12 位观看码（A–Z、2–7）。');
       return;
     }
-    FocusScope.of(context).unfocus();
+    if (widget._link == null) FocusScope.of(context).unfocus();
     final reader = OxRemoteWatchReader(
       widget.providers.harnessService,
       config,
@@ -233,6 +276,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
 
   @override
   void dispose() {
+    widget._link?.chat.removeListener(_checkSelection);
     widget.providers.removeListener(_checkSelection);
     _discard();
     _code.dispose();
@@ -248,7 +292,9 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) _reader?.close();
       },
-      child: reader == null
+      child: reader == null && widget._link != null
+          ? Text(_notice.isEmpty ? '本轮连接已更改。' : _notice, style: t.typography.body)
+          : reader == null
           ? SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

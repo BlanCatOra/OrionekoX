@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.19"
+BRIDGE_VERSION = "0.61.20"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2895,6 +2895,7 @@ class TurnReplay:
         self.listeners = 0
         self.watch_code = ""
         self.watch_expires = 0.0
+        self.link_live_view = False
         self.watchers = 0
         self.detached_at = time.monotonic()
         self.finished_at = None
@@ -3004,7 +3005,8 @@ class Bridge:
         text, turn_id, after = body.get("text"), body.get("turn_id"), body.get("after")
         if (not isinstance(text, str) or not text.strip() or not isinstance(turn_id, str)
                 or not re.fullmatch(r"[a-f0-9]{32}", turn_id) or type(after) is not int or not 0 <= after < 10**12
-                or set(body) - {"text", "turn_id", "after", "attachments", "interactive_permissions", "resume_event_stream"}):
+                or type(body.get("live_view", False)) is not bool
+                or set(body) - {"text", "turn_id", "after", "attachments", "interactive_permissions", "resume_event_stream", "live_view"}):
             raise ValueError("invalid terminal submission")
         attachments = body.get("attachments", [])
         if (not isinstance(attachments, list) or len(attachments) > MAX_UPLOAD_COUNT or
@@ -3049,6 +3051,7 @@ class Bridge:
                         raise SessionOperationError(409, "continuation_conflict", "turn ID already in use")
                     self.continuations.reserve(sid, after, turn_id, fingerprint, body["text"])
                     replay.id = turn_id
+                    replay.link_live_view = body.get("live_view", False)
                 key = (sid, replay.id)
                 self.replays[key] = replay
                 worker = threading.Thread(target=self._run_replay,
@@ -3076,6 +3079,19 @@ class Bridge:
                 self.replays.pop((sid, turn_id)).revoke_watch()
                 return None
             return result
+
+    def continuation_page(self, sess, after):
+        page = self.continuations.page(sess, after)
+        page["supports_live_view"] = True
+        for row in page["continuations"]:
+            if row["status"] != "running":
+                continue
+            replay = self.replay(sess.id, row["turn_id"])
+            if replay is not None and replay.link_live_view:
+                with replay.changed:
+                    if replay.watch_code and replay.can_watch(replay.watch_code):
+                        row["live_view"] = replay.watch_code
+        return page
 
     def issue_watch(self, sid, turn_id):
         replay = self.replay(sid, turn_id)
@@ -4168,7 +4184,7 @@ def terminal_sync_result(uri, token, sid, turn_id, after, reply):
     raise ValueError("本轮已由 Host 接收，完整事件无法重放，请核对原会话")
 
 
-def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=(), sync_after=None):
+def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=(), sync_after=None, live_view=False):
     sync_id = uuid.uuid4().hex if sync_after is not None else None
     route = f"/v1/sessions/{sid}/turns"
     turn = None
@@ -4185,6 +4201,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 submission = route
                 if sync_id:
                     body.update(turn_id=sync_id, after=sync_after)
+                    if live_view:
+                        body["live_view"] = True
                     submission = f"/v1/sessions/{sid}/continuations"
                 request = terminal_request(uri, token, "POST", submission, body)
             else:
@@ -4200,7 +4218,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                         raise ValueError("主机未确认轮次，请检查原会话")
                     if turn is None:
                         turn = received
-                        if share:
+                        if share or live_view:
                             try:
                                 grant = terminal_json(uri, token, "POST", f"{route}/{turn}/watch", {})
                                 code = grant.get("code")
@@ -4209,7 +4227,10 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                             except (ValueError, OSError, http.client.HTTPException):
                                 print("本轮观看码不可用，回复继续", file=status, flush=True)
                             else:
-                                print(f"观看码 {code}", file=status, flush=True)
+                                if share:
+                                    print(f"观看码 {code}", file=status, flush=True)
+                                if live_view:
+                                    print("可在 Ox 原对话中观看本轮", file=status, flush=True)
                     for event in terminal_events(response):
                         seq = event.get("event_seq")
                         if event.get("session_id") != sid or type(seq) is not int or seq != cursor + 1:
@@ -4284,7 +4305,7 @@ def chat_from_terminal(args, token, input_stream, output, status):
             pending_files = ()
             if files:
                 print(f"主机已确认 {len(files)} 个附件", file=status, flush=True)
-            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files, after)
+            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files, after, args.live_sync)
         if not interactive:
             return
 
@@ -4377,7 +4398,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "invalid continuation cursor"})
             else:
                 try:
-                    self.send_json(200, self.bridge.continuations.page(sess, int(after[1])))
+                    self.send_json(200, self.bridge.continuation_page(sess, int(after[1])))
                 except SessionOperationError as error:
                     self.send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
             return
@@ -4788,6 +4809,7 @@ def parse_args(argv=None):
     parser.add_argument("--harness", choices=[name for name in HARNESSES if name != "generic"], help="backend for a new terminal chat")
     parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
     parser.add_argument("--sync", action="store_true", help="hand off this terminal chat's submitted turns to its Ox session")
+    parser.add_argument("--live-sync", action="store_true", help="sync terminal turns and offer live viewing in the paired Ox conversation")
     parser.add_argument("--share", action="store_true", help="print a viewing code for each terminal chat turn")
     parser.add_argument("--attach", metavar="PATH", action="append", default=[],
                         help="attach a local file to the first submitted prompt (repeatable)")
@@ -4802,6 +4824,7 @@ def parse_args(argv=None):
                         help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    args.sync = args.sync or args.live_sync
     if (args.tailscale_address or args.connection_code == "tailscale") and (
             args.print_token or args.advertise_lan or args.opencode_acp):
         parser.error("Tailscale address lookup cannot be combined with --print-token, --advertise-lan or --opencode-acp")
@@ -4826,7 +4849,7 @@ def parse_args(argv=None):
         if args.resume or args.model or args.share or args.sync or args.attach:
             parser.error("--list-models accepts a backend and an optional working directory")
     elif args.harness or args.resume or args.model or args.share or args.sync or args.attach:
-        parser.error("--harness, --resume, --model, --share, --sync and --attach require --chat")
+        parser.error("--harness, --resume, --model, --share, --sync, --live-sync and --attach require --chat")
     else:
         args.workdir = str(Path(args.workdir or Path.home() / "orionekox-harness").expanduser())
     if not args.allow_root:

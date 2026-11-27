@@ -13,11 +13,13 @@ class OxHarnessContinuation {
     this.finishedAtMs,
     this.userText,
     this.assistantText,
+    this.liveView,
   );
 
   final int seq, createdAtMs;
   final int? finishedAtMs;
   final String turnId, status, userText, assistantText;
+  final String? liveView;
   bool get isTerminal => status != 'running';
 }
 
@@ -33,12 +35,13 @@ class OxHarnessContinuationPage {
     required this.nextAfter,
     required this.hasMore,
     required this.supportsSync,
+    this.supportsLiveView = false,
     required this.turns,
   });
 
   final String bridge, nativeSession;
   final int after, retainedAfter, nextAfter;
-  final bool hasMore, supportsSync;
+  final bool hasMore, supportsSync, supportsLiveView;
   final List<OxHarnessContinuation> turns;
   final String _owner, _binding;
   final Map<String, int> _digests;
@@ -190,6 +193,11 @@ class OxHarnessContinuationPage {
           !_fitsText(assistant)) {
         throw OxHarnessException('电脑接续轮次的顺序、状态、时间或正文无效。');
       }
+      final view = item['live_view'];
+      final liveView = status == 'running' && json['supports_live_view'] == true &&
+              view is String && view.length == 12 && RegExp(r'^[A-Z2-7]{12}$').hasMatch(view)
+          ? view
+          : null;
       final turn = OxHarnessContinuation._(
         seq,
         id,
@@ -198,6 +206,7 @@ class OxHarnessContinuationPage {
         finished == null ? null : (finished as int) * 1000,
         user,
         assistant,
+        liveView,
       );
       turns.add(turn);
       if (turn.isTerminal) {
@@ -220,6 +229,7 @@ class OxHarnessContinuationPage {
       nextAfter: next,
       hasMore: more,
       supportsSync: true,
+      supportsLiveView: json['supports_live_view'] == true,
       turns: List.unmodifiable(turns),
     );
   }

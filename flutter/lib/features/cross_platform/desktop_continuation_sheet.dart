@@ -10,6 +10,8 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'remote_watch_sheet.dart';
+
 Future<void> showDesktopContinuation(
   BuildContext context,
   OxChatRuntimeController chat,
@@ -34,6 +36,7 @@ class _DesktopSheetState extends State<_DesktopSheet> {
   OxDesktopHandoff? _handoff;
   String _notice = '';
   bool _busy = true;
+  bool _liveCommand = false;
 
   @override
   void initState() {
@@ -104,7 +107,7 @@ class _DesktopSheetState extends State<_DesktopSheet> {
   Future<void> _copy(OxDesktopHandoff handoff) async {
     if (widget.chat.desktopTarget != widget.target) return;
     try {
-      await Clipboard.setData(ClipboardData(text: handoff.command));
+      await Clipboard.setData(ClipboardData(text: handoff.terminalCommand(live: _liveCommand)));
       if (mounted) setState(() => _notice = '终端命令已复制');
     } catch (_) {
       if (mounted) setState(() => _notice = '请长按命令复制。');
@@ -141,9 +144,20 @@ class _DesktopSheetState extends State<_DesktopSheet> {
             ),
             if (handoff != null) ...[
               SizedBox(height: t.spacing.md),
-              SelectableText(handoff.command, style: t.typography.mono),
+              SelectableText(handoff.terminalCommand(live: _liveCommand), style: t.typography.mono),
               SizedBox(height: t.spacing.sm),
-              Text('在已配置主机令牌的电脑终端执行。', style: t.typography.bodyMuted),
+              if (page!.supportsLiveView)
+                OxListTile(
+                  title: '在命令中启用实时观看',
+                  trailing: OxSwitch(
+                    value: _liveCommand,
+                    semanticLabel: '在命令中启用实时观看',
+                    onChanged: (value) => setState(() => _liveCommand = value),
+                  ),
+                  onTap: () => setState(() => _liveCommand = !_liveCommand),
+                )
+              else
+                Text('在已配置主机令牌的电脑终端执行。', style: t.typography.bodyMuted),
               SizedBox(height: t.spacing.md),
               OxButton(
                 label: '复制终端命令',
@@ -151,8 +165,19 @@ class _DesktopSheetState extends State<_DesktopSheet> {
                 onPressed: () => _copy(handoff),
               ),
               SizedBox(height: t.spacing.md),
-              if (page!.supportsSync) ...[
-                if (running) Text('电脑正在回复', style: t.typography.body),
+              if (page.supportsSync) ...[
+                if (page.turns.lastOrNull?.liveView case final code?)
+                  OxButton(
+                    label: '观看电脑回复',
+                    icon: Icons.live_tv_outlined,
+                    onPressed: () async {
+                      await OxRemoteWatchSheet.showDesktopTurn(
+                        context, widget.chat, widget.target, code,
+                      );
+                      if (mounted) await _load();
+                    },
+                  )
+                else if (running) Text('电脑正在回复', style: t.typography.body),
                 if (omitted > 0)
                   Text('$omitted 轮未取得完整回复', style: t.typography.bodyMuted),
                 if (page.hasGap) ...[
@@ -244,9 +269,9 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
   OxHarnessCall? _call;
   OxDesktopTarget? _target;
   AppLifecycleState? _lifecycle;
-  ({OxDesktopTarget target, bool gap})? _notice;
+  ({OxDesktopTarget target, bool gap, String? liveView})? _notice;
 
-  void _setNotice(({OxDesktopTarget target, bool gap})? next) {
+  void _setNotice(({OxDesktopTarget target, bool gap, String? liveView})? next) {
     if (mounted && next != _notice) setState(() => _notice = next);
   }
 
@@ -306,12 +331,12 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
         return;
       }
       if (handoff.page.hasGap) {
-        _setNotice((target: target, gap: true));
+        _setNotice((target: target, gap: true, liveView: null));
         pollAgain = false;
         return;
       }
       final running = handoff.page.turns.any((turn) => !turn.isTerminal);
-      _setNotice(running ? (target: target, gap: false) : null);
+      _setNotice(running ? (target: target, gap: false, liveView: handoff.page.turns.last.liveView) : null);
       if (running) delay = const Duration(seconds: 2);
       if (handoff.page.nextAfter > handoff.page.after) {
         await widget.chat.importDesktopContinuation(handoff, automatic: true);
@@ -363,6 +388,16 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 onPressed: () => widget.review(notice.target),
+              )
+            : notice.liveView != null
+            ? OxButton(
+                label: '观看电脑回复',
+                icon: Icons.live_tv_outlined,
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: () => OxRemoteWatchSheet.showDesktopTurn(
+                  context, widget.chat, notice.target, notice.liveView!,
+                ),
               )
             : Semantics(
                 liveRegion: true,
