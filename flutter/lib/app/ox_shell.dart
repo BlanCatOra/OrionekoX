@@ -87,6 +87,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
@@ -145,6 +146,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
   bool _moreMenuOpen = false;
+  bool _choosingTerminalFolder = false;
   bool _desktopSheetOpen = false;
   Future<List<OxInstalledOperitPackage>>? _chatMenuPackages;
   bool _drawerRequestedOpen = false;
@@ -910,6 +912,49 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _selectDestination(OxV4NavDestination.terminal, openInitialTerminal: false);
     if (_terminalController.isPlatformSupported) {
       await _terminalController.createNewSession();
+    }
+  }
+
+  Future<void> _openTerminalInFolder() async {
+    if (_choosingTerminalFolder) return;
+    final router = widget.router;
+    final route = router.activeSubEntry;
+    var leftRoute = false;
+    void trackRoute() {
+      if (!identical(router.activeSubEntry, route)) leftRoute = true;
+    }
+    bool current() => mounted && !leftRoute && identical(widget.router, router) &&
+        _activeDestination == OxV4NavDestination.terminal;
+    _choosingTerminalFolder = true;
+    router.addListener(trackRoute);
+    String? folder;
+    try {
+      folder = await OxFilePickerService.pickDesktopArchive(directory: true);
+      if (folder == null || !current()) return;
+      if (!await _terminalController.restoreRunning()) {
+        if (current()) OxToast.show(context, '无法读取本机终端会话，请重试。', tone: OxToastTone.error);
+        return;
+      }
+      if (!current()) return;
+      final parts = folder.split('/').where((s) => s.isNotEmpty).toList();
+      var first = math.max(0, parts.length - 2);
+      var name = parts.isEmpty ? '/' : parts.sublist(first).join('/');
+      final names = _terminalController.sessions.map((session) => session.name).toSet();
+      while (first > 0 && names.contains(name)) {
+        name = parts.sublist(--first).join('/');
+      }
+      await _terminalController.createNewSession(name: name, cwd: folder);
+    } on Exception catch (error) {
+      if (!current()) return;
+      final message = switch (error) {
+        PlatformException(code: 'PTY_DIRECTORY') => '无法进入所选文件夹，请检查目录是否存在及访问权限。',
+        _ when folder == null => '无法打开本机文件夹选择器。',
+        _ => '未能在所选文件夹启动终端。',
+      };
+      OxToast.show(context, message, tone: OxToastTone.error);
+    } finally {
+      router.removeListener(trackRoute);
+      _choosingTerminalFolder = false;
     }
   }
 
@@ -2122,6 +2167,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             _createNewTerminal,
             icon: Icons.add_rounded,
           ),
+        if (defaultTargetPlatform == TargetPlatform.linux && _terminalController.isPlatformSupported)
+          _popoverMenuItem(t, '在本机文件夹中新建', '', itemFg,
+            _openTerminalInFolder, icon: Icons.create_new_folder_outlined),
         if (_terminalController.activeSession != null)
           _popoverMenuItem(
             t,

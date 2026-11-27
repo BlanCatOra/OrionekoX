@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [下载安装](https://github.com/BlanCatOra/OrionekoX/releases/latest) · [版本记录](CHANGELOG.md)
 
-OrionekoX 是一款本地优先的 Android AI Agent 客户端。在同一个聊天界面，你可以连接自己的模型服务，或使用手机 Ubuntu、电脑上已安装的 CLI 助手。对话、文件与记忆在设备上管理。
+OrionekoX 是一款本地优先的 AI Agent 客户端，提供 Android 安装包，也可从源码构建 Linux 桌面应用。在同一个聊天界面，你可以连接自己的模型服务，或使用手机 Ubuntu、电脑上已安装的 CLI 助手。对话、文件与记忆在设备上管理。
 
 ## 开始使用
 

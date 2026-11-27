@@ -129,8 +129,11 @@ void create(Terminals &terminals, FlMethodCall *call, FlValue *args,
   };
   g_autoptr(GError) error = nullptr;
   if (!session->start(shell, cwd, &error)) {
-    fl_method_call_respond_error(call, "SPAWN_FAILED", error->message, nullptr,
-                                 nullptr);
+    const bool directory_error =
+        g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_CHDIR);
+    fl_method_call_respond_error(
+        call, directory_error ? "PTY_DIRECTORY" : "SPAWN_FAILED",
+        error->message, nullptr, nullptr);
     return;
   }
   g_autoptr(FlValue) result = metadata(*session);

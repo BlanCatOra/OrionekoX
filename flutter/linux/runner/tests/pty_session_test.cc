@@ -143,7 +143,7 @@ void spawn_failure() {
   OxPtySession session(24, 80, 500);
   g_autoptr(GError) error = nullptr;
   g_assert_false(session.start("/bin/sh", "/dev/null", &error));
-  g_assert_nonnull(error);
+  g_assert_error(error, G_SPAWN_ERROR, G_SPAWN_ERROR_CHDIR);
   g_assert_cmpint(session.pid, ==, -1);
 }
 } // namespace

@@ -404,6 +404,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               _V4SessionTabChip(
                 label:
                     '${sessions[i].name}${sessions[i].occupiedByAgentName != null ? ' · ${sessions[i].occupiedByAgentName}' : ''}${sessions[i].alive ? '' : ' · 已退出'}',
+                folder: defaultTargetPlatform == TargetPlatform.linux ? sessions[i].cwd : '',
                 selected: i == _controller.activeIndex,
                 onTap: () => _controller.switchSession(i),
                 onLongPress: () => _renameSessionDialog(i, sessions[i].name),
@@ -1161,13 +1162,14 @@ class _V4DarkKeyButton extends StatelessWidget {
 class _V4SessionTabChip extends StatelessWidget {
   const _V4SessionTabChip({
     required this.label,
+    required this.folder,
     required this.selected,
     required this.onTap,
     required this.onClose,
     this.onLongPress,
   });
 
-  final String label;
+  final String label, folder;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onClose;
@@ -1192,13 +1194,17 @@ class _V4SessionTabChip extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             onLongPress: onLongPress,
-            child: Text(
-              label,
-              style: t.typography.mono.copyWith(
-                fontSize: t.typography.sp(11.5, max: 15.9),
-                color: selected
-                    ? const Color(0xFFF2E5D5)
-                    : const Color(0xFFB4AEA3),
+            child: Tooltip(
+              message: folder,
+              triggerMode: TooltipTriggerMode.manual,
+              child: Text(
+                label,
+                style: t.typography.mono.copyWith(
+                  fontSize: t.typography.sp(11.5, max: 15.9),
+                  color: selected
+                      ? const Color(0xFFF2E5D5)
+                      : const Color(0xFFB4AEA3),
+                ),
               ),
             ),
           ),

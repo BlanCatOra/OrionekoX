@@ -333,6 +333,7 @@ class OxTerminalController extends ChangeNotifier {
     _sessionSeq += 1;
     final id =
         'pty_${_native?.owner ?? 'main'}_${DateTime.now().microsecondsSinceEpoch}_$_sessionSeq';
+    final previous = activeSession?.id;
     final sessionShell = shell ?? defaultShell;
     final entry = OxPtySessionEntry(
       id: id,
@@ -377,6 +378,10 @@ class OxTerminalController extends ChangeNotifier {
       return entry;
     } catch (e) {
       if (_disposed || !_sessions.any((s) => s.id == id)) return null;
+      if (cwd != null && entry.pid < 0) {
+        _removeEntry(entry, fallback: previous);
+        rethrow;
+      }
       entry.alive = false;
       entry.errorMessage = '$e';
       notifyListeners();
@@ -431,6 +436,10 @@ class OxTerminalController extends ChangeNotifier {
     final target = _sessions[index];
     final closed = await _bridge.closeSession(target.id);
     if (_disposed || !closed) return false;
+    return _removeEntry(target);
+  }
+
+  bool _removeEntry(OxPtySessionEntry target, {String? fallback}) {
     final prevActiveId = activeSession?.id;
     final currentIdx = _sessions.indexWhere((s) => s.id == target.id);
     if (currentIdx < 0) return false;
@@ -442,7 +451,10 @@ class OxTerminalController extends ChangeNotifier {
       final keptIdx = _sessions.indexWhere((s) => s.id == prevActiveId);
       _activeIndex = keptIdx >= 0 ? keptIdx : 0;
     } else {
-      _activeIndex = currentIdx.clamp(0, _sessions.length - 1);
+      final preferred = _sessions.indexWhere((s) => s.id == fallback);
+      _activeIndex = preferred >= 0
+          ? preferred
+          : currentIdx.clamp(0, _sessions.length - 1);
       _renewInputBinding();
       unawaited(_remember(_sessions[_activeIndex]));
       unawaited(_refreshActiveFrame());
