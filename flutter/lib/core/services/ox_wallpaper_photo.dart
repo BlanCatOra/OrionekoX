@@ -22,7 +22,7 @@ class OxWallpaperPhoto {
   static const _maxAnimatedPixels = 64 * 1024 * 1024;
 
   static Future<OxWallpaperPhoto?> pick(OxFilePickerService picker) async {
-    final result = await picker.pickImages(allowMultiple: false);
+    final result = await picker.pickWallpaperSource();
     if (result.outcome == OxPickOutcome.cancelled &&
         (result.message == null || result.message!.isEmpty)) {
       return null;
@@ -34,18 +34,23 @@ class OxWallpaperPhoto {
       throw FormatException(result.message ?? '无法打开所选图片。');
     }
     final source = result.files.first;
-    final file = File(source.path);
-    if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
-      throw const FormatException('所选图片已不可读取。');
-    }
-    final builder = BytesBuilder(copy: false);
-    await for (final block in file.openRead(0, maxBytes + 1)) {
-      if (builder.length + block.length > maxBytes) {
-        throw const FormatException('壁纸图片不能超过 16 MiB。');
+    late final Uint8List bytes;
+    try {
+      final file = File(source.path);
+      if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
+        throw const FormatException('所选图片已不可读取。');
       }
-      builder.add(block);
+      final builder = BytesBuilder(copy: false);
+      await for (final block in file.openRead(0, maxBytes + 1)) {
+        if (builder.length + block.length > maxBytes) {
+          throw const FormatException('壁纸图片不能超过 16 MiB。');
+        }
+        builder.add(block);
+      }
+      bytes = builder.takeBytes().asUnmodifiableView();
+    } finally {
+      await source.releaseAfterRead?.call();
     }
-    final bytes = builder.takeBytes().asUnmodifiableView();
     await validate(bytes);
     return OxWallpaperPhoto._(source.path, source.name, bytes);
   }

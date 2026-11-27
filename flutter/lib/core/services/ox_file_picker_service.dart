@@ -16,11 +16,15 @@ class OxPickedFile {
     required this.path,
     required this.name,
     required this.sizeBytes,
+    this.releaseAfterRead,
   });
 
   final String path;
   final String name;
   final int sizeBytes;
+
+  /// 平台提供私有临时副本时，在读取结束后释放它。
+  final Future<void> Function()? releaseAfterRead;
 
   Future<String> readUtf8() async {
     var bytesRead = 0;
@@ -59,21 +63,46 @@ class OxFilePickerService {
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
+  Future<OxFilePickResult> pickWallpaperSource() =>
+      _useDesktopPicker ? pickImages() : _pickImages(wallpaper: true);
+
   Future<OxFilePickResult> pickImages({
     bool allowMultiple = false,
     bool avatar = false,
+  }) => _pickImages(allowMultiple: allowMultiple, avatar: avatar);
+
+  Future<OxFilePickResult> _pickImages({
+    bool allowMultiple = false,
+    bool avatar = false,
+    bool wallpaper = false,
   }) async {
     try {
       List<String>? paths;
+      String? displayName;
       try {
-        paths = await _channel.invokeListMethod<String>(
-          'pickImages',
-          <String, dynamic>{
-            'allowMultiple': allowMultiple,
-            if (avatar && !_useDesktopPicker) 'avatar': true,
-          },
-        );
+        if (wallpaper) {
+          final selected = await _channel.invokeMapMethod<String, String>(
+            'pickWallpaper',
+          );
+          if (selected != null) {
+            final path = selected['path'];
+            if (path == null || path.isEmpty) {
+              throw const FormatException('系统相册未返回图片。');
+            }
+            paths = [path];
+            displayName = selected['name'];
+          }
+        } else {
+          paths = await _channel.invokeListMethod<String>(
+            'pickImages',
+            <String, dynamic>{
+              'allowMultiple': allowMultiple,
+              if (avatar && !_useDesktopPicker) 'avatar': true,
+            },
+          );
+        }
       } on MissingPluginException {
+        if (wallpaper && !Platform.isAndroid) return await pickImages();
         if (!_useDesktopPicker) rethrow;
         final result = await Process.run('zenity', <String>[
           '--file-selection',
@@ -100,10 +129,15 @@ class OxFilePickerService {
       if (paths == null || paths.isEmpty) {
         return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
       }
-      final checked = _validatePaths(paths);
-      if (avatar && checked.outcome != OxPickOutcome.selected) {
+      final release = wallpaper ? _releasePhotoCopy : releaseAvatarSource;
+      final checked = _validatePaths(
+        paths,
+        displayName: displayName,
+        releaseAfterRead: wallpaper ? release : null,
+      );
+      if ((wallpaper || avatar) && checked.outcome != OxPickOutcome.selected) {
         for (final path in paths) {
-          await releaseAvatarSource(path);
+          await release(path);
         }
       }
       return checked;
@@ -139,6 +173,10 @@ class OxFilePickerService {
 
   Future<void> releaseAvatarSource(String path) async {
     if (_useDesktopPicker || !Platform.isAndroid) return;
+    await _releasePhotoCopy(path);
+  }
+
+  Future<void> _releasePhotoCopy(String path) async {
     try {
       await _channel.invokeMethod<void>('releaseAvatarSource', {'path': path});
     } on PlatformException {
@@ -204,7 +242,11 @@ class OxFilePickerService {
     }
   }
 
-  OxFilePickResult _validatePaths(List<String> paths) {
+  OxFilePickResult _validatePaths(
+    List<String> paths, {
+    String? displayName,
+    Future<void> Function(String)? releaseAfterRead,
+  }) {
     final picked = <OxPickedFile>[];
     for (final p in paths) {
       final file = File(p);
@@ -218,7 +260,10 @@ class OxFilePickerService {
       picked.add(
         OxPickedFile(
           path: p,
-          name: p.split(Platform.pathSeparator).last,
+          name: displayName ?? p.split(Platform.pathSeparator).last,
+          releaseAfterRead: releaseAfterRead == null
+              ? null
+              : () => releaseAfterRead(p),
           sizeBytes: size,
         ),
       );

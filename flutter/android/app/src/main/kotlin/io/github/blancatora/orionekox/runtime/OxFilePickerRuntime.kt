@@ -32,7 +32,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
-    private var pendingAvatar = false
+
+    private enum class TemporaryPhoto { AVATAR, WALLPAPER }
+    private var pendingPhoto: TemporaryPhoto? = null
     private var pendingOperitRoles = false
     private var pendingDocument: String? = null
     private var backupContents: String? = null
@@ -50,7 +52,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
-            "pickImages" -> pickImages(call, result)
+            "pickImages", "pickWallpaper" -> pickImages(call, result)
             "releaseAvatarSource" -> {
                 val path = call.argument<String>("path")
                 if (path != null) {
@@ -146,9 +148,13 @@ class OxFilePickerRuntime(private val activity: Activity) {
             result.error("ALREADY_PICKING", "已有选择器在进行中", null)
             return
         }
-        val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
+        val allowMultiple = call.method != "pickWallpaper" && call.argument<Boolean>("allowMultiple") == true
         pending = result
-        pendingAvatar = call.argument<Boolean>("avatar") == true
+        pendingPhoto = when {
+            call.method == "pickWallpaper" -> TemporaryPhoto.WALLPAPER
+            call.argument<Boolean>("avatar") == true -> TemporaryPhoto.AVATAR
+            else -> null
+        }
         // Android 13+ 优先唤起原生系统相册 Photo Picker，旧版回退至系统图库 ACTION_PICK
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES).apply {
@@ -179,7 +185,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 activity.startActivityForResult(fallback, requestCode)
             } catch (t: Throwable) {
                 pending = null
-                pendingAvatar = false
+                pendingPhoto = null
                 result.error(
                     "PICKER_UNAVAILABLE",
                     t.message ?: t.javaClass.simpleName,
@@ -278,15 +284,14 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val contents = backupContents
         backupContents = null
         pendingDocument = null
-        val avatar = pendingAvatar
-        pendingAvatar = false
+        val photo = pendingPhoto
+        pendingPhoto = null
         val operitRoles = pendingOperitRoles
         pending = null
         pendingOperitRoles = false
 
         if (resultCode != Activity.RESULT_OK || data == null) {
-            // 用户取消：返回空列表，Dart 侧映射成 cancelled。
-            result.success(if (document != null) null else emptyList<String>())
+            result.success(if (document != null || photo == TemporaryPhoto.WALLPAPER) null else emptyList<String>())
             return true
         }
 
@@ -339,7 +344,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             data.data?.let { uris.add(it) }
         }
         if (uris.isEmpty()) {
-            result.success(emptyList<String>())
+            result.success(if (photo == TemporaryPhoto.WALLPAPER) null else emptyList<String>())
             return true
         }
         if (operitRoles) {
@@ -351,12 +356,18 @@ class OxFilePickerRuntime(private val activity: Activity) {
         Thread({
             val files = mutableListOf<File>()
             try {
-                for (uri in if (avatar) uris.take(1) else uris) {
-                    files.add(copyToCache(uri, avatar))
+                for (uri in if (photo != null) uris.take(1) else uris) {
+                    files.add(copyToCache(uri, temporary = photo != null))
+                }
+                val payload = if (photo == TemporaryPhoto.WALLPAPER) {
+                    val name = displayName(uris.first())?.let { File(it).name }?.takeIf { it.isNotBlank() }
+                    mapOf("path" to files.single().absolutePath, "name" to (name ?: "自定义图片"))
+                } else {
+                    files.map { it.absolutePath }
                 }
                 activity.runOnUiThread {
                     pending = null
-                    result.success(files.map { it.absolutePath })
+                    result.success(payload)
                 }
             } catch (error: Exception) {
                 files.forEach { it.delete() }
@@ -425,8 +436,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         return target
     }
 
-    private fun copyToCache(uri: Uri, avatar: Boolean): File {
-        val target = if (avatar) {
+    private fun copyToCache(uri: Uri, temporary: Boolean): File {
+        val target = if (temporary) {
             val dir = prepareAvatarDirectory().apply { mkdirs() }
             File.createTempFile("photo-", ".tmp", dir)
         } else allocatePickedFile(uri)
