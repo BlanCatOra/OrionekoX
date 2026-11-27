@@ -63,6 +63,7 @@ void main() {
   late Completer<void> releaseIncrement, incrementSent;
   bool completed = false, running = false;
   bool withProgress = false, reconnect = false;
+  bool withRecent = false, recentDenied = false;
   late Completer<void> reattached;
 
   Map<String, dynamic> turn(int seq, String id, String user, String reply) => {
@@ -87,6 +88,8 @@ void main() {
     running = false;
     withProgress = false;
     reconnect = false;
+    withRecent = false;
+    recentDenied = false;
     reattached = Completer<void>();
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     agent = OxAgentSummary(
@@ -121,6 +124,11 @@ void main() {
           final body =
               jsonDecode(await utf8.decoder.bind(request).join()) as Map;
           expect(body['receipt'], receipt);
+          if (recentDenied) {
+            response.statusCode = HttpStatus.notFound;
+            response.write('{"ok":false,"code":"gui_share_unavailable"}');
+            break;
+          }
           final after = body['after'] as int;
           cursors.add(after);
           final head = withProgress ? 8 : 3;
@@ -174,6 +182,11 @@ void main() {
               )['seq'],
               'has_more': after == 0,
               'continuations': rows,
+              if (withRecent && after == 0)
+                'recent_messages': const [
+                  {'role': 'user', 'text': '电脑上的原提问'},
+                  {'role': 'assistant', 'text': '电脑上的原答复'},
+                ],
             }),
           );
         case '/project/v1/sessions/$share/gui-continuations':
@@ -390,16 +403,28 @@ void main() {
   });
 
   testWidgets('真实传输分页并流式接续，断线重试沿用同一提交', (tester) async {
+    withRecent = true;
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(360, 650);
+    tester.view.physicalSize = const Size(320, 650);
     addTearDown(tester.view.reset);
     await show(tester, OxHarnessService());
     final localCount = chat.sessions.length;
     expect(auth, isEmpty);
+    final recent = find.text('电脑最近消息 · 2 条');
+    expect(recent, findsNothing);
     running = true;
     await selectShare(tester);
     expect(cursors, [0, 1]);
     expect(find.text(title), findsOneWidget);
+    expect(recent, findsOneWidget);
+    expect(find.text('电脑上的原提问'), findsNothing);
+    await tester.ensureVisible(recent);
+    await tester.tap(recent);
+    await tester.pumpAndSettle();
+    expect(find.text('电脑上的原提问'), findsOneWidget);
+    expect(find.text('电脑上的原答复'), findsOneWidget);
+    await tester.tap(recent);
+    await tester.pumpAndSettle();
     await tester.enterText(composer(), input);
     await tester.pump();
     expect(tester.widget<OxIconButton>(iconButton('发送')).onPressed, isNull);
@@ -440,6 +465,7 @@ void main() {
     expect(cursors, [0, 1, 1, 3]);
     expect(auth, everyElement('Bearer $token'));
     expect(find.text(answer), findsOneWidget);
+    expect(recent, findsOneWidget);
     expect(tester.widget<EditableText>(composer()).controller.text, isEmpty);
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
@@ -447,6 +473,11 @@ void main() {
     expect(tester.takeException(), isNull);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
+    recentDenied = true;
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(recent, findsNothing);
+    expect(find.text('这条共享对话已结束，请回到列表。'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('关闭面板'));
     await tester.pumpAndSettle();
     expect(chat.sessions, hasLength(localCount));

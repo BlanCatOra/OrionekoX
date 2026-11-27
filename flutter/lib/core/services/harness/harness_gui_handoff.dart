@@ -1,5 +1,58 @@
 part of 'harness_transport.dart';
 
+typedef OxGuiRecentMessage = ({String role, String text});
+typedef OxGuiShareStatus = ({
+  String title,
+  int expiresIn,
+  int recentMessageCount,
+});
+
+const oxGuiRecentMessageLimit = 12;
+const oxGuiRecentMessageBytes = 24 * 1024;
+
+List<Map<String, String>> _guiRecentJson(Iterable<OxGuiRecentMessage> rows) => [
+  for (final row in rows) {'role': row.role, 'text': row.text},
+];
+
+int oxGuiRecentWireBytes(Iterable<OxGuiRecentMessage> rows) =>
+    utf8.encode(jsonEncode(_guiRecentJson(rows))).length;
+
+List<OxGuiRecentMessage> _readGuiRecent(Object? raw) {
+  if (raw == null) return const [];
+  if (raw is! List ||
+      raw.length > oxGuiRecentMessageLimit ||
+      raw.length.isOdd) {
+    throw const OxHarnessException('主机返回的最近消息无效。');
+  }
+  final rows = <OxGuiRecentMessage>[];
+  for (final (index, row) in raw.indexed) {
+    if (row case {'role': String role, 'text': String text}
+        when row.length == 2 &&
+            role == (index.isEven ? 'user' : 'assistant') &&
+            text.trim().isNotEmpty) {
+      rows.add((role: role, text: text));
+    } else {
+      throw const OxHarnessException('主机返回的最近消息无效。');
+    }
+  }
+  if (oxGuiRecentWireBytes(rows) > oxGuiRecentMessageBytes) {
+    throw const OxHarnessException('主机返回的最近消息超出长度上限。');
+  }
+  return List.unmodifiable(rows);
+}
+
+int _guiRecentCount(Object? raw) {
+  if (raw == null) return 0;
+  if (raw is int && raw >= 0 && raw <= oxGuiRecentMessageLimit && raw.isEven) {
+    return raw;
+  }
+  throw const OxHarnessException('主机返回的最近消息条数无效。');
+}
+
+class OxGuiShareAccessDenied extends OxHarnessException {
+  const OxGuiShareAccessDenied(super.message);
+}
+
 /// 已配对项目中临时开放的桌面对话。回执仅在当前连接的内存中使用。
 class OxGuiShare {
   const OxGuiShare({
@@ -10,10 +63,11 @@ class OxGuiShare {
     required this.receipt,
     required this.after,
     required this.expiresIn,
+    this.recentMessageCount = 0,
   });
 
   final String id, title, harness, model, receipt;
-  final int after, expiresIn;
+  final int after, expiresIn, recentMessageCount;
 
   static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
   static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -45,6 +99,7 @@ class OxGuiShare {
         receipt: receipt,
         after: after,
         expiresIn: expiresIn,
+        recentMessageCount: _guiRecentCount(raw['recent_message_count']),
       );
     }
     throw const OxHarnessException('主机返回的共享对话无效。');
@@ -58,11 +113,13 @@ class OxGuiHistoryPage {
     required this.retainedAfter,
     required this.hasMore,
     required this.turns,
+    this.recentMessages = const [],
   });
 
   final int after, nextAfter, retainedAfter;
   final bool hasMore;
   final List<OxHarnessContinuation> turns;
+  final List<OxGuiRecentMessage> recentMessages;
 }
 
 bool _validGuiCursor(int value) => value >= 0 && value < 1000000000000;
@@ -81,6 +138,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     String method, {
     Map<String, dynamic>? body,
     Map<String, String> headers = const {},
+    int maxBytes = OxHarnessTransport._maxBodyBytes,
     OxHarnessCall? call,
     void Function(String)? onConnection,
   }) async {
@@ -103,6 +161,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         requestReadTimeout,
         call: call,
         strict: true,
+        maxBytes: maxBytes,
       );
       if (response.statusCode != 200 && response.statusCode != 201) {
         throw _guiError(response.statusCode, raw);
@@ -129,15 +188,19 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     } on FormatException {
       // 网关可能返回普通文本。
     }
+    if (code == 'gui_share_unavailable') {
+      return const OxGuiShareAccessDenied('这条共享对话已结束，请回到列表。');
+    }
+    if (status == 401 || status == 403) {
+      return const OxGuiShareAccessDenied('请核对已配对的项目和设备凭据。');
+    }
     return OxHarnessException(switch (code) {
       'gui_sharing_inactive' => '请在「设备 → 从手机连接」开启此项目的共享。',
       'gui_session_not_ready' => '请在桌面的这条对话完成一轮消息后再试。',
-      'gui_share_unavailable' => '这条共享对话已结束，请回到列表。',
       'gui_share_limit' => '当前项目共享的对话已达上限。',
       'continuation_changed' => '主机已有更新，请刷新对话后再发送。',
       'session_busy' => '主机正在处理上一轮，请稍候。',
       _ => switch (status) {
-        401 || 403 => '请核对已配对的项目和设备凭据。',
         404 => '主机尚无可用的聊天接续入口。',
         409 => '当前会话已有更新或正在处理，请刷新后重试。',
         410 => '主机已接收此轮，请刷新查看保存的回复。',
@@ -174,6 +237,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required String nativeSession,
     required String? title,
     required OxHarnessCall call,
+    List<OxGuiRecentMessage> recentMessages = const [],
   }) async {
     if (!config.usesDesktop || !_ownerSession.hasMatch(bridge)) {
       throw const OxHarnessException('请选择已建立会话的本机项目。');
@@ -191,7 +255,13 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       config,
       '/v1/sessions/$bridge/gui-share',
       title == null ? 'DELETE' : 'POST',
-      body: title == null ? null : {'title': title},
+      body: title == null
+          ? null
+          : {
+              'title': title,
+              if (recentMessages.isNotEmpty)
+                'recent_messages': _guiRecentJson(recentMessages),
+            },
       call: call,
       onConnection: (binding) {
         if (connection != binding) {
@@ -202,7 +272,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     return title == null ? null : OxGuiShare.decode(data['session']);
   }
 
-  Future<({String title, int expiresIn})?> readGuiShareStatus(
+  Future<OxGuiShareStatus?> readGuiShareStatus(
     OxHarnessConnectionConfig config, {
     required String bridge,
     required String nativeSession,
@@ -239,7 +309,13 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
               title.length <= 240 &&
               expires > 0 &&
               expires <= 900 =>
-        (title: title, expiresIn: expires),
+        (
+          title: title,
+          expiresIn: expires,
+          recentMessageCount: _guiRecentCount(
+            (data['share'] as Map)['recent_message_count'],
+          ),
+        ),
       _ => throw const OxHarnessException('主机返回的共享状态无效。'),
     };
   }
@@ -286,6 +362,9 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       '/v1/sessions/${share.id}/gui-history',
       'POST',
       body: {'receipt': share.receipt, 'after': after},
+      maxBytes: after == 0
+          ? OxHarnessTransport._maxBodyBytes + oxGuiRecentMessageBytes + 256
+          : OxHarnessTransport._maxBodyBytes,
       call: call,
     );
     final head = data.remove('after');
@@ -311,6 +390,9 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       retainedAfter: page.retainedAfter,
       hasMore: page.hasMore,
       turns: page.turns,
+      recentMessages: after == 0
+          ? _readGuiRecent(data['recent_messages'])
+          : const [],
     );
   }
 

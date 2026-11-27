@@ -128,6 +128,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxDesktopTarget target, {
     required String? title,
     required OxHarnessCall call,
+    bool includeRecent = false,
   }) {
     if (target.endpoint != oxDesktopHarnessEndpoint) {
       throw const OxHarnessException('请选择本机项目中的对话。');
@@ -138,10 +139,62 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       expectedNative: target.native,
       title: title,
       call: call,
+      recentMessages: title != null && includeRecent
+          ? _recentDesktopMessages(target)
+          : const [],
     );
   }
 
-  Future<({String title, int expiresIn})?> readLocalGuiShareStatus(
+  List<OxGuiRecentMessage> _recentDesktopMessages(OxDesktopTarget target) {
+    bool eligible(OxChatMessage row) =>
+        row.deliveryState == 'sent' &&
+        row._activitySource == null &&
+        !row.fromTranscript &&
+        row.isModelHistory &&
+        !row.isLocalSummary &&
+        !row.inputSource.isBackground;
+
+    final rows = messagesOf(target.owner);
+    final questions = {
+      for (final row in rows)
+        if (row.isUser && eligible(row) && row._suppliedAttachmentCaption != false)
+          row.id: row,
+    };
+    final seen = <String>{};
+    final time = DateTime.now().millisecondsSinceEpoch;
+    var recent = <OxGuiRecentMessage>[];
+    for (final row in rows.reversed) {
+      if (row.isUser ||
+          !eligible(row) ||
+          row.backend != target.harness ||
+          row.nativeSession != target.native ||
+          row.remoteOrigin.isNotEmpty ||
+          row.awaitingSegmentCommit ||
+          (row.replySegments.isNotEmpty && row.replySegments.last.availableAt > time)) {
+        continue;
+      }
+      final question = questions[row.turnId];
+      if (question == null || !seen.add(question.id)) continue;
+      final userText = question.visibleTextAt(time);
+      final replyText = row.visibleTextAt(time);
+      if (userText.length + replyText.length > oxGuiRecentMessageBytes ||
+          userText.trim().isEmpty ||
+          replyText.trim().isEmpty) {
+        continue;
+      }
+      final candidate = <OxGuiRecentMessage>[
+        (role: 'user', text: userText),
+        (role: 'assistant', text: replyText),
+        ...recent,
+      ];
+      if (oxGuiRecentWireBytes(candidate) > oxGuiRecentMessageBytes) continue;
+      recent = candidate;
+      if (recent.length >= oxGuiRecentMessageLimit) break;
+    }
+    return recent;
+  }
+
+  Future<OxGuiShareStatus?> readLocalGuiShareStatus(
     OxDesktopTarget target, {required OxHarnessCall call}
   ) async {
     if (localDesktopTarget != target) {

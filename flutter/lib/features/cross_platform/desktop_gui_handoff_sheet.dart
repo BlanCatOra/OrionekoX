@@ -6,7 +6,12 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-typedef _GuiShareStatus = ({String title, DateTime expiresAt, Timer expiry});
+typedef _GuiShareStatus = ({
+  String title,
+  DateTime expiresAt,
+  int recentMessageCount,
+  Timer expiry,
+});
 
 /// 以原对话和项目连接为范围，保留 Host 已确认的短期共享状态。
 class OxDesktopGuiSharing extends ChangeNotifier {
@@ -16,18 +21,25 @@ class OxDesktopGuiSharing extends ChangeNotifier {
 
   bool isChanging(OxDesktopTarget target) => _changing.contains(target);
 
-  ({String title, DateTime expiresAt})? statusOf(OxDesktopTarget target) {
+  ({String title, DateTime expiresAt, int recentMessageCount})? statusOf(
+    OxDesktopTarget target,
+  ) {
     final share = _shares[target];
     if (share == null || !share.expiresAt.isAfter(DateTime.now())) return null;
-    return (title: share.title, expiresAt: share.expiresAt);
+    return (
+      title: share.title,
+      expiresAt: share.expiresAt,
+      recentMessageCount: share.recentMessageCount,
+    );
   }
 
-  void _remember(OxDesktopTarget target, String title, int expiresIn) {
+  void _remember(OxDesktopTarget target, OxGuiShareStatus? share) {
     _shares.remove(target)?.expiry.cancel();
-    if (expiresIn <= 0) return;
-    final lifetime = Duration(seconds: expiresIn);
+    if (share == null || share.expiresIn <= 0) return;
+    final lifetime = Duration(seconds: share.expiresIn);
     _shares[target] = (
-      title: title,
+      title: share.title,
+      recentMessageCount: share.recentMessageCount,
       expiresAt: DateTime.now().add(lifetime),
       expiry: Timer(lifetime, () {
         _shares.remove(target);
@@ -37,15 +49,17 @@ class OxDesktopGuiSharing extends ChangeNotifier {
   }
 
   Future<void> refresh(
-    OxChatRuntimeController chat, OxDesktopTarget target, OxHarnessCall call,
+    OxChatRuntimeController chat,
+    OxDesktopTarget target,
+    OxHarnessCall call,
   ) async {
     if (_disposed || !_changing.add(target)) return;
     notifyListeners();
     try {
       final share = await chat.readLocalGuiShareStatus(target, call: call);
-      if (!_disposed) _remember(target, share?.title ?? '', share?.expiresIn ?? 0);
+      if (!_disposed) _remember(target, share);
     } catch (_) {
-      if (!_disposed && !call.isCancelled) _remember(target, '', 0);
+      if (!_disposed && !call.isCancelled) _remember(target, null);
       rethrow;
     } finally {
       _changing.remove(target);
@@ -57,6 +71,7 @@ class OxDesktopGuiSharing extends ChangeNotifier {
     OxChatRuntimeController chat,
     OxDesktopTarget target, {
     required bool enabled,
+    bool includeRecent = false,
   }) async {
     if (_disposed || !_changing.add(target)) return;
     notifyListeners();
@@ -74,12 +89,22 @@ class OxDesktopGuiSharing extends ChangeNotifier {
         target,
         title: title,
         call: OxHarnessCall(),
+        includeRecent: includeRecent,
       );
       if (_disposed) return;
       if (enabled && share == null) {
         throw const OxHarnessException('主机未确认共享。');
       }
-      _remember(target, share?.title ?? '', share?.expiresIn ?? 0);
+      _remember(
+        target,
+        share == null
+            ? null
+            : (
+                title: share.title,
+                expiresIn: share.expiresIn,
+                recentMessageCount: share.recentMessageCount,
+              ),
+      );
     } finally {
       _changing.remove(target);
       if (!_disposed) notifyListeners();
@@ -127,6 +152,7 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
   OxHarnessCall? _reading;
   final _statusCall = OxHarnessCall();
   String? _notice;
+  bool _includeRecent = false;
 
   @override
   void initState() {
@@ -182,8 +208,14 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
         widget.chat,
         widget.target,
         enabled: enabled,
+        includeRecent: enabled && _includeRecent,
       );
-      if (mounted && !enabled) setState(() => _notice = '共享已停止。');
+      if (mounted) {
+        setState(() {
+          _includeRecent = false;
+          if (!enabled) _notice = '共享已停止。';
+        });
+      }
     } on OxHarnessException catch (error) {
       if (mounted) setState(() => _notice = error.message);
     } catch (_) {
@@ -280,6 +312,25 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
                   : '开启后，已配对的手机可以在 15 分钟内继续这条对话。',
               style: t.typography.body,
             ),
+            SizedBox(height: t.spacing.sm),
+            if (share == null)
+              OxListTile(
+                title: '随分享附上最近消息',
+                subtitle: '最多 12 条已完成问答消息，随本次共享到期。',
+                showDivider: false,
+                trailing: OxSwitch(
+                  value: _includeRecent,
+                  semanticLabel: '随分享附上最近消息',
+                  onChanged: changing
+                      ? null
+                      : (value) => setState(() => _includeRecent = value),
+                ),
+              )
+            else
+              Text(
+                '本次已附带 ${share.recentMessageCount} 条最近消息。',
+                style: t.typography.bodyMuted,
+              ),
             if (_notice case final notice?) ...[
               SizedBox(height: t.spacing.sm),
               Semantics(

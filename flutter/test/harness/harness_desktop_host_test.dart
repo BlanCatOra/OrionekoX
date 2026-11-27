@@ -310,7 +310,7 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(failures, isEmpty);
     expect(replies.single, '本机 项目 --session-id');
     final native = await desktop.nativeSessionOf('paper', source);
-    Future<({String title, int expiresIn})?> readStatus() =>
+    Future<OxGuiShareStatus?> readStatus() =>
         desktop.readGuiShareStatus(
           source,
           'paper',
@@ -329,18 +329,25 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     );
     final remote = source.copyWith(endpoint: endpoint.toString(), token: device.token);
     expect(await phone.listGuiShares(remote, call: OxHarnessCall()), isEmpty);
-    await desktop.shareGuiConversation(
+    const recent = [
+      (role: 'user', text: '桌面的可见提问'),
+      (role: 'assistant', text: '桌面的可见回复'),
+    ];
+    final offered = await desktop.shareGuiConversation(
       source,
       'paper',
       expectedNative: native,
       title: '工作台',
       call: OxHarnessCall(),
+      recentMessages: recent,
     );
+    expect(offered!.recentMessageCount, recent.length);
     final share = (await phone.listGuiShares(remote, call: OxHarnessCall())).single;
     expect(share.title, '工作台');
     final published = await readStatus();
     expect(published!.title, '工作台');
     expect(published.expiresIn, inInclusiveRange(1, 900));
+    expect(published.recentMessageCount, recent.length);
     expect(
       await desktop.readGuiShareStatus(
         source,
@@ -382,6 +389,7 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(resolutions, 2);
     final initial = await phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall());
     expect(initial.turns, isEmpty);
+    expect(initial.recentMessages, recent);
     final parts = <String>[];
     const turnId = '0123456789abcdef0123456789abcdef';
     Future<String> send() => phone.continueGuiShare(
@@ -400,6 +408,12 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     final history = await phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall());
     expect(history.turns.single.turnId, turnId);
     expect(history.turns.single.assistantText, '本机 项目 --resume');
+    expect(history.recentMessages, recent);
+    final incremental = await phone.readGuiHistory(
+      remote, share, after: history.nextAfter, call: OxHarnessCall(),
+    );
+    expect(incremental.turns, isEmpty);
+    expect(incremental.recentMessages, isEmpty);
     final imported = await desktop.readContinuations(source, 'paper', expectedNative: native);
     expect(imported.turns.single.userText, '手机接续');
     expect(imported.turns.single.assistantText, history.turns.single.assistantText);
@@ -413,6 +427,10 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(await readStatus(), isNull);
     expect(await phone.listGuiShares(remote, call: OxHarnessCall()), isEmpty);
     await expectLater(send(), throwsA(isA<OxHarnessException>()));
+    await expectLater(
+      phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall()),
+      throwsA(isA<OxGuiShareAccessDenied>()),
+    );
   }, skip: !Platform.isLinux);
 
   test('本机 CLI 浏览只读取当前项目，空目录使用 Host 工作区', () async {

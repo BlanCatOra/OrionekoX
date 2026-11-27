@@ -73,7 +73,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.37"
+BRIDGE_VERSION = "0.61.38"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4573,8 +4573,10 @@ class TurnReplay:
 class GuiShare:
     ttl = 15 * 60
     capacity = 8
+    recent_limit = 12
+    recent_bytes = 24 * 1024
 
-    def __init__(self, sess, binding, title, now):
+    def __init__(self, sess, binding, title, now, recent=()):
         self.alias = "oxg_" + secrets.token_hex(16)
         self.receipt = secrets.token_urlsafe(32)
         self.sid = sess.id
@@ -4583,10 +4585,28 @@ class GuiShare:
         self.model = sess.model
         self.title = title or CAPABILITIES[sess.harness]["label"]
         self.expires = now + self.ttl
+        self.recent = recent
+
+    @classmethod
+    def recent_snapshot(cls, raw):
+        if not isinstance(raw, list) or len(raw) > cls.recent_limit or len(raw) % 2:
+            raise ValueError("invalid recent GUI messages")
+        for index, row in enumerate(raw):
+            if (not isinstance(row, dict) or set(row) != {"role", "text"}
+                    or row["role"] != ("user" if index % 2 == 0 else "assistant")
+                    or not isinstance(row["text"], str) or not row["text"].strip()):
+                raise ValueError("invalid recent GUI message")
+        encoded = json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > cls.recent_bytes:
+            raise ValueError("recent GUI messages exceed byte limit")
+        return tuple((row["role"], row["text"]) for row in raw)
 
     def status(self, now):
         remaining = min(self.ttl, max(0, math.ceil(self.expires - now)))
-        return {"title": self.title, "expires_in": remaining}
+        status = {"title": self.title, "expires_in": remaining}
+        if self.recent:
+            status["recent_message_count"] = len(self.recent)
+        return status
 
     def public(self, after, now):
         return {"session_id": self.alias, **self.status(now),
@@ -4648,9 +4668,10 @@ class Bridge:
 
     def publish_gui_share(self, sid, body):
         title = body.get("title", "")
-        if (set(body) - {"title"} or not isinstance(title, str) or len(title) > 120
+        if (set(body) - {"title", "recent_messages"} or not isinstance(title, str) or len(title) > 120
                 or WORKSPACE_CONTROL.search(title)):
             raise ValueError("invalid GUI conversation title")
+        recent = GuiShare.recent_snapshot(body.get("recent_messages", []))
         with self.gui_share_lock:
             if not self.gui_sharing_enabled:
                 raise SessionOperationError(409, "gui_sharing_inactive", "start sharing this project first")
@@ -4663,7 +4684,7 @@ class Bridge:
                 previous = next((alias for alias, share in self.gui_shares.items() if share.sid == sid), None)
                 if previous is None and len(self.gui_shares) >= GuiShare.capacity:
                     raise SessionOperationError(409, "gui_share_limit", "too many GUI conversations are shared")
-                share = GuiShare(sess, binding, title.strip(), now)
+                share = GuiShare(sess, binding, title.strip(), now, recent=recent)
                 descriptor = self.gui_share_descriptor(share, now)
                 self.registry.restrict_gui_share(sess)
                 if previous is not None:
@@ -4722,6 +4743,8 @@ class Bridge:
             share, sess = self.checked_gui_share(alias, body["receipt"])
             page = self.continuations.page(sess, after, share=share)
             self.checked_gui_share(alias, body["receipt"])
+            if after == 0 and share.recent:
+                page["recent_messages"] = [{"role": role, "text": text} for role, text in share.recent]
             return page
 
     def start_gui_continuation(self, alias, body):
@@ -6535,7 +6558,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.gui_share_owner():
                     self.close_connection = True
                     raise SessionOperationError(403, "local_owner_required", "use the local Host owner credential")
-                session = self.bridge.publish_gui_share(publication[1], self.read_body(2048))
+                body = self.read_body(2048 + GuiShare.recent_bytes)
+                session = self.bridge.publish_gui_share(publication[1], body)
                 self.send_json(201, {"ok": True, "session": session})
                 return
             continuation = GUI_SHARED_SESSION_PATH.fullmatch(self.path)

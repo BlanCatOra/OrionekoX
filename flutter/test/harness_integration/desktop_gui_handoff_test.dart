@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/main.dart';
@@ -46,6 +47,8 @@ void main() {
     var projectShared = false, published = false, phoneSaved = false;
     var liveRunning = false, liveSaved = false;
     var opened = 0, revoked = 0;
+    var publishedRecentCount = 0;
+    var expectedRecent = <Map<String, String>>[];
     final cursors = <int>[];
     final requests = <String>[];
     final host = (await tester.runAsync(
@@ -114,7 +117,12 @@ void main() {
             reply.write(jsonEncode({
               'ok': true,
               'share': projectShared && published
-                  ? {'title': '已核对的周报', 'expires_in': 80}
+                  ? {
+                      'title': '已核对的周报',
+                      'expires_in': 80,
+                      if (publishedRecentCount > 0)
+                        'recent_message_count': publishedRecentCount,
+                    }
                   : null,
             }));
           } else if (request.method == 'DELETE') {
@@ -126,7 +134,11 @@ void main() {
             reply.write('{"ok":false,"code":"gui_sharing_inactive"}');
           } else {
             expect(request.method, 'POST');
-            expect(jsonDecode(raw), {'title': '项目周报'});
+            expect(jsonDecode(raw), {
+              'title': '项目周报',
+              if (expectedRecent.isNotEmpty) 'recent_messages': expectedRecent,
+            });
+            publishedRecentCount = expectedRecent.length;
             opened++;
             published = true;
             reply.write(
@@ -140,6 +152,8 @@ void main() {
                   'receipt': shareReceipt,
                   'after': 0,
                   'expires_in': 90,
+                  if (publishedRecentCount > 0)
+                    'recent_message_count': publishedRecentCount,
                 },
               }),
             );
@@ -287,10 +301,16 @@ void main() {
     }
 
     await openHandoff();
+    final recentSwitch = find.byWidgetPredicate(
+      (widget) => widget is OxSwitch &&
+          widget.semanticLabel == '随分享附上最近消息',
+    );
+    expect(tester.widget<OxSwitch>(recentSwitch).value, isFalse);
     await pressAndWait('开启 15 分钟共享', find.text('请在「设备 → 从手机连接」开启此项目的共享。'));
     expect(opened, 0);
     projectShared = true;
     await pressAndWait('开启 15 分钟共享', find.text('停止共享'));
+    expect(find.text('本次已附带 0 条最近消息。'), findsOneWidget);
     expect(find.textContaining('「已核对的周报」已共享'), findsOneWidget);
     expect(opened, 1);
     await closeHandoff();
@@ -318,8 +338,58 @@ void main() {
     expect(find.text('停止共享'), findsNothing);
     expect(find.text('开启 15 分钟共享'), findsOneWidget);
     projectShared = true;
+    void addDesktopTurn(
+      String id,
+      String question,
+      String answer, {
+      OxChatInputSource source = OxChatInputSource.chat,
+      bool notVisible = false,
+    }) {
+      chat.messages.addAll([
+        OxChatMessage(
+          id: 'question-$id',
+          isUser: true,
+          text: question,
+          inputSource: source,
+        ),
+        OxChatMessage(
+          id: 'reply-$id',
+          isUser: false,
+          text: answer,
+          rawMarkdown: '内部原稿',
+          thinkingText: '内部思考',
+          turnId: 'question-$id',
+          nativeSession: native,
+          backend: 'pi',
+        )..awaitingSegmentCommit = notVisible,
+      ]);
+    }
+    for (var i = 1; i <= 7; i++) {
+      addDesktopTurn('$i', '桌面提问 $i', '桌面答复 $i');
+    }
+    addDesktopTurn('too-large', '超出预算', '字' * 8192);
+    addDesktopTurn(
+      'background', '后台问题', '后台答复',
+      source: OxChatInputSource.workflow,
+    );
+    addDesktopTurn('not-yet-visible', '仍未展示', '待显示正文', notVisible: true);
+    expectedRecent = [
+      for (var i = 2; i <= 7; i++) ...[
+        {'role': 'user', 'text': '桌面提问 $i'},
+        {'role': 'assistant', 'text': '桌面答复 $i'},
+      ],
+    ];
+    await tester.ensureVisible(recentSwitch);
+    await tester.tap(recentSwitch);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxSwitch>(recentSwitch).value, isTrue);
     await pressAndWait('开启 15 分钟共享', find.text('停止共享'));
+    expect(find.text('本次已附带 12 条最近消息。'), findsOneWidget);
+    await closeHandoff();
+    await openHandoff();
+    expect(find.text('本次已附带 12 条最近消息。'), findsOneWidget);
     await pressAndWait('停止共享', find.text('共享已停止。'));
+    expect(tester.widget<OxSwitch>(recentSwitch).value, isFalse);
     expect(revoked, 1);
     await closeHandoff();
     chat.createSession('另一条对话', agentId: project.id);

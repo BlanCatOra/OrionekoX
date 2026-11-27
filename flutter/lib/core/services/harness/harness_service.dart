@@ -182,6 +182,7 @@ class OxHarnessService {
     required String expectedNative,
     required String? title,
     required OxHarnessCall call,
+    List<OxGuiRecentMessage> recentMessages = const [],
   }) async {
     final record = await _sessions.read(owner, config);
     call.throwIfCancelled();
@@ -190,10 +191,11 @@ class OxHarnessService {
     }
     return _transport.publishGuiShare(
       config, bridge: record.bridge, nativeSession: expectedNative, title: title, call: call,
+      recentMessages: recentMessages,
     );
   }
 
-  Future<({String title, int expiresIn})?> readGuiShareStatus(
+  Future<OxGuiShareStatus?> readGuiShareStatus(
     OxHarnessConnectionConfig config,
     String owner, {
     required String expectedNative,

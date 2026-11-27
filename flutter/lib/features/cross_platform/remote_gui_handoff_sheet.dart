@@ -47,6 +47,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   List<OxGuiShare>? _shares;
   OxGuiShare? _share;
   List<OxHarnessContinuation> _turns = const [];
+  List<OxGuiRecentMessage> _recentMessages = const [];
+  Timer? _recentExpiry;
+  bool _recentOpen = false;
   int _nextAfter = 0;
   int? _sendAfter;
   OxGuiHandoffSubmission? _submission;
@@ -87,6 +90,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     widget.providers.removeListener(_configurationChanged);
     _flushDraft();
     _detach();
+    _clearRecent();
     _input.dispose();
     _timeline.dispose();
     super.dispose();
@@ -97,6 +101,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _flushDraft(report: true);
+    } else if (state == AppLifecycleState.resumed &&
+        _recentMessages.isNotEmpty &&
+        _draftUntil?.isAfter(DateTime.now()) != true) {
+      setState(_clearRecent);
     }
   }
 
@@ -148,6 +156,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _draftUntil = null;
     _draftChanged = false;
     _turns = const [];
+    _clearRecent();
     _nextAfter = 0;
     _sendAfter = null;
     _following = true;
@@ -155,6 +164,26 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _clearSubmission();
     _input.clear();
     _notice = null;
+  }
+
+  void _clearRecent() {
+    _recentExpiry?.cancel();
+    _recentExpiry = null;
+    _recentMessages = const [];
+    _recentOpen = false;
+  }
+
+  void _showRecent(List<OxGuiRecentMessage> rows) {
+    final remaining = _draftUntil?.difference(DateTime.now()) ?? Duration.zero;
+    if (rows.isEmpty || remaining <= Duration.zero) {
+      _clearRecent();
+      return;
+    }
+    _recentExpiry?.cancel();
+    _recentMessages = rows;
+    _recentExpiry = Timer(remaining, () {
+      if (mounted) setState(_clearRecent);
+    });
   }
 
   void _showShareList() {
@@ -283,10 +312,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       await request(config, call);
     } on Exception catch (error) {
       if (_current(call)) {
-        setState(
-          () =>
-              _notice = error is OxHarnessException ? error.message : fallback,
-        );
+        setState(() {
+          if (error is OxGuiShareAccessDenied) _clearRecent();
+          _notice = error is OxHarnessException ? error.message : fallback;
+        });
       }
     } finally {
       if (_current(call)) setState(() => _call = null);
@@ -376,6 +405,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     required int after,
   }) async {
     var cursor = after;
+    List<OxGuiRecentMessage>? recent;
     final turns = _turns.where((turn) => turn.seq <= after).toList();
     while (_current(call)) {
       final page = await widget.providers.harnessService.readGuiHistory(
@@ -385,6 +415,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         call: call,
       );
       if (!_current(call)) return;
+      if (cursor == 0) recent = page.recentMessages;
       if (page.hasMore && page.nextAfter <= cursor) {
         throw OxHarnessException('电脑聊天的历史游标无效，请刷新历史。');
       }
@@ -396,6 +427,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       }
       setState(() {
         _turns = turns;
+        if (recent case final rows?) _showRecent(rows);
         _nextAfter = page.nextAfter;
         _sendAfter = _remoteRunning ? null : page.after;
         _reconcileSubmission(page);
@@ -480,6 +512,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       });
       try {
         await _readHistory(config, share, call, after: submission.after);
+      } on OxGuiShareAccessDenied {
+        rethrow;
       } on Exception {
         throw OxHarnessException('电脑已完成回复，请刷新历史后继续。');
       }
@@ -598,7 +632,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       if (_turns.isEmpty && submission == null && _sendAfter != null)
         _status(context, '本次分享还没有接续记录。'),
     ];
-    final heading = Row(
+    final titleRow = Row(
       children: [
         OxIconButton(
           icon: Icons.arrow_back_rounded,
@@ -670,6 +704,14 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         final compact =
             bounds.maxHeight < 340 ||
             MediaQuery.textScalerOf(context).scale(16) > 22;
+        final heading = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            titleRow,
+            if (_recentMessages.isNotEmpty)
+              _recentHistory(context, bounds.maxHeight),
+          ],
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -708,6 +750,30 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           ],
         );
       },
+    );
+  }
+
+  Widget _recentHistory(BuildContext context, double height) {
+    final t = OxThemeScope.of(context);
+    return OxElasticAccordion(
+      title: '电脑最近消息 · ${_recentMessages.length} 条',
+      expanded: _recentOpen,
+      onToggle: () => setState(() => _recentOpen = !_recentOpen),
+      titleStyle: t.typography.label,
+      chevronColor: t.colors.contentSecondary,
+      headerPadding: EdgeInsets.symmetric(vertical: t.spacing.sm),
+      bodyPadding: EdgeInsets.only(bottom: t.spacing.sm),
+      body: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: min(180.0, height * 0.35)),
+        child: ListView(
+          primary: false,
+          shrinkWrap: true,
+          children: [
+            for (final row in _recentMessages)
+              _message(context, row.role == 'user' ? '桌面提问' : '桌面回复', row.text),
+          ],
+        ),
+      ),
     );
   }
 

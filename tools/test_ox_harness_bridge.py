@@ -836,17 +836,27 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(owner("POST", desk_history, private)[0], 200)
         _, viewing = owner("POST", f"{sid}/turns/{desktop_turn}/watch")
 
-        status, published = owner("POST", publication, {"title": "研发对话"})
+        recent = [{"role": "user", "text": "桌面可见的原问"},
+                  {"role": "assistant", "text": "桌面可见的原答"}]
+        for invalid in ([recent[1], recent[0]],
+                        [{**recent[0], "path": "/not-for-share"}, recent[1]],
+                        [*recent] * 7,
+                        [{**recent[0], "text": "字" * 8192}, recent[1]]):
+            self.assertEqual(owner("POST", publication, {"recent_messages": invalid})[0], 400)
+        status, published = owner("POST", publication, {"title": "研发对话", "recent_messages": recent})
         self.assertEqual(status, 201)
         share = published["session"]
-        self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after", "expires_in"})
+        self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after",
+                                      "expires_in", "recent_message_count"})
+        self.assertEqual(share["recent_message_count"], 2)
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
         alias, receipt = share["session_id"], share["receipt"]
         owner_status = owner("GET", publication, headers={"X-Ox-Expected-Native-Session": real_id})[1]
         self.assertEqual(set(owner_status), {"ok", "share"})
         self.assertTrue(owner_status["ok"])
-        self.assertEqual(set(owner_status["share"]), {"title", "expires_in"})
+        self.assertEqual(set(owner_status["share"]), {"title", "expires_in", "recent_message_count"})
+        self.assertEqual(owner_status["share"]["recent_message_count"], 2)
         self.assertEqual(owner_status["share"]["title"], "研发对话")
         self.assertTrue(0 < owner_status["share"]["expires_in"] <= 900)
         self.assertEqual(owner("GET", publication, headers={"X-Ox-Expected-Native-Session": "other-native"})[1],
@@ -871,8 +881,10 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(owner("POST", history, {"receipt": receipt, "after": 0})[0], 403)
         _, empty = phone("POST", history, {"receipt": receipt, "after": 0})
         self.assertEqual(empty, {"ok": True, "session_id": alias, "harness": "fake", "after": 1,
-                                 "retained_after": 1, "next_after": 1, "has_more": False, "continuations": []})
+                                 "retained_after": 1, "next_after": 1, "has_more": False,
+                                 "continuations": [], "recent_messages": recent})
         self.assertEqual(phone("POST", history, {"receipt": "0" * 43, "after": 0})[1]["code"], "gui_share_unavailable")
+        self.assertNotIn("recent_messages", phone("POST", history, {"receipt": receipt, "after": 1})[1])
         turn = bridge.uuid.uuid4().hex
         prompt = {"receipt": receipt, "text": "手机继续第一轮", "turn_id": turn, "after": 1}
         for field in ("cwd", "model", "agent", "system", "permission_mode", "terminal_sync"):
@@ -901,10 +913,13 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual([(row["seq"], row["status"], row["assistant_text"]) for row in page["continuations"]],
                          [(2, "completed", "fake:手机继续第一轮"), (4, "completed", "fake:手机继续第二轮")])
         self.assertNotIn("仅本机", json.dumps(page, ensure_ascii=False))
+        self.assertEqual(page["recent_messages"], recent)
         _, owner_page = owner("GET", desk_history)
+        self.assertNotIn("recent_messages", owner_page)
         self.assertEqual([row["seq"] for row in owner_page["continuations"]], [1, 2, 3, 4])
         self.assertEqual(owner_page["continuations"][1], page["continuations"][0])
         original, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertNotIn("桌面可见", json.dumps(original, ensure_ascii=False))
         self.assertEqual({key: original[key] for key in config}, config)
         self.assertEqual((original["cwd"], original["native"], original["terminal_sync"], original["turn_count"]),
                          (str(self.work), real_id, False, 5))
@@ -913,7 +928,9 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertNotEqual(replacement["session_id"], alias)
         self.assertEqual(phone("POST", history, {"receipt": receipt, "after": 0})[0], 404)
         new_history = f"/v1/sessions/{replacement['session_id']}/gui-history"
-        self.assertEqual(phone("POST", new_history, {"receipt": replacement["receipt"], "after": 0})[1]["continuations"], [])
+        new_page = phone("POST", new_history, {"receipt": replacement["receipt"], "after": 0})[1]
+        self.assertEqual(new_page["continuations"], [])
+        self.assertNotIn("recent_messages", new_page)
         self.assertEqual(owner("DELETE", publication), (200, {"ok": True}))
         self.assertEqual(owner("GET", publication), (200, empty_status))
         self.assertEqual(phone("GET", "/v1/gui-shares")[1]["sessions"], [])
@@ -1782,7 +1799,9 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
             self.bridge.publish_gui_share(terminal, {})
         self.assertEqual(denied.exception.code, "gui_session_not_ready")
         with mock.patch.object(bridge.GuiShare, "capacity", 1):
-            previous = self.bridge.publish_gui_share(first, {})
+            previous = self.bridge.publish_gui_share(first, {"recent_messages": [
+                {"role": "user", "text": "原问题"}, {"role": "assistant", "text": "原答复"}
+            ]})
             with self.assertRaises(bridge.SessionOperationError) as full:
                 self.bridge.publish_gui_share(second, {})
             self.assertEqual(full.exception.code, "gui_share_limit")
