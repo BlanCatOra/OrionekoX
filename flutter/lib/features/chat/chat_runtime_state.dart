@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -18,6 +19,8 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+
+export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
 
 part 'chat_desktop_pet.dart';
 
@@ -49,8 +52,6 @@ class _HarnessPendingApproval {
 enum OxStreamPhase { idle, streaming, reconnecting, error }
 
 enum OxAttachmentKind { image, file, audio }
-
-enum OxExportFormat { markdown, json }
 
 @immutable
 class OxChatAttachment {
@@ -5451,33 +5452,22 @@ class OxChatRuntimeController extends ChangeNotifier {
     highlightMessage(msgId);
   }
 
-  String exportMessages(OxExportFormat format, {bool selectedOnly = false}) {
-    final source = selectedOnly
-        ? messages.where((m) => selectedIds.contains(m.id)).toList()
-        : messages;
-    if (format == OxExportFormat.markdown) {
-      return source
-          .map(
-            (m) =>
-                '### ${m.cardGreeting?.name ?? (m.isUser ? 'User' : 'Agent')} (${m.timestampLabel})\n${m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown}',
-          )
-          .join('\n\n');
-    }
-    return jsonEncode({
-      'session': activeSession.title,
-      'messages': [
-        for (final message in source)
-          {
-            'id': message.id,
-            'role': message.isUser ? 'user' : 'assistant',
-            if (message.cardGreeting case final source?)
-              'cardGreeting': {'agentId': source.agentId, 'name': source.name},
-            'tokens': message.inputTokens + message.outputTokens,
-            'text': message.text,
-          },
-      ],
-    });
-  }
+  OxChatTranscript captureTranscript({bool selectedOnly = false}) =>
+      OxChatTranscript(activeSession.title, [
+        for (final message in messages)
+          if (!selectedOnly || selectedIds.contains(message.id))
+            (
+              id: message.id, user: message.isUser,
+              authorId: message.cardGreeting?.agentId ?? '',
+              author: message.cardGreeting?.name ?? '',
+              timestamp: message.timestampLabel,
+              tokens: message.inputTokens + message.outputTokens,
+              markdown: message.rawMarkdown, text: message.text,
+            ),
+      ]);
+
+  String exportMessages(OxExportFormat format, {bool selectedOnly = false}) =>
+      captureTranscript(selectedOnly: selectedOnly).chunks(format).join();
 
   @override
   void dispose() {

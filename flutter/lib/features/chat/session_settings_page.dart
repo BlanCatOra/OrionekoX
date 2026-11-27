@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart';
+import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -269,20 +269,11 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     );
   }
 
-  Future<void> _exportConversationMarkdown() async {
-    final rt = widget.runtime;
-    if (rt == null || rt.messages.isEmpty) {
-      OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
-      return;
+  void _exportConversation() {
+    final runtime = widget.runtime;
+    if (runtime != null) {
+      OxChatExportSheet.show(context, runtime.captureTranscript());
     }
-    final md = rt.exportMessages(OxExportFormat.markdown);
-    await Clipboard.setData(ClipboardData(text: md));
-    if (!mounted) return;
-    OxToast.show(
-      context,
-      '已复制 ${rt.messages.length} 条消息（Markdown）',
-      tone: OxToastTone.success,
-    );
   }
 
   String _modeDesc(OxToolPermissionMode mode, OxAppProviders pv) {
@@ -599,11 +590,11 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   runSpacing: 8,
                   children: [
                     OxButton(
-                      label: '导出 Markdown',
+                      label: '导出会话',
                       icon: Icons.ios_share_rounded,
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
-                      onPressed: _exportConversationMarkdown,
+                      onPressed: rt.messages.isEmpty ? null : _exportConversation,
                     ),
                     OxButton(
                       label: '压缩上下文',

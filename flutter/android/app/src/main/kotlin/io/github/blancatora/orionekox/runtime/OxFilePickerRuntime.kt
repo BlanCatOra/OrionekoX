@@ -37,7 +37,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var pendingPhoto: TemporaryPhoto? = null
     private var pendingOperitRoles = false
     private var pendingDocument: String? = null
-    private var themeContents: String? = null
+    private var textDocumentContents: String? = null
     private var backupContents: String? = null
     private var cardContents: ByteArray? = null
     private var returnBackupName = false
@@ -66,7 +66,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
                 result.success(null)
             }
-            "openThemeJson", "saveThemeJson" -> pickDocument(call, result)
+            "openThemeJson", "saveThemeJson", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
@@ -230,13 +230,26 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 type = "*/*"
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
             }
+            "saveTranscript" -> {
+                val contents = call.argument<String>("contents")
+                if (contents == null) {
+                    result.error("TRANSCRIPT_DOCUMENT", "缺少对话内容", null)
+                    return
+                }
+                textDocumentContents = contents
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (call.argument<Boolean>("json") == true) "application/json" else "text/markdown"
+                    putExtra(Intent.EXTRA_TITLE, call.argument<String>("suggestedName"))
+                }
+            }
             "saveThemeJson" -> {
                 val text = call.argument<String>("contents")
                 if (text == null || text.length > MAX_THEME_BYTES) {
                     result.error("THEME_DOCUMENT", "主题文件大小无效", null)
                     return
                 }
-                themeContents = text
+                textDocumentContents = text
                 Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/json"
@@ -274,7 +287,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         } catch (_: Exception) {
             pending = null
             pendingDocument = null
-            themeContents = null
+            textDocumentContents = null
             backupContents = null
             cardContents = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
@@ -324,8 +337,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val includeBackupName = returnBackupName
         returnBackupName = false
         val contents = backupContents
-        val themeJson = themeContents
-        themeContents = null
+        val textDocument = textDocumentContents
+        textDocumentContents = null
         val cardBytes = cardContents
         cardContents = null
         backupContents = null
@@ -351,10 +364,10 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 try {
                     val value: Any = when (document) {
                         "openThemeJson" -> OxJavaMemoryFiles.copyBackup(activity, uri, MAX_THEME_BYTES.toLong())
-                        "saveThemeJson" -> {
+                        "saveThemeJson", "saveTranscript" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("无法打开保存位置")
-                            output.bufferedWriter(Charsets.UTF_8).use { it.write(requireNotNull(themeJson)) }
+                            output.bufferedWriter(Charsets.UTF_8).use { it.write(requireNotNull(textDocument)) }
                             true
                         }
                         "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
@@ -387,11 +400,13 @@ class OxFilePickerRuntime(private val activity: Activity) {
                         result.error(
                             when {
                                 document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
+                                document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
                                 else -> "JAVA_MEMORY_READ"
                             },
                             when {
+                                document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"
                                 document == "openCharacterCard" || document == "saveCharacterCard" ->
                                     error.message ?: "无法完成角色卡文件操作"

@@ -15,6 +15,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
@@ -2635,17 +2636,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       case '/model':
         unawaited(_openQuickModelSwitcherSheet());
       case '/export':
-        if (_runtime.messages.isEmpty) {
-          OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
-        } else {
-          final md = _runtime.exportMessages(OxExportFormat.markdown);
-          unawaited(Clipboard.setData(ClipboardData(text: md)));
-          OxToast.show(
-            context,
-            '已复制 ${_runtime.messages.length} 条消息（Markdown）',
-            tone: OxToastTone.success,
-          );
-        }
+        unawaited(_copyChatMarkdown());
       case '/compact':
         final res = _runtime.compactLocalSessionHistory(keepRecent: 4);
         OxToast.show(context, res.message, tone: OxToastTone.info);
@@ -3993,49 +3984,30 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Future<void> _openExportSheet({bool selectedOnly = false}) async {
-    final t = OxThemeScope.of(context);
-    OxExportFormat format = OxExportFormat.markdown;
-    await OxSheet.show<void>(
-      context,
-      title: selectedOnly ? '批量导出已选消息' : '导出当前会话',
-      child: StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final preview = _runtime.exportMessages(
-            format,
-            selectedOnly: selectedOnly,
-          );
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxSegmentedControl<OxExportFormat>(
-                items: const [
-                  OxSegmentItem(
-                    value: OxExportFormat.markdown,
-                    label: 'Markdown',
-                  ),
-                  OxSegmentItem(
-                    value: OxExportFormat.json,
-                    label: 'JSON',
-                  ),
-                ],
-                selectedValue: format,
-                onChanged: (next) => setSheetState(() => format = next),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                preview,
-                style: t.typography.mono,
-                maxLines: 6,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          );
-        },
-      ),
-    );
+  Future<void> _copyChatMarkdown() async {
+    final snapshot = _runtime.captureTranscript();
+    if (snapshot.messages.isEmpty) {
+      OxToast.show(context, '没有可导出的消息', tone: OxToastTone.info);
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(
+        text: snapshot.chunks(OxExportFormat.markdown).join(),
+      ));
+      if (mounted) {
+        OxToast.show(context, '已复制 ${snapshot.messages.length} 条消息（Markdown）', tone: OxToastTone.success);
+      }
+    } on PlatformException {
+      if (mounted) OxToast.show(context, '复制失败，请重试。', tone: OxToastTone.info);
+    }
   }
+
+  Future<void> _openExportSheet({bool selectedOnly = false}) =>
+      OxChatExportSheet.show(
+        context,
+        _runtime.captureTranscript(selectedOnly: selectedOnly),
+        selectedOnly: selectedOnly,
+      );
 
   OxAttachmentKind _attachmentKindOf(String name) {
     final lower = name.toLowerCase();
