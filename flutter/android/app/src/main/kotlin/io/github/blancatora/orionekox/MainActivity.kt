@@ -43,6 +43,7 @@ class MainActivity : FlutterActivity() {
     private var filePicker: OxFilePickerRuntime? = null
     private var containerRuntime: OxContainerRuntime? = null
     private var vaultRuntime: OxVaultRuntime? = null
+    private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
 
     private class ManagedPty(
@@ -200,11 +201,15 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             picker.handle(call, result)
         }
-        val operitScripts = OxOperitScriptRuntime(applicationContext)
+        operitScripts?.release()
+        val scriptRuntime = OxOperitScriptRuntime(applicationContext).also { operitScripts = it }
+        val operitMessenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
+            operitMessenger,
             OxOperitScriptRuntime.CHANNEL,
-        ).setMethodCallHandler(operitScripts::handle)
+            StandardMethodCodec.INSTANCE,
+            operitMessenger.makeBackgroundTaskQueue(),
+        ).setMethodCallHandler(scriptRuntime::handle)
 
         // AndroidKeyStore AES-GCM 凭据加密桥接。
         vaultRuntime?.release()
@@ -344,6 +349,8 @@ class MainActivity : FlutterActivity() {
         releaseVoiceAudio()
         replyNotifications?.detach()
         replyNotifications = null
+        operitScripts?.release()
+        operitScripts = null
         releaseVaultRuntime()
         releaseContainerRuntime()
         releaseAllSessions()
@@ -359,6 +366,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         releaseVoiceAudio()
+        operitScripts?.release()
+        operitScripts = null
         releaseVaultRuntime()
         releaseContainerRuntime()
         releaseAllSessions()

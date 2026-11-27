@@ -15,10 +15,11 @@ extension OxOperitEnvironment on OxOperitPackageStore {
 
   Future<Map<String, String>> environmentForRun(
     OxInstalledOperitPackage package,
-    Map<String, OxOperitEnvironmentField> fields,
-  ) async {
+    Map<String, OxOperitEnvironmentField> fields, {
+    bool requireConfigured = true,
+  }) async {
     final missing = package.missingEnvironment(fields.values);
-    if (missing.isNotEmpty) throw FormatException('请先配置：${missing.join('、')}');
+    if (requireConfigured && missing.isNotEmpty) throw FormatException('请先配置：${missing.join('、')}');
     final stored = <String, String>{
       for (final field in fields.values)
         if (package.sealedEnvironment[field.slot] case final String cipher)

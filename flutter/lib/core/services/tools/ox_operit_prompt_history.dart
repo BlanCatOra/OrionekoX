@@ -1,0 +1,248 @@
+/// Operit 使用文本轮次。索引指向本次请求的原消息，使保留的附件、工具标识和签名块按原样发送。
+class OxOperitPromptHistory {
+  OxOperitPromptHistory(List<Map<String, dynamic>> messages)
+    : this._(
+        messages,
+        messages,
+        _lastUser(messages),
+        const {},
+        _MessageReferences(),
+      );
+
+  OxOperitPromptHistory._(
+    this.messages,
+    this.chatMessages,
+    this.rawInput,
+    this.metadata,
+    this._references,
+  );
+  final List<Map<String, dynamic>> messages, chatMessages;
+  final String rawInput;
+  String get processedInput => _lastUser(messages);
+  final Map<String, dynamic> metadata;
+  final _MessageReferences _references;
+
+  static String _lastUser(List<Map<String, dynamic>> messages) =>
+      _text(messages.where((m) => m['role'] == 'user').lastOrNull?['content']);
+
+  static String _text(Object? content) => switch (content) {
+    String text => text,
+    List parts =>
+      parts
+          .whereType<Map>()
+          .where((p) => p['type'] == 'text')
+          .map((p) => p['text'])
+          .whereType<String>()
+          .join('\n'),
+    _ => '',
+  };
+
+  static String _kind(Map<String, dynamic> m) => switch (m['role']) {
+    'system' || 'developer' => 'SYSTEM',
+    'tool' => 'TOOL_RESULT',
+    'assistant'
+        when m['tool_calls'] is List && (m['tool_calls'] as List).isNotEmpty =>
+      'TOOL_CALL',
+    'assistant' => 'ASSISTANT',
+    'user' => 'USER',
+    _ => throw const FormatException('对话预处理无法表示此消息角色'),
+  };
+
+  List<Map<String, dynamic>> _turns(List<Map<String, dynamic>> history) => [
+    for (final m in history)
+      {
+        'kind': _kind(m),
+        'content': _text(m['content']),
+        if (m['name'] case final String name) 'toolName': name,
+        'metadata': {
+          'oxMessageIndex': _references.idFor(m),
+          if (m['tool_calls'] case final List calls) 'toolCalls': calls,
+          if (m['tool_call_id'] case final String id) 'toolCallId': id,
+        },
+      },
+  ];
+
+  Map<String, dynamic> event({
+    required String stage,
+    required String sessionId,
+    required String hookId,
+    required String packageId,
+    required String model,
+    required List<Map<String, dynamic>> tools,
+  }) {
+    final turns = _turns(messages);
+    return {
+      'event': stage,
+      'eventName': stage,
+      'toolPkgId': packageId,
+      'hookId': hookId,
+      'timestampMs': DateTime.now().millisecondsSinceEpoch,
+      'eventPayload': {
+        'stage': stage,
+        'chatId': sessionId,
+        'rawInput': rawInput,
+        'processedInput': processedInput,
+        'preparedHistory': turns,
+        'chatHistory': identical(chatMessages, messages)
+            ? turns
+            : _turns(chatMessages),
+        'metadata': metadata,
+        'systemPrompt': [
+          for (final m in messages)
+            if (_kind(m) == 'SYSTEM') _text(m['content']),
+        ].join('\n\n'),
+        'modelParameters': {if (model.isNotEmpty) 'model': model},
+        'availableTools': tools,
+      },
+    };
+  }
+
+  OxOperitPromptHistory apply(Object? value) {
+    if (value == null) return this;
+    final mutation = switch (value) {
+      String s => {'processedInput': s},
+      List turns => {'preparedHistory': turns},
+      Map<String, dynamic> object => object,
+      _ => throw const FormatException('对话预处理返回的内容格式无效'),
+    };
+    List<Map<String, dynamic>> read(
+      String key,
+      List<Map<String, dynamic>> fallback,
+    ) {
+      final rows = mutation[key];
+      if (rows == null) return [...fallback];
+      if (rows is! List) throw const FormatException('预处理历史需要消息列表');
+      return [for (final row in rows) _message(row, fallback)];
+    }
+
+    final next = read('preparedHistory', messages);
+    final chat = mutation['chatHistory'] == null
+        ? chatMessages
+        : read('chatHistory', chatMessages);
+    if (mutation.containsKey('availableTools') ||
+        mutation.containsKey('toolPrompt')) {
+      throw const FormatException('此预处理请求修改工具清单或工具提示，当前连接仅支持对话和系统提示');
+    }
+    final system = mutation['systemPrompt'];
+    if (system is String && system.trim().isNotEmpty) {
+      final oldSystem = [
+        for (final m in next)
+          if (_kind(m) == 'SYSTEM') _text(m['content']),
+      ].join('\n\n');
+      if (oldSystem != system) {
+        next.removeWhere((m) => _kind(m) == 'SYSTEM');
+        next.insert(0, {'role': 'system', 'content': system});
+      }
+    }
+    final processed = mutation['processedInput'];
+    if (processed is String && processed.trim().isNotEmpty) {
+      final index = next.lastIndexWhere((m) => m['role'] == 'user');
+      if (index < 0) {
+        next.add({'role': 'user', 'content': processed});
+      } else {
+        next[index] = _withText(next[index], processed);
+      }
+    }
+    if (next.isEmpty) throw const FormatException('对话预处理移除了全部消息');
+    _validateToolPairs(next);
+    final raw = mutation['rawInput'];
+    final extra = mutation['metadata'];
+    return OxOperitPromptHistory._(
+      next,
+      chat,
+      raw is String && raw.isNotEmpty ? raw : rawInput,
+      {...metadata, if (extra is Map<String, dynamic>) ...extra},
+      _references,
+    );
+  }
+
+  Map<String, dynamic> _message(
+    Object? row,
+    List<Map<String, dynamic>> fallback,
+  ) {
+    if (row is! Map) throw const FormatException('预处理历史中包含无效消息');
+    final kind = row['kind'], content = row['content'] ?? '';
+    if (content is! String) throw const FormatException('预处理消息正文需要文本');
+    final metadata = row['metadata'];
+    final index = metadata is Map ? metadata['oxMessageIndex'] : null;
+    final origin = _references.get(index);
+    if (origin != null && _kind(origin) == kind) {
+      return _withText(origin, content);
+    }
+    // 一些包返回重新构造的对象。有唯一对应项时也保留其附件和工具元数据。
+    final matches = fallback.where(
+      (m) => _kind(m) == kind && _text(m['content']) == content,
+    );
+    if (matches.length == 1) return matches.first;
+    final role = switch (kind) {
+      'SYSTEM' || 'SUMMARY' => 'system',
+      'USER' => 'user',
+      'ASSISTANT' => 'assistant',
+      'TOOL_CALL' ||
+      'TOOL_RESULT' => throw const FormatException('预处理后的工具消息缺少原始调用标识'),
+      _ => throw const FormatException('预处理后的消息类型无效'),
+    };
+    if (matches.any(
+      (m) => m['content'] is List || m.containsKey('content_blocks'),
+    )) {
+      throw const FormatException('预处理后的消息无法匹配原附件或签名区块');
+    }
+    return {'role': role, 'content': content};
+  }
+
+  static Map<String, dynamic> _withText(
+    Map<String, dynamic> message,
+    String text,
+  ) {
+    final content = message['content'];
+    if (_text(content) == text) return message;
+    if (message.containsKey('content_blocks')) {
+      throw const FormatException('带有签名区块的消息需要保留原文');
+    }
+    if (content is! List) return {...message, 'content': text};
+    final parts = <Object?>[];
+    var replaced = false;
+    for (final part in content) {
+      if (part is Map && part['type'] == 'text') {
+        if (!replaced) parts.add({...part, 'text': text});
+        replaced = true;
+      } else {
+        parts.add(part);
+      }
+    }
+    if (!replaced) parts.insert(0, {'type': 'text', 'text': text});
+    return {...message, 'content': parts};
+  }
+
+  static void _validateToolPairs(List<Map<String, dynamic>> messages) {
+    final pending = <String>{};
+    for (final m in messages) {
+      if (m['role'] == 'tool') {
+        if (!pending.remove(m['tool_call_id'])) {
+          throw const FormatException('预处理后的工具结果缺少对应调用');
+        }
+      } else {
+        if (pending.isNotEmpty) throw const FormatException('预处理后的工具调用缺少对应结果');
+        if (m['tool_calls'] case final List calls) {
+          for (final call in calls.whereType<Map>()) {
+            if (call['id'] case final String id) pending.add(id);
+          }
+        }
+      }
+    }
+    if (pending.isNotEmpty) throw const FormatException('预处理后的工具调用缺少对应结果');
+  }
+}
+
+class _MessageReferences {
+  final _messages = <Map<String, dynamic>>[];
+  final _ids = Map<Map<String, dynamic>, int>.identity();
+  int idFor(Map<String, dynamic> message) => _ids.putIfAbsent(message, () {
+    _messages.add(message);
+    return _messages.length - 1;
+  });
+  Map<String, dynamic>? get(Object? index) =>
+      index is int && index >= 0 && index < _messages.length
+      ? _messages[index]
+      : null;
+}

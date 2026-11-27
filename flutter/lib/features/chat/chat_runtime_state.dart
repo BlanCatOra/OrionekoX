@@ -3777,13 +3777,35 @@ class OxChatRuntimeController extends ChangeNotifier {
               if (!workflow || tool.availableToWorkflow) tool.name: tool,
         };
         var unsupportedToolCall = false;
+        final originalMessages = prepared?.messages ?? [
+          if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
+          ...messages,
+        ];
+        final declarations = _toolDeclarations(offeredTools.values);
+        bool ownsTurn() =>
+            _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
+            sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId) &&
+            providers?.activeAgentById(toolContext.agentId) != null;
+        final preprocessing = workflow || agent == null ? null : providers?.operitPromptPipeline?.prepare(
+          agentId: agent.id, sessionId: sessionId, model: model ?? '',
+          messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
+        );
+        final adjusted = preprocessing == null ? null : await preprocessing;
+        if (adjusted != null) {
+          if (!ownsTurn()) return;
+          adjusted.checkCurrent();
+          // 插件运行期间用户可能撤回工具授权，发送前再取一次当前可用工具。
+          final currentAgent = providers!.activeAgentById(agent!.id)!;
+          final currentTools = currentAgent.allowsAppToolCalls ? providers.toolsForAgent(currentAgent) : const <OxToolSpec>[];
+          final active = {for (final t in currentTools) t.name: t};
+          if (offeredTools.entries.any((e) => active[e.key]?.server != e.value.server || !active.containsKey(e.key))) {
+            throw const FormatException('工具授权已更改，请重新发送');
+          }
+        }
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: prepared?.messages ?? [
-            if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
-            ...messages,
-          ],
-          tools: _toolDeclarations(offeredTools.values),
+          messages: adjusted?.messages ?? originalMessages,
+          tools: declarations,
           stream: true,
           options: requestOptions,
         );

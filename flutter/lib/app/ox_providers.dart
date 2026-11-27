@@ -50,6 +50,9 @@ import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -876,6 +879,13 @@ class OxAppProviders extends ChangeNotifier {
   late final OxOperitChatTools? operitChatTools = persistence == null
       ? null
       : OxOperitChatTools(OxOperitPackageStore(statePath: persistence!.filePath), toolRegistry);
+
+  late final OxOperitPromptPipeline? operitPromptPipeline = persistence == null
+      ? null
+      : OxOperitPromptPipeline(
+          OxOperitPromptGrants(persistence!.filePath),
+          OxOperitPromptRunner(operitChatTools!.store),
+        );
 
   int _operitPackagesRevision = 0;
   int get operitPackagesRevision => _operitPackagesRevision;

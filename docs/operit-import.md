@@ -66,3 +66,9 @@ Android 上，已保存的独立 `.js` 工具与 `.toolpkg` 子包工具支持�
 例如，Operit 的「楼层限制器」子包提供 `get_floor_limit` 和 `set_floor_limit`。可以先在配置中填写保留楼层数，通过「试运行」读取，再在对话中批准工具修改和核对该数字。Ox 聊天的上下文预算由「上下文压缩」管理。[上游楼层限制器示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/context_limiter_c)
 
 ToolPkg 子包可通过 `require('./helper')` 或 `require('../shared/units.json')` 加载同一归档内的 CommonJS JavaScript 和 JSON 文件。省略扩展名时，Ox 查找 `.js`、`.json` 和目录内的 `index.js`。同一轮运行中，同一模块只初始化一次。
+
+### 对话预处理
+
+在 Android 上打开已安装的 ToolPkg，选择「对话预处理」和目标 Agent，开启所需的回调。使用 API 服务商聊天时，回调可读取本轮的对话文本，在发送前裁剪历史或调整正文与系统提示。聊天页保留完整记录。关闭开关后，下一次发送立即恢复原来的历史范围。每个 Agent 分别配置，替换工具包后需要重新选择。
+
+Ox 从归档的 `main` 加载 `registerPromptFinalizeHook`，依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。

@@ -148,6 +148,23 @@ class OxOperitToolPackageReader {
     );
   }
 
+  Future<({String entry, String source})?> readMainScript(Uint8List archive) async {
+    final manifest = await _readManifest(archive: archive);
+    final value = manifest['main'];
+    if (value == null) return null;
+    if (value is! String || !_isScriptPath(value)) {
+      throw const FormatException('工具包主入口无效');
+    }
+    final documents = await _readEntries([value], archive: archive);
+    final source = documents[value];
+    if (source == null) throw FormatException('工具包缺少主入口：$value');
+    return (entry: value, source: utf8.decode(source));
+  }
+
+  static bool _isScriptPath(String entry) =>
+      entry.endsWith('.js') && !entry.contains('\\') &&
+      entry.split('/').every((part) => part.isNotEmpty && part != '.' && part != '..');
+
   Future<({String entry, String source})> readSubpackageScript(
     Uint8List archive,
     String subpackage,
@@ -189,11 +206,7 @@ class OxOperitToolPackageReader {
       final entry = _requiredName(subpackage['entry'], '子包入口');
       if (scripts.containsKey(subId) ||
           !paths.add(entry) ||
-          !entry.endsWith('.js') ||
-          entry.contains('\\') ||
-          entry
-              .split('/')
-              .any((part) => part.isEmpty || part == '.' || part == '..')) {
+          !_isScriptPath(entry)) {
         throw const FormatException('工具包包含无效或重复的子包入口');
       }
       scripts[subId] = entry;

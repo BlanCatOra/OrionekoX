@@ -1,0 +1,563 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+
+class _Loopback extends HttpOverrides {}
+
+typedef _Json = Map<String, dynamic>;
+const _first = 'before_finalize_prompt';
+const _last = 'before_send_to_model';
+const _hook = 'recent';
+const _entry = 'dist/main.js';
+const _picker = MethodChannel('orionekox/file_picker');
+const _scripts = MethodChannel('orionekox/operit_script');
+
+List<_Json> _rows(_Json map, String field) =>
+    (map[field] as List).cast<_Json>();
+List<String> _userTexts(_Json body) => [
+  for (final row in _rows(body, 'messages'))
+    if (row['role'] == 'user') row['content'] as String,
+];
+
+// 仅替换 Android 解包和脚本通道，聊天、授权、包文件、状态存储与 HTTP 都走正常入口。
+class _Chat {
+  _Chat(this.root, this.server)
+    : app = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${root.path}/state.json'),
+      ),
+      grants = OxOperitPromptGrants('${root.path}/state.json');
+
+  final Directory root;
+  final HttpServer server;
+  final OxAppProviders app;
+  final OxOperitPromptGrants grants;
+  late final OxChatRuntimeController chat;
+  late OxInstalledOperitPackage installed;
+  late String session;
+  final bodies = <_Json>[];
+  final events = <_Json>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  FutureOr<Object?> Function(_Json event) onHook = (event) => null;
+  late _Json Function(_Json body) response;
+
+  static Future<_Chat> open() async {
+    final root = await Directory.systemTemp.createTemp('operit-prompt-chat-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final sample = _Chat(root, server);
+    addTearDown(sample.close);
+    sample.response = (_) => {'content': '回信${sample.bodies.length}'};
+    server.listen((request) async {
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/v1/chat/completions');
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as _Json;
+      sample.bodies.add(body);
+      final delta = sample.response(body);
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      final frame = jsonEncode({
+        'choices': [
+          {
+            'delta': delta,
+            'finish_reason': delta.containsKey('tool_calls')
+                ? 'tool_calls'
+                : 'stop',
+          },
+        ],
+      });
+      request.response.write('data: $frame\n\ndata: [DONE]\n\n');
+      await request.response.close();
+    });
+    sample.messenger.setMockMethodCallHandler(_picker, (call) async {
+      expect(call.method, 'readOperitToolPackage');
+      final args = call.arguments as Map;
+      final bytes =
+          args['archive'] as Uint8List? ??
+          await File(args['path'] as String).readAsBytes();
+      final archive = ZipDecoder().decodeBytes(bytes);
+      return <String, Uint8List>{
+        for (final name in (args['entries'] as List).cast<String>())
+          if (archive.findFile(name) case final file?) name: file.content,
+      };
+    });
+    sample.messenger.setMockMethodCallHandler(_scripts, (call) async {
+      expect(call.method, 'runFinalize');
+      final args = call.arguments as Map;
+      expect(args['entry'], _entry);
+      final source = ZipDecoder()
+          .decodeBytes(args['archive'] as Uint8List)
+          .findFile(_entry)!;
+      expect(args['source'], utf8.decode(source.content));
+      final event = jsonDecode(args['arguments'] as String) as _Json;
+      expect(event['event'], event['eventName']);
+      expect(event['hookId'], _hook);
+      expect(event['toolPkgId'], 'shelf');
+      sample.events.add(event);
+      return jsonEncode(await sample.onHook(event));
+    });
+    sample.app.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本机目录',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['catalog'],
+        selectedModel: 'catalog',
+      ),
+    );
+    for (final id in ['a', 'b']) {
+      sample.app.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: '目录员 $id',
+          providerId: 'local',
+          model: 'catalog',
+          systemPrompt: '目录 $id 的工作说明。',
+        ),
+      );
+    }
+    sample.chat = OxChatRuntimeController(
+      appProviders: sample.app,
+      seedInitialDemo: false,
+    );
+    sample.chat.createSession('甲的目录', agentId: 'a');
+    sample.session = sample.chat.activeSessionId;
+    await sample.install(1);
+    return sample;
+  }
+
+  Future<void> install(int version) async {
+    final pack = Archive()
+      ..addFile(
+        ArchiveFile.string(
+          'manifest.json',
+          jsonEncode({
+            'toolpkg_id': 'shelf',
+            'version': '$version',
+            'main': _entry,
+            'subpackages': [],
+          }),
+        ),
+      )
+      ..addFile(
+        ArchiveFile.string(_entry, '''
+exports.registerToolPkg = () => ToolPkg.registerPromptFinalizeHook({id:'recent',function:exports.recent});
+exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
+'''),
+      );
+    final file = File('${root.path}/shelf.toolpkg')
+      ..writeAsBytesSync(ZipEncoder().encode(pack));
+    final store = app.operitChatTools!.store;
+    final draft = await store.prepare(
+      OxPickedFile(
+        path: file.path,
+        name: 'shelf.toolpkg',
+        sizeBytes: file.lengthSync(),
+      ),
+    );
+    await app.installOperitPackage(
+      draft,
+      replacing: store.find(store.keyFor(draft)),
+    );
+    installed = store.find(store.keyFor(draft))!;
+  }
+
+  void enable() => grants.setEnabled('a', installed, _hook, enabled: true);
+  void revoke() => grants.setEnabled(
+    'a',
+    installed,
+    _hook,
+    enabled: false,
+    expectedToken: grants.forAgent('a').single.token,
+  );
+  Future<bool> send(String text) => chat.sendMessageWithActiveConfig(text);
+  Future<void> close() async {
+    chat.dispose();
+    app.dispose();
+    messenger.setMockMethodCallHandler(_picker, null);
+    messenger.setMockMethodCallHandler(_scripts, null);
+    await server.close(force: true);
+    await root.delete(recursive: true);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('八轮对话经两次预处理后只发送最近两轮，聊天界面与冷恢复保留原文', (tester) async {
+    final sample = await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        final f = await _Chat.open();
+        for (var n = 1; n <= 8; n++) {
+          expect(await f.send('目录第 $n 轮'), isTrue);
+        }
+        expect(f.events, isEmpty);
+        expect(_userTexts(f.bodies.last), hasLength(8));
+        f.chat.createSession('甲的另一本', agentId: 'a');
+        await f.send('另一册专属记录');
+        f.chat.createSession('乙的私册', agentId: 'b');
+        final other = f.chat.activeSessionId;
+        await f.send('乙所见的第一条');
+        f.chat.switchSession(f.session);
+        f.enable();
+        f.onHook = (event) {
+          final payload = event['eventPayload'] as _Json;
+          final turns = _rows(payload, 'preparedHistory');
+          if (event['event'] == _first) {
+            final lastTwo = turns
+                .where((r) => r['kind'] == 'USER')
+                .toList()
+                .reversed
+                .take(2);
+            final from = turns.indexOf(lastTwo.last);
+            return {
+              'preparedHistory': [
+                ...turns.where((r) => r['kind'] == 'SYSTEM'),
+                ...turns.skip(from),
+              ],
+              'metadata': {'pass': '目录'},
+            };
+          }
+          return {'processedInput': '交给模型的第九轮'};
+        };
+        expect(await f.send('目录第 9 轮'), isTrue);
+        expect(f.events.map((e) => e['event']), [_first, _last]);
+        final first = f.events.first['eventPayload'] as _Json;
+        final last = f.events.last['eventPayload'] as _Json;
+        expect(first['chatId'], f.session);
+        expect(first['modelParameters']['model'], 'catalog');
+        expect(
+          _rows(first, 'preparedHistory').where((r) => r['kind'] == 'USER'),
+          hasLength(9),
+        );
+        expect(
+          _rows(
+            last,
+            'preparedHistory',
+          ).where((r) => r['kind'] == 'USER').map((r) => r['content']),
+          ['目录第 8 轮', '目录第 9 轮'],
+        );
+        expect(
+          _rows(last, 'chatHistory').where((r) => r['kind'] == 'USER'),
+          hasLength(9),
+        );
+        expect(last['metadata']['pass'], '目录');
+        expect(jsonEncode(f.events), isNot(contains('另一册专属记录')));
+        expect(jsonEncode(f.events), isNot(contains('乙所见的第一条')));
+        final wire = _rows(f.bodies.last, 'messages');
+        expect(
+          wire
+              .where((r) => r['role'] == 'system')
+              .map((r) => r['content'])
+              .join(),
+          contains('目录 a 的工作说明。'),
+        );
+        expect(_userTexts(f.bodies.last), ['目录第 8 轮', '交给模型的第九轮']);
+        expect(
+          wire.where((r) => r['role'] == 'assistant').map((r) => r['content']),
+          ['回信8'],
+        );
+        final expected = [for (var n = 1; n <= 9; n++) '目录第 $n 轮'];
+        expect(
+          f.chat.messages.where((m) => m.isUser).map((m) => m.text),
+          expected,
+        );
+        final reopened = OxAppProviders(
+          persistence: OxPersistenceService(
+            filePath: f.app.persistence!.filePath,
+          ),
+        );
+        await reopened.restoreFromDiskAsync();
+        final cold = OxChatRuntimeController(
+          appProviders: reopened,
+          seedInitialDemo: false,
+        );
+        try {
+          expect(
+            cold
+                .messagesOf(f.session)
+                .where((m) => m.isUser)
+                .map((m) => m.text),
+            expected,
+          );
+        } finally {
+          cold.dispose();
+          reopened.dispose();
+        }
+        f.chat.switchSession(other);
+        expect(await f.send('乙所见的第二条'), isTrue);
+        expect(f.events, hasLength(2));
+        expect(_userTexts(f.bodies.last), ['乙所见的第一条', '乙所见的第二条']);
+        f.chat.switchSession(f.session);
+        return f;
+      }, _Loopback()),
+    );
+    if (sample == null) return;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: sample.app.themeController,
+          child: ChatWorkbenchPage(providers: sample.app, runtime: sample.chat),
+        ),
+      ),
+    );
+    final pos = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    pos.jumpTo(pos.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('目录第 9 轮', findRichText: true), findsWidgets);
+    expect(find.text('交给模型的第九轮', findRichText: true), findsNothing);
+    pos.jumpTo(pos.minScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('目录第 1 轮', findRichText: true), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test(
+    '同一 Agent 改用 Harness 时由宿主接收原始输入',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open();
+      f.enable();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final turns = <_Json>[];
+      const remote = 'oxs_0000000000000001';
+      server.listen((request) async {
+        final body =
+            jsonDecode(await utf8.decoder.bind(request).join()) as _Json;
+        if (request.uri.path == '/v1/sessions') {
+          request.response.statusCode = 201;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode({
+              'ok': true,
+              'session': {'session_id': remote},
+            }),
+          );
+        } else if (request.uri.path == '/v1/sessions/$remote/turns') {
+          turns.add(body);
+          request.response.headers.contentType = ContentType(
+            'application',
+            'x-ndjson',
+            charset: 'utf-8',
+          );
+          request.response.writeln('{"type":"text","text":"宿主收讫"}');
+          request.response.writeln('{"type":"done","text":"宿主收讫"}');
+        } else {
+          request.response.statusCode = 404;
+        }
+        await request.response.close();
+      });
+      f.app.upsertAgent(
+        f.app
+            .activeAgentById('a')!
+            .copyWith(
+              harness: 'generic',
+              harnessEndpoint: 'http://127.0.0.1:${server.port}',
+              harnessAuthType: 'none',
+            ),
+      );
+      f.chat.createSession('宿主目录', agentId: 'a');
+      final done = Completer<void>();
+      f.chat.addListener(() {
+        if (!done.isCompleted &&
+            f.chat.messages.lastOrNull?.text == '宿主收讫' &&
+            f.chat.messages.last.deliveryState == 'sent') {
+          done.complete();
+        }
+      });
+      expect(await f.send('交给宿主'), isTrue);
+      await done.future.timeout(const Duration(seconds: 3));
+      expect(turns.single['text'], contains('交给宿主'));
+      expect(f.bodies, isEmpty);
+      expect(f.events, isEmpty);
+    }, _Loopback()),
+  );
+
+  for (final action in ['撤销再授权', '替换安装包', '停止']) {
+    test(
+      '$action 后迟到的预处理结果不能再次向模型发请求',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        final f = await _Chat.open();
+        f.enable();
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        f.onHook = (event) async {
+          if (event['event'] == (action == '停止' ? _first : _last)) {
+            entered.complete();
+            await release.future;
+          }
+          return {'processedInput': '原授权的迟到结果'};
+        };
+        final send = f.send('等待预处理');
+        await entered.future.timeout(const Duration(seconds: 3));
+        expect(f.bodies, isEmpty);
+        try {
+          switch (action) {
+            case '撤销再授权':
+              f.revoke();
+              f.enable();
+            case '替换安装包':
+              await f.install(2);
+              expect(f.grants.forAgent('a'), isEmpty);
+            case '停止':
+              f.chat.stopStream();
+              f.chat.createSession('乙正在工作', agentId: 'b');
+              expect(await f.send('乙的新请求'), isTrue);
+          }
+        } finally {
+          release.complete();
+        }
+        await send;
+        expect(
+          f.events.map((e) => e['event']),
+          action == '停止' ? [_first] : [_first, _last],
+        );
+        if (action == '停止') {
+          expect(_userTexts(f.bodies.single), ['乙的新请求']);
+          expect(
+            f.chat.messagesOf(f.session).last.deliveryState,
+            'interrupted',
+          );
+          expect(f.chat.messages.last.deliveryState, 'sent');
+        } else {
+          expect(f.bodies, isEmpty);
+          expect(f.chat.messages.last.deliveryState, 'failed');
+          if (action == '替换安装包') {
+            expect(await f.send('新安装暂未授权'), isTrue);
+            expect(_userTexts(f.bodies.single).last, '新安装暂未授权');
+            expect(f.events, hasLength(2));
+          }
+        }
+      }, _Loopback()),
+    );
+  }
+
+  test(
+    '图片和同轮工具调用按原字节与调用 ID 到达模型，工作流保持自己的请求范围',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open();
+      f.enable();
+      const name = 'read_catalog';
+      final ran = <Object?>[];
+      f.app.toolRegistry.upsert(
+        const OxToolSpec(
+          name: name,
+          description: '读取目录',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      f.app.toolExecutor.registerHandler(name, (args) async {
+        ran.add(args['shelf']);
+        return '目录答复';
+      });
+      f.onHook = (event) {
+        final payload = event['eventPayload'] as _Json;
+        if (event['event'] == _first) return {'processedInput': '临时调整的封面说明'};
+        final user = _rows(
+          payload,
+          'preparedHistory',
+        ).singleWhere((row) => row['kind'] == 'USER');
+        expect(user['content'], '临时调整的封面说明');
+        return {'preparedHistory': payload['chatHistory']};
+      };
+      const png =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      final photo = File('${f.root.path}/cover.png')
+        ..writeAsBytesSync(base64Decode(png));
+      f.chat.addPendingAttachment(
+        OxChatAttachment(
+          id: 'cover',
+          name: 'cover.png',
+          kind: OxAttachmentKind.image,
+          sizeLabel: '1px',
+          mime: 'image/png',
+          path: photo.path,
+        ),
+      );
+      const function = {'name': name, 'arguments': '{"shelf":"梅"}'};
+      f.response = (body) => f.bodies.length == 1
+          ? {
+              'tool_calls': [
+                {
+                  'id': 'call-shelf',
+                  'index': 0,
+                  'type': 'function',
+                  'function': function,
+                },
+              ],
+            }
+          : {'content': '找到目录'};
+      expect(await f.send('查看封面'), isTrue);
+      expect(ran, ['梅']);
+      expect(f.bodies, hasLength(2));
+      expect(f.events.map((e) => e['event']), [_first, _last, _first, _last]);
+      for (final b in f.bodies) {
+        final user = _rows(
+          b,
+          'messages',
+        ).singleWhere((r) => r['role'] == 'user');
+        final parts = (user['content'] as List).cast<_Json>();
+        expect(parts.singleWhere((p) => p['type'] == 'text')['text'], '查看封面');
+        expect(
+          parts.singleWhere(
+            (p) => p['type'] == 'image_url',
+          )['image_url']['url'],
+          'data:image/png;base64,$png',
+        );
+      }
+      final followup = _rows(f.bodies.last, 'messages');
+      final request =
+          followup.singleWhere((r) => r['tool_calls'] != null)['tool_calls']
+              as List;
+      expect(request.single, {
+        'id': 'call-shelf',
+        'type': 'function',
+        'function': function,
+      });
+      final result = followup.singleWhere((r) => r['role'] == 'tool');
+      expect(result['tool_call_id'], 'call-shelf');
+      expect(result['content'], contains('目录答复'));
+      final turns = _rows(
+        f.events.last['eventPayload'] as _Json,
+        'preparedHistory',
+      );
+      expect(
+        turns.singleWhere(
+          (r) => r['kind'] == 'TOOL_RESULT',
+        )['metadata']['toolCallId'],
+        'call-shelf',
+      );
+      expect(f.chat.messages.first.attachments.single.id, 'cover');
+      expect(
+        await f.chat.sendWorkflowMessage('工作流独立输入', (
+          agent: 'a',
+          session: f.session,
+          message: 'scheduled-reply',
+          turn: 'scheduled-turn',
+        )),
+        isTrue,
+      );
+      expect(f.events, hasLength(4));
+      expect(_rows(f.bodies.last, 'messages').last['content'], '工作流独立输入');
+    }, _Loopback()),
+  );
+}

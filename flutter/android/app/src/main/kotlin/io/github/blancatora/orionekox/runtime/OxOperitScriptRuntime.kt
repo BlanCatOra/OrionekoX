@@ -13,77 +13,119 @@ import android.os.Messenger
 import android.os.RemoteException
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.Closeable
 
 class OxOperitScriptRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
-    private var running = false
+    private var closed = false
+    private var cancel: (() -> Unit)? = null
 
-    fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "run") {
-            result.notImplemented()
+    fun release() {
+        if (Looper.myLooper() != main.looper) {
+            main.post { release() }
             return
         }
+        closed = true
+        cancel?.invoke()
+    }
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        // 通道在后台解码，绑定、计时和本次调用的完成状态统一由主线程持有。
+        if (Looper.myLooper() != main.looper) {
+            main.post { handle(call, result) }
+            return
+        }
+        val action = when (call.method) {
+            "run" -> OxOperitScriptService.RUN_TOOL
+            "discoverFinalize" -> OxOperitScriptService.DISCOVER_FINALIZE
+            "runFinalize" -> OxOperitScriptService.RUN_FINALIZE
+            else -> { result.notImplemented(); return }
+        }
+        val isHook = action != OxOperitScriptService.RUN_TOOL
         val source = call.argument<String>("source") ?: ""
         val args = call.argument<String>("arguments") ?: ""
         val tool = call.argument<String>("tool") ?: ""
         val environment = call.argument<String>("environment") ?: "{}"
         val archive = call.argument<ByteArray>("archive")
         val entry = call.argument<String>("entry")
+        val maxArguments = if (isHook) OxOperitHookFiles.MAX_BYTES else OxOperitScriptService.MAX_JSON
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
-            args.length > OxOperitScriptService.MAX_JSON || tool.length !in 1..64 ||
+            args.length > maxArguments || (!isHook && tool.length !in 1..64) ||
             environment.length > OxOperitScriptService.MAX_SOURCE
         ) {
             result.error("INVALID_SCRIPT", "Operit 脚本或参数超过运行上限", null)
             return
         }
-        if ((archive == null) != (entry == null) ||
+        if ((archive == null) != (entry == null) || (isHook && entry == null) ||
             (entry != null && (entry.length > 384 || !entry.endsWith(".js") ||
                 !OxOperitModuleFiles.isModulePath(entry)))
         ) {
             result.error("INVALID_SCRIPT", "Operit 工具包入口无效", null)
             return
         }
-        if (running) {
+        if (closed) {
+            result.error("OPERIT_RUN_FAILED", "Operit 执行环境已关闭", null)
+            return
+        }
+        if (cancel != null) {
             result.error("BUSY", "另一个 Operit 工具正在运行", null)
             return
         }
-        running = true
         object : ServiceConnection {
             private var active = true
             private var bound = false
-            private var modules: OxOperitModuleFiles? = null
-            private val timer = Runnable { finish(error = "Operit 工具执行超时") }
+            private var files: CallFiles? = null
+            private val timer = Runnable { finish(error = "Operit 脚本执行超时") }
 
             private fun finish(output: String? = null, error: String? = null, writes: String? = null) {
                 if (!active) return
                 active = false
-                running = false
+                cancel = null
                 main.removeCallbacks(timer)
                 if (bound) context.unbindService(this)
-                runCatching { modules?.close() }
-                if (error == null && output != null) {
-                    result.success(if (writes == null) output else mapOf("output" to output, "writes" to writes))
+                val stored = files
+                fun reply() {
+                    if (error == null && output != null) {
+                        result.success(if (writes == null) output else mapOf("output" to output, "writes" to writes))
+                    } else {
+                        result.error("OPERIT_RUN_FAILED", error ?: "Operit 脚本返回无效", null)
+                    }
+                }
+                if (stored == null) {
+                    reply()
                 } else {
-                    result.error("OPERIT_RUN_FAILED", error ?: "Operit 工具返回无效", null)
+                    Thread {
+                        runCatching { stored.close() }
+                        reply()
+                    }.start()
                 }
             }
 
             fun start() {
+                cancel = { finish(error = "Operit 执行环境已关闭") }
                 main.postDelayed(timer, 5_000L)
                 if (archive == null) {
                     bind()
                     return
                 }
                 Thread {
-                    val prepared = runCatching { OxOperitModuleFiles.open(context.cacheDir, archive) }
+                    val prepared = runCatching {
+                        val modules = OxOperitModuleFiles.open(context.cacheDir, archive)
+                        try {
+                            CallFiles(modules, if (isHook) OxOperitHookFiles.open(context.cacheDir, args) else null)
+                        } catch (error: Exception) {
+                            modules.close()
+                            throw error
+                        }
+                    }
                     main.post {
-                        val files = prepared.getOrNull()
+                        val stored = prepared.getOrNull()
                         if (!active) {
-                            runCatching { files?.close() }
-                        } else if (files == null) {
-                            finish(error = "无法读取 ToolPkg 模块")
+                            if (stored != null) Thread { runCatching { stored.close() } }.start()
+                        } else if (stored == null) {
+                            finish(error = "无法读取 ToolPkg 或脚本参数超过上限")
                         } else {
-                            modules = files
+                            files = stored
                             bind()
                         }
                     }
@@ -102,20 +144,34 @@ class OxOperitScriptRuntime(private val context: Context) {
 
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 if (!active) return
-                val reply = Messenger(Handler(Looper.getMainLooper()) {
-                    finish(output = it.data.getString("output"), error = it.data.getString("error"), writes = it.data.getString("writes"))
+                val reply = Messenger(Handler(Looper.getMainLooper()) { response ->
+                    if (!active) return@Handler true
+                    val error = response.data.getString("error")
+                    val hook = files?.hook
+                    if (error != null || hook == null || !response.data.getBoolean("hookReady")) {
+                        finish(output = response.data.getString("output"), error = error, writes = response.data.getString("writes"))
+                    } else {
+                        Thread {
+                            val output = runCatching { hook.result() }.getOrNull()
+                            main.post { finish(output = output) }
+                        }.start()
+                    }
                     true
                 })
                 try {
-                    Messenger(service).send(Message.obtain(null, OxOperitScriptService.RUN_TOOL).apply {
+                    Messenger(service).send(Message.obtain(null, action).apply {
                         replyTo = reply
                         data = Bundle().apply {
                             putString("source", source)
-                            putString("tool", tool)
-                            putString("arguments", args)
                             putString("environment", environment)
                             putString("entry", entry)
-                            putBinder("modules", modules)
+                            putBinder("modules", files?.modules)
+                            if (isHook) {
+                                files?.hook?.attach(this)
+                            } else {
+                                putString("tool", tool)
+                                putString("arguments", args)
+                            }
                         }
                     })
                 } catch (_: RemoteException) {
@@ -127,10 +183,20 @@ class OxOperitScriptRuntime(private val context: Context) {
                 finish(error = "Operit 执行环境已退出")
             }
 
+            override fun onBindingDied(name: ComponentName) {
+                finish(error = "Operit 执行环境已退出")
+            }
+
             override fun onNullBinding(name: ComponentName) {
                 finish(error = "Operit 执行环境未就绪")
             }
         }.start()
+    }
+
+    private class CallFiles(val modules: OxOperitModuleFiles, val hook: OxOperitHookFiles?) : Closeable {
+        override fun close() {
+            try { modules.close() } finally { hook?.close() }
+        }
     }
 
     companion object {

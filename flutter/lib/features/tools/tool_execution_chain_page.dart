@@ -18,6 +18,7 @@ import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
 import 'package:orionekox/features/tools/operit_environment_sheet.dart';
+import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 
 enum _ToolViewTab { builtin, extensions, logs }
 
@@ -498,6 +499,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     required String success,
     Future<bool> Function(BuildContext)? submit,
     OxInstalledOperitPackage? runnable,
+    OxInstalledOperitPackage? promptPackage,
   }) async {
     final t = OxThemeScope.of(context);
     final providers = widget.providers;
@@ -564,6 +566,17 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 else
                   Text('配置项：${package.environment.map((f) => f.name).join('、')}',
                     style: t.typography.bodyMuted),
+              ],
+              if (promptPackage != null && providers != null) ...[
+                SizedBox(height: t.spacing.sm),
+                OxButton(
+                  label: '对话预处理',
+                  tone: OxButtonTone.secondary,
+                  onPressed: saving ? null : () => showOperitPromptSettings(
+                    sheetContext, providers, promptPackage,
+                    isCurrentPage: () => mounted && widget.providers == providers,
+                  ),
+                ),
               ],
               if (runnable != null && tools != null) ...[
                 SizedBox(height: t.spacing.sm),
@@ -660,6 +673,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
       installed.package,
       action: '移除工具包',
       runnable: canRun ? installed : null,
+      promptPackage: installed.filename.toLowerCase().endsWith('.toolpkg') ? installed : null,
       success: '已移除工具包',
       submit: (sheetContext) async {
         final confirmed = await OxDialog.confirm(

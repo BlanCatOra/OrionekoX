@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
+import android.os.ParcelFileDescriptor
 import android.os.Messenger
 import android.os.RemoteException
 import com.dokar.quickjs.QuickJs
@@ -28,44 +29,69 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 在 Android 隔离进程中执行选中的 Operit 工具。 */
 class OxOperitScriptService : Service() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val busy = AtomicBoolean(false)
     private val inbox = Messenger(Handler(Looper.getMainLooper()) { request ->
-        if (request.what != RUN_TOOL) return@Handler false
+        val action = request.what
+        if (action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
+        @Suppress("DEPRECATION")
+        val input = args.getParcelable<ParcelFileDescriptor>(OxOperitHookFiles.INPUT)
+        @Suppress("DEPRECATION")
+        val output = args.getParcelable<ParcelFileDescriptor>(OxOperitHookFiles.OUTPUT)
+        fun closeHandles() {
+            runCatching { input?.close() }
+            runCatching { output?.close() }
+        }
+        fun respond(data: Bundle) {
+            try {
+                recipient.send(Message.obtain(null, action).also { it.data = data })
+            } catch (_: RemoteException) {
+                // 调用方已离开。
+            }
+        }
+        if (!busy.compareAndSet(false, true)) {
+            closeHandles()
+            respond(failure("另一个 Operit 脚本正在运行"))
+            return@Handler true
+        }
         jobs.launch {
             val response = try {
                 val source = args.getString("source") ?: ""
-                val arguments = args.getString("arguments") ?: ""
                 val tool = args.getString("tool") ?: ""
-                require(source.length in 1..MAX_SOURCE && arguments.length <= MAX_JSON)
-                require(TOOL_NAME.matches(tool))
                 val entry = args.getString("entry")
                 val modules = args.getBinder("modules")
-                require((entry == null) == (modules == null))
                 val environment = args.getString("environment") ?: "{}"
-                require(environment.length <= MAX_SOURCE)
-                evaluate(source, tool, arguments, entry, modules, JSONObject(environment))
+                require(source.length in 1..MAX_SOURCE && environment.length <= MAX_SOURCE)
+                require((entry == null) == (modules == null))
+                val arguments = if (action == RUN_TOOL) {
+                    require(TOOL_NAME.matches(tool))
+                    args.getString("arguments").orEmpty().also { require(it.length <= MAX_JSON) }
+                } else {
+                    require(entry != null && input != null && output != null)
+                    OxOperitHookFiles.read(input)
+                }
+                evaluate(action, source, tool, arguments, entry, modules, JSONObject(environment), output)
             } catch (_: TimeoutCancellationException) {
-                failure("Operit 工具执行超时")
+                failure("Operit 脚本执行超时")
             } catch (_: QuickJsInterruptedException) {
-                failure("Operit 工具执行超时")
+                failure("Operit 脚本执行超时")
             } catch (error: CancellationException) {
                 throw error
             } catch (_: LinkageError) {
                 failure("Operit JavaScript 引擎无法启动")
             } catch (_: Exception) {
-                failure("Operit 工具执行失败，请检查脚本和参数")
+                failure("Operit 脚本执行失败，请检查脚本和参数")
+            } finally {
+                busy.set(false)
             }
-            try {
-                recipient.send(Message.obtain(null, RUN_TOOL).apply { data = response })
-            } catch (_: RemoteException) {
-                // 调用方已离开。
-            }
-        }
+            respond(response)
+        }.invokeOnCompletion { closeHandles() }
         true
     })
 
@@ -77,18 +103,38 @@ class OxOperitScriptService : Service() {
     }
 
     private suspend fun evaluate(
+        action: Int,
         source: String,
         tool: String,
         arguments: String,
         entry: String?,
         modules: IBinder?,
         environment: JSONObject,
+        hookOutput: ParcelFileDescriptor?,
     ): Bundle =
         withTimeout(EXECUTION_TIMEOUT) {
             QuickJs.create(Dispatchers.Default).use { engine ->
                 engine.memoryLimit = 16L * 1024L * 1024L
                 engine.maxStackSize = 256L * 1024L
                 engine.evaluationTimeoutMillis = EXECUTION_TIMEOUT
+                engine.function("__oxReadEnv") { args ->
+                    val key = (args.firstOrNull() as? String)?.trim()
+                    if (key == null) "" else environment.optString(key, "")
+                }
+                if (modules != null) {
+                    engine.function("__oxReadModule") { args ->
+                        val path = args.firstOrNull() as? String
+                        path?.let { OxOperitModuleFiles.readFrom(modules, it) }
+                    }
+                }
+                if (action != RUN_TOOL) {
+                    require(entry != null && hookOutput != null)
+                    engine.function("__oxFinalizeEvent") { arguments }
+                    val script = OxOperitPromptFinalize.script(entry, source, action == DISCOVER_FINALIZE)
+                    val json = engine.evaluate<String>(script)
+                    OxOperitHookFiles.write(hookOutput, json)
+                    return@withTimeout Bundle().apply { putBoolean("hookReady", true) }
+                }
                 engine.asyncFunction("__oxSleep") { args ->
                     val seconds = (args.firstOrNull() as? Number)?.toDouble()
                     require(seconds != null && seconds.isFinite() && seconds >= 0)
@@ -96,10 +142,6 @@ class OxOperitScriptService : Service() {
                     null
                 }
                 val writes = JSONObject()
-                engine.function("__oxReadEnv") { args ->
-                    val key = (args.firstOrNull() as? String)?.trim()
-                    if (key == null) "" else environment.optString(key, "")
-                }
                 engine.function("__oxWriteEnv") { args ->
                     val key = (args.getOrNull(0) as? String)?.trim()
                     val value = (args.getOrNull(1) as? String)?.trim()
@@ -117,12 +159,6 @@ class OxOperitScriptService : Service() {
                     val value = args.firstOrNull() as? String
                     if (value != null) published.complete(value)
                     null
-                }
-                if (modules != null) {
-                    engine.function("__oxReadModule") { args ->
-                        val path = args.firstOrNull() as? String
-                        path?.let { OxOperitModuleFiles.readFrom(modules, it) }
-                    }
                 }
                 val inputs = "${JSONObject.quote(tool)}, ${JSONObject.quote(arguments)}"
                 val script = if (entry == null) {
@@ -157,6 +193,8 @@ class OxOperitScriptService : Service() {
 
     companion object {
         const val RUN_TOOL = 1
+        const val DISCOVER_FINALIZE = 2
+        const val RUN_FINALIZE = 3
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L
@@ -164,59 +202,9 @@ class OxOperitScriptService : Service() {
 
         private val BOOTSTRAP = """
             globalThis.__oxInvoke = (function () {
-              const owns = Function.call.bind(Object.prototype.hasOwnProperty);
-              const stringify = JSON.stringify;
-              const parse = JSON.parse;
+              ${OxOperitCommonJs.loader}
               const sleep = globalThis.__oxSleep;
               const publish = globalThis.__oxPublish;
-              const readModule = globalThis.__oxReadModule;
-              const compile = Function;
-              const loaded = new Map();
-              class ModuleError extends Error {}
-              function requireFrom(directory, request) {
-                if (typeof request !== 'string' ||
-                    (!request.startsWith('./') && !request.startsWith('../')) ||
-                    request.length > 384 || request.includes('\\') || request.includes('\0')) {
-                  throw new ModuleError('Invalid relative path');
-                }
-                const parts = directory ? directory.split('/') : [];
-                for (const part of request.split('/')) {
-                  if (!part || part === '.') continue;
-                  if (part !== '..') parts.push(part);
-                  else if (parts.length) parts.pop();
-                  else throw new ModuleError('Path outside package');
-                }
-                const base = parts.join('/');
-                const candidates = base ? [base, base + '.js', base + '.json', base + '/index.js'] : ['index.js'];
-                for (const path of candidates) {
-                  if (loaded.has(path)) return loaded.get(path).exports;
-                  let source;
-                  try { source = readModule(path); }
-                  catch (_) { throw new ModuleError('Unreadable module'); }
-                  if (typeof source === 'string') return load(path, source).exports;
-                }
-                throw new ModuleError('Module not found');
-              }
-              function load(path, source, tool) {
-                const directory = path.slice(0, Math.max(0, path.lastIndexOf('/')));
-                const module = {exports: Object.create(null)};
-                loaded.set(path, module);
-                try {
-                  if (path.endsWith('.json')) {
-                    module.exports = parse(source);
-                  } else {
-                    const body = tool ? source + '\n;return typeof ' + tool + " === 'function' ? " + tool + ' : undefined;' : source;
-                    module.handler = compile('module', 'exports', 'require', '__filename', '__dirname', body)(
-                      module, module.exports, request => requireFrom(directory, request), path, directory
-                    );
-                  }
-                  return module;
-                } catch (error) {
-                  loaded.delete(path);
-                  if (error instanceof ModuleError || tool) throw error;
-                  throw new ModuleError('Invalid module');
-                }
-              }
               const pending = new Set();
               let completed = false;
               let output;
