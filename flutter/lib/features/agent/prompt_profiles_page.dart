@@ -281,25 +281,32 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
       return;
     }
     if (!sheet.mounted || ModalRoute.of(sheet)?.isCurrent != true) return;
-    final OxPromptProfiles bundle;
     try {
-      final data = jsonDecode(text.trim());
-      if (data is! Map<String, dynamic> ||
-          !data.containsKey('profiles') ||
-          data['format_version'] != 1 ||
-          data['enabled'] is! bool ||
-          data['rules'] is! List) {
+      if (!await _previewBundle(sheet, jsonDecode(text.trim())) &&
+          sheet.mounted) {
         ctrl.text = text;
-        return;
       }
-      bundle = OxPromptProfiles.fromJson(data);
     } on FormatException catch (error) {
+      if (!sheet.mounted) return;
       ctrl.text = text;
       OxToast.show(sheet, error.message, tone: OxToastTone.error);
-      return;
     }
+  }
+
+  Future<bool> _previewBundle(BuildContext sheet, Object? data) async {
+    if (data is! Map<String, dynamic> ||
+        data['format_version'] != 1 ||
+        data['profiles'] is! List ||
+        data['enabled'] is! bool ||
+        data['rules'] is! List) {
+      return false;
+    }
+    final bundle = OxPromptProfiles.fromJson(data);
     final agent = widget.providers.activeAgentById(widget.agentId);
-    if (agent == null) return;
+    if (agent == null) {
+      OxToast.show(sheet, '此 Agent 已归档或移除', tone: OxToastTone.error);
+      return true;
+    }
     FocusScope.of(sheet).unfocus();
     final applied = await showOxPromptProfileImport(
       sheet,
@@ -313,10 +320,11 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
         applied != null) {
       Navigator.pop(sheet, applied);
     }
+    return true;
   }
 
   Future<void> _editText({OxPromptProfile? profile, bool rules = false}) async {
-    var picking = false;
+    var importing = false;
     final text = rules
         ? pretty.convert(draft.rules.map((r) => r.toJson()).toList())
         : profile == null
@@ -358,12 +366,12 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                       label: '选择文件',
                       tone: OxButtonTone.secondary,
                       onPressed: () async {
-                        if (picking) return;
-                        picking = true;
+                        if (importing) return;
+                        importing = true;
                         try {
                           await _selectFile(sheet, ctrl);
                         } finally {
-                          picking = false;
+                          importing = false;
                         }
                       },
                     ),
@@ -374,10 +382,20 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                   ),
                   OxButton(
                     label: '应用到草稿',
-                    onPressed: () {
+                    onPressed: () async {
+                      if (importing) return;
+                      importing = true;
                       try {
                         final text = ctrl.text.trim();
                         final value = jsonDecode(text);
+                        if (profile == null &&
+                            !rules &&
+                            await _previewBundle(sheet, value)) {
+                          return;
+                        }
+                        if (!sheet.mounted ||
+                            ModalRoute.of(sheet)?.isCurrent != true)
+                          return;
                         if (rules && value is! List) {
                           throw const FormatException('匹配规则需要 JSON 列表');
                         }
@@ -390,11 +408,14 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                             : draft.importText(text);
                         Navigator.pop(sheet, next);
                       } on FormatException catch (error) {
+                        if (!sheet.mounted) return;
                         OxToast.show(
                           sheet,
                           error.message,
                           tone: OxToastTone.error,
                         );
+                      } finally {
+                        importing = false;
                       }
                     },
                   ),

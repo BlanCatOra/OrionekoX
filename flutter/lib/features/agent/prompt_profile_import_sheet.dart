@@ -64,8 +64,8 @@ Future<OxPromptProfiles?> showOxPromptProfileImport(
                   ),
                   Text(
                     match == null
-                        ? '按文件设置，当前对话沿用已有的人设。'
-                        : '按文件设置，当前对话匹配「${match.profile.name}」。',
+                        ? '按导入设置，当前对话沿用已有的人设。'
+                        : '按导入设置，当前对话匹配「${match.profile.name}」。',
                     style: t.typography.body,
                   ),
                   SizedBox(height: t.spacing.sm),
@@ -150,7 +150,7 @@ Future<OxPromptProfiles?> showOxPromptProfileImport(
                             : () => Navigator.pop(sheet, merged),
                       ),
                       OxButton(
-                        label: '按文件还原整套草稿',
+                        label: '整套还原到草稿',
                         tone: OxButtonTone.secondary,
                         onPressed: () => Navigator.pop(sheet, bundle),
                       ),

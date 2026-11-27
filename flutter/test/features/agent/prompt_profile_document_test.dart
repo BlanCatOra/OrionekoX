@@ -190,7 +190,7 @@ void main() {
     await pickBundle();
     expect(find.text('导入到「新编目员」'), findsOneWidget);
     expect(find.textContaining('1 份配置 · 11 个块 · 1 条规则'), findsOneWidget);
-    expect(find.textContaining('按文件设置，当前对话匹配「馆藏编目」'), findsOneWidget);
+    expect(find.textContaining('按导入设置，当前对话匹配「馆藏编目」'), findsOneWidget);
     await _tap(tester, '馆藏编目');
     expect(find.text('块 memory_top {{char}}'), findsOneWidget);
     expect(find.text('此 Agent 的后备 · 优先级 100'), findsOneWidget);
@@ -203,7 +203,7 @@ void main() {
     await _tap(tester, '取消');
     expect(target.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
     await pickBundle();
-    await _tap(tester, '按文件还原整套草稿');
+    await _tap(tester, '整套还原到草稿');
     expect(find.text('本地校订'), findsNothing);
     expect(target.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
     await _tap(tester, '预览匹配与请求');
@@ -226,6 +226,41 @@ void main() {
     expect(cold.resolveAgent('other').promptProfiles.toJson(), _local.toJson());
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('粘贴完整配置集可取消、核对冲突和整套还原，保存后沿用导入开关', (tester) async {
+    final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    app.upsertAgent(
+      const OxAgentSummary(id: 'b', name: '资料室', promptProfiles: _local),
+    );
+    final bundle = _catalog()
+        .setFallback('catalog')
+        .change(enabled: true, includeRecall: true);
+    final input = jsonEncode(bundle.toJson());
+    await _enter(tester, app, 'b');
+    await _tap(tester, '导入配置');
+    final field = find.byType(EditableText).last;
+    await tester.enterText(field, input);
+    await _tap(tester, '应用到草稿');
+    expect(find.text('导入到「资料室」'), findsOneWidget);
+    expect(find.textContaining('与本地 v3 有冲突'), findsOneWidget);
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '合并到草稿')).onPressed,
+      isNull,
+    );
+    await _tap(tester, '取消');
+    expect(tester.widget<EditableText>(field).controller.text, input);
+    expect(app.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
+    await _tap(tester, '应用到草稿');
+    await _tap(tester, '整套还原到草稿');
+    expect(find.text('本地后备'), findsNothing);
+    expect(app.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
+    await _tap(tester, '保存');
+    final reopened = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(reopened.dispose);
+    expect(reopened.resolveAgent('b').promptProfiles.toJson(), bundle.toJson());
+  });
 
   testWidgets('文件取消、编码、大小与并发变更均保留原草稿', (tester) async {
     final disk = OxPersistenceService(filePath: '${dir.path}/app.json');
@@ -317,7 +352,7 @@ void main() {
           .widgetList<EditableText>(find.byType(EditableText))
           .any((w) => w.controller.text == oldFile),
     );
-    expect(find.text('按文件还原整套草稿'), findsNothing);
+    expect(find.text('整套还原到草稿'), findsNothing);
     await _tap(tester, '应用到草稿');
     expect(find.text(profile.name), findsOneWidget);
     expect(app.resolveAgent('a').promptProfiles.isEmpty, isTrue);
