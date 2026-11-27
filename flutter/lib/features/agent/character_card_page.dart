@@ -1,0 +1,234 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_character_card.dart';
+import 'package:orionekox/core/services/agents/ox_character_card_documents.dart';
+import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+String _message(Object error) => switch (error) {
+  FormatException e => e.message,
+  PlatformException e => e.message ?? '系统无法处理所选文件',
+  FileSystemException e => e.message,
+  _ => '无法处理角色卡，请检查文件后重试',
+};
+
+Future<void> exportCharacterCard(
+  BuildContext context,
+  OxAppProviders providers,
+  String agentId,
+) async {
+  final png = await OxSheet.show<bool>(
+    context,
+    title: '导出角色卡',
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final item in [
+          (false, 'JSON 文本', Icons.description_outlined),
+          (true, '带头像的 PNG', Icons.image_outlined),
+        ])
+          Builder(
+            builder: (sheet) => OxListTile(
+              leading: Icon(item.$3),
+              title: item.$2,
+              onTap: () => Navigator.of(sheet).pop(item.$1),
+            ),
+          ),
+      ],
+    ),
+  );
+  if (png == null || !context.mounted) return;
+  final agent = providers.activeAgentById(agentId);
+  if (agent == null) {
+    OxToast.show(context, '这份 Agent 资料已不可用');
+    return;
+  }
+  try {
+    final card = OxCharacterCard.fromAgent(agent);
+    final bytes = png
+        ? await OxCharacterCardFile.exportPng(
+            card,
+            agent,
+            providers.persistence?.filePath,
+          )
+        : card.jsonBytes();
+    if (!context.mounted || providers.activeAgentById(agentId) == null) return;
+    final saved = await OxCharacterCardDocuments.save(
+      agent.name,
+      bytes,
+      png: png,
+    );
+    if (saved && context.mounted) OxToast.show(context, '已导出角色卡');
+  } on Exception catch (error) {
+    if (context.mounted) OxToast.show(context, _message(error));
+  }
+}
+
+Future<bool> importCharacterCard(
+  BuildContext context,
+  OxAppProviders providers,
+) async {
+  try {
+    final file = await OxCharacterCardDocuments.open();
+    if (file == null || !context.mounted) return false;
+    return await Navigator.of(context).push<bool>(
+          OxPageRoute<bool>(
+            builder: (_) =>
+                _CharacterCardPreview(providers: providers, file: file),
+          ),
+        ) ??
+        false;
+  } on Exception catch (error) {
+    if (context.mounted) OxToast.show(context, _message(error));
+    return false;
+  }
+}
+
+class _CharacterCardPreview extends StatefulWidget {
+  const _CharacterCardPreview({required this.providers, required this.file});
+  final OxAppProviders providers;
+  final OxCharacterCardFile file;
+  @override
+  State<_CharacterCardPreview> createState() => _CharacterCardPreviewState();
+}
+
+class _CharacterCardPreviewState extends State<_CharacterCardPreview> {
+  late final _inputs = {
+    for (final key in OxCharacterCard.fields.keys)
+      key: TextEditingController(text: widget.file.card.field(key)),
+  };
+  bool _saving = false, _more = false;
+  String? _error;
+  @override
+  void dispose() {
+    for (final ctrl in _inputs.values) {
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _confirm() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final edited = widget.file.card.edited(
+        _inputs.map((key, c) => MapEntry(key, c.text)),
+      );
+      if (await widget.file.install(widget.providers, edited)) {
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
+      if (mounted) {
+        setState(
+          () => _error =
+              widget.providers.hasStoredAgent(widget.file.card.sourceId)
+              ? '这张角色卡已导入，本地资料已保留'
+              : '角色卡未保存，请重试',
+        );
+      }
+    } on Exception catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final card = widget.file.card;
+    final already = widget.providers.hasStoredAgent(card.sourceId);
+    final compact =
+        MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(340);
+    Widget field(String key) => Padding(
+      padding: EdgeInsets.only(bottom: t.spacing.md),
+      child: OxTextField(
+        label: key == 'first_mes' ? '开场白（随卡保存）' : OxCharacterCard.fields[key]!,
+        controller: _inputs[key],
+        minLines: key == 'name' ? 1 : 2,
+        maxLines: key == 'name' ? 1 : 8,
+      ),
+    );
+    return PopScope(
+      canPop: !_saving,
+      child: OxPageScaffold(
+        title: '角色卡预览',
+        onBack: _saving ? null : () => Navigator.of(context).pop(false),
+        trailing: OxButton(
+          label: _saving
+              ? '正在导入'
+              : compact
+              ? '导入'
+              : '导入为新 Agent',
+          semanticLabel: _saving ? '正在导入角色卡' : '导入为新 Agent',
+          size: OxButtonSize.compact,
+          onPressed: already || _saving ? null : _confirm,
+        ),
+        children: [
+          Row(
+            children: [
+              OxAvatar(
+                name: card.field('name'),
+                previewBytes: widget.file.avatar,
+                size: 50,
+                isAssistant: true,
+              ),
+              SizedBox(width: t.spacing.md),
+              Expanded(
+                child: Text(card.field('name'), style: t.typography.cardTitle),
+              ),
+            ],
+          ),
+          SizedBox(height: t.spacing.md),
+          if (already || _error != null)
+            Padding(
+              padding: EdgeInsets.only(bottom: t.spacing.md),
+              child: Text(
+                _error ?? '这张角色卡已导入，本地资料已保留',
+                style: t.typography.body,
+              ),
+            ),
+          for (final key in ['name', 'description', 'first_mes']) field(key),
+          OxListTile(
+            title: '其他角色设定',
+            leading: const Icon(Icons.tune),
+            trailing: Icon(_more ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() => _more = !_more),
+          ),
+          if (_more)
+            for (final key in [
+              'personality',
+              'scenario',
+              'system_prompt',
+              'post_history_instructions',
+              'mes_example',
+            ])
+              field(key),
+          if (card.author.isNotEmpty ||
+              card.tags.isNotEmpty ||
+              card.extraSummary.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: t.spacing.md),
+              child: Text(
+                [
+                  if (card.author.isNotEmpty) '作者 ${card.author}',
+                  if (card.tags.isNotEmpty) card.tags.join(' · '),
+                  ...card.extraSummary,
+                ].join('\n'),
+                style: t.typography.bodyMuted,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

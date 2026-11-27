@@ -486,6 +486,7 @@ class OxAgentSummary {
     this.providerId = '',
     this.model = '',
     this.systemPrompt = '',
+    this.characterCardJson = '',
     this.promptModules = const <OxPromptModule>[],
     this.promptProfiles = const OxPromptProfiles(),
     this.disabledTools = const <String>{},
@@ -517,6 +518,9 @@ class OxAgentSummary {
   final String providerId;
   final String model;
   final String systemPrompt;
+
+  /// 原卡的声明式资料，用于再次导出。
+  final String characterCardJson;
   final List<OxPromptModule> promptModules;
   final OxPromptProfiles promptProfiles;
 
@@ -614,6 +618,7 @@ class OxAgentSummary {
       systemPrompt: systemPrompt ?? this.systemPrompt,
       promptModules: promptModules ?? this.promptModules,
       promptProfiles: promptProfiles ?? this.promptProfiles,
+      characterCardJson: characterCardJson,
       disabledTools: disabledTools ?? this.disabledTools,
       pinned: pinned ?? this.pinned,
       builtIn: builtIn ?? this.builtIn,
@@ -644,6 +649,7 @@ class OxAgentSummary {
     'providerId': providerId,
     'model': model,
     'systemPrompt': systemPrompt,
+    if (characterCardJson.isNotEmpty) 'characterCardJson': characterCardJson,
     if (!promptProfiles.isEmpty || promptProfiles.unreadable != null)
       'promptProfiles': promptProfiles.stored,
     if (promptModules.isNotEmpty)
@@ -686,6 +692,9 @@ class OxAgentSummary {
       model: _readString(json, 'model'),
       systemPrompt: _readString(json, 'systemPrompt'),
       promptProfiles: OxPromptProfiles.restore(json['promptProfiles']),
+      characterCardJson: json['characterCardJson'] is String
+          ? json['characterCardJson'] as String
+          : '',
       promptModules: modules is List
           ? List<OxPromptModule>.unmodifiable(
               modules.whereType<Map<String, dynamic>>().map(OxPromptModule.fromJson),
@@ -3082,6 +3091,14 @@ class OxAppProviders extends ChangeNotifier {
       }
     });
   }
+
+  /// 在已确认的写入队列中新增资料。已有同标识的在用或归档 Agent 均保留。
+  Future<bool> addCharacterCardAgent(OxAgentSummary agent) =>
+      _enqueueConfirmedMutation(
+        () => _saveAgentLocked(agent.id, (existing) => existing == null ? agent : null),
+      );
+
+  bool hasStoredAgent(String id) => _agents.any((a) => a.id == id);
 
   /// 追加角色卡并跳过已存在的 Agent，一次提交整批新增记录。
   Future<({int added, int skipped})> importOperitRoleCards(

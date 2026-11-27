@@ -38,6 +38,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var pendingOperitRoles = false
     private var pendingDocument: String? = null
     private var backupContents: String? = null
+    private var cardContents: ByteArray? = null
     private var returnBackupName = false
 
     /** 请求码，避开 MainActivity 已用的。 */
@@ -65,7 +66,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 result.success(null)
             }
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
-            "openOxBackup", "saveOxBackup" -> pickDocument(call, result)
+            "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -203,6 +204,25 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
         val intent = when (method) {
             "pickJavaMemoryDirectory" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            "openCharacterCard" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "image/png", "text/plain", "application/octet-stream"))
+            }
+            "saveCharacterCard" -> {
+                val bytes = call.argument<ByteArray>("bytes")
+                if (bytes == null || bytes.size !in 1..(8 * 1024 * 1024)) {
+                    result.error("CHARACTER_CARD_DOCUMENT", "角色卡数据为空或超过 8 MB", null)
+                    return
+                }
+                val png = call.argument<Boolean>("png") == true
+                cardContents = bytes
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (png) "image/png" else "application/json"
+                    putExtra(Intent.EXTRA_TITLE, call.argument<String>("suggestedName"))
+                }
+            }
             "saveOxBackup" -> {
                 val contents = call.argument<String>("contents")
                 if (contents == null) {
@@ -235,6 +255,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             pending = null
             pendingDocument = null
             backupContents = null
+            cardContents = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
         }
     }
@@ -282,6 +303,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val includeBackupName = returnBackupName
         returnBackupName = false
         val contents = backupContents
+        val cardBytes = cardContents
+        cardContents = null
         backupContents = null
         pendingDocument = null
         val photo = pendingPhoto
@@ -305,6 +328,13 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 try {
                     val value: Any = when (document) {
                         "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
+                        "openCharacterCard" -> OxJavaMemoryFiles.copyBackup(activity, uri, 8L * 1024 * 1024)
+                        "saveCharacterCard" -> {
+                            val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                ?: throw IllegalStateException("无法打开保存位置")
+                            output.use { it.write(requireNotNull(cardBytes)) }
+                            true
+                        }
                         "saveOxBackup" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("无法打开保存位置")
@@ -322,12 +352,17 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     activity.runOnUiThread {
                         result.error(
                             when {
+                                document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
                                 else -> "JAVA_MEMORY_READ"
                             },
-                            if (archive) "无法完成备份文件操作" else
-                                error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆",
+                            when {
+                                archive -> "无法完成备份文件操作"
+                                document == "openCharacterCard" || document == "saveCharacterCard" ->
+                                    error.message ?: "无法完成角色卡文件操作"
+                                else -> error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆"
+                            },
                             null,
                         )
                     }

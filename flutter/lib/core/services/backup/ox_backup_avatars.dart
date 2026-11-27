@@ -38,7 +38,8 @@ class OxBackupAvatars {
   static const _maxBytes =
       OxAvatarPhoto.maxOutputSide * OxAvatarPhoto.maxOutputSide * 5;
 
-  Uint8List? _readManaged(String spec) {
+  /// 从受管头像目录读取已校验的裁剪像素。
+  Uint8List? readManagedAvatar(String spec) {
     final state = statePath;
     if (state == null || !spec.startsWith(_imagePrefix)) return null;
     final root = Directory('$state.avatars').absolute;
@@ -86,7 +87,7 @@ class OxBackupAvatars {
       final spec = value.trim();
       Uint8List? bytes;
       if (spec.startsWith(_imagePrefix)) {
-        bytes = _readManaged(spec);
+        bytes = readManagedAvatar(spec);
       } else if (spec.startsWith('data:')) {
         if (spec.startsWith(_photoPrefix)) {
           try {
@@ -126,7 +127,7 @@ class OxBackupAvatars {
         final previous = local[agent];
         if (previous is! String ||
             spec != previous.trim() ||
-            _readManaged(spec) == null) {
+            readManagedAvatar(spec) == null) {
           missing++;
         }
         slot.owner[slot.key] = previous is String ? previous : '';
@@ -305,7 +306,7 @@ class OxBackupAvatarPlan {
       final bytes = _photos[slot.agent];
       if (bytes == null) continue;
       final old = _local[slot.agent];
-      if (old is String && listEquals(_store._readManaged(old), bytes)) {
+      if (old is String && listEquals(_store.readManagedAvatar(old), bytes)) {
         slot.owner[slot.key] = old;
       } else {
         final spec = await OxAvatarChoice.photo(bytes).persist(statePath);

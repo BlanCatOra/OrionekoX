@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
+import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -36,6 +37,18 @@ class AgentDetailPage extends StatefulWidget {
 }
 
 class _AgentDetailPageState extends State<AgentDetailPage> {
+  bool _exportingCard = false;
+
+  Future<void> _exportCard(OxAppProviders app, String id) async {
+    if (_exportingCard) return;
+    setState(() => _exportingCard = true);
+    try {
+      await exportCharacterCard(context, app, id);
+    } finally {
+      if (mounted) setState(() => _exportingCard = false);
+    }
+  }
+
   OxAppProviders? get providers => widget.providers;
   String? get agentId => widget.agentId;
 
@@ -394,6 +407,19 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  leading: Icon(
+                    Icons.ios_share_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: '导出角色卡',
+                  showChevron: true,
+                  onTap: _exportingCard
+                      ? null
+                      : () => _exportCard(providers!, targetAgent.id),
+                ),
               if (providers != null)
                 OxListTile(
                   leading: Icon(

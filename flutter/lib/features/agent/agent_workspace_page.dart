@@ -11,6 +11,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
+import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -213,6 +214,25 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (widget.providers case final app?)
+                    OxListTile(
+                      title: '从角色卡导入',
+                      leading: const Icon(Icons.file_open_outlined),
+                      showChevron: true,
+                      onTap: creating
+                          ? null
+                          : () async {
+                              setSheetState(() => creating = true);
+                              try {
+                                final added = await importCharacterCard(ctx, app);
+                                if (added && ctx.mounted) Navigator.of(ctx).pop();
+                              } finally {
+                                if (ctx.mounted) {
+                                  setSheetState(() => creating = false);
+                                }
+                              }
+                            },
+                    ),
                   Row(
                     children: [
                       OxAvatar(
