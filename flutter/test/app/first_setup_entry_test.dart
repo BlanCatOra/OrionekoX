@@ -106,6 +106,42 @@ void main() {
     });
   }
 
+  testWidgets('从设备进入远程会话可返回同一条历史回复', (tester) async {
+    file.writeAsStringSync(jsonEncode({
+      'onboardingCompleted': true,
+      'defaultStartupRoot': 'devices',
+      'agentId': 'desk',
+      'agents': [{'id': 'desk', 'name': '编目员'}],
+      'activeChatSessionId': 'local',
+      'chatSessions': [
+        {'id': 'local', 'agentId': 'desk', 'title': '本机笔记'},
+        {'id': 'desk_chat', 'agentId': 'desk', 'title': '校对索引'},
+      ],
+      'chatMessages': {
+        'local': [
+          {'id':'l', 'isUser':false, 'text':'较早的本机消息', 'backend':'codex'},
+        ],
+        'desk_chat': [
+          {'id':'u', 'isUser':true, 'text':'索引在哪里？'},
+          {
+            'id':'a', 'turnId':'u', 'isUser':false, 'text':'书架在北窗旁。',
+            'backend':'codex', 'remoteOrigin':'https://library.example:8765/bridge',
+            'deliveryState':'sent', 'createdAtMs':123,
+          },
+        ],
+      },
+    }));
+    await launch(tester);
+    await tapText(tester, '远程会话');
+    expect(find.text('Codex · library.example:8765'), findsOneWidget);
+    expect(find.text('本机笔记'), findsNothing);
+    expect(find.text('已完成'), findsOneWidget);
+    await tapText(tester, '校对索引');
+    expect(router.tab, OxMainTab.chat);
+    expect(find.textContaining('书架在北窗旁。'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final choice in [('设备', 'devices'), ('设置', 'settings')]) {
     testWidgets('可选${choice.$1}作为启动页，冷启动保留对应目的地', (tester) async {
       file.writeAsStringSync(jsonEncode({

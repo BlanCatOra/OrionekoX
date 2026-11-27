@@ -25,6 +25,7 @@ class OxV4DevicesPage extends StatefulWidget {
     this.initialPairMode = false,
     this.initialPairEndpoint,
     this.onPairModeChanged,
+    this.onOpenRemoteChats,
   });
 
   final OxAppProviders providers;
@@ -34,6 +35,7 @@ class OxV4DevicesPage extends StatefulWidget {
   final bool initialPairMode;
   final String? initialPairEndpoint;
   final ValueChanged<bool>? onPairModeChanged;
+  final VoidCallback? onOpenRemoteChats;
 
   @override
   State<OxV4DevicesPage> createState() => OxV4DevicesPageState();
@@ -402,6 +404,17 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
                 onPressed: widget.providers.clearWirelessPairing,
               ),
             ],
+          ),
+        ),
+      ],
+      if (widget.onOpenRemoteChats != null) ...[
+        const SizedBox(height: 10),
+        _DeviceSurfaceCard(
+          child: OxListTile(
+            title: '远程会话',
+            showChevron: true,
+            showDivider: false,
+            onTap: widget.onOpenRemoteChats,
           ),
         ),
       ],

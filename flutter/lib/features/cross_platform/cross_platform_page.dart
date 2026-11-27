@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -8,6 +9,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 
 enum _CrossTab { lanDiscovery, pairedDevices, remoteSessions, desktopLayout }
 
@@ -58,7 +61,10 @@ class _RemoteTask {
 }
 
 class CrossPlatformPage extends StatefulWidget {
-  const CrossPlatformPage({super.key, this.providers, this.discovery});
+  const CrossPlatformPage({super.key, this.providers, this.discovery, this.chatRuntime, this.onOpenConversation});
+
+  final OxChatRuntimeController? chatRuntime;
+  final ValueChanged<OxChatTaskRef>? onOpenConversation;
 
   /// 共享状态；传入后读真实配对记录。
   final OxAppProviders? providers;
@@ -167,12 +173,6 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         online: record.state == OxWirelessState.connected,
       ),
     ];
-  }
-
-  /// 远程任务：当前没有实现，返回空列表。
-  List<_RemoteTask> get _remoteTasks {
-    if (_demoMode) return _demoRemoteTasks;
-    return const <_RemoteTask>[];
   }
 
   /// 执行一次真实扫描。
@@ -345,7 +345,8 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
           builder: (context, child) => _buildPairedTab(t),
         );
       case _CrossTab.remoteSessions:
-        return _buildRemoteTab(t);
+        if (_demoMode) return _buildRemoteTab(t);
+        return OxRemoteConversations(runtime: widget.chatRuntime, onOpen: widget.onOpenConversation);
       case _CrossTab.desktopLayout:
         return _buildDesktopShortcutsPanel(t);
     }
@@ -604,7 +605,7 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
     final sp = t.spacing;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: _remoteTasks.map((task) {
+      children: _demoRemoteTasks.map((task) {
         return Padding(
           padding: EdgeInsets.only(bottom: sp.sm),
           child: OxCard(

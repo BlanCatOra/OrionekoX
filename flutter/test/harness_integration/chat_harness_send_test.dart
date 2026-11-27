@@ -228,6 +228,19 @@ void main() {
       expect(bridge.turnTexts.single, isNot(contains('LOCAL_CARD_GREETING')));
     });
 
+    test('远端对话保存本轮主机，之后调整连接仍可从设备页找回', () async {
+      expect(runtime.remoteConversations, isEmpty);
+      await runtime.sendMessageWithActiveConfig('核对远程记录');
+      await bridge.firstTurnReached.future.timeout(const Duration(seconds: 5));
+      final entry = runtime.remoteConversations.single;
+      expect(entry.session.id, runtime.activeSessionId);
+      expect(entry.reply.remoteOrigin, bridge.baseUrl);
+      final agent = providers.activeAgentById('harness_agent')!;
+      providers.upsertAgent(agent.copyWith(harnessEndpoint: 'https://other.example'));
+      expect(runtime.remoteConversations.single.reply.remoteOrigin, bridge.baseUrl);
+      expect(OxChatMessage.fromJson(entry.reply.toJson()).remoteOrigin, bridge.baseUrl);
+    });
+
     test('配置了 Harness 的 Agent 无需 Provider 即可发送', () async {
       // 未配置任何 Provider 的可用性检查：Harness 分支不应依赖它。
       final sent = await runtime.sendMessageWithActiveConfig('你好');

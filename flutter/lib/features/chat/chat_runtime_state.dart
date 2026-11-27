@@ -554,6 +554,7 @@ class OxChatMessage {
     this.turnId = '',
     this.nativeSession = '',
     this.backend = '',
+    this.remoteOrigin = '',
     this.model = '',
     List<Map<String, dynamic>>? harnessEvents,
     List<Map<String, dynamic>>? replayContentBlocks,
@@ -677,6 +678,9 @@ class OxChatMessage {
   /// 产出这条消息的后端标识；空串表示本地 Provider。
   String backend;
 
+  /// 发起这轮对话的远端来源，只保存协议、主机与端口。
+  final String remoteOrigin;
+
   /// 发起本轮请求时选用的模型。旧消息可能没有记录。
   final String model;
 
@@ -734,6 +738,7 @@ class OxChatMessage {
     if (turnId.isNotEmpty) 'turnId': turnId,
     if (nativeSession.isNotEmpty) 'nativeSession': nativeSession,
     if (backend.isNotEmpty) 'backend': backend,
+    if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
     if (model.isNotEmpty) 'model': model,
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
@@ -799,6 +804,9 @@ class OxChatMessage {
       turnId: json['turnId'] as String? ?? '',
       nativeSession: json['nativeSession'] as String? ?? '',
       backend: backend,
+      remoteOrigin: json['remoteOrigin'] is String
+          ? OxAppProviders.harnessEndpointOrigin(json['remoteOrigin'] as String) ?? ''
+          : '',
       model: json['model'] is String ? json['model'] as String : '',
       harnessEvents:
           (json['harnessEvents'] as List<dynamic>?)
@@ -1469,6 +1477,26 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 读取指定会话的消息，用于晚回结果与跨会话核对。
   List<OxChatMessage> messagesOf(String sessionId) =>
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
+
+  /// 每个对话最近发起的远端轮次。分支继承的旧消息仍归原对话。
+  List<({OxChatSessionMeta session, OxChatMessage reply})> get remoteConversations {
+    final records = <({OxChatSessionMeta session, OxChatMessage reply})>[];
+    for (final session in sessions) {
+      final providers = _appProviders;
+      if (providers != null && providers.activeAgentById(session.agentId) == null) continue;
+      for (final reply in messagesOf(session.id).reversed) {
+        if (reply.isUser || reply.remoteOrigin.isEmpty ||
+            reply.turnId.isEmpty || !oxHarnessSupports(reply.backend) ||
+            reply.backend == 'fake' || reply._activitySource != null) {
+          continue;
+        }
+        records.add((session: session, reply: reply));
+        break;
+      }
+    }
+    records.sort((a, b) => b.reply.createdAtMs.compareTo(a.reply.createdAtMs));
+    return records;
+  }
 
   /// 分支中继承的消息与原记录共用一次活动计数。删除原会话后仍可从存留的分支统计。
   Iterable<OxChatMessage> uniqueActivityOf(String sessionId, Set<(String, String)> counted) sync* {
@@ -2358,6 +2386,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       turnId: userMessage.id,
       replyRules: rules.mode == 'off' ? null : rules,
       backend: config.harness,
+      remoteOrigin: OxAppProviders.harnessEndpointOrigin(config.endpoint) ?? '',
       model: config.model.trim(),
     );
     list.add(reply);
@@ -2991,6 +3020,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       text: '',
       turnId: prior.turnId,
       backend: prior.backend,
+      remoteOrigin: prior.remoteOrigin,
       model: prior.model,
       timestampLabel: prior.timestampLabel,
       createdAtMs: prior.createdAtMs,

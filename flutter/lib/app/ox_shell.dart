@@ -49,6 +49,7 @@ import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/features/collection/collection_page.dart';
 import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
+import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
@@ -749,6 +750,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _showReplyTask(OxChatTaskRef task) {
+    if (_chatRuntime.notificationMessage(task) == null) return;
     _selectChatSession(task.session);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _chatRuntime.activeSessionId == task.session &&
@@ -2868,6 +2870,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.dangerZone:
         return DangerZonePage(runtime: _chatRuntime);
       case OxSubRouteId.crossPlatform:
+        if (entry.params['view'] == 'remoteChats') {
+          return OxPageScaffold(
+            title: '远程会话',
+            onBack: widget.router.pop,
+            children: [OxRemoteConversations(runtime: _chatRuntime, onOpen: _showReplyTask)],
+          );
+        }
         if (entry.params['v4'] == 'devices') {
           return OxV4DevicesPage(
             key: _devicesPageKey,
@@ -2876,6 +2885,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             discovery: OxDeviceDiscoveryService(),
             initialPairMode: entry.params['mode'] == 'pair',
             initialPairEndpoint: entry.params['pairEndpoint'],
+            onOpenRemoteChats: () => widget.router.pushSubRoute(
+              OxSubRouteId.crossPlatform,
+              params: const {'view': 'remoteChats'},
+            ),
             onPairModeChanged: (inPair) {
               if (mounted && _devicesInPairMode != inPair) {
                 setState(() => _devicesInPairMode = inPair);
@@ -2885,6 +2898,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         }
         return CrossPlatformPage(
           providers: widget.providers,
+          chatRuntime: _chatRuntime,
+          onOpenConversation: _showReplyTask,
           discovery: OxDeviceDiscoveryService(),
         );
       case OxSubRouteId.diagnostics:
