@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 part 'ox_mcp_prompts.dart';
+part 'ox_mcp_resources.dart';
 
 enum OxMcpProcessStatus { stopped, starting, running, crashed }
 
@@ -71,7 +72,11 @@ class OxMcpProcessService {
   OxMcpProcessStatus status = OxMcpProcessStatus.stopped;
   int? lastExitCode;
   String? lastError, protocolVersion;
-  bool supportsTools = false, supportsPrompts = false;
+  bool supportsTools = false,
+      supportsPrompts = false,
+      supportsResources = false;
+  int resourceRevision = 0;
+  final _listedResources = Expando<int>();
   int promptRevision = 0;
   int catalogRevision = 0;
   _StdioConnection? _connection;
@@ -120,6 +125,7 @@ class OxMcpProcessService {
     // 新的协议握手需要重新读取这次连接的工具声明。
     catalogRevision++;
     promptRevision++;
+    resourceRevision++;
     status = OxMcpProcessStatus.starting;
     lastError = null;
     lastExitCode = null;
@@ -141,6 +147,7 @@ class OxMcpProcessService {
       protocolVersion = handshake.version;
       supportsTools = handshake.tools;
       supportsPrompts = handshake.prompts;
+      supportsResources = handshake.resources;
       connection.modern = protocolVersion == modernVersion;
       status = OxMcpProcessStatus.running;
       onChanged?.call();
@@ -149,7 +156,7 @@ class OxMcpProcessService {
       if (generation == _generation) {
         _connection = null;
         status = OxMcpProcessStatus.crashed;
-        supportsTools = supportsPrompts = false;
+        supportsTools = supportsPrompts = supportsResources = false;
         lastError = error is ProcessException
             ? '命令启动失败（${error.errorCode}）'
             : error.toString();
@@ -184,12 +191,15 @@ class OxMcpProcessService {
         if (generation == _generation) lastExitCode = code;
       });
       link.listen(
-        onListChanged: (prompts) {
+        onListChanged: (method) {
           if (_connection == link) {
-            if (prompts) {
-              promptRevision++;
-            } else {
-              catalogRevision++;
+            switch (method) {
+              case 'notifications/prompts/list_changed':
+                promptRevision++;
+              case 'notifications/resources/list_changed':
+                resourceRevision++;
+              case 'notifications/tools/list_changed':
+                catalogRevision++;
             }
             onChanged?.call();
           }
@@ -200,7 +210,7 @@ class OxMcpProcessService {
           lastExitCode = code ?? lastExitCode;
           lastError = message;
           status = OxMcpProcessStatus.crashed;
-          supportsTools = supportsPrompts = false;
+          supportsTools = supportsPrompts = supportsResources = false;
           _retire(link).ignore();
           onChanged?.call();
         },
@@ -220,9 +230,8 @@ class OxMcpProcessService {
     return cleanup;
   }
 
-  Future<({String version, bool tools, bool prompts})> _negotiate(
-    _StdioConnection link,
-  ) async {
+  Future<({String version, bool tools, bool prompts, bool resources})>
+  _negotiate(_StdioConnection link) async {
     Map<String, dynamic>? advertised;
     try {
       final response = await link.request('server/discover', {
@@ -250,6 +259,7 @@ class OxMcpProcessService {
         version: modernVersion,
         tools: (advertised['capabilities'] as Map)['tools'] is Map,
         prompts: (advertised['capabilities'] as Map)['prompts'] is Map,
+        resources: (advertised['capabilities'] as Map)['resources'] is Map,
       );
     }
     final data = _result(
@@ -275,6 +285,7 @@ class OxMcpProcessService {
       version: version,
       tools: caps['tools'] is Map,
       prompts: caps['prompts'] is Map,
+      resources: caps['resources'] is Map,
     );
   }
 
@@ -301,15 +312,18 @@ class OxMcpProcessService {
     String method, {
     Map<String, dynamic> params = const {},
     Duration? timeout,
+    bool Function()? current,
   }) {
     final link = _connection;
     if (link == null || status != OxMcpProcessStatus.running) {
       throw StateError('MCP 服务未就绪');
     }
-    return link.request(method, {
-      ...params,
-      if (link.modern) '_meta': _modernMeta,
-    }, timeout ?? requestTimeout);
+    return link.request(
+      method,
+      {...params, if (link.modern) '_meta': _modernMeta},
+      timeout ?? requestTimeout,
+      current: current,
+    );
   }
 
   Future<List<Map<String, dynamic>>> listTools({
@@ -371,11 +385,68 @@ class OxMcpProcessService {
     return OxMcpPromptPreview.fromMap(data);
   }
 
+  Future<List<OxMcpResource>> listResources({
+    Duration timeout = const Duration(seconds: 20),
+    bool Function()? current,
+  }) async {
+    if (status != OxMcpProcessStatus.running) throw StateError('MCP 服务未就绪');
+    if (!supportsResources) return const [];
+    final revision = resourceRevision;
+    final rows = await _listCatalog(
+      'resources',
+      '资源',
+      timeout,
+      identity: 'uri',
+      current: current,
+    );
+    if (revision != resourceRevision) {
+      throw const OxMcpProtocolException('资源列表已更改，请重新读取');
+    }
+    return rows.map((row) {
+      final resource = OxMcpResource.fromMap(row);
+      _listedResources[resource] = revision;
+      return resource;
+    }).toList();
+  }
+
+  Future<List<OxMcpResourceContent>> readResource(
+    OxMcpResource resource, {
+    bool Function()? current,
+  }) async {
+    if (!supportsResources || _listedResources[resource] != resourceRevision) {
+      throw const OxMcpProtocolException('请从当前服务器的资源列表重新选择');
+    }
+    if (resource.exceedsPreviewLimit) {
+      throw const OxMcpProtocolException(_resourceTooLarge);
+    }
+    final origin = _connection, revision = resourceRevision;
+    final result = _result(
+      await sendRequest(
+        'resources/read',
+        params: {'uri': resource.uri},
+        current: () =>
+            origin == _connection &&
+            revision == resourceRevision &&
+            (current?.call() ?? true),
+      ),
+    );
+    if (origin != _connection || revision != resourceRevision) {
+      throw const OxMcpProtocolException('资源或其连接已更改，请重新读取');
+    }
+    if (protocolVersion == modernVersion &&
+        result['resultType'] != 'complete') {
+      throw const OxMcpProtocolException('服务器未返回完整的资源内容');
+    }
+    return OxMcpResourceContent.parse(result);
+  }
+
   Future<List<Map<String, dynamic>>> _listCatalog(
     String field,
     String label,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    String identity = 'name',
+    bool Function()? current,
+  }) async {
     final origin = _connection;
     final elapsed = Stopwatch()..start();
     final all = <Map<String, dynamic>>[],
@@ -392,13 +463,14 @@ class OxMcpProcessService {
         await sendRequest(
           '$field/list',
           params: {'cursor': ?cursor},
+          current: current,
           timeout: remaining < requestTimeout ? remaining : requestTimeout,
         ),
       );
-      if (field == 'prompts' &&
+      if (field != 'tools' &&
           protocolVersion == modernVersion &&
           data['resultType'] != 'complete') {
-        throw const OxMcpProtocolException('服务器未返回完整的模板列表');
+        throw OxMcpProtocolException('服务器未返回完整的$label列表');
       }
       final rows = data[field];
       if (rows is! List) throw OxMcpProtocolException('$label清单格式无效');
@@ -406,8 +478,10 @@ class OxMcpProcessService {
         if (row is! Map<String, dynamic> ||
             row['name'] is! String ||
             (row['name'] as String).trim().isEmpty ||
-            !seen.add(row['name'] as String)) {
-          throw OxMcpProtocolException('$label名称无效或重复');
+            row[identity] is! String ||
+            (row[identity] as String).trim().isEmpty ||
+            !seen.add(row[identity] as String)) {
+          throw OxMcpProtocolException('$label标识无效或重复');
         }
         all.add(row);
       }
@@ -462,7 +536,7 @@ class OxMcpProcessService {
     final link = _connection;
     _connection = null;
     status = OxMcpProcessStatus.stopped;
-    supportsTools = supportsPrompts = false;
+    supportsTools = supportsPrompts = supportsResources = false;
     protocolVersion = null;
     if (link != null) _retire(link).ignore();
     final remaining = [..._opening, ..._retiring];
@@ -491,9 +565,12 @@ class _StdioConnection {
   int _nextId = 0;
   bool ended = false, modern = false;
   Future<void> _writes = Future.value();
+  Future<void>? _resourceSlot;
+  bool _resourceOnWire = false;
+  late void Function(String, int?) _end;
 
   void listen({
-    required void Function(bool prompts) onListChanged,
+    required void Function(String method) onListChanged,
     required void Function(String, int?) onEnd,
   }) {
     process.stderr.drain<void>().catchError((Object _) {});
@@ -504,7 +581,8 @@ class _StdioConnection {
       onEnd(reason, code);
     }
 
-    process.stdout
+    _end = end;
+    _boundedResourceFrames(process.stdout)
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen(
@@ -524,8 +602,9 @@ class _StdioConnection {
               final method = data['method'];
               if (!data.containsKey('id')) {
                 if (method == 'notifications/tools/list_changed' ||
-                    method == 'notifications/prompts/list_changed') {
-                  onListChanged(method == 'notifications/prompts/list_changed');
+                    method == 'notifications/prompts/list_changed' ||
+                    method == 'notifications/resources/list_changed') {
+                  onListChanged(method as String);
                 }
               } else if (!modern) {
                 unawaited(
@@ -549,14 +628,36 @@ class _StdioConnection {
               _pending.remove(data['id'])?.complete(data);
             }
           },
-          onError: (Object _) {
-            end('无法读取 MCP 标准输出', null);
+          onError: (Object error) {
+            end(
+              error is OxMcpProtocolException ? error.message : '无法读取 MCP 标准输出',
+              null,
+            );
           },
           onDone: () {
             end('MCP 服务已关闭输出', null);
           },
         );
     process.exitCode.then((code) => end('MCP 服务已退出（$code）', code));
+  }
+
+  // stdio 的响应 ID 可以在 JSON 最后。资源请求独占一个响应窗口，其他 RPC 仍沿用原来的帧大小。
+  Stream<List<int>> _boundedResourceFrames(Stream<List<int>> source) async* {
+    var length = 0;
+    await for (final chunk in source) {
+      if (_resourceOnWire) {
+        for (final byte in chunk) {
+          if (byte == 10 || byte == 13) {
+            length = 0;
+          } else if (++length > 1024 * 1024) {
+            throw const OxMcpProtocolException('资源响应超过 1 MiB，连接已关闭');
+          }
+        }
+      } else {
+        length = 0;
+      }
+      yield chunk;
+    }
   }
 
   Future<void> write(Map<String, dynamic> packet) {
@@ -570,6 +671,53 @@ class _StdioConnection {
   }
 
   Future<Map<String, dynamic>> request(
+    String method,
+    Map<String, dynamic> params,
+    Duration timeout, {
+    bool Function()? current,
+  }) async {
+    final elapsed = Stopwatch()..start();
+    Duration remaining() {
+      final left = timeout - elapsed.elapsed;
+      if (left <= Duration.zero) throw TimeoutException('MCP 请求超时（$method）');
+      return left;
+    }
+
+    while (_resourceSlot != null) {
+      await _resourceSlot!.timeout(remaining());
+    }
+    if (method != 'resources/list' && method != 'resources/read') {
+      return _send(method, params, remaining());
+    }
+    final slot = Completer<void>();
+    _resourceSlot = slot.future;
+    try {
+      final earlier = [..._pending.values];
+      if (earlier.isNotEmpty) {
+        await Future.wait(
+          earlier.map(
+            (p) => p.future.then<void>((_) {}, onError: (Object _) {}),
+          ),
+        ).timeout(remaining());
+      }
+      if (current?.call() == false) throw StateError('资源选择已更改');
+      final left = remaining();
+      _resourceOnWire = true;
+      try {
+        return await _send(method, params, left);
+      } on TimeoutException {
+        // 超时后仍可能收到大帧。关闭这一代连接，避免把迟到的内容当成下一轮 RPC。
+        _end('读取资源超时，连接已关闭', null);
+        rethrow;
+      }
+    } finally {
+      _resourceOnWire = false;
+      _resourceSlot = null;
+      slot.complete();
+    }
+  }
+
+  Future<Map<String, dynamic>> _send(
     String method,
     Map<String, dynamic> params,
     Duration timeout,

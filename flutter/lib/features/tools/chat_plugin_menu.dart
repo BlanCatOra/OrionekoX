@@ -9,6 +9,18 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
 
+part 'chat_resource_panel.dart';
+
+enum _McpSection {
+  prompts('MCP 提示词模板'),
+  resources('MCP 资源');
+
+  const _McpSection(this.label);
+  final String label;
+}
+
+typedef _McpChoice = ({OxMcpCatalog server, _McpSection section});
+
 Future<void> showChatPluginMenu(
   BuildContext context,
   OxChatRuntimeController chat,
@@ -18,10 +30,16 @@ Future<void> showChatPluginMenu(
   final providers = chat.appProviders;
   if (providers == null) return;
   final owner = chat.activeSession.agentId, session = chat.activeSessionId;
-  final servers = providers.currentAgentId == owner
-      ? providers.mcpChatTools.promptServers(owner)
-      : <OxMcpCatalog>[];
-  if (servers.isEmpty) {
+  final tools = providers.mcpChatTools;
+  final features = <_McpChoice>[
+    if (providers.currentAgentId == owner) ...[
+      for (final server in tools.promptServers(owner))
+        (server: server, section: _McpSection.prompts),
+      for (final server in tools.resourceServers(owner))
+        (server: server, section: _McpSection.resources),
+    ],
+  ];
+  if (features.isEmpty) {
     if (packages.isNotEmpty) await showOperitInputMenu(context, chat, packages);
     return;
   }
@@ -38,7 +56,7 @@ Future<void> showChatPluginMenu(
 
   changes.addListener(checkOwner);
   try {
-    final options = <Object>[...servers, ...packages];
+    final options = <Object>[...features, ...packages];
     final choice = options.length == 1
         ? options.single
         : await OxSheet.show<Object>(
@@ -48,12 +66,12 @@ Future<void> showChatPluginMenu(
               builder: (sheet) => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final server in servers)
+                  for (final feature in features)
                     OxListTile(
-                      title: server.config.name,
-                      subtitle: 'MCP 提示词模板',
+                      title: feature.section.label,
+                      subtitle: feature.server.config.name,
                       showChevron: true,
-                      onTap: () => Navigator.pop(sheet, server),
+                      onTap: () => Navigator.pop(sheet, feature),
                     ),
                   for (final package in packages)
                     OxListTile(
@@ -73,27 +91,42 @@ Future<void> showChatPluginMenu(
       await showOperitInputMenu(context, chat, [choice]);
       return;
     }
-    final server = choice as OxMcpCatalog;
+    final (:server, :section) = choice as _McpChoice;
+    bool available() {
+      checkOwner();
+      return valid &&
+          switch (section) {
+            _McpSection.prompts => tools.canReadPrompts(server, owner),
+            _McpSection.resources => tools.canReadResources(server, owner),
+          };
+    }
+
+    String? append(String text) => appendDraft(session, owner, text);
     await OxSheet.show<void>(
       context,
-      title: 'MCP 提示词模板',
-      child: _PromptPanel(
-        server: server,
-        changes: changes,
-        available: () {
-          checkOwner();
-          return valid && providers.mcpChatTools.canReadPrompts(server, owner);
-        },
-        append: (text) => appendDraft(session, owner, text),
-      ),
+      title: section.label,
+      child: switch (section) {
+        _McpSection.prompts => _PromptPanel(
+          server: server,
+          changes: changes,
+          available: available,
+          append: append,
+        ),
+        _McpSection.resources => _ResourcePanel(
+          server: server,
+          changes: changes,
+          available: available,
+          append: append,
+        ),
+      },
     );
   } finally {
     changes.removeListener(checkOwner);
   }
 }
 
-class _PromptPanel extends StatefulWidget {
-  const _PromptPanel({
+abstract class _McpPanel extends StatefulWidget {
+  const _McpPanel({
     required this.server,
     required this.changes,
     required this.available,
@@ -103,24 +136,27 @@ class _PromptPanel extends StatefulWidget {
   final Listenable changes;
   final bool Function() available;
   final String? Function(String) append;
-  @override
-  State<_PromptPanel> createState() => _PromptPanelState();
 }
 
-class _PromptPanelState extends State<_PromptPanel> {
-  List<OxMcpPrompt> _prompts = const [];
-  OxMcpPrompt? _selected;
-  OxMcpPromptPreview? _preview;
-  final _arguments = <String, String>{};
+abstract class _McpPanelState<W extends _McpPanel, E, P> extends State<W> {
+  List<E> _entries = [];
+  E? _selected;
+  P? _preview;
   int _request = 0;
   late int _revision;
   bool _busy = false, _invalid = false;
   String? _error;
 
+  String get _label;
+  int get _catalogRevision;
+  Future<List<E>> _list(bool Function() current);
+  Future<P> _read(E selection, bool Function() current);
+  void _clearSelection();
+
   @override
   void initState() {
     super.initState();
-    _revision = widget.server.process.promptRevision;
+    _revision = _catalogRevision;
     widget.changes.addListener(_check);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load();
@@ -135,8 +171,7 @@ class _PromptPanelState extends State<_PromptPanel> {
 
   void _check() {
     if (!mounted || _invalid) return;
-    final available = widget.available(),
-        revision = widget.server.process.promptRevision;
+    final available = widget.available(), revision = _catalogRevision;
     if (available && revision == _revision) return;
     setState(() {
       _invalid = !available;
@@ -145,9 +180,9 @@ class _PromptPanelState extends State<_PromptPanel> {
       _busy = false;
       _selected = null;
       _preview = null;
-      _arguments.clear();
-      _prompts = const [];
-      _error = available ? '模板列表已更改，请重新读取' : '会话或服务器连接已更改';
+      _clearSelection();
+      _entries = [];
+      _error = available ? '$_label列表已更改，请重新读取' : '会话或服务器连接已更改';
     });
   }
 
@@ -156,35 +191,33 @@ class _PromptPanelState extends State<_PromptPanel> {
       token == _request &&
       !_invalid &&
       widget.available() &&
-      _revision == widget.server.process.promptRevision &&
+      _revision == _catalogRevision &&
       ModalRoute.of(context)?.isCurrent == true;
 
   Future<void> _load() async {
     _check();
     if (_invalid || _busy || !_current(_request)) return;
-    final prompt = _selected, token = ++_request;
+    final selection = _selected, token = ++_request;
+    bool current() => _current(token);
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      if (prompt == null) {
-        final rows = await widget.server.process.listPrompts();
-        if (_current(token)) setState(() => _prompts = rows);
+      if (selection == null) {
+        final rows = await _list(current);
+        if (current()) setState(() => _entries = rows);
       } else {
-        final result = await widget.server.process.getPrompt(
-          prompt,
-          Map.of(_arguments),
-        );
-        if (_current(token)) setState(() => _preview = result);
+        final result = await _read(selection, current);
+        if (current()) setState(() => _preview = result);
       }
     } catch (error) {
       if (_current(token)) {
         setState(
           () => _error = switch (error) {
             OxMcpProtocolException e => e.message,
-            TimeoutException() => '读取模板超时',
-            _ => '无法读取服务器的模板',
+            TimeoutException() => '读取$_label超时',
+            _ => '无法读取服务器的$_label',
           },
         );
       }
@@ -193,19 +226,18 @@ class _PromptPanelState extends State<_PromptPanel> {
     }
   }
 
-  void _select(OxMcpPrompt? prompt) {
+  void _select(E? selection) {
     setState(() {
       _request++;
       _busy = false;
-      _selected = prompt;
-      _arguments.clear();
+      _selected = selection;
+      _clearSelection();
       _preview = null;
       _error = null;
     });
   }
 
-  void _append() {
-    final text = _preview?.draftText ?? '';
+  void _appendText(String text) {
     if (!_current(_request) || text.isEmpty) return;
     final error = widget.append(text);
     if (error == null) {
@@ -214,6 +246,36 @@ class _PromptPanelState extends State<_PromptPanel> {
       setState(() => _error = error);
     }
   }
+}
+
+class _PromptPanel extends _McpPanel {
+  const _PromptPanel({
+    required super.server,
+    required super.changes,
+    required super.available,
+    required super.append,
+  });
+  @override
+  State<_PromptPanel> createState() => _PromptPanelState();
+}
+
+class _PromptPanelState
+    extends _McpPanelState<_PromptPanel, OxMcpPrompt, OxMcpPromptPreview> {
+  final _arguments = <String, String>{};
+  @override
+  String get _label => '模板';
+  @override
+  int get _catalogRevision => widget.server.process.promptRevision;
+  @override
+  Future<List<OxMcpPrompt>> _list(bool Function() current) =>
+      widget.server.process.listPrompts();
+  @override
+  Future<OxMcpPromptPreview> _read(
+    OxMcpPrompt selection,
+    bool Function() current,
+  ) => widget.server.process.getPrompt(selection, Map.of(_arguments));
+  @override
+  void _clearSelection() => _arguments.clear();
 
   @override
   Widget build(BuildContext context) {
@@ -235,9 +297,9 @@ class _PromptPanelState extends State<_PromptPanel> {
             child: Text(message, style: t.typography.bodyMuted),
           ),
         if (!_invalid && prompt == null) ...[
-          if (!_busy && _error == null && _prompts.isEmpty)
+          if (!_busy && _error == null && _entries.isEmpty)
             Text('此服务器没有可用模板', style: t.typography.bodyMuted),
-          for (final p in _prompts)
+          for (final p in _entries)
             OxListTile(
               title: p.title,
               subtitle: p.description.isEmpty ? null : p.description,
@@ -317,7 +379,7 @@ class _PromptPanelState extends State<_PromptPanel> {
               padding: EdgeInsets.only(top: t.spacing.sm),
               child: OxButton(
                 label: '将用户文本加入草稿',
-                onPressed: _busy ? null : _append,
+                onPressed: _busy ? null : () => _appendText(preview.draftText),
               ),
             ),
         ],

@@ -92,12 +92,21 @@ class OxMcpChatTools {
   List<OxMcpCatalog> promptServers(String owner) =>
       _sessions.values.where((entry) => canReadPrompts(entry, owner)).toList();
 
-  bool canReadPrompts(OxMcpCatalog entry, String owner) {
+  List<OxMcpCatalog> resourceServers(String owner) =>
+      _sessions.values.where((entry) => canReadResources(entry, owner)).toList();
+
+  bool canReadPrompts(OxMcpCatalog entry, String owner) =>
+      entry.process.supportsPrompts && _canRead(entry, owner);
+
+  bool canReadResources(OxMcpCatalog entry, String owner) =>
+      entry.process.supportsResources && _canRead(entry, owner);
+
+  bool _canRead(OxMcpCatalog entry, String owner) {
     final config = _config(entry.config.id);
     return identical(_sessions[entry.config.id], entry) &&
         config != null && config.approved && config.agentIds.contains(owner) &&
         config.sameGrant(entry.config) && blockReason?.call(config.id) == null &&
-        entry.process.status == OxMcpProcessStatus.running && entry.process.supportsPrompts;
+        entry.process.status == OxMcpProcessStatus.running;
   }
 
   bool available(OxToolSpec spec, String owner) {

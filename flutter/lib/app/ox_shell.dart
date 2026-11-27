@@ -1926,9 +1926,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               (p) => p.filename.toLowerCase().endsWith('.toolpkg'),
             ).toList() ?? const <OxInstalledOperitPackage>[];
             final owner = _chatRuntime.activeSession.agentId;
-            final hasPrompts = widget.providers.currentAgentId == owner &&
-                widget.providers.mcpChatTools.promptServers(owner).isNotEmpty;
-            if (!hasPrompts && archives.isEmpty) return const SizedBox.shrink();
+            final hasMcpPlugins = widget.providers.currentAgentId == owner &&
+                (widget.providers.mcpChatTools.promptServers(owner).isNotEmpty ||
+                    widget.providers.mcpChatTools.resourceServers(owner).isNotEmpty);
+            if (!hasMcpPlugins && archives.isEmpty) return const SizedBox.shrink();
             return _popoverMenuItem(t, '聊天插件', '', itemFg, () {
               showChatPluginMenu(context, _chatRuntime, archives, (session, agent, text) {
                 final page = _chatPageKey.currentState;
