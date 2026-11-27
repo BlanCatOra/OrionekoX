@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
@@ -1116,7 +1117,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   int _messageRevealEpoch = 0;
 
   int get messageRevealEpoch => _messageRevealEpoch;
-  final Map<String, ({String message, String? userMessageId})> _sessionErrors =
+  final Map<String, ({String message, String? userMessageId, (String, String)? attachmentOwner})> _sessionErrors =
       {};
 
   String? get lastErrorMessage => _sessionErrors[activeSessionId]?.message;
@@ -1129,8 +1130,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void _setSessionError(String sessionId, String message, {String? userMessageId}) {
-    _sessionErrors[sessionId] = (message: message, userMessageId: userMessageId);
+  void _setSessionError(String sessionId, String message, {
+    String? userMessageId,
+    (String, String)? attachmentOwner,
+  }) {
+    _sessionErrors[sessionId] = (
+      message: message,
+      userMessageId: userMessageId,
+      attachmentOwner: attachmentOwner,
+    );
   }
 
   OxChatMessage? get retryableFailedMessage {
@@ -1140,13 +1148,22 @@ class OxChatRuntimeController extends ChangeNotifier {
         pendingAttachments.isNotEmpty) {
       return null;
     }
-    final id = _sessionErrors[activeSessionId]?.userMessageId;
+    final failure = _sessionErrors[activeSessionId];
+    final id = failure?.userMessageId;
     if (id == null) return null;
+    final providers = _appProviders;
+    final agent = providers?.activeAgentById(activeSession.agentId);
+    final canRetryFiles = failure?.attachmentOwner != null &&
+        agent != null &&
+        providers != null &&
+        providers.agentUsesHarness(agent) &&
+        failure!.attachmentOwner == (agent.id, providers.resolveHarnessConfig(agent).binding);
     return messages
         .where((row) =>
             row.id == id &&
             row.isUser && row.inputSource != OxChatInputSource.desktopPet &&
-            row.attachments.isEmpty &&
+            (row.attachments.isEmpty ||
+                canRetryFiles && row.attachments.every((a) => a.hasLocalFile && a.sha256.isNotEmpty)) &&
             row.text.trim().isNotEmpty)
         .firstOrNull;
   }
@@ -2444,20 +2461,50 @@ class OxChatRuntimeController extends ChangeNotifier {
       () => <OxChatMessage>[],
     );
 
-    // 协议能力校验必须在消费草稿、清空待发送列表与写入本轮历史之前完成。
-    //
-    // 桥接按 messageId 索引附件，一条消息只带一个附件。本轮带多个可读
-    // 附件时直接拒绝：草稿、待发送列表与历史都不动，用户可移除多余附件
-    // 后重发，后续纯文字消息也不会被这条失败记录阻断。
     final pending = List<OxChatAttachment>.of(
       retry?.attachments ?? (voiceBound == null ? _pendingAttachments[originSessionId] : null) ?? const <OxChatAttachment>[],
     );
-    final pendingUsable = pending.where((a) => a.hasLocalFile).toList();
-    if (pendingUsable.length > 1) {
-      _releaseOperation(operation);
-      lastErrorMessage = '同一条消息暂只支持一个附件，请移除多余附件后重发。';
-      notifyListeners();
-      return false;
+    final draftAtSend = _drafts[originSessionId];
+    final localFiles = pending.where((a) => a.hasLocalFile).toList();
+    if (pending.isNotEmpty) {
+      try {
+        if (localFiles.length != pending.length) {
+          throw OxHarnessException('有附件缺少本地文件，请移除并重新选择。');
+        }
+        OxHarnessAttachment.checkCount(localFiles.length);
+        final sizes = await Future.wait(localFiles.map((file) async {
+          final bytes = retry != null && file.sha256.isNotEmpty && file.bytes >= 0
+              ? file.bytes : await File(file.path).length();
+          return (kind: file.kind == OxAttachmentKind.image ? 'image' : 'file', bytes: bytes);
+        }));
+        OxHarnessAttachment.checkTurn(sizes);
+        for (var i = 0; i < localFiles.length; i++) {
+          if (localFiles[i].bytes >= 0 && sizes[i].bytes != localFiles[i].bytes) {
+            throw OxHarnessException('所选附件的大小已改变，请重新选择。');
+          }
+        }
+        if (!identical(_activeOperationToken, operation)) return false;
+        if (!sessions.contains(originSession) ||
+            originSession.agentId != originAgentId ||
+            providersState.activeAgentById(originAgentId) == null) {
+          _releaseOperation(operation);
+          return false;
+        }
+        if (retry == null && !listEquals(_pendingAttachments[originSessionId], pending)) {
+          throw OxHarnessException('待发送附件已更改，请重新发送。');
+        }
+        for (var i = 0; i < localFiles.length; i++) {
+          final file = localFiles[i];
+          if (file.bytes < 0) pending[pending.indexOf(file)] = file.copyWith(bytes: sizes[i].bytes);
+        }
+      } catch (error) {
+        if (!identical(_activeOperationToken, operation)) return false;
+        _releaseOperation(operation);
+        _setSessionError(originSessionId, error is FileSystemException
+            ? '无法读取所选附件，请重新选择。' : _describeHarnessError(error));
+        notifyListeners();
+        return false;
+      }
     }
 
     // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
@@ -2495,7 +2542,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     list.add(reply);
 
-    if (voiceBound == null) _drafts.remove(originSessionId);
+    if (voiceBound == null && _drafts[originSessionId] == draftAtSend) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -2545,49 +2592,68 @@ class OxChatRuntimeController extends ChangeNotifier {
           ),
     ];
 
-    // 附件按消息标识绑定归属：当前轮与历史轮都纳入清单。
-    // 历史消息里带多个附件的，只取第一个并保留其余为未发送记录，
-    // 不让历史失败记录阻断后续发送。
-    final attachments = <String, OxHarnessAttachment>{};
-    for (final message in snapshot) {
-      if (message.attachments.isEmpty) continue;
-      final usable = message.attachments.where((a) => a.hasLocalFile).toList();
-      if (usable.isEmpty) continue;
-      final attachment = usable.first;
-      try {
-        final described = await _harnessService.describeAttachment(
+    final attachments = <String, OxHarnessAttachmentsForRow>{};
+    Future<List<OxHarnessAttachment>> describeRow(
+      OxChatMessage row,
+      List<OxChatAttachment> sources,
+    ) async {
+      final result = <OxHarnessAttachment>[];
+      var changed = false;
+      for (final source in sources) {
+        final file = await _harnessService.describeAttachment(
           owner: originSessionId,
-          messageId: message.id,
-          filePath: attachment.path,
-          displayName: attachment.name,
-          kind: attachment.kind == OxAttachmentKind.image ? 'image' : 'file',
-          mime: attachment.mime,
-          knownSha256: attachment.sha256,
-          knownBytes: attachment.bytes,
+          messageId: row.id,
+          filePath: source.path,
+          displayName: source.name,
+          kind: source.kind == OxAttachmentKind.image ? 'image' : 'file',
+          mime: source.mime,
+          knownSha256: source.sha256,
+          knownBytes: source.bytes,
         );
-        // 每个 await 返回后核对：令牌仍是自己的、未取消、归属未变。
-        if (!_ownsOperation(operation, originSessionId)) {
-          _releaseOperation(operation);
-          return false;
+        if (!_ownsOperation(operation, originSessionId)) throw OxHarnessCancelledException();
+        result.add(file);
+        if (source.sha256 == file.sha256 && source.bytes == file.bytes && source.mime == file.mime) {
+          continue;
         }
-        attachments[message.id] = described;
-      } catch (error) {
-        if (!_ownsOperation(operation, originSessionId)) {
-          _releaseOperation(operation);
-          return false;
+        final index = row.attachments.indexOf(source);
+        if (index >= 0) {
+          row.attachments[index] = source.copyWith(
+            sha256: file.sha256,
+            bytes: file.bytes,
+            mime: file.mime,
+          );
+          changed = true;
         }
-        // 附件准备失败：保留输入与附件，把本轮标为失败。
-        // 待发送列表在绑定消息时已清空，这里恢复回来，用户可直接重发。
-        _abortOperation(
-          operation: operation,
-          reqToken: reqToken,
-          reply: reply,
-          message: '附件无法准备：${_describeHarnessError(error)}',
-          sessionId: originSessionId,
-          restoreAttachments: pending,
-        );
-        return false;
       }
+      if (changed && !_persistSafely()) {
+        throw OxHarnessException('附件校验信息未能保存，请重试。');
+      }
+      return result;
+    }
+
+    try {
+      for (final row in snapshot) {
+        final files = row.attachments.where((a) => a.hasLocalFile).toList();
+        if (files.isEmpty) continue;
+        if (identical(row, userMessage)) {
+          final current = await describeRow(row, files);
+          attachments[row.id] = () => current;
+        } else {
+          // 已确认的历史沿用远端会话，只有需要重放的行才读取本地文件。
+          attachments[row.id] = () => describeRow(row, files);
+        }
+      }
+    } catch (error) {
+      if (!_ownsOperation(operation, originSessionId)) return false;
+      _abortOperation(
+        operation: operation,
+        reqToken: reqToken,
+        reply: reply,
+        message: '附件无法准备：${_describeHarnessError(error)}',
+        sessionId: originSessionId,
+        restoreAttachments: pending,
+      );
+      return false;
     }
 
     // 准备完成后再核对一次：准备期间被停止时不发起请求。
@@ -2989,6 +3055,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           visible ? reply : prior!,
           message,
           reqToken,
+          attachmentOwner: (agentId, config.binding),
         );
       },
       onDone: (text, native) {
@@ -3000,6 +3067,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             prior!,
             '远端事件未包含本地已收到的内容。',
             reqToken,
+            attachmentOwner: (agentId, config.binding),
           );
           return;
         }
@@ -3510,6 +3578,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String message,
     int reqToken, {
     Object? operation,
+    (String, String)? attachmentOwner,
   }) {
     if (operation != null && !identical(_activeOperationToken, operation)) {
       return;
@@ -3519,7 +3588,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_harnessReplay != null) reply.harnessError = message;
     reply._closePendingToolResults();
     if (reply.text.isEmpty) reply.text = message;
-    _setSessionError(sessionId, message, userMessageId: reply.turnId);
+    _setSessionError(sessionId, message, userMessageId: reply.turnId, attachmentOwner: attachmentOwner);
     if (operation != null) {
       _releaseOperation(operation);
     } else {
@@ -3582,9 +3651,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     _setSessionError(sessionId, message);
     // 附件与草稿保留：失败后用户可直接重发。
     if (restoreAttachments != null && restoreAttachments.isNotEmpty) {
-      _pendingAttachments[sessionId] = List<OxChatAttachment>.of(
-        restoreAttachments,
-      );
+      final pending = _pendingAttachments[sessionId] ?? const <OxChatAttachment>[];
+      _pendingAttachments[sessionId] = [
+        for (final file in restoreAttachments)
+          if (!pending.any((p) => p.id == file.id || (file.hasLocalFile && p.path == file.path))) file,
+        ...pending,
+      ];
     }
     if (_activeStreamToken == reqToken) {
       _activeStreamToken = null;

@@ -55,8 +55,8 @@ class _GateHarness extends OxHarnessService {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments =
-        const <String, OxHarnessAttachment>{},
+    Map<String, OxHarnessAttachmentsForRow> attachments =
+        const <String, OxHarnessAttachmentsForRow>{},
   }) {
     turns++;
     final call = OxHarnessCall();
@@ -227,24 +227,26 @@ void main() {
 
   group('多附件恢复路径', () {
     test('拒绝后待发送附件保留且可移除重发', () async {
-      await addFile('one.txt');
-      await addFile('two.txt');
+      for (var i = 0; i < 9; i++) {
+        await addFile('$i.txt');
+      }
       final first = await runtime.sendMessageWithActiveConfig('files');
       expect(first, isFalse);
-      expect(runtime.pendingAttachments, hasLength(2));
+      expect(runtime.pendingAttachments, hasLength(9));
       // 历史没有被污染。
       expect(runtime.messages, isEmpty);
 
-      runtime.removePendingAttachment('two.txt');
-      final second = await runtime.sendMessageWithActiveConfig('one file');
+      runtime.removePendingAttachment('8.txt');
+      final second = await runtime.sendMessageWithActiveConfig('八个文件');
       expect(second, isTrue);
       await Future<void>.delayed(Duration.zero);
       expect(runtime.messages.where((m) => m.isUser), hasLength(1));
     });
 
     test('拒绝后纯文字消息可以正常发送', () async {
-      await addFile('one.txt');
-      await addFile('two.txt');
+      for (var i = 0; i < 9; i++) {
+        await addFile('$i.txt');
+      }
       await runtime.sendMessageWithActiveConfig('files');
       runtime.clearPendingAttachments();
       final plain = await runtime.sendMessageWithActiveConfig('plain');

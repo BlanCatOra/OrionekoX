@@ -24,8 +24,8 @@ class _GateHarness extends OxHarnessService {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments =
-        const <String, OxHarnessAttachment>{},
+    Map<String, OxHarnessAttachmentsForRow> attachments =
+        const <String, OxHarnessAttachmentsForRow>{},
   }) {
     turns++;
     final call = OxHarnessCall();

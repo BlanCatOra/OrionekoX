@@ -320,7 +320,7 @@ void main() {
           const OxHarnessHistoryRow(id: 'm2', role: 'user', content: '带附件'),
         ],
         callbacks: outcomes.callbacks,
-        attachments: <String, OxHarnessAttachment>{'m2': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m2': () => [attachment]},
       );
       await bridge.readSessionReached.future;
       handle.cancel();
@@ -372,7 +372,7 @@ void main() {
           const OxHarnessHistoryRow(id: 'm2', role: 'user', content: '带附件'),
         ],
         callbacks: outcomes.callbacks,
-        attachments: <String, OxHarnessAttachment>{'m2': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m2': () => [attachment]},
       );
       await bridge.receiptReached.future;
       handle.cancel();
@@ -424,7 +424,7 @@ void main() {
           const OxHarnessHistoryRow(id: 'm2', role: 'user', content: '带附件'),
         ],
         callbacks: outcomes.callbacks,
-        attachments: <String, OxHarnessAttachment>{'m2': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m2': () => [attachment]},
       );
       await bridge.uploadReached.future;
       handle.cancel();
@@ -726,7 +726,7 @@ void main() {
           const OxHarnessHistoryRow(id: 'm2', role: 'user', content: '带附件'),
         ],
         callbacks: outcomes.callbacks,
-        attachments: <String, OxHarnessAttachment>{'m2': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m2': () => [attachment]},
       );
       await handle.done.timeout(const Duration(seconds: 5));
 
@@ -774,7 +774,7 @@ void main() {
           const OxHarnessHistoryRow(id: 'm2', role: 'user', content: '带附件'),
         ],
         callbacks: outcomes.callbacks,
-        attachments: <String, OxHarnessAttachment>{'m2': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m2': () => [attachment]},
       );
       await handle.done.timeout(const Duration(seconds: 5));
 

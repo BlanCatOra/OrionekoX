@@ -152,6 +152,33 @@ void main() {
     });
   }
 
+  testWidgets('同名文件从待发卡片预览自己的正文，移除其中一份保留另一份', (tester) async {
+    await showChat(tester);
+    final paths = <String>[];
+    for (final label in ['东线', '西线']) {
+      final dir = Directory('${directory.path}/$label')..createSync();
+      paths.add((File('${dir.path}/路线.txt')..writeAsStringSync(label)).path);
+    }
+    await pick(tester, '本地文件');
+    requests.single.result.complete(paths);
+    await tester.pumpAndSettle();
+    for (final (i, expected) in ['东线', '西线'].indexed) {
+      await tester.tap(find.text('路线.txt').at(i));
+      for (var attempt = 0; attempt < 20 && find.text(expected).evaluate().isEmpty; attempt++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      expect(find.text(expected), findsOneWidget);
+      expect(find.text(i == 0 ? '西线' : '东线'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.bySemanticsLabel('移除附件 路线.txt').first);
+    await tester.pumpAndSettle();
+    expect(runtime.pendingAttachments.single.path, paths.last);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final clearAll in [false, true]) {
     testWidgets('${clearAll ? '清空全部会话' : '删除发起会话'}后丢弃返回的附件', (tester) async {
       await showChat(tester);

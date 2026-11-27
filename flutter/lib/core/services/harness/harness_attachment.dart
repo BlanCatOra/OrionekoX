@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'harness_digest.dart';
 import 'harness_types.dart';
+
+/// 在宿主需要这一行时，按消息中的原顺序提供附件。
+typedef OxHarnessAttachmentsForRow = FutureOr<List<OxHarnessAttachment>> Function();
 
 /// 一条附件的稳定输入清单。
 ///
@@ -26,6 +30,33 @@ class OxHarnessAttachment {
 
   /// 普通文件上限，与原生实现一致。
   static const int fileLimit = 64 * 1024 * 1024;
+
+  static const int countLimit = 8;
+  static const int totalLimit = 128 * 1024 * 1024;
+  static const int historyLimit = 1024;
+
+  static void checkCount(int count) {
+    if (count > countLimit) {
+      throw OxHarnessException('每条消息最多可发送 $countLimit 个附件，请移除多余附件。');
+    }
+  }
+
+  static void checkTurn(Iterable<({String kind, int bytes})> entries) {
+    checkCount(entries.length);
+    var total = 0;
+    for (final file in entries) {
+      final image = file.kind == 'image';
+      final limit = image ? imageLimit : fileLimit;
+      if (file.bytes <= 0) throw OxHarnessException('所选附件为空，请重新选择。');
+      if (file.bytes > limit) {
+        throw OxHarnessException(image ? '每张图片最大为 16 MiB。' : '每个文件最大为 64 MiB。');
+      }
+      total += file.bytes;
+    }
+    if (total > totalLimit) {
+      throw OxHarnessException('本条消息的附件合计超过 128 MiB，请分次发送。');
+    }
+  }
 
   /// 附件所属消息标识。
   final String messageId;
@@ -95,7 +126,7 @@ class OxHarnessAttachment {
       throw OxHarnessException('附件类型无效');
     }
     final file = File(filePath);
-    if (!await file.exists()) {
+    if ((knownBytes < 0 || knownSha256.isEmpty) && !await file.exists()) {
       throw OxHarnessException('旧附件的本地副本已不存在');
     }
     final name = safeDisplayName(displayName.isEmpty
@@ -178,7 +209,7 @@ class OxHarnessAttachment {
   /// 复制到私有暂存目录并复核内容。
   ///
   /// 复制过程中同时计算摘要，任何字节变化都会在返回前被发现。
-  Future<File> stage(Directory privateDirectory) async {
+  Future<File> stage(Directory privateDirectory, {void Function()? checkCancelled}) async {
     if (!await file.exists()) {
       throw OxHarnessException('附件副本已不存在或位置已改变');
     }
@@ -187,23 +218,26 @@ class OxHarnessAttachment {
     }
     final staged = await File(
       '${privateDirectory.path}${Platform.pathSeparator}'
-      'ox-upload-${DateTime.now().microsecondsSinceEpoch}.part',
-    ).create();
+      'ox-upload-$pid-${DateTime.now().microsecondsSinceEpoch}-$id.part',
+    ).create(exclusive: true);
     var verified = false;
     try {
-      final sink = staged.openWrite();
+      final target = await staged.open(mode: FileMode.write);
       final digest = OxHarnessDigest.createIncremental();
       var total = 0;
-      await for (final chunk in file.openRead()) {
-        total += chunk.length;
-        if (total > bytes) {
-          throw OxHarnessException('原始附件已被修改，请重新选择发送');
+      try {
+        await for (final chunk in file.openRead()) {
+          checkCancelled?.call();
+          total += chunk.length;
+          if (total > bytes) {
+            throw OxHarnessException('原始附件已被修改，请重新选择发送');
+          }
+          digest.add(chunk);
+          await target.writeFrom(chunk);
         }
-        digest.add(chunk);
-        sink.add(chunk);
+      } finally {
+        await target.close();
       }
-      await sink.flush();
-      await sink.close();
       if (total != bytes || digest.hex != sha256) {
         throw OxHarnessException('原始附件已被修改，请重新选择发送');
       }

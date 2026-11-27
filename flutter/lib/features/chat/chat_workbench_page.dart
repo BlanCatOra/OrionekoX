@@ -17,6 +17,7 @@ import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
@@ -85,7 +86,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   final Set<String> _initialMessageIds = <String>{};
   bool _showSearch = false;
   String _searchQuery = '';
-  bool _audioPlaying = false;
   bool _composerFocused = false;
   bool _pickingAttachment = false;
   bool _standaloneTrayOpen = false;
@@ -2052,7 +2052,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => _openAttachmentPreview(att),
+          onTap: () => showChatAttachmentPreview(context, att),
           child: OxBadge(
             label: '${att.kind.name.toUpperCase()}: ${att.name}',
             tone: OxBadgeTone.neutral,
@@ -2813,7 +2813,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         att.path.trim().isNotEmpty &&
         File(att.path.trim()).existsSync();
 
-    return Container(
+    final chip = Container(
       constraints: const BoxConstraints(maxWidth: 210),
       padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
       decoration: BoxDecoration(
@@ -2902,6 +2902,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ),
           ),
         ],
+      ),
+    );
+    return Semantics(
+      button: true,
+      label: '预览附件 ${att.name}',
+      child: InkWell(
+        borderRadius: t.radius.controlBorderRadius,
+        onTap: () => showChatAttachmentPreview(context, att),
+        child: chip,
       ),
     );
   }
@@ -3707,57 +3716,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             }),
           ),
         ),
-      ),
-    );
-  }
-
-  Future<void> _openAttachmentPreview(OxChatAttachment att) async {
-    final t = OxThemeScope.of(context);
-    await OxSheet.show<void>(
-      context,
-      title: '附件预览 · ${att.name}',
-      child: StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              OxBadge(label: '${att.kind.name} · ${att.sizeLabel}'),
-              const SizedBox(height: 12),
-              if (att.kind == OxAttachmentKind.image)
-                Container(
-                  height: 140,
-                  width: double.infinity,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: t.colors.surfaceSubtle,
-                    borderRadius: t.radius.cardBorderRadius,
-                    border: Border.all(color: t.colors.border),
-                  ),
-                  child: Text('图片预览画布 (${att.name})', style: t.typography.bodyMuted),
-                )
-              else if (att.kind == OxAttachmentKind.audio)
-                Row(
-                  children: [
-                    OxButton(
-                      label: _audioPlaying ? '暂停播放' : '播放录音',
-                      onPressed: () =>
-                          setSheetState(() => _audioPlaying = !_audioPlaying),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        '时长 ${att.durationLabel ?? '00:00'}',
-                        style: t.typography.mono,
-                      ),
-                    ),
-                  ],
-                )
-              else
-                Text('文件已校验，支持导出到本地工作区。', style: t.typography.body),
-            ],
-          );
-        },
       ),
     );
   }

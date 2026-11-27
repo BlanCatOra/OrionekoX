@@ -4,7 +4,7 @@
 /// 内部实现（解析器、会话存储、摘要）按需单独引用。
 library;
 
-export 'harness_attachment.dart' show OxHarnessAttachment;
+export 'harness_attachment.dart' show OxHarnessAttachment, OxHarnessAttachmentsForRow;
 export 'harness_event_row.dart' show OxHarnessEventRow;
 export 'harness_digest.dart' show OxHarnessDigest, OxSha256;
 export 'harness_ndjson.dart'

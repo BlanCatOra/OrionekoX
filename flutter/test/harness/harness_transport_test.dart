@@ -1041,7 +1041,7 @@ void main() {
             userId: 'm1',
             rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
             callbacks: recorder.callbacks,
-            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+            attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
           )
           .done
           .timeout(const Duration(seconds: 10));
@@ -1090,7 +1090,7 @@ void main() {
             userId: 'm1',
             rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
             callbacks: recorder.callbacks,
-            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+            attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
           )
           .done
           .timeout(const Duration(seconds: 10));
@@ -1129,7 +1129,7 @@ void main() {
             userId: 'm1',
             rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
             callbacks: recorder.callbacks,
-            attachments: <String, OxHarnessAttachment>{'m1': attachment},
+            attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
           )
           .done
           .timeout(const Duration(seconds: 10));

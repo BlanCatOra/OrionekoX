@@ -17,8 +17,8 @@ class _ControlledHarness extends OxHarnessService {
   Completer<void>? contextGate;
   Completer<void>? compactGate;
   int compacts = 0;
-  final List<Map<String, OxHarnessAttachment>> turns =
-      <Map<String, OxHarnessAttachment>>[];
+  final List<Map<String, OxHarnessAttachmentsForRow>> turns =
+      <Map<String, OxHarnessAttachmentsForRow>>[];
 
   @override
   OxHarnessTurnHandle turn({
@@ -29,10 +29,10 @@ class _ControlledHarness extends OxHarnessService {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments =
-        const <String, OxHarnessAttachment>{},
+    Map<String, OxHarnessAttachmentsForRow> attachments =
+        const <String, OxHarnessAttachmentsForRow>{},
   }) {
-    turns.add(Map<String, OxHarnessAttachment>.of(attachments));
+    turns.add(Map<String, OxHarnessAttachmentsForRow>.of(attachments));
     final call = OxHarnessCall();
     final done = Completer<void>();
     scheduleMicrotask(() {
@@ -472,50 +472,30 @@ void main() {
       expect(service.turns.single.containsKey(user.id), isTrue);
     });
 
-    test('同一条消息多个附件时在写入历史前拒绝', () async {
-      final one = File('${dir.path}/one.txt');
-      final two = File('${dir.path}/two.txt');
-      await one.writeAsString('1');
-      await two.writeAsString('2');
-      runtime.addPendingAttachment(
-        OxChatAttachment(
-          id: 'a1',
-          name: 'one.txt',
-          kind: OxAttachmentKind.file,
-          sizeLabel: '1 B',
-          path: one.path,
-          bytes: 1,
-        ),
-      );
-      runtime.addPendingAttachment(
-        OxChatAttachment(
-          id: 'a2',
-          name: 'two.txt',
-          kind: OxAttachmentKind.file,
-          sizeLabel: '1 B',
-          path: two.path,
-          bytes: 1,
-        ),
-      );
-
-      final accepted = await runtime.sendMessageWithActiveConfig('两个附件');
-      await Future<void>.delayed(Duration.zero);
-
-      // 能力校验在写入历史之前：本轮被拒绝，历史没有被污染。
-      expect(accepted, isFalse);
-      expect(runtime.lastErrorMessage, contains('只支持一个附件'));
+    test('九个附件在写历史前拒绝，移除一个可以整组发送', () async {
+      final files = <File>[];
+      for (var i = 0; i < 9; i++) {
+        final file = await File('${dir.path}/$i.txt').writeAsString('x');
+        files.add(file);
+        runtime.addPendingAttachment(OxChatAttachment(
+          id: 'a$i', name: '$i.txt', kind: OxAttachmentKind.file,
+          sizeLabel: '1 B', path: file.path, bytes: 1,
+        ));
+      }
+      runtime.saveDraft('请按顺序阅读');
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), false);
+      expect(runtime.lastErrorMessage, contains('最多可发送 8 个'));
+      expect(runtime.currentDraft, '请按顺序阅读');
       expect(runtime.messages, isEmpty);
-      // 待发送附件保留，用户可移除后重发。
-      expect(runtime.pendingAttachments, hasLength(2));
-      // 原文件保留。
-      expect(await one.exists(), isTrue);
-      expect(await two.exists(), isTrue);
-
-      // 移除多余附件后可以正常发送。
-      runtime.removePendingAttachment('a2');
-      final retried = await runtime.sendMessageWithActiveConfig('一个附件');
-      expect(retried, isTrue);
+      expect(runtime.pendingAttachments, hasLength(9));
+      expect(service.turns, isEmpty);
+      expect(files.every((f) => f.existsSync()), true);
+      runtime.removePendingAttachment('a8');
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), true);
       await Future<void>.delayed(Duration.zero);
+      final user = runtime.messages.firstWhere((m) => m.isUser);
+      expect(user.attachments, hasLength(8));
+      expect(await service.turns.single[user.id]!(), hasLength(8));
     });
 
     test('历史消息的附件也纳入本轮清单', () async {

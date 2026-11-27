@@ -27,7 +27,7 @@ class ControlledHarness extends OxHarnessService {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments = const {},
+    Map<String, OxHarnessAttachmentsForRow> attachments = const {},
   }) {
     final call = OxHarnessCall();
     final done = Completer<void>();

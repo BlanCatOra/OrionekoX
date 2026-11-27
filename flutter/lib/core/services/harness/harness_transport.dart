@@ -367,8 +367,8 @@ class OxHarnessTransport {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments =
-        const <String, OxHarnessAttachment>{},
+    Map<String, OxHarnessAttachmentsForRow> attachments =
+        const <String, OxHarnessAttachmentsForRow>{},
     Directory? staging,
   }) {
     final call = OxHarnessCall();
@@ -403,7 +403,7 @@ class OxHarnessTransport {
     required OxHarnessTurnCallbacks callbacks,
     required String system,
     required String? systemTemplate,
-    required Map<String, OxHarnessAttachment> attachments,
+    required Map<String, OxHarnessAttachmentsForRow> attachments,
     required Directory? staging,
   }) async {
     var retried = false;
@@ -467,7 +467,7 @@ class OxHarnessTransport {
         call.throwIfCancelled();
 
         // 有附件时先确认会话仍然可用，过期就重建一次。
-        if (attachments.isNotEmpty) {
+        if (prepared.inputRowIds.any(attachments.containsKey)) {
           final existing = await readSession(config, bridge, call: call);
           if (existing == null && !retried) {
             await sessions.expired(
@@ -490,12 +490,30 @@ class OxHarnessTransport {
           if (interactive) 'interactive_permissions': true,
           if (!config.usesContainer) 'resume_event_stream': true,
         };
-        final attached = <Map<String, dynamic>>[];
-        final historyAttachments = <Map<String, dynamic>>[];
+        final current = <OxHarnessAttachment>[];
+        final history = <String, OxHarnessAttachment>{};
         for (final rowId in prepared.inputRowIds) {
-          final file = attachments[rowId];
-          if (file == null) continue;
-          file.verifyOwnership(owner: owner, rowId: rowId);
+          final load = attachments[rowId];
+          if (load == null) continue;
+          final files = await load();
+          call.throwIfCancelled();
+          for (final file in files) {
+            file.verifyOwnership(owner: owner, rowId: rowId);
+            if (rowId == userId) {
+              current.add(file);
+            } else {
+              history[file.id] = file;
+            }
+          }
+        }
+        OxHarnessAttachment.checkTurn(
+          current.map((file) => (kind: file.kind, bytes: file.bytes)),
+        );
+        if (history.length > OxHarnessAttachment.historyLimit) {
+          throw OxHarnessException('本次同步的历史附件超过 1024 个，请使用新会话。');
+        }
+        for (final file in [...history.values, ...current]) {
+          call.throwIfCancelled();
           await _upload(
             config: config,
             bridge: bridge,
@@ -504,13 +522,12 @@ class OxHarnessTransport {
             call: call,
             staging: staging,
           );
-          (rowId == userId ? attached : historyAttachments).add(
-            file.toReference(),
-          );
         }
-        if (attached.isNotEmpty) body['attachments'] = attached;
-        if (historyAttachments.isNotEmpty) {
-          body['history_attachments'] = historyAttachments;
+        if (current.isNotEmpty) {
+          body['attachments'] = [for (final file in current) file.toReference()];
+        }
+        if (history.isNotEmpty) {
+          body['history_attachments'] = [for (final file in history.values) file.toReference()];
         }
         if (prepared.memory.isNotEmpty) {
           body['memory_context'] = {
@@ -1171,7 +1188,7 @@ class OxHarnessTransport {
     if (directory == null) {
       throw OxHarnessException('附件暂存目录未就绪，未继续发送');
     }
-    final staged = await file.stage(directory);
+    final staged = await file.stage(directory, checkCancelled: call.throwIfCancelled);
     final client = HttpClient()..connectionTimeout = connectTimeout;
     // 取消资源在建立连接前登记：等待上传响应期间取消也能立即断开。
     final token = call.attachCancelHook(() => client.close(force: true));

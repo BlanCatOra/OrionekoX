@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -31,6 +32,9 @@ class _Bridge {
 
   /// 回执里是否省略 bytes。
   bool omitReceiptBytes = false;
+  bool corruptSecondReceipt = false;
+  Completer<void>? secondReceiptReached;
+  Completer<void>? finishSecondReceipt;
 
   /// 上传后是否改动源文件（模拟上传中变更）。
   File? mutateAfterUpload;
@@ -95,10 +99,13 @@ class _Bridge {
       receipts[id] = record;
       final mutate = mutateAfterUpload;
       if (mutate != null) await mutate.writeAsString(mutateContent);
-      _json(request, 201, <String, dynamic>{
-        'ok': true,
-        'attachment': _withBytes(record),
-      });
+      final receipt = _withBytes(record);
+      if (uploadedBytes.length == 2) {
+        if (corruptSecondReceipt) receipt['sha256'] = 'wrong';
+        secondReceiptReached?.complete();
+        if (finishSecondReceipt != null) await finishSecondReceipt!.future;
+      }
+      _json(request, 201, {'ok': true, 'attachment': receipt});
       return;
     }
 
@@ -200,6 +207,30 @@ void main() {
     return file;
   }
 
+  Future<void> waitForTurn() async {
+    if (runtime.activeOperationToken == null) return;
+    final finished = Completer<void>();
+    void check() {
+      if (runtime.activeOperationToken == null && !finished.isCompleted) finished.complete();
+    }
+    runtime.addListener(check);
+    try {
+      await finished.future.timeout(const Duration(seconds: 8));
+    } finally {
+      runtime.removeListener(check);
+    }
+  }
+
+  Future<void> addPair() async {
+    for (final (id, data) in [('east', '东线'), ('west', '西线')]) {
+      final file = await makeFile(id, data);
+      runtime.addPendingAttachment(OxChatAttachment(
+        id: id, name: '路线.txt', kind: OxAttachmentKind.file,
+        sizeLabel: '6 B', path: file.path,
+      ));
+    }
+  }
+
   group('附件模型', () {
     test('旧记录只有显示名时没有本地定位', () {
       final legacy = <String, dynamic>{
@@ -239,6 +270,120 @@ void main() {
   });
 
   group('附件上传链路', () {
+    test('纯附件消息按原顺序传输两个同名文件，下一轮沿用已确认上下文', () async {
+      await addPair();
+      expect(await runtime.sendMessageWithActiveConfig(''), true);
+      await waitForTurn();
+      final user = runtime.messages.firstWhere((row) => row.isUser);
+      expect(user.text, '请查看我发送的附件。');
+      expect(user.attachments.map((a) => a.id), ['east', 'west']);
+      expect(runtime.pendingAttachments, isEmpty);
+      final refs = bridge.turnBodies.single['attachments'] as List;
+      final ids = [for (final ref in refs) ref['id']];
+      expect(ids.toSet(), hasLength(2));
+      final source = OxHarnessAttachment.sourceOf(runtime.activeSessionId, user.id);
+      expect(ids.map((id) => bridge.receipts[id]!['source']), [source, source]);
+      expect(ids.map((id) => bridge.receipts[id]!['name']), ['路线.txt', '路线.txt']);
+      expect(bridge.uploadedBytes.map(utf8.decode), ['东线', '西线']);
+      expect(await runtime.sendMessageWithActiveConfig('请继续。'), true);
+      await waitForTurn();
+      expect(bridge.turnBodies, hasLength(2));
+      expect(bridge.turnBodies.last['attachments'], isNull);
+      expect(bridge.turnBodies.last['history_attachments'], isNull);
+      expect(bridge.uploadedBytes, hasLength(2));
+
+      runtime.editMessage(user.id, '回顾两份路线');
+      final currentFile = await makeFile('change', '本轮单独附件');
+      runtime.addPendingAttachment(OxChatAttachment(
+        id: 'change', name: '路线.txt', kind: OxAttachmentKind.file,
+        sizeLabel: '', path: currentFile.path,
+      ));
+      expect(await runtime.sendMessageWithActiveConfig('本轮更新'), true);
+      await waitForTurn();
+      final last = bridge.turnBodies.last;
+      expect((last['history_attachments'] as List).map((ref) => ref['id']), ids);
+      expect(last['attachments'], hasLength(1));
+      expect(ids, isNot(contains(last['attachments'].single['id'])));
+      expect(bridge.uploadedBytes.map(utf8.decode), ['东线', '西线', '本轮单独附件']);
+    });
+
+    test('第二个回执不匹配时整轮不发，重试使用原用户消息和两份回执', () async {
+      await addPair();
+      bridge.corruptSecondReceipt = true;
+      expect(await runtime.sendMessageWithActiveConfig(''), true);
+      await waitForTurn();
+      expect(runtime.lastErrorMessage, contains('回执不一致'));
+      expect(bridge.turnBodies, isEmpty);
+      final user = runtime.messages.firstWhere((m) => m.isUser);
+      expect(user.attachments.every((a) => a.sha256.length == 64), true);
+      for (final a in user.attachments) {
+        await File(a.path).delete();
+      }
+      bridge.corruptSecondReceipt = false;
+      final sourceAgent = providers.resolveAgent('h');
+      providers.upsertAgent(sourceAgent.copyWith(harnessEndpoint: 'http://127.0.0.1:1'));
+      expect(runtime.retryableFailedMessage, isNull);
+      providers.upsertAgent(sourceAgent);
+      expect(await runtime.resendFailedMessage(), true);
+      await waitForTurn();
+      expect(bridge.turnBodies.single['attachments'], hasLength(2));
+      expect(bridge.uploadedBytes, hasLength(2));
+      expect(runtime.messages.where((m) => m.isUser).single.id, user.id);
+    });
+
+    test('第二个附件等待回执时停止，迟到的回执不能发起轮次', () async {
+      await addPair();
+      bridge.secondReceiptReached = Completer<void>();
+      bridge.finishSecondReceipt = Completer<void>();
+      expect(await runtime.sendMessageWithActiveConfig('停止测试'), true);
+      await bridge.secondReceiptReached!.future.timeout(const Duration(seconds: 8));
+      runtime.stopStream();
+      bridge.finishSecondReceipt!.complete();
+      await waitForTurn();
+      expect(runtime.messages.last.deliveryState, 'interrupted');
+      expect(runtime.messages.first.attachments, hasLength(2));
+      expect(bridge.turnBodies, isEmpty);
+      expect(await runtime.sendMessageWithActiveConfig('下一轮'), true);
+      await waitForTurn();
+      expect(bridge.turnBodies, hasLength(1));
+      expect(bridge.turnBodies.single['attachments'], isNull);
+    });
+
+    test('字节上限来自实际文件，超限保留草稿与全部待发项', () async {
+      const mib = 1024 * 1024;
+      expect(() => OxHarnessAttachment.checkTurn(
+        List.filled(8, (kind: 'image', bytes: 16 * mib)),
+      ), returnsNormally);
+      Future<void> add(String name, int size, OxAttachmentKind kind) async {
+        final f = File('${tempDir.path}/$name');
+        final h = await f.open(mode: FileMode.write);
+        await h.truncate(size);
+        await h.close();
+        runtime.addPendingAttachment(OxChatAttachment(
+          id: name, name: name, kind: kind, sizeLabel: '1 B', bytes: 1, path: f.path,
+        ));
+      }
+      runtime.saveDraft('保留草稿');
+      await add('oversized.png', 16*mib+1, OxAttachmentKind.image);
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), false);
+      expect(runtime.lastErrorMessage, contains('16 MiB'));
+      runtime.clearPendingAttachments();
+      await add('oversized.bin', 64*mib+1, OxAttachmentKind.file);
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), false);
+      expect(runtime.lastErrorMessage, contains('64 MiB'));
+      runtime.clearPendingAttachments();
+      await add('one.bin', 64*mib, OxAttachmentKind.file);
+      await add('two.bin', 64*mib, OxAttachmentKind.file);
+      await add('extra.bin', 1, OxAttachmentKind.file);
+      expect(await runtime.sendMessageWithActiveConfig(runtime.currentDraft), false);
+      expect(runtime.lastErrorMessage, contains('128 MiB'));
+      expect(runtime.currentDraft, '保留草稿');
+      expect(runtime.pendingAttachments, hasLength(3));
+      expect(runtime.messages, isEmpty);
+      expect(bridge.turnBodies, isEmpty);
+      expect(bridge.uploadedBytes, isEmpty);
+    });
+
     test('真实文件上传后按摘要与字节数核对回执', () async {
       final file = await makeFile('note.txt', '附件内容');
       final attachment = await OxHarnessAttachment.describe(
@@ -261,7 +406,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -300,7 +445,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -334,7 +479,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -369,7 +514,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -405,7 +550,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -444,7 +589,7 @@ void main() {
         rows: const <OxHarnessHistoryRow>[
           OxHarnessHistoryRow(id: 'm1', role: 'user', content: '带附件'),
         ],
-        attachments: <String, OxHarnessAttachment>{'m1': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),
@@ -478,7 +623,7 @@ void main() {
           OxHarnessHistoryRow(id: 'old-message', role: 'user', content: '旧消息'),
           OxHarnessHistoryRow(id: 'm2', role: 'user', content: '新消息'),
         ],
-        attachments: <String, OxHarnessAttachment>{'old-message': attachment},
+        attachments: <String, OxHarnessAttachmentsForRow>{'old-message': () => [attachment]},
         callbacks: OxHarnessTurnCallbacks(
           onDone: (_, _) => recorder.add('done'),
           onError: (message) => recorder.add('error:$message'),

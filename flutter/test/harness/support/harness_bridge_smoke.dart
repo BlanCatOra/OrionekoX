@@ -209,7 +209,7 @@ Future<void> main(List<String> args) async {
             const OxHarnessHistoryRow(id: 'm3', role: 'user', content: '带附件'),
           ],
           callbacks: withFile.callbacks,
-          attachments: <String, OxHarnessAttachment>{'m3': attachment},
+          attachments: <String, OxHarnessAttachmentsForRow>{'m3': () => [attachment]},
         )
         .done
         .timeout(const Duration(seconds: 30));

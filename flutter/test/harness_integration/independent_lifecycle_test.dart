@@ -48,7 +48,7 @@ class PreparingHarness extends contract.ControlledHarness {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments = const {},
+    Map<String, OxHarnessAttachmentsForRow> attachments = const {},
   }) {
     turns++;
     return super.turn(

@@ -164,8 +164,8 @@ class OxHarnessService {
     required OxHarnessTurnCallbacks callbacks,
     String system = '',
     String? systemTemplate,
-    Map<String, OxHarnessAttachment> attachments =
-        const <String, OxHarnessAttachment>{},
+    Map<String, OxHarnessAttachmentsForRow> attachments =
+        const <String, OxHarnessAttachmentsForRow>{},
   }) {
     return _transport.turn(
       config: config,
