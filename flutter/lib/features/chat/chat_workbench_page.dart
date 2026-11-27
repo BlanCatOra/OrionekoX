@@ -37,7 +37,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenSessionSettings,
     this.onOpenAgentProfile,
     this.onOpenTerminalFromToolCard,
-    this.terminalOriginMessageId,
+    this.toolCardOriginMessageId,
     this.onOpenDevices,
     this.showTopBar = true,
     this.focusInputEpoch = 0,
@@ -52,12 +52,12 @@ class ChatWorkbenchPage extends StatefulWidget {
   final OxFilePickerService? filePicker;
   final VoidCallback? onOpenProviders;
   final VoidCallback? onOpenContextGov;
-  final VoidCallback? onOpenToolChain;
+  final void Function(String messageId, String sessionId)? onOpenToolChain;
   final VoidCallback? onOpenSessionSettings;
   final ValueChanged<String>? onOpenAgentProfile;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
-  final String? terminalOriginMessageId;
+  final String? toolCardOriginMessageId;
   final VoidCallback? onOpenDevices;
   final bool showTopBar;
   final int focusInputEpoch;
@@ -100,10 +100,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   ({
     String messageId,
     String sessionId,
+    String agentId,
     double pixels,
-    double? cardTop,
+    int revealEpoch,
+    double alignment,
+    double? viewportOffset,
     BuildContext? card,
-  })? _terminalOrigin;
+  })? _toolCardOrigin;
   ({String author, String excerpt, String timestamp})? _pendingQuote;
 
   bool get _attachmentTrayOpen =>
@@ -245,7 +248,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _scheduleFollowLatest() {
     if (!mounted ||
         _scrolledAwayFromBottom ||
-        widget.terminalOriginMessageId != null ||
+        widget.toolCardOriginMessageId != null ||
         _scrollFollowScheduled) {
       return;
     }
@@ -255,7 +258,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (!mounted ||
           _runtime.activeSessionId != _boundSessionId ||
           _scrolledAwayFromBottom ||
-          widget.terminalOriginMessageId != null ||
+          widget.toolCardOriginMessageId != null ||
           !_scrollCtrl.hasClients) {
         return;
       }
@@ -276,10 +279,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           oldWidget.attachmentTrayOpen?.value ?? _standaloneTrayOpen;
       widget.attachmentTrayOpen?.addListener(_handleTrayChange);
     }
-    if (oldWidget.terminalOriginMessageId != null &&
-        widget.terminalOriginMessageId == null) {
+    if (oldWidget.toolCardOriginMessageId != null &&
+        widget.toolCardOriginMessageId == null) {
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _restoreTerminalOrigin(),
+        (_) => _restoreToolCardOrigin(oldWidget.toolCardOriginMessageId!),
       );
     }
     if (widget.focusInputEpoch != oldWidget.focusInputEpoch &&
@@ -292,47 +295,58 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     }
   }
 
-  double? _toolCardLayoutOffset(BuildContext? card) {
+  double? _toolCardLayoutOffset(BuildContext? card, double alignment) {
     if (card == null || !card.mounted) return null;
     final render = card.findRenderObject();
     if (render == null || !render.attached) return null;
     return RenderAbstractViewport.maybeOf(render)
-        ?.getOffsetToReveal(render, 0)
+        ?.getOffsetToReveal(render, alignment)
         .offset;
   }
 
-  void _openTerminalFromMessage(String messageId, {BuildContext? card}) {
+  void _openFromToolCard(
+    String messageId,
+    void Function(String, String)? open, {
+    BuildContext? card,
+    double alignment = 0,
+  }) {
+    if (open == null) return;
     final sessionId = _runtime.activeSessionId;
     if (_scrollCtrl.hasClients) {
       final pixels = _scrollCtrl.position.pixels;
-      final layoutOffset = _toolCardLayoutOffset(card);
-      _terminalOrigin = (
+      final layoutOffset = _toolCardLayoutOffset(card, alignment);
+      _toolCardOrigin = (
         messageId: messageId,
         sessionId: sessionId,
+        agentId: _runtime.activeSession.agentId,
         pixels: pixels,
-        cardTop: layoutOffset == null ? null : layoutOffset - pixels,
+        revealEpoch: _runtime.messageRevealEpoch,
+        alignment: alignment,
+        viewportOffset: layoutOffset == null ? null : layoutOffset - pixels,
         card: card,
       );
     }
-    widget.onOpenTerminalFromToolCard?.call(messageId, sessionId);
+    open(messageId, sessionId);
   }
 
-  void _restoreTerminalOrigin() {
-    if (!mounted || widget.terminalOriginMessageId != null) return;
-    final origin = _terminalOrigin;
-    _terminalOrigin = null;
+  void _restoreToolCardOrigin(String messageId) {
+    if (!mounted || widget.toolCardOriginMessageId != null) return;
+    final origin = _toolCardOrigin;
+    _toolCardOrigin = null;
     if (origin == null ||
         origin.sessionId != _runtime.activeSessionId ||
-        origin.messageId != _runtime.highlightedMessageId ||
+        origin.agentId != _runtime.activeSession.agentId ||
+        origin.messageId != messageId ||
+        origin.revealEpoch != _runtime.messageRevealEpoch ||
         !_scrollCtrl.hasClients) {
       return;
     }
     final position = _scrollCtrl.position;
     if (!position.hasContentDimensions) return;
-    final currentCard = _toolCardLayoutOffset(origin.card);
-    final cardTop = origin.cardTop;
-    final target = (currentCard != null && cardTop != null
-            ? currentCard - cardTop
+    final currentCard = _toolCardLayoutOffset(origin.card, origin.alignment);
+    final viewportOffset = origin.viewportOffset;
+    final target = (currentCard != null && viewportOffset != null
+            ? currentCard - viewportOffset
             : origin.pixels)
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() > 0.5) position.jumpTo(target);
@@ -1985,8 +1999,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           onToggle: onToggle,
           onOpenTerminal: widget.onOpenTerminalFromToolCard == null
               ? null
-              : () => _openTerminalFromMessage(m.id, card: cardContext),
-          onOpenToolChain: widget.onOpenToolChain,
+              : () => _openFromToolCard(m.id, widget.onOpenTerminalFromToolCard, card: cardContext),
+          onOpenToolChain: widget.onOpenToolChain == null
+              ? null
+              : () => _openFromToolCard(
+                    m.id, widget.onOpenToolChain, card: cardContext, alignment: 1,
+                  ),
         ),
       ),
     );
@@ -2713,7 +2731,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (widget.onOpenTerminalFromToolCard != null) {
         return (
           label: '在终端排查',
-          onTap: () => _openTerminalFromMessage(m.id),
+          onTap: () => _openFromToolCard(m.id, widget.onOpenTerminalFromToolCard),
         );
       }
       return null;

@@ -4,6 +4,7 @@ enum OxMainTab { chat, memory, life, workspace, settings }
 
 enum OxSubRouteId {
   chatDetail,
+  chatToolLogs,
   chatBranches,
   chatQuote,
   chatSessionSettings,

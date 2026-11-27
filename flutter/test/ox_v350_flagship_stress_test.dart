@@ -121,7 +121,7 @@ void main() {
             providers: providers,
             runtime: runtime,
             onOpenTerminalFromToolCard: (_, _) {},
-            onOpenToolChain: () {},
+            onOpenToolChain: (_, _) {},
           ),
         );
         expect(find.text('检索记忆'), findsOneWidget);

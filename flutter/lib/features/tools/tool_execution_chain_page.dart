@@ -838,137 +838,227 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   Widget _buildLogsTab(OxThemeTokens t) {
-    final sp = t.spacing;
     final logs = _callLogs;
-    if (logs.isEmpty) {
-      return OxCard(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Center(
-            child: Text('当前会话暂无工具调用记录', style: t.typography.bodyMuted),
-          ),
-        ),
-      );
-    }
+    return logs.isEmpty
+        ? OxCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text('当前会话暂无工具调用记录', style: t.typography.bodyMuted),
+              ),
+            ),
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _logCards(t, logs),
+          );
+  }
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+class MessageToolLogsPage extends StatelessWidget {
+  const MessageToolLogsPage({
+    super.key,
+    required this.providers,
+    required this.runtime,
+    required this.agentId,
+    required this.sessionId,
+    required this.messageId,
+  });
+
+  final OxAppProviders providers;
+  final OxChatRuntimeController runtime;
+  final String agentId;
+  final String sessionId;
+  final String messageId;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([runtime, providers]),
+      builder: (context, _) {
+        final session = runtime.sessions
+            .where((s) => s.id == sessionId && s.agentId == agentId)
+            .firstOrNull;
+        final messages = session == null
+            ? const <OxChatMessage>[]
+            : runtime.messagesOf(session.id);
+        final reply = messages
+            .where((m) => m.id == messageId && !m.isUser)
+            .firstOrNull;
+        final question = reply == null || reply.turnId.isEmpty
+            ? null
+            : messages
+                  .where((m) => m.isUser && m.id == reply.turnId)
+                  .firstOrNull;
+        final excerpt = (question?.text ?? reply?.text ?? '').trim();
+        final owner = providers.activeAgentById(agentId)?.name ?? agentId;
+        return OxPageScaffold(
+          title: '工具调用记录',
+          subtitle: session == null ? null : '$owner · ${session.title}',
+          showSubtitle: true,
+          children: [
+            if (reply == null)
+              Text('找不到原消息', style: t.typography.bodyMuted)
+            else ...[
+              if (excerpt.isNotEmpty) ...[
+                Text(
+                  excerpt,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.sectionTitle,
+                ),
+                SizedBox(height: t.spacing.md),
+              ],
+              if (reply.toolChain.isEmpty)
+                Text('这条消息暂无工具调用记录', style: t.typography.bodyMuted)
+              else
+                ..._logCards(t, reply.toolChain, detailed: true),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+List<Widget> _logCards(
+  OxThemeTokens t,
+  List<OxToolCallTrace> logs, {
+  bool detailed = false,
+}) => [
+  for (var i = 0; i < logs.length; i++) ...[
+    _ToolLogCard(
+      log: logs[i],
+      detailed: detailed,
+      step: detailed && logs.length > 1 ? i + 1 : null,
+    ),
+    if (i + 1 < logs.length) SizedBox(height: t.spacing.sm),
+  ],
+];
+
+class _ToolLogCard extends StatelessWidget {
+  const _ToolLogCard({required this.log, required this.detailed, this.step});
+  final OxToolCallTrace log;
+  final bool detailed;
+  final int? step;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final pres = OxToolPresentation.forTrace(log);
+    final c = t.colors;
+    final outcome = log.resolvedOutcome;
+    final statusColor = oxToolOutcomeColor(outcome, c);
+    final stackStatus =
+        MediaQuery.sizeOf(context).width < 400 ||
+        MediaQuery.textScalerOf(context).scale(14) > 20;
+    final status = Wrap(
+      spacing: sp.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (var i = 0; i < logs.length; i++) ...[
-          Builder(
-            builder: (_) {
-              final log = logs[i];
-              final pres = OxToolPresentation.forTrace(log);
-              final c = t.colors;
-              final outcome = log.resolvedOutcome;
-              final statusColor = oxToolOutcomeColor(outcome, c);
-              return OxCard(
+        OxBadge(label: outcome.label, tone: oxToolOutcomeTone(outcome)),
+        if (log.durationMs > 0)
+          Text(
+            '${log.durationMs}ms',
+            style: t.typography.mono.copyWith(
+              color: c.contentSecondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+      ],
+    );
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(
+                    alpha: t.brightness == Brightness.dark ? 0.16 : 0.10,
+                  ),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                alignment: Alignment.center,
+                child: Icon(pres.icon, size: 15, color: statusColor),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(
-                              alpha: t.brightness == Brightness.dark
-                                  ? 0.16
-                                  : 0.10,
+                    if (step != null)
+                      Text('第 $step 步', style: t.typography.label),
+                    Text(
+                      pres.title,
+                      maxLines: detailed ? null : 1,
+                      overflow: detailed ? null : TextOverflow.ellipsis,
+                      style: pres.title == log.toolName
+                          ? t.typography.mono.copyWith(
+                              fontWeight: FontWeight.w600,
+                            )
+                          : t.typography.body.copyWith(
+                              fontWeight: FontWeight.w600,
                             ),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(pres.icon, size: 15, color: statusColor),
-                        ),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                pres.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: pres.title == log.toolName
-                                    ? t.typography.mono.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      )
-                                    : t.typography.body.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                              ),
-                              if (pres.showIdentifier(log.toolName))
-                                Text(
-                                  log.toolName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: t.typography.mono.copyWith(
-                                    color: c.inkMuted,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        OxBadge(
-                          label: outcome.label,
-                          tone: oxToolOutcomeTone(outcome),
-                        ),
-                        SizedBox(width: sp.xs),
-                        Text(
-                          '${log.durationMs}ms',
-                          style: t.typography.mono.copyWith(
-                            color: c.contentSecondary,
-                            fontFeatures: const <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ],
                     ),
-                    if (log.argsSummary.isNotEmpty) ...[
-                      SizedBox(height: sp.xs),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(t.radius.sm),
-                          border: Border.all(color: c.borderSubtle),
-                        ),
-                        child: Text(
-                          log.argsSummary,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.mono.copyWith(
-                            color: c.contentSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (log.outputSummary.isNotEmpty) ...[
-                      SizedBox(height: sp.xs),
+                    if (pres.showIdentifier(log.toolName))
                       Text(
-                        log.outputSummary,
-                        maxLines: 3,
+                        log.toolName,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: t.typography.bodyMuted,
+                        style: t.typography.mono.copyWith(color: c.inkMuted),
                       ),
-                    ],
+                    if (stackStatus) status,
                   ],
                 ),
-              );
-            },
+              ),
+              if (!stackStatus) const SizedBox(width: 6),
+              if (!stackStatus) status,
+            ],
           ),
-          if (i < logs.length - 1) SizedBox(height: sp.sm),
+          if (log.argsSummary.isNotEmpty) ...[
+            SizedBox(height: sp.xs),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: BorderRadius.circular(t.radius.sm),
+                border: Border.all(color: c.borderSubtle),
+              ),
+              child: detailed
+                  ? SelectableText(log.argsSummary, style: t.typography.mono)
+                  : Text(
+                      log.argsSummary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(
+                        color: c.contentSecondary,
+                      ),
+                    ),
+            ),
+          ],
+          if (log.outputSummary.isNotEmpty &&
+              outcome != OxToolCallOutcome.pending) ...[
+            SizedBox(height: sp.xs),
+            if (detailed)
+              SelectableText(log.outputSummary, style: t.typography.bodyMuted)
+            else
+              Text(
+                log.outputSummary,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.bodyMuted,
+              ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }

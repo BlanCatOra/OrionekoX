@@ -160,7 +160,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.addListener(_updateRunningFromRoot);
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
-    FocusManager.instance.addEarlyKeyEventHandler(_memoryVisitKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_chatReturnKey);
     _popGuardCtrl.addListener(_scheduleReplyNavigation);
     _replyNotifications = OxChatTaskNotifications(_chatRuntime, widget.providers, _openReplyTask)..attach();
     _terminalController = OxTerminalController();
@@ -312,7 +312,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatRuntime.removeListener(_updateRunningFromRoot);
     _chatRuntime.removeListener(_checkMemoryVisit);
     widget.providers.removeListener(_checkMemoryVisit);
-    FocusManager.instance.removeEarlyKeyEventHandler(_memoryVisitKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_chatReturnKey);
     _runningFromRoot.dispose();
     _terminalController.dispose();
     _chatRuntime.flushDraftNow();
@@ -777,6 +777,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       return;
     }
     widget.router.pushSubRoute(OxSubRouteId.agentDetail, targetId: agentId);
+  }
+
+  void _openMessageToolLogs(String messageId, String sessionId) {
+    final session = _chatRuntime.activeSession;
+    if (session.id != sessionId) return;
+    widget.router.pushSubRoute(
+      OxSubRouteId.chatToolLogs,
+      onTab: OxMainTab.chat,
+      targetId: messageId,
+      params: {'sessionId': sessionId, 'agentId': session.agentId},
+    );
   }
 
   void _openTerminalFromToolCard(String messageId, String sessionId) {
@@ -1306,10 +1317,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           onOpenAgentProfile: _openChatAgentProfile,
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
-                                                          terminalOriginMessageId:
-                                                              _isTerminalFromToolCard
-                                                                  ? activeSub?.params['messageId']
-                                                                  : null,
+                                                          toolCardOriginMessageId: _isTerminalFromToolCard
+                                                              ? activeSub?.params['messageId']
+                                                              : activeSub?.subRoute == OxSubRouteId.chatToolLogs
+                                                              ? activeSub?.targetId
+                                                              : null,
                                                           onOpenDevices: () =>
                                                               widget.router
                                                                   .pushSubRoute(
@@ -1329,12 +1341,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                             OxSubRouteId
                                                                 .contextGovernance,
                                                           ),
-                                                          onOpenToolChain: () =>
-                                                              widget.router
-                                                                  .pushSubRoute(
-                                                            OxSubRouteId
-                                                                .toolChain,
-                                                          ),
+                                                          onOpenToolChain: _openMessageToolLogs,
                                                           onOpenSessionSettings:
                                                               () =>
                                                                   widget.router
@@ -2627,9 +2634,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  KeyEventResult _memoryVisitKey(KeyEvent event) {
+  KeyEventResult _chatReturnKey(KeyEvent event) {
     if (event is! KeyDownEvent ||
-        widget.router.memoryVisit == null ||
+        (widget.router.memoryVisit == null &&
+            widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs) ||
         ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
     }
@@ -2746,6 +2754,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         );
       case OxSubRouteId.contextGovernance:
         return ContextGovernancePage(runtime: _chatRuntime);
+      case OxSubRouteId.chatToolLogs:
+        return MessageToolLogsPage(
+          runtime: _chatRuntime,
+          providers: widget.providers,
+          agentId: entry.params['agentId'] ?? '',
+          sessionId: entry.params['sessionId'] ?? '',
+          messageId: entry.targetId ?? '',
+        );
       case OxSubRouteId.toolChain:
         return ToolExecutionChainPage(
           providers: widget.providers,
