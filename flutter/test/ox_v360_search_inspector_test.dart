@@ -173,12 +173,15 @@ void main() {
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('导出会话'), findsOneWidget);
+      await Scrollable.ensureVisible(tester.element(find.text('导出会话')), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('导出会话'));
       await tester.pumpAndSettle();
       expect(find.text('Markdown'), findsOneWidget);
       expect(find.text('JSON'), findsOneWidget);
       expect(find.text('保存文件'), findsOneWidget);
+      Navigator.of(tester.element(find.text('保存文件'))).pop();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(
