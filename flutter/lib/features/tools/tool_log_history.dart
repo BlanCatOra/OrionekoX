@@ -1,0 +1,233 @@
+part of 'tool_execution_chain_page.dart';
+
+typedef _ToolLogView = ({
+  String session,
+  String agent,
+  int revision,
+  String query,
+  int count,
+  double offset,
+});
+
+typedef _ToolLogMatch = ({bool found, String? args, String? output});
+
+_ToolLogMatch _matchLog(OxToolCallTrace trace, RegExp pattern) {
+  final args = pattern.firstMatch(trace.argsSummary);
+  final output = pattern.firstMatch(trace.visibleOutput);
+  final found =
+      args != null ||
+      output != null ||
+      pattern.hasMatch(trace.toolName) ||
+      pattern.hasMatch(OxToolPresentation.forTrace(trace).title);
+  return (
+    found: found,
+    args: args == null ? null : OxSearchText.snippet(trace.argsSummary, args),
+    output: output == null
+        ? null
+        : OxSearchText.snippet(trace.visibleOutput, output),
+  );
+}
+
+extension on OxToolCallTrace {
+  String get visibleOutput =>
+      resolvedOutcome == OxToolCallOutcome.pending ? '' : outputSummary;
+}
+
+int _traceIndex(
+  List<OxToolCallTrace> records,
+  OxToolCallTrace opened,
+  int index,
+) {
+  if (identical(records.elementAtOrNull(index), opened)) return index;
+  final original = records.indexOf(opened);
+  if (original >= 0) return original;
+  final key = opened.id.isEmpty ? opened.callId : opened.id;
+  if (key.isEmpty) return -1;
+  bool matches(OxToolCallTrace trace) =>
+      (opened.id.isEmpty ? trace.callId : trace.id) == key;
+  final at = records.indexWhere(matches);
+  return at >= 0 && records.indexWhere(matches, at + 1) < 0 ? at : -1;
+}
+
+/// 从当前会话的记录列表定位到某条回复里的单次调用。
+class OxToolLogTarget {
+  OxToolLogTarget(
+    OxChatRuntimeController runtime,
+    this.message,
+    this.trace,
+    this.index,
+    this.query,
+  ) : _runtime = runtime,
+      session = runtime.activeSessionId,
+      agent = runtime.activeSession.agentId,
+      revision = runtime.sessionSelectionRevision;
+  final OxChatRuntimeController _runtime;
+  final String session, agent, message, query;
+  final int index, revision;
+  final OxToolCallTrace trace;
+
+  OxChatMessage? findMessage(OxChatRuntimeController runtime) {
+    if (!identical(runtime, _runtime) ||
+        runtime.activeSessionId != session ||
+        runtime.activeSession.agentId != agent ||
+        runtime.sessionSelectionRevision != revision) {
+      return null;
+    }
+    return runtime.messages
+        .where((m) => !m.isUser && m.id == message)
+        .firstOrNull;
+  }
+}
+
+class MessageToolLogsPage extends StatefulWidget {
+  const MessageToolLogsPage({
+    super.key,
+    required this.providers,
+    required this.runtime,
+    required this.agentId,
+    required this.sessionId,
+    required this.messageId,
+    this.focusCall,
+  });
+
+  final OxAppProviders providers;
+  final OxChatRuntimeController runtime;
+  final String agentId, sessionId, messageId;
+  final OxToolLogTarget? focusCall;
+
+  @override
+  State<MessageToolLogsPage> createState() => _MessageToolLogsPageState();
+}
+
+class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
+  bool _showAll = false;
+
+  OxChatMessage? _reply() {
+    final runtime = widget.runtime;
+    if (widget.focusCall case final target?) return target.findMessage(runtime);
+    final matches = runtime.sessions.any(
+      (s) => s.id == widget.sessionId && s.agentId == widget.agentId,
+    );
+    if (!matches) return null;
+    return runtime
+        .messagesOf(widget.sessionId)
+        .where((m) => m.id == widget.messageId && !m.isUser)
+        .firstOrNull;
+  }
+
+  void _read(OxToolCallTrace opened, int index, bool result) {
+    final runtime = widget.runtime;
+    final revision = runtime.sessionSelectionRevision;
+    final query = widget.focusCall?.query ?? '';
+    final pattern = query.isEmpty ? null : OxSearchText.literal(query);
+    final style = OxThemeScope.of(context).typography.mono;
+    final title = result ? '调用结果' : '调用输入';
+    OxSheet.show<void>(
+      context,
+      title: title,
+      bodyHandlesScroll: true,
+      child: ListenableBuilder(
+        listenable: runtime,
+        builder: (context, _) {
+          final reply = mounted && revision == runtime.sessionSelectionRevision
+              ? _reply()
+              : null;
+          final traces = reply?.toolChain;
+          final at = traces == null ? -1 : _traceIndex(traces, opened, index);
+          if (at < 0) return const Text('这次调用已不可用');
+          final live = traces![at];
+          final text = result ? live.visibleOutput : live.argsSummary;
+          if (text.isEmpty) return Text(result ? '当前没有可查看的结果' : '当前没有可查看的输入');
+          return OxExcerptReader(
+            text: text,
+            style: style,
+            searchLabel: '查找$title',
+            initialOffset: pattern?.firstMatch(text)?.start ?? 0,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _card(OxToolCallTrace trace, int index, int count, RegExp? pattern) =>
+      _ToolLogCard(
+        log: trace,
+        detailed: true,
+        pattern: pattern,
+        step: count > 1 ? index + 1 : null,
+        onRead: (result) => _read(trace, index, result),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final runtime = widget.runtime;
+    return ListenableBuilder(
+      listenable: Listenable.merge([runtime, widget.providers]),
+      builder: (context, _) {
+        final reply = _reply();
+        final target = widget.focusCall;
+        final session = runtime.sessions
+            .where(
+              (s) => s.id == widget.sessionId && s.agentId == widget.agentId,
+            )
+            .firstOrNull;
+        final question = reply == null || reply.turnId.isEmpty
+            ? null
+            : runtime
+                  .messagesOf(widget.sessionId)
+                  .where((m) => m.isUser && m.id == reply.turnId)
+                  .firstOrNull;
+        final excerpt = (question?.text ?? reply?.text ?? '').trim();
+        final owner =
+            widget.providers.activeAgentById(widget.agentId)?.name ??
+            widget.agentId;
+        final chain = reply?.toolChain ?? const <OxToolCallTrace>[];
+        final selected = target == null
+            ? -1
+            : _traceIndex(chain, target.trace, target.index);
+        final query = target?.query ?? '';
+        final pattern = query.isEmpty ? null : OxSearchText.literal(query);
+        return OxPageScaffold(
+          title: '工具调用记录',
+          subtitle: reply == null || session == null
+              ? null
+              : '$owner · ${session.title}',
+          showSubtitle: true,
+          children: [
+            if (reply == null)
+              Text('找不到原消息', style: t.typography.bodyMuted)
+            else if (target != null && selected < 0)
+              Text('找不到这次调用', style: t.typography.bodyMuted)
+            else ...[
+              if (excerpt.isNotEmpty) ...[
+                Text(
+                  excerpt,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.sectionTitle,
+                ),
+                SizedBox(height: t.spacing.md),
+              ],
+              if (chain.isEmpty)
+                Text('这条消息暂无工具调用记录', style: t.typography.bodyMuted),
+              for (final i
+                  in (target == null || _showAll
+                      ? Iterable<int>.generate(chain.length)
+                      : [selected])) ...[
+                _card(chain[i], i, chain.length, pattern),
+                SizedBox(height: t.spacing.sm),
+              ],
+              if (target != null && chain.length > 1)
+                OxButton(
+                  label: _showAll ? '返回所选调用' : '查看本轮全部调用',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => setState(() => _showAll = !_showAll),
+                ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}

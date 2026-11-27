@@ -159,6 +159,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late bool _wasOverlaySecondary;
   Widget? _cachedOverlayWidget;
   final _searchHistory = Expando<PageStorageBucket>();
+  final _toolLogFocus = Expando<OxToolLogTarget>();
   final _memoryQuery = Expando<String>();
   final _memoryResults = Expando<({String agent, String query, double offset})>();
   final _memoryLibraryViews =
@@ -1480,7 +1481,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                               _openTerminalFromToolCard,
                                                           toolCardOriginMessageId: _isTerminalFromToolCard
                                                               ? activeSub?.params['messageId']
-                                                              : activeSub?.subRoute == OxSubRouteId.chatToolLogs
+                                                              : activeSub?.subRoute == OxSubRouteId.chatToolLogs &&
+                                                                  activeSub?.params['origin'] != 'toolHistory'
                                                               ? activeSub?.targetId
                                                               : null,
                                                           onPairDevice: _openToolPairing,
@@ -3130,17 +3132,31 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.contextGovernance:
         return ContextGovernancePage(runtime: _chatRuntime);
       case OxSubRouteId.chatToolLogs:
+        final focus = _toolLogFocus[entry];
+        if (entry.params['origin'] == 'toolHistory' && focus == null) {
+          return const OxPageScaffold(title: '工具调用记录', children: [Text('请返回调用记录重新选择。')]);
+        }
         return MessageToolLogsPage(
           runtime: _chatRuntime,
           providers: widget.providers,
           agentId: entry.params['agentId'] ?? '',
           sessionId: entry.params['sessionId'] ?? '',
           messageId: entry.targetId ?? '',
+          focusCall: focus,
         );
       case OxSubRouteId.toolChain:
         return ToolExecutionChainPage(
           providers: widget.providers,
           runtime: _chatRuntime,
+          history: _searchHistory[entry] ??= PageStorageBucket(),
+          onOpenCall: (target) {
+            if (widget.router.activeSubEntry != entry || target.findMessage(_chatRuntime) == null) return;
+            widget.router.pushSubRoute(OxSubRouteId.chatToolLogs, targetId: target.message,
+              params: {'sessionId': target.session, 'agentId': target.agent, 'origin': 'toolHistory'},
+              returnToResults: true);
+            final opened = widget.router.activeSubEntry;
+            if (opened != null) _toolLogFocus[opened] = target;
+          },
         );
       case OxSubRouteId.agentWorkspace:
         return AgentWorkspacePage(

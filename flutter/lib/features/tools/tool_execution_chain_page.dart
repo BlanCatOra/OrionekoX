@@ -3,6 +3,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
@@ -20,6 +22,8 @@ import 'package:orionekox/features/tools/operit_arguments_sheet.dart';
 import 'package:orionekox/features/tools/operit_environment_sheet.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 
+part 'tool_log_history.dart';
+
 enum _ToolViewTab { builtin, extensions, logs }
 
 class ToolExecutionChainPage extends StatefulWidget {
@@ -28,11 +32,15 @@ class ToolExecutionChainPage extends StatefulWidget {
     this.providers,
     this.runtime,
     this.filePicker,
+    this.history,
+    this.onOpenCall,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
   final OxFilePickerService? filePicker;
+  final PageStorageBucket? history;
+  final ValueChanged<OxToolLogTarget>? onOpenCall;
 
   @override
   State<ToolExecutionChainPage> createState() => _ToolExecutionChainPageState();
@@ -40,6 +48,25 @@ class ToolExecutionChainPage extends StatefulWidget {
 
 class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   _ToolViewTab _viewTab = _ToolViewTab.builtin;
+  static const _pageSize = 24;
+  final _logQuery = TextEditingController();
+  late final ScrollController _logScroll;
+  int _shown = _pageSize;
+  ({OxChatRuntimeController runtime, int revision, String agent})? _logOwner;
+  ({OxChatRuntimeController runtime, int revision, String agent})? get _owner {
+    final runtime = widget.runtime;
+    return runtime == null
+        ? null
+        : (
+            runtime: runtime,
+            revision: runtime.sessionSelectionRevision,
+            agent: runtime.activeSession.agentId,
+          );
+  }
+
+  String? _searched;
+  RegExp? _logPattern;
+  Expando<_ToolLogMatch> _matches = Expando<_ToolLogMatch>();
   bool _readingOperitPackage = false;
   bool _runningOperitTool = false;
   OxOperitLinuxTrial? _linuxTrial;
@@ -49,6 +76,23 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   @override
   void initState() {
     super.initState();
+    _logOwner = _owner;
+    final saved = widget.history?.readState(context, identifier: 'calls');
+    double offset = 0;
+    if (saved is _ToolLogView) {
+      _viewTab = _ToolViewTab.logs;
+      if (saved.session == widget.runtime?.activeSessionId &&
+          saved.revision == _logOwner?.revision &&
+          saved.agent == widget.runtime?.activeSession.agentId) {
+        _logQuery.text = saved.query;
+        _shown = saved.count;
+        offset = saved.offset;
+      }
+    }
+    _logScroll = ScrollController(
+      initialScrollOffset: offset,
+      keepScrollOffset: false,
+    );
     _operitPackagesRevision = widget.providers?.operitPackagesRevision ?? 0;
     widget.providers?.ensureBuiltinTools();
     widget.providers?.addListener(_onChanged);
@@ -68,11 +112,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     if (widget.runtime != oldWidget.runtime) {
       oldWidget.runtime?.removeListener(_onChanged);
       widget.runtime?.addListener(_onChanged);
+      _refreshLogOwner();
     }
   }
 
   @override
   void dispose() {
+    _logQuery.dispose();
+    _logScroll.dispose();
     _linuxTrial?.cancel();
     widget.providers?.removeListener(_onChanged);
     widget.runtime?.removeListener(_onChanged);
@@ -81,6 +128,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   void _onChanged() {
     if (!mounted) return;
+    _refreshLogOwner();
     setState(() {
       final revision = widget.providers?.operitPackagesRevision ?? 0;
       if (revision != _operitPackagesRevision) {
@@ -90,16 +138,19 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     });
   }
 
+  void _refreshLogOwner() {
+    if (_logOwner == _owner) return;
+    _logOwner = _owner;
+    _logQuery.clear();
+    _shown = _pageSize;
+    if (_logScroll.hasClients) _logScroll.jumpTo(0);
+  }
+
   List<OxToolSpec> get _builtinTools =>
       widget.providers?.toolRegistry.tools
           .where((t) => t.source == OxToolSource.builtin)
           .toList() ??
       const <OxToolSpec>[];
-
-  List<OxToolCallTrace> get _callLogs => <OxToolCallTrace>[
-    for (final message in widget.runtime?.messages ?? <OxChatMessage>[])
-      ...message.toolChain,
-  ].reversed.toList();
 
   void _setToolPolicy(OxToolSpec spec, OxToolPolicy policy) {
     final reg = widget.providers?.toolRegistry;
@@ -138,6 +189,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
     return OxPageScaffold(
       title: '工具与 MCP',
+      scrollController: _viewTab == _ToolViewTab.logs ? _logScroll : null,
       children: [
         OxSegmentedControl<_ToolViewTab>(
           items: const <OxSegmentItem<_ToolViewTab>>[
@@ -931,110 +983,158 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
   }
 
   Widget _buildLogsTab(OxThemeTokens t) {
-    final logs = _callLogs;
-    return logs.isEmpty
-        ? OxCard(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: Text('当前会话暂无工具调用记录', style: t.typography.bodyMuted),
+    final runtime = widget.runtime;
+    final query = _logQuery.text.trim();
+    if (_searched != query) {
+      _searched = query;
+      _logPattern = query.isEmpty ? null : OxSearchText.literal(query);
+      _matches = Expando<_ToolLogMatch>();
+    }
+    final pattern = _logPattern;
+    final rows = <Widget>[];
+    var more = false;
+    if (runtime != null) {
+      final questions = {
+        for (final m in runtime.messages)
+          if (m.isUser) m.id: m.text,
+      };
+      search:
+      for (final message in runtime.messages.reversed) {
+        if (message.isUser) continue;
+        for (var i = message.toolChain.length - 1; i >= 0; i--) {
+          final log = message.toolChain[i];
+          final hit = pattern == null ? null : _matches[log] ??= _matchLog(log, pattern);
+          if (hit != null && !hit.found) continue;
+          if (rows.length == _shown) {
+            more = true;
+            break search;
+          }
+          final target = OxToolLogTarget(runtime, message.id, log, i, query);
+          rows.add(
+            Padding(
+              padding: EdgeInsets.only(bottom: t.spacing.sm),
+              child: _ToolLogCard(
+                log: log,
+                detailed: false,
+                hit: hit,
+                origin: OxSearchText.snippet(
+                  questions[message.turnId] ?? message.text,
+                ),
+                step: message.toolChain.length > 1 ? i + 1 : null,
+                onTap: () => _openCall(target),
               ),
             ),
-          )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _logCards(t, logs),
           );
-  }
-}
-
-class MessageToolLogsPage extends StatelessWidget {
-  const MessageToolLogsPage({
-    super.key,
-    required this.providers,
-    required this.runtime,
-    required this.agentId,
-    required this.sessionId,
-    required this.messageId,
-  });
-
-  final OxAppProviders providers;
-  final OxChatRuntimeController runtime;
-  final String agentId;
-  final String sessionId;
-  final String messageId;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    return ListenableBuilder(
-      listenable: Listenable.merge([runtime, providers]),
-      builder: (context, _) {
-        final session = runtime.sessions
-            .where((s) => s.id == sessionId && s.agentId == agentId)
-            .firstOrNull;
-        final messages = session == null
-            ? const <OxChatMessage>[]
-            : runtime.messagesOf(session.id);
-        final reply = messages
-            .where((m) => m.id == messageId && !m.isUser)
-            .firstOrNull;
-        final question = reply == null || reply.turnId.isEmpty
-            ? null
-            : messages
-                  .where((m) => m.isUser && m.id == reply.turnId)
-                  .firstOrNull;
-        final excerpt = (question?.text ?? reply?.text ?? '').trim();
-        final owner = providers.activeAgentById(agentId)?.name ?? agentId;
-        return OxPageScaffold(
-          title: '工具调用记录',
-          subtitle: session == null ? null : '$owner · ${session.title}',
-          showSubtitle: true,
-          children: [
-            if (reply == null)
-              Text('找不到原消息', style: t.typography.bodyMuted)
-            else ...[
-              if (excerpt.isNotEmpty) ...[
-                Text(
-                  excerpt,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.sectionTitle,
-                ),
-                SizedBox(height: t.spacing.md),
-              ],
-              if (reply.toolChain.isEmpty)
-                Text('这条消息暂无工具调用记录', style: t.typography.bodyMuted)
-              else
-                ..._logCards(t, reply.toolChain, detailed: true),
-            ],
-          ],
-        );
-      },
+        }
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OxTextField(
+          controller: _logQuery,
+          hint: '查找工具、输入或结果',
+          showClearButton: true,
+          prefixIcon: Icons.search,
+          onChanged: (_) => setState(() => _shown = _pageSize),
+        ),
+        SizedBox(height: t.spacing.sm),
+        if (rows.isEmpty)
+          OxCard(
+            child: Text(
+              query.isEmpty ? '当前会话暂无工具调用记录' : '没有匹配的调用记录',
+              style: t.typography.bodyMuted,
+            ),
+          ),
+        ...rows,
+        if (more)
+          OxButton(
+            label: '查看更多调用',
+            tone: OxButtonTone.secondary,
+            onPressed: () => setState(() => _shown += _pageSize),
+          ),
+      ],
     );
   }
+
+  void _openCall(OxToolLogTarget target) {
+    final runtime = widget.runtime;
+    if (runtime == null) return;
+    final chain = target.findMessage(runtime)?.toolChain;
+    if (chain == null || _traceIndex(chain, target.trace, target.index) < 0) {
+      return;
+    }
+    widget.history?.writeState(context, (
+      session: target.session,
+      agent: target.agent,
+      revision: target.revision,
+      query: _logQuery.text,
+      count: _shown,
+      offset: _logScroll.hasClients ? _logScroll.offset : 0.0,
+    ), identifier: 'calls');
+    FocusManager.instance.primaryFocus?.unfocus();
+    final open = widget.onOpenCall;
+    if (open != null) {
+      open(target);
+    } else if (widget.providers case final providers?) {
+      Navigator.of(context).push(
+        OxPageRoute<void>(
+          builder: (context) => MessageToolLogsPage(
+            providers: providers,
+            runtime: runtime,
+            agentId: target.agent,
+            sessionId: target.session,
+            messageId: target.message,
+            focusCall: target,
+          ),
+        ),
+      );
+    }
+  }
 }
 
-List<Widget> _logCards(
-  OxThemeTokens t,
-  List<OxToolCallTrace> logs, {
-  bool detailed = false,
-}) => [
-  for (var i = 0; i < logs.length; i++) ...[
-    _ToolLogCard(
-      log: logs[i],
-      detailed: detailed,
-      step: detailed && logs.length > 1 ? i + 1 : null,
-    ),
-    if (i + 1 < logs.length) SizedBox(height: t.spacing.sm),
-  ],
-];
-
 class _ToolLogCard extends StatelessWidget {
-  const _ToolLogCard({required this.log, required this.detailed, this.step});
+  const _ToolLogCard({
+    required this.log,
+    required this.detailed,
+    this.step,
+    this.onTap,
+    this.pattern,
+    this.onRead,
+    this.hit,
+    this.origin,
+  });
   final OxToolCallTrace log;
   final bool detailed;
   final int? step;
+  final String? origin;
+  final _ToolLogMatch? hit;
+  final VoidCallback? onTap;
+  final RegExp? pattern;
+  final ValueChanged<bool>? onRead;
+
+  Widget _text(String text, TextStyle style, {required bool result}) {
+    if (detailed && text.length <= OxTextPassage.pageLength) {
+      return SelectableText(text, style: style);
+    }
+    final excerpt = Text(
+      (result ? hit?.output : hit?.args) ?? OxSearchText.snippet(text, pattern?.firstMatch(text)),
+      maxLines: result ? 3 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (!detailed) return excerpt;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        excerpt,
+        TextButton(
+          onPressed: () => onRead?.call(result),
+          child: Text(result ? '查看完整结果' : '查看完整输入'),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1063,6 +1163,7 @@ class _ToolLogCard extends StatelessWidget {
       ],
     );
     return OxCard(
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1086,6 +1187,13 @@ class _ToolLogCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (origin != null && origin!.isNotEmpty)
+                      Text(
+                        origin!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.label,
+                      ),
                     if (step != null)
                       Text('第 $step 步', style: t.typography.label),
                     Text(
@@ -1125,30 +1233,12 @@ class _ToolLogCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(t.radius.sm),
                 border: Border.all(color: c.borderSubtle),
               ),
-              child: detailed
-                  ? SelectableText(log.argsSummary, style: t.typography.mono)
-                  : Text(
-                      log.argsSummary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.mono.copyWith(
-                        color: c.contentSecondary,
-                      ),
-                    ),
+              child: _text(log.argsSummary, t.typography.mono, result: false),
             ),
           ],
-          if (log.outputSummary.isNotEmpty &&
-              outcome != OxToolCallOutcome.pending) ...[
+          if (log.visibleOutput.isNotEmpty) ...[
             SizedBox(height: sp.xs),
-            if (detailed)
-              SelectableText(log.outputSummary, style: t.typography.bodyMuted)
-            else
-              Text(
-                log.outputSummary,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.bodyMuted,
-              ),
+            _text(log.visibleOutput, t.typography.bodyMuted, result: true),
           ],
         ],
       ),

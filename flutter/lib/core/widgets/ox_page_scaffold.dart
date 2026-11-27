@@ -222,6 +222,7 @@ class OxPageScaffold extends StatefulWidget {
     this.showBack = true,
     this.onBack,
     this.onRefresh,
+    this.scrollController,
     required this.children,
   });
 
@@ -232,6 +233,7 @@ class OxPageScaffold extends StatefulWidget {
   final bool showBack;
   final VoidCallback? onBack;
   final Future<void> Function()? onRefresh;
+  final ScrollController? scrollController;
   final List<Widget> children;
 
   @override
@@ -264,6 +266,7 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final isTerminal = t.id == 'terminal_mono';
 
     final listView = ListView(
+      controller: widget.scrollController,
       physics: widget.onRefresh != null
           ? const AlwaysScrollableScrollPhysics()
           : null,

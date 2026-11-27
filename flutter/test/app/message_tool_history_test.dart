@@ -6,6 +6,7 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
@@ -130,6 +131,177 @@ void main() {
     expect(find.byType(OxTopBarBackAction), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('设置调用记录按原会话查找，打开所选步骤后原位返回', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final router = OxRouter();
+    final providers = OxAppProviders()
+      ..updateMotion(const OxMotionConfig(reduceMotion: true));
+    addTearDown(router.dispose);
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxShell(router: router, providers: providers),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    const tool = 'mcp_weekday_aaaaaaaaaaaaaaaaaaaaaaaa';
+    runtime.createSession('其他项目', agentId: 'guest');
+    final other = runtime.activeSessionId;
+    runtime.messages.add(
+      OxChatMessage(
+        id: 'summary',
+        isUser: false,
+        text: '其他项目正文',
+        toolChain: [trace('reused', '其他项目结果')],
+      ),
+    );
+    runtime.createSession('台历', agentId: 'ox');
+    final current = runtime.activeSessionId;
+    final quiet = trace(
+      'pending',
+      '隐去的回执',
+    ).copyWith(argsSummary: '等待核对的输入', outcome: OxToolCallOutcome.pending);
+    final long = '${'上游采样。' * 600}灯塔记录 A；${'潮汐。' * 700}灯塔记录 B';
+    final focus = OxChatMessage(
+      id: 'summary',
+      isUser: false,
+      turnId: 'question',
+      text: '第二天安排',
+      toolChain: [trace('other', '同一轮第一步'), trace('reused', long), quiet],
+    );
+    runtime.messages.addAll([
+      OxChatMessage(id: 'question', isUser: true, text: '查一下明天的行程'),
+      focus,
+      for (var i = 0; i < 32; i++)
+        OxChatMessage(
+          id: 'turn-$i',
+          isUser: false,
+          text: '日期 $i',
+          toolChain: [trace('reused', '第 $i 轮已完成')],
+        ),
+    ]);
+    runtime.saveDraft('台历草稿');
+    runtime.notifyListeners();
+    router.switchTab(OxMainTab.settings);
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    final tools = find.text('工具与 MCP');
+    await tap(tools.last);
+    await tap(find.text('调用记录'));
+    final field = find.descendant(
+      of: find.byType(ToolExecutionChainPage),
+      matching: find.byType(TextField),
+    );
+    Future<void> search(String text) async {
+      await tester.ensureVisible(field);
+      await tester.enterText(field, text);
+      await tester.pumpAndSettle();
+    }
+
+    await search('隐去的回执');
+    expect(find.text('没有匹配的调用记录'), findsOneWidget);
+    await search(tool);
+    expect(find.text('第 31 轮已完成'), findsOneWidget);
+    await search('日历');
+    expect(find.text('第 31 轮已完成'), findsOneWidget);
+    expect(find.text('第 2 轮已完成'), findsNothing);
+    await tap(find.text('查看更多调用'));
+    final row = find.text('第 2 轮已完成');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(row).dy;
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(router.tab, OxMainTab.settings);
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatToolLogs);
+    expect(find.text('日期 2'), findsOneWidget);
+    expect(find.text('第 31 轮已完成'), findsNothing);
+    await back();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.toolChain);
+    expect(find.text('日历'), findsOneWidget);
+    expect(tester.getTopLeft(row).dy, closeTo(before, 2));
+    expect(runtime.activeSessionId, current);
+    expect(runtime.currentDraft, '台历草稿');
+
+    await search('灯塔记录 A');
+    final snippet = find.textContaining('灯塔记录 A');
+    await tap(snippet.last);
+    expect(find.text('第 2 步'), findsOneWidget);
+    expect(find.text('查一下明天的行程'), findsOneWidget);
+    expect(find.text('同一轮第一步'), findsNothing);
+    expect(find.text('其他项目结果'), findsNothing);
+    await tap(find.text('查看完整结果'));
+    expect(
+      find.descendant(
+        of: find.byType(OxExcerptReader),
+        matching: find.textContaining('灯塔记录 A', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField).hitTestable().last, '灯塔记录');
+    await tester.pumpAndSettle();
+    await tap(find.byTooltip('下一处匹配'));
+    expect(find.textContaining('灯塔记录 B', findRichText: true), findsOneWidget);
+    await back();
+    await tap(find.text('查看本轮全部调用'));
+    expect(find.text('同一轮第一步'), findsOneWidget);
+    await back();
+
+    await search('等待核对的输入');
+    await tap(find.text('等待核对的输入').last);
+    expect(find.text('等待结果'), findsOneWidget);
+    expect(find.text('隐去的回执'), findsNothing);
+    focus.toolChain[2] = quiet.copyWith(
+      outcome: OxToolCallOutcome.cancelled,
+      outputSummary: '取消后的回执',
+    );
+    runtime.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('已取消'), findsOneWidget);
+    expect(find.text('取消后的回执'), findsOneWidget);
+    focus.toolChain[2] = quiet.copyWith(
+      outcome: OxToolCallOutcome.late,
+      outputSummary: '晚到的记录。' * 400,
+    );
+    runtime.notifyListeners();
+    await tester.pumpAndSettle();
+    await tap(find.text('查看完整结果'));
+    expect(find.byType(OxExcerptReader), findsOneWidget);
+    focus.toolChain[2] = quiet;
+    runtime.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('当前没有可查看的结果'), findsOneWidget);
+    expect(find.textContaining('隐去的回执'), findsNothing);
+    runtime.switchSession(other);
+    await tester.pumpAndSettle();
+    expect(find.text('这次调用已不可用'), findsOneWidget);
+    await back();
+    expect(find.text('找不到原消息'), findsOneWidget);
+    expect(find.text('其他项目结果'), findsNothing);
+    await back();
+    expect(find.text('等待核对的输入'), findsNothing);
+    expect(find.text('其他项目结果'), findsOneWidget);
+    expect(runtime.activeSessionId, other);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('历史消息按 Agent 和会话查找，同名消息不串记录，窄屏大字随结果更新', (tester) async {
     tester.view.physicalSize = const Size(320, 800);
     tester.view.devicePixelRatio = 1;
