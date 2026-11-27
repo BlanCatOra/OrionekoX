@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -524,11 +525,17 @@ abstract final class OxSheet {
     BuildContext context, {
     required String title,
     required Widget child,
+    BuildContext? trigger,
   }) {
+    final control = trigger?.findRenderObject();
+    final triggerBounds = control is RenderBox && control.attached && control.hasSize
+        ? control.localToGlobal(Offset.zero) & control.size
+        : null;
     final navigator = Navigator.of(context);
     return navigator.push<T>(
       _OxSpringSheetRoute<T>(
         title: title,
+        triggerBounds: triggerBounds,
         tokens: OxThemeScope.of(context),
         motion: OxMotionScope.of(context),
         backdrop: _backdropFor(navigator),
@@ -574,14 +581,18 @@ class _OxSheetBackdrop extends ValueNotifier<double> {
 class _OxSpringSheetRoute<T> extends PopupRoute<T> {
   _OxSpringSheetRoute({
     required this.title,
+    required this.triggerBounds,
     required this.tokens,
     required this.motion,
     required this.backdrop,
     required this.hostSafeBottom,
     required this.child,
-  });
+  }) : _opened = triggerBounds == null ? null : (Stopwatch()..start());
 
   final String title;
+  final Rect? triggerBounds;
+  final Stopwatch? _opened;
+  bool _repeatedTriggerTap = false;
   final OxThemeTokens tokens;
   final OxMotionConfig motion;
   final _OxSheetBackdrop backdrop;
@@ -770,12 +781,25 @@ class _OxSpringSheetRoute<T> extends PopupRoute<T> {
     );
     return AnimatedBuilder(
       animation: animation!,
-      builder: (context, _) => ModalBarrier(
-        color: c.surfaceOverlay.withValues(alpha: _progress * scrimAlpha),
-        dismissible: true,
-        barrierSemanticsDismissible: semanticsDismissible,
-        onDismiss: _requestDismiss,
-      ),
+      builder: (context, _) {
+        final barrier = ModalBarrier(
+          color: c.surfaceOverlay.withValues(alpha: _progress * scrimAlpha),
+          dismissible: true,
+          barrierSemanticsDismissible: semanticsDismissible,
+          onDismiss: () {
+            if (!_repeatedTriggerTap) _requestDismiss();
+          },
+        );
+        final trigger = triggerBounds;
+        if (trigger == null) return barrier;
+        return Listener(
+          onPointerDown: (event) {
+            _repeatedTriggerTap = _opened!.elapsed < kDoubleTapTimeout &&
+                trigger.contains(event.position);
+          },
+          child: barrier,
+        );
+      },
     );
   }
 

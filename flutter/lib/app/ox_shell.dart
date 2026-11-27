@@ -13,7 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
-import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
@@ -729,6 +729,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _terminalController.renameActiveSession(next);
   }
 
+  void _openChatAgentProfile(String agentId) {
+    if (_chatRuntime.activeSession.agentId != agentId ||
+        widget.providers.activeAgentById(agentId) == null) {
+      OxToast.show(context, '这段会话的 Agent 资料已不可用。');
+      return;
+    }
+    widget.router.pushSubRoute(OxSubRouteId.agentDetail, targetId: agentId);
+  }
+
   void _openTerminalFromToolCard(String messageId, String sessionId) {
     final sourceSession = _chatRuntime.sessions
         .where((session) => session.id == sessionId)
@@ -1250,6 +1259,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                             OxSubRouteId
                                                                 .providers,
                                                           ),
+                                                          onOpenAgentProfile: _openChatAgentProfile,
                                                           onOpenTerminalFromToolCard:
                                                               _openTerminalFromToolCard,
                                                           terminalOriginMessageId:
@@ -1786,6 +1796,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
+        _popoverMenuItem(t, 'Agent 资料', '', itemFg, () {
+          _openChatAgentProfile(_chatRuntime.activeSession.agentId);
+        }, icon: Icons.person_outline_rounded),
         _popoverMenuItem(t, '导出对话', '', itemFg, () {
           if (_chatRuntime.messages.isEmpty) {
             OxToast.show(context, '当前会话暂无可导出的消息', tone: OxToastTone.info);
@@ -2171,33 +2184,35 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               delay: Duration.zero,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 20),
-                child: OxCard(
-                  onTap: () => _openUserProfileSheet(context),
-                  semanticLabel: '个人资料：${widget.providers.userNickname}，点击编辑头像与昵称',
-                  child: Row(
-                    children: [
-                      OxAvatar(
-                        name: widget.providers.userNickname,
-                        avatarSpec: widget.providers.userAvatar,
-                        size: 50,
-                        circular: true,
-                        showActiveRing: true,
-                      ),
-                      SizedBox(width: sp.md),
-                      Expanded(
-                        child: Text(
-                          widget.providers.userNickname,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.cardTitle,
+                child: Builder(
+                  builder: (profileContext) => OxCard(
+                    onTap: () => _openUserProfileSheet(profileContext),
+                    semanticLabel: '个人资料：${widget.providers.userNickname}，点击编辑头像与昵称',
+                    child: Row(
+                      children: [
+                        OxAvatar(
+                          name: widget.providers.userNickname,
+                          avatarSpec: widget.providers.userAvatar,
+                          size: 50,
+                          circular: true,
+                          showActiveRing: true,
                         ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                        color: t.colors.contentSecondary,
-                      ),
-                    ],
+                        SizedBox(width: sp.md),
+                        Expanded(
+                          child: Text(
+                            widget.providers.userNickname,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.cardTitle,
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                          color: t.colors.contentSecondary,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2477,106 +2492,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
-  Future<void> _openUserProfileSheet(BuildContext context) async {
-    await OxSheet.show<void>(
-      context,
-      title: '个人资料',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(text: widget.providers.userNickname),
-        ],
-        builder: (_, ctrls) {
-          final nickCtrl = ctrls.first;
-          return StatefulBuilder(
-            builder: (ctx, setSheetState) {
-              final t = OxThemeScope.of(ctx);
-              final sp = t.spacing;
-              Future<void> pickFromGallery() async {
-                final res = await OxFilePickerService().pickImages(
-                  allowMultiple: false,
-                );
-                if (!ctx.mounted) return;
-                if (res.outcome == OxPickOutcome.selected &&
-                    res.files.isNotEmpty) {
-                  final path = res.files.first.path.trim();
-                  if (path.isNotEmpty) {
-                    widget.providers.updateUserAvatar('image:$path');
-                    setSheetState(() {});
-                  }
-                } else if (res.message != null) {
-                  OxToast.show(ctx, res.message!);
-                }
-              }
-
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Column(
-                      children: [
-                        OxAvatar(
-                          name: nickCtrl.text.trim().isEmpty
-                              ? '我'
-                              : nickCtrl.text.trim(),
-                          avatarSpec: widget.providers.userAvatar,
-                          size: 74,
-                          circular: true,
-                          showActiveRing: true,
-                          onTap: pickFromGallery,
-                        ),
-                        SizedBox(height: sp.sm),
-                        Wrap(
-                          spacing: sp.sm,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            OxButton(
-                              label: '从相册选择图片',
-                              icon: Icons.photo_library_outlined,
-                              tone: OxButtonTone.secondary,
-                              size: OxButtonSize.compact,
-                              onPressed: pickFromGallery,
-                            ),
-                            if (widget.providers.userAvatar.isNotEmpty)
-                              OxButton(
-                                label: '恢复默认',
-                                tone: OxButtonTone.ghost,
-                                size: OxButtonSize.compact,
-                                onPressed: () {
-                                  widget.providers.updateUserAvatar('');
-                                  setSheetState(() {});
-                                },
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxTextField(
-                    label: '昵称',
-                    hint: '输入昵称',
-                    controller: nickCtrl,
-                    onChanged: (_) => setSheetState(() {}),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxButton(
-                    label: '保存',
-                    expanded: true,
-                    onPressed: () {
-                      widget.providers.updateUserNickname(nickCtrl.text);
-                      Navigator.of(ctx).pop();
-                      OxToast.show(context, '个人资料已保存', tone: OxToastTone.success);
-                    },
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
+  Future<void> _openUserProfileSheet(BuildContext context) =>
+      OxUserProfileSheet.show(context, widget.providers, trigger: context);
 
   Widget _memoryWorkbench() => MemoryWorkbenchPage(
     providers: widget.providers,
@@ -2699,7 +2616,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.agentDetail:
         return AgentDetailPage(
           providers: widget.providers,
-          agentId: widget.providers.currentAgentId,
+          agentId: entry.targetId ?? widget.providers.currentAgentId,
           runtime: _chatRuntime,
         );
       case OxSubRouteId.agentPersona:

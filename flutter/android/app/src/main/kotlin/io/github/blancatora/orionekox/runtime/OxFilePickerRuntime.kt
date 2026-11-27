@@ -32,16 +32,34 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
+    private var pendingAvatar = false
     private var pendingOperitRoles = false
     private var pendingJavaMemory: String? = null
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
 
+    init {
+        if (File(activity.cacheDir, AVATAR_CACHE).isDirectory) {
+            Thread({ prepareAvatarDirectory() }, "ox-avatar-cleanup").start()
+        }
+    }
+
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages" -> pickImages(call, result)
+            "releaseAvatarSource" -> {
+                val path = call.argument<String>("path")
+                if (path != null) {
+                    val source = File(path)
+                    if (source.parentFile == File(activity.cacheDir, AVATAR_CACHE) &&
+                        source.name.startsWith("photo-") && source.name.endsWith(".tmp")) {
+                        source.delete()
+                    }
+                }
+                result.success(null)
+            }
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive" -> pickMemoryDocument(call.method, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
@@ -127,6 +145,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
         val allowMultiple = call.argument<Boolean>("allowMultiple") ?: false
         pending = result
+        pendingAvatar = call.argument<Boolean>("avatar") == true
         // Android 13+ 优先唤起原生系统相册 Photo Picker，旧版回退至系统图库 ACTION_PICK
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Intent(MediaStore.ACTION_PICK_IMAGES).apply {
@@ -157,6 +176,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 activity.startActivityForResult(fallback, requestCode)
             } catch (t: Throwable) {
                 pending = null
+                pendingAvatar = false
                 result.error(
                     "PICKER_UNAVAILABLE",
                     t.message ?: t.javaClass.simpleName,
@@ -232,6 +252,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val result = pending ?: return true
         val javaMemory = pendingJavaMemory
         pendingJavaMemory = null
+        val avatar = pendingAvatar
+        pendingAvatar = false
         val operitRoles = pendingOperitRoles
         pending = null
         pendingOperitRoles = false
@@ -286,22 +308,30 @@ class OxFilePickerRuntime(private val activity: Activity) {
             return true
         }
 
-        try {
-            val paths = uris.map { copyToCache(it) }
-            result.success(paths)
-        } catch (t: SecurityException) {
-            result.error(
-                "PERMISSION_DENIED",
-                t.message ?: "无法读取所选文件",
-                null,
-            )
-        } catch (t: Throwable) {
-            result.error(
-                "COPY_FAILED",
-                t.message ?: t.javaClass.simpleName,
-                null,
-            )
-        }
+        pending = result
+        Thread({
+            val files = mutableListOf<File>()
+            try {
+                for (uri in if (avatar) uris.take(1) else uris) {
+                    files.add(copyToCache(uri, avatar))
+                }
+                activity.runOnUiThread {
+                    pending = null
+                    result.success(files.map { it.absolutePath })
+                }
+            } catch (error: Exception) {
+                files.forEach { it.delete() }
+                val code = when (error) {
+                    is SecurityException -> "PERMISSION_DENIED"
+                    is PickedFileTooLarge -> "FILE_TOO_LARGE"
+                    else -> "COPY_FAILED"
+                }
+                activity.runOnUiThread {
+                    pending = null
+                    result.error(code, error.message, null)
+                }
+            }
+        }, "ox-picked-file").start()
         return true
     }
 
@@ -329,26 +359,60 @@ class OxFilePickerRuntime(private val activity: Activity) {
      * 文件名优先取 SAF 提供的显示名；取不到就用 URI 末段。
      * 同名文件加序号，不覆盖已有文件。
      */
-    private fun copyToCache(uri: Uri): String {
+    private class PickedFileTooLarge : Exception("所选文件超过 16 MB 上限。")
+
+    private fun prepareAvatarDirectory(): File = synchronized(avatarLock) {
+        val dir = File(activity.cacheDir, AVATAR_CACHE)
+        if (!avatarCachePrepared) {
+            dir.listFiles()?.filter { it.name.startsWith("photo-") && it.name.endsWith(".tmp") }
+                ?.forEach { it.delete() }
+            avatarCachePrepared = true
+        }
+        dir
+    }
+
+    private fun allocatePickedFile(uri: Uri): File {
         val dir = File(activity.cacheDir, "picked").apply { mkdirs() }
-        val name = displayName(uri) ?: uri.lastPathSegment ?: "picked.bin"
+        val raw = displayName(uri) ?: uri.lastPathSegment.orEmpty()
+        val name = File(raw).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "picked.bin"
         var target = File(dir, name)
         var n = 1
-        while (target.exists()) {
+        while (!target.createNewFile()) {
             val dot = name.lastIndexOf('.')
-            target = if (dot > 0) {
-                File(dir, "${name.substring(0, dot)}_$n${name.substring(dot)}")
-            } else {
-                File(dir, "${name}_$n")
-            }
+            target = if (dot > 0) File(dir, "${name.substring(0, dot)}_$n${name.substring(dot)}")
+                     else File(dir, "${name}_$n")
             n++
         }
-        val input = activity.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("无法打开所选文件")
-        input.use { ins ->
-            target.outputStream().use { out -> ins.copyTo(out) }
+        return target
+    }
+
+    private fun copyToCache(uri: Uri, avatar: Boolean): File {
+        val target = if (avatar) {
+            val dir = prepareAvatarDirectory().apply { mkdirs() }
+            File.createTempFile("photo-", ".tmp", dir)
+        } else allocatePickedFile(uri)
+        var complete = false
+        try {
+            val input = activity.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("无法打开所选文件")
+            input.use { source ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 16L * 1024 * 1024) throw PickedFileTooLarge()
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            complete = true
+            return target
+        } finally {
+            if (!complete) target.delete()
         }
-        return target.absolutePath
     }
 
     private fun displayName(uri: Uri): String? {
@@ -363,6 +427,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
     }
 
     companion object {
+        private const val AVATAR_CACHE = "avatar-selections"
+        private val avatarLock = Any()
+        private var avatarCachePrepared = false
         const val CHANNEL = "orionekox/file_picker"
         const val REQUEST_CODE = 0x0F11
     }

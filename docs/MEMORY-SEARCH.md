@@ -16,6 +16,8 @@ Android 版本随应用提供 ONNX Runtime CPU。Linux 需要操作系统可加�
 
 离线安装时，从表中对应的版本下载三个文件，放在同一个 ZIP 中。可以使用 ZIP 的存储模式或 Deflate 压缩。文件可放在归档根目录，ONNX 图及外部权重也可放在 `onnx/` 下。三份文件合计 24,381,335 字节，导入还要为原 ZIP、安装副本及索引预留空间。[量化 ONNX 图与外部权重](https://huggingface.co/onnx-community/bge-small-zh-v1.5-ONNX/tree/9507db33464b5da99a532ac26b2a251767cbc62b/onnx) · [BAAI 分词器与 MIT 模型说明](https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/7999e1d3359715c523056ef9478215996d62a620)
 
+在 Android 7 的系统文件选择器中，点 ZIP 可能会查看包内文件。长按 ZIP，再点右上角的「打开」，即可导入整个模型包。
+
 ## 检索与重建
 
 「召回测试」对当前 Agent 的记忆执行搜索。BGE 使用中文查询指令和大小写敏感的 WordPiece 分词，单条输入最多 512 个 token，含起止标记。每条记忆生成一个归一化的 512 维句向量。手动检索优先显示原文匹配，随后按余弦相似度显示语义候选，并补充全文命中。相似度表示主题接近程度，判断某个细节时仍需查看原文。

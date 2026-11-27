@@ -770,6 +770,8 @@ class OxAgentSummary {
 }
 
 class OxAppProviders extends ChangeNotifier {
+  static const maxNicknameLength = 24;
+
   OxAppProviders({
     OxThemeVariant initialTheme = OxThemeVariant.paperInk,
     this.persistence,
@@ -1613,11 +1615,42 @@ class OxAppProviders extends ChangeNotifier {
   /// 对话消息排版密度：`compact`（紧凑）、`standard`（标准）、`relaxed`（舒展）。
   String get chatDensity => _chatDensity;
 
-  void updateUserNickname(String nickname) {
+  Future<bool> saveUserProfile({String? nickname, String? avatar}) {
+    return _enqueueConfirmedMutation(() async {
+      while (!_disposed) {
+        final oldName = _userNickname;
+        final oldAvatar = _userAvatar;
+        final name = nickname == null ? oldName : _profileName(nickname);
+        final photo = avatar?.trim() ?? oldAvatar;
+        if (name == oldName && photo == oldAvatar) return true;
+        try {
+          await persistence?.saveConfirmed(
+            _composeStateMap()
+              ..['userNickname'] = name
+              ..['userAvatar'] = photo,
+          );
+        } catch (_) {
+          return false;
+        }
+        if (oldName != _userNickname || oldAvatar != _userAvatar) continue;
+        _userNickname = name;
+        _userAvatar = photo;
+        if (!_disposed) notifyListeners();
+        return true;
+      }
+      return false;
+    });
+  }
+
+  String _profileName(String nickname) {
     final trimmed = nickname.trim();
-    final normalized = trimmed.isEmpty
+    return trimmed.isEmpty
         ? '我'
-        : (trimmed.length > 24 ? trimmed.substring(0, 24) : trimmed);
+        : trimmed.characters.take(maxNicknameLength).toString();
+  }
+
+  void updateUserNickname(String nickname) {
+    final normalized = _profileName(nickname);
     if (_userNickname == normalized) return;
     _userNickname = normalized;
     persistNow();
@@ -2435,8 +2468,7 @@ class OxAppProviders extends ChangeNotifier {
     }
     if (data['userNickname'] is String &&
         (data['userNickname'] as String).trim().isNotEmpty) {
-      final nick = (data['userNickname'] as String).trim();
-      _userNickname = nick.length > 24 ? nick.substring(0, 24) : nick;
+      _userNickname = _profileName(data['userNickname'] as String);
     }
     if (data['userAvatar'] is String) {
       _userAvatar = (data['userAvatar'] as String).trim();

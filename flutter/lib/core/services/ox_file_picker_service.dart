@@ -1,7 +1,14 @@
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 
-enum OxPickOutcome { selected, cancelled, permissionDenied, overSizeLimit, error }
+enum OxPickOutcome {
+  selected,
+  cancelled,
+  permissionDenied,
+  overSizeLimit,
+  error,
+}
 
 class OxPickedFile {
   const OxPickedFile({
@@ -31,7 +38,7 @@ class OxFilePickResult {
 /// 统一校验单文件大小上限（默认 16 MB）与取消/无权限状态。
 class OxFilePickerService {
   OxFilePickerService({bool? useDesktopPicker})
-      : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
+    : _useDesktopPicker = useDesktopPicker ?? Platform.isLinux;
 
   /// 是否走桌面选择器（zenity）。
   ///
@@ -43,7 +50,10 @@ class OxFilePickerService {
   static const MethodChannel _channel = MethodChannel('orionekox/file_picker');
   static const int maxAttachmentBytes = 16 * 1024 * 1024;
 
-  Future<OxFilePickResult> pickImages({bool allowMultiple = false}) async {
+  Future<OxFilePickResult> pickImages({
+    bool allowMultiple = false,
+    bool avatar = false,
+  }) async {
     try {
       if (_useDesktopPicker) {
         final result = await Process.run('zenity', <String>[
@@ -64,17 +74,32 @@ class OxFilePickerService {
 
       final paths = await _channel.invokeListMethod<String>(
         'pickImages',
-        <String, dynamic>{'allowMultiple': allowMultiple},
+        <String, dynamic>{
+          'allowMultiple': allowMultiple,
+          if (avatar) 'avatar': true,
+        },
       );
       if (paths == null || paths.isEmpty) {
         return const OxFilePickResult(outcome: OxPickOutcome.cancelled);
       }
-      return _validatePaths(paths);
+      final checked = _validatePaths(paths);
+      if (avatar && checked.outcome != OxPickOutcome.selected) {
+        for (final path in paths) {
+          await releaseAvatarSource(path);
+        }
+      }
+      return checked;
     } on PlatformException catch (e) {
+      if (e.code == 'FILE_TOO_LARGE') {
+        return const OxFilePickResult(
+          outcome: OxPickOutcome.overSizeLimit,
+          message: '所选文件超过 16 MB 上限。',
+        );
+      }
       if (e.code == 'PERMISSION_DENIED') {
         return const OxFilePickResult(
           outcome: OxPickOutcome.permissionDenied,
-          message: '未获得相册读取权限，请在系统设置中授权。',
+          message: '无法读取所选图片，请重新选择。',
         );
       }
       return OxFilePickResult(
@@ -91,6 +116,17 @@ class OxFilePickerService {
         outcome: OxPickOutcome.error,
         message: '相册选择异常：$e',
       );
+    }
+  }
+
+  Future<void> releaseAvatarSource(String path) async {
+    if (_useDesktopPicker || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('releaseAvatarSource', {'path': path});
+    } on PlatformException {
+      // Android 下次启动时会清理仍在临时目录中的原图。
+    } on MissingPluginException {
+      return;
     }
   }
 
@@ -121,6 +157,12 @@ class OxFilePickerService {
       }
       return _validatePaths(paths);
     } on PlatformException catch (e) {
+      if (e.code == 'FILE_TOO_LARGE') {
+        return const OxFilePickResult(
+          outcome: OxPickOutcome.overSizeLimit,
+          message: '所选文件超过 16 MB 上限。',
+        );
+      }
       if (e.code == 'PERMISSION_DENIED') {
         return const OxFilePickResult(
           outcome: OxPickOutcome.permissionDenied,

@@ -20,6 +20,7 @@ class OxTextField extends StatefulWidget {
     this.onSubmitted,
     this.minLines,
     this.maxLines = 1,
+    this.maxLength,
     this.obscureText = false,
     this.mono = false,
     this.showClearButton = false,
@@ -43,6 +44,7 @@ class OxTextField extends StatefulWidget {
   final ValueChanged<String>? onSubmitted;
   final int? minLines;
   final int maxLines;
+  final int? maxLength;
   final bool obscureText;
   final bool mono;
   final bool showClearButton;
@@ -199,6 +201,7 @@ class _OxTextFieldState extends State<OxTextField> {
                 if (widget.showClearButton) setState(() {});
               },
               obscureText: _obscured,
+              maxLength: widget.maxLength,
               minLines: widget.obscureText ? 1 : widget.minLines,
               maxLines: widget.obscureText ? 1 : widget.maxLines,
               style: widget.mono ? t.typography.mono : t.typography.body,

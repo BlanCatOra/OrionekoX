@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -7,6 +9,7 @@ import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 
 class PaperInkAgentEditPage extends StatefulWidget {
@@ -46,7 +49,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
 class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   late final TextEditingController _nameController;
   late final TextEditingController _promptController;
-  late String _avatarSpec;
+  late OxAvatarChoice _avatar;
   late String _selectedModel;
   late final List<OxPromptModule> _plugins;
   late final Set<String> _disabledTools;
@@ -66,7 +69,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     _nameController = TextEditingController(
       text: agent?.name ?? widget.initialName,
     );
-    _avatarSpec = agent?.avatar ?? widget.initialAvatar;
+    _avatar = OxAvatarChoice(agent?.avatar ?? widget.initialAvatar);
     _selectedModel = agent?.model ?? widget.initialModel;
     _promptController = TextEditingController(
       text: agent?.systemPrompt ?? widget.initialPrompt,
@@ -386,52 +389,63 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
     final disabledTools = Set<String>.unmodifiable(_disabledTools);
     final agent = widget.agent;
     final providers = widget.providers;
-    if (agent != null && providers != null) {
-      setState(() => _saving = true);
-      final saved = await providers.saveAgentProfile(
-        agent,
-        agent.copyWith(
-          name: name.isEmpty ? null : name,
-          avatar: _avatarSpec,
-          model: _selectedModel,
-          systemPrompt: _promptController.text,
-          promptModules: modules,
-          disabledTools: disabledTools,
-        ),
-      );
-      if (!mounted) return;
-      setState(() => _saving = false);
-      if (ModalRoute.of(context)?.isCurrent != true) return;
+    setState(() => _saving = true);
+    try {
+      final saved = await _avatar.commit(providers?.persistence?.filePath, (
+        spec,
+      ) {
+        if (!mounted || ModalRoute.of(context)?.isCurrent == false) {
+          return false;
+        }
+        if (agent != null && providers != null) {
+          return providers.saveAgentProfile(
+            agent,
+            agent.copyWith(
+              name: name.isEmpty ? null : name,
+              avatar: spec,
+              model: _selectedModel,
+              systemPrompt: _promptController.text,
+              promptModules: modules,
+              disabledTools: disabledTools,
+            ),
+          );
+        }
+        widget.onSave?.call(<String, dynamic>{
+          'name': name,
+          'avatar': spec,
+          'role': widget.initialRole,
+          'prompt': _promptController.text,
+          'promptModules': modules,
+          'disabledTools': disabledTools,
+          'model': _selectedModel,
+        });
+        return true;
+      });
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (!saved) {
         OxToast.show(context, '无法保存 Agent 资料，请重试');
-        return;
+      } else if (agent != null && providers != null) {
+        Navigator.of(context).pop();
       }
-      Navigator.of(context).pop();
-      return;
+    } on FileSystemException {
+      if (mounted) OxToast.show(context, '头像未保存，请检查存储空间。');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    widget.onSave?.call(<String, dynamic>{
-      'name': name,
-      'avatar': _avatarSpec,
-      'role': widget.initialRole,
-      'prompt': _promptController.text,
-      'promptModules': modules,
-      'disabledTools': disabledTools,
-      'model': _selectedModel,
-    });
   }
 
   Future<void> _pickAvatar() async {
-    final next = await OxAvatarPickerSheet.show(
+    final next = await OxAvatarPickerSheet.edit(
       context,
       title: '设置智能体头像',
       displayName: _nameController.text.trim().isEmpty
           ? '智能体'
           : _nameController.text.trim(),
-      currentSpec: _avatarSpec,
+      current: _avatar,
       isAssistant: true,
     );
     if (next != null && mounted) {
-      setState(() => _avatarSpec = next);
+      setState(() => _avatar = next);
     }
   }
 
@@ -526,7 +540,8 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                               name: _nameController.text.trim().isEmpty
                                   ? '智能体'
                                   : _nameController.text.trim(),
-                              avatarSpec: _avatarSpec,
+                              avatarSpec: _avatar.spec,
+                              previewBytes: _avatar.png,
                               size: 52,
                               isAssistant: true,
                             ),

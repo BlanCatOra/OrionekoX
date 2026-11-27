@@ -10,6 +10,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -33,6 +34,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenContextGov,
     this.onOpenToolChain,
     this.onOpenSessionSettings,
+    this.onOpenAgentProfile,
     this.onOpenTerminalFromToolCard,
     this.terminalOriginMessageId,
     this.onOpenDevices,
@@ -51,6 +53,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenContextGov;
   final VoidCallback? onOpenToolChain;
   final VoidCallback? onOpenSessionSettings;
+  final ValueChanged<String>? onOpenAgentProfile;
   final void Function(String messageId, String sessionId)?
       onOpenTerminalFromToolCard;
   final String? terminalOriginMessageId;
@@ -1423,13 +1426,17 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                     ),
                     const SizedBox(width: 7),
-                    OxAvatar(
-                      name: userNick,
-                      avatarSpec: userAvatar,
-                      size: 22,
-                      circular: true,
-                      onTap: _openQuickProfileSheet,
-                      semanticLabel: '编辑我的昵称与头像',
+                    Builder(
+                      builder: (avatarContext) => OxAvatar(
+                        name: userNick,
+                        avatarSpec: userAvatar,
+                        size: 22,
+                        circular: true,
+                        onTap: _runtime.multiSelect
+                            ? null
+                            : () => _openQuickProfileSheet(avatarContext),
+                        semanticLabel: _runtime.multiSelect ? null : '编辑我的昵称与头像',
+                      ),
                     ),
                   ],
                 ),
@@ -1533,6 +1540,12 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       avatarSpec: activeAgent.avatar,
                       size: 24,
                       isAssistant: true,
+                      onTap: _runtime.multiSelect || widget.onOpenAgentProfile == null
+                          ? null
+                          : () => widget.onOpenAgentProfile!(_runtime.activeSession.agentId),
+                      semanticLabel: _runtime.multiSelect || widget.onOpenAgentProfile == null
+                          ? null
+                          : '查看${activeAgent.name}的资料',
                     ),
                     const SizedBox(width: 8),
                     Flexible(
@@ -2790,83 +2803,13 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Future<void> _openQuickProfileSheet() async {
-    await OxSheet.show<void>(
-      context,
-      title: '个人资料（对话形象）',
-      child: OxModalControllers(
-        create: () => <TextEditingController>[
-          TextEditingController(text: widget.providers.userNickname),
-        ],
-        builder: (_, ctrls) {
-          final nickCtrl = ctrls.first;
-          return StatefulBuilder(
-            builder: (ctx, setSheetState) {
-              final t = OxThemeScope.of(ctx);
-              final sp = t.spacing;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Column(
-                      children: [
-                        OxAvatar(
-                          name: nickCtrl.text.trim().isEmpty
-                              ? '我'
-                              : nickCtrl.text.trim(),
-                          avatarSpec: widget.providers.userAvatar,
-                          size: 64,
-                          circular: true,
-                          showActiveRing: true,
-                          onTap: () async {
-                            final picked = await OxAvatarPickerSheet.show(
-                              ctx,
-                              title: '更换我的头像',
-                              displayName: nickCtrl.text.trim().isEmpty
-                                  ? '我'
-                                  : nickCtrl.text.trim(),
-                              currentSpec: widget.providers.userAvatar,
-                            );
-                            if (picked != null && mounted) {
-                              widget.providers.updateUserAvatar(picked);
-                              setSheetState(() {});
-                            }
-                          },
-                        ),
-                        SizedBox(height: sp.xs + 2),
-                        Text(
-                          '点击头像更换照片、表情或首字配色',
-                          style: t.typography.topBarSubtitle,
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: sp.md),
-                  OxTextField(
-                    label: '显示昵称',
-                    hint: '输入你在对话中展示的昵称',
-                    controller: nickCtrl,
-                    onChanged: (_) => setSheetState(() {}),
-                  ),
-                  SizedBox(height: sp.lg),
-                  OxButton(
-                    label: '保存资料',
-                    expanded: true,
-                    onPressed: () {
-                      widget.providers.updateUserNickname(nickCtrl.text);
-                      Navigator.of(ctx).pop();
-                      OxToast.show(context, '个人资料已更新', tone: OxToastTone.success);
-                    },
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
+  Future<void> _openQuickProfileSheet([BuildContext? trigger]) =>
+      OxUserProfileSheet.show(
+        context,
+        widget.providers,
+        saveLabel: '保存资料',
+        trigger: trigger,
+      );
 
   Future<void> _openQuickModelSwitcherSheet() async {
     await OxSheet.show<void>(

@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_avatar_photo.dart';
+import 'package:orionekox/core/widgets/ox_avatar_crop.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -51,6 +53,7 @@ class OxAvatar extends StatelessWidget {
     super.key,
     required this.name,
     this.avatarSpec = '',
+    this.previewBytes,
     this.size = 32.0,
     this.isAssistant = false,
     this.circular = false,
@@ -61,6 +64,7 @@ class OxAvatar extends StatelessWidget {
 
   final String name;
   final String avatarSpec;
+  final Uint8List? previewBytes;
   final double size;
   final bool isAssistant;
   final bool circular;
@@ -127,12 +131,30 @@ class OxAvatar extends StatelessWidget {
     Widget inner;
     Color? borderColor;
 
-    if (spec.startsWith('image:') && spec.length > 6) {
+    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+      1,
+      OxAvatarPhoto.maxOutputSide,
+    );
+    if (previewBytes != null) {
+      inner = Image.memory(
+        previewBytes!,
+        width: size,
+        height: size,
+        cacheWidth: pixels,
+        fit: BoxFit.cover,
+      );
+      borderColor = c.borderStrong.withValues(alpha: isDark ? 0.50 : 0.38);
+    } else if (spec.startsWith('image:') && spec.length > 6) {
       final path = spec.substring(6).trim();
       final file = File(path);
       if (path.isNotEmpty && file.existsSync()) {
-        inner = Image.file(
-          file,
+        inner = Image(
+          image: ResizeImage(
+            FileImage(file),
+            width: pixels,
+            height: pixels,
+            policy: ResizeImagePolicy.fit,
+          ),
           width: size,
           height: size,
           fit: BoxFit.cover,
@@ -158,7 +180,10 @@ class OxAvatar extends StatelessWidget {
         alignment: Alignment.center,
         child: Text(
           emoji.isEmpty ? '✨' : emoji,
-          style: TextStyle(fontSize: (size * 0.52).clamp(12.0, 32.0), height: 1.05),
+          style: TextStyle(
+            fontSize: (size * 0.52).clamp(12.0, 32.0),
+            height: 1.05,
+          ),
         ),
       );
       borderColor = c.borderStrong.withValues(alpha: isDark ? 0.48 : 0.38);
@@ -186,20 +211,21 @@ class OxAvatar extends StatelessWidget {
         ),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular((cornerRadius - 0.8).clamp(0.0, size)),
+        borderRadius: BorderRadius.circular(
+          (cornerRadius - 0.8).clamp(0.0, size),
+        ),
         child: inner,
       ),
     );
 
     if (onTap != null) {
-      box = OxSpringPress(
-        pressedScale: 0.92,
+      box = Semantics(
+        container: true,
+        excludeSemantics: true,
+        button: true,
+        label: semanticLabel ?? '更换$name头像',
         onTap: onTap,
-        child: Semantics(
-          button: true,
-          label: semanticLabel ?? '更换$name头像',
-          child: box,
-        ),
+        child: OxSpringPress(pressedScale: 0.92, onTap: onTap, child: box),
       );
     } else if (semanticLabel != null) {
       box = Semantics(label: semanticLabel, child: box);
@@ -247,9 +273,35 @@ abstract final class OxAvatarPickerSheet {
     required String displayName,
     required String currentSpec,
     bool isAssistant = false,
+    String? statePath,
   }) async {
-    String draft = currentSpec;
-    return OxSheet.show<String>(
+    final choice = await edit(
+      context,
+      title: title,
+      displayName: displayName,
+      current: OxAvatarChoice(currentSpec),
+      isAssistant: isAssistant,
+    );
+    if (choice == null || !context.mounted) return null;
+    try {
+      return await choice.persist(statePath);
+    } on FileSystemException {
+      if (context.mounted) OxToast.show(context, '头像未保存，请检查存储空间。');
+      return null;
+    }
+  }
+
+  static Future<OxAvatarChoice?> edit(
+    BuildContext context, {
+    required String title,
+    required String displayName,
+    required OxAvatarChoice current,
+    bool isAssistant = false,
+  }) async {
+    if (ModalRoute.of(context)?.isCurrent == false) return null;
+    var draft = current;
+    bool picking = false;
+    return OxSheet.show<OxAvatarChoice>(
       context,
       title: title,
       child: StatefulBuilder(
@@ -258,17 +310,15 @@ abstract final class OxAvatarPickerSheet {
           final sp = t.spacing;
 
           Future<void> pickImage() async {
-            final res = await OxFilePickerService().pickImages(
-              allowMultiple: false,
-            );
-            if (!ctx.mounted) return;
-            if (res.outcome == OxPickOutcome.selected && res.files.isNotEmpty) {
-              final f = res.files.first;
-              if (f.path.trim().isNotEmpty) {
-                setSheetState(() => draft = 'image:${f.path.trim()}');
+            if (picking) return;
+            setSheetState(() => picking = true);
+            try {
+              final choice = await OxAvatarCrop.pick(ctx);
+              if (choice != null && ctx.mounted) {
+                setSheetState(() => draft = choice);
               }
-            } else if (res.message != null) {
-              OxToast.show(ctx, res.message!);
+            } finally {
+              if (ctx.mounted) setSheetState(() => picking = false);
             }
           }
 
@@ -281,12 +331,12 @@ abstract final class OxAvatarPickerSheet {
                   children: <Widget>[
                     OxAvatar(
                       name: displayName,
-                      avatarSpec: draft,
+                      avatarSpec: draft.spec,
+                      previewBytes: draft.png,
                       size: 76,
                       circular: true,
                       isAssistant: isAssistant,
                       showActiveRing: true,
-                      onTap: pickImage,
                     ),
                     SizedBox(height: sp.sm),
                     Text(
@@ -309,14 +359,18 @@ abstract final class OxAvatarPickerSheet {
                     icon: Icons.photo_library_outlined,
                     tone: OxButtonTone.secondary,
                     size: OxButtonSize.compact,
-                    onPressed: pickImage,
+                    onPressed: picking ? null : pickImage,
                   ),
-                  if (draft.isNotEmpty)
+                  if (!draft.isEmpty)
                     OxButton(
                       label: '恢复默认',
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
-                      onPressed: () => setSheetState(() => draft = ''),
+                      onPressed: picking
+                          ? null
+                          : () => setSheetState(
+                              () => draft = const OxAvatarChoice(''),
+                            ),
                     ),
                 ],
               ),
@@ -324,7 +378,7 @@ abstract final class OxAvatarPickerSheet {
               OxButton(
                 label: '使用此头像',
                 expanded: true,
-                onPressed: () => Navigator.of(ctx).pop(draft),
+                onPressed: picking ? null : () => Navigator.of(ctx).pop(draft),
               ),
             ],
           );

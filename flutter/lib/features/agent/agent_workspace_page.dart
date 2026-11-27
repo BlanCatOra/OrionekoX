@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -6,6 +8,7 @@ import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
@@ -187,7 +190,8 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
 
   Future<void> _openCreateSheet() async {
     String selectedModel = '';
-    String selectedAvatar = '';
+    var selectedAvatar = const OxAvatarChoice('');
+    bool creating = false;
     final models = _availableModels();
 
     await OxSheet.show<void>(
@@ -215,19 +219,20 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                         name: nameCtrl.text.trim().isEmpty
                             ? 'A'
                             : nameCtrl.text.trim(),
-                        avatarSpec: selectedAvatar,
+                        avatarSpec: selectedAvatar.spec,
+                        previewBytes: selectedAvatar.png,
                         size: 48,
                         circular: true,
                         isAssistant: true,
                         showActiveRing: true,
                         onTap: () async {
-                          final picked = await OxAvatarPickerSheet.show(
+                          final picked = await OxAvatarPickerSheet.edit(
                             ctx,
                             title: '选择 Agent 头像',
                             displayName: nameCtrl.text.trim().isEmpty
                                 ? '新建 Agent'
                                 : nameCtrl.text.trim(),
-                            currentSpec: selectedAvatar,
+                            current: selectedAvatar,
                             isAssistant: true,
                           );
                           if (picked != null && ctx.mounted) {
@@ -274,30 +279,62 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                   OxButton(
                     label: '创建 Agent',
                     expanded: true,
-                    onPressed: () {
-                      final newId =
-                          'ag_${DateTime.now().millisecondsSinceEpoch}';
-                      final newName = nameCtrl.text.trim().isEmpty
-                          ? '新建 Agent'
-                          : nameCtrl.text.trim();
-                      final created = OxAgentSummary(
-                        id: newId,
-                        name: newName,
-                        avatar: selectedAvatar,
-                        model: selectedModel,
-                        systemPrompt: promptCtrl.text.trim(),
-                      );
-                      if (widget.providers != null) {
-                        widget.providers!.upsertAgent(created);
-                        widget.providers!.setAgent(newId);
-                      } else {
-                        setState(() {
-                          _fallbackAgents.add(created);
-                          _fallbackSelectedId = newId;
-                        });
-                      }
-                      Navigator.of(ctx).pop();
-                    },
+                    onPressed: creating
+                        ? null
+                        : () async {
+                            setSheetState(() => creating = true);
+                            try {
+                              final saved = await selectedAvatar.commit(
+                                widget.providers?.persistence?.filePath,
+                                (spec) async {
+                                  if (!ctx.mounted ||
+                                      ModalRoute.of(ctx)?.isCurrent == false) {
+                                    return false;
+                                  }
+                                  final newId =
+                                      'ag_${DateTime.now().millisecondsSinceEpoch}';
+                                  final newName = nameCtrl.text.trim().isEmpty
+                                      ? '新建 Agent'
+                                      : nameCtrl.text.trim();
+                                  final created = OxAgentSummary(
+                                    id: newId,
+                                    name: newName,
+                                    avatar: spec,
+                                    model: selectedModel,
+                                    systemPrompt: promptCtrl.text.trim(),
+                                  );
+                                  if (widget.providers != null) {
+                                    if (!await widget.providers!.saveAgent(
+                                      created,
+                                    )) {
+                                      return false;
+                                    }
+                                    widget.providers!.setAgent(newId);
+                                  } else {
+                                    setState(() {
+                                      _fallbackAgents.add(created);
+                                      _fallbackSelectedId = newId;
+                                    });
+                                  }
+                                  return true;
+                                },
+                              );
+                              if (!ctx.mounted) return;
+                              if (saved) {
+                                Navigator.of(ctx).pop();
+                              } else {
+                                OxToast.show(ctx, 'Agent 未保存，请重试。');
+                              }
+                            } on FileSystemException {
+                              if (ctx.mounted) {
+                                OxToast.show(ctx, '头像未保存，请检查存储空间。');
+                              }
+                            } finally {
+                              if (ctx.mounted) {
+                                setSheetState(() => creating = false);
+                              }
+                            }
+                          },
                   ),
                 ],
               );

@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
@@ -76,7 +79,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     String? toolPolicy,
   }) {
     final p = providers;
-    final agent = p?.resolveAgent(agentId ?? p.currentAgentId);
+    final agent = p?.activeAgentById(agentId ?? p.currentAgentId);
     if (p == null || agent == null) return;
     p.upsertAgent(
       agent.copyWith(
@@ -90,16 +93,25 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
   Future<void> _pickAvatar(OxAgentSummary agent) async {
     final p = providers;
     if (p == null) return;
-    final picked = await OxAvatarPickerSheet.show(
+    final picked = await OxAvatarPickerSheet.edit(
       context,
       title: '选择助手头像',
       displayName: agent.name,
-      currentSpec: agent.avatar,
+      current: OxAvatarChoice(agent.avatar),
       isAssistant: true,
     );
     if (picked == null || !mounted) return;
-    p.upsertAgent(agent.copyWith(avatar: picked));
-    OxToast.show(context, '已更新助手头像', tone: OxToastTone.success);
+    try {
+      final saved = await picked.commit(
+        p.persistence?.filePath,
+        (spec) => mounted && ModalRoute.of(context)?.isCurrent != false
+            ? p.saveAgentProfile(agent, agent.copyWith(avatar: spec))
+            : false,
+      );
+      if (mounted) OxToast.show(context, saved ? '已更新助手头像' : '助手头像未保存，请重试。');
+    } on FileSystemException {
+      if (mounted) OxToast.show(context, '头像未保存，请检查存储空间。');
+    }
   }
 
   @override
@@ -107,7 +119,13 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final targetAgentId = agentId ?? providers?.currentAgentId ?? '';
-    final targetAgent = providers?.resolveAgent(targetAgentId);
+    final targetAgent = providers?.activeAgentById(targetAgentId);
+    if (providers != null && targetAgent == null) {
+      return const OxPageScaffold(
+        title: 'Agent 详情',
+        children: [Text('这段会话的 Agent 资料已不可用。')],
+      );
+    }
 
     final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(

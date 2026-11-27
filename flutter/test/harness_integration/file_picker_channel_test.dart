@@ -80,6 +80,24 @@ void main() {
     });
   });
 
+  test('头像使用单张照片通道并区分拒绝、取消与超限', () async {
+    for (final code in ['cancel', 'PERMISSION_DENIED', 'FILE_TOO_LARGE']) {
+      installFake((call) async {
+        expect(call.method, 'pickImages');
+        expect(call.arguments, {'allowMultiple': false, 'avatar': true});
+        if (code == 'cancel') return <String>[];
+        throw PlatformException(code: code);
+      });
+      final result = await service().pickImages(avatar: true);
+      expect(result.files, isEmpty);
+      expect(result.outcome, switch (code) {
+        'cancel' => OxPickOutcome.cancelled,
+        'PERMISSION_DENIED' => OxPickOutcome.permissionDenied,
+        _ => OxPickOutcome.overSizeLimit,
+      });
+    }
+  });
+
   group('取消', () {
     test('平台返回空列表视为取消', () async {
       installFake((call) async => <String>[]);
