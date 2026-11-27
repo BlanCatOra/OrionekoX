@@ -987,38 +987,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         builder: (backdropCtx) {
                           final committedCfg =
                               widget.providers.themeController.committedConfig;
-                          final wpScope =
-                              committedCfg?.wallpaperPageOverride ??
-                                  widget.providers.wallpaperScope;
-                          final chatOnly =
-                              wpScope == '仅对话页' ||
-                              wpScope == '仅首页与对话' ||
-                              wpScope == 'chat';
-                          final wpAllowed =
-                              !chatOnly ||
+                          final prefs = widget.providers;
+                          final wpAllowed = prefs.wallpaperScope != 'chat' ||
                               (_activeDestination == OxV4NavDestination.chat &&
                                   !overlaySecondary);
-                          final wpPath = wpAllowed
-                              ? ((committedCfg?.customWallpaperPath != null &&
-                                      committedCfg!
-                                          .customWallpaperPath!.isNotEmpty)
-                                  ? committedCfg.customWallpaperPath!
-                                  : widget.providers.customWallpaperPath)
-                              : '';
-                          final wpPreset = wpAllowed
-                              ? (committedCfg?.wallpaperPreset ??
-                                  widget.providers.wallpaperPreset)
-                              : '纯色无图';
+                          final wpPath = wpAllowed ? prefs.customWallpaperPath : '';
+                          final wpPreset = wpAllowed ? prefs.wallpaperPreset : '纯色无图';
                           final wpIntensity = wpAllowed
-                              ? (committedCfg?.backgroundIntensity ??
-                                  widget.providers.effectiveBackgroundIntensity(
-                                    _currentPageWallpaperKey,
-                                  ))
+                              ? prefs.effectiveBackgroundIntensity(_currentPageWallpaperKey)
                               : 0.0;
-                          final wpBlur = wpAllowed
-                              ? (committedCfg?.wallpaperBlur ??
-                                  widget.providers.wallpaperBlurRadius)
-                              : 0.0;
+                          final wpBlur = wpAllowed ? prefs.wallpaperBlurRadius : 0.0;
                           final wpDim = wpAllowed
                               ? (committedCfg?.wallpaperDim ?? 0.0)
                               : 0.0;
@@ -2373,6 +2351,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             .pushSubRoute(OxSubRouteId.appearanceHub),
                       ),
                       OxListTile(
+                        leading: _settingsIcon(t, Icons.wallpaper_outlined),
+                        title: '壁纸与背景',
+                        showChevron: true,
+                        onTap: () => widget.router
+                            .pushSubRoute(OxSubRouteId.appearanceWallpaper),
+                      ),
+                      OxListTile(
                         leading: _settingsIcon(t, Icons.home_outlined),
                         title: '默认起始页',
                         trailing: _trailingValueText(
@@ -2848,19 +2833,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             widget.providers.setPreferredRefreshRate(hz);
             unawaited(OxDisplayService.setPreferredRefreshRate(hz));
           },
-          onConfigCommitted: (cfg) {
-            widget.providers.updateWallpaperPreset(cfg.wallpaperPreset);
-            widget.providers.updateCustomWallpaperPath(
-              cfg.customWallpaperPath ?? '',
-            );
-            widget.providers.updateWallpaperBlurRadius(cfg.wallpaperBlur);
-            widget.providers.updateBackgroundIntensity(
-              cfg.backgroundIntensity,
-            );
-            widget.providers.setWallpaperScope(
-              cfg.wallpaperPageOverride == '仅对话页' ? 'chat' : 'global',
-            );
-          },
+          onConfigCommitted: widget.providers.applySkinWallpaper,
         );
       case OxSubRouteId.dataSecurityHub:
         return DataSecurityHubPage(

@@ -62,24 +62,13 @@ class OxPaperBackdrop extends StatelessWidget {
     final isPaper = t.id == 'paper_ink';
     final effective = intensity.clamp(0.0, 1.0);
     final normalizedPreset = preset.trim().isEmpty ? 'warmPaper' : preset.trim();
-    final isSolidNone =
-        normalizedPreset == '纯色无背景' ||
-        normalizedPreset == '纯色无图' ||
-        effective <= 0.01;
-    final hasCustomFile =
+    final hasCustomFile = effective > 0.01 &&
         customImagePath.isNotEmpty && File(customImagePath).existsSync();
-    final hasVisibleWallpaper =
-        hasCustomFile ||
-        (!isSolidNone &&
-            (normalizedPreset == '深色渐变' ||
-                normalizedPreset == '深空极光' ||
-                normalizedPreset == '浅灰纹理' ||
-                normalizedPreset == '墨韵云雾' ||
-                normalizedPreset == '纸张纹理' ||
-                normalizedPreset == '蓝色棱纹'));
+    final isSolidNone = effective <= 0.01 || (!hasCustomFile &&
+        (normalizedPreset == '纯色无背景' || normalizedPreset == '纯色无图'));
 
     return OxGlobalWallpaperScope(
-      active: hasVisibleWallpaper,
+      active: !isSolidNone,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: t.colors.canvas,
@@ -88,7 +77,7 @@ class OxPaperBackdrop extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (hasCustomFile && effective > 0.01)
+            if (hasCustomFile)
               Positioned.fill(
                 child: IgnorePointer(
                   child: Opacity(
@@ -125,7 +114,8 @@ class OxPaperBackdrop extends StatelessWidget {
                   ),
                 ),
               )
-            else if (!isSolidNone && t.id == 'obsidian_glass')
+            else if (!isSolidNone && t.id == 'obsidian_glass' &&
+                normalizedPreset == 'warmPaper')
               Positioned.fill(
                 child: IgnorePointer(
                   child: DecoratedBox(

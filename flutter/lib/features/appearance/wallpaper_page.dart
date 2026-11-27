@@ -31,6 +31,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
   final Map<String, double> _localPageIntensities = <String, double>{
     'chat': 1.0,
     'apps': 1.0,
+    'terminal': 1.0,
     'devices': 1.0,
     'settings': 1.0,
   };
@@ -39,6 +40,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
       <({String key, String label})>[
     (key: 'chat', label: '对话页强度'),
     (key: 'apps', label: '应用页强度'),
+    (key: 'terminal', label: '终端页强度'),
     (key: 'devices', label: '设备页强度'),
     (key: 'settings', label: '设置页强度'),
   ];
@@ -254,7 +256,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
                 value: _intensity.clamp(0.0, 1.0),
                 min: 0,
                 max: 1.0,
-                defaultValue: 0.8,
+                defaultValue: 1.0,
                 valueLabel: '${(_intensity * 100).round()}%',
                 onChanged: _setGlobalIntensity,
               ),
@@ -265,7 +267,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
                 value: _blurRadius.clamp(0.0, 40.0),
                 min: 0,
                 max: 40,
-                defaultValue: 10,
+                defaultValue: 0,
                 valueLabel: '${_blurRadius.round()}px',
                 onChanged: _setBlurRadius,
               ),

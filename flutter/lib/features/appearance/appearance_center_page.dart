@@ -102,6 +102,23 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       );
     }
 
+    final providers = widget.providers;
+    if (providers != null) {
+      final saved = _savedSnapshot;
+      final config = providers.withActiveWallpaper(saved.config);
+      _savedSnapshot = OxSkinSavedSnapshot(
+        baseVariant: saved.baseVariant,
+        config: config,
+        document: OxSkinProjection.syncConfigToDocument(
+          config,
+          baseVariant: saved.baseVariant,
+          baseDocument: saved.document,
+        ),
+        revision: saved.revision,
+        isCustomized: saved.isCustomized,
+      );
+    }
+
     _draftVariant = _savedSnapshot.baseVariant;
     _draftConfig = _savedSnapshot.config;
     _draftDocument = _savedSnapshot.document.copy();

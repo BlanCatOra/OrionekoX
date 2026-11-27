@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_provider_models.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
+import 'package:orionekox/core/design_tokens/ox_appearance_types.dart' show OxAppearanceConfig;
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 
@@ -1872,6 +1873,31 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
+  static bool _skinWallpaperIsChatOnly(String scope) =>
+      scope == 'chat' || scope == '仅对话页' || scope == '仅首页与对话';
+
+  OxAppearanceConfig withActiveWallpaper(OxAppearanceConfig skin) =>
+      skin.copyWith(
+        wallpaperPreset: _wallpaperPreset,
+        customWallpaperPath: _customWallpaperPath,
+        clearCustomWallpaperPath: _customWallpaperPath.isEmpty,
+        wallpaperBlur: _wallpaperBlurRadius,
+        backgroundIntensity: _backgroundIntensity,
+        wallpaperPageOverride: _wallpaperScope == 'chat' ? '仅对话页' : '全局生效',
+      );
+
+  void applySkinWallpaper(OxAppearanceConfig skin) {
+    _wallpaperPreset = skin.wallpaperPreset;
+    _customWallpaperPath = skin.customWallpaperPath ?? '';
+    _wallpaperBlurRadius = skin.wallpaperBlur.clamp(0.0, 40.0);
+    _backgroundIntensity = skin.backgroundIntensity.clamp(0.0, 1.0);
+    _wallpaperScope = _skinWallpaperIsChatOnly(skin.wallpaperPageOverride)
+        ? 'chat'
+        : 'global';
+    persistNow();
+    notifyListeners();
+  }
+
   void setWallpaperScope(String scope) {
     final normalized = scope == 'chat' ? 'chat' : 'global';
     if (_wallpaperScope == normalized) return;
@@ -2507,6 +2533,27 @@ class OxAppProviders extends ChangeNotifier {
         );
       }
       themeSkinService.restore(controller: themeController);
+      final skin = themeController.committedConfig;
+      if (!motionOnly && skin != null) {
+        // 旧存档可能只在皮肤文件中保存壁纸。用户主动清除的空路径仍然有效。
+        if (data?['wallpaperPreset'] is! String) {
+          _wallpaperPreset = skin.wallpaperPreset;
+        }
+        if (data?['customWallpaperPath'] is! String) {
+          _customWallpaperPath = skin.customWallpaperPath ?? '';
+        }
+        if (data?['wallpaperBlurRadius'] is! num) {
+          _wallpaperBlurRadius = skin.wallpaperBlur;
+        }
+        if (data?['backgroundIntensity'] is! num) {
+          _backgroundIntensity = skin.backgroundIntensity;
+        }
+        if (data?['wallpaperScope'] is! String) {
+          _wallpaperScope = _skinWallpaperIsChatOnly(skin.wallpaperPageOverride)
+              ? 'chat'
+              : 'global';
+        }
+      }
     } finally {
       _suppressThemeSave = false;
     }
