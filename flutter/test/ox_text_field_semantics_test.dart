@@ -9,6 +9,62 @@ import 'package:orionekox/core/widgets/ox_text_field.dart';
 void _activate() {}
 
 void main() {
+  testWidgets('字段重绑定后恢复默认掩码，同一密钥重建保留手动显隐', (tester) async {
+    final theme = OxThemeController();
+    final first = TextEditingController(text: 'fixture-one');
+    final second = TextEditingController(text: 'fixture-two');
+    addTearDown(theme.dispose);
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+
+    Future<void> show(
+      String label,
+      TextEditingController controller, {
+      bool secret = true,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: theme,
+            child: Scaffold(
+              body: OxTextField(
+                label: label,
+                controller: controller,
+                obscureText: secret,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    bool masked() =>
+        tester.widget<EditableText>(find.byType(EditableText)).obscureText;
+    Future<void> toggle(String label) async {
+      tester.semantics.performAction(
+        find.semantics.byLabel(label),
+        SemanticsAction.tap,
+      );
+      await tester.pump();
+    }
+
+    await show('地址', first, secret: false);
+    expect(masked(), isFalse);
+    await show('密钥', first);
+    expect(masked(), isTrue);
+    await toggle('显示密钥');
+    await show('密钥', first);
+    expect(masked(), isFalse);
+    await toggle('隐藏密钥');
+    await show('密钥', first);
+    expect(masked(), isTrue);
+    await toggle('显示密钥');
+    await show('密钥', second);
+    expect(masked(), isTrue);
+    await show('地址', first, secret: false);
+    expect(masked(), isFalse);
+  });
+
   testWidgets('每个输入只提供一个可编辑节点并保留标签与密钥操作', (tester) async {
     final theme = OxThemeController();
     addTearDown(theme.dispose);

@@ -170,9 +170,28 @@ void main() {
       expect(field('桥接地址').controller!.text, 'https://host.example.com/ox');
       final token = field('访问令牌 (token)');
       expect(token.controller!.text, 'connection-code-fixture');
-      expect(token.obscureText, isTrue);
+      final renderedToken = find.descendant(
+        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '访问令牌 (token)'),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(renderedToken).obscureText, isTrue);
       expect(field('多 Key 轮询池（可选）').controller!.text, isEmpty);
       expect(providers.resolveAgent('h').harnessEndpoint, 'http://old.example.com');
+
+      final reveal = find.bySemanticsLabel('显示密钥').first;
+      await tester.ensureVisible(reveal);
+      await tester.tap(reveal);
+      await tester.pump();
+      expect(tester.widget<EditableText>(renderedToken).obscureText, isFalse);
+      clipboard = 'oxh1:${base64Url.encode(utf8.encode(jsonEncode({
+        'endpoint': 'https://host.example.com/ox',
+        'token': 'replacement-fixture',
+      })))}';
+      await tester.ensureVisible(paste);
+      await tester.tap(paste);
+      await tester.pump();
+      expect(field('访问令牌 (token)').controller!.text, 'replacement-fixture');
+      expect(tester.widget<EditableText>(renderedToken).obscureText, isTrue);
 
       clipboard = 'oxh1:invalid';
       await tester.ensureVisible(paste);

@@ -17,7 +17,7 @@ class OxVaultImportResult {
   final String? warningMessage;
 }
 
-/// 基于本地 JSON 文件与原生 `OxVault`（AndroidKeyStore AES-GCM）的持久化服务。
+/// 将状态写入本地 JSON，凭据由当前平台的原生通道加密。
 ///
 /// 普通偏好保留在 JSON 中直接读写；所有凭据槽位在磁盘与 `.tmp` 临时文件中
 /// 仅以 `ox1:` 密文（或空串）落地，禁止新明文凭据写盘。同步 `saveSync`、异步确认

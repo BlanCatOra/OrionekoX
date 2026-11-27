@@ -69,6 +69,13 @@ class _OxTextFieldState extends State<OxTextField> {
   @override
   void didUpdateWidget(covariant OxTextField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.obscureText != widget.obscureText ||
+        oldWidget.controller != widget.controller ||
+        oldWidget.label != widget.label ||
+        (widget.controller == null &&
+            oldWidget.initialValue != widget.initialValue)) {
+      _obscured = widget.obscureText;
+    }
     final oldErr = oldWidget.errorText?.trim() ?? '';
     final newErr = widget.errorText?.trim() ?? '';
     if (newErr.isNotEmpty && newErr != oldErr) {

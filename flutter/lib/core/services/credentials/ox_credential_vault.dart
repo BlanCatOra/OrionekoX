@@ -69,14 +69,34 @@ abstract interface class OxVaultClient {
   Future<Map<String, OxUnwrapItem>> unwrapBatch(Map<String, String> entries);
 }
 
-/// 基于 `orionekox/vault` MethodChannel 的 AndroidKeyStore 凭据客户端。
+/// AndroidKeyStore 和 Linux Secret Service 共用的原生凭据通道。
 class OxPlatformVaultClient implements OxVaultClient {
-  OxPlatformVaultClient({MethodChannel? channel, bool? isAndroidOverride})
-    : _channel = channel ?? const MethodChannel(OxVaultClient.channelName),
-      _isAndroid = isAndroidOverride ?? Platform.isAndroid;
+  OxPlatformVaultClient({
+    MethodChannel? channel,
+    bool? isAndroidOverride,
+    bool? isLinuxOverride,
+  }) : _channel = channel ?? const MethodChannel(OxVaultClient.channelName),
+       _isAndroid = isAndroidOverride ?? Platform.isAndroid,
+       _isLinux =
+           isLinuxOverride ?? (isAndroidOverride == null && Platform.isLinux);
 
   final MethodChannel _channel;
   final bool _isAndroid;
+  final bool _isLinux;
+  bool get _supported => _isAndroid || _isLinux;
+  String get _storeName => _isLinux ? '系统钥匙环' : 'AndroidKeyStore';
+
+  // Flutter Linux 以 C 字符串传递槽位名和值，含 NUL 的文本需要无损编码。
+  String _wireKey(String slot) =>
+      _isLinux && (slot.contains('\u0000') || slot.startsWith('~ox-key:'))
+      ? '~ox-key:${base64Url.encode(utf8.encode(slot))}'
+      : slot;
+  Map<String, Object> _wireEntries(Map<String, String> entries) => {
+    for (final e in entries.entries)
+      _wireKey(e.key): _isLinux && e.value.contains('\u0000')
+          ? Uint8List.fromList(utf8.encode(e.value))
+          : e.value,
+  };
 
   /// 探测当前平台原生凭据通道与 Keystore 可用性。
   Future<OxVaultAvailability> checkAvailability() async {
@@ -86,7 +106,7 @@ class OxPlatformVaultClient implements OxVaultClient {
     } on MissingPluginException {
       final ex = _missingChannelException();
       return OxVaultAvailability(
-        state: _isAndroid
+        state: _supported
             ? OxVaultPlatformState.channelMissing
             : OxVaultPlatformState.unsupportedPlatform,
         code: ex.code,
@@ -101,7 +121,7 @@ class OxPlatformVaultClient implements OxVaultClient {
     } catch (e) {
       final ex = _unavailableBindingException(e);
       return OxVaultAvailability(
-        state: _isAndroid
+        state: _supported
             ? OxVaultPlatformState.bindingUninitialized
             : OxVaultPlatformState.unsupportedPlatform,
         code: ex.code,
@@ -110,14 +130,18 @@ class OxPlatformVaultClient implements OxVaultClient {
     }
 
     if (resp != null && resp['ok'] == true) {
-      return const OxVaultAvailability(
+      return OxVaultAvailability(
         state: OxVaultPlatformState.available,
         code: 'OK',
-        message: 'AndroidKeyStore 可用',
+        message: _isLinux ? '系统钥匙环可用' : 'AndroidKeyStore 可用',
       );
     }
-    final code = resp?['code']?.toString() ?? 'KEYSTORE_UNAVAILABLE';
-    final error = resp?['error']?.toString() ?? 'AndroidKeyStore 不可用';
+    final code =
+        resp?['code']?.toString() ??
+        (_isLinux ? 'KEYRING_UNAVAILABLE' : 'KEYSTORE_UNAVAILABLE');
+    final error =
+        resp?['error']?.toString() ??
+        (_isLinux ? '系统钥匙环不可用' : 'AndroidKeyStore 不可用');
     return OxVaultAvailability(
       state: OxVaultPlatformState.keystoreUnavailable,
       code: code,
@@ -132,7 +156,7 @@ class OxPlatformVaultClient implements OxVaultClient {
     try {
       resp = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'wrapBatch',
-        <String, dynamic>{'entries': entries},
+        <String, dynamic>{'entries': _wireEntries(entries)},
       );
     } on MissingPluginException {
       throw _missingChannelException();
@@ -162,7 +186,7 @@ class OxPlatformVaultClient implements OxVaultClient {
         out[entry.key] = '';
         continue;
       }
-      final wrapped = rawEntries[entry.key]?.toString() ?? '';
+      final wrapped = rawEntries[_wireKey(entry.key)]?.toString() ?? '';
       if (!isOxVaultWrapped(wrapped) ||
           wrapped.length <= oxVaultPrefix.length) {
         throw OxVaultException(
@@ -184,7 +208,7 @@ class OxPlatformVaultClient implements OxVaultClient {
     try {
       resp = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'unwrapBatch',
-        <String, dynamic>{'entries': entries},
+        <String, dynamic>{'entries': _wireEntries(entries)},
       );
     } on MissingPluginException {
       throw _missingChannelException();
@@ -210,7 +234,7 @@ class OxPlatformVaultClient implements OxVaultClient {
 
     final out = <String, OxUnwrapItem>{};
     for (final key in entries.keys) {
-      final item = rawEntries[key];
+      final item = rawEntries[_wireKey(key)];
       if (item is! Map) {
         out[key] = const OxUnwrapItem(
           status: OxUnwrapStatus.corrupted,
@@ -219,7 +243,19 @@ class OxPlatformVaultClient implements OxVaultClient {
         continue;
       }
       final statusStr = item['status']?.toString() ?? '';
-      final value = item['value']?.toString() ?? '';
+      final rawValue = item['value'];
+      String value;
+      try {
+        value = rawValue is Uint8List
+            ? utf8.decode(rawValue)
+            : rawValue?.toString() ?? '';
+      } on FormatException {
+        out[key] = const OxUnwrapItem(
+          status: OxUnwrapStatus.corrupted,
+          error: '解封内容不是有效的 UTF-8 文本',
+        );
+        continue;
+      }
       final error = item['error']?.toString() ?? '';
       final status = switch (statusStr) {
         'ok' => OxUnwrapStatus.ok,
@@ -233,34 +269,34 @@ class OxPlatformVaultClient implements OxVaultClient {
   }
 
   OxVaultException _missingChannelException() {
-    if (_isAndroid) {
-      return const OxVaultException(
-        'Android 原生 Keystore 凭据通道（orionekox/vault）未注册',
+    if (_supported) {
+      return OxVaultException(
+        '$_storeName的原生凭据通道（orionekox/vault）未注册',
         code: 'CHANNEL_MISSING',
       );
     }
     return OxVaultException(
-      '当前非 Android 运行环境（${Platform.operatingSystem}）未提供 AndroidKeyStore 原生凭据通道（orionekox/vault）',
+      '当前平台（${Platform.operatingSystem}）未提供系统凭据通道（orionekox/vault）',
       code: 'UNSUPPORTED_PLATFORM',
     );
   }
 
   OxVaultException _unavailableBindingException(Object error) {
-    if (!_isAndroid) {
+    if (!_supported) {
       return OxVaultException(
-        '当前非 Android 运行环境（${Platform.operatingSystem}）未启用 AndroidKeyStore 原生凭据通道',
+        '当前平台（${Platform.operatingSystem}）未启用系统凭据通道',
         code: 'UNSUPPORTED_PLATFORM',
       );
     }
     final detail = error.toString();
     if (detail.contains('Binding has not yet been initialized')) {
-      return const OxVaultException(
-        'Flutter 平台通道尚未初始化，无法访问 AndroidKeyStore 凭据通道',
+      return OxVaultException(
+        'Flutter 平台通道尚未初始化，无法访问$_storeName的凭据通道',
         code: 'BINDING_UNINITIALIZED',
       );
     }
     return OxVaultException(
-      '无法访问 Android 原生凭据通道：$error',
+      '无法访问$_storeName：$error',
       code: 'CHANNEL_UNAVAILABLE',
     );
   }

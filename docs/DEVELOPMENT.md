@@ -6,6 +6,8 @@
 
 Android 应用使用 Flutter SDK 指定的 NDK，本项目的终端模块另行固定 NDK 27.2.12479018 和 CMake 3.22.1。安装相应版本后，用 `flutter doctor -v` 核对 SDK 路径。
 
+Linux 桌面构建还需要 GTK 3、libsecret-1 和 OpenSSL libcrypto（1.1.1 或以上版本）的开发文件。在 `flutter/` 运行 `flutter build linux` 可生成桌面应用。保存凭据时，桌面会话需要提供 Secret Service，并在系统钥匙环中设置已解锁的持久化默认集合。
+
 ## 构建与安装
 
 在仓库根目录运行：

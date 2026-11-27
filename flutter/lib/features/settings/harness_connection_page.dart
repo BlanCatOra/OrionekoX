@@ -79,6 +79,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
   final _endpointCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
+  Key _tokenFieldKey = UniqueKey();
   final _headerNameCtrl = TextEditingController();
   final _customHeadersCtrl = TextEditingController();
   final _keyPoolCtrl = TextEditingController();
@@ -156,6 +157,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       OxAppProviders.harnessEndpointOrigin(raw);
 
   void _loadHostSettings(OxAgentSummary? agent) {
+    _tokenFieldKey = UniqueKey();
     _authType = _normalizeAuthType(agent?.harnessAuthType ?? 'bearer');
     _transport = agent?.harnessTransport ?? '';
     _tokenCtrl.text = agent?.harnessToken ?? '';
@@ -268,6 +270,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       setState(() {
         _updateOrigin(entry.endpoint);
         _endpointCtrl.text = entry.endpoint;
+        if (_tokenCtrl.text != entry.token) _tokenFieldKey = UniqueKey();
         _tokenCtrl.text = entry.token;
         _authType = 'bearer';
         _headerNameCtrl.clear();
@@ -634,6 +637,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             if (_authType == 'bearer' || _authType == 'header') ...[
               SizedBox(height: sp.sm),
               OxTextField(
+                key: _tokenFieldKey,
                 label: '访问令牌 (token)',
                 hint: '输入桥接访问令牌',
                 controller: _tokenCtrl,

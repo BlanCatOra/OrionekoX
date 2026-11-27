@@ -25,6 +25,10 @@ redistributing, together with its corresponding source.
 - Provider names and logos are trademarks of their respective owners and are
   used only to identify the configured service.
 
+## Linux system libraries
+
+The Linux runner dynamically links the system libsecret and OpenSSL libcrypto. libsecret is licensed under LGPL-2.1-or-later. OpenSSL uses Apache-2.0 from version 3.0 onward and the OpenSSL and SSLeay licenses in 1.1.1. [libsecret](https://gnome.pages.gitlab.gnome.org/libsecret/) · [OpenSSL licensing](https://www.openssl-library.org/source/license/)
+
 ## Trademarks
 
 OrionekoX is not affiliated with, endorsed by, or sponsored by Telegram
