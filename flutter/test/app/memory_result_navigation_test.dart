@@ -243,12 +243,31 @@ void main() {
         updatedAt: '2026-11-${i.toString().padLeft(2, '0')}T08:00:00',
       ));
     }
+    providers.memoryStore.upsert(OxMemoryRecord(
+      id: 'previous', agentId: providers.currentAgentId, layer: OxMemoryLayer.l1,
+      content: '前一个月的摘录', updatedAt: '2026-10-09T09:00:00',
+    ));
+    providers.memoryStore.upsert(OxMemoryRecord(
+      id: 'undated', agentId: providers.currentAgentId, layer: OxMemoryLayer.l1,
+      content: '没有登记日期的摘录',
+    ));
     await tester.pumpWidget(OxApp(router: router, providers: providers));
     await tester.pumpAndSettle();
     router.pushSubRoute(OxSubRouteId.memoryWorkbench, onTab: OxMainTab.settings);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('记忆时间线'));
     await tester.pumpAndSettle();
+    final calendar = find.byTooltip('按月份查看');
+    await tester.tap(calendar);
+    await tester.pumpAndSettle();
+    final november = MaterialLocalizations.of(tester.element(calendar)).formatMonthYear(DateTime(2026, 11));
+    await tester.tap(find.text(november));
+    await tester.pumpAndSettle();
+    final rows = tester.widget<ListView>(find.descendant(
+      of: find.byType(MemoryTimelinePage), matching: find.byType(ListView),
+    ));
+    expect(rows.childrenDelegate, isA<SliverChildBuilderDelegate>());
+    expect(rows.childrenDelegate.estimatedChildCount, 24);
     final note = find.text('库房日记第 5 天');
     final scroll = find.descendant(
       of: find.byType(MemoryTimelinePage), matching: find.byType(Scrollable),
@@ -265,6 +284,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.memoryTimeline);
     expect(tester.getTopLeft(note).dy, closeTo(position, 1));
+    expect(find.text(november), findsOneWidget);
+    await tester.tap(calendar);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日期未知'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有登记日期的摘录'), findsOneWidget);
+    expect(note, findsNothing);
+    await tester.tap(calendar);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部月份'));
+    await tester.pumpAndSettle();
+    expect(find.text('库房日记第 24 天'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.memoryWorkbench);

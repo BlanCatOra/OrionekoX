@@ -223,7 +223,8 @@ class OxPageScaffold extends StatefulWidget {
     this.onBack,
     this.onRefresh,
     this.scrollController,
-    required this.children,
+    this.children = const [],
+    this.listDelegate,
   });
 
   final String title;
@@ -235,6 +236,9 @@ class OxPageScaffold extends StatefulWidget {
   final Future<void> Function()? onRefresh;
   final ScrollController? scrollController;
   final List<Widget> children;
+
+  /// 长列表按可见范围构建行，沿用同一顶栏、内边距与下拉刷新。
+  final SliverChildDelegate? listDelegate;
 
   @override
   State<OxPageScaffold> createState() => _OxPageScaffoldState();
@@ -265,24 +269,26 @@ class _OxPageScaffoldState extends State<OxPageScaffold> {
     final sp = t.spacing;
     final isTerminal = t.id == 'terminal_mono';
 
-    final listView = ListView(
-      controller: widget.scrollController,
-      physics: widget.onRefresh != null
-          ? const AlwaysScrollableScrollPhysics()
-          : null,
-      padding: EdgeInsets.fromLTRB(
-        sp.pageHorizontal,
-        sp.pageHorizontal,
-        sp.pageHorizontal,
-        sp.pageHorizontal,
-      ),
-      children: <Widget>[
-        ...widget.children,
-        SizedBox(
-          height: OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl),
-        ),
-      ],
-    );
+    final padding = EdgeInsets.all(sp.pageHorizontal);
+    final bottom = OxKeyboardGeometry.of(context).scrollBottomPadding(sp.xl);
+    final physics = widget.onRefresh == null
+        ? null
+        : const AlwaysScrollableScrollPhysics();
+    final delegate = widget.listDelegate;
+    assert(delegate == null || widget.children.isEmpty);
+    final listView = delegate == null
+        ? ListView(
+            controller: widget.scrollController,
+            physics: physics,
+            padding: padding,
+            children: [...widget.children, SizedBox(height: bottom)],
+          )
+        : ListView.custom(
+            controller: widget.scrollController,
+            physics: physics,
+            padding: padding.copyWith(bottom: padding.bottom + bottom),
+            childrenDelegate: delegate,
+          );
 
     final Widget scrollBody = NotificationListener<ScrollNotification>(
       onNotification: _handleScroll,

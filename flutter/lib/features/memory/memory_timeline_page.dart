@@ -30,6 +30,102 @@ class MemoryTimelinePage extends StatefulWidget {
 }
 
 class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
+  // 页面存储仅记住这次浏览选择的月份和各月份的滚动位置。
+  String _month = '';
+  OxMemoryStore? _indexedStore;
+  int _indexedRevision = -1;
+  String? _indexedAgent;
+  List<OxMemoryRecord> _dated = const [];
+  final _months = <String, List<OxMemoryRecord>>{};
+  final _monthDates = <String, DateTime>{};
+
+  void _index(OxMemoryStore store, String owner) {
+    if (identical(store, _indexedStore) &&
+        _indexedRevision == store.revision &&
+        _indexedAgent == owner) {
+      return;
+    }
+    _dated = OxMemoryRecord.newestFirst(store.recordsOf(owner));
+    _months.clear();
+    _monthDates.clear();
+    for (final record in _dated) {
+      final date = DateTime.tryParse(record.updatedAt)?.toLocal();
+      final key = date == null ? 'undated' : '${date.year}/${date.month}';
+      if (date != null) _monthDates[key] = date;
+      (_months[key] ??= []).add(record);
+    }
+    final bucket = PageStorage.maybeOf(context);
+    final storageKey = ('memoryTimelineMonth', widget.key, owner);
+    final saved = bucket?.readState(context, identifier: storageKey);
+    if (!identical(_indexedStore, store) || owner != _indexedAgent) {
+      _month = saved is String ? saved : '';
+    }
+    if (_month.isNotEmpty && !_months.containsKey(_month)) {
+      _month = '';
+      bucket?.writeState(context, '', identifier: storageKey);
+    }
+    _indexedStore = store;
+    _indexedAgent = owner;
+    _indexedRevision = store.revision;
+  }
+
+  String _monthLabel(String key) {
+    if (key.isEmpty) return '全部月份';
+    final date = _monthDates[key];
+    return date == null
+        ? '日期未知'
+        : MaterialLocalizations.of(context).formatMonthYear(date);
+  }
+
+  Future<void> _chooseMonth(String owner) async {
+    final options = ['', ..._months.keys];
+    final labels = [for (final key in options) _monthLabel(key)];
+    final provider = widget.providers!;
+    final revision = provider.memoryStore.revision;
+    final choice = await OxSheet.show<String>(
+      context,
+      title: '选择月份',
+      bodyHandlesScroll: true,
+      child: ListenableBuilder(
+        listenable: provider,
+        builder: (context, _) {
+          if (!mounted ||
+              widget.providers != provider ||
+              owner != provider.currentAgentId ||
+              revision != provider.memoryStore.revision) {
+            return const Text('时间线已更新，请重新选择月份。');
+          }
+          return ListView.builder(
+            shrinkWrap: true,
+            itemCount: options.length,
+            itemBuilder: (context, i) => OxListTile(
+              title: labels[i],
+              selected: options[i] == _month,
+              trailing: options[i] == _month
+                  ? const Icon(Icons.check, size: 18)
+                  : null,
+              onTap: () => Navigator.pop(context, options[i]),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted ||
+        choice == null ||
+        widget.providers != provider ||
+        owner != provider.currentAgentId ||
+        revision != provider.memoryStore.revision ||
+        (choice.isNotEmpty && !_months.containsKey(choice))) {
+      return;
+    }
+    PageStorage.maybeOf(context)?.writeState(
+      context,
+      choice,
+      identifier: ('memoryTimelineMonth', widget.key, owner),
+    );
+    setState(() => _month = choice);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -57,18 +153,10 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   /// 演示数据：仅在没有 providers 时使用。
   static const List<(String, String, String)> _demo =
       <(String, String, String)>[
-    ('今天 19:00', '新增长期记忆', 'material_ui 导入规范（置信 98%）'),
-    ('昨天 21:15', '引用 4 次', '360dp 窄屏防溢出规则'),
-    ('上周', '标记过时', '旧版 OxGlassBlurTier 整数参数'),
-  ];
-
-  /// 当前 Agent 的真实记忆，按更新时间倒序。
-  List<OxMemoryRecord> get _records {
-    final providers = widget.providers;
-    if (providers == null) return const <OxMemoryRecord>[];
-    final records = providers.memoryStore.recordsOf(providers.currentAgentId);
-    return OxMemoryRecord.newestFirst(records);
-  }
+        ('今天 19:00', '新增长期记忆', 'material_ui 导入规范（置信 98%）'),
+        ('昨天 21:15', '引用 4 次', '360dp 窄屏防溢出规则'),
+        ('上周', '标记过时', '旧版 OxGlassBlurTier 整数参数'),
+      ];
 
   static final _firstVisible = RegExp(r'\S');
   static final _whitespace = RegExp(r'\s+');
@@ -160,62 +248,79 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final hasLive = widget.providers != null;
-    final records = _records;
-    final agentId = widget.providers?.currentAgentId;
-    final titles = agentId == null
-        ? const <String, String>{}
-        : widget.chatTitles?.call(agentId) ?? const <String, String>{};
+    final providers = widget.providers;
+    if (providers != null) {
+      final owner = providers.currentAgentId;
+      _index(providers.memoryStore, owner);
+      final records = _months[_month] ?? _dated;
+      final titles = widget.chatTitles?.call(owner) ?? const <String, String>{};
+      return OxPageScaffold(
+        key: PageStorageKey((owner, _month)),
+        title: '记忆时间线',
+        subtitle: _month.isEmpty ? null : _monthLabel(_month),
+        showSubtitle: _month.isNotEmpty,
+        trailing: _months.length < 2 && _month.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '按月份查看',
+                icon: Icon(
+                  _month.isEmpty
+                      ? Icons.calendar_month_outlined
+                      : Icons.calendar_month,
+                ),
+                onPressed: () => _chooseMonth(owner),
+              ),
+        listDelegate: records.isEmpty
+            ? null
+            : SliverChildBuilderDelegate(
+                (context, i) => _recordCard(context, records[i], titles),
+                childCount: records.length,
+              ),
+        children: [
+          if (records.isEmpty)
+            OxCard(
+              child: Text('当前 Agent 还没有记忆记录。', style: t.typography.bodyMuted),
+            ),
+        ],
+      );
+    }
 
     return OxPageScaffold(
       title: '记忆时间线',
-      subtitle: hasLive
-          ? (records.isEmpty ? '当前 Agent 暂无记忆' : '共 ${records.length} 条')
-          : '形成、引用与过时轨迹',
       children: [
-        if (hasLive && records.isEmpty)
-          OxCard(
-            child: Text(
-              '当前 Agent 还没有记忆记录。对话中产生的偏好与事实会出现在这里。',
-              style: t.typography.bodyMuted,
-            ),
-          )
-        else if (hasLive)
-          for (final record in records) _recordCard(context, record, titles)
-        else
-          ..._demo.map(
-            (e) => Padding(
-              padding: EdgeInsets.only(bottom: sp.sm),
-              child: OxCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: e.$2.contains('过时')
-                                ? t.colors.statusWarning
-                                : t.colors.brandPrimary,
-                          ),
+        ..._demo.map(
+          (e) => Padding(
+            padding: EdgeInsets.only(bottom: sp.sm),
+            child: OxCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: e.$2.contains('过时')
+                              ? t.colors.statusWarning
+                              : t.colors.brandPrimary,
                         ),
-                        SizedBox(width: sp.xs + 2),
-                        Expanded(
-                          child: Text(e.$2, style: t.typography.cardTitle),
-                        ),
-                        OxBadge(label: e.$1, tone: OxBadgeTone.neutral),
-                      ],
-                    ),
-                    SizedBox(height: sp.xs),
-                    Text(e.$3, style: t.typography.bodyMuted),
-                  ],
-                ),
+                      ),
+                      SizedBox(width: sp.xs + 2),
+                      Expanded(
+                        child: Text(e.$2, style: t.typography.cardTitle),
+                      ),
+                      OxBadge(label: e.$1, tone: OxBadgeTone.neutral),
+                    ],
+                  ),
+                  SizedBox(height: sp.xs),
+                  Text(e.$3, style: t.typography.bodyMuted),
+                ],
               ),
             ),
           ),
+        ),
       ],
     );
   }
