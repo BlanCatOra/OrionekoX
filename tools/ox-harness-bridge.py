@@ -3218,6 +3218,38 @@ def terminal_json(uri, token, method, path, body=None, expected=200):
         return record
 
 
+def terminal_backends(uri, token):
+    with terminal_request(uri, token, "GET", "/v1/backends") as response:
+        if response.status == 404:
+            raise ValueError("此主机未提供 CLI 清单，可用 --harness 指定已安装的 CLI")
+        check_chat_response(response, 200)
+        raw = response.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise ValueError("主机返回的 CLI 清单超过上限")
+        record = json.loads(raw)
+    items = record.get("backends") if isinstance(record, dict) else None
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise ValueError("主机返回的 CLI 清单格式无效")
+    return [name for name in HARNESSES if name not in ("fake", "generic") and name in items]
+
+
+def select_terminal_backend(uri, token, input_stream, status):
+    options = terminal_backends(uri, token)
+    if not options:
+        raise ValueError("这台主机尚未发现受支持的 CLI，请先在主机安装并登录")
+    for n, name in enumerate(options, 1):
+        print(f"  {n}. {CAPABILITIES[name]['label']} ({name})", file=status)
+    while True:
+        print("选择 CLI（编号或名称，回车退出） › ", end="", file=status, flush=True)
+        selection = input_stream.readline().strip().lower()
+        if not selection:
+            return None
+        for n, name in enumerate(options, 1):
+            if selection in (str(n), name):
+                return name
+        print("请输入列表中的编号或名称", file=status)
+
+
 def terminal_approval(uri, token, sid, event, input_stream, status):
     approval = event.get("approval_id")
     if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{32}", approval):
@@ -3314,6 +3346,13 @@ def chat_from_terminal(args, token, input_stream, output, status):
     if sid is not None and not SESSION_ID_RE.fullmatch(sid):
         raise ValueError("请输入 Host 返回的会话 ID")
     interactive = input_stream.isatty()
+    harness = args.harness
+    if sid is None and not harness:
+        if not interactive:
+            raise ValueError("管道输入请用 --harness 指定 CLI，或用 --resume 继续已有会话")
+        harness = select_terminal_backend(uri, token, input_stream, status)
+        if harness is None:
+            return
     while True:
         if interactive:
             print("发送 › ", file=status, end="", flush=True)
@@ -3329,7 +3368,7 @@ def chat_from_terminal(args, token, input_stream, output, status):
         if prompt.strip():
             if sid is None:
                 data = terminal_json(uri, token, "POST", "/v1/sessions", {
-                    "harness": args.harness, "cwd": args.workdir or "", "model": args.model or "",
+                    "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
                 }, expected=201)
                 session = data.get("session")
                 sid = session.get("session_id") if isinstance(session, dict) else None
@@ -3744,6 +3783,7 @@ def parse_args(argv=None):
     parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
     parser.add_argument("--share", action="store_true", help="print a viewing code for each terminal chat turn")
     parser.add_argument("--model", help="model for a new terminal chat")
+    mode.add_argument("--list-harnesses", metavar="URL", help="list installed CLI identifiers on the host")
     mode.add_argument("--watch", metavar="URL",
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
     parser.add_argument("--announce-stdio", action="store_true",
@@ -3761,8 +3801,8 @@ def parse_args(argv=None):
                 or address in ipaddress.IPv4Network("0.0.0.0/8")):
             parser.error("--advertise-lan requires --host with a unicast LAN IPv4 address")
     if args.chat:
-        if bool(args.harness) == bool(args.resume):
-            parser.error("--chat requires exactly one of --harness or --resume")
+        if args.harness and args.resume:
+            parser.error("--harness and --resume cannot be used together")
         if args.resume and (args.workdir or args.model):
             parser.error("--resume uses the original working directory and model")
     elif args.harness or args.resume or args.model or args.share:
@@ -3776,9 +3816,14 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if args.watch or args.chat:
+    if args.watch or args.chat or args.list_harnesses:
         try:
             token = load_token(args, create=False)
+            if args.list_harnesses:
+                uri = validated_endpoint(args.list_harnesses, token)
+                for backend in terminal_backends(uri, token):
+                    print(backend)
+                return 0
             if args.chat:
                 chat_from_terminal(args, token, sys.stdin, sys.stdout, sys.stderr)
                 return 0

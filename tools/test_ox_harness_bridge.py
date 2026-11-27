@@ -437,6 +437,42 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 self.assertIn("你好", answer.getvalue())
                 self.assertIn("demo.txt" if stream.isatty() else "已拒绝", status.getvalue())
 
+    def test_terminal_selects_detected_cli_before_creating_session(self):
+        class Keyboard(io.StringIO):
+            def isatty(self):
+                return True
+
+        uri = f"http://127.0.0.1:{self.port}"
+        args = bridge.parse_args(["--chat", uri, "--model", "fixture-model"])
+        before = set(self.bridge.registry.sessions)
+        with mock.patch.object(bridge, "installed_backends", return_value=["agy", "fake", "agy", "future"]):
+            bridge.chat_from_terminal(args, self.token, Keyboard("\n"), io.StringIO(), io.StringIO())
+            self.assertEqual(before, set(self.bridge.registry.sessions))
+            status, answer = io.StringIO(), io.StringIO()
+            with self.executable_fixture("agy-selection", ACP_FIXTURE):
+                bridge.chat_from_terminal(args, self.token, Keyboard("bad option\n1\nhello\nn\n"), answer, status)
+            self.assertIn("你好", answer.getvalue())
+            self.assertEqual(status.getvalue().count("(agy)"), 1)
+            self.assertNotIn("future", status.getvalue())
+            self.assertIn("请输入列表中的编号", status.getvalue())
+        created, = set(self.bridge.registry.sessions) - before
+        self.assertEqual(self.bridge.registry.get(created).harness, "agy")
+
+    def test_terminal_backend_listing_and_piped_input_do_not_create_sessions(self):
+        uri = f"http://127.0.0.1:{self.port}"
+        cli = [sys.executable, str(ROOT / "ox-harness-bridge.py")]
+        env = {**os.environ, "OX_BRIDGE_TOKEN": self.token}
+        before = set(self.bridge.registry.sessions)
+        with mock.patch.object(bridge, "installed_backends", return_value=["claude", "agy"]) as inventory:
+            listed = subprocess.run([*cli, "--list-harnesses", uri], capture_output=True, text=True, env=env, timeout=8)
+            self.assertEqual((listed.returncode, listed.stdout.splitlines()), (0, ["claude", "agy"]), listed.stderr)
+            piped = subprocess.run([*cli, "--chat", uri], input="choose a model", capture_output=True,
+                                   text=True, env=env, timeout=8)
+            self.assertNotEqual(piped.returncode, 0)
+            self.assertIn("--harness", piped.stderr)
+            inventory.assert_called_once_with()
+        self.assertEqual(before, set(self.bridge.registry.sessions))
+
     def test_terminal_sender_reconnects_from_last_event_without_a_second_turn(self):
         original = bridge.Handler.send_event_stream
         connections = []
