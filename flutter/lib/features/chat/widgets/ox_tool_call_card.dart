@@ -232,6 +232,7 @@ class OxToolCallCard extends StatelessWidget {
   const OxToolCallCard({
     super.key,
     required this.message,
+    this.approval,
     required this.expanded,
     required this.highlighted,
     required this.onToggle,
@@ -240,6 +241,7 @@ class OxToolCallCard extends StatelessWidget {
   });
 
   final OxChatMessage message;
+  final OxChatApproval? approval;
   final bool expanded;
   final bool highlighted;
   final VoidCallback onToggle;
@@ -270,7 +272,9 @@ class OxToolCallCard extends StatelessWidget {
     final steps = message.toolChain;
     if (steps.isEmpty) return const SizedBox.shrink();
 
-    final first = steps.first;
+    final localApproval = approval;
+    final pendingTool = localApproval?.tool;
+    final first = pendingTool ?? steps.first;
     final firstPres = OxToolPresentation.forTrace(first);
     final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
     final isPendingApproval =
@@ -313,7 +317,7 @@ class OxToolCallCard extends StatelessWidget {
       statusGlyph = Icons.sync_rounded;
     }
 
-    final titleLabel = steps.length == 1
+    final titleLabel = steps.length == 1 || pendingTool != null
         ? firstPres.title
         : '${firstPres.title} 等 ${steps.length} 步';
 
@@ -534,6 +538,43 @@ class OxToolCallCard extends StatelessWidget {
               ],
             ),
           ),
+          if (localApproval != null && pendingTool != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!expanded && pendingTool.argsSummary.trim().isNotEmpty &&
+                      pendingTool.argsSummary.trim() != '{}') ...[
+                    Text(
+                      pendingTool.argsSummary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.mono.copyWith(color: c.contentSecondary),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OxButton(
+                        label: '批准执行',
+                        icon: Icons.check_rounded,
+                        size: OxButtonSize.compact,
+                        onPressed: () => localApproval.decide(OxApprovalStatus.approved),
+                      ),
+                      OxButton(
+                        label: '拒绝',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () => localApproval.decide(OxApprovalStatus.rejected),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           OxCollapsible(
             expanded: steps.length > 1,
             child: Padding(
@@ -614,7 +655,7 @@ class OxToolCallCard extends StatelessWidget {
     final stepColor = oxToolOutcomeColor(outcome, c);
 
     final prettyArgs = _prettyPayload(tc.argsSummary);
-    final prettyOut = _prettyPayload(tc.outputSummary);
+    final prettyOut = approval?.tool?.id == tc.id ? '' : _prettyPayload(tc.outputSummary);
 
     final marker = Container(
       width: 20,

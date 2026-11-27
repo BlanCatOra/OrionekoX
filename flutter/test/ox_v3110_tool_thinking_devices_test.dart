@@ -11,6 +11,35 @@ import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 
 void main() {
   group('v3.11.0 多步工具时间轴与展开、长思考全屏阅读及设备页大字零溢出回归', () {
+    testWidgets('窄屏大字下确认操作与当前工具参数留在同一张卡', (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const previous = OxToolCallTrace(id: 'done', toolName: 'read_file', argsSummary: '',
+        outputSummary: '已读取', durationMs: 12, success: true);
+      const pending = OxToolCallTrace(id: 'active', toolName: 'mcp_weekday_123456789012345678901234',
+        mcpLabel: '公历 · weekday', argsSummary: '{"day":"2024-02-29"}',
+        outputSummary: '', durationMs: 0, success: false);
+      final choices = <OxApprovalStatus>[];
+      final message = OxChatMessage(id: 'm', isUser: false, text: '',
+        toolChain: [previous, pending], approvalStatus: OxApprovalStatus.pending);
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.65)),
+        child: Scaffold(body: OxThemeScope(tokens: OxThemes.paperInk, child: OxToolCallCard(
+          message: message, expanded: false, highlighted: false, onToggle: () {},
+          approval: (tool: pending, decide: choices.add),
+        ))),
+      )));
+      expect(find.text(pending.mcpLabel), findsOneWidget);
+      expect(find.text(pending.argsSummary), findsOneWidget);
+      expect(find.text(previous.toolName), findsNothing);
+      await tester.tap(find.text('批准执行'));
+      await tester.tap(find.text('拒绝'));
+      expect(choices, [OxApprovalStatus.approved, OxApprovalStatus.rejected]);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('断流后的工具卡显示未收到结果', (tester) async {
       final message = OxChatMessage(
         id: 'incomplete-tool',

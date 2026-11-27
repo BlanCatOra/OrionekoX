@@ -182,6 +182,54 @@ void main() {
       expect((bodies[2]['tools'] as List).any((t) => t['function']['name'] == toolName), isTrue);
     });
 
+    test('同一条回复内前项的旧决定无法批准或拒绝后一项', () async {
+      final owners = <String>[];
+      final finished = Completer<void>();
+      final h = await createHarness((req, index, body) async {
+        if (index != 1) {
+          await replyToTurn(req, index, body);
+          finished.complete();
+          return;
+        }
+        req.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        writeSseDelta(req.response, {
+          'tool_calls': [
+            for (var i = 0; i < 2; i++)
+              {'index': i, 'id': 'lookup-$i', 'type': 'function',
+                'function': {'name': toolName, 'arguments': '{}'}},
+          ],
+        });
+        req.response.write('data: [DONE]\n\n');
+        await req.response.close();
+      });
+      register(h.providers, OxToolPolicy.ask, owners,
+          duringCall: () => Future<void>.delayed(const Duration(milliseconds: 65)));
+      await h.runtime.sendMessageWithActiveConfig('检查两个目录');
+      final reply = h.runtime.messages.last;
+      final first = h.runtime.approvalFor(reply.id)!;
+      expect(first.tool!.callId, 'lookup-0');
+      expect(reply.toolChain.first.durationMs, 0);
+      expect(reply.toolChain.first.outputSummary, isEmpty);
+      final next = Completer<OxChatApproval>();
+      void checkNext() {
+        final active = h.runtime.approvalFor(reply.id);
+        if (!next.isCompleted && active?.tool?.callId == 'lookup-1') next.complete(active!);
+      }
+      h.runtime.addListener(checkNext);
+      first.decide(OxApprovalStatus.approved);
+      final second = await next.future.timeout(const Duration(seconds: 5));
+      h.runtime.removeListener(checkNext);
+      first.decide(OxApprovalStatus.rejected);
+      first.decide(OxApprovalStatus.approved);
+      expect(h.runtime.approvalFor(reply.id)?.tool?.callId, 'lookup-1');
+      expect(owners, ['agent_a']);
+      second.decide(OxApprovalStatus.approved);
+      await finished.future.timeout(const Duration(seconds: 5));
+      expect(owners, ['agent_a', 'agent_a']);
+      expect(reply.toolChain.every((t) => t.durationMs >= 50), isTrue);
+      expect(OxChatMessage.fromJson(reply.toJson()).toolChain.last.durationMs, reply.toolChain.last.durationMs);
+    });
+
     test('切句保持工具调用参数与回执，下一轮普通回复只记录一份', () async {
       final captured = <Map<String, dynamic>>[];
       const text = '前言。\n```json\n{"文":"甲。乙！"}\n```\n结尾。';

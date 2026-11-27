@@ -1574,6 +1574,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
+    final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final versions = _runtime.versionsForReply(m);
@@ -1687,6 +1688,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _buildToolCallCard(
                 t,
                 m,
+                approval: approval?.tool == null ? null : approval,
                 expanded: toolOpen,
                 highlighted: isHighlighted,
                 onToggle: () => setState(() {
@@ -1756,7 +1758,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               const SizedBox(height: 8),
               _buildAttachmentsWrap(t, m.attachments),
             ],
-            if (approvalPending) ...[
+            if (approvalPending && approval != null && approval.tool == null) ...[
               const SizedBox(height: 10),
               Container(
                 width: double.infinity,
@@ -1820,33 +1822,27 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       runSpacing: 8,
                       children: [
                         OxButton(
-                          label: harnessApproval == null ? '批准执行' : '允许一次',
+                          label: '允许一次',
                           icon: Icons.check_rounded,
                           size: OxButtonSize.compact,
-                          onPressed: harnessApproval?.submitting == true ? null : () => _runtime.resolveApproval(
-                            m.id,
-                            OxApprovalStatus.approved,
-                          ),
+                          onPressed: harnessApproval?.submitting == true ? null : () => approval.decide(OxApprovalStatus.approved),
                         ),
                         OxButton(
                           label: '拒绝',
                           icon: Icons.close_rounded,
                           tone: OxButtonTone.danger,
                           size: OxButtonSize.compact,
-                          onPressed: harnessApproval?.submitting == true ? null : () => _runtime.resolveApproval(
-                            m.id,
-                            OxApprovalStatus.rejected,
-                          ),
+                          onPressed: harnessApproval?.submitting == true ? null : () => approval.decide(OxApprovalStatus.rejected),
                         ),
                       ],
                     ),
                   ],
                 ),
               ),
-            ] else if (m.approvalStatus != null) ...[
+            ] else if (m.approvalStatus != null && approval?.tool == null) ...[
               const SizedBox(height: 8),
               OxBadge(
-                label: '审批结果 · ${oxApprovalStatusLabel(m.approvalStatus!)}',
+                label: approvalPending ? '正在等待审批信息' : '审批结果 · ${oxApprovalStatusLabel(m.approvalStatus!)}',
                 tone: m.approvalStatus == OxApprovalStatus.approved
                     ? OxBadgeTone.success
                     : OxBadgeTone.warning,
@@ -1971,6 +1967,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Widget _buildToolCallCard(
     OxThemeTokens t,
     OxChatMessage m, {
+    required OxChatApproval? approval,
     required bool expanded,
     required bool highlighted,
     required VoidCallback onToggle,
@@ -1982,6 +1979,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         accent: t.colors.accent,
         child: OxToolCallCard(
           message: m,
+          approval: approval,
           expanded: expanded,
           highlighted: highlighted,
           onToggle: onToggle,

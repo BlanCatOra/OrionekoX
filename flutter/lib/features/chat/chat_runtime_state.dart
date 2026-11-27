@@ -19,6 +19,11 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
+typedef OxChatApproval = ({
+  OxToolCallTrace? tool,
+  void Function(OxApprovalStatus) decide,
+});
+
 class _HarnessPendingApproval {
   _HarnessPendingApproval({
     required this.id,
@@ -977,6 +982,29 @@ class OxChatRuntimeController extends ChangeNotifier {
       detail: approval.detail,
       submitting: approval.submitting,
       error: approval.error,
+    );
+  }
+
+  /// 每个按钮对应界面当前展示的调用。同一条消息中的下一项会获得独立决定。
+  OxChatApproval? approvalFor(String messageId) {
+    final local = _pendingApprovals[messageId];
+    if (local != null && local.sessionId == activeSessionId) {
+      return (
+        tool: local.roundCalls[local.pendingIndex].trace,
+        decide: (status) {
+          if (identical(_pendingApprovals[messageId], local)) {
+            resolveApproval(messageId, status);
+          }
+        },
+      );
+    }
+    final remote = _harnessApproval;
+    if (remote == null || remote.messageId != messageId || _harnessSessionId != activeSessionId) return null;
+    return (
+      tool: null,
+      decide: (status) {
+        if (identical(_harnessApproval, remote)) resolveApproval(messageId, status);
+      },
     );
   }
 
@@ -3833,6 +3861,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         final entry = roundCalls[i];
         final confirmed = firstConfirmed && i == startIndex;
+        final timer = Stopwatch()..start();
         final result = await _executeSingleToolCall(
           providers,
           entry,
@@ -3840,6 +3869,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           confirmed: confirmed,
         );
 
+        timer.stop();
         // 工具 await 后复核操作所有权、会话归属与取消状态。
         if (!_ownsSseOperation(
           operation: operation,
@@ -3874,7 +3904,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           return;
         }
 
-        _updateToolTraceOutcome(reply, entry.traceIndex, result);
+        _updateToolTraceOutcome(reply, entry.traceIndex, result,
+            durationMs: result.denied ? null : timer.elapsedMilliseconds);
         roundResults.add(result);
         _notifySafely();
       }
@@ -4448,6 +4479,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     int traceIndex,
     OxToolExecutionResult r, {
     OxToolCallOutcome? explicitOutcome,
+    int? durationMs,
   }) {
     if (traceIndex < 0 || traceIndex >= reply.toolChain.length) return;
     final old = reply.toolChain[traceIndex];
@@ -4461,7 +4493,8 @@ class OxChatRuntimeController extends ChangeNotifier {
                         ? OxToolCallOutcome.rejected
                         : OxToolCallOutcome.failed)));
     reply.toolChain[traceIndex] = old.copyWith(
-      outputSummary: r.ok ? r.output : r.error,
+      durationMs: durationMs,
+      outputSummary: r.needsConfirmation ? '' : r.ok ? r.output : r.error,
       success: r.ok,
       isError: outcome.isFailure,
       outcome: outcome,

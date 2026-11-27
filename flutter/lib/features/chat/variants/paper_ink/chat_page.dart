@@ -267,17 +267,6 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
   }
 
   void _handleApproval(String messageId, bool approved) {
-    final runtime = widget.runtime;
-    if (runtime != null) {
-      const suffix = '__approval';
-      if (messageId.endsWith(suffix)) {
-        runtime.resolveApproval(
-          messageId.substring(0, messageId.length - suffix.length),
-          approved ? OxApprovalStatus.approved : OxApprovalStatus.rejected,
-        );
-      }
-      return;
-    }
     setState(() {
       _messages = _messages.map((m) {
         if (m.id != messageId) return m;
@@ -295,6 +284,13 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    final runtime = widget.runtime;
+    final approvals = <String, OxChatApproval>{
+      if (runtime != null)
+        for (final m in runtime.messages)
+          if (m.approvalStatus == OxApprovalStatus.pending)
+            '${m.id}__approval': ?runtime.approvalFor(m.id),
+    };
     return Scaffold(
       backgroundColor: _paperBg,
       resizeToAvoidBottomInset: true,
@@ -389,8 +385,10 @@ class _PaperInkChatPageState extends State<PaperInkChatPage> {
                   messages: _messages,
                   streamingNotifier: _streamingNotifier,
                   isStreaming: _isStreaming,
-                  onApprove: (id) => _handleApproval(id, true),
-                  onReject: (id) => _handleApproval(id, false),
+                  onApprove: runtime == null ? (id) => _handleApproval(id, true)
+                      : (id) => approvals[id]?.decide(OxApprovalStatus.approved),
+                  onReject: runtime == null ? (id) => _handleApproval(id, false)
+                      : (id) => approvals[id]?.decide(OxApprovalStatus.rejected),
                 ),
                 if (_showScrollToBottom)
                   Positioned(
