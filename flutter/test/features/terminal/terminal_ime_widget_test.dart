@@ -19,6 +19,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
       StreamController<OxTerminalEvent>.broadcast();
   final List<Map<String, String>> writes = <Map<String, String>>[];
   final pastes = <String>[];
+  final pasteSessions = <String>[];
   int _seq = 0;
   int historyLines = 0;
   final frameReads = <int>[];
@@ -66,6 +67,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   @override
   Future<void> pasteText(String sessionId, String text) async {
     pastes.add(text);
+    pasteSessions.add(sessionId);
   }
 
   @override
@@ -532,6 +534,142 @@ void main() {
     expect(find.text('切换到候选词输入'), findsOneWidget);
     expect(bridge.writes.length, 1);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  Future<void> linuxPaste(WidgetTester tester, {bool insert = false, bool repeat = false}) async {
+    if (!insert) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final key = insert ? LogicalKeyboardKey.insert : LogicalKeyboardKey.keyV;
+    await tester.sendKeyDownEvent(key);
+    if (repeat) await tester.sendKeyRepeatEvent(key);
+    await tester.sendKeyUpEvent(key);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    if (!insert) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+  }
+
+  testWidgets('Linux 两种粘贴键单次发送完整原文，Ctrl+C/V 与方向键重复仍送入 PTY', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    const text = '  原文\r\nsecond 🧭\n';
+    var reads = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.getData') return null;
+      expect(call.arguments, Clipboard.kTextPlain);
+      reads++;
+      return {'text': text};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(controller: theme,
+      child: MaterialApp(home: TerminalSessionPage(controller: controller))));
+    await tester.pumpAndSettle();
+    await linuxPaste(tester, repeat: true);
+    await linuxPaste(tester, insert: true, repeat: true);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(reads, 2);
+    expect(bridge.pastes, [text, text]);
+    final id = controller.activeSession!.id;
+    expect(bridge.pasteSessions, [id, id]);
+    expect(bridge.writes, isEmpty);
+    expect(keys.map((k) => [k['key'], k['modifiers'], k['unicode'], k['sessionId']]), [
+      ['c'.codeUnitAt(0), OxPtyKeyCode.modCtrl, true, id],
+      ['v'.codeUnitAt(0), OxPtyKeyCode.modCtrl, true, id],
+      [OxPtyKeyCode.arrowLeft, 0, false, id],
+      [OxPtyKeyCode.arrowLeft, 0, false, id],
+    ]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Linux 剪贴板返回前切会话、移开画布焦点或关页均撤销粘贴', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    final reads = <Completer<Map<String, Object?>>>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method != 'Clipboard.getData') return null;
+      final pending = Completer<Map<String, Object?>>();
+      reads.add(pending);
+      return pending.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await controller.createNewSession();
+    await controller.createNewSession();
+    controller.switchSession(0);
+    final inlineText = TextEditingController(), dialogText = TextEditingController();
+    addTearDown(inlineText.dispose);
+    addTearDown(dialogText.dispose);
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: Scaffold(body: Column(children: [
+        TextField(key: const ValueKey('inline'), controller: inlineText),
+        Expanded(child: TerminalSessionPage(controller: controller)),
+      ]))),
+    ));
+    await tester.pumpAndSettle();
+    await linuxPaste(tester);
+    expect(reads, hasLength(1));
+    controller.switchSession(1);
+    controller.switchSession(0);
+    await tester.pumpAndSettle();
+    reads[0].complete({'text': '旧会话'});
+    await tester.pump();
+
+    await linuxPaste(tester);
+    expect(reads, hasLength(2));
+    final canvasContext = tester.element(find.byType(OxTerminalCanvas));
+    final nav = Navigator.of(canvasContext);
+    unawaited(showDialog<void>(context: canvasContext, builder: (_) =>
+      AlertDialog(content: TextField(autofocus: true, controller: dialogText))));
+    await tester.pumpAndSettle();
+    await linuxPaste(tester, insert: true);
+    expect(reads, hasLength(3));
+    reads[2].complete({'text': '填写弹窗'});
+    await tester.pump();
+    expect(dialogText.text, '填写弹窗');
+    nav.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    reads[1].complete({'text': '旧焦点'});
+    await tester.pump();
+
+    await linuxPaste(tester);
+    expect(reads, hasLength(4));
+    await tester.tap(find.byKey(const ValueKey('inline')));
+    await tester.pump();
+    await linuxPaste(tester, insert: true);
+    expect(reads, hasLength(5));
+    reads[4].complete({'text': '填写当前页面'});
+    await tester.pump();
+    expect(inlineText.text, '填写当前页面');
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pump();
+    reads[3].complete({'text': '旧输入目标'});
+    await tester.pump();
+    await linuxPaste(tester);
+    expect(reads, hasLength(6));
+    await tester.pumpWidget(const SizedBox.shrink());
+    reads[5].complete({'text': '旧页面'});
+    await tester.pump();
+    expect(bridge.pastes, isEmpty);
+    expect(bridge.writes, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('读取剪贴板期间切换往返会话，旧粘贴失效', (tester) async {
     final bridge = _WidgetFakeTerminalBridge();

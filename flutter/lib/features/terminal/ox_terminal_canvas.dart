@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +39,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   double _scrollRemainder = 0;
   bool _awaitingEntryFocus = true;
   bool _entryFocusScheduled = false;
+  int _focusEpoch = 0;
 
   @override
   void initState() {
@@ -192,6 +193,21 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
     if (!_isBindingCurrent) return KeyEventResult.ignored;
 
+    final pasteShortcut = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux &&
+        isShift && !isAlt && !HardwareKeyboard.instance.isMetaPressed &&
+        (isCtrl ? key == LogicalKeyboardKey.keyV : key == LogicalKeyboardKey.insert);
+    if (pasteShortcut) {
+      final epoch = _focusEpoch;
+      bool ownsClipboardRead() =>
+          mounted && epoch == _focusEpoch && _isBindingCurrent && _hardwareFocus.hasFocus &&
+          widget.navigationOverlayVisible?.value != true && ModalRoute.isCurrentOf(context) != false;
+      if (!ownsClipboardRead()) return KeyEventResult.ignored;
+      if (event is KeyDownEvent) {
+        widget.controller.pasteFromClipboard(isCurrent: ownsClipboardRead);
+      }
+      return KeyEventResult.handled;
+    }
+
     final special = _specialKeys[key];
     if (special != null) {
       widget.controller.sendSpecialKey(
@@ -317,6 +333,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
             return Focus(
               focusNode: _hardwareFocus,
               onKeyEvent: _handleHardwareKey,
+              onFocusChange: (focused) {
+                if (!focused) _focusEpoch++;
+              },
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _focusAndShowIme,

@@ -647,7 +647,7 @@ class OxTerminalController extends ChangeNotifier {
     );
   }
 
-  Future<void> pasteFromClipboard() async {
+  Future<void> pasteFromClipboard({bool Function()? isCurrent}) async {
     final s = activeSession;
     if (s == null || !s.alive) return;
     final epoch = _inputEpoch;
@@ -656,6 +656,7 @@ class OxTerminalController extends ChangeNotifier {
       data?.text ?? '',
       expectedSessionId: s.id,
       expectedEpoch: epoch,
+      isCurrent: isCurrent,
     );
   }
 
@@ -663,8 +664,9 @@ class OxTerminalController extends ChangeNotifier {
     String text, {
     required String expectedSessionId,
     required int expectedEpoch,
+    bool Function()? isCurrent,
   }) async {
-    if (text.isEmpty ||
+    if (text.isEmpty || isCurrent?.call() == false ||
         !_matchesActiveBinding(
           expectedSessionId: expectedSessionId,
           expectedEpoch: expectedEpoch,
@@ -672,7 +674,7 @@ class OxTerminalController extends ChangeNotifier {
       return;
     }
     await scrollToBottom();
-    if (_matchesActiveBinding(
+    if (isCurrent?.call() != false && _matchesActiveBinding(
       expectedSessionId: expectedSessionId,
       expectedEpoch: expectedEpoch,
     )) {
