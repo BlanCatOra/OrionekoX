@@ -169,6 +169,7 @@ abstract final class OxPalette {
   static const Color orreryShadow = Color(0x0D141412);
 
   // ── 终端专用表面常量（用于全黑 PTY 顶栏与浮层） ────────────────────────
+  static const Color ptyCanvas = Color(0xFF0B0C0B);
   static const Color ptyBarSurface = Color(0xFF0E0F0D);
   static const Color ptyPopoverSurface = Color(0xEB1E201D);
   static const Color ptyInkPrimary = Color(0xFFE8E5DC);

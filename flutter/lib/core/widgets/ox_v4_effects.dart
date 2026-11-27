@@ -46,6 +46,7 @@ class OxPaperBackdrop extends StatelessWidget {
     this.blurRadius = 0.0,
     this.dimOpacity = 0.0,
     this.showBotanical = true,
+    this.baseColor,
   });
 
   final Widget child;
@@ -55,6 +56,7 @@ class OxPaperBackdrop extends StatelessWidget {
   final double blurRadius;
   final double dimOpacity;
   final bool showBotanical;
+  final Color? baseColor;
 
   @override
   Widget build(BuildContext context) {
@@ -71,8 +73,8 @@ class OxPaperBackdrop extends StatelessWidget {
       active: !isSolidNone,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: t.colors.canvas,
-          gradient: isSolidNone ? null : t.resolvedCanvasGradient,
+          color: baseColor ?? t.colors.canvas,
+          gradient: isSolidNone || baseColor != null ? null : t.resolvedCanvasGradient,
         ),
         child: Stack(
           fit: StackFit.expand,

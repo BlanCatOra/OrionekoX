@@ -1039,6 +1039,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             blurRadius: wpBlur,
                             dimOpacity: wpDim,
                             showBotanical: !isDarkTerminal,
+                            baseColor: isDarkTerminal ? OxPalette.ptyCanvas : null,
                             child: Scaffold(
                           backgroundColor: const Color(0x00000000),
                           resizeToAvoidBottomInset: false,
@@ -1238,11 +1239,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                 },
                                 child: Column(
                                   children: [
-                                    _buildV4TopBar(
-                                      themedContext,
-                                      t,
-                                      isWide: isWide,
-                                      isDarkTerminal: isDarkTerminal,
+                                    Builder(
+                                      builder: (context) => _buildV4TopBar(
+                                        context,
+                                        t,
+                                        isWide: isWide,
+                                        isDarkTerminal: isDarkTerminal,
+                                      ),
                                     ),
                                     Expanded(
                                       child: AnimatedBuilder(
@@ -1548,7 +1551,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final isLight = t.brightness == Brightness.light;
 
     final sp = t.spacing;
-    final bgColor = isDarkTerminal ? OxPalette.ptyBarSurface : c.actionSurface;
+    final terminalWallpaper = isDarkTerminal &&
+        OxGlobalWallpaperScope.isActive(context) &&
+        !widget.providers.highContrast && !MediaQuery.highContrastOf(context);
     final borderColor = isDarkTerminal
         ? OxPalette.ptyBorderSubtle
         : c.borderDefault.withValues(alpha: 0.72);
@@ -1713,7 +1718,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
               ),
             )
           : BoxDecoration(
-              color: bgColor,
+              color: terminalWallpaper
+                  ? OxPalette.ptyBarSurface.withValues(alpha: 0.78)
+                  : OxPalette.ptyBarSurface,
               border: Border(
                 bottom: BorderSide(color: borderColor, width: 0.8),
               ),
@@ -2906,6 +2913,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return TerminalSessionPage(
           providers: widget.providers,
           controller: _terminalController,
+          navigationOverlayVisible: _navOverlayVisible,
           v4ShellMode: true,
           onReturnToOriginCard:
               _isTerminalFromToolCard ? _returnFromToolTerminal : null,

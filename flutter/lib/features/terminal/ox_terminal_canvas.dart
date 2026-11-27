@@ -1,8 +1,9 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 
@@ -13,10 +14,14 @@ class OxTerminalCanvas extends StatefulWidget {
     super.key,
     required this.controller,
     this.v4FullBleed = false,
+    this.wallpaperBehind = false,
+    this.navigationOverlayVisible,
   });
 
   final OxTerminalController controller;
   final bool v4FullBleed;
+  final bool wallpaperBehind;
+  final ValueListenable<bool>? navigationOverlayVisible;
 
   @override
   State<OxTerminalCanvas> createState() => _OxTerminalCanvasState();
@@ -32,6 +37,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   double _cellWidth = 8.0;
   double _lineHeight = 18.0;
   double _scrollRemainder = 0;
+  bool _awaitingEntryFocus = true;
+  bool _entryFocusScheduled = false;
 
   @override
   void initState() {
@@ -51,13 +58,53 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       onDeleteBackward: _handleBackspace,
       onNewline: _handleEnter,
     );
+    widget.navigationOverlayVisible?.addListener(_scheduleEntryFocus);
+    _scheduleEntryFocus();
+  }
+
+  @override
+  void didUpdateWidget(OxTerminalCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.navigationOverlayVisible != widget.navigationOverlayVisible) {
+      oldWidget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
+      if (_awaitingEntryFocus) {
+        widget.navigationOverlayVisible?.addListener(_scheduleEntryFocus);
+        _scheduleEntryFocus();
+      }
+    }
+  }
+
+  void _scheduleEntryFocus() {
+    if (!_awaitingEntryFocus ||
+        _entryFocusScheduled ||
+        widget.navigationOverlayVisible?.value == true) {
+      return;
+    }
+    _entryFocusScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_isBindingCurrent) return;
+      _entryFocusScheduled = false;
+      if (!mounted ||
+          !_awaitingEntryFocus ||
+          !_isBindingCurrent ||
+          widget.navigationOverlayVisible?.value == true) {
+        return;
+      }
+      // 抽屉关闭后，终端才加入可接收硬件按键的焦点树。
+      if (!_hardwareFocus.canRequestFocus ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      _completeEntryFocus();
       final touch = defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS;
       (touch && !widget.controller.takeImeRequest(_boundEpoch)
           ? _hardwareFocus : _focusNode).requestFocus();
     });
+  }
+
+  void _completeEntryFocus() {
+    _awaitingEntryFocus = false;
+    widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
   }
 
   bool get _isBindingCurrent =>
@@ -67,6 +114,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
   @override
   void dispose() {
+    widget.navigationOverlayVisible?.removeListener(_scheduleEntryFocus);
     _imeController.dispose();
     _focusNode.dispose();
     _hardwareFocus.dispose();
@@ -218,6 +266,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   }
 
   void _focusAndShowIme() {
+    _completeEntryFocus();
     if (!_focusNode.hasFocus) {
       _focusNode.requestFocus();
       return;
@@ -230,7 +279,10 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     final t = OxThemeScope.of(context);
     final isV4 = widget.v4FullBleed;
     final fgColor = isV4 ? const Color(0xFFE8E5DC) : t.colors.inkPrimary;
-    final bgColor = isV4 ? const Color(0xFF0B0C0B) : t.colors.readingSurface;
+    final bgColor = isV4 ? OxPalette.ptyCanvas : t.colors.readingSurface;
+    final surfaceColor = widget.wallpaperBehind
+        ? (isV4 ? Colors.transparent : bgColor.withValues(alpha: 0.78))
+        : bgColor;
     final cursorColor = isV4 ? const Color(0xFFE8D9B5) : t.colors.accent;
 
     final canvas = AnimatedBuilder(
@@ -282,9 +334,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
                     bottomPad,
                   ),
                   decoration: isV4
-                      ? BoxDecoration(color: bgColor)
+                      ? BoxDecoration(color: surfaceColor)
                       : BoxDecoration(
-                          color: bgColor,
+                          color: surfaceColor,
                           borderRadius: t.radius.cardBorderRadius,
                           border: Border.all(
                             color: _focusNode.hasFocus

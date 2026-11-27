@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
+import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
@@ -178,6 +180,95 @@ void main() {
     await tester.pump();
     expect(bridge.writes.map((w) => w['text']), ['a', '你好']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('从抽屉进入终端，面板关闭后首个硬件按键进入当前会话', (tester) async {
+    final overlay = ValueNotifier(true);
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(overlay.dispose);
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: ValueListenableBuilder<bool>(
+        valueListenable: overlay,
+        builder: (context, open, child) => ExcludeFocus(excluding: open, child: child!),
+        child: TerminalSessionPage(
+          controller: controller, v4ShellMode: true,
+          navigationOverlayVisible: overlay,
+        ),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    expect(bridge.writes, isEmpty);
+    overlay.value = false;
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB, character: 'b');
+    await tester.pump();
+    expect(bridge.writes.single['text'], 'b');
+    expect(tester.testTextInput.isVisible, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('终端正文随可见壁纸透出，高对比和关闭背景时使用实色', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    Future<void> verify(bool active, bool contrast, bool visible) async {
+      await tester.pumpWidget(OxThemeHost(
+        controller: theme,
+        child: MaterialApp(home: MediaQuery(
+          data: MediaQueryData(highContrast: contrast),
+          child: OxGlobalWallpaperScope(
+            active: active,
+            child: TerminalSessionPage(controller: controller, v4ShellMode: true),
+          ),
+        )),
+      ));
+      await tester.pumpAndSettle();
+      final canvas = tester.widget<OxTerminalCanvas>(find.byType(OxTerminalCanvas));
+      expect(canvas.wallpaperBehind, visible);
+      final colors = tester.widgetList<ColoredBox>(
+        find.descendant(of: find.byType(TerminalSessionPage), matching: find.byType(ColoredBox)),
+      ).map((box) => box.color);
+      expect(colors, contains(visible ? OxPalette.ptyCanvas.withValues(alpha: 0.70) : OxPalette.ptyCanvas));
+    }
+    await verify(true, false, true);
+    await verify(true, true, false);
+    await verify(false, false, false);
+  });
+
+  testWidgets('终端快捷键单次播报名称，辅助操作可启用修饰键和展开按键栏', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: TerminalSessionPage(controller: controller, v4ShellMode: true)),
+    ));
+    await tester.pumpAndSettle();
+    final ctrl = find.semantics.byLabel('Ctrl');
+    expect(ctrl, findsOne);
+    expect(ctrl.evaluate().single.getSemanticsData().tooltip, isEmpty);
+    tester.semantics.tap(ctrl);
+    await tester.pump();
+    expect(controller.ctrlState, OxModifierState.oneshot);
+    expect(ctrl.evaluate().single.getSemanticsData().value, '仅下一次');
+    tester.semantics.tap(find.semantics.byLabel('展开扩展快捷键'));
+    await tester.pumpAndSettle();
+    expect(find.semantics.byLabel('收起扩展快捷键'), findsOne);
+  });
 
   testWidgets('Android 连续提交、候选词和退格使用本次编辑的范围', (tester) async {
     final keys = <Map<String, Object?>>[];

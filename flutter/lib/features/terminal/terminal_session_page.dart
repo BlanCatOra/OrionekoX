@@ -1,12 +1,13 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
@@ -18,6 +19,7 @@ class TerminalSessionPage extends StatefulWidget {
     this.providers,
     this.controller,
     this.bridge,
+    this.navigationOverlayVisible,
     this.v4ShellMode = false,
     this.ubuntu = false,
     this.onReturnToOriginCard,
@@ -26,6 +28,7 @@ class TerminalSessionPage extends StatefulWidget {
   final OxAppProviders? providers;
   final OxTerminalController? controller;
   final OxTerminalBridge? bridge;
+  final ValueListenable<bool>? navigationOverlayVisible;
 
   /// 是否作为 v4 外壳下的全黑沉浸式终端页运行（顶栏由外壳统一提供）。
   final bool v4ShellMode;
@@ -159,6 +162,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     await _controller.sendCustomSequence(item.sequence);
   }
 
+  bool _showsWallpaper(BuildContext context) =>
+      OxGlobalWallpaperScope.isActive(context) &&
+      widget.providers?.highContrast != true &&
+      !MediaQuery.highContrastOf(context);
+
   @override
   Widget build(BuildContext context) {
     if (widget.v4ShellMode) {
@@ -178,10 +186,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         final sessions = _controller.sessions;
         final current = _controller.activeSession;
 
+        final wallpaper = _showsWallpaper(context);
         return Scaffold(
-          backgroundColor: t.colors.canvas,
+          backgroundColor: wallpaper ? Colors.transparent : t.colors.canvas,
           body: DecoratedBox(
-            decoration: BoxDecoration(gradient: t.resolvedCanvasGradient),
+            decoration: BoxDecoration(gradient: wallpaper ? null : t.resolvedCanvasGradient),
             child: SafeArea(
               child: Column(
                 children: [
@@ -201,6 +210,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               key: ValueKey<String>(
                                 'tty_canvas_${current.id}_${_controller.inputEpoch}',
                               ),
+                              wallpaperBehind: wallpaper,
+                              navigationOverlayVisible: widget.navigationOverlayVisible,
                               controller: _controller,
                             ),
                     ),
@@ -238,8 +249,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             .where((key) => key.enabled)
             .toList();
 
+        final wallpaper = _showsWallpaper(context);
         return ColoredBox(
-          color: const Color(0xFF0B0C0B),
+          color: wallpaper
+              ? OxPalette.ptyCanvas.withValues(alpha: 0.70)
+              : OxPalette.ptyCanvas,
           child: Padding(
             padding: EdgeInsets.only(bottom: effectiveBottom),
             child: LayoutBuilder(
@@ -260,6 +274,8 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               ),
                               controller: _controller,
                               v4FullBleed: true,
+                              wallpaperBehind: wallpaper,
+                              navigationOverlayVisible: widget.navigationOverlayVisible,
                             ),
                           ),
                   ),
@@ -598,9 +614,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
     List<OxTerminalShortcutItem> shortcuts, {
     required double maxExpandedHeight,
   }) {
-    final ctrlActive = _controller.ctrlState != OxModifierState.off;
     final ctrlLocked = _controller.ctrlState == OxModifierState.locked;
-    final altActive = _controller.altState != OxModifierState.off;
     final altLocked = _controller.altState == OxModifierState.locked;
     final motion = OxMotionScope.of(context);
     final primaryKeys = shortcuts.where((k) => k.primary).toList();
@@ -617,7 +631,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       return _V4DarkKeyButton(
         label: label,
         tooltip: item.label,
-        latched: (isCtrl && ctrlActive) || (isAlt && altActive),
+        modifier: switch (item.sequence) {
+          '__CTRL__' => _controller.ctrlState,
+          '__ALT__' => _controller.altState,
+          _ => null,
+        },
         onTap: () => _triggerShortcutItem(item),
       );
     }
@@ -1025,7 +1043,7 @@ class _V4DarkKeyButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.semanticLabel,
-    this.latched = false,
+    this.modifier,
     this.subtleActive = false,
   });
 
@@ -1033,12 +1051,13 @@ class _V4DarkKeyButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback onTap;
   final String? semanticLabel;
-  final bool latched;
+  final OxModifierState? modifier;
   final bool subtleActive;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final latched = modifier != null && modifier != OxModifierState.off;
     final bg = latched
         ? const Color(0xFF9E4F33)
         : (subtleActive ? const Color(0x28FFFFFF) : const Color(0x12FFFFFF));
@@ -1046,11 +1065,20 @@ class _V4DarkKeyButton extends StatelessWidget {
         ? const Color(0xFFFFFFFF)
         : const Color(0xFFECE8DF);
 
-    return OxFluidTooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        label: semanticLabel ?? label,
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      button: true,
+      toggled: modifier == null ? null : latched,
+      value: switch (modifier) {
+        OxModifierState.oneshot => '仅下一次',
+        OxModifierState.locked => '锁定',
+        _ => null,
+      },
+      label: semanticLabel ?? tooltip,
+      onTap: onTap,
+      child: OxFluidTooltip(
+        message: tooltip,
         child: OxPressScale(
           pressedScale: 0.94,
           onTap: onTap,
