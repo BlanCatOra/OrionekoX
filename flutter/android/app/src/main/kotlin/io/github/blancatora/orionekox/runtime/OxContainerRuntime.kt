@@ -767,8 +767,9 @@ class OxContainerRuntime internal constructor(
         return ProcessBuilder(
             listOf(
                 prootBinary().absolutePath, "--kill-on-exit", "-0", "-r", rootfsDir().absolutePath,
-                "-b", "/dev/null", "-b", "/dev/zero", "-b", "/dev/urandom",
+                "-b", "/dev/null", "-b", "/dev/zero", "-b", "/dev/urandom", "-b", "/dev/random",
                 "-b", "/dev/tty", "-b", "/dev/pts", "-b", "/proc/self/fd:/proc/self/fd",
+                "-b", "/proc/self/exe:/proc/self/exe",
                 "-w", "/root",
             ) + command,
         ).also { builder ->

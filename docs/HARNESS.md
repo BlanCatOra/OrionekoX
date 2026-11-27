@@ -4,9 +4,53 @@
 
 ## 本机 Ubuntu
 
-在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」，安装 Python 3 和所选的 CLI，并在容器里完成该 CLI 的登录。返回 Harness 设置，测试连接并保存。桥接在 Android 设备的回环地址启动。留空工作目录时使用容器里的 `/root/workspace`。
+在 Agent 的 Harness 设置选择后端和「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接使用容器内的 Python 3，并从同一环境启动所选 CLI。留空工作目录时使用 `/root/workspace`。
 
 App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
+
+### 在 Ubuntu 终端安装 Codex
+
+在容器内安装下载工具和 Python，并查看 Ubuntu 的架构。
+
+```sh
+apt-get update
+apt-get install -y --no-install-recommends python3 curl ca-certificates
+dpkg --print-architecture
+```
+
+以下以 Codex CLI 0.172.0 为例。Ubuntu 显示 `arm64` 时填 `arch=aarch64`，显示 `amd64` 时填 `arch=x86_64`。下载后将 SHA-256 与同名发行附件的摘要核对。也可以把在电脑上核对过的归档放入当前目录。[Codex 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.172.0)
+
+```sh
+arch=aarch64
+name=codex-$arch-unknown-linux-musl
+curl -fL "https://github.com/openai/codex/releases/download/rust-v0.172.0/$name.tar.gz" -o "$name.tar.gz"
+sha256sum "$name.tar.gz"
+```
+
+确认摘要一致后安装到桥接能找到的位置。
+
+```sh
+tar -xzf "$name.tar.gz" "$name"
+install -m 0755 "$name" /usr/local/bin/codex
+codex --version
+```
+
+使用 ChatGPT 账号时，在容器终端执行 `codex login --device-auth`，按提示完成设备授权。使用自建模型服务时，在 `/root/.codex/config.toml` 配置该服务的地址、模型标识及其要求的鉴权。下面的示例连接设备回环地址上的 Responses 流式服务，可用固定回复的测试服务验证聊天通路。接入云模型还需要相应账号或 API 凭据。[Codex 登录说明](https://learn.chatgpt.com/docs/auth) [自定义模型服务](https://learn.chatgpt.com/docs/config-file/config-advanced)
+
+```toml
+model = "your-model"
+model_provider = "local_responses"
+
+[model_providers.local_responses]
+name = "Local Responses"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+supports_websockets = false
+```
+
+回到「Harness 连接配置」点「测试连接」并保存。显示「Codex：就绪」后，打开聊天发送一条消息，核对实际回复。Codex 通过 App Server 接收消息，工具卡可展开查看输入、输出和错误。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+在 Android 7.1 x86_64 模拟器的 Ubuntu 22.04 中，Codex 0.172.0 可以返回正文并调用已配置的只读 MCP 工具。默认 shell 沙箱在此环境可能无法建立。若 `terminal` 卡片显示「失败」和 `error building bubblewrap command`，该命令未执行。需要运行 shell 命令时，可在支持该沙箱的 Linux 主机上连接 Codex。
 
 ## 远端主机
 
