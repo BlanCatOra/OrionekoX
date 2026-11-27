@@ -110,12 +110,14 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
   Future<OxNativeSessionPage> listNativeConversations(
     String agentId, {
     String cursor = '',
+    String? cwd,
     required OxHarnessCall call,
   }) async {
     final cfg = _nativeConfig(agentId);
     final page = await _harnessService.listNativeSessions(
       cfg,
       cursor: cursor,
+      cwd: cwd,
       call: call,
     );
     call.throwIfCancelled();

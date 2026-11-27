@@ -326,7 +326,7 @@ python3 tools/ox-harness-bridge.py --chat http://127.0.0.1:8765 --harness pi --s
 
 ### 接续在电脑终端直接创建的原生会话
 
-在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择已连接这台电脑的 Agent，再点「浏览 Codex 会话」、「浏览 AGY 会话」或「浏览 OpenCode 会话」。选择会话可以先核对工作目录和原问原答。点「接入并打开」后直接在聊天中继续提问。
+在 Ox 打开「设备 → 远程会话 → 从电脑终端接入」，选择连接这台电脑的 Agent，点「浏览」对应 CLI 的会话。输入标题或会话 ID 即可筛选已载入的记录。点「继续查找后续页面」会读取到下一批匹配项或目录末尾，途中可以停止。打开会话可核对原问原答，返回后保留搜索词和阅读位置。根据 CLI 选择「接入并打开」继续原会话，或「导入聊天副本」在 Ox 独立续聊。
 
 Ox Host 0.61.24 支持接续 `agy` 在指定工作目录创建的原生对话。Host 应与终端使用同一系统用户和 AGY 登录配置，并允许访问该工作目录。AGY 1.5.18 会通过 ACP 提供会话目录、标题和可见问答。接入时 Host 将原生会话绑定到一个 `oxs_` ID，后续提问会继续使用该原生会话及 CLI 的当前设置。[ACP 会话列表](https://agentclientprotocol.com/protocol/v1/session-list) · [ACP 会话加载](https://agentclientprotocol.com/protocol/v1/session-setup)
 

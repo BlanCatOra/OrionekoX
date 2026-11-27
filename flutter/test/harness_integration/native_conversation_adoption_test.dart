@@ -41,7 +41,9 @@ void main() {
   var previewRevision = stamp;
   late List<Map<String, String>> nativeRows;
   var secondPage = false;
+  FutureOr<Map<String, dynamic>> Function(HttpResponse, Map)? catalog;
   var hostDefaultCwd = cwd;
+  late Set<String> catalogRoots;
   Completer<void>? previewEntered, releasePreview;
 
   Future<void> open() async {
@@ -68,7 +70,9 @@ void main() {
     previewTitle = '夜间书目';
     previewRevision = stamp;
     secondPage = false;
+    catalog = null;
     hostDefaultCwd = cwd;
+    catalogRoots = {cwd};
     previewEntered = releasePreview = null;
     nativeRows = [
       {'role': 'assistant', 'text': '开场文字'},
@@ -105,10 +109,12 @@ void main() {
         'cwd': cwd,
       };
       final requestedCwd = body['cwd'] == '' ? hostDefaultCwd : body['cwd'];
-      if (path.startsWith(prefix) && requestedCwd != cwd) {
+      if (path.startsWith(prefix) && !catalogRoots.contains(requestedCwd)) {
         res.statusCode = 403;
       } else if (path == '${prefix}capabilities') {
         reply.addAll({'state': 'available', 'load': true, 'list': true});
+      } else if (path == '${prefix}list' && catalog != null) {
+        reply.addAll(await catalog!(res, body));
       } else if (path == '${prefix}list') {
         final more = secondPage && body['cursor'] == null;
         reply.addAll({
@@ -320,6 +326,177 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  Future<void> openCatalog(WidgetTester tester) async {
+    await mountReadOnly(tester);
+    await tap(tester, '从电脑终端接入');
+    await tester.pumpAndSettle();
+    await tap(tester, providers.activeAgentById('desk')!.name);
+    await tap(tester, '浏览 Pi 会话');
+  }
+
+  Map<String, String> row(String id, String title) => {
+    'native_session': id, 'title': title, 'selection': handle, 'updated_at': '',
+  };
+
+  testWidgets('从设备按标题或 ID 查找后续页，在结果中阅读后恢复列表位置', (tester) async {
+    final cursors = <String>[];
+    final a = '1' * 32, b = '2' * 32, c = '3' * 32;
+    catalog = (_, body) {
+      final cursor = body['cursor'] as String? ?? '';
+      cursors.add(cursor);
+      if (cursor.isNotEmpty) expect(body['cwd'], cwd);
+      if (cursor == '') {
+        return {
+          'sessions': [for (var i = 0; i < 20; i++) row('book-$i', '目录·记录 $i')],
+          'next_cursor': a,
+        };
+      }
+      if (cursor == a) return {'sessions': [row('book-19', '重复项')], 'next_cursor': b};
+      if (cursor == b) return {'sessions': [row(native, '目录·夜间书目')], 'next_cursor': c};
+      return {'sessions': [], 'next_cursor': ''};
+    };
+    await openCatalog(tester);
+    await awaitLabel(tester, '目录·记录 0');
+    final input = find.descendant(of: find.byType(TextField), matching: find.byType(EditableText));
+    await tester.enterText(input, 'NATIVE-');
+    await tester.pump();
+    expect(find.text('已载入的会话中没有匹配项。'), findsOneWidget);
+    expect(cursors, ['']);
+    await tap(tester, '继续查找后续页面');
+    await awaitLabel(tester, '目录·夜间书目');
+    expect(find.text(native), findsOneWidget);
+    expect(cursors, ['', a, b]);
+    await tester.enterText(input, '目录·');
+    await tester.pumpAndSettle();
+    final target = find.text('目录·夜间书目');
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    final y = tester.getTopLeft(target).dy;
+    await tester.tap(target);
+    await awaitLabel(tester, '浏览完整对话');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(input).controller.text, '目录·');
+    expect(tester.getTopLeft(target).dy, closeTo(y, 1));
+    expect(cursors, ['', a, b]);
+    await tester.enterText(input, '没有这个标题');
+    await tester.pump();
+    await tap(tester, '继续查找后续页面');
+    await awaitLabel(tester, '这个工作目录中没有匹配的会话。');
+    expect(cursors, ['', a, b, c]);
+    expect(find.text('继续查找后续页面'), findsNothing);
+  });
+
+  testWidgets('会话目录可停止查找、重试原页并在重复游标处结束', (tester) async {
+    final a = '1' * 32, b = '2' * 32;
+    final cursors = <String>[];
+    final delayed = Completer<void>(), entered = Completer<void>();
+    catalog = (res, body) async {
+      final cursor = body['cursor'] as String? ?? '';
+      cursors.add(cursor);
+      if (cursor.isEmpty) return {'sessions': [row('seed', '目录首页')], 'next_cursor': a};
+      final attempts = cursors.where((c) => c == a).length;
+      if (cursor == a && attempts == 1) {
+        entered.complete();
+        await delayed.future;
+        return {'sessions': [row('abandoned', '迟到的结果')], 'next_cursor': ''};
+      }
+      if (cursor == a && attempts == 2) {
+        res.statusCode = 503;
+        return {'ok': false, 'code': 'native_busy'};
+      }
+      return {'sessions': [], 'next_cursor': b};
+    };
+    await openCatalog(tester);
+    await awaitLabel(tester, '目录首页');
+    final input = find.descendant(of: find.byType(TextField), matching: find.byType(EditableText));
+    await tester.enterText(input, '旧关键词');
+    await tester.pump();
+    await tap(tester, '继续查找后续页面');
+    for (var i = 0; i < 80 && !entered.isCompleted; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(entered.isCompleted, isTrue);
+    await tap(tester, '停止查找');
+    await tester.enterText(input, '新关键词');
+    await tester.pump();
+    delayed.complete();
+    await tap(tester, '继续查找后续页面');
+    await awaitLabel(tester, '电脑正在处理会话，请稍后重试。');
+    expect(cursors, ['', a, a]);
+    await tap(tester, '继续查找后续页面');
+    await awaitLabel(tester, '主机的会话列表已变更，请刷新。');
+    expect(cursors, ['', a, a, a, b]);
+    expect(find.text('继续查找后续页面'), findsNothing);
+    expect(find.text('这个工作目录中没有匹配的会话。'), findsNothing);
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(find.text('目录首页'), findsOneWidget);
+    expect(find.text('迟到的结果'), findsNothing);
+    expect(find.text('显示更多'), findsNothing);
+    await tester.tap(find.byTooltip('刷新会话'));
+    await awaitLabel(tester, '显示更多');
+    expect(cursors.last, '');
+  });
+
+  testWidgets('改关键词或切换工作目录、Agent 时丢弃尚在读取的会话页', (tester) async {
+    catalogRoots.add('/canopy');
+    final gates = [Completer<void>(), Completer<void>()];
+    var pending = 0;
+    final pages = <String>[];
+    catalog = (_, body) async {
+      final directory = body['cwd'] as String;
+      pages.add(directory);
+      if (directory == '/canopy') {
+        return {'cwd': directory, 'sessions': [row('canopy', '新目录的会话')], 'next_cursor': ''};
+      }
+      if (body['cursor'] == null) {
+        return {'sessions': [row('book', '树下手记')], 'next_cursor': '1' * 32};
+      }
+      final slot = pending++;
+      await gates[slot].future;
+      return {'sessions': [row('old-$slot', '旧目录的迟到结果')], 'next_cursor': ''};
+    };
+    Future<void> waitEntered(int count) async {
+      for (var i = 0; i < 80 && pending < count; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(pending, count);
+    }
+    await openCatalog(tester);
+    await awaitLabel(tester, '树下手记');
+    final field = find.byType(TextField);
+    await tester.enterText(field, '雪');
+    await tester.pump();
+    await tap(tester, '继续查找后续页面');
+    await waitEntered(1);
+    await tester.enterText(field, '山');
+    await tester.pump();
+    expect(find.text('停止查找'), findsNothing);
+    await tap(tester, '继续查找后续页面');
+    await waitEntered(2);
+    gates.first.complete();
+    final old = providers.activeAgentById('desk')!;
+    providers.upsertAgent(old.copyWith(harnessCwd: '/canopy'));
+    providers.upsertAgent(OxAgentSummary(
+      id: 'canopy', name: '山房', harness: 'pi', harnessCwd: '/canopy',
+      harnessEndpoint: old.harnessEndpoint, harnessToken: old.harnessToken,
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, '山房');
+    await tap(tester, '浏览 Pi 会话');
+    await awaitLabel(tester, '新目录的会话');
+    gates.last.complete();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 35)));
+    await tester.pumpAndSettle();
+    expect(find.text('旧目录的迟到结果'), findsNothing);
+    expect(find.text('树下手记'), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(pages, [cwd, cwd, cwd, '/canopy']);
+  });
 
   Future<void> showReadOnlyPreview(WidgetTester tester) async {
     final agent = providers.activeAgentById('desk')!;

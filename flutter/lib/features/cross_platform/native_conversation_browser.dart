@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/transcript_import_sheet.dart';
@@ -22,8 +23,15 @@ class OxNativeConversationBrowser extends StatefulWidget {
 }
 
 class _NativeBrowserState extends State<OxNativeConversationBrowser> {
-  OxHarnessCall? _call;
-  final _entries = <OxNativeSessionEntry>[], _cursors = <String>{};
+  OxHarnessCall? _call, _pageCall;
+  final _search = TextEditingController();
+  final _entries = <OxNativeSessionEntry>[];
+  final _ids = <String>{}, _cursors = <String>{};
+  String _query = '';
+  RegExp? _pattern;
+  int _visible = 25;
+  bool _stalled = false;
+  double? _listOffset;
   String _cwd = '', _next = '', _notice = '';
   OxNativeSessionPreview? _preview;
   bool _loaded = false;
@@ -53,51 +61,130 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
         setState(
           () => _notice = error is OxHarnessException
               ? error.message
-              : error is FormatException ? error.message : failureMessage,
+              : error is FormatException
+              ? error.message
+              : failureMessage,
         );
       }
     } finally {
       if (mounted && identical(_call, call) && !call.isCancelled) {
-        setState(() => _call = null);
+        setState(() {
+          _call = null;
+          _pageCall = null;
+        });
       }
     }
   }
 
-  Future<void> _load({bool more = false}) => _request((call) async {
-    final page = await widget.chat.listNativeConversations(
-      widget.agentId,
-      cursor: more ? _next : '',
-      call: call,
-    );
-    if (!mounted || call.isCancelled) return;
-    if (more &&
-        (page.cwd != _cwd ||
-            (page.nextCursor.isNotEmpty &&
-                _cursors.contains(page.nextCursor)))) {
-      throw OxHarnessException('主机的会话列表已变更，请刷新。');
-    }
+  bool _matches(OxNativeSessionEntry entry) =>
+      _pattern == null ||
+      _pattern!.hasMatch(entry.title) ||
+      _pattern!.hasMatch(entry.id);
+
+  void _cancelPage() {
+    final call = _pageCall;
+    if (call == null || !identical(_call, call)) return;
+    call.cancel();
+    _call = _pageCall = null;
+  }
+
+  void _changeQuery(String value) {
+    final query = value.trim();
+    if (_query == query) return;
     setState(() {
-      if (!more) {
-        _entries.clear();
-        _cursors.clear();
-      }
-      final seen = _entries.map((e) => e.id).toSet();
-      _entries.addAll(page.entries.where((e) => seen.add(e.id)));
-      _cwd = page.cwd;
-      _next = page.nextCursor;
-      if (_next.isNotEmpty) _cursors.add(_next);
-      _loaded = true;
+      _cancelPage();
+      _query = query;
+      _pattern = query.isEmpty ? null : OxSearchText.literal(query);
+      _visible = 25;
+      if (!_stalled) _notice = '';
     });
+  }
+
+  Future<void> _load({bool more = false}) => _request((call) async {
+    final searching = more && _pattern != null;
+    if (more) {
+      _pageCall = call;
+      FocusScope.of(context).unfocus();
+    }
+    do {
+      final page = await widget.chat.listNativeConversations(
+        widget.agentId,
+        cursor: more ? _next : '',
+        cwd: more ? _cwd : null,
+        call: call,
+      );
+      if (!mounted || call.isCancelled || !identical(call, _call)) return;
+      if (more &&
+          (page.cwd != _cwd ||
+              (page.nextCursor.isNotEmpty &&
+                  _cursors.contains(page.nextCursor)))) {
+        setState(() {
+          _next = '';
+          _stalled = true;
+        });
+        throw OxHarnessException('主机的会话列表已变更，请刷新。');
+      }
+      var addedMatch = false;
+      setState(() {
+        if (!more) {
+          if (_loaded && page.cwd != _cwd) {
+            _search.clear();
+            _query = '';
+            _pattern = null;
+            _scrollAfterFrame(0, null);
+          }
+          _entries.clear();
+          _ids.clear();
+          _cursors.clear();
+          _stalled = false;
+          _visible = 25;
+        } else if (!searching) {
+          _visible += 25;
+        }
+        for (final entry in page.entries) {
+          if (_ids.add(entry.id)) {
+            _entries.add(entry);
+            if (_matches(entry)) addedMatch = true;
+          }
+        }
+        if (searching && addedMatch) _visible += 25;
+        _cwd = page.cwd;
+        _next = page.nextCursor;
+        if (_next.isNotEmpty) _cursors.add(_next);
+        _loaded = true;
+      });
+      if (!searching || addedMatch) return;
+    } while (_next.isNotEmpty);
   });
 
+  void _scrollAfterFrame(double offset, OxNativeSessionPreview? preview) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_preview, preview)) return;
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != null && position.hasContentDimensions) {
+        position.jumpTo(
+          offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+        );
+      }
+    });
+  }
+
   Future<void> _select(OxNativeSessionEntry entry) => _request((call) async {
+    final offset = Scrollable.maybeOf(context)?.position.pixels;
+    FocusScope.of(context).unfocus();
     final preview = await widget.chat.previewNativeConversation(
       widget.agentId,
       entry,
       cwd: _cwd,
       call: call,
     );
-    if (mounted && !call.isCancelled) setState(() => _preview = preview);
+    if (mounted && !call.isCancelled) {
+      setState(() {
+        _listOffset = offset;
+        _preview = preview;
+      });
+      _scrollAfterFrame(0, preview);
+    }
   });
 
   void _read(int? index) {
@@ -149,13 +236,23 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
         _preview = null;
         _notice = '';
       });
+      _scrollAfterFrame(_listOffset ?? 0, null);
     }
   }
 
   @override
   void dispose() {
     _call?.cancel();
+    _search.dispose();
     super.dispose();
+  }
+
+  String _emptyLabel() {
+    final incomplete = _stalled || _next.isNotEmpty;
+    if (_pattern != null) {
+      return incomplete ? '已载入的会话中没有匹配项。' : '这个工作目录中没有匹配的会话。';
+    }
+    return incomplete ? '已载入的页面中没有会话。' : '这个工作目录还没有 ${widget.cliName} 会话。';
   }
 
   String? _updatedAtLabel(String timestamp) {
@@ -172,6 +269,9 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context), p = _preview, busy = _call != null;
+    final hits = p != null
+        ? const <OxNativeSessionEntry>[]
+        : (_pattern == null ? _entries : _entries.where(_matches).toList());
     if (p != null && _reading) {
       return OxNativeConversationReader(
         messages: p.messages,
@@ -220,23 +320,48 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
           if (_cwd.isNotEmpty)
             SelectableText(_cwd, style: t.typography.bodyMuted),
           if (p == null) ...[
-            if (_loaded && _entries.isEmpty)
+            OxTextField(
+              controller: _search,
+              hint: '查找标题或会话 ID',
+              semanticLabel: '查找标题或会话 ID',
+              prefixIcon: Icons.search,
+              showClearButton: true,
+              onChanged: _changeQuery,
+            ),
+            if (_loaded && hits.isEmpty)
               Padding(
                 padding: EdgeInsets.symmetric(vertical: t.spacing.md),
                 child: Text(
-                  '这个工作目录还没有 ${widget.cliName} 会话。',
+                  _emptyLabel(),
                   style: t.typography.body,
                 ),
               ),
-            for (final e in _entries)
+            for (final e in hits.take(_visible))
               OxListTile(
                 title: e.title.isEmpty ? e.id : e.title,
-                subtitle: _updatedAtLabel(e.updatedAt),
+                subtitle:
+                    _pattern != null &&
+                        e.title.isNotEmpty &&
+                        !_pattern!.hasMatch(e.title)
+                    ? e.id
+                    : _updatedAtLabel(e.updatedAt),
                 onTap: busy ? null : () => _select(e),
               ),
-            if (_next.isNotEmpty)
+            if (hits.length > _visible)
               OxButton(
                 label: '显示更多',
+                tone: OxButtonTone.secondary,
+                onPressed: busy ? null : () => setState(() => _visible += 25),
+              )
+            else if (_pageCall != null && _pattern != null)
+              OxButton(
+                label: '停止查找',
+                tone: OxButtonTone.secondary,
+                onPressed: () => setState(_cancelPage),
+              )
+            else if (_next.isNotEmpty)
+              OxButton(
+                label: _pattern == null ? '显示更多' : '继续查找后续页面',
                 tone: OxButtonTone.secondary,
                 onPressed: busy ? null : () => _load(more: true),
               ),
@@ -263,18 +388,28 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
             ),
             if (p.canAdopt) ...[
               SizedBox(height: t.spacing.md),
-              OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
+              OxButton(
+                label: '接入并打开',
+                onPressed: busy ? null : () => _adopt(p),
+              ),
             ] else ...[
               SizedBox(height: t.spacing.md),
-              OxButton(label: '导入聊天副本', onPressed: busy ? null : () => _copy(p)),
+              OxButton(
+                label: '导入聊天副本',
+                onPressed: busy ? null : () => _copy(p),
+              ),
             ],
           ],
-          if (_notice.isNotEmpty)
+          if (_notice.isNotEmpty || (p == null && _stalled))
             Semantics(
               liveRegion: true,
-              child: Text(_notice, style: t.typography.body),
+              child: Text(
+                _notice.isNotEmpty ? _notice : '主机的会话列表已变更，请刷新。',
+                style: t.typography.body,
+              ),
             ),
-          if (busy && ModalRoute.isCurrentOf(context) != false) const LinearProgressIndicator(),
+          if (busy && ModalRoute.isCurrentOf(context) != false)
+            const LinearProgressIndicator(),
         ],
       ),
     );
