@@ -40,6 +40,7 @@ void main() {
       filePath: '${directory.path}/state.json',
     );
     final library = OxMemoryStore();
+    library.upsert(target.copyWith(content: '旧版书架笔记'));
     for (final record in [short, target, other]) {
       library.upsert(record);
     }
@@ -107,7 +108,9 @@ void main() {
     await tester.tap(find.text('查看版本'));
     await tester.pumpAndSettle();
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
-    expect(find.text('当前版本'), findsOneWidget);
+    expect(find.text('记忆版本'), findsOneWidget);
+    expect(find.text('旧版书架笔记'), findsOneWidget);
+    expect(find.text(other.content), findsNothing);
     expect(find.text(target.content), findsWidgets);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

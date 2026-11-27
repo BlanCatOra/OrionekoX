@@ -153,7 +153,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         if (!mounted || !identical(widget.providers, providers)) {
           return '记忆库已切换，请重新打开记忆。';
         }
-        if (hadProfile && providers?.activeAgentById(owner) == null) {
+        if (providers?.canEditAgentMemory(owner, requireProfile: hadProfile) == false) {
           return '此 Agent 已不可用。';
         }
         return null;

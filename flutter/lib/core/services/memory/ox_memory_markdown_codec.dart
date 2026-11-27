@@ -54,6 +54,11 @@ abstract final class OxMemoryMarkdownCodec {
       if (record.updatedAt.isNotEmpty) {
         output.writeln('- Updated: ${_encodeField(record.updatedAt)}');
       }
+      if (record.history.isNotEmpty) {
+        output.writeln(
+          '- History: ${jsonEncode(record.history.map((v) => v.toJson()).toList())}',
+        );
+      }
       output.writeln('- Layer: ${record.layer.key}');
       output.writeln();
       for (final line in record.content.split('\n')) {
@@ -117,6 +122,7 @@ abstract final class OxMemoryMarkdownCodec {
     var sourceSession = versioned ? '' : fallbackSource;
     var sourceTurnId = '';
     var updatedAt = '';
+    List<OxMemoryVersion> history = const [];
     var layer = OxMemoryLayer.l1;
     var recordAgent = agentId;
     var hasLayer = false;
@@ -131,6 +137,7 @@ abstract final class OxMemoryMarkdownCodec {
           sourceTurnId: sourceTurnId,
           agentId: recordAgent!,
           updatedAt: updatedAt,
+          history: history,
         ),
       );
     }
@@ -173,6 +180,7 @@ abstract final class OxMemoryMarkdownCodec {
         sourceSession = versioned ? '' : fallbackSource;
         sourceTurnId = '';
         updatedAt = '';
+        history = const [];
         layer = OxMemoryLayer.l1;
         recordAgent = agentId;
         hasLayer = false;
@@ -198,6 +206,10 @@ abstract final class OxMemoryMarkdownCodec {
           sourceTurnId = value;
         case 'Updated':
           updatedAt = value;
+        case 'History':
+          if (versioned) {
+            history = OxMemoryRecord.decodeHistory(jsonDecode(rawValue));
+          }
         case 'Layer':
           layer = OxMemoryLayer.fromKey(value);
           hasLayer = layer.key == value;

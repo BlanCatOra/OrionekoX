@@ -1698,6 +1698,12 @@ class OxAppProviders extends ChangeNotifier {
   OxAgentSummary? activeAgentById(String id) =>
       _agents.where((agent) => agent.id == id && !agent.archived).firstOrNull;
 
+  /// 旧记忆库可缺少档案；已归档或在编辑期间移除的档案保持只读。
+  bool canEditAgentMemory(String agentId, {bool requireProfile = false}) {
+    final profile = _agents.where((agent) => agent.id == agentId).firstOrNull;
+    return profile == null ? !requireProfile : !profile.archived;
+  }
+
   OxAgentSummary resolveAgent(String agentId) {
     if (_agents.isEmpty) {
       return const OxAgentSummary(id: 'ox', name: 'Ox 助手', builtIn: true);

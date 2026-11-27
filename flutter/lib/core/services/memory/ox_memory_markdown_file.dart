@@ -33,21 +33,36 @@ class OxMemoryMarkdownFile {
     }
   }
 
-  void write(String source) {
+  void write(String source, {required String? expected}) {
     Directory? staging;
+    RandomAccessFile? guard;
     try {
       final directory = _file.parent..createSync(recursive: true);
       staging = directory.createTempSync('.write-');
       final temp = File('${staging.path}${Platform.pathSeparator}memory.md');
       temp.writeAsStringSync(source, flush: true);
+      // 锁附在固定文件上，正文的原子替换不会更换锁的身份。
+      guard = File('${_file.path}.lock').openSync(mode: FileMode.append);
+      try {
+        guard.lockSync(FileLock.exclusive);
+      } on FileSystemException {
+        throw const OxMemoryStorageException('另一处正在保存记忆，请稍后重试。');
+      }
+      if (read() != expected) {
+        throw const OxMemoryStorageException('记忆文件已更新，请重新打开记忆。');
+      }
       temp.renameSync(_file.path);
     } on FileSystemException {
       throw const OxMemoryStorageException('保存记忆文件失败。请检查应用存储后重试。');
     } finally {
       try {
-        staging?.deleteSync(recursive: true);
-      } on FileSystemException {
-        // 临时目录不会用于恢复记忆。
+        guard?.closeSync();
+      } finally {
+        try {
+          staging?.deleteSync(recursive: true);
+        } on FileSystemException {
+          // 临时目录不会用于恢复记忆。
+        }
       }
     }
   }

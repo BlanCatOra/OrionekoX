@@ -43,6 +43,7 @@ class OxMemoryStore {
     'sourceTurnId',
     'agentId',
     'updatedAt',
+    'history',
   };
 
   final OxMemoryFtsService _fts;
@@ -68,7 +69,7 @@ class OxMemoryStore {
   void loadFromDisk({Map<String, dynamic>? state, bool migrate = true}) {
     if (_source == null) return;
     final local = state ?? _readState!();
-    final legacy = _decodeJson(local[backupKey]);
+    final legacy = _decodeJson(local[backupKey], preserveUnknown: true);
     _expectsMarkdown = local[_formatKey] == _format;
     _keepLegacy = !legacy.complete;
     if (!_loaded) {
@@ -175,9 +176,19 @@ class OxMemoryStore {
       throw OxMemoryStorageException('${record.layer.key} 已有同一标识的记忆。请选择其他层级。');
     }
     if (index >= 0) {
+      final previous = records[index];
+      final keepEditedBody =
+          previous.content != record.content &&
+          (previous.isLongTerm || record.isLongTerm);
+      record = record.copyWith(
+        history: [
+          ...previous.history,
+          if (keepEditedBody) previous.currentVersion,
+        ],
+      );
       records[index] = record;
     } else {
-      records.add(record);
+      records.add(record.copyWith(history: const []));
     }
     _setAgentRecords(
       record.agentId,
@@ -185,6 +196,23 @@ class OxMemoryStore {
       updateIndex: moving
           ? () => _fts.replaceAgentRecords(record.agentId, records)
           : () => _indexRecord(record),
+    );
+  }
+
+  /// 恢复所选旧正文，并以新版本保留刚被替换的正文和当前来源。
+  void restoreVersion(OxMemoryRecord opened, int number) {
+    final chosen = opened.history.where((v) => v.number == number).singleOrNull;
+    if (chosen == null || !opened.isLongTerm) {
+      throw const OxMemoryStorageException('该历史版本当前不可恢复。');
+    }
+    upsert(
+      opened.copyWith(
+        content: chosen.content,
+        updatedAt: chosen.content == opened.content
+            ? opened.updatedAt
+            : DateTime.now().toIso8601String(),
+      ),
+      replacing: opened,
     );
   }
 
@@ -291,7 +319,10 @@ class OxMemoryStore {
     return match;
   }
 
-  static void _verifyOpenedRecord(OxMemoryRecord? saved, OxMemoryRecord opened) {
+  static void _verifyOpenedRecord(
+    OxMemoryRecord? saved,
+    OxMemoryRecord opened,
+  ) {
     if (saved == null ||
         saved.agentId != opened.agentId ||
         saved.id != opened.id ||
@@ -299,12 +330,31 @@ class OxMemoryStore {
         saved.content != opened.content ||
         saved.sourceSession != opened.sourceSession ||
         saved.sourceTurnId != opened.sourceTurnId ||
-        saved.updatedAt != opened.updatedAt) {
+        saved.updatedAt != opened.updatedAt ||
+        saved.version != opened.version ||
+        !_sameHistory(saved.history, opened.history)) {
       throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
     }
   }
 
-  void remove(String agentId, String id, OxMemoryLayer layer, {OxMemoryRecord? opened}) {
+  static bool _sameHistory(
+    List<OxMemoryVersion> first,
+    List<OxMemoryVersion> second,
+  ) {
+    if (identical(first, second)) return true;
+    if (first.length != second.length) return false;
+    for (var i = 0; i < first.length; i++) {
+      if (first[i] != second[i]) return false;
+    }
+    return true;
+  }
+
+  void remove(
+    String agentId,
+    String id,
+    OxMemoryLayer layer, {
+    OxMemoryRecord? opened,
+  }) {
     _beforeWrite();
     final records = _byAgent[agentId] ?? const <OxMemoryRecord>[];
     final index = records.indexWhere((r) => r.id == id && r.layer == layer);
@@ -323,7 +373,12 @@ class OxMemoryStore {
   /// 从 Markdown 替换指定 Agent 的记录，返回恢复条数。
   int rebuildFromMarkdown(String agentId, String markdown) {
     _beforeWrite();
-    final records = OxMemoryMarkdownCodec.decode(agentId, markdown);
+    late final List<OxMemoryRecord> records;
+    try {
+      records = OxMemoryMarkdownCodec.decode(agentId, markdown);
+    } on FormatException {
+      throw const OxMemoryStorageException('Markdown 中的记忆版本记录格式不完整。');
+    }
     if (_source != null && markdown.trim().isNotEmpty && records.isEmpty) {
       throw const OxMemoryStorageException('Markdown 中没有可导入的记忆记录。');
     }
@@ -364,7 +419,7 @@ class OxMemoryStore {
       records.values.expand((rows) => rows),
       appliedImportId: appliedId,
     );
-    if (markdown != _sourceText) source.write(markdown);
+    if (markdown != _sourceText) source.write(markdown, expected: _sourceText);
     _sourceText = markdown;
     _appliedImportId = appliedId;
     _storageError = null;
@@ -546,7 +601,10 @@ class OxMemoryStore {
     ),
   };
 
-  static ({_MemoryRecords records, bool complete}) _decodeJson(Object? raw) {
+  static ({_MemoryRecords records, bool complete}) _decodeJson(
+    Object? raw, {
+    bool preserveUnknown = false,
+  }) {
     final decoded = _MemoryRecords();
     if (raw == null) return (records: decoded, complete: true);
     if (raw is! Map) return (records: decoded, complete: false);
@@ -566,13 +624,29 @@ class OxMemoryStore {
           complete = false;
           continue;
         }
-        final record = OxMemoryRecord.fromJson(Map<String, dynamic>.from(item));
+        final fields = Map<String, dynamic>.from(item);
+        late final OxMemoryRecord record;
+        try {
+          record = OxMemoryRecord.fromJson(fields);
+        } on FormatException {
+          if (!preserveUnknown) {
+            throw const OxMemoryStorageException('备份中的记忆历史格式不完整。');
+          }
+          complete = false;
+          fields.remove('history');
+          record = OxMemoryRecord.fromJson(fields);
+        }
         if (record.id.isEmpty) {
           complete = false;
           continue;
         }
         if (item.keys.any((key) => !_recordKeys.contains(key)) ||
-            item.values.any((value) => value != null && value is! String) ||
+            item.entries.any(
+              (field) =>
+                  field.key != 'history' &&
+                  field.value != null &&
+                  field.value is! String,
+            ) ||
             (item['layer'] != null && item['layer'] != record.layer.key)) {
           complete = false;
         }

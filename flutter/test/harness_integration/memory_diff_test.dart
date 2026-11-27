@@ -67,19 +67,80 @@ void main() {
     expect(find.textContaining('2026-11-16T15:20:00'), findsOneWidget);
   });
 
-  testWidgets('同一条记忆覆盖保存后显示最新正文与版本状态', (tester) async {
+  testWidgets('编辑后可查看旧正文并恢复，再次恢复能找回被替换的正文', (tester) async {
     providers.memoryStore.upsert(makeRecord(id: 'm1', content: '第一稿'));
     providers.memoryStore.upsert(makeRecord(id: 'm1', content: '修订稿'));
     await pump(tester, MemoryDiffPage(providers: providers, memoryId: 'm1'));
-    expect(find.text('无历史版本'), findsOneWidget);
+    expect(find.text('历史版本'), findsOneWidget);
     expect(find.text('修订稿'), findsOneWidget);
-    expect(find.text('第一稿'), findsNothing);
+    expect(find.text('第一稿'), findsOneWidget);
+    for (final expected in ['第一稿', '修订稿']) {
+      await tester.ensureVisible(find.text('恢复此版本'));
+      await tester.tap(find.text('恢复此版本'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('恢复'));
+      await tester.pumpAndSettle();
+      expect(
+        providers.memoryStore
+            .recordsOf(providers.currentAgentId)
+            .single
+            .content,
+        expected,
+      );
+    }
+    expect(
+      providers.memoryStore.recordsOf(providers.currentAgentId).single.version,
+      4,
+    );
+  });
+
+  testWidgets('恢复确认期间被另一编辑器更新，保留新正文并提示重开', (tester) async {
+    final initial = makeRecord(id: 'shared', content: '最初版本');
+    providers.memoryStore.upsert(initial);
+    providers.memoryStore.upsert(initial.copyWith(content: '确认前的正文'));
+    await pump(
+      tester,
+      MemoryDiffPage(providers: providers, memoryId: 'shared'),
+    );
+    await tester.ensureVisible(find.text('恢复此版本'));
+    await tester.tap(find.text('恢复此版本'));
+    await tester.pumpAndSettle();
+    final other = OxMemoryStore.withStateFile(
+      providers.persistence!.filePath,
+      () => {},
+    );
+    addTearDown(other.dispose);
+    other.upsert(initial.copyWith(content: '另一个窗口写入'));
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原记忆已更改或删除'), findsOneWidget);
+    expect(find.text('另一个窗口写入'), findsOneWidget);
+    final committed = providers.memoryStore
+        .recordsOf(providers.currentAgentId)
+        .single;
+    expect(committed.content, '另一个窗口写入');
+    expect(committed.version, 3);
+  });
+
+  testWidgets('确认恢复时 Agent 已归档，保留当前正文', (tester) async {
+    const owner = OxAgentSummary(id: 'shelves', name: '书库');
+    providers.upsertAgent(owner);
+    providers.setAgent(owner.id);
+    final note = makeRecord(id: 'shelf', content: '以前的书柜');
+    providers.memoryStore.upsert(note);
+    providers.memoryStore.upsert(note.copyWith(content: '当前的书柜'));
+    await pump(tester, MemoryDiffPage(providers: providers, memoryId: note.id));
+    await tester.ensureVisible(find.text('恢复此版本'));
+    await tester.tap(find.text('恢复此版本'));
+    await tester.pumpAndSettle();
+    providers.upsertAgent(owner.copyWith(archived: true));
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    expect(providers.memoryStore.recordsOf(owner.id).single.content, '当前的书柜');
   });
 
   testWidgets('时间未知时如实标注', (tester) async {
-    providers.memoryStore.upsert(
-      makeRecord(id: 'm1', updatedAt: ''),
-    );
+    providers.memoryStore.upsert(makeRecord(id: 'm1', updatedAt: ''));
     await pump(tester, MemoryDiffPage(providers: providers, memoryId: 'm1'));
     expect(find.textContaining('时间未知'), findsOneWidget);
   });

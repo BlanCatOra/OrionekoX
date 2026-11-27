@@ -1,0 +1,181 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/memory/ox_memory_markdown_file.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+
+void main() {
+  const leaf = OxMemoryRecord(
+    agentId: 'library',
+    id: 'shelf',
+    layer: OxMemoryLayer.l2,
+    content: '旧墨 amber\n    ## 旧标题\n- Layer: L3\n"单行"\n',
+    sourceSession: 'archive',
+    sourceTurnId: 'first',
+    updatedAt: '原记录时间',
+  );
+  const fresh = '新墨 indigo';
+  late Directory root;
+  setUp(() => root = Directory.systemTemp.createTempSync('ox-memory-version-'));
+  tearDown(() => root.deleteSync(recursive: true));
+
+  OxAppProviders open(String name) {
+    final p = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${root.path}/$name.json'),
+    );
+    p.restoreFromDisk();
+    addTearDown(p.dispose);
+    return p;
+  }
+
+  test('正文历史通过 Markdown、设备重启与备份流转，索引及 Harness 只召回当前正文', () async {
+    final store = open('first').memoryStore;
+    store.upsert(leaf);
+    store.upsert(
+      leaf.copyWith(
+        content: fresh,
+        sourceSession: 'work',
+        sourceTurnId: 'next',
+        updatedAt: '新记录时间',
+      ),
+      replacing: leaf,
+    );
+    final saved = store.recordsOf('library').single;
+    expect(saved.version, 2);
+    expect(saved.history.single, leaf.currentVersion);
+    expect(store.search('library', 'amber'), isEmpty);
+    expect(store.search('library', 'indigo').single.id, 'shelf');
+    for (final (query, isEmpty) in [('amber', true), ('indigo', false)]) {
+      final memory = OxHarnessMemory.select(
+        agentId: 'library',
+        sessionId: 'work',
+        scope: OxHarnessMemoryScope.agent,
+        query: query,
+        records: store.recordsForSharing('library'),
+        allowedTurns: {
+          'work': {'next'},
+        },
+        conversationText: {},
+      );
+      expect(memory.excerpts.isEmpty, isEmpty);
+      expect(
+        memory.excerpts.map((e) => e.content),
+        isNot(contains(leaf.content)),
+      );
+    }
+    final restarted = open('first').memoryStore;
+    expect(restarted.recordsOf('library').single.toJson(), saved.toJson());
+    final imported = open('markdown').memoryStore;
+    expect(
+      imported.rebuildFromMarkdown('portable', store.exportMarkdown('library')),
+      1,
+    );
+    final portable = imported.recordsOf('portable').single;
+    expect(portable.history, saved.history);
+    expect(portable.agentId, 'portable');
+    final target = open('backup');
+    await target.importBackupJson(
+      jsonEncode({
+        'format': 'orionekox.backup',
+        'version': 1,
+        'data': {OxMemoryStore.backupKey: store.backupSnapshot()},
+      }),
+    );
+    final backup = open('backup').memoryStore;
+    final fromBackup = backup.recordsOf('library').single;
+    expect(fromBackup.toJson(), saved.toJson());
+    backup.restoreVersion(fromBackup, 1);
+    final restored = backup.recordsOf('library').single;
+    expect(restored.version, 3);
+    expect(restored.content, leaf.content);
+    expect(restored.sourceSession, 'work');
+    expect(restored.sourceTurnId, 'next');
+    expect(restored.history.last, saved.currentVersion);
+    expect(backup.search('library', 'indigo'), isEmpty);
+    expect(backup.search('library', 'amber').single.id, 'shelf');
+  });
+
+  test('同一时间改回同文仍能识别陈旧编辑，恢复只命中原 Agent、层级、标识', () {
+    final store = open('shared').memoryStore;
+    final otherAgent = leaf.copyWith(agentId: 'garden');
+    final sameIdL3 = leaf.copyWith(layer: OxMemoryLayer.l3);
+    for (final row in [leaf, otherAgent, sameIdL3]) {
+      store.upsert(row);
+    }
+    final otherWriter = open('shared').memoryStore;
+    otherWriter.upsert(leaf.copyWith(content: fresh), replacing: leaf);
+    final second = otherWriter
+        .recordsForLink('library', id: 'shelf', layer: 'L2')
+        .single;
+    otherWriter.upsert(leaf, replacing: second);
+    expect(
+      () => store.upsert(leaf.copyWith(content: '旧窗口草稿'), replacing: leaf),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(
+      () => store.restoreVersion(second, 1),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    final current = store
+        .recordsForLink('library', id: 'shelf', layer: 'L2')
+        .single;
+    expect(current.updatedAt, leaf.updatedAt);
+    expect(current.version, 3);
+    expect(current.content, leaf.content);
+    store.restoreVersion(current, 2);
+    expect(
+      store.recordsForLink('library', id: 'shelf', layer: 'L2').single.content,
+      fresh,
+    );
+    expect(store.recordsOf('garden').single.toJson(), otherAgent.toJson());
+    expect(
+      store.recordsForLink('library', id: 'shelf', layer: 'L3').single.toJson(),
+      sameIdL3.toJson(),
+    );
+  });
+
+  test('Markdown 临时文件发布前重新核对磁盘正文，保留较新的提交', () {
+    final first = OxMemoryMarkdownFile('${root.path}/shared');
+    final second = OxMemoryMarkdownFile('${root.path}/shared');
+    first.write('最初正文', expected: null);
+    final opened = first.read();
+    second.write('另一处已保存', expected: opened);
+    expect(
+      () => first.write('过期的内容', expected: opened),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(first.read(), '另一处已保存');
+  });
+
+  test('旧记录没有历史，改来源、同文保存和层级移动不伪造旧正文', () {
+    final store = open('legacy').memoryStore;
+    store.rebuildFromMarkdown('library', '## shelf\n- L2: 早期正文\n');
+    var saved = store.recordsOf('library').single;
+    expect(saved.history, isEmpty);
+    final promoted = saved.copyWith(
+      layer: OxMemoryLayer.l3,
+      sourceSession: 'newer',
+    );
+    store.upsert(promoted, replacing: saved);
+    saved = store.recordsOf('library').single;
+    expect(saved.version, 1);
+    store.upsert(saved.copyWith(content: '另一个版本'), replacing: saved);
+    saved = store.recordsOf('library').single;
+    expect(saved.history.single.content, '早期正文');
+    expect(saved.history.single.updatedAt, isEmpty);
+    expect(saved.history.single.sourceSession, 'newer');
+    store.restoreVersion(saved, 1);
+    expect(store.recordsOf('library').single.layer, OxMemoryLayer.l3);
+    final short = leaf.copyWith(layer: OxMemoryLayer.l1, id: 'short');
+    store.upsert(short);
+    store.upsert(short.copyWith(content: fresh), replacing: short);
+    expect(
+      store.recordsForLink('library', id: 'short').single.history,
+      isEmpty,
+    );
+  });
+}

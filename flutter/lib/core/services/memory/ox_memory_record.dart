@@ -22,6 +22,25 @@ enum OxMemoryLayer {
   }
 }
 
+/// 编辑前保留的正文、来源与原更新时间。
+typedef OxMemoryVersion = ({
+  int number,
+  String content,
+  String sourceSession,
+  String sourceTurnId,
+  String updatedAt,
+});
+
+extension OxMemoryVersionJson on OxMemoryVersion {
+  Map<String, dynamic> toJson() => {
+    'version': number,
+    'content': content,
+    if (sourceSession.isNotEmpty) 'sourceSession': sourceSession,
+    if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
+    if (updatedAt.isNotEmpty) 'updatedAt': updatedAt,
+  };
+}
+
 /// 一条记忆记录。
 class OxMemoryRecord {
   const OxMemoryRecord({
@@ -32,6 +51,7 @@ class OxMemoryRecord {
     this.sourceTurnId = '',
     this.agentId = '',
     this.updatedAt = '',
+    this.history = const [],
   });
 
   /// 稳定标识；同一 id + layer 视为同一条记录。
@@ -55,6 +75,20 @@ class OxMemoryRecord {
   /// 最近更新时间，展示用。
   final String updatedAt;
 
+  final List<OxMemoryVersion> history;
+
+  int get version => history.isEmpty ? 1 : history.last.number + 1;
+
+  bool get isLongTerm => layer == OxMemoryLayer.l2 || layer == OxMemoryLayer.l3;
+
+  OxMemoryVersion get currentVersion => (
+    number: version,
+    content: content,
+    sourceSession: sourceSession,
+    sourceTurnId: sourceTurnId,
+    updatedAt: updatedAt,
+  );
+
   OxMemoryRecord copyWith({
     String? id,
     OxMemoryLayer? layer,
@@ -63,6 +97,7 @@ class OxMemoryRecord {
     String? sourceTurnId,
     String? agentId,
     String? updatedAt,
+    List<OxMemoryVersion>? history,
   }) {
     return OxMemoryRecord(
       id: id ?? this.id,
@@ -72,6 +107,7 @@ class OxMemoryRecord {
       sourceTurnId: sourceTurnId ?? this.sourceTurnId,
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
+      history: history == null ? this.history : List.unmodifiable(history),
     );
   }
 
@@ -83,7 +119,42 @@ class OxMemoryRecord {
     if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
     'agentId': agentId,
     'updatedAt': updatedAt,
+    if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
   };
+
+  static List<OxMemoryVersion> decodeHistory(Object? raw) {
+    if (raw == null) return const [];
+    const invalid = FormatException('记忆历史版本格式不完整。');
+    if (raw is! List) throw invalid;
+    final versions = <OxMemoryVersion>[];
+    var last = 0;
+    for (final item in raw) {
+      if (item is! Map) throw invalid;
+      final number = item['version'];
+      final content = item['content'];
+      final session = item['sourceSession'] ?? '';
+      final turn = item['sourceTurnId'] ?? '';
+      final updated = item['updatedAt'] ?? '';
+      if (number is! int ||
+          number <= last ||
+          content is! String ||
+          content.trim().isEmpty ||
+          session is! String ||
+          turn is! String ||
+          updated is! String) {
+        throw invalid;
+      }
+      versions.add((
+        number: number,
+        content: content,
+        sourceSession: session,
+        sourceTurnId: turn,
+        updatedAt: updated,
+      ));
+      last = number;
+    }
+    return List.unmodifiable(versions);
+  }
 
   static OxMemoryRecord fromJson(Map<String, dynamic> json) {
     return OxMemoryRecord(
@@ -94,6 +165,7 @@ class OxMemoryRecord {
       sourceTurnId: json['sourceTurnId']?.toString() ?? '',
       agentId: json['agentId']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString() ?? '',
+      history: decodeHistory(json['history']),
     );
   }
 }

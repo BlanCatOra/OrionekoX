@@ -8,8 +8,6 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 /// 记忆版本对比。
-///
-/// Flutter 记忆文件保存各条记录的当前正文与更新时间。
 class MemoryDiffPage extends StatefulWidget {
   const MemoryDiffPage({
     super.key,
@@ -35,7 +33,7 @@ class MemoryDiffPage extends StatefulWidget {
   ) async {
     await OxSheet.show<void>(
       context,
-      title: '当前版本',
+      title: '记忆版本',
       child: ListenableBuilder(
         listenable: providers,
         builder: (context, _) {
@@ -50,7 +48,7 @@ class MemoryDiffPage extends StatefulWidget {
               : null;
           return current == null
               ? const Text('这条记忆当前不可用。')
-              : _CurrentMemoryVersion(record: current);
+              : _MemoryVersions(providers: providers, record: current);
         },
       ),
     );
@@ -119,23 +117,10 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
             ),
           )
         else if (record != null) ...[
-          OxCard(child: _CurrentMemoryVersion(record: record)),
-          SizedBox(height: sp.md),
           OxCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Icon(
-                    Icons.history_toggle_off_rounded,
-                    size: 19,
-                    color: t.colors.contentSecondary,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(child: Text('无历史版本', style: t.typography.cardTitle)),
-              ],
+            child: _MemoryVersions(
+              providers: widget.providers!,
+              record: record,
             ),
           ),
         ] else ...[
@@ -177,6 +162,129 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
   }
 }
 
+class _MemoryVersions extends StatefulWidget {
+  _MemoryVersions({required this.providers, required this.record})
+    : super(key: ValueKey((record.agentId, record.layer, record.id)));
+
+  final OxAppProviders providers;
+  final OxMemoryRecord record;
+
+  @override
+  State<_MemoryVersions> createState() => _MemoryVersionsState();
+}
+
+class _MemoryVersionsState extends State<_MemoryVersions> {
+  int? _selected;
+  String? _error;
+
+  Future<void> _restore(OxMemoryVersion version) async {
+    final opened = widget.record;
+    final providers = widget.providers;
+    final hadProfile = providers.activeAgentById(opened.agentId) != null;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '恢复第 ${version.number} 版？',
+      message: '恢复后，当前正文仍可从历史版本找回。',
+      confirmLabel: '恢复',
+    );
+    if (!confirmed || !mounted || !identical(providers, widget.providers)) {
+      return;
+    }
+    if (providers.currentAgentId != opened.agentId) return;
+    if (!providers.canEditAgentMemory(opened.agentId, requireProfile: hadProfile)) {
+      setState(() => _error = '此 Agent 已不可用。');
+      return;
+    }
+    try {
+      providers.memoryStore.restoreVersion(opened, version.number);
+    } on OxMemoryStorageException catch (error) {
+      setState(() => _error = error.message);
+      providers.notifyMemoryChanged();
+      return;
+    }
+    setState(() {
+      _selected = null;
+      _error = null;
+    });
+    providers.notifyMemoryChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final record = widget.record;
+    final versions = record.history;
+    final selected =
+        versions.where((v) => v.number == _selected).firstOrNull ??
+        versions.lastOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _CurrentMemoryVersion(record: record),
+        SizedBox(height: t.spacing.md),
+        if (!record.isLongTerm || selected == null)
+          Text('无历史版本', style: t.typography.bodyMuted)
+        else ...[
+          Text('历史版本', style: t.typography.cardTitle),
+          DropdownButton<int>(
+            isExpanded: true,
+            value: selected.number,
+            style: t.typography.body,
+            items: [
+              for (final version in versions.reversed)
+                DropdownMenuItem(
+                  value: version.number,
+                  child: Text(
+                    '第 ${version.number} 版 · ${version.updatedAt.isEmpty ? '时间未知' : version.updatedAt}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              _selected = value;
+              _error = null;
+            }),
+          ),
+          SelectableText(selected.content, style: t.typography.body),
+          if (selected.sourceSession.isNotEmpty ||
+              selected.sourceTurnId.isNotEmpty)
+            Text(
+              [
+                if (selected.sourceSession.isNotEmpty)
+                  '来源 · ${selected.sourceSession}',
+                if (selected.sourceTurnId.isNotEmpty)
+                  '轮次 · ${selected.sourceTurnId}',
+              ].join('  '),
+              style: t.typography.bodyMuted,
+            ),
+          SizedBox(height: t.spacing.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OxButton(
+              label: '恢复此版本',
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: selected.content == record.content
+                  ? null
+                  : () => _restore(selected),
+            ),
+          ),
+          if (_error != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _error!,
+                style: t.typography.body.copyWith(color: t.colors.statusError),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
 class _CurrentMemoryVersion extends StatelessWidget {
   const _CurrentMemoryVersion({required this.record});
   final OxMemoryRecord record;
@@ -194,9 +302,8 @@ class _CurrentMemoryVersion extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: OxBadge(
-                  label: record.updatedAt.isEmpty
-                      ? '当前 · 时间未知'
-                      : '当前 · ${record.updatedAt}',
+                  label:
+                      '${record.isLongTerm && record.history.isNotEmpty ? '当前 · 第 ${record.version} 版' : '当前'} · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
                   tone: OxBadgeTone.success,
                 ),
               ),

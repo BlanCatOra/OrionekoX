@@ -8,6 +8,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_memory_markdown_codec.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -336,8 +337,15 @@ void main() {
     expect(reopened.search(agent.id, 'orchard'), isEmpty);
     expect(reopened.search(agent.id, 'harbor').single.layer, 'L3');
     expect(reopened.search(agent.id, 'lighthouse').single.layer, 'L1');
-    expect(reopened.exportMarkdown(agent.id), isNot(contains('orchard')));
-    expect(jsonEncode(reopened.backupSnapshot()), isNot(contains('orchard')));
+    final exported = OxMemoryMarkdownCodec.decode(agent.id, reopened.exportMarkdown(agent.id));
+    final edited = exported.singleWhere((r) => r.layer == OxMemoryLayer.l3);
+    expect(edited.content, 'harbor meeting point');
+    expect(edited.history.single.content, 'orchard meeting point');
+    expect(exported.where((r) => r.content.contains('orchard')), isEmpty);
+    final backup = reopened.backupSnapshot()['agents'][agent.id] as List;
+    final saved = backup.map((row) => OxMemoryRecord.fromJson(row)).toList();
+    expect(saved.where((r) => r.content.contains('orchard')), isEmpty);
+    expect(saved.singleWhere((r) => r.layer == OxMemoryLayer.l3).history, edited.history);
     expect(providers.memoryStore.search(agent.id, 'orchard'), isEmpty);
 
     await tester.tap(find.text('召回测试'));
