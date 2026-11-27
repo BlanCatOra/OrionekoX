@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/harness/harness_native_sessions.dart' show oxBrowsableNativeClis;
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
@@ -57,6 +58,7 @@ import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
 import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
 import 'package:orionekox/features/cross_platform/native_history_difference_sheet.dart';
+import 'package:orionekox/features/cross_platform/native_conversation_browser.dart';
 import 'package:orionekox/features/chat/transcript_import_sheet.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
@@ -916,7 +918,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   OxAgentSummary? get _chatProjectAgent {
-    if (defaultTargetPlatform != TargetPlatform.linux || !_terminalController.isPlatformSupported) return null;
+    if (defaultTargetPlatform != TargetPlatform.linux) return null;
     final owner = _chatRuntime.activeSession.agentId;
     final agent = widget.providers.currentAgent;
     return agent.id == owner && widget.providers.agentUsesHarness(agent) &&
@@ -1518,6 +1520,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                       children: [
                                                         ChatWorkbenchPage(
                                                           key: _chatPageKey,
+                                                          chatVisible: activeSub == null && !_desktopSheetOpen &&
+                                                              !_drawerRequestedOpen && !_moreMenuOpen &&
+                                                              _activeDestination == OxV4NavDestination.chat,
                                                           providers:
                                                               widget.providers,
                                                           runtime: _chatRuntime,
@@ -2113,6 +2118,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
     final items = <Widget>[];
     if (dest == OxV4NavDestination.chat) {
+      final project = _chatProjectAgent;
+      final cli = oxBrowsableNativeClis[project?.harness];
       items.addAll([
         _popoverMenuItem(
           t,
@@ -2122,9 +2129,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           _createNewChat,
           icon: Icons.add_comment_outlined,
         ),
-        if (_chatProjectAgent case final project?)
+        if (project != null && _terminalController.isPlatformSupported)
           _popoverMenuItem(t, '在项目中打开终端', '', itemFg,
             () => _openTerminalInFolder(project: project), icon: Icons.terminal_rounded),
+        if (project != null && cli != null)
+          _popoverMenuItem(t, '浏览本机 $cli 会话', '', itemFg,
+            () => _openLocalNativeHistory(project, cli), icon: Icons.history_rounded),
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
@@ -2336,6 +2346,62 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  Future<void> _openLocalNativeHistory(OxAgentSummary project, String cli) async {
+    if (_desktopSheetOpen || _chatProjectAgent != project) return;
+    final chat = _chatRuntime;
+    final providers = widget.providers;
+    final router = widget.router;
+    final session = chat.activeSessionId;
+    final binding = providers.resolveHarnessConfig(project).memoryBinding;
+    final current = ValueNotifier(true);
+    void invalidateIfChanged() {
+      if (!current.value) return;
+      final active = mounted ? _chatProjectAgent : null;
+      if (active == null || active.id != project.id || router.hasSubRoute ||
+          _activeDestination != OxV4NavDestination.chat || chat.activeSessionId != session ||
+          providers.resolveHarnessConfig(active).memoryBinding != binding) {
+        current.value = false;
+      }
+    }
+
+    chat.addListener(invalidateIfChanged);
+    providers.addListener(invalidateIfChanged);
+    router.addListener(invalidateIfChanged);
+    setState(() => _desktopSheetOpen = true);
+    String? destination;
+    try {
+      destination = await OxSheet.show<String>(
+        context,
+        title: '本机 $cli 会话',
+        bodyHandlesScroll: true,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: current,
+          builder: (sheetContext, available, _) => SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            child: available
+                ? OxNativeConversationBrowser(
+                    agentId: project.id,
+                    cliName: cli,
+                    chat: chat,
+                    backLabel: '返回聊天',
+                    sourceAvailable: current,
+                    onBack: () => Navigator.of(sheetContext).pop(),
+                  )
+                : Text('当前会话或 Agent 已更改。', style: OxThemeScope.of(sheetContext).typography.body),
+          ),
+        ),
+      );
+      if (!current.value) destination = null;
+    } finally {
+      chat.removeListener(invalidateIfChanged);
+      providers.removeListener(invalidateIfChanged);
+      router.removeListener(invalidateIfChanged);
+      current.dispose();
+      if (mounted) setState(() => _desktopSheetOpen = false);
+    }
+    if (mounted && destination != null) _selectChatSession(destination);
   }
 
   Future<void> _syncNativeHistory(OxDesktopTarget target) async {

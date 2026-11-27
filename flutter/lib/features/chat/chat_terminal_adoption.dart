@@ -58,7 +58,10 @@ class _TerminalLink {
 }
 
 extension OxChatTerminalAdoption on OxChatRuntimeController {
-  OxHarnessConnectionConfig? _terminalConfig(String agentId) {
+  OxHarnessConnectionConfig? _terminalConfig(
+    String agentId, {
+    bool allowDesktop = false,
+  }) {
     final providers = _appProviders;
     final agent = providers?.activeAgentById(agentId);
     if (_disposed ||
@@ -69,8 +72,13 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       return null;
     }
     final config = providers.resolveHarnessConfig(agent);
+    if (config.usesDesktop) {
+      return allowDesktop && defaultTargetPlatform == TargetPlatform.linux
+          ? config
+          : null;
+    }
     if (!config.isConfigured ||
-        config.usesManagedHost ||
+        config.usesContainer ||
         OxAppProviders.harnessEndpointOrigin(config.endpoint) == null) {
       return null;
     }
@@ -84,7 +92,7 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
         link.agent != session.agentId) {
       return null;
     }
-    final config = _terminalConfig(link.agent);
+    final config = _terminalConfig(link.agent, allowDesktop: link.nativeAdopted);
     if (config == null ||
         config.memoryBinding != link.binding ||
         config.harness != link.harness ||

@@ -1,4 +1,5 @@
 #include "ox_open_files.h"
+#include "ox_chat_clipboard.h"
 
 #include <deque>
 #include <string>
@@ -34,7 +35,9 @@ static void incoming_call(FlMethodChannel *, FlMethodCall *call,
                           gpointer data) {
   auto &queue = static_cast<OxOpenFiles *>(data)->pending;
   const char *method = fl_method_call_get_name(call);
-  if (g_str_equal(method, "next")) {
+  if (g_str_equal(method, "readChatClipboard")) {
+    ox_chat_clipboard_read(call);
+  } else if (g_str_equal(method, "next")) {
     g_autoptr(FlValue) value = nullptr;
     if (!queue.empty()) {
       const auto &batch = queue.front();

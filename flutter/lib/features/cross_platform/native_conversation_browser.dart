@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
@@ -14,10 +15,14 @@ class OxNativeConversationBrowser extends StatefulWidget {
     required this.cliName,
     required this.chat,
     required this.onBack,
+    this.backLabel = '返回接入方式',
+    this.sourceAvailable,
   });
   final String agentId, cliName;
   final OxChatRuntimeController chat;
   final VoidCallback onBack;
+  final String backLabel;
+  final ValueListenable<bool>? sourceAvailable;
   @override
   State<OxNativeConversationBrowser> createState() => _NativeBrowserState();
 }
@@ -204,6 +209,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
       initialAgentId: chat.activeSession.agentId,
       documents: [prepared.document],
       verifyCopy: () => prepared.verify(call),
+      sourceAvailable: widget.sourceAvailable,
     );
     if (mounted &&
         !call.isCancelled &&
@@ -290,7 +296,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
           Align(
             alignment: Alignment.centerLeft,
             child: OxButton(
-              label: p == null ? '返回接入方式' : '返回会话列表',
+              label: p == null ? widget.backLabel : '返回会话列表',
               icon: Icons.arrow_back,
               tone: OxButtonTone.ghost,
               size: OxButtonSize.compact,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,7 +49,13 @@ void main() {
 
   Future<void> open() async {
     providers = OxAppProviders(
-      harnessService: OxHarnessService.withRoot(dir),
+      harnessService: OxHarnessService.withRoot(
+        dir,
+        transport: OxHarnessTransport(resolveDesktop: (directory) async {
+          expect(directory, cwd);
+          return (endpoint: 'http://127.0.0.1:${host.port}', token: 'local-fixture');
+        }),
+      ),
       persistence: OxPersistenceService(
         filePath: '${dir.path}/state.json',
         vaultClient: SyntheticKeyedVault(),
@@ -1195,6 +1202,28 @@ void main() {
           .every((p) => p.startsWith('/v1/backends/codex/')),
       isTrue,
     );
+  });
+
+  test('本机 Linux 使用原生会话续聊，冷启后保留原 ID', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    providers.upsertAgent(providers.activeAgentById('desk')!.copyWith(
+      harnessEndpoint: oxDesktopHarnessEndpoint,
+      harnessToken: '',
+    ));
+    final owner = await adoptAndOpen();
+    await providers.persistence!.flush(throwOnError: true);
+    chat.dispose();
+    providers.dispose();
+    await open();
+    expect(chat.activeSessionId, owner);
+    expect(chat.nativeHistoryTarget?.native, native);
+    expect(await chat.sendMessageWithActiveConfig('继续查看书目'), isTrue);
+    await waitForTurn(owner);
+    expect(chat.messagesOf(owner).last.text, '电脑继续回复');
+    expect(turns.single['text'], '继续查看书目');
+    expect(turns.single, isNot(contains('history')));
+    expect(paths.where((path) => path == '/v1/sessions'), isEmpty);
   });
 
   test('OpenCode 接入沿用预览目录，要求原模型和 ACP 交互审批回执一致', () async {

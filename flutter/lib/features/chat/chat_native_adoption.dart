@@ -100,7 +100,7 @@ OxImportedTranscript _nativeCopyDocument(
 
 extension OxChatNativeAdoption on OxChatRuntimeController {
   OxHarnessConnectionConfig _nativeConfig(String agentId) {
-    final cfg = _terminalConfig(agentId);
+    final cfg = _terminalConfig(agentId, allowDesktop: true);
     if (cfg == null || !oxBrowsableNativeClis.containsKey(cfg.harness)) {
       throw OxHarnessException('请选择已连接电脑 CLI 的 Agent。');
     }
@@ -161,7 +161,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     final agent = _appProviders?.activeAgentById(agentId);
     void requireSource(OxHarnessCall call) {
       call.throwIfCancelled();
-      final current = _terminalConfig(agentId);
+      final current = _terminalConfig(agentId, allowDesktop: true);
       if (_disposed ||
           revision != _sessionSelectionRevision ||
           current == null ||
@@ -201,7 +201,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     final selected = _appProviders?.currentAgentId;
     bool current() {
       call.throwIfCancelled();
-      final now = _terminalConfig(agentId);
+      final now = _terminalConfig(agentId, allowDesktop: true);
       return !_disposed &&
           _sessionSelectionRevision == revision &&
           _appProviders?.currentAgentId == selected &&

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, Uint8List;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
@@ -15,6 +16,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
+import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -53,6 +56,7 @@ class ChatWorkbenchPage extends StatefulWidget {
     this.onOpenDevices,
     this.onPairDevice,
     this.showTopBar = true,
+    this.chatVisible = true,
     this.focusInputEpoch = 0,
   });
 
@@ -76,6 +80,7 @@ class ChatWorkbenchPage extends StatefulWidget {
   final VoidCallback? onOpenDevices;
   final ValueChanged<String>? onPairDevice;
   final bool showTopBar;
+  final bool chatVisible;
   final int focusInputEpoch;
 
   @override
@@ -98,6 +103,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   String _searchQuery = '';
   bool _composerFocused = false;
   bool _pickingAttachment = false;
+  int _pasteEpoch = 0;
   bool _standaloneTrayOpen = false;
   double _trayHeight = 264.0;
   bool _replacingKeyboard = false;
@@ -230,6 +236,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   void _onRuntimeTick() {
     final sessionId = _runtime.activeSessionId;
+    if (sessionId != _boundSessionId) _pasteEpoch++;
     if (sessionId != _boundSessionId &&
         (_attachmentTrayOpen || _keyboardHandoff != null)) {
       _cancelKeyboardHandoff();
@@ -285,6 +292,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   @override
   void didUpdateWidget(covariant ChatWorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.chatVisible && !widget.chatVisible) _pasteEpoch++;
     if (oldWidget.attachmentTrayOpen != widget.attachmentTrayOpen) {
       oldWidget.attachmentTrayOpen?.removeListener(_handleTrayChange);
       _standaloneTrayOpen =
@@ -397,6 +405,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   void _handleFocusChange() {
     final hasFocus = _inputFocusNode.hasFocus;
+    if (!hasFocus) _pasteEpoch++;
     if (!mounted) return;
     if (_composerFocused != hasFocus || (hasFocus && _attachmentTrayOpen)) {
       setState(() {
@@ -577,6 +586,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   Future<void> _handleSend() async {
+    _pasteEpoch++;
     if (_requestInFlight) return;
     final raw = _inputCtrl.text;
     final session = _runtime.activeSessionId;
@@ -586,6 +596,152 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         _runtime.saveDraft('');
       }
     });
+  }
+
+  bool get _useLinuxPaste =>
+      defaultTargetPlatform == TargetPlatform.linux && Platform.isLinux;
+
+  Future<void> _pasteClipboard(
+    EditableTextState field,
+    SelectionChangedCause cause,
+  ) async {
+    final epoch = _pasteEpoch;
+    final owner = _runtime.activeSession;
+    final agent = owner.agentId;
+    bool current() =>
+        mounted &&
+        field.mounted &&
+        field.widget.focusNode.hasFocus &&
+        widget.chatVisible &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
+        epoch == _pasteEpoch &&
+        identical(owner, _runtime.activeSession) &&
+        _runtime.canReceiveShare(owner) &&
+        owner.agentId == agent &&
+        widget.providers.currentAgentId == agent;
+    if (!current()) return;
+    OxClipboardImage? staged;
+    try {
+      const channel = MethodChannel('orionekox/incoming_share');
+      final data = await channel.invokeMapMethod<Object?, Object?>(
+        'readChatClipboard',
+        OxFilePickerService.maxAttachmentBytes,
+      );
+      if (!current() || data == null) return;
+      if (data['text'] case final String text) {
+        final before = field.textEditingValue;
+        final selection = before.selection;
+        if (text.isEmpty || !selection.isValid) return;
+        final collapsed = before.copyWith(
+          selection: TextSelection.collapsed(offset: selection.end),
+        );
+        field.userUpdateTextEditingValue(
+          collapsed.replaced(selection, text),
+          cause,
+        );
+        field.bringIntoView(field.textEditingValue.selection.extent);
+        return;
+      }
+      final List<OxChatAttachment> files;
+      final id = DateTime.now().microsecondsSinceEpoch.toString();
+      if (data['png'] case final Uint8List bytes) {
+        staged = await OxClipboardImage.stage(
+          bytes,
+          widget.providers.persistence?.filePath,
+        );
+        if (!current()) return;
+        final image = staged;
+        if (_runtime.pendingAttachments.any(
+          (item) =>
+              item.sha256 == image.digest &&
+              item.path.startsWith('${image.file.parent.parent.path}/') &&
+              item.kind == OxAttachmentKind.image &&
+              File(item.path).statSync().size == image.bytes,
+        )) {
+          return;
+        }
+        files = [
+          OxChatAttachment.local(
+            id: 'paste_$id',
+            name: '截图.png',
+            path: image.file.path,
+            bytes: image.bytes,
+            mime: 'image/png',
+            sha256: image.digest,
+          ),
+        ];
+      } else if (data['paths'] is List) {
+        final share = await OxIncomingShare.load({...data, 'id': id});
+        if (!current()) return;
+        if (share.error case final error?) throw FormatException(error);
+        if (!share.hasReadableFiles)
+          throw const FormatException('文件已更改，请重新复制。');
+        files = share.attachments;
+      } else {
+        return;
+      }
+      final error = _runtime.appendLocalAttachments(
+        session: owner,
+        attachments: files,
+        visibleDraft: _inputCtrl.text,
+      );
+      if (error != null) throw FormatException(error);
+      staged = null;
+    } on Exception catch (error) {
+      if (mounted && current()) {
+        OxToast.show(context, switch (error) {
+          FormatException(:final message) => message,
+          PlatformException(:final message?) => message,
+          _ => '粘贴失败，请重新复制或检查存储空间。',
+        });
+      }
+    } finally {
+      try {
+        await staged?.discard();
+      } on FileSystemException {
+        if (current()) OxToast.show(context, '无法清理这次粘贴的临时图片。');
+      }
+    }
+  }
+
+  Widget _pasteMenu(BuildContext context, EditableTextState field) {
+    final items = [...field.contextMenuButtonItems];
+    final paste = ContextMenuButtonItem(
+      type: ContextMenuButtonType.paste,
+      onPressed: () {
+        field.hideToolbar();
+        unawaited(_pasteClipboard(field, SelectionChangedCause.toolbar));
+      },
+    );
+    final index = items.indexWhere(
+      (item) => item.type == ContextMenuButtonType.paste,
+    );
+    if (index < 0) {
+      items.add(paste);
+    } else {
+      items[index] = paste;
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: field.contextMenuAnchors,
+      buttonItems: items,
+    );
+  }
+
+  Widget _composerPasteActions(TextField field) {
+    if (!_useLinuxPaste) return field;
+    return Actions(
+      actions: {
+        PasteTextIntent: CallbackAction<PasteTextIntent>(
+          onInvoke: (intent) {
+            final state = _inputFocusNode.context
+                ?.findAncestorStateOfType<EditableTextState>();
+            if (state != null) unawaited(_pasteClipboard(state, intent.cause));
+            return null;
+          },
+        ),
+      },
+      child: field,
+    );
   }
 
   Future<void> _pickAttachment({bool imagesOnly = false}) async {
@@ -2191,7 +2347,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: TextField(
+            child: _composerPasteActions(TextField(
+              contextMenuBuilder: _useLinuxPaste ? _pasteMenu : const TextField().contextMenuBuilder,
               focusNode: _inputFocusNode,
               controller: _inputCtrl,
               minLines: 1,
@@ -2218,7 +2375,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 11),
               ),
-            ),
+            )),
           ),
           const SizedBox(width: 4),
           Builder(

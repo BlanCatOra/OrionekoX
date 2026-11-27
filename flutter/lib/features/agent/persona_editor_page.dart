@@ -203,14 +203,23 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 if (p == null || agentId == null || picking || saving) return;
                 setSheetState(() => picking = true);
                 try {
-                  final tag = await pickOperitTag(ctx, p, agentId);
-                  if (tag == null ||
+                  final selection = await pickOperitTags(ctx, p, agentId);
+                  if (selection == null ||
                       !ctx.mounted ||
                       ModalRoute.isCurrentOf(ctx) == false) {
                     return;
                   }
-                  if (ctrls.any((c) => c.text.isNotEmpty) ||
-                      category != '自定义') {
+                  final hasDraft =
+                      ctrls.any((c) => c.text.isNotEmpty) || category != '自定义';
+                  if (selection.savedCount > 0) {
+                    if (!hasDraft) Navigator.of(ctx).pop();
+                    if (mounted) {
+                      OxToast.show(context, '已导入 ${selection.savedCount} 个标签');
+                    }
+                    return;
+                  }
+                  final tag = selection.tag!;
+                  if (hasDraft) {
                     final accepted = await OxDialog.confirm(
                       ctx,
                       title: '替换当前模块草稿？',

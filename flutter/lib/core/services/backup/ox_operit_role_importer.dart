@@ -300,12 +300,21 @@ class OxOperitRoleImporter {
     final records = _readLibraryRecords(root);
     collect(records);
     if (root is Map) collect(root['promptTags']);
+    final ordered = <String>{};
     for (final card
         in (records ?? _readEntries(root) ?? const []).whereType<Map>()) {
       collect(card['attachedTags']);
+      final bindings = _readPreferenceIds(card['attachedTagIds']);
+      final ids = bindings != null && bindings.isNotEmpty
+          ? bindings.whereType<String>()
+          : _readTags(card['attachedTags']).keys;
+      for (final id in ids) {
+        ordered.add('$_tagPrefix$id');
+      }
     }
     if (modules.isEmpty) throw const FormatException('文件中没有带正文的 Operit 标签');
-    return modules.values.toList(growable: false);
+    ordered.addAll(modules.keys);
+    return [for (final id in ordered) ?modules[id]];
   }
 
   static OxPromptModule? _tagModule(String id, Map<String, dynamic>? tag) {

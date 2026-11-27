@@ -100,6 +100,18 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     visibleDraft: visibleDraft,
   );
 
+  String? appendLocalAttachments({
+    required OxChatSessionMeta session,
+    required List<OxChatAttachment> attachments,
+    required String visibleDraft,
+  }) => _appendShare(
+    session: session,
+    agent: session.agentId,
+    text: '',
+    attachments: attachments,
+    visibleDraft: visibleDraft,
+  );
+
   String? _appendShare({
     required OxChatSessionMeta session,
     required String agent,

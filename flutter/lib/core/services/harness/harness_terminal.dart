@@ -113,6 +113,14 @@ class OxHarnessTerminalPreview {
   static bool isTerminalOwner(String owner) => owner.startsWith('s_terminal_');
 
   static String ownerFor(OxHarnessConnectionConfig config, String bridge) {
+    if (bridge.length != 20 ||
+        !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
+      throw OxHarnessException('请输入终端显示的 oxs_ 会话 ID。');
+    }
+    if (config.usesDesktop) {
+      final key = OxHarnessDigest.sha256Hex(jsonEncode([config.bindingEndpoint, bridge]));
+      return 's_terminal_$key';
+    }
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
         config.usesManagedHost ||
@@ -127,10 +135,6 @@ class OxHarnessTerminalPreview {
         uri.port > 65535 ||
         config.authHeaders().values.every((value) => value.trim().isEmpty)) {
       throw OxHarnessException('请先选择已保存并配置鉴权的远端 Host。');
-    }
-    if (bridge.length != 20 ||
-        !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
-      throw OxHarnessException('请输入终端显示的 oxs_ 会话 ID。');
     }
     return 's_terminal_${OxHarnessDigest.sha256Hex(jsonEncode(['${uri.origin}${uri.path}', bridge]))}';
   }

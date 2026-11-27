@@ -7,11 +7,12 @@ extension OxNativeSessionTransport on OxHarnessTransport {
     Map<String, String> fields, {
     required OxHarnessCall call,
   }) async {
-    if (config.usesManagedHost ||
+    if (config.usesContainer ||
         !config.isConfigured ||
         !oxBrowsableNativeClis.containsKey(config.harness) ||
-        config.authHeaders().values.every((value) => value.trim().isEmpty)) {
-      throw OxHarnessException('请选择已配置鉴权的远端 CLI。');
+        (!config.usesDesktop &&
+            config.authHeaders().values.every((value) => value.trim().isEmpty))) {
+      throw OxHarnessException('请选择本机 CLI 或已配置鉴权的远端 CLI。');
     }
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -21,7 +22,8 @@ extension OxNativeSessionTransport on OxHarnessTransport {
         '/v1/backends/${config.harness}/native-sessions/$action',
         'POST',
         requestReadTimeout,
-        body: {'cwd': config.cwd, ...fields},
+        // 本机 Host 按 Agent 的项目启动，空 cwd 取已验证的项目根目录。
+        body: {...fields, 'cwd': config.usesDesktop ? '' : fields['cwd'] ?? config.cwd},
         call: call,
         followRedirects: false,
       );

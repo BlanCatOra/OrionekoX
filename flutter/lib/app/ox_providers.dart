@@ -4043,11 +4043,21 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   Future<bool> addAgentPromptModule(String agentId, OxPromptModule module) =>
-      _changePromptModules(
-        agentId,
-        (modules) =>
-            modules.any((m) => m.id == module.id) ? null : [...modules, module],
-      );
+      addAgentPromptModules(agentId, [module]);
+
+  Future<bool> addAgentPromptModules(
+    String agentId,
+    List<OxPromptModule> selected, {
+    bool Function()? canCommit,
+  }) {
+    final batch = List.of(selected, growable: false);
+    return _changePromptModules(agentId, (modules) {
+      if (canCommit?.call() == false) return null;
+      final ids = modules.map((m) => m.id).toSet();
+      if (batch.isEmpty || batch.any((m) => !ids.add(m.id))) return null;
+      return [...modules, ...batch];
+    });
+  }
 
   Future<bool> saveAgentPromptModule(
     String agentId,

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -145,6 +146,52 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     await expectLater(second.resolve(project.path), throwsA(isA<OxHarnessException>()));
     await host.close();
     expect(Uri.parse((await second.resolve(project.path)).endpoint).hasPort, isTrue);
+  }, skip: !Platform.isLinux);
+
+  test('本机 CLI 浏览只读取当前项目，空目录使用 Host 工作区', () async {
+    final cli = File('${bin.path}/pi');
+    await cli.writeAsString('#!/bin/sh\nexit 0\n');
+    await Process.run('chmod', ['700', cli.path]);
+    final workspace = await host.projectDirectory('');
+    final bucket = workspace.substring(1).replaceAll('/', '-');
+    final history = await Directory('${root.path}/.pi/agent/sessions/--$bucket--')
+        .create(recursive: true);
+    final file = File('${history.path}/example.jsonl');
+    final original = [
+      {'type': 'session', 'version': 3, 'cwd': workspace, 'id': 'catalog'},
+      {
+        'type': 'message', 'id': 'q1', 'parentId': null,
+        'message': {'role': 'user', 'content': '下一次观测什么时候开始？'},
+      },
+      {
+        'type': 'message', 'id': 'a1', 'parentId': 'q1',
+        'message': {'role': 'assistant', 'content': '周日傍晚。'},
+      },
+    ].map(jsonEncode).join('\n');
+    await file.writeAsString('$original\n');
+    final service = OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(resolveDesktop: host.resolve),
+    );
+    const config = OxHarnessConnectionConfig(
+      harness: 'pi',
+      endpoint: oxDesktopHarnessEndpoint,
+    );
+    final page = await service.listNativeSessions(config, call: OxHarnessCall());
+    expect(page.cwd, workspace);
+    final entry = page.entries.single;
+    expect(entry.id, 'catalog');
+    final preview = await service.previewNativeSession(
+      config, entry, cwd: page.cwd, agentId: 'observatory', call: OxHarnessCall(),
+    );
+    expect(preview.messages.map((row) => row.text), ['下一次观测什么时候开始？', '周日傍晚。']);
+    expect(preview.canAdopt, isFalse);
+    final other = await service.listNativeSessions(
+      config.copyWith(cwd: project.path), cwd: workspace, call: OxHarnessCall(),
+    );
+    expect(other.cwd, project.path);
+    expect(other.entries, isEmpty);
+    expect(await file.readAsString(), '$original\n');
   }, skip: !Platform.isLinux);
 
   test('拒绝不存在的目录，修正后可继续启动', () async {
