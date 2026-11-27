@@ -47,7 +47,12 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
     _managingBook = true;
     try {
       final app = providers!;
-      await manageStandaloneBook(context, app, owner, stillHere: () =>
+      final current = app.activeAgentById(owner.id);
+      if (current == null || !current.sameBookSource(owner)) {
+        OxToast.show(context, '角色书资料已更改，请重新打开。');
+        return;
+      }
+      await manageStandaloneBook(context, app, current, stillHere: () =>
           mounted && (widget.agentId ?? app.currentAgentId) == owner.id &&
           app.activeAgentById(owner.id) != null);
     } finally {
