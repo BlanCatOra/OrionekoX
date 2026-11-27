@@ -112,6 +112,11 @@ void main() {
 
     testWidgets('claude 显示连接状态卡片', (tester) async {
       await pumpFor(tester, 'claude');
+      await tester.dragUntilVisible(
+        find.text('连接状态'),
+        find.byType(ListView),
+        const Offset(0, -300),
+      );
       expect(find.text('连接状态'), findsWidgets);
     });
   });

@@ -88,6 +88,11 @@ class OxHarnessService {
 
   final _pendingHealth = <String, Future<OxHarnessHealthResult>>{};
 
+  Future<List<String>?> installedBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+  }) => _transport.installedBackends(config, call: call);
+
   /// 返回当前连接正在进行的健康检查，供连接页随草稿切换。
   Future<OxHarnessHealthResult>? pendingHealth(OxHarnessConnectionConfig config) =>
       _pendingHealth[config.memoryBinding];

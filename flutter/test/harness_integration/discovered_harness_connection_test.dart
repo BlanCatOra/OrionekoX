@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -25,6 +27,24 @@ class _Discovery extends OxDeviceDiscoveryService {
 
 class _Transport extends OxHarnessTransport {
   final probes = <OxHarnessConnectionConfig>[];
+  final inventories =
+      <
+        ({
+          OxHarnessConnectionConfig config,
+          OxHarnessCall? call,
+          Completer<List<String>?> reply,
+        })
+      >[];
+
+  @override
+  Future<List<String>?> installedBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+  }) {
+    final reply = Completer<List<String>?>();
+    inventories.add((config: config, call: call, reply: reply));
+    return reply.future;
+  }
 
   @override
   Future<OxHarnessHealthResult> health(
@@ -159,7 +179,7 @@ void main() {
   }
 
   for (final overview in [true, false]) {
-    testWidgets('${overview ? '设备首页' : '局域网发现页'}手动配置需先选择 CLI，取消丢弃目标和鉴权', (
+    testWidgets('${overview ? '设备首页' : '局域网发现页'}可先输入地址和鉴权，手动选择后取消丢弃草稿', (
       tester,
     ) async {
       providers.upsertAgent(_agent.copyWith(harness: 'api'));
@@ -176,11 +196,12 @@ void main() {
         (w) => w is OxButton && w.label == '保存',
       );
       expect(tester.widget<OxButton>(save.first).onPressed, isNull);
-      await tap(tester, 'Codex');
-      expect(tester.widget<OxButton>(save.first).onPressed, isNull);
       expect(textOf(tester, '桥接地址'), isEmpty);
       await enter(tester, '桥接地址', 'https://desk.example');
       await enter(tester, '访问令牌 (token)', 'new-sample-token');
+      expect(tester.widget<OxButton>(save.first).onPressed, isNull);
+      await tap(tester, '手动选择 CLI');
+      await tap(tester, 'Codex');
       expect(tester.widget<OxButton>(save.first).onPressed, isNotNull);
       await tap(tester, '取消');
       expect(find.byType(HarnessConnectionPage), findsNothing);
@@ -224,13 +245,96 @@ void main() {
     expect(find.textContaining(_endpoint), findsOneWidget);
     expect(transport.probes, isEmpty);
     providers.setAgent(other.id);
-    await tap(tester, 'Codex');
     expect(textOf(tester, '桥接地址'), _endpoint);
     await enter(tester, '访问令牌 (token)', 'sample-new-token');
+    await tester.tap(find.text('读取已安装 CLI'));
+    await tester.pump();
+    final inventory = transport.inventories.single;
+    expect(inventory.config.endpoint, _endpoint);
+    expect(inventory.config.token, 'sample-new-token');
+    expect(inventory.config.harness, 'api');
+    inventory.reply.complete(['codex', 'pi']);
+    await tester.pumpAndSettle();
+    expect(find.text('OpenCode'), findsNothing);
+    await tap(tester, 'Codex');
+    expect(providers.resolveAgent(_agent.id).harness, 'api');
     await tap(tester, '保存');
     expect(providers.resolveAgent(_agent.id).harness, 'codex');
     expect(providers.resolveAgent(_agent.id).harnessToken, 'sample-new-token');
     expect(providers.currentAgent.harnessEndpoint, other.harnessEndpoint);
+    expect(transport.probes, isEmpty);
+  });
+
+  testWidgets('清单迟到时只显示当前凭据的结果，旧主机可手选并重试', (tester) async {
+    providers.upsertAgent(_agent.copyWith(harness: 'api'));
+    await pump(
+      tester,
+      HarnessConnectionPage(
+        providers: providers,
+        agentId: _agent.id,
+        remoteEndpointDraft: 'https://a.example',
+      ),
+    );
+    Future<void> read() async {
+      final button = find.text('读取已安装 CLI');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+    }
+
+    await read();
+    await enter(tester, '桥接地址', 'https://b.example');
+    await read();
+    await enter(tester, '访问令牌 (token)', 'updated-credential');
+    await read();
+    final pending = transport.inventories;
+    expect(pending[0].call!.isCancelled, isTrue);
+    expect(pending[1].call!.isCancelled, isTrue);
+    expect(pending[2].config.token, 'updated-credential');
+    pending[2].reply.complete(['pi']);
+    pending[1].reply.complete(null);
+    pending[0].reply.complete(['codex']);
+    await tester.pumpAndSettle();
+    expect(find.text('Pi'), findsOneWidget);
+    expect(find.text('Codex'), findsNothing);
+    expect(find.textContaining('未提供 CLI 清单'), findsNothing);
+    await read();
+    pending.last.reply.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请手动选择'), findsOneWidget);
+    await tap(tester, 'Codex');
+    expect(providers.currentAgent.harness, 'api');
+    await read();
+    await tap(tester, '取消');
+    expect(pending.last.call!.isCancelled, isTrue);
+    pending.last.reply.complete(['opencode']);
+    await tester.pumpAndSettle();
+    expect(find.text('OpenCode'), findsNothing);
+    expect(providers.currentAgent.harness, 'api');
+    expect(transport.probes, isEmpty);
+  });
+
+  testWidgets('Agent 设置先选本机 Ubuntu，清单为空时保留原接入方式', (tester) async {
+    providers.upsertAgent(_agent.copyWith(harness: 'api'));
+    await pump(
+      tester,
+      HarnessConnectionPage(providers: providers, agentId: _agent.id),
+    );
+    await tap(tester, '本机 Ubuntu');
+    expect(find.text('桥接地址'), findsNothing);
+    await tester.tap(find.text('读取已安装 CLI'));
+    await tester.pump();
+    final request = transport.inventories.single;
+    expect(request.config.usesContainer, isTrue);
+    expect(request.config.token, isEmpty);
+    expect(request.config.harness, 'api');
+    request.reply.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.text('主机上未找到支持的 CLI。'), findsOneWidget);
+    expect(find.text('测试连接'), findsNothing);
+    expect(providers.currentAgent.harnessEndpoint, _agent.harnessEndpoint);
+    await tap(tester, '取消');
+    expect(providers.currentAgent.harness, 'api');
     expect(transport.probes, isEmpty);
   });
 

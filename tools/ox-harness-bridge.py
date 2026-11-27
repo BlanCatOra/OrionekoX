@@ -4,6 +4,7 @@
 The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
+    GET    /v1/backends                 installed CLI identifiers from PATH
     GET    /v1/health                   optional X-Ox-Health-Harness selects one backend
     POST   /v1/sessions                 {harness, cwd, model, agent, system}
     GET    /v1/sessions/<id>
@@ -53,7 +54,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.11"
+BRIDGE_VERSION = "0.61.12"
 PROTOCOL_VERSION = 1
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
@@ -2333,6 +2334,18 @@ CAPABILITIES = {
 }
 
 
+def installed_backends() -> list[str]:
+    installed = []
+    for harness in HARNESSES:
+        if harness in ("fake", "generic"):
+            continue
+        binary = CLI_TEMPLATES.get(harness, {}).get("binary", harness)
+        path = shutil.which(binary)
+        if path and os.path.isfile(path):
+            installed.append(harness)
+    return installed
+
+
 def harness_status(enable_fake: bool, selected: str | None = None) -> dict:
     out = {}
     for harness in HARNESSES:
@@ -3069,6 +3082,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(409, {"ok": False, "error": str(exc)})
             return
 
+        if self.path == "/v1/backends":
+            if not self.authorized():
+                self.send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            self.send_json(200, {"ok": True, "backends": installed_backends()})
+            return
         if self.path == "/v1/health":
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})

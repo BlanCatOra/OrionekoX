@@ -1,10 +1,12 @@
 # 连接 CLI 助手
 
-在 Agent 的 Harness 设置里选择后端。OrionekoX 会将这条对话的消息发给该后端，并在聊天里显示回复和工具事件。
+在 Agent 的「Harness 连接」里先选「远端主机」或「本机 Ubuntu」。远端可以填写地址和令牌，或粘贴连接码。点「读取已安装 CLI」，选择后端，再点「测试连接」和「保存」。OrionekoX 会将聊天消息发给保存的后端，并显示回复和工具事件。
+
+Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。
 
 ## 本机 Ubuntu
 
-在 Agent 的 Harness 设置选择后端和「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
+在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
 App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
 
@@ -181,7 +183,7 @@ python3 -m venv .venv
 
 Ox Host 0.61.10 起支持 `--advertise-lan`。桥接在所选网卡发布 `_ox-harness._tcp.local.`，使用监听地址和实际端口为实例命名。同一台电脑上的多个桥接可以分别发现。默认端口是 `8765`，使用 `--port 0` 时由系统分配。按 Ctrl+C 停止桥接会撤销公告。[python-zeroconf](https://github.com/python-zeroconf/python-zeroconf)
 
-在手机「局域网发现」点「扫描局域网」，选中主机后点「配置连接」。核对地址，填入电脑用 `--print-token` 显示的桥接令牌，测试连接并保存。若扫描结果为空，请检查 Wi-Fi 是否允许设备互访、电脑防火墙是否允许该网卡的 mDNS 流量（UDP 5353）。连接测试还需要放行所选的 TCP 端口。
+在手机「局域网发现」点「扫描局域网」，选中主机后点「配置连接」。核对地址，填入电脑用 `--print-token` 显示的桥接令牌，读取并选择已安装的 CLI，再测试连接和保存。若扫描结果为空，请检查 Wi-Fi 是否允许设备互访、电脑防火墙是否允许该网卡的 mDNS 流量（UDP 5353）。连接测试还需要放行所选的 TCP 端口。
 
 ## 远端轮次恢复
 

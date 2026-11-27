@@ -73,6 +73,9 @@ class _FakeBridge {
   /// 是否返回 401。
   bool rejectAuth = false;
 
+  int backendListStatus = 404;
+  List<Object> backendList = [];
+
   /// 上传回执是否故意不一致。
   bool corruptUploadReceipt = false;
 
@@ -94,6 +97,7 @@ class _FakeBridge {
       headers: <String, String>{
         for (final name in <String>[
           'authorization',
+          'x-inventory-key',
           'accept',
           'content-type',
           'x-ox-health-harness',
@@ -116,6 +120,13 @@ class _FakeBridge {
     }
 
     final path = request.uri.path;
+    if (path == '/v1/backends') {
+      if (backendListStatus == 302) {
+        request.response.headers.set(HttpHeaders.locationHeader, '/v1/health');
+      }
+      _json(request, backendListStatus, {'ok': true, 'backends': backendList});
+      return;
+    }
     if (path == '/v1/health' && !request.uri.hasQuery) {
       _json(request, 200, <String, dynamic>{
         'ok': true,
@@ -399,6 +410,97 @@ void main() {
         token: token,
         cwd: '/work',
       );
+
+  group('CLI 清单', () {
+    test('复用自定义鉴权，只接受已知的 CLI 标识', () async {
+      bridge.backendListStatus = 200;
+      bridge.backendList = ['pi', 'fake', 'codex', 'pi', 'generic', 'unknown'];
+      final config = configFor().copyWith(
+        harness: 'api',
+        authType: 'custom',
+        customHeaders: {'X-Inventory-Key': 'fixture'},
+      );
+      expect(await OxHarnessTransport().installedBackends(config), [
+        'codex',
+        'pi',
+      ]);
+      final request = bridge.requests.single;
+      expect(request.path, '/v1/backends');
+      expect(request.headers['x-inventory-key'], 'fixture');
+      expect(request.headers['x-ox-health-harness'], isNull);
+      expect(request.headers['authorization'], isNull);
+    });
+
+    test('旧主机、鉴权失败、异常响应和重定向分别处理', () async {
+      final transport = OxHarnessTransport();
+      expect(await transport.installedBackends(configFor()), isNull);
+      bridge.rejectAuth = true;
+      await expectLater(
+        transport.installedBackends(configFor()),
+        throwsA(
+          isA<OxHarnessException>().having(
+            (e) => e.message,
+            '鉴权',
+            contains('401'),
+          ),
+        ),
+      );
+      bridge.rejectAuth = false;
+      bridge.backendListStatus = 302;
+      await expectLater(
+        transport.installedBackends(configFor()),
+        throwsA(
+          isA<OxHarnessException>().having(
+            (e) => e.message,
+            '重定向',
+            contains('302'),
+          ),
+        ),
+      );
+      bridge.backendListStatus = 200;
+      bridge.backendList = [42];
+      await expectLater(
+        transport.installedBackends(configFor()),
+        throwsA(
+          isA<OxHarnessException>().having(
+            (e) => e.message,
+            '清单',
+            contains('格式无效'),
+          ),
+        ),
+      );
+      expect(bridge.requests.map((r) => r.path), everyElement('/v1/backends'));
+    });
+
+    test('本机 Ubuntu 在每次读取时解析回环地址，只发送容器令牌', () async {
+      final restarted = await _FakeBridge.start();
+      addTearDown(restarted.close);
+      final hosts = [bridge, restarted];
+      for (final host in hosts) {
+        host.backendListStatus = 200;
+      }
+      restarted.backendList = ['pi'];
+      var n = 0;
+      final transport = OxHarnessTransport(
+        resolveContainer: () async =>
+            (endpoint: hosts[n++].baseUrl, token: 'local-token'),
+      );
+      final config = configFor().copyWith(
+        harness: 'api',
+        endpoint: oxContainerHarnessEndpoint,
+        authType: 'custom',
+        keyPool: ['remote-token'],
+        customHeaders: {'X-Inventory-Key': 'remote'},
+      );
+      expect(await transport.installedBackends(config), isEmpty);
+      expect(await transport.installedBackends(config), ['pi']);
+      for (final host in hosts) {
+        final headers = host.requests.single.headers;
+        expect(headers['authorization'], 'Bearer local-token');
+        expect(headers['x-inventory-key'], isNull);
+      }
+    });
+  });
 
   group('健康探测', () {
     test('桥接明确关闭 compact 时不展示压缩能力', () {

@@ -1039,6 +1039,35 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sid), key)["path"], str(flat))
         self.assertFalse((flat.parent / key).exists())
 
+    def test_installed_backends_require_auth_and_only_list_executables(self):
+        with mock.patch.object(bridge, "installed_backends") as inventory:
+            for auth in ("", "Bearer wrong"):
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    self.request("GET", "/v1/backends", headers={"Authorization": auth})
+                self.assertEqual(rejected.exception.code, 401)
+                rejected.exception.close()
+            inventory.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, {"PATH": directory}), \
+                mock.patch.object(bridge.subprocess, "Popen") as launch:
+            root = Path(directory)
+            suffix = ".exe" if os.name == "nt" else ""
+            for name in ("codex", "hermes", "generic", "fake", "unrelated"):
+                command = root / (name + suffix)
+                command.touch()
+                command.chmod(0o755)
+            (root / ("pi" + suffix)).mkdir()
+            if os.name != "nt":
+                (root / "opencode").touch(mode=0o600)
+            code, result = self.request("GET", "/v1/backends")
+            self.assertEqual(code, 200)
+            self.assertEqual(result, {"ok": True, "backends": ["hermes", "codex"]})
+            for name in ("hermes", "codex"):
+                (root / (name + suffix)).unlink()
+            self.assertEqual(self.request("GET", "/v1/backends")[1]["backends"], [])
+            launch.assert_not_called()
+
     def test_health_requires_token(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("GET", "/v1/health", token="wrong")

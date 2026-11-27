@@ -118,6 +118,50 @@ class OxHarnessTransport {
 
   static const int _maxBodyBytes = 1000000;
 
+  /// 读取主机 PATH 中的 CLI 标识。旧主机缺少清单接口时返回 null。
+  Future<List<String>?> installedBackends(
+    OxHarnessConnectionConfig config, {
+    OxHarnessCall? call,
+  }) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/backends',
+        'GET',
+        healthReadTimeout,
+        call: call,
+        followRedirects: false,
+      );
+      final status = response.statusCode;
+      if (status == 404 || status == 405 || status == 501) return null;
+      if (status == 401 || status == 403) {
+        throw OxHarnessException('主机拒绝访问，请检查鉴权设置（HTTP $status）。');
+      }
+      if (status != 200) throw OxHarnessException('读取 CLI 清单失败（HTTP $status）。');
+      final raw = await _readAll(response, healthReadTimeout, call: call);
+      final body = jsonDecode(raw);
+      if (body is! Map || body['ok'] != true || body['backends'] is! List) {
+        throw const FormatException();
+      }
+      final ids = body['backends'] as List;
+      if (ids.any((id) => id is! String)) throw const FormatException();
+      return [
+        for (final id in oxHarnessBridgeBackends)
+          if (id != 'fake' && id != 'generic' && ids.contains(id)) id,
+      ];
+    } on OxHarnessException {
+      rethrow;
+    } on FormatException {
+      throw OxHarnessException('主机返回的 CLI 清单格式无效。');
+    } catch (error) {
+      throw OxHarnessException(_describe(error));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// 探测桥接，并把这次握手实际谈成的能力一起交回。
   Future<OxHarnessHealthResult> health(
     OxHarnessConnectionConfig config, {
