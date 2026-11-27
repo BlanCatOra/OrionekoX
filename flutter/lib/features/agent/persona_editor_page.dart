@@ -1,6 +1,9 @@
 import 'dart:async' show unawaited;
 
 import 'package:orionekox/features/agent/writing_style_sheet.dart';
+import 'package:orionekox/features/agent/operit_tag_picker.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/features/agent/prompt_profiles_page.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -119,7 +122,8 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
         ? const <String>['{{assistant_name}}', '{{user_nickname}}']
         : widget.providers!.promptVariablesForAgent(agent).keys;
     var category = existing?.category ?? '自定义';
-    var saving = false;
+    var saving = false, picking = false, enableImported = true;
+    String? importedId;
     await OxSheet.show<void>(
       context,
       title: existing != null
@@ -145,21 +149,43 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
               final sp = t.spacing;
+              final usesRoleVariables =
+                  importedId != null ||
+                  (existing != null &&
+                      OxOperitRoleImporter.isImportedModule(existing.id));
+              final availableVariables = usesRoleVariables
+                  ? const ['{{char}}', '{{user}}']
+                  : variables;
               Future<void> submit(
                 OxPromptModule module, {
                 bool remove = false,
               }) async {
-                if (saving) return;
+                if (saving || picking) return;
                 setSheetState(() => saving = true);
-                final saved = await _writeModule(
-                  module,
-                  agentId: agentId,
-                  remove: remove,
-                );
+                final saved = importedId != null && agentId != null
+                    ? await widget.providers!.addAgentPromptModule(
+                        agentId,
+                        module,
+                      )
+                    : await _writeModule(
+                        module,
+                        agentId: agentId,
+                        remove: remove,
+                      );
                 if (!ctx.mounted) return;
                 if (!saved) {
                   setSheetState(() => saving = false);
-                  OxToast.show(ctx, '无法保存提示词模块，请重试');
+                  final exists =
+                      importedId != null &&
+                      widget.providers
+                              ?.activeAgentById(agentId!)
+                              ?.promptModules
+                              .any((m) => m.id == importedId) ==
+                          true;
+                  OxToast.show(
+                    ctx,
+                    exists ? '此标签已添加，已有模块已保留' : '无法保存提示词模块，请重试',
+                  );
                   return;
                 }
                 Navigator.of(ctx).pop();
@@ -172,6 +198,53 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                 }
               }
 
+              Future<void> importTag() async {
+                final p = widget.providers;
+                if (p == null || agentId == null || picking || saving) return;
+                setSheetState(() => picking = true);
+                try {
+                  final tag = await pickOperitTag(ctx, p, agentId);
+                  if (tag == null ||
+                      !ctx.mounted ||
+                      ModalRoute.isCurrentOf(ctx) == false) {
+                    return;
+                  }
+                  if (ctrls.any((c) => c.text.isNotEmpty) ||
+                      category != '自定义') {
+                    final accepted = await OxDialog.confirm(
+                      ctx,
+                      title: '替换当前模块草稿？',
+                      message: '所选标签将填入编辑器。',
+                      confirmLabel: '替换草稿',
+                    );
+                    if (!accepted ||
+                        !ctx.mounted ||
+                        ModalRoute.isCurrentOf(ctx) == false) {
+                      return;
+                    }
+                  }
+                  setSheetState(() {
+                    importedId = tag.id;
+                    enableImported = true;
+                    categories.add(tag.category);
+                    category = tag.category;
+                    titleCtrl.text = tag.title;
+                    contentCtrl.text = tag.content;
+                    descriptionCtrl.text = tag.description;
+                    budgetCtrl.clear();
+                  });
+                } on Exception catch (error) {
+                  if (ctx.mounted && ModalRoute.isCurrentOf(ctx) != false) {
+                    OxToast.show(
+                      ctx,
+                      error is FormatException ? error.message : '无法读取标签文件',
+                    );
+                  }
+                } finally {
+                  if (ctx.mounted) setSheetState(() => picking = false);
+                }
+              }
+
               return ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 460),
                 child: SingleChildScrollView(
@@ -179,6 +252,19 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (existing == null &&
+                          agentId != null &&
+                          widget.providers != null &&
+                          OxWorkspaceDocuments.supported)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: OxButton(
+                            label: '从 Operit 标签导入',
+                            tone: OxButtonTone.ghost,
+                            size: OxButtonSize.compact,
+                            onPressed: picking || saving ? null : importTag,
+                          ),
+                        ),
                       OxTextField(
                         label: '模块名称',
                         hint: '例如：代码评审规范、写作风格资料',
@@ -200,7 +286,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
-                        children: variables
+                        children: availableVariables
                             .map(
                               (token) => OxButton(
                                 label: '+ $token',
@@ -233,6 +319,17 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                         controller: budgetCtrl,
                         keyboardType: TextInputType.number,
                       ),
+                      if (importedId != null)
+                        OxListTile(
+                          title: '保存后启用',
+                          showChevron: false,
+                          trailing: OxSwitch(
+                            value: enableImported,
+                            semanticLabel: '保存后启用',
+                            onChanged: (value) =>
+                                setSheetState(() => enableImported = value),
+                          ),
+                        ),
                       SizedBox(height: sp.md),
                       Row(
                         children: [
@@ -251,7 +348,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                             child: OxButton(
                               label: '保存模块',
                               expanded: true,
-                              onPressed: saving
+                              onPressed: saving || picking
                                   ? null
                                   : () {
                                       final title = titleCtrl.text.trim();
@@ -273,14 +370,20 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                                           OxPromptModule(
                                             tokenBudget: limit,
                                             id:
+                                                importedId ??
                                                 existing?.id ??
                                                 'mod_custom_${DateTime.now().millisecondsSinceEpoch}',
                                             title: title,
                                             category: category,
-                                            content: content,
-                                            description: descriptionCtrl.text
-                                                .trim(),
-                                            enabled: existing?.enabled ?? true,
+                                            content: importedId == null
+                                                ? content
+                                                : contentCtrl.text,
+                                            description: importedId == null
+                                                ? descriptionCtrl.text.trim()
+                                                : descriptionCtrl.text,
+                                            enabled:
+                                                existing?.enabled ??
+                                                enableImported,
                                             builtIn: existing?.builtIn ?? false,
                                           ),
                                         ),

@@ -263,6 +263,69 @@ class OxOperitRoleImporter {
     );
   }
 
+  /// 读取可独立加入现有 Agent 的标签，包括角色卡内嵌的标签。
+  static List<OxPromptModule> parsePromptTags(String document) {
+    if (document.length > _maxImportedCharacters ||
+        utf8.encode(document).length > _maxImportedCharacters) {
+      throw const FormatException('标签文件超过 4 MiB');
+    }
+    final Object? root;
+    try {
+      root = jsonDecode(
+        document.startsWith('\uFEFF') ? document.substring(1) : document,
+      );
+    } on FormatException {
+      throw const FormatException('标签文件包含无效的 JSON');
+    }
+    final modules = <String, OxPromptModule>{};
+    void collect(Object? values) {
+      if (values is! Iterable) return;
+      for (final value in values.whereType<Map<String, dynamic>>()) {
+        final id = value['id'];
+        if (id is! String || id.trim().isEmpty) continue;
+        final tag = _tagModule(id, value);
+        if (tag == null) continue;
+        final old = modules[tag.id];
+        if (old != null &&
+            (old.title != tag.title ||
+                old.content != tag.content ||
+                old.description != tag.description ||
+                old.category != tag.category)) {
+          throw FormatException('标签「${tag.title}」有多个版本，请选择单独的标签库');
+        }
+        modules[tag.id] = tag;
+      }
+    }
+
+    final records = _readLibraryRecords(root);
+    collect(records);
+    if (root is Map) collect(root['promptTags']);
+    for (final card
+        in (records ?? _readEntries(root) ?? const []).whereType<Map>()) {
+      collect(card['attachedTags']);
+    }
+    if (modules.isEmpty) throw const FormatException('文件中没有带正文的 Operit 标签');
+    return modules.values.toList(growable: false);
+  }
+
+  static OxPromptModule? _tagModule(String id, Map<String, dynamic>? tag) {
+    final title = tag?['name'], content = tag?['promptContent'];
+    if (title is! String ||
+        title.trim().isEmpty ||
+        content is! String ||
+        content.trim().isEmpty) {
+      return null;
+    }
+    final description = tag?['description'], category = tag?['tagType'];
+    return OxPromptModule(
+      id: '$_tagPrefix$id',
+      title: title,
+      content: content,
+      category: category is String && category.isNotEmpty ? category : '自定义',
+      description: description is String ? description : '',
+    );
+  }
+
   static List<OxPromptModule> _promptModules(
     Map<String, dynamic> card,
     Map<String, Map<String, dynamic>> exportedTags,
@@ -277,27 +340,8 @@ class OxOperitRoleImporter {
     final modules = <OxPromptModule>[];
     for (final id in ids) {
       final tag = embedded[id] ?? exportedTags[id];
-      final title = tag?['name'];
-      final content = tag?['promptContent'];
-      if (title is! String ||
-          title.trim().isEmpty ||
-          content is! String ||
-          content.trim().isEmpty) {
-        continue;
-      }
-      final description = tag?['description'];
-      final category = tag?['tagType'];
-      modules.add(
-        OxPromptModule(
-          id: '$_tagPrefix$id',
-          title: title,
-          content: content,
-          category: category is String && category.isNotEmpty
-              ? category
-              : '自定义',
-          description: description is String ? description : '',
-        ),
-      );
+      final module = _tagModule(id, tag);
+      if (module != null) modules.add(module);
     }
     return modules;
   }

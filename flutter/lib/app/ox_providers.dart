@@ -4028,6 +4028,13 @@ class OxAppProviders extends ChangeNotifier {
     );
   }
 
+  Future<bool> addAgentPromptModule(String agentId, OxPromptModule module) =>
+      _changePromptModules(
+        agentId,
+        (modules) =>
+            modules.any((m) => m.id == module.id) ? null : [...modules, module],
+      );
+
   Future<bool> saveAgentPromptModule(
     String agentId,
     OxPromptModule module, {

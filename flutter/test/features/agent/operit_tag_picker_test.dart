@@ -1,0 +1,295 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/persona_editor_page.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+
+import '../../data_migration/synthetic_keyed_vault.dart';
+import '../chat/reply_split_page_test.dart' show wrap;
+
+class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+const tag = {
+  'name': '校订条目',
+  'description': '参考手册',
+  'tagType': '资料',
+  'promptContent': 'TAG {{char}} TAG_TAIL',
+};
+const extras = {'name': '未选择的条目', 'promptContent': 'UNSELECTED_TAG'};
+const library = {
+  '__operit_preferences_schema_version': 2,
+  'record_note': tag,
+  'record_extra': extras,
+};
+const picker = MethodChannel('orionekox/file_picker');
+
+Finder field(String name) => find.descendant(
+  of: find.widgetWithText(OxTextField, name),
+  matching: find.byType(EditableText),
+);
+Future<void> tap(WidgetTester tester, String label) async {
+  final item = find.text(label).last;
+  await tester.ensureVisible(item);
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+}
+
+Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 160 && !ready(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 12)),
+    );
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  expect(ready(), isTrue);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  _HttpBinding();
+  test('同一标签在共享库和嵌入角色中去重，冲突和超限文件保留明确结果', () {
+    final entry = {...tag, 'id': 'note'};
+    final root = {
+      'characterCards': [
+        {
+          'name': '标签载体',
+          'characterSetting': 'ROLE_ONLY',
+          'attachedTags': [entry],
+        },
+      ],
+      'promptTags': [entry],
+    };
+    final modules = OxOperitRoleImporter.parsePromptTags(jsonEncode(root));
+    expect(modules.single.id, 'operit_tag_note');
+    expect(modules.single.content, tag['promptContent']);
+    expect(
+      OxOperitRoleImporter.parsePromptTags('\uFEFF${jsonEncode(library)}'),
+      hasLength(2),
+    );
+    root['promptTags'] = [
+      {...entry, 'promptContent': '不同版本'},
+    ];
+    expect(
+      () => OxOperitRoleImporter.parsePromptTags(jsonEncode(root)),
+      throwsFormatException,
+    );
+    expect(
+      () => OxOperitRoleImporter.parsePromptTags('{"api_key":"ignored"}'),
+      throwsFormatException,
+    );
+    expect(
+      () => OxOperitRoleImporter.parsePromptTags('x' * (4 * 1024 * 1024 + 1)),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('人设页按需导入单个标签，保留草稿、预算和目标 Agent，真实发送随启停变化', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('ox-tag-import-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final disk = OxPersistenceService(
+      filePath: '${dir.path}/state.json',
+      vaultClient: SyntheticKeyedVault(),
+    );
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    final server = (await tester.runAsync(
+      () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    ))!;
+    addTearDown(() => server.close(force: true));
+    final requests = <String>[];
+    await tester.runAsync(() async {
+      server.listen((request) async {
+        final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        final system = (body['messages'] as List)
+            .where((m) => m['role'] == 'system')
+            .map((m) => m['content'])
+            .join('\n');
+        requests.add(system);
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        request.response.write(
+          'data: {"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        );
+        await request.response.close();
+      });
+    });
+    await tester.runAsync(
+      () => app.saveProvider(
+        OxProviderConfig(
+          id: 'local',
+          name: '本机',
+          endpoint: 'http://127.0.0.1:${server.port}/v1',
+          models: const ['sample'],
+          selectedModel: 'sample',
+          apiKey: 'example-only',
+        ),
+      ),
+    );
+    for (final (id, name) in [('a', 'Aster'), ('b', 'Birch')]) {
+      app.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: name,
+          providerId: 'local',
+          model: 'sample',
+        ),
+      );
+    }
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Object? selected;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      expect(call.method, 'openWorkspaceText');
+      return selected;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await tester.pumpWidget(
+      wrap(PersonaEditorPage(providers: app, agentId: 'a')),
+    );
+    await tap(tester, '添加模块');
+    await tester.enterText(field('模块名称'), '原草稿');
+    await tap(tester, '从 Operit 标签导入');
+    expect(tester.widget<EditableText>(field('模块名称')).controller.text, '原草稿');
+    selected = {
+      'name': 'tags.preferences.json',
+      'bytes': utf8.encode('\uFEFF${jsonEncode(library)}'),
+    };
+    Future<void> choose() async {
+      await tap(tester, '从 Operit 标签导入');
+      await tester.enterText(find.byType(EditableText).last, '校订');
+      await tester.pumpAndSettle();
+      expect(find.text('未选择的条目'), findsNothing);
+      await tap(tester, '校订条目');
+    }
+
+    await choose();
+    await tap(tester, '取消');
+    expect(tester.widget<EditableText>(field('模块名称')).controller.text, '原草稿');
+    await choose();
+    await tap(tester, '替换草稿');
+    expect(tester.widget<EditableText>(field('模块说明')).controller.text, '参考手册');
+    expect(
+      tester.widget<EditableText>(field('提示词内容')).controller.text,
+      tag['promptContent'],
+    );
+    expect(app.resolveAgent('a').promptModules, isEmpty);
+    await tester.enterText(field('模块正文预算'), '3');
+    expect(find.text('+ {{assistant_name}}'), findsNothing);
+    await tester.enterText(field('提示词内容'), 'NOTE');
+    await tap(tester, '+ {{char}}');
+    final withVariable = tester
+        .widget<EditableText>(field('提示词内容'))
+        .controller
+        .text;
+    expect(withVariable, 'NOTE {{char}}');
+    await tester.enterText(field('提示词内容'), '$withVariable TRAILING_WORDS');
+    final off = find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == '保存后启用',
+    );
+    await tester.ensureVisible(off);
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    await tap(tester, '保存模块');
+    await waitFor(tester, () => app.resolveAgent('a').promptModules.isNotEmpty);
+    final module = app.resolveAgent('a').promptModules.single;
+    expect(
+      (module.id, module.category, module.tokenBudget, module.enabled),
+      ('operit_tag_note', '资料', 3, false),
+    );
+    expect(app.resolveAgent('b').promptModules, isEmpty);
+    await tap(tester, '添加模块');
+    await tap(tester, '从 Operit 标签导入');
+    expect(find.text('已添加 · 资料'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    final runtime = OxChatRuntimeController(
+      appProviders: cold,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    runtime.createSession('编目', agentId: 'a');
+    Future<String> send() async {
+      final index = requests.length;
+      await tester.pumpWidget(
+        wrap(
+          ChatWorkbenchPage(
+            providers: cold,
+            runtime: runtime,
+            showTopBar: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), '记录');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      await waitFor(
+        tester,
+        () =>
+            requests.length > index &&
+            runtime.messages.last.deliveryState == 'sent',
+      );
+      return requests.last;
+    }
+
+    expect(await send(), isNot(contains('NOTE Aster')));
+    await tester.pumpWidget(
+      wrap(PersonaEditorPage(providers: cold, agentId: 'a')),
+    );
+    await tester.pumpAndSettle();
+    final enable = find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == '启用 校订条目',
+    );
+    await tester.ensureVisible(enable);
+    await tester.tap(enable);
+    await waitFor(
+      tester,
+      () => cold.resolveAgent('a').promptModules.single.enabled,
+    );
+    final enabled = await send();
+    expect(enabled, contains('NOTE Aster'));
+    expect(enabled, isNot(contains('TRAILING_WORDS')));
+    expect(enabled, isNot(contains('UNSELECTED_TAG')));
+    runtime.createSession('另一本', agentId: 'b');
+    expect(await send(), isNot(contains('NOTE Aster')));
+    expect(cold.promptModules.any((m) => m.id == module.id), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  test('同 ID 并发新增只提交一次，保留已停用的本地修订', () async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    final item = OxOperitRoleImporter.parsePromptTags(jsonEncode(library))
+        .first;
+    final edited = item.copyWith(content: '本地正文', enabled: false);
+    expect(
+      await Future.wait([
+        app.addAgentPromptModule('ox', edited),
+        app.addAgentPromptModule('ox', item),
+      ]),
+      [true, false],
+    );
+    expect(app.resolveAgent('ox').promptModules.single.content, '本地正文');
+    expect(app.resolveAgent('ox').promptModules.single.enabled, isFalse);
+    expect(await app.addAgentPromptModule('missing', item), isFalse);
+  });
+}

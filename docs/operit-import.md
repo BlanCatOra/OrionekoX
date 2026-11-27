@@ -14,6 +14,12 @@ Operit2 中间开发版的 `characters-relational-v2.sqlite` 可从完整数据�
 
 重复导入同一角色时保留本地编辑。该流程仅处理角色设定。ZIP 上限为 64 MB，角色卡 JSON 合计上限为 4 MB。
 
+## 将提示词标签用于已有 Agent
+
+在人设与资料页，点目标 Agent 的「添加模块 → 从 Operit 标签导入」。选择 Operit 角色卡 JSON 或 Operit2 的 `tags.preferences.json`，按名称或类别选出一条标签。文件上限为 4 MiB。可以微调名称、类别、说明、正文和 token 预算，设置「保存后启用」，再点「保存模块」。正文中的 `{{char}}` 与 `{{user}}` 会在发送时展开为角色名和用户名。
+
+已添加的标签会在列表中标出。要调整本地版本，点该 Agent 的模块卡片。模块开关控制后续对话的系统提示词。
+
 ## 导入聊天记录
 
 在 Operit 的「Data Backup & Restore → Chat History → Export」选择 JSON。在 OrionekoX 的「会话历史」点「导入对话」，选择文件和本机归属 Agent。文件中有多段对话时，可以逐一选择、调整标题并打开。同一 Agent 再次导入同一来源会话会打开已有记录，保留本地修订。
