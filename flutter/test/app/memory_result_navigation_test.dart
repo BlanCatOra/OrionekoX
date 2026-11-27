@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/features/memory/memory_passage.dart';
+import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/main.dart';
 
 import '../features/memory/pump_memory_recall.dart';
@@ -141,6 +142,52 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+  testWidgets('从时间线查看较早的记忆，返回原来的日期位置', (tester) async {
+    final router = OxRouter();
+    final providers = OxAppProviders();
+    addTearDown(router.dispose);
+    addTearDown(providers.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(380, 720);
+    addTearDown(tester.view.reset);
+    for (var i = 1; i <= 24; i++) {
+      providers.memoryStore.upsert(OxMemoryRecord(
+        agentId: providers.currentAgentId,
+        id: 'day-$i',
+        layer: OxMemoryLayer.l2,
+        content: '库房日记第 $i 天',
+        updatedAt: '2026-11-${i.toString().padLeft(2, '0')}T08:00:00',
+      ));
+    }
+    await tester.pumpWidget(OxApp(router: router, providers: providers));
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.memoryWorkbench, onTab: OxMainTab.settings);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('记忆时间线'));
+    await tester.pumpAndSettle();
+    final note = find.text('库房日记第 5 天');
+    final scroll = find.descendant(
+      of: find.byType(MemoryTimelinePage), matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(note, 350, scrollable: scroll.first);
+    await tester.pumpAndSettle();
+    final position = tester.getTopLeft(note).dy;
+    await tester.tap(note);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+    expect(router.activeSubEntry?.params['agent'], providers.currentAgentId);
+    expect(router.activeSubEntry?.targetId, 'day-5');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memoryTimeline);
+    expect(tester.getTopLeft(note).dy, closeTo(position, 1));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memoryWorkbench);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('密集和相隔很远的匹配保留原文位置，更换记录后忽略旧查询', (tester) async {
     Future<void> show(String text, String query) => tester.pumpWidget(
       OxThemeScope(

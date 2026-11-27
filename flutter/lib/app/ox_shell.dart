@@ -2917,7 +2917,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return AttachmentsPage(runtime: _chatRuntime);
       case OxSubRouteId.memoryTimeline:
         return MemoryTimelinePage(
-          providers: widget.providers, onOpenSource: _openMemorySource,
+          key: PageStorageKey((OxSubRouteId.memoryTimeline, widget.providers.currentAgentId)),
+          providers: widget.providers,
+          chatTitles: _chatRuntime.memoryChatTitles,
+          onOpenSource: (record) => _openMemorySource(record, fromResults: true),
         );
       case OxSubRouteId.memoryDiff:
         return MemoryDiffPage(

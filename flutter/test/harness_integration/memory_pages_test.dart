@@ -91,6 +91,73 @@ void main() {
       expect(newIdx, lessThan(oldIdx), reason: '新的应排在前面');
     });
 
+    testWidgets('大字窄屏可读后续日期，打开摘录仍取得本 Agent 的完整记录', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final prefix = List.filled(79, '展').join();
+      const emoji = '🧑🏽‍🔧';
+      final content =
+          '\n\n$prefix$emoji\n${List.filled(180, '展签原文').join('\n')}';
+      final note = makeRecord(
+        id: 'long',
+        content: content,
+        sourceSession: 'work',
+      ).copyWith(sourceTurnId: 'turn');
+      providers.memoryStore.upsert(note);
+      providers.memoryStore.upsert(
+        note.copyWith(agentId: 'second', content: '另一份记录'),
+      );
+      providers.memoryStore.upsert(
+        makeRecord(
+          id: 'older',
+          content: '下一日期的记忆',
+          updatedAt: '2026-11-15T09:00:00',
+        ).copyWith(javaSource: OxJavaMemorySource('archive', 'memory.md', {})),
+      );
+      OxMemoryRecord? opened;
+      await pump(
+        tester,
+        MediaQuery(
+          data: MediaQueryData.fromView(tester.view)
+              .copyWith(textScaler: TextScaler.linear(2)),
+          child: MemoryTimelinePage(
+            providers: providers,
+            chatTitles: (owner) => {
+              'work': owner == note.agentId ? '装架班次' : '其他班次',
+            },
+            onOpenSource: (record) => opened = record,
+          ),
+        ),
+      );
+      final excerpt = find.text('$prefix$emoji…');
+      expect(tester.widget<Text>(excerpt).maxLines, 3);
+      expect(find.text(content), findsNothing);
+      expect(find.text('来源 · 装架班次'), findsOneWidget);
+      expect(find.text('来源 · memory.md'), findsOneWidget);
+      expect(find.text('另一份记录'), findsNothing);
+      final nextDate = find.text('下一日期的记忆');
+      expect(nextDate.hitTestable(), findsOneWidget);
+      await tester.tap(excerpt);
+      expect(opened?.agentId, note.agentId);
+      expect(opened?.id, note.id);
+      expect(opened?.content, content);
+      expect(opened?.sourceSession, 'work');
+      expect(opened?.sourceTurnId, 'turn');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('没有原文入口时长文仍然完整可读', (tester) async {
+      final content = List.filled(180, '整理记录').join('\n');
+      providers.memoryStore.upsert(
+        makeRecord(id: 'standalone', content: content, sourceSession: 's_gone'),
+      );
+      await pump(tester, MemoryTimelinePage(providers: providers));
+      expect(tester.widget<Text>(find.text(content)).maxLines, isNull);
+      expect(find.textContaining('s_gone'), findsNothing);
+    });
+
     testWidgets('未传 providers 时用演示数据', (tester) async {
       await pump(tester, const MemoryTimelinePage());
       expect(find.textContaining('material_ui 导入规范'), findsOneWidget);

@@ -1,4 +1,3 @@
-import 'memory_labels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -6,14 +5,22 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'memory_labels.dart';
+
 /// 记忆时间线。
 ///
 /// 按更新时间倒序列出当前 Agent 的真实记忆记录；没有记录时显示空态，
 /// 不填演示条目。未传 providers 时保留原有演示数据。
 class MemoryTimelinePage extends StatefulWidget {
-  const MemoryTimelinePage({super.key, this.providers, this.onOpenSource});
+  const MemoryTimelinePage({
+    super.key,
+    this.providers,
+    this.onOpenSource,
+    this.chatTitles,
+  });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final OxMemoryChatTitles? chatTitles;
 
   /// 共享状态；传入后读真实记忆。
   final OxAppProviders? providers;
@@ -75,12 +82,102 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     return [for (final row in dated) row.record];
   }
 
+  static final _firstVisible = RegExp(r'\S');
+  static final _whitespace = RegExp(r'\s+');
+
+  String _excerpt(String content) {
+    final start = content.indexOf(_firstVisible);
+    if (start < 0) return '';
+    final range = CharacterRange.at(content, start)..expandNext(80);
+    final text = range.current.replaceAll(_whitespace, ' ').trimRight();
+    return range.stringAfterLength == 0 ? text : '$text…';
+  }
+
+  Widget _recordCard(
+    BuildContext context,
+    OxMemoryRecord record,
+    Map<String, String> titles,
+  ) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final open = widget.onOpenSource;
+    final source = record.javaSource?.file ?? titles[record.sourceSession];
+    return Padding(
+      padding: EdgeInsets.only(bottom: sp.sm),
+      child: OxCard(
+        onTap: open == null ? null : () => open(record),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              overflowAlignment: OverflowBarAlignment.start,
+              spacing: sp.sm,
+              overflowSpacing: sp.xs,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: t.colors.brandPrimary,
+                      ),
+                    ),
+                    SizedBox(width: sp.xs + 2),
+                    Flexible(
+                      child: Text(
+                        record.layer.label,
+                        style: t.typography.cardTitle,
+                      ),
+                    ),
+                  ],
+                ),
+                OxBadge(
+                  label: record.updatedAt.isEmpty
+                      ? '未知时间'
+                      : memoryDateLabel(context, record.updatedAt),
+                  tone: OxBadgeTone.neutral,
+                ),
+              ],
+            ),
+            SizedBox(height: sp.xs),
+            Text(
+              open == null ? record.content : _excerpt(record.content),
+              style: t.typography.bodyMuted,
+              maxLines: open == null ? null : 3,
+              overflow: open == null ? null : TextOverflow.ellipsis,
+            ),
+            if (source != null && source.trim().isNotEmpty) ...[
+              SizedBox(height: sp.xs),
+              Text(
+                '来源 · ${source.trim()}',
+                style: t.typography.label.copyWith(
+                  color: t.colors.contentSecondary,
+                  fontWeight: FontWeight.normal,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final hasLive = widget.providers != null;
     final records = _records;
+    final agentId = widget.providers?.currentAgentId;
+    final titles = agentId == null
+        ? const <String, String>{}
+        : widget.chatTitles?.call(agentId) ?? const <String, String>{};
 
     return OxPageScaffold(
       title: '记忆时间线',
@@ -96,44 +193,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
             ),
           )
         else if (hasLive)
-          ...records.map(
-            (r) => Padding(
-              padding: EdgeInsets.only(bottom: sp.sm),
-              child: OxCard(
-                onTap: widget.onOpenSource == null ? null : () => widget.onOpenSource!(r),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: t.colors.brandPrimary,
-                          ),
-                        ),
-                        SizedBox(width: sp.xs + 2),
-                        Expanded(
-                          child: Text(
-                            r.layer.label,
-                            style: t.typography.cardTitle,
-                          ),
-                        ),
-                        OxBadge(
-                          label: r.updatedAt.isEmpty ? '未知时间' : memoryDateLabel(context, r.updatedAt),
-                          tone: OxBadgeTone.neutral,
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: sp.xs),
-                    Text(r.content, style: t.typography.bodyMuted),
-                  ],
-                ),
-              ),
-            ),
-          )
+          for (final record in records) _recordCard(context, record, titles)
         else
           ..._demo.map(
             (e) => Padding(
