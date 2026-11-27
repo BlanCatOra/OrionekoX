@@ -648,6 +648,10 @@ class OxChatMessage {
   }
 
   String thinkingText;
+  bool? _receivingThought;
+  bool get receivingThought => deliveryState == 'streaming' &&
+      (_receivingThought ?? (thinkingText.isNotEmpty && text.isEmpty && toolChain.isEmpty));
+
   List<String> characterBookSources;
   String harnessMemoryNotice = '';
   String harnessError = '';
@@ -3098,6 +3102,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       onText: (piece) {
         if (!isCurrent()) return;
         if (reply.deliveryState != 'streaming') return;
+        if (piece.isNotEmpty) reply._receivingThought = false;
         reply.text += piece;
         reply.rawMarkdown = reply.text;
         reply.branches = <String>[reply.text];
@@ -3107,6 +3112,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       onEvent: (event) {
         if (!isCurrent()) return;
         if (event.type == 'permission_request') {
+          reply._receivingThought = false;
           final id = event.raw['approval_id'];
           final title = event.raw['title'];
           final detail = event.raw['detail'];
@@ -3157,6 +3163,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           return;
         }
         if (event.type == 'thinking') {
+          if (event.text.isEmpty) return;
+          reply._receivingThought = true;
           reply.thinkingText += event.text;
           saveContainerProgress('thinking', event.text);
           changed();
@@ -3168,6 +3176,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onToolCall: (name, arguments) {
         if (!isCurrent()) return;
+        reply._receivingThought = false;
         // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
         // 因此最后一条 tool_call 就是本次调用。绝不从历史结果反推，
         // 否则连续同名调用会拿到上一次的标识。
@@ -3187,6 +3196,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onToolResult: (name, content, isError, {String? outcome}) {
         if (!isCurrent()) return;
+        reply._receivingThought = false;
         // 后端能给出明确终态时用它；否则按 isError 推导。
         final resolved = outcome == null
             ? (isError ? OxToolCallOutcome.failed : OxToolCallOutcome.success)
@@ -4434,6 +4444,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
+            if (delta.isNotEmpty) reply._receivingThought = false;
             reply.text += delta;
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
@@ -4443,6 +4454,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
+            if (delta.isEmpty) return;
+            reply._receivingThought = true;
             reply.thinkingText += delta;
             _notifySafely();
           },
@@ -4450,6 +4463,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
+            reply._receivingThought = false;
             if (!supportsToolCalls) {
               unsupportedToolCall = true;
               return;

@@ -304,6 +304,8 @@ Ox 的 Agent 提示词通过 App Server 的 `developerInstructions` 传入。
 
 在运行桥接的环境里安装 Claude Code 并完成登录。在 Ox 选择「Claude Code」。桥接通过 `--append-system-prompt-file` 将 Agent 提示词追加到 Claude Code 的系统提示词。[Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference#system-prompt-flags)
 
+Claude Code 与 OpenCode 提供的思考摘要会显示在思考卡内。生成中可展开查看，正文和工具结果分别保存在消息与工具卡里。Claude Code 同一条回复包含多段正文时，Ox 按段保留。
+
 ## Grok Build
 
 在运行桥接的环境里安装 `grok`，用 `grok login` 登录。没有浏览器的主机可以使用 `grok login --device-auth`。回到 Ox 的 Harness 设置，选择「Grok Build」。桥接使用 CLI 的 ACP 接口。[Grok Build CLI 文档](https://docs.x.ai/build/cli/headless-scripting)

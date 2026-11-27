@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.18"
+BRIDGE_VERSION = "0.61.19"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -531,6 +531,80 @@ def check_claude_step_usage(obj, state):
         state["awaiting_output"] = False
 
 
+class ClaudeVisibleMessage:
+    """Visible blocks from one native message. The CLI also prints a snapshot of each block."""
+
+    def __init__(self, message_id=""):
+        self.message_id = message_id
+        self.blocks = {}
+        self.active = None
+        self.confirmed = set()
+
+    def separator(self, index, kind, text):
+        if text[:1].isspace():
+            return ""
+        for key in reversed(self.blocks):
+            other_kind, parts = self.blocks[key]
+            if key < index and other_kind == kind and parts:
+                return "" if parts[-1][-1:].isspace() else "\n\n"
+        return ""
+
+    def delta(self, index, kind, text):
+        if not isinstance(text, str) or not text or index in self.confirmed:
+            return ""
+        block_kind, fragments = self.blocks.setdefault(index, (kind, []))
+        if block_kind != kind:
+            return ""
+        self.active = index
+        prefix = "" if fragments else self.separator(index, kind, text)
+        fragments.append(text)
+        return prefix + text
+
+    def snapshot(self, ordinal, single, kind, text):
+        if not isinstance(text, str) or not text:
+            return ""
+        if single and self.active is not None:
+            index = self.active
+        elif single:
+            index = next((key for key, (k, _) in self.blocks.items()
+                          if k == kind and key not in self.confirmed), None)
+            if index is None:
+                index = max(self.blocks, default=-1) + 1
+        else:
+            index = ordinal
+        if index in self.confirmed:
+            return ""
+        old_kind, fragments = self.blocks.get(index, (kind, []))
+        if old_kind != kind:
+            return ""
+        previous = "".join(fragments)
+        prefix = "" if previous else self.separator(index, kind, text)
+        self.blocks[index] = (kind, [text])
+        self.confirmed.add(index)
+        if self.active == index:
+            self.active = None
+        return prefix + text[len(previous):] if text.startswith(previous) else ""
+
+    def final_text(self):
+        chunks = []
+        for _, (kind, parts) in sorted(self.blocks.items()):
+            if kind == "text" and parts:
+                if chunks and not chunks[-1][-1:].isspace() and not parts[0][:1].isspace():
+                    chunks.append("\n\n")
+                chunks.append("".join(parts))
+        return "".join(chunks)
+
+
+def claude_visible_message(state, message_id="", *, start=False):
+    current = state.get("claude_visible")
+    if (current is None or start or
+            (message_id and current.message_id and current.message_id != message_id)):
+        current = state["claude_visible"] = ClaudeVisibleMessage(message_id)
+    elif message_id:
+        current.message_id = message_id
+    return current
+
+
 def parse_claude_event(obj: dict, state: dict):
     t = obj.get("type")
     sid = obj.get("session_id")
@@ -541,6 +615,7 @@ def parse_claude_event(obj: dict, state: dict):
     if t == "conversation_reset":
         # The following init carries the resumable session ID. new_conversation_id is distinct.
         state["conversation_reset"] = True
+        state.pop("claude_visible", None)
         return
     if obj.get("parent_tool_use_id"):
         state["ran_subagent"] = True
@@ -559,26 +634,53 @@ def parse_claude_event(obj: dict, state: dict):
     elif t == "stream_event":
         event = obj.get("event") or {}
         check_claude_step_usage(obj, state)
-        if event.get("type") == "content_block_delta":
+        if obj.get("parent_tool_use_id"):
+            return
+        kind = event.get("type")
+        if kind == "message_start":
+            claude_visible_message(state, (event.get("message") or {}).get("id", ""), start=True)
+            return
+        visible = claude_visible_message(state)
+        index = event.get("index", 0)
+        if type(index) is not int or index < 0:
+            return
+        if kind == "content_block_start":
+            visible.active = index
+        elif kind == "content_block_stop" and visible.active == index:
+            visible.active = None
+        elif kind == "content_block_delta":
             delta = event.get("delta") or {}
-            text = delta.get("text") if delta.get("type") == "text_delta" else None
-            if text:
-                state["saw_partial"] = True
-                state["text"] += text
-                yield {"type": "text", "text": text}
+            delta_type = delta.get("type") if isinstance(delta, dict) else None
+            field = delta_type.removesuffix("_delta") if delta_type in ("text_delta", "thinking_delta") else None
+            if field:
+                text = visible.delta(index, field, delta.get(field))
+                if text:
+                    if field == "text":
+                        state["saw_partial"] = True
+                        state["text"] += text
+                    yield {"type": field, "text": text}
     elif t == "assistant":
         msg = obj.get("message") or {}
-        for block in msg.get("content", []):
+        blocks = msg.get("content")
+        if not isinstance(blocks, list):
+            return
+        snapshot_id = obj.get("uuid")
+        if isinstance(snapshot_id, str) and snapshot_id:
+            seen = state.setdefault("claude_snapshots", set())
+            if snapshot_id in seen:
+                return
+            seen.add(snapshot_id)
+        for ordinal, block in enumerate(blocks):
             if not isinstance(block, dict):
                 continue
-            if block.get("type") == "text":
-                text = block.get("text") or ""
-                if text and not state["saw_partial"]:
-                    state["text"] += text
-                    yield {"type": "text", "text": text}
-                elif text:
-                    # partial stream already delivered this text
-                    pass
+            field = block.get("type")
+            if field in ("text", "thinking") and not obj.get("parent_tool_use_id"):
+                visible = claude_visible_message(state, msg.get("id", ""))
+                text = visible.snapshot(ordinal, len(blocks) == 1, field, block.get(field))
+                if text:
+                    if field == "text":
+                        state["text"] += text
+                    yield {"type": field, "text": text}
             elif block.get("type") == "tool_use":
                 if block.get("name") in ("Agent", "Task"):
                     state["ran_subagent"] = True
@@ -609,9 +711,12 @@ def parse_claude_event(obj: dict, state: dict):
         if sid:
             state["native"] = sid
         text = obj.get("result")
-        if text is None:
-            text = state["text"]
-        state["final"] = text or state["text"]
+        if not isinstance(text, str):
+            text = ""
+        body = claude_visible_message(state).final_text()
+        # For multiple text blocks, Claude Code's result contains only the last one.
+        state["final"] = (body if not obj.get("is_error") and body and
+                          (not text or body.endswith(text)) else text or state["text"])
         state["usage"] = obj.get("usage") or {}
         usage = state["usage"]
         state["turn_metrics"] = {} if state.get("ran_subagent") or state.get("conversation_reset") else turn_token_fields(
@@ -865,7 +970,7 @@ def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
     if not binary:
         yield {"type": "error", "message": "opencode CLI not found on bridge host"}
         return
-    cmd = [binary, "run", "--format", "json", "--auto"]
+    cmd = [binary, "run", "--format", "json", "--auto", "--thinking"]
     if sess.model:
         cmd += ["--model", sess.model]
     if sess.native and sess.native_ready:
@@ -900,6 +1005,10 @@ def parse_opencode_event(obj: dict, state: dict):
         if text:
             state["text"] += text
             yield {"type": "text", "text": text}
+    elif t == "reasoning":
+        text = part.get("text")
+        if isinstance(text, str) and text and part.get("sessionID", sid) == sid:
+            yield {"type": "thinking", "text": text}
     elif t == "tool_use":
         name = part.get("tool") or "tool"
         if name == "task":

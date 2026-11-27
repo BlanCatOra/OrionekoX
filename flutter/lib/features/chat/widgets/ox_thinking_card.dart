@@ -36,12 +36,15 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _pulseCtrl;
   Timer? _elapsedTimer;
-  DateTime? _startedAt;
+  final _phaseTime = Stopwatch();
+  int? _characterCount;
   double _elapsedSeconds = 0.0;
+  late String _snippet;
 
   @override
   void initState() {
     super.initState();
+    _snippet = _previewSnippet(widget.thinkingText);
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
@@ -58,6 +61,10 @@ class _OxThinkingCardState extends State<OxThinkingCard>
   @override
   void didUpdateWidget(covariant OxThinkingCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.thinkingText != oldWidget.thinkingText) {
+      _characterCount = null;
+      _snippet = _previewSnippet(widget.thinkingText);
+    }
     if (widget.isStreamingThinking != oldWidget.isStreamingThinking) {
       _syncLiveTracking();
     }
@@ -76,19 +83,18 @@ class _OxThinkingCardState extends State<OxThinkingCard>
         (state == null ||
             state == AppLifecycleState.resumed ||
             state == AppLifecycleState.inactive);
-    if (widget.isStreamingThinking && _startedAt == null) {
-      _startedAt = DateTime.now();
+    if (widget.isStreamingThinking && !_phaseTime.isRunning) {
+      _phaseTime.start();
       _elapsedSeconds = 0;
     } else if (!widget.isStreamingThinking) {
-      _startedAt = null;
+      _phaseTime..stop()..reset();
     }
     if (!widget.isStreamingThinking || !onScreen) {
       _stopLiveTracking();
       return;
     }
     _elapsedTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
-      final elapsed =
-          DateTime.now().difference(_startedAt!).inMilliseconds / 1000;
+      final elapsed = _phaseTime.elapsedMilliseconds / 1000;
       setState(() => _elapsedSeconds = elapsed);
     });
     if (motion.physicsEnabled) {
@@ -117,9 +123,9 @@ class _OxThinkingCardState extends State<OxThinkingCard>
   }
 
   String _previewSnippet(String text) {
-    final cleaned = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (cleaned.length <= 120) return cleaned;
-    return '…${cleaned.substring(cleaned.length - 110)}';
+    final tail = text.characters.takeLast(120).toString();
+    final cleaned = tail.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return tail.length == text.length ? cleaned : '…$cleaned';
   }
 
   @override
@@ -134,22 +140,16 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final metaFontSize = (bodySize * 0.76).clamp(10.5, 16.0);
     final reasoningFontSize = (bodySize * 0.88).clamp(12.0, 20.0);
 
-    final charCount = widget.thinkingText.trim().length;
+    final charCount = widget.isStreamingThinking && !widget.expanded ? 0
+        : (_characterCount ??= widget.thinkingText.trim().characters.length);
     final headerText = widget.isStreamingThinking
         ? '深度思考中'
         : (widget.expanded ? '思考过程 · 收起' : '思考过程 · 展开');
     final durationLabel = _elapsedSeconds >= 0.1
         ? '${_elapsedSeconds.toStringAsFixed(1)}s'
         : '';
-    final speedLabel =
-        (widget.isStreamingThinking &&
-            _elapsedSeconds >= 0.5 &&
-            charCount >= 10)
-        ? '${(charCount / _elapsedSeconds).round()} 字/秒'
-        : '';
     final metaParts = <String>[
-      if (durationLabel.isNotEmpty) durationLabel,
-      if (speedLabel.isNotEmpty) speedLabel,
+      if (widget.isStreamingThinking && durationLabel.isNotEmpty) durationLabel,
       if (charCount > 0) '$charCount 字',
     ];
     final borderColor = widget.isStreamingThinking
@@ -256,7 +256,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
                 child: Text(
-                  _previewSnippet(widget.thinkingText),
+                  _snippet,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: t.typography.bodyMuted.copyWith(

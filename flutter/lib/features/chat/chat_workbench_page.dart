@@ -1616,11 +1616,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         m.text.trim().isNotEmpty;
     final messageModel = m.modelLabel;
     final hasThinking = m.thinkingText.trim().isNotEmpty;
-    final isThinkingActive =
-        isStreaming &&
-        hasThinking &&
-        m.text.trim().isEmpty &&
-        m.toolChain.isEmpty;
+    final isThinkingActive = hasThinking && m.receivingThought;
     final toolIsBusy = m.toolChain.any(
       (step) => !step.resolvedOutcome.isTerminal,
     );

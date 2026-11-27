@@ -193,6 +193,10 @@ void main() {
         expect(find.text('0/2 步已结束'), findsOneWidget);
         expect(find.text('思考过程 · 收起'), findsOneWidget);
 
+        stream.emitThinking('读完工具结果，核对最后一项。');
+        await tester.pump();
+        expect(find.text('深度思考中'), findsOneWidget);
+
         stream.emitText('已读取');
         await tester.pump();
         final reply = find.byWidgetPredicate(

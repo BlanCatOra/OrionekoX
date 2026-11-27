@@ -2726,6 +2726,68 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(result["name"], "Bash")
         self.assertEqual(result["content"], "done")
 
+    def test_claude_visible_blocks_keep_summary_and_complete_final_message(self):
+        st = self.state()
+        events = []
+
+        def accept(obj, **more):
+            events.extend(bridge.parse_claude_event({**obj, **more}, st))
+
+        def native(kind, **fields):
+            accept({"type": "stream_event", "event": {"type": kind, **fields}})
+
+        def snapshot(identifier, kind, text):
+            accept({"type": "assistant", "uuid": identifier,
+                    "message": {"id": "main-step", "content": [{"type": kind, kind: text}]}})
+
+        native("message_start", message={"id": "main-step"})
+        native("content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "Filed"})
+        native("content_block_delta", index=0, delta={"type": "signature_delta", "signature": "opaque"})
+        snapshot("summary", "thinking", "Filed.")
+        native("content_block_stop", index=0)
+        native("content_block_delta", index=1, delta={"type": "text_delta", "text": "Shelf"})
+        snapshot("first", "text", "Shelf A.")
+        native("content_block_stop", index=1)
+        accept({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Child reply"}]}}, parent_tool_use_id="child")
+        native("content_block_start", index=2, content_block={"type": "text", "text": ""})
+        snapshot("second", "text", "Shelf B.")
+        snapshot("second", "text", "Shelf B.")
+        native("content_block_stop", index=2)
+        snapshot("redacted", "redacted_thinking", "hidden")
+        accept({"type": "result", "result": "Shelf B."})
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "thinking"), "Filed.")
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "text"), "Shelf A.\n\nShelf B.")
+        self.assertEqual(st["final"], "Shelf A.\n\nShelf B.")
+
+    def test_claude_new_step_accepts_snapshot_without_partials(self):
+        st = self.state()
+        frames = [
+            {"type": "stream_event", "event": {"type": "content_block_delta",
+                "delta": {"type": "text_delta", "text": "Reading"}}},
+            {"type": "assistant", "message": {"id": "before-tool", "content": [
+                {"type": "text", "text": "Reading"}]}},
+            {"type": "assistant", "message": {"id": "after-tool", "content": [
+                {"type": "thinking", "thinking": "Checked."}, {"type": "text", "text": "Found it."}]}},
+            {"type": "result", "result": "Found it."},
+        ]
+        events = [event for frame in frames for event in bridge.parse_claude_event(frame, st)]
+        self.assertEqual([e["text"] for e in events if e["type"] == "text"], ["Reading", "Found it."])
+        self.assertEqual([e["text"] for e in events if e["type"] == "thinking"], ["Checked."])
+        self.assertEqual(st["final"], "Found it.")
+
+    def test_opencode_reported_summary_keeps_body_and_session_separate(self):
+        state = self.state()
+        def part(kind, text, inner="current"):
+            return {"type": kind, "sessionID": "current", "part": {
+                "id": "p", "sessionID": inner, "type": kind, "text": text}}
+
+        frames = [part("reasoning", "Check the shelf."), part("reasoning", "Other", inner="child"),
+                  part("text", "Found it.")]
+        events = [event for frame in frames for event in bridge.parse_opencode_event(frame, state)]
+        self.assertEqual([e["text"] for e in events if e["type"] == "thinking"], ["Check the shelf."])
+        self.assertEqual(state["text"], "Found it.")
+
     def test_opencode_context_normalization(self):
         ctx = bridge.merge_opencode_session_context({}, {"data": {
             "tokens": {"input": 1197, "output": 73, "reasoning": 320,
