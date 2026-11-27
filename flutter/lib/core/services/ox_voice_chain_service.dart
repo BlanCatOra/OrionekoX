@@ -52,7 +52,7 @@ class OxVoiceChainService extends ChangeNotifier {
   }
 
   static const Map<OxVoicePhase, Set<OxVoicePhase>> _allowedTransitions = {
-    OxVoicePhase.idle: {OxVoicePhase.recording},
+    OxVoicePhase.idle: {OxVoicePhase.recording, OxVoicePhase.failed},
     OxVoicePhase.recording: {
       OxVoicePhase.recognizing,
       OxVoicePhase.interrupted,
@@ -79,6 +79,7 @@ class OxVoiceChainService extends ChangeNotifier {
       OxVoicePhase.failed,
     },
     OxVoicePhase.playing: {
+      OxVoicePhase.synthesizing,
       OxVoicePhase.paused,
       OxVoicePhase.idle,
       OxVoicePhase.interrupted,

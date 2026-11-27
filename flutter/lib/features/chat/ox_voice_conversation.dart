@@ -1,0 +1,350 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import '../../app/ox_providers.dart';
+import '../../core/services/chat_features/ox_protected_reply.dart';
+import '../../core/services/ox_voice_chain_service.dart';
+import '../../core/services/voice/ox_voice_audio.dart';
+import '../../core/services/voice/ox_voice_http.dart';
+import '../../core/services/voice/ox_voice_pcm.dart';
+import 'chat_runtime_state.dart';
+
+/// 先保留完整句子。很长的段落或代码块按空白和字形拆成服务可接收的片段。
+Iterable<String> splitForSpeech(String reply) sync* {
+  const limit = 2000;
+  for (final sentence in splitProtectedReply(
+    reply,
+    short: false,
+    preserve: true,
+  ).parts) {
+    final text = sentence.trim();
+    if (text.isEmpty) continue;
+    if (text.length <= limit) {
+      yield text;
+      continue;
+    }
+    final chunk = StringBuffer();
+    for (final glyph in text.characters) {
+      if (chunk.isNotEmpty &&
+          (chunk.length + glyph.length > limit ||
+              chunk.length >= 1600 && glyph.trim().isEmpty)) {
+        final part = chunk.toString().trim();
+        if (part.isNotEmpty) yield part;
+        chunk.clear();
+      }
+      if (glyph.length > limit) {
+        // 极长的组合字形仍按完整 Unicode 码点传递。
+        for (final code in glyph.runes) {
+          final unit = String.fromCharCode(code);
+          if (chunk.length + unit.length > limit) {
+            yield chunk.toString();
+            chunk.clear();
+          }
+          chunk.write(unit);
+        }
+      } else {
+        chunk.write(glyph);
+      }
+    }
+    final tail = chunk.toString().trim();
+    if (tail.isNotEmpty) yield tail;
+  }
+}
+
+class OxVoiceConversation extends OxVoiceChainService {
+  OxVoiceConversation(
+    this.chat,
+    this.providers, {
+    OxVoiceAudio? audio,
+    OxSpeechTransport Function()? transport,
+  }) : audio = audio ?? OxVoiceAudio.platform(),
+       transport = transport ?? OxVoiceHttp.new,
+       session = chat.activeSessionId,
+       agent = chat.activeSession.agentId {
+    chat.addListener(_chatChanged);
+    providers.addListener(_chatChanged);
+  }
+  final OxChatRuntimeController chat;
+  final OxAppProviders providers;
+  final OxVoiceAudio audio;
+  final OxSpeechTransport Function() transport;
+  final String session, agent;
+  static int _serial = 0;
+  String? _ticket;
+  OxVoiceCapture? _capture;
+  OxSpeechTransport? _http;
+  OxSpeechSettings? _settings;
+  ({String model, String harness, OxProviderConfig? provider})?
+  _chatDestination;
+  OxChatMessage? _reply;
+  Object? _chatOperation;
+  Completer<bool>? _answer;
+  Future<void> _closing = Future.value();
+  bool _disposed = false, _opening = false, _ending = false;
+  bool get opening => _opening;
+  bool get active => _ticket != null;
+  int get recordedMs => _capture?.milliseconds ?? 0;
+  String heard = '', spoken = '', notice = '';
+  bool get ownsSession =>
+      chat.activeSessionId == session &&
+      chat.sessions.any((s) => s.id == session && s.agentId == agent) &&
+      providers.activeAgentById(agent) != null;
+  String? get chatUnavailable {
+    if (!ownsSession) return '原会话已关闭或切换，请返回聊天。';
+    final current = providers.resolveAgent(agent);
+    if (providers.agentUsesHarness(current)) {
+      return providers.resolveHarnessConfig(current).isConfigured
+          ? null
+          : '请先为当前 Agent 配置 Harness 地址。';
+    }
+    return providers.resolveProviderForAgent(current)?.isConfigured == true &&
+            chat.activeEffectiveModel.isNotEmpty
+        ? null
+        : '请先为当前 Agent 选择可用的聊天服务商和模型。';
+  }
+
+  bool _live(String t) => !_disposed && t == _ticket;
+  int _lastMeter = 0;
+  void _update() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _sameProvider(OxProviderConfig? live, OxProviderConfig? old) {
+    if (live == null || old == null) return live == old;
+    return live.id == old.id &&
+        live.protocol == old.protocol &&
+        live.endpoint == old.endpoint &&
+        live.apiKey == old.apiKey &&
+        live.authType == old.authType &&
+        live.authHeaderName == old.authHeaderName &&
+        mapEquals(live.customHeaders, old.customHeaders);
+  }
+
+  bool _destinationCurrent(OxSpeechSettings config) {
+    final live = providers.providers
+        .where((p) => p.id == config.provider.id)
+        .firstOrNull;
+    if (live == null ||
+        !OxSpeechSettings.supports(live) ||
+        !_sameProvider(live, config.provider)) {
+      return false;
+    }
+    final expected = _chatDestination;
+    if (expected == null) return true;
+    final current = _currentChatDestination();
+    return current.model == expected.model &&
+        current.harness == expected.harness &&
+        _sameProvider(current.provider, expected.provider);
+  }
+
+  ({String model, String harness, OxProviderConfig? provider})
+  _currentChatDestination() {
+    final current = providers.resolveAgent(agent);
+    final harness = providers.agentUsesHarness(current);
+    return (
+      model: chat.activeEffectiveModel,
+      harness: harness
+          ? providers.resolveHarnessConfig(current).memoryBinding
+          : '',
+      provider: harness ? null : providers.resolveProviderForAgent(current),
+    );
+  }
+
+  void _chatChanged() {
+    if (_disposed || _ticket == null) return;
+    if (!ownsSession ||
+        (_settings != null && !_destinationCurrent(_settings!))) {
+      unawaited(cancel('会话或语音服务已更改。'));
+      return;
+    }
+    final bound = _reply, answer = _answer;
+    if (bound != null &&
+        answer != null &&
+        !answer.isCompleted &&
+        bound.deliveryState != 'streaming') {
+      answer.complete(bound.deliveryState == 'sent');
+    }
+  }
+
+  Future<void> start(OxSpeechSettings settings) async {
+    if (active || _disposed) return;
+    final unavailable = chatUnavailable;
+    if (unavailable != null || !_destinationCurrent(settings)) {
+      notice = unavailable ?? '当前语音服务不可用。';
+      _update();
+      return;
+    }
+    if (chat.activeOperationToken != null || chat.isCompacting) {
+      notice = '当前会话仍有任务在执行。';
+      _update();
+      return;
+    }
+    recoverToIdle();
+    final t = 'voice-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
+    final capture = OxVoiceCapture();
+    _capture = capture;
+    _ticket = t;
+    _settings = settings;
+    _chatDestination = _currentChatDestination();
+    _opening = true;
+    _ending = false;
+    _lastMeter = 0;
+    heard = '';
+    spoken = '';
+    notice = '';
+    _update();
+    try {
+      await _closing;
+      if (!_live(t)) return;
+      await audio.capture(
+        t,
+        (pcm) {
+          if (!_live(t) || _ending) return;
+          capture.add(pcm);
+          if (!_opening && capture.finished) {
+            unawaited(finish());
+          } else if (capture.milliseconds - _lastMeter >= 200) {
+            _lastMeter = capture.milliseconds;
+            _update();
+          }
+        },
+        (reason) {
+          if (_live(t)) unawaited(cancel(reason));
+        },
+      );
+      if (!_live(t)) return;
+      _opening = false;
+      transitionTo(OxVoicePhase.recording);
+      if (capture.finished) unawaited(finish());
+    } catch (error) {
+      if (_live(t)) await _fail(t, error);
+    }
+  }
+
+  Future<void> finish() async {
+    final t = _ticket, capture = _capture, settings = _settings;
+    if (t == null ||
+        capture == null ||
+        settings == null ||
+        _opening ||
+        _ending ||
+        phase != OxVoicePhase.recording) {
+      return;
+    }
+    _ending = true;
+    transitionTo(OxVoicePhase.recognizing);
+    try {
+      await audio.endCapture(t);
+      if (!_live(t)) return;
+      if (!capture.hasSpeech) throw const FormatException('没有检测到清晰的语音，请再说一次。');
+      final client = transport();
+      _http = client;
+      final transcript = await client.transcribe(settings, capture.take());
+      if (!_live(t)) return;
+      _capture = null;
+      heard = transcript;
+      transitionTo(OxVoicePhase.thinking);
+      final answer = Completer<bool>();
+      _answer = answer;
+      final accepted = await chat.sendVoiceMessage(
+        transcript,
+        sessionId: session,
+        agentId: agent,
+        onBound: (reply, op) {
+          if (!_live(t)) return;
+          _reply = reply;
+          _chatOperation = op;
+        },
+      );
+      if (!_live(t)) return;
+      if (!accepted || _reply == null) {
+        throw FormatException(chat.lastErrorMessage ?? '当前会话没有接受这次发送。');
+      }
+      _chatChanged();
+      if (!await answer.future || !_live(t)) {
+        if (_live(t)) throw const FormatException('模型回复已停止或未完成。');
+        return;
+      }
+      final reply = _reply!.text.trim();
+      if (reply.isEmpty) throw const FormatException('模型没有返回可朗读的正文。');
+      spoken = reply;
+      transitionTo(OxVoicePhase.segmenting);
+      for (final sentence in splitForSpeech(reply)) {
+        if (!_live(t)) return;
+        transitionTo(OxVoicePhase.synthesizing);
+        final clip = await client.synthesize(settings, sentence);
+        if (!_live(t)) return;
+        transitionTo(OxVoicePhase.playing);
+        await audio.play(t, clip, (reason) {
+          if (_live(t)) unawaited(cancel(reason));
+        });
+      }
+      if (!_live(t)) return;
+      transitionTo(OxVoicePhase.idle);
+      await _release(t);
+    } catch (error) {
+      if (_live(t)) await _fail(t, error);
+    }
+  }
+
+  String _describe(Object e) {
+    if (e is FormatException) return e.message;
+    if (e is PlatformException) return e.message ?? '系统音频操作失败。';
+    if (e is ProcessException) return '缺少可用的系统录音或播放程序。';
+    if (e is TimeoutException) return '语音服务响应超时，请重试。';
+    if (e is SocketException || e is HttpException || e is TlsException) {
+      return '语音服务连接失败，请检查地址和网络。';
+    }
+    return '音频处理失败，请重试。';
+  }
+
+  Future<void> _fail(String t, Object e) async {
+    notice = _describe(e);
+    _opening = false;
+    transitionTo(OxVoicePhase.failed, error: notice);
+    await _release(t);
+  }
+
+  Future<void> _release(String t) {
+    _ticket = null;
+    _capture = null;
+    _settings = null;
+    _chatDestination = null;
+    _opening = false;
+    _ending = false;
+    _http?.close();
+    _http = null;
+    if (_answer != null && !_answer!.isCompleted) _answer!.complete(false);
+    _answer = null;
+    _reply = null;
+    final operation = _chatOperation;
+    _chatOperation = null;
+    if (operation != null && identical(chat.activeOperationToken, operation)) {
+      chat.stopStream();
+    }
+    _closing = audio.cancel(t).catchError((Object _) {});
+    _update();
+    return _closing;
+  }
+
+  Future<void> cancel([String reason = '已打断。']) {
+    final t = _ticket;
+    if (t == null) return _closing;
+    notice = reason;
+    interrupt();
+    return _release(t);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    chat.removeListener(_chatChanged);
+    providers.removeListener(_chatChanged);
+    unawaited(cancel().whenComplete(audio.dispose));
+    super.dispose();
+  }
+}

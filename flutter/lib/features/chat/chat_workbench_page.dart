@@ -14,6 +14,7 @@ import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
@@ -2412,6 +2413,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         icon: Icons.folder_open_outlined,
         tint: c.statusInfo,
         onTap: _pickAttachment,
+      ),
+      (
+        label: '语音对话',
+        icon: Icons.mic_none_rounded,
+        tint: c.brandPrimary,
+        onTap: () {
+          setState(() => _attachmentTrayOpen = false);
+          Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => VoiceCallPage(providers: widget.providers, chat: _runtime),
+          ));
+        },
       ),
       (
         label: '压缩上下文',

@@ -1,0 +1,555 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_voice_chain_service.dart';
+import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
+import 'package:orionekox/core/services/voice/ox_voice_http.dart';
+import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/ox_voice_conversation.dart';
+import 'package:orionekox/features/chat/voice_call_page.dart';
+
+Uint8List _samples(int count, {int amplitude = 5000}) {
+  final bytes = Uint8List(count * 2);
+  final data = ByteData.sublistView(bytes);
+  for (var i = 0; i < count; i++) {
+    data.setInt16(i * 2, i.isEven ? amplitude : -amplitude, Endian.little);
+  }
+  return bytes;
+}
+
+class _LoopbackHttp extends HttpOverrides {}
+
+class _Audio implements OxVoiceAudio {
+  bool denied = false;
+  final frames = <void Function(Uint8List)>[];
+  final losses = <void Function(String)>[];
+  final stopped = <String>[];
+  final plays = <OxPcmAudio>[];
+  Completer<void>? playback;
+  Completer<void>? opening;
+  @override
+  String get inputDescription => '测试输入';
+
+  @override
+  Future<void> capture(
+    String ticket,
+    void Function(Uint8List) frame,
+    void Function(String) lost,
+  ) async {
+    if (denied) {
+      throw PlatformException(code: 'VOICE_PERMISSION', message: '没有麦克风权限');
+    }
+    frames.add(frame);
+    losses.add(lost);
+    await opening?.future;
+  }
+
+  @override
+  Future<void> endCapture(String ticket) async {}
+  @override
+  Future<void> play(
+    String ticket,
+    OxPcmAudio audio,
+    void Function(String) lost,
+  ) async {
+    plays.add(audio);
+    losses.add(lost);
+    await playback?.future;
+  }
+
+  @override
+  Future<void> cancel(String ticket) async {
+    stopped.add(ticket);
+  }
+
+  @override
+  void dispose() {}
+}
+
+class _Speech implements OxSpeechTransport {
+  final words = <String>[];
+  final requested = Completer<void>(), synthesizing = Completer<void>();
+  Completer<String>? recognition;
+  Completer<OxPcmAudio>? synthesis;
+  final clip = OxPcmAudio(_samples(320), rate: 24000);
+  String transcript = 'voice question';
+  bool closed = false;
+  @override
+  Future<String> transcribe(
+    OxSpeechSettings config,
+    OxPcmAudio microphone,
+  ) async {
+    expect(microphone.frames, greaterThanOrEqualTo(960));
+    requested.complete();
+    return await recognition?.future ?? transcript;
+  }
+
+  @override
+  Future<OxPcmAudio> synthesize(OxSpeechSettings config, String text) async {
+    words.add(text);
+    if (!synthesizing.isCompleted) synthesizing.complete();
+    return await synthesis?.future ?? clip;
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+class _Room {
+  _Room(String endpoint) {
+    directory = Directory.systemTemp.createTempSync('ox_voice_test_');
+    final persistence = OxPersistenceService(
+      filePath: '${directory.path}/state.json',
+    );
+    persistence.saveSync({
+      'activeProviderId': 'voice-source',
+      'agentId': 'voice-agent',
+      'sessionId': 'voice-room',
+      'builtinToolsEnabled': false,
+      'providers': [
+        {
+          'id': 'voice-source',
+          'name': 'Speech service',
+          'endpoint': endpoint,
+          'protocol': 'openai',
+          'authType': 'none',
+          'models': ['chat-model'],
+          'selectedModel': 'chat-model',
+        },
+      ],
+      'agents': [
+        {
+          'id': 'voice-agent',
+          'name': 'Agent A',
+          'providerId': 'voice-source',
+          'modelId': 'chat-model',
+        },
+      ],
+      'chatSessions': [
+        {
+          'id': 'voice-room',
+          'title': 'Voice room',
+          'agentId': 'voice-agent',
+          'updatedAt': '',
+        },
+      ],
+      'chatMessages': {'voice-room': []},
+    });
+    providers = OxAppProviders(persistence: persistence)..restoreFromDisk();
+    chat = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: persistence,
+      seedInitialDemo: false,
+    );
+    settings = OxSpeechSettings(
+      providers.providers.singleWhere((p) => p.id == 'voice-source'),
+    );
+    conversation = OxVoiceConversation(
+      chat,
+      providers,
+      audio: audio,
+      transport: () => speech.removeAt(0),
+    );
+  }
+  late final Directory directory;
+  late final OxAppProviders providers;
+  late final OxChatRuntimeController chat;
+  late final OxSpeechSettings settings;
+  late final OxVoiceConversation conversation;
+  final audio = _Audio();
+  final speech = <_Speech>[];
+
+  Future<void> listen() async {
+    await conversation.start(settings);
+    expect(conversation.phase, OxVoicePhase.recording);
+    audio.frames.last(_samples(1600));
+  }
+
+  void dispose({bool callDisposed = false}) {
+    if (!callDisposed) conversation.dispose();
+    chat.dispose();
+    providers.dispose();
+    directory.deleteSync(recursive: true);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('speech keeps sentence boundaries and limits long unpunctuated Unicode input', () {
+    expect(splitForSpeech('Hello, listener. 第二句。'), [
+      'Hello, listener.',
+      '第二句。',
+    ]);
+    for (final text in ['🌻' * 3000, 'a${'\u0301' * 4000}', '山野' * 2300]) {
+      final parts = splitForSpeech(text).toList();
+      expect(parts.join(), text);
+      expect(
+        parts.every((part) => part.isNotEmpty && part.length <= 2000),
+        isTrue,
+      );
+      expect(
+        parts.every((part) => utf8.decode(utf8.encode(part)) == part),
+        isTrue,
+      );
+    }
+  });
+
+  test(
+    'cancelling before the first PCM frame leaves a later recording intact',
+    () async {
+      final room = _Room('http://127.0.0.1:8020/v1');
+      addTearDown(room.dispose);
+      final wait = Completer<void>();
+      room.audio.opening = wait;
+      final old = room.conversation.start(room.settings);
+      await Future<void>.delayed(Duration.zero);
+      expect(room.conversation.opening, isTrue);
+      final oldFrame = room.audio.frames.single;
+      await room.conversation.cancel();
+      room.audio.opening = null;
+      await room.listen();
+      oldFrame(_samples(22000, amplitude: 0));
+      wait.complete();
+      await old;
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      expect(room.conversation.recordedMs, 100);
+      expect(room.chat.messages, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'normal composer opens voice for the current session and returns without using the microphone',
+    (tester) async {
+      final room = _Room('http://127.0.0.1:8020/v1');
+      await tester.pumpWidget(
+        OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ChatWorkbenchPage(
+                providers: room.providers,
+                runtime: room.chat,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('添加附件'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('语音对话'));
+      await tester.pumpAndSettle();
+      expect(find.text('开始录音'), findsOneWidget);
+      expect(find.text('Voice room'), findsOneWidget);
+      expect(find.textContaining('127.0.0.1:8020'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('添加附件'), findsOneWidget);
+      expect(room.chat.messages, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      room.dispose();
+    },
+  );
+
+  test('VAD uses audio frames across arbitrary callbacks, caps silence and preserves odd PCM boundaries', () {
+    final data = Uint8List.fromList([
+      ..._samples(960),
+      ..._samples(20100, amplitude: 0),
+    ]);
+    final whole = OxVoiceCapture()..add(data);
+    final chunks = OxVoiceCapture();
+    for (var i = 0; i < data.length; i += 237) {
+      chunks.add(
+        Uint8List.sublistView(data, i, (i + 237).clamp(0, data.length)),
+      );
+    }
+    for (final recording in [whole, chunks]) {
+      expect(recording.hasSpeech, isTrue);
+      expect(recording.finished, isTrue);
+      expect(recording.milliseconds, 1060);
+      final audio = OxPcmAudio.readWav(recording.take().toWav());
+      expect(audio.rate, 16000);
+      expect(audio.channels, 1);
+      expect(audio.samples, data.sublist(0, 16960 * 2));
+    }
+    final quiet = OxVoiceCapture()
+      ..add(Uint8List(OxVoiceCapture.maxFrames * 2 + 101));
+    expect(quiet.finished, isTrue);
+    expect(quiet.hasSpeech, isFalse);
+    expect(quiet.take().frames, OxVoiceCapture.maxFrames);
+    final click = OxVoiceCapture()
+      ..add(_samples(320))
+      ..add(_samples(16000, amplitude: 0));
+    expect(click.hasSpeech, isFalse);
+    expect(click.finished, isFalse);
+  });
+
+  test(
+    'WAV rejects wrong bit depth, partial stereo frames and truncated length',
+    () {
+      final buffer = OxPcmAudio(
+        _samples(320),
+        channels: 2,
+        rate: 24000,
+      ).toWav();
+      expect(OxPcmAudio.readWav(buffer).frames, 160);
+      expect(
+        () => OxPcmAudio.readWav(
+          Uint8List.sublistView(buffer, 0, buffer.length - 1),
+        ),
+        throwsFormatException,
+      );
+      final wrong = Uint8List.fromList(buffer)..[34] = 8;
+      expect(() => OxPcmAudio.readWav(wrong), throwsFormatException);
+      final partial = OxPcmAudio(_samples(3), channels: 2, rate: 24000).toWav();
+      expect(() => OxPcmAudio.readWav(partial), throwsFormatException);
+    },
+  );
+
+  group('normal chat and per-turn ownership', () {
+    HttpOverrides? original;
+    setUpAll(() {
+      original = HttpOverrides.current;
+      HttpOverrides.global = _LoopbackHttp();
+    });
+    tearDownAll(() => HttpOverrides.global = original);
+    late HttpServer server;
+    late _Room room;
+    late List<Map<String, dynamic>> requests;
+    late Completer<void> received;
+    Completer<void>? gate;
+    setUp(() async {
+      requests = [];
+      received = Completer();
+      gate = null;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((r) async {
+        final captured = jsonDecode(
+          await utf8.decoder.bind(r).join(),
+        ) as Map<String, dynamic>;
+        requests.add(captured);
+        if (!received.isCompleted) received.complete();
+        final hold = gate;
+        await hold?.future;
+        r.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        r.response.write(
+          'data: {"choices":[{"delta":{"content":"Hello, listener. 次の文。"}}]}\n\n'
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        );
+        try {
+          await r.response.close();
+        } on IOException {
+          /* The original turn may be cancelled. */
+        }
+      });
+      room = _Room('http://127.0.0.1:${server.port}/v1');
+    });
+    tearDown(() async {
+      if (gate != null && !gate!.isCompleted) gate!.complete();
+      room.dispose();
+      await server.close(force: true);
+    });
+
+    test('uses original agent and model, preserves draft and pending attachments, synthesizes actual sentences in order', () async {
+      final speech = _Speech();
+      room.speech.add(speech);
+      room.chat.saveDraft('draft for another message');
+      room.chat.addPendingAttachment(
+        const OxChatAttachment(
+          id: 'pending',
+          name: 'example.txt',
+          kind: OxAttachmentKind.file,
+          sizeLabel: '1 B',
+        ),
+      );
+      await room.listen();
+      await room.conversation.finish();
+      expect(room.conversation.phase, OxVoicePhase.idle);
+      expect(room.chat.messagesOf('voice-room').map((m) => m.text), [
+        'voice question',
+        'Hello, listener. 次の文。',
+      ]);
+      expect(room.chat.messages.first.attachments, isEmpty);
+      expect(room.chat.messages.last.turnId, room.chat.messages.first.id);
+      expect(room.chat.currentDraft, 'draft for another message');
+      expect(room.chat.pendingAttachments.single.id, 'pending');
+      expect(requests.single['model'], 'chat-model');
+      expect(
+        (requests.single['messages'] as List).last['content'],
+        'voice question',
+      );
+      expect(speech.words, ['Hello, listener.', '次の文。']);
+      expect(room.audio.plays, [same(speech.clip), same(speech.clip)]);
+      expect(speech.closed, isTrue);
+    });
+
+    test('denied input never enters recording; silence and retry keep chat untouched', () async {
+      final phases = <OxVoicePhase>[];
+      room.conversation.addListener(() => phases.add(room.conversation.phase));
+      room.audio.denied = true;
+      await room.conversation.start(room.settings);
+      expect(room.conversation.phase, OxVoicePhase.failed);
+      expect(phases, isNot(contains(OxVoicePhase.recording)));
+      expect(room.conversation.notice, contains('权限'));
+      room.audio.denied = false;
+      await room.conversation.start(room.settings);
+      await room.conversation.finish();
+      expect(room.conversation.notice, contains('没有检测到'));
+      expect(room.chat.messages, isEmpty);
+      expect(requests, isEmpty);
+    });
+
+    test('late transcription and native focus events cannot stop the replacement turn', () async {
+      final old = _Speech()..recognition = Completer<String>();
+      final next = _Speech()..transcript = 'new question';
+      room.speech.addAll([old, next]);
+      await room.listen();
+      final oldFrame = room.audio.frames.last, oldLoss = room.audio.losses.last;
+      final task = room.conversation.finish();
+      await old.requested.future;
+      await room.conversation.cancel();
+      expect(old.closed, isTrue);
+      await room.listen();
+      oldFrame(_samples(22000, amplitude: 0));
+      oldLoss('old focus event');
+      old.recognition!.complete('obsolete transcript');
+      await task;
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      await room.conversation.finish();
+      expect(room.chat.messages.map((row) => row.text), [
+        'new question',
+        'Hello, listener. 次の文。',
+      ]);
+      expect(old.words, isEmpty);
+    });
+
+    test('a late model reply cannot stop a new ordinary chat operation or start playback', () async {
+      final speech = _Speech();
+      room.speech.add(speech);
+      gate = Completer();
+      await room.listen();
+      final first = room.conversation.finish();
+      await received.future;
+      await room.conversation.cancel();
+      final oldGate = gate!;
+      gate = Completer();
+      received = Completer();
+      final next = room.chat.sendMessageWithActiveConfig('typed separately');
+      await received.future;
+      final operation = room.chat.activeOperationToken;
+      oldGate.complete();
+      await first;
+      expect(room.chat.activeOperationToken, same(operation));
+      expect(room.audio.plays, isEmpty);
+      gate!.complete();
+      await next;
+      expect(room.chat.messages.last.text, 'Hello, listener. 次の文。');
+    });
+
+    test('switching session during TTS discards the clip and keeps both histories scoped', () async {
+      final speech = _Speech()..synthesis = Completer<OxPcmAudio>();
+      room.speech.add(speech);
+      await room.listen();
+      final task = room.conversation.finish();
+      await speech.synthesizing.future;
+      room.chat.createSession('other', agentId: 'voice-agent');
+      expect(room.conversation.active, isFalse);
+      speech.synthesis!.complete(speech.clip);
+      await task;
+      expect(room.audio.plays, isEmpty);
+      expect(room.chat.messages, isEmpty);
+      expect(room.chat.messagesOf('voice-room').length, 2);
+    });
+
+    test('focus loss during playback drops remaining sentences and permits another recording', () async {
+      final speech = _Speech();
+      room.speech.add(speech);
+      room.audio.playback = Completer();
+      final playing = Completer<void>();
+      room.conversation.addListener(() {
+        if (!playing.isCompleted &&
+            room.conversation.phase == OxVoicePhase.playing) {
+          playing.complete();
+        }
+      });
+      await room.listen();
+      final task = room.conversation.finish();
+      await playing.future;
+      room.audio.losses.last('音频焦点已转移');
+      expect(room.conversation.notice, contains('音频焦点'));
+      await room.listen();
+      room.audio.playback!.complete();
+      await task;
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      expect(speech.words, ['Hello, listener.']);
+      expect(room.audio.plays.length, 1);
+    });
+
+    test('changing the configured destination while receiving cannot send the transcript to a new server', () async {
+      final speech = _Speech()..recognition = Completer();
+      room.speech.add(speech);
+      await room.listen();
+      final task = room.conversation.finish();
+      await speech.requested.future;
+      room.providers.upsertProvider(
+        room.settings.provider.copyWith(endpoint: 'http://127.0.0.1:1/v1'),
+      );
+      speech.recognition!.complete('must stay private');
+      await task;
+      expect(room.conversation.active, isFalse);
+      expect(requests, isEmpty);
+      expect(room.chat.messages, isEmpty);
+    });
+  });
+
+  testWidgets(
+    'front page only opens the microphone after a tap, releases it in background, and waits on return',
+    (tester) async {
+      final room = _Room('http://127.0.0.1:8020/v1');
+      await tester.pumpWidget(
+        OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            home: VoiceCallPage(
+              chat: room.chat,
+              providers: room.providers,
+              conversation: room.conversation,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Voice room'), findsOneWidget);
+      expect(room.audio.frames, isEmpty);
+      await tester.tap(find.text('开始录音'));
+      await tester.pumpAndSettle();
+      expect(room.audio.frames.length, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(room.audio.stopped.length, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(room.audio.frames.length, 1);
+      expect(find.text('开始录音'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      room.dispose(callDisposed: true);
+    },
+  );
+}

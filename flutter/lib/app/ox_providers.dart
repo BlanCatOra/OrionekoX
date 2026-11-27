@@ -1356,9 +1356,11 @@ class OxAppProviders extends ChangeNotifier {
   String composeModularSystemPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
+    String source = 'chat',
     bool Function(OxMemoryRecord)? sourceAvailable,
   }) => captureSystemPrompt(
     agent,
+    source: source,
     keepDateVariable: keepDateVariable,
     sourceAvailable: sourceAvailable,
   )(agent);
@@ -1367,6 +1369,7 @@ class OxAppProviders extends ChangeNotifier {
   String Function(OxAgentSummary) captureSystemPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
+    String source = 'chat',
     bool Function(OxMemoryRecord)? sourceAvailable,
   }) {
     final prepare = captureTurnPrompt(
@@ -1374,7 +1377,7 @@ class OxAppProviders extends ChangeNotifier {
       keepDateVariable: keepDateVariable,
       sourceAvailable: sourceAvailable,
     );
-    return (current) => prepare(current, 'chat', const []).hostText;
+    return (current) => prepare(current, source, const []).hostText;
   }
 
   OxPromptPreview previewSystemPrompt(

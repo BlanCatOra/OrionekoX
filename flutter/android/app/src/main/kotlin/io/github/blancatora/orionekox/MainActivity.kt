@@ -26,6 +26,7 @@ import io.github.blancatora.orionekox.runtime.OxDreamingJob
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
+import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import org.telegram.ox.terminalnative.TerminalPty
 import java.io.File
@@ -41,6 +42,7 @@ class MainActivity : FlutterActivity() {
     private var filePicker: OxFilePickerRuntime? = null
     private var containerRuntime: OxContainerRuntime? = null
     private var vaultRuntime: OxVaultRuntime? = null
+    private var voiceAudio: OxVoiceAudio? = null
 
     private class ManagedPty(
         val sessionId: String,
@@ -73,6 +75,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/embedding-device")
@@ -322,10 +325,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (voiceAudio?.permissionResult(requestCode, grantResults) == true) return
         replyNotifications?.permissionReturned(requestCode)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        releaseVoiceAudio()
         replyNotifications?.detach()
         replyNotifications = null
         releaseVaultRuntime()
@@ -336,13 +341,24 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onStop() {
+        voiceAudio?.stop()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        releaseVoiceAudio()
         releaseVaultRuntime()
         releaseContainerRuntime()
         releaseAllSessions()
         eventSink = null
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    private fun releaseVoiceAudio() {
+        voiceAudio?.close()
+        voiceAudio = null
     }
 
     private fun releaseVaultRuntime() {

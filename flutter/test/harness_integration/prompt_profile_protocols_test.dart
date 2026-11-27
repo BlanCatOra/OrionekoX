@@ -8,7 +8,7 @@ import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
-Future<void> _send(OxChatRuntimeController chat, String text) async {
+Future<void> _send(OxChatRuntimeController chat, String text, {bool voice = false}) async {
   final done = Completer<void>();
   void finish() {
     if (!done.isCompleted &&
@@ -20,7 +20,12 @@ Future<void> _send(OxChatRuntimeController chat, String text) async {
 
   chat.addListener(finish);
   try {
-    expect(await chat.sendMessageWithActiveConfig(text), isTrue);
+    final accepted = voice
+        ? await chat.sendVoiceMessage(text,
+            sessionId: chat.activeSessionId, agentId: chat.activeSession.agentId,
+            onBound: (_, _) {})
+        : await chat.sendMessageWithActiveConfig(text);
+    expect(accepted, isTrue);
     await done.future.timeout(const Duration(seconds: 8));
   } finally {
     chat.removeListener(finish);
@@ -60,7 +65,8 @@ List<({String role, String text})> _wire(
 }
 
 void main() {
-  test('同一轮实际调用本机工具后按 tool 来源重新匹配', () async {
+  for (final origin in ['chat', 'voice']) {
+    test('$origin 发起后按 tool 来源重新匹配并保存输入来源', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final requests = <Map<String, dynamic>>[];
@@ -111,7 +117,7 @@ void main() {
     final lib = OxPromptProfiles.fromJson({
       'enabled': true,
       'profiles': [
-        for (final source in ['chat', 'tool'])
+        for (final source in ['chat', 'voice', 'tool'])
           {
             'id': source,
             'name': source,
@@ -121,7 +127,7 @@ void main() {
           },
       ],
       'rules': [
-        for (final source in ['chat', 'tool'])
+        for (final source in ['chat', 'voice', 'tool'])
           {'profile_id': source, 'source': source},
       ],
     });
@@ -147,14 +153,19 @@ void main() {
     );
     addTearDown(chat.dispose);
     chat.createSession('校对', agentId: 'a');
-    await _send(chat, '核对本地书目。');
+    await _send(chat, '核对本地书目。', voice: origin == 'voice');
     expect(requests, hasLength(2));
     final first = _wire('openai', requests.first).map((r) => r.text).join();
     final second = _wire('openai', requests.last).map((r) => r.text).join();
-    expect(first, contains('来源指令-chat'));
+    expect(first, contains('来源指令-$origin'));
+    final otherOrigin = origin == 'chat' ? 'voice' : 'chat';
+    expect(first, isNot(contains('来源指令-$otherOrigin')));
+    final saved = chat.messages.first.toJson();
+    expect(saved['inputSource'] ?? 'chat', origin);
+    expect(OxChatMessage.fromJson(saved).toJson()['inputSource'] ?? 'chat', origin);
     expect(first, isNot(contains('来源指令-tool')));
     expect(second, contains('来源指令-tool'));
-    expect(second, isNot(contains('来源指令-chat')));
+    expect(second, isNot(contains('来源指令-$origin')));
     expect(
       (requests.last['messages'] as List)
           .where((m) => m['role'] == 'tool')
@@ -165,6 +176,7 @@ void main() {
       'memory_search',
     ]);
   });
+  }
   test('已明确关闭工具能力的模型收到未声明调用后结束，工具不会执行', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

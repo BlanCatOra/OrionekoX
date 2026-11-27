@@ -246,6 +246,7 @@ typedef _SseConversation = ({
   List<Map<String, dynamic>> messages,
   String Function(OxAgentSummary)? systemPrompt,
   OxTurnPromptBuilder? turnPrompt,
+  OxChatInputSource inputSource,
 });
 
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
@@ -484,11 +485,14 @@ class OxChatSessionMeta {
   }
 }
 
+enum OxChatInputSource { chat, voice }
+
 class OxChatMessage {
   OxChatMessage({
     required this.id,
     required this.isUser,
     required this.text,
+    this.inputSource = OxChatInputSource.chat,
     this.rawMarkdown = '',
     this.thinkingText = '',
     List<OxToolCallTrace>? toolChain,
@@ -530,6 +534,7 @@ class OxChatMessage {
   (String, String)? _dreamingRegistration;
   bool? _suppliedAttachmentCaption;
   final bool isUser;
+  final OxChatInputSource inputSource;
   String text;
   String rawMarkdown;
   OxReplyRules? replyRules;
@@ -659,6 +664,7 @@ class OxChatMessage {
     if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
       'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
+    if (isUser && inputSource != OxChatInputSource.chat) 'inputSource': inputSource.name,
     'text': text,
     'rawMarkdown': rawMarkdown,
     'thinkingText': thinkingText,
@@ -708,6 +714,9 @@ class OxChatMessage {
     final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
+      inputSource: json['inputSource'] == 'voice'
+          ? OxChatInputSource.voice
+          : OxChatInputSource.chat,
       text: json['text'] as String? ?? '',
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
       thinkingText: json['thinkingText'] as String? ?? '',
@@ -1769,14 +1778,29 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<bool> sendMessageWithActiveConfig(String prompt) =>
       _sendConfiguredMessage(prompt);
 
+  /// 语音输入保留编辑区的草稿和附件，取消仅作用于已绑定的这一轮。
+  Future<bool> sendVoiceMessage(String prompt, {
+    required String sessionId,
+    required String agentId,
+    required void Function(OxChatMessage reply, Object operation) onBound,
+  }) {
+    if (activeSessionId != sessionId || activeSession.agentId != agentId) {
+      return Future.value(false);
+    }
+    return _sendConfiguredMessage(prompt, source: OxChatInputSource.voice, voiceBound: onBound);
+  }
+
   Future<bool> _sendConfiguredMessage(
     String prompt, {
+    OxChatInputSource source = OxChatInputSource.chat,
     OxChatMessage? retry,
+    void Function(OxChatMessage reply, Object operation)? voiceBound,
   }) async {
     final trimmed = prompt.trim();
     final session = activeSession;
+    final inputSource = retry?.inputSource ?? source;
     final pendingNow = List<OxChatAttachment>.of(
-      retry?.attachments ?? _pendingAttachments[session.id] ?? const <OxChatAttachment>[],
+      retry?.attachments ?? (voiceBound == null ? _pendingAttachments[session.id] : null) ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
     final effectivePrompt = trimmed.isNotEmpty ? trimmed : oxAttachmentOnlyPrompt;
@@ -1823,10 +1847,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
       return _sendHarnessTurn(
+        inputSource: inputSource,
         prompt: effectivePrompt,
         suppliedCaption: trimmed.isNotEmpty,
         rules: rules,
         retry: retry,
+        voiceBound: voiceBound,
         agent: agent,
         providersState: providersState,
       );
@@ -1906,12 +1932,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     await sendLiveSse(
+      inputSource: inputSource,
       endpoint: endpoint,
       headers: headers,
       prompt: effectivePrompt,
       suppliedCaption: trimmed.isNotEmpty,
       rules: rules,
       retryUser: retry,
+      voiceBound: voiceBound,
       model: model,
       historyMessages: history,
       turnPrompt: providersState.captureTurnPrompt(
@@ -1992,6 +2020,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
   /// 发起时的会话归档，切走再切回不会串到别的对话。
   Future<bool> _sendHarnessTurn({
+    required OxChatInputSource inputSource,
+    void Function(OxChatMessage reply, Object operation)? voiceBound,
     required OxReplyRules rules,
     required bool suppliedCaption,
     OxChatMessage? retry,
@@ -2022,9 +2052,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originSessionId = originSession.id;
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
-    final systemPrompt = providersState.composeModularSystemPrompt(agent);
+    final systemPrompt = providersState.composeModularSystemPrompt(agent, source: inputSource.name);
     final systemRevision = providersState.composeModularSystemPrompt(
       agent,
+      source: inputSource.name,
       keepDateVariable: true,
     );
     final reqToken = ++_streamTokenCounter;
@@ -2044,7 +2075,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 附件时直接拒绝：草稿、待发送列表与历史都不动，用户可移除多余附件
     // 后重发，后续纯文字消息也不会被这条失败记录阻断。
     final pending = List<OxChatAttachment>.of(
-      retry?.attachments ?? _pendingAttachments[originSessionId] ?? const <OxChatAttachment>[],
+      retry?.attachments ?? (voiceBound == null ? _pendingAttachments[originSessionId] : null) ?? const <OxChatAttachment>[],
     );
     final pendingUsable = pending.where((a) => a.hasLocalFile).toList();
     if (pendingUsable.length > 1) {
@@ -2063,6 +2094,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           isUser: true,
           text: prompt,
           rawMarkdown: prompt,
+          inputSource: inputSource,
           backend: config.harness,
           model: config.model.trim(),
           attachments: pending,
@@ -2087,7 +2119,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     list.add(reply);
 
-    _drafts.remove(originSessionId);
+    if (voiceBound == null) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -2100,6 +2132,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _harnessSessionId = originSessionId;
     _harnessReply = reply;
     phase = OxStreamPhase.streaming;
+    voiceBound?.call(reply, operation);
     lastErrorMessage = null;
     // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
     if (!_persistSafely()) {
@@ -3194,6 +3227,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
+    OxChatInputSource inputSource = OxChatInputSource.chat,
+    void Function(OxChatMessage reply, Object operation)? voiceBound,
     OxReplyRules? rules,
     bool? suppliedCaption,
     OxChatMessage? retryUser,
@@ -3263,6 +3298,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           isUser: true,
           text: trimmed,
           rawMarkdown: trimmed,
+          inputSource: inputSource,
           model: model?.trim() ?? '',
           attachments: userAttachments,
         );
@@ -3285,7 +3321,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           : rules,
     );
     list.add(reply);
-    _drafts.remove(originSessionId);
+    if (voiceBound == null) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -3297,6 +3333,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 记录本轮回复，取消时据此把状态改为中断。
     _streamingTarget = reply;
     phase = OxStreamPhase.streaming;
+    voiceBound?.call(reply, operation);
     // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
     if (!_persistSafely()) {
       _abortOperation(
@@ -3365,6 +3402,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         messages: initialMessages,
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
+        inputSource: userMsg.inputSource,
       ),
       toolContext: toolContext,
       operation: operation,
@@ -3562,7 +3600,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         final prepared = agent == null
             ? null
-            : conversation.turnPrompt?.call(agent, depth == 0 ? 'chat' : 'tool', messages);
+            : conversation.turnPrompt?.call(
+                agent,
+                depth == 0 ? conversation.inputSource.name : 'tool',
+                messages,
+              );
         final prompt = agent == null || prepared != null
             ? null
             : renderPrompt?.call(agent);
