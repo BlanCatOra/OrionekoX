@@ -60,6 +60,8 @@ import 'package:orionekox/features/dev_gallery/component_gallery_page.dart';
 import 'package:orionekox/features/dev_gallery/state_gallery_page.dart';
 import 'package:orionekox/features/diagnostics/diagnostics_page.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/integrations/external_connections_page.dart';
 import 'package:orionekox/features/integrations/mcp_servers_page.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
@@ -106,6 +108,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
   late final OxChatTaskNotifications _replyNotifications;
+  OxWorkflowRuntime? _workflows;
+  String? _workflowOpenError;
   OxChatTaskRef? _pendingReplyTask;
   bool _replyNavigationScheduled = false;
   late final OxTerminalController _terminalController;
@@ -150,6 +154,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       persistence: widget.providers.persistence,
       seedInitialDemo: false,
     );
+    _openWorkflows();
     _chatRuntime.addListener(_updateRunningFromRoot);
     _chatRuntime.addListener(_checkMemoryVisit);
     widget.providers.addListener(_checkMemoryVisit);
@@ -298,6 +303,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _moreMenuCtrl.dispose();
     _navOverlayVisible.dispose();
     _chatAttachmentTrayOpen.dispose();
+    _workflows?.dispose();
     _replyNotifications.dispose();
     _popGuardCtrl.removeListener(_scheduleReplyNavigation);
     _popGuardCtrl.dispose();
@@ -647,6 +653,17 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onTab: OxMainTab.settings,
       params: const <String, String>{'v4': 'devices', 'mode': 'pair'},
     );
+  }
+
+  void _openWorkflows() {
+    try {
+      final workflows = OxWorkflowRuntime(OxWorkflowStore.open(widget.providers.persistence?.filePath), _chatRuntime);
+      _workflows = workflows;
+      _workflowOpenError = null;
+      unawaited(workflows.initialize());
+    } catch (error) {
+      _workflowOpenError = '无法打开工作流存储：$error';
+    }
   }
 
   void _openReplyTask(OxChatTaskRef task) {
@@ -2834,7 +2851,13 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.appearanceMotion:
         return MotionSettingsPage(providers: widget.providers);
       case OxSubRouteId.automationRules:
-        return AutomationRulesPage(providers: widget.providers);
+        if (_workflows case final workflows?) {
+          return AutomationRulesPage(runtime: workflows, openChat: _openReplyTask);
+        }
+        return OxPageScaffold(title: '自动化规则', children: [
+          Text(_workflowOpenError ?? '工作流存储尚未就绪。'),
+          OxButton(label:'重试', onPressed:()=>setState(_openWorkflows)),
+        ]);
       case OxSubRouteId.externalConnections:
         return ExternalConnectionsPage(providers: widget.providers);
       case OxSubRouteId.terminal:

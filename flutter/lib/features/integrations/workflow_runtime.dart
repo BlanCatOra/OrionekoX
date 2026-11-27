@@ -1,0 +1,346 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+class OxWorkflowRuntime extends ChangeNotifier {
+  OxWorkflowRuntime(
+    this.store,
+    this.chat, {
+    this.timeout = const Duration(minutes: 5),
+  });
+  final OxWorkflowStore store;
+  final OxChatRuntimeController chat;
+  final Duration timeout;
+  String? storageError;
+  bool _closed = false, _scheduled = false, _started = false, _waiting = false;
+  OxWorkflowRun? _current;
+  Timer? _deadline, _ownershipTimer;
+  bool _ownsRunner = false;
+
+  bool _acquire() {
+    if (_ownsRunner) return true;
+    if (!store.acquireRunner()) {
+      _ownershipTimer ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _wake(),
+      );
+      return false;
+    }
+    _ownershipTimer?.cancel();
+    _ownershipTimer = null;
+    _ownsRunner = true;
+    return true;
+  }
+
+  Future<void> initialize({Future<String?> Function()? readLegacy}) async {
+    if (_started) return;
+    _started = true;
+    chat.addListener(_onChatChanged);
+    try {
+      if (_acquire()) _recover();
+      _wake();
+      if (readLegacy != null || Platform.isAndroid) {
+        final raw =
+            await (readLegacy?.call() ??
+                const MethodChannel('orionekox/storage')
+                    .invokeMethod<String>('getLegacyWorkflows'));
+        if (_closed) return;
+        if (raw != null && raw.isNotEmpty) {
+          await store.importJavaInstallation(raw);
+        }
+      }
+    } on MissingPluginException {
+      // 桌面宿主没有旧 Android 偏好。
+    } catch (error) {
+      storageError = '无法读取工作流：$error';
+    }
+    if (!_closed) notifyListeners();
+  }
+
+  void _recover() {
+    for (final run in store.openRuns()) {
+      if (run.status == OxWorkflowStatus.queued) continue;
+      final task = _task(run);
+      final reply = chat.notificationMessage(task);
+      if (chat.runningNotificationTask == task) {
+        // Harness 可恢复同一宿主回执，继续观察原有轮次。
+        _current = run;
+        _armDeadline(run);
+      } else if (reply == null ||
+          !_recordTerminal(run, reply, recovering: true)) {
+        chat.cancelWorkflowTurn(task);
+        store.finish(
+          run.id,
+          OxWorkflowStatus.interrupted,
+          text: _body(reply),
+          detail: '上次运行中断，未收到完整的会话回执。',
+        );
+      }
+    }
+  }
+
+  OxWorkflowRun start(String id) {
+    final run = store.enqueue(id);
+    notifyListeners();
+    _wake();
+    return run;
+  }
+
+  OxWorkflowRule save({
+    OxWorkflowRule? original,
+    required String name,
+    required String agent,
+    required String? session,
+    required String prompt,
+    required OxWorkflowTrigger trigger,
+    int minutes = 0,
+    bool enabled = true,
+  }) {
+    if (!chat.sessions.any((s) => s.id == session && s.agentId == agent) ||
+        chat.appProviders?.activeAgentById(agent) == null) {
+      throw StateError('所属 Agent 或会话已不可用。');
+    }
+    final rule = store.save(
+      original: original,
+      name: name,
+      agent: agent,
+      session: session,
+      prompt: prompt,
+      trigger: trigger,
+      minutes: minutes,
+      enabled: enabled,
+    );
+    notifyListeners();
+    return rule;
+  }
+
+  void remove(OxWorkflowRule rule) {
+    store.remove(rule);
+    notifyListeners();
+  }
+
+  OxChatTaskRef _task(OxWorkflowRun run) => (
+    agent: run.agent,
+    session: run.session!,
+    turn: run.questionId,
+    message: run.replyId,
+  );
+
+  OxChatTaskRef? chatTarget(OxWorkflowRun run) {
+    if (run.session == null) return null;
+    final task = _task(run);
+    return chat.notificationMessage(task) == null ? null : task;
+  }
+
+  String? _body(OxChatMessage? reply) => reply == null
+      ? null
+      : (reply.rawMarkdown.isNotEmpty ? reply.rawMarkdown : reply.text);
+
+  void cancel(String id) => _stop(id, OxWorkflowStatus.cancelled, '用户取消了这次运行。');
+
+  void _stop(String id, OxWorkflowStatus status, String reason) {
+    final run = store.run(id);
+    if (run == null || !run.status.active) return;
+    final task = _task(run);
+    if (store.finish(
+      id,
+      status,
+      text: _body(chat.notificationMessage(task)),
+      detail: reason,
+    )) {
+      chat.cancelWorkflowTurn(task);
+      if (_current?.id == id) _release();
+      notifyListeners();
+      _wake();
+    }
+  }
+
+  void _armDeadline(OxWorkflowRun run) {
+    _ownershipTimer ??= Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _wake(),
+    );
+    _deadline?.cancel();
+    final since = run.startedMs ?? DateTime.now().millisecondsSinceEpoch;
+    final left = Duration(
+      milliseconds:
+          since +
+          timeout.inMilliseconds -
+          DateTime.now().millisecondsSinceEpoch,
+    );
+    _deadline = Timer(
+      left,
+      () => _stop(run.id, OxWorkflowStatus.interrupted, '运行超时，已停止本轮。'),
+    );
+  }
+
+  void _onChatChanged() {
+    if (_current != null || _waiting) _wake();
+  }
+
+  void _wake() {
+    if (_scheduled || _closed) return;
+    _scheduled = true;
+    scheduleMicrotask(() {
+      _scheduled = false;
+      if (_closed) return;
+      try {
+        _advance();
+      } catch (error) {
+        storageError = '无法更新工作流：$error';
+        notifyListeners();
+      }
+    });
+  }
+
+  void _advance() {
+    if (!_ownsRunner) {
+      if (store.openRuns().isEmpty) return;
+      if (!_acquire()) return;
+      _recover();
+    }
+    final current = _current;
+    if (current != null) {
+      if (store.run(current.id)?.status.active != true) {
+        chat.cancelWorkflowTurn(_task(current));
+        _release();
+        notifyListeners();
+        _wake();
+        return;
+      }
+
+      final reply = chat.notificationMessage(_task(current));
+      if (reply == null) {
+        if (!chat.sessions.any(
+              (s) => s.id == current.session && s.agentId == current.agent,
+            ) ||
+            chat.appProviders?.activeAgentById(current.agent) == null) {
+          _stop(current.id, OxWorkflowStatus.interrupted, '所属 Agent 或会话已不可用。');
+        }
+        return;
+      }
+      if (!_recordTerminal(current, reply)) return;
+      _release();
+      notifyListeners();
+    }
+    final queued = store.openRuns().where(
+      (run) => run.status == OxWorkflowStatus.queued,
+    );
+    _waiting = queued.isNotEmpty;
+    if (!_waiting) {
+      _ownershipTimer?.cancel();
+      _ownershipTimer = null;
+      store.releaseRunner();
+      _ownsRunner = false;
+      return;
+    }
+    if (chat.activeOperationToken != null || chat.isCompacting) return;
+    // 工作流不能使同一会话里仍待用户答复的工具审批过期。
+    final next = queued
+        .where((r) => !chat.hasPendingApproval(r.session!))
+        .firstOrNull;
+    if (next == null || !store.claim(next.id)) return;
+    _current = store.run(next.id)!;
+    _armDeadline(_current!);
+    notifyListeners();
+    unawaited(_send(_current!));
+  }
+
+  Future<void> _send(OxWorkflowRun run) async {
+    final task = _task(run);
+    Object? error;
+    try {
+      await chat.sendWorkflowMessage(run.prompt!, task);
+    } catch (failure) {
+      error = failure;
+    }
+    if (_closed || _current?.id != run.id) return;
+    final reply = chat.notificationMessage(task);
+    if (reply == null || error != null) {
+      final reason =
+          error?.toString() ??
+          (!chat.sessions.any(
+                    (s) => s.id == run.session && s.agentId == run.agent,
+                  ) ||
+                  chat.appProviders?.activeAgentById(run.agent) == null
+              ? '所属 Agent 或会话已不可用。'
+              : chat.errorForSession(run.session!) ?? '未能发起本轮会话。');
+      store.finish(
+        run.id,
+        OxWorkflowStatus.failed,
+        text: _body(reply),
+        detail: reason,
+      );
+      chat.cancelWorkflowTurn(task);
+      _release();
+      notifyListeners();
+    }
+    _wake();
+  }
+
+  bool _recordTerminal(
+    OxWorkflowRun run,
+    OxChatMessage reply, {
+    bool recovering = false,
+  }) {
+    if (reply.approvalStatus == OxApprovalStatus.pending) {
+      if (recovering) return false;
+      if (run.status != OxWorkflowStatus.approval) {
+        store.awaitingApproval(run.id, true);
+        _current = store.run(run.id);
+        notifyListeners();
+      }
+      return false;
+    }
+    if (reply.deliveryState == 'streaming') {
+      if (run.status == OxWorkflowStatus.approval) {
+        store.awaitingApproval(run.id, false);
+        _current = store.run(run.id);
+        notifyListeners();
+      }
+      return false;
+    }
+    final status = switch (reply.deliveryState) {
+      'sent' when reply.approvalStatus == OxApprovalStatus.timeout =>
+        OxWorkflowStatus.interrupted,
+      'sent' => OxWorkflowStatus.succeeded,
+      'interrupted' => OxWorkflowStatus.interrupted,
+      _ => OxWorkflowStatus.failed,
+    };
+    store.finish(
+      run.id,
+      status,
+      text: _body(reply),
+      detail: status == OxWorkflowStatus.succeeded
+          ? ''
+          : reply.harnessError.isNotEmpty
+          ? reply.harnessError
+          : reply.providerEndLabel ??
+                (reply.approvalStatus == OxApprovalStatus.timeout
+                    ? '此工具审批已过期。'
+                    : chat.errorForSession(run.session!) ?? '会话未完成。'),
+    );
+    return true;
+  }
+
+  void _release() {
+    _deadline?.cancel();
+    _deadline = null;
+    _current = null;
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    if (_started) chat.removeListener(_onChatChanged);
+    _release();
+    _ownershipTimer?.cancel();
+    store.close();
+    super.dispose();
+  }
+}

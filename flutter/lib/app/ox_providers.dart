@@ -1411,6 +1411,7 @@ class OxAppProviders extends ChangeNotifier {
     bool Function(OxMemoryRecord)? sourceAvailable,
     String? model,
     String? recallQuery,
+    bool workflowTools = false,
   }) {
     final startContext = promptProfileContext(agent, model: model);
     final activeProfiles = agent.promptProfiles;
@@ -1500,7 +1501,9 @@ class OxAppProviders extends ChangeNotifier {
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
-          ? toolsForAgent(current)
+          ? toolsForAgent(current).where(
+                (tool) => (!workflowTools && source != 'workflow') || tool.availableToWorkflow,
+              )
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(
         (tool) =>

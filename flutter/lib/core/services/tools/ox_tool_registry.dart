@@ -74,6 +74,11 @@ class OxToolSpec {
       ? [if (packageName.isNotEmpty) packageName, remoteName].join(' · ')
       : '';
 
+  /// 这两个内置能力按发起 Agent 读取或写入记忆，与旧版的 recall / remember 对应。
+  bool get availableToWorkflow => source == OxToolSource.builtin &&
+      (name == 'memory_search' || name == 'memory_add');
+
+
   /// Agent 的 Operit 工具偏好以包和导出名称为准，调用名称仍绑定已安装版本。
   String get agentPreferenceKey {
     if (source == OxToolSource.mcp && remoteName.isNotEmpty) {

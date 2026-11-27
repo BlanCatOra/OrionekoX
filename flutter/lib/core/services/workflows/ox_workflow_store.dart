@@ -1,0 +1,515 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:sqlite3/sqlite3.dart';
+
+enum OxWorkflowTrigger { manual, startup, daily, interval }
+
+enum OxWorkflowStatus {
+  queued('等待运行'),
+  running('运行中'),
+  approval('等待工具审批'),
+  succeeded('已完成'),
+  failed('失败'),
+  cancelled('已取消'),
+  interrupted('已中断'),
+  unknown('旧版未记录状态');
+
+  const OxWorkflowStatus(this.label);
+  final String label;
+  bool get active => this == queued || this == running || this == approval;
+}
+
+class OxWorkflowRule {
+  OxWorkflowRule._(Row row)
+    : id = row['id'] as String,
+      name = row['name'] as String,
+      agent = row['agent'] as String,
+      session = row['session'] as String?,
+      prompt = row['prompt'] as String,
+      enabled = row['enabled'] == 1,
+      trigger = OxWorkflowTrigger.values.byName(row['trigger'] as String),
+      minutes = row['minutes'] as int,
+      nextMs = row['next_ms'] as int?,
+      revision = row['revision'] as int,
+      legacyPreview = row['legacy_preview'] as String,
+      legacyLastMs = row['legacy_last_ms'] as int?;
+  final String id, name, agent, prompt, legacyPreview;
+  final String? session;
+  final int minutes, revision;
+  final int? nextMs, legacyLastMs;
+  final bool enabled;
+  final OxWorkflowTrigger trigger;
+
+  String get schedule => switch (trigger) {
+    OxWorkflowTrigger.daily =>
+      '每日 ${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}',
+    OxWorkflowTrigger.interval => '每 $minutes 分钟',
+    OxWorkflowTrigger.manual => '手动触发',
+    OxWorkflowTrigger.startup => '启动应用时',
+  };
+}
+
+class OxWorkflowRun {
+  OxWorkflowRun._(Row row)
+    : id = row['id'] as String,
+      rule = row['rule'] as String,
+      name = row['name'] as String,
+      agent = row['agent'] as String,
+      session = row['session'] as String?,
+      prompt = row['prompt'] as String?,
+      trigger = row['trigger'] as String,
+      status = OxWorkflowStatus.values.byName(row['status'] as String),
+      createdMs = row['created_ms'] as int?,
+      startedMs = row['started_ms'] as int?,
+      endedMs = row['ended_ms'] as int?,
+      result = row['result'] as String?,
+      detail = row['detail'] as String;
+  final String id, rule, name, agent, trigger, detail;
+  final String? session, prompt, result;
+  final OxWorkflowStatus status;
+  final int? createdMs, startedMs, endedMs;
+  String get questionId => 'wf_${id}_user';
+  String get replyId => 'wf_${id}_reply';
+}
+
+/// 规则与每次实际运行分别提交。配置表单无法覆盖结果，运行以原始归属和提示词结束。
+class OxWorkflowStore {
+  OxWorkflowStore._(this._db, this._statePath) {
+    _db.execute('PRAGMA busy_timeout = 3000');
+    _db.execute('PRAGMA foreign_keys = ON');
+    _db.execute('PRAGMA journal_mode = WAL');
+    final version =
+        _db.select('PRAGMA user_version').single.values.first as int;
+    if (version > 1) throw StateError('工作流数据来自更新的版本。');
+    if (version == 0) {
+      _write(() {
+        _db.execute('''
+          CREATE TABLE IF NOT EXISTS workflow_rule(
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, agent TEXT NOT NULL, session TEXT,
+            prompt TEXT NOT NULL, trigger TEXT NOT NULL, minutes INTEGER NOT NULL,
+            enabled INTEGER NOT NULL, next_ms INTEGER, revision INTEGER NOT NULL DEFAULT 1,
+            deleted INTEGER NOT NULL DEFAULT 0, legacy_preview TEXT NOT NULL DEFAULT '',
+            legacy_last_ms INTEGER);
+          CREATE TABLE IF NOT EXISTS workflow_run(
+            id TEXT PRIMARY KEY, rule TEXT NOT NULL REFERENCES workflow_rule(id),
+            name TEXT NOT NULL, agent TEXT NOT NULL, session TEXT, prompt TEXT,
+            trigger TEXT NOT NULL, status TEXT NOT NULL, created_ms INTEGER, started_ms INTEGER,
+            ended_ms INTEGER, result TEXT, detail TEXT NOT NULL DEFAULT '');
+          CREATE UNIQUE INDEX IF NOT EXISTS workflow_one_open ON workflow_run(rule)
+            WHERE status IN ('queued','running','approval');
+          CREATE INDEX IF NOT EXISTS workflow_history ON workflow_run(rule, created_ms);
+          PRAGMA user_version = 1;
+        ''');
+      });
+    }
+  }
+  factory OxWorkflowStore.open(String? statePath) {
+    if (statePath == null) {
+      return OxWorkflowStore._(sqlite3.openInMemory(), null);
+    }
+    final path = '$statePath.workflows.sqlite3';
+    File(path).parent.createSync(recursive: true);
+    final db = sqlite3.open(path);
+    try {
+      return OxWorkflowStore._(db, statePath);
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }
+  final Database _db;
+  final String? _statePath;
+  Database? _lease;
+  bool _owner = false;
+
+  /// 单独数据库的写锁随进程回收，持有期间规则与运行记录仍可独立读写。
+  bool acquireRunner() {
+    if (_owner) return true;
+    if (_statePath != null) {
+      final lock = sqlite3.open('$_statePath.workflows.lock');
+      try {
+        lock.execute('BEGIN IMMEDIATE');
+        _lease = lock;
+      } on SqliteException catch (error) {
+        lock.close();
+        if (error.resultCode == 5 || error.resultCode == 6) return false;
+        rethrow;
+      }
+    }
+    _owner = true;
+    return true;
+  }
+
+  void releaseRunner() {
+    _lease?.close();
+    _lease = null;
+    _owner = false;
+  }
+
+  static const _open = "('queued','running','approval')";
+  void close() {
+    releaseRunner();
+    _db.close();
+  }
+
+  T _write<T>(T Function() change) {
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      final value = change();
+      _db.execute('COMMIT');
+      return value;
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  String _newId() =>
+      _db.select('SELECT lower(hex(randomblob(16))) AS id').single['id']
+          as String;
+  int get _now => DateTime.now().millisecondsSinceEpoch;
+  List<OxWorkflowRule> rules() => _db
+      .select('SELECT * FROM workflow_rule WHERE deleted=0 ORDER BY rowid')
+      .map(OxWorkflowRule._)
+      .toList();
+  OxWorkflowRule? rule(String id) => _db
+      .select('SELECT * FROM workflow_rule WHERE id=? AND deleted=0', [id])
+      .map(OxWorkflowRule._)
+      .firstOrNull;
+  OxWorkflowRun? run(String id) => _db
+      .select('SELECT * FROM workflow_run WHERE id=?', [id])
+      .map(OxWorkflowRun._)
+      .firstOrNull;
+  List<OxWorkflowRun> history(String id) => _db
+      .select('SELECT * FROM workflow_run WHERE rule=? ORDER BY rowid DESC', [
+        id,
+      ])
+      .map(OxWorkflowRun._)
+      .toList();
+  List<OxWorkflowRun> openRuns() => _db
+      .select(
+        'SELECT * FROM workflow_run WHERE status IN $_open ORDER BY rowid',
+      )
+      .map(OxWorkflowRun._)
+      .toList();
+
+  static int? nextTime(OxWorkflowTrigger trigger, int minutes, DateTime from) {
+    if (trigger == OxWorkflowTrigger.interval) {
+      return from.add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+    }
+    if (trigger != OxWorkflowTrigger.daily) return null;
+    final local = from.toLocal();
+    DateTime at(int day) =>
+        DateTime(local.year, local.month, day, minutes ~/ 60, minutes % 60);
+    final today = at(local.day);
+    return (today.isAfter(local) ? today : at(local.day + 1))
+        .millisecondsSinceEpoch;
+  }
+
+  OxWorkflowRule save({
+    OxWorkflowRule? original,
+    required String name,
+    required String agent,
+    required String? session,
+    required String prompt,
+    required OxWorkflowTrigger trigger,
+    int minutes = 0,
+    bool enabled = true,
+  }) => _write(() {
+    if (prompt.trim().isEmpty ||
+        agent.trim().isEmpty ||
+        session == null ||
+        session.isEmpty) {
+      throw const FormatException('请先绑定 Agent 的会话并填写执行指令。');
+    }
+    if (trigger == OxWorkflowTrigger.interval && minutes < 1 ||
+        trigger == OxWorkflowTrigger.daily &&
+            (minutes < 0 || minutes >= 1440)) {
+      throw const FormatException('请检查触发时间。');
+    }
+    final id = original?.id ?? _newId();
+    final title = name.trim().isEmpty ? '自定义规则' : name.trim();
+    final sameSchedule =
+        original != null &&
+        original.trigger == trigger &&
+        original.minutes == minutes &&
+        original.enabled == enabled &&
+        original.session != null;
+    final next = sameSchedule
+        ? original.nextMs
+        : (enabled ? nextTime(trigger, minutes, DateTime.now()) : null);
+    final values = [
+      title,
+      agent,
+      session,
+      prompt.trim(),
+      trigger.name,
+      minutes,
+      enabled ? 1 : 0,
+      next,
+      id,
+    ];
+    if (original == null) {
+      _db.execute(
+        'INSERT INTO workflow_rule(name,agent,session,prompt,trigger,minutes,enabled,next_ms,id) VALUES(?,?,?,?,?,?,?,?,?)',
+        values,
+      );
+    } else {
+      _db.execute(
+        'UPDATE workflow_rule SET name=?,agent=?,session=?,prompt=?,trigger=?,minutes=?,enabled=?,next_ms=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0',
+        [...values, original.revision],
+      );
+      _checkEdited();
+    }
+    return rule(id)!;
+  });
+
+  void _checkEdited() {
+    if (_db.updatedRows != 1) throw StateError('规则已被修改或删除，请刷新后重试。');
+  }
+
+  void remove(OxWorkflowRule rule) => _write(() {
+    if (_db.select(
+      'SELECT 1 FROM workflow_run WHERE rule=? AND status IN $_open',
+      [rule.id],
+    ).isNotEmpty) {
+      throw StateError('请先取消当前运行。');
+    }
+    _db.execute(
+      'UPDATE workflow_rule SET deleted=1, revision=revision+1, next_ms=NULL WHERE id=? AND revision=? AND deleted=0',
+      [rule.id, rule.revision],
+    );
+    _checkEdited();
+  });
+
+  OxWorkflowRun enqueue(String id, {String trigger = 'manual'}) => _write(() {
+    final r = rule(id);
+    if (r == null) throw StateError('规则已删除。');
+    final open = _db.select(
+      'SELECT * FROM workflow_run WHERE rule=? AND status IN $_open',
+      [id],
+    );
+    if (open.isNotEmpty) return OxWorkflowRun._(open.single);
+    if (r.session == null || r.session!.isEmpty) {
+      throw StateError('请先绑定原 Agent 的会话。');
+    }
+    return _insertRun(r, trigger, _now);
+  });
+
+  OxWorkflowRun _insertRun(OxWorkflowRule r, String trigger, int now) {
+    final id = _newId();
+    _db.execute(
+      "INSERT INTO workflow_run(id,rule,name,agent,session,prompt,trigger,status,created_ms) VALUES(?,?,?,?,?,?,?,'queued',?)",
+      [id, r.id, r.name, r.agent, r.session, r.prompt, trigger, now],
+    );
+    return run(id)!;
+  }
+
+  bool claim(String id) {
+    _db.execute(
+      "UPDATE workflow_run SET status='running',started_ms=? WHERE id=? AND status='queued'",
+      [_now, id],
+    );
+    return _db.updatedRows == 1;
+  }
+
+  void awaitingApproval(String id, bool waiting) {
+    _db.execute('UPDATE workflow_run SET status=? WHERE id=? AND status=?', [
+      waiting ? 'approval' : 'running',
+      id,
+      waiting ? 'running' : 'approval',
+    ]);
+  }
+
+  bool finish(
+    String id,
+    OxWorkflowStatus outcome, {
+    String? text,
+    String detail = '',
+  }) {
+    if (outcome.active) throw ArgumentError.value(outcome);
+    _db.execute(
+      'UPDATE workflow_run SET status=?,ended_ms=?,result=?,detail=? WHERE id=? AND status IN $_open',
+      [outcome.name, _now, text, detail, id],
+    );
+    return _db.updatedRows == 1;
+  }
+
+  /// 旧版只保存 Agent，设置目标会话后才能运行。已删除或修改的导入记录不会复活。
+  Future<int> importJavaInstallation(String raw) {
+    final path = _statePath;
+    if (path == null) return Future.value(importJava(raw));
+    return Isolate.run(() => _importJavaAt(path, raw));
+  }
+
+  static int _importJavaAt(String path, String raw) {
+    final store = OxWorkflowStore.open(path);
+    try {
+      return store.importJava(raw, javaFiles: File(path).parent);
+    } finally {
+      store.close();
+    }
+  }
+
+  int importJava(String raw, {Directory? javaFiles}) {
+    if (raw.trim().isEmpty) return 0;
+    final value = jsonDecode(raw);
+    if (value is! List) throw const FormatException('旧版规则格式有误。');
+    // 先在本地解析回执，再在短事务内写入。保留 Java AtomicFile 的备份优先级。
+    final receipts = <(String, String), ({String body, int? at})>{};
+    if (javaFiles != null) {
+      final owners = <String, Set<String>>{};
+      for (final m in value.whereType<Map>()) {
+        final id = m['id'], active = m['active_run'];
+        final owner =
+            m['active_agent'] is String &&
+                (m['active_agent'] as String).isNotEmpty
+            ? m['active_agent']
+            : m['agent_id'];
+        if (id is! String ||
+            rule('java:$id') != null ||
+            active is! String ||
+            active.isEmpty ||
+            owner is! String ||
+            owner.isEmpty ||
+            owner == '.' ||
+            owner == '..' ||
+            owner.contains('/') ||
+            owner.contains('\\')) {
+          continue;
+        }
+        (owners[owner] ??= {}).add(active);
+      }
+      final root = Directory('${javaFiles.path}/oxagents');
+      if (FileSystemEntity.typeSync(root.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        for (final entry in owners.entries) {
+          final dir = '${root.path}/${entry.key}';
+          if (FileSystemEntity.typeSync(dir, followLinks: false) !=
+              FileSystemEntityType.directory) {
+            continue;
+          }
+          final bak = File('$dir/chat.json.bak');
+          final file =
+              FileSystemEntity.typeSync(bak.path, followLinks: false) ==
+                  FileSystemEntityType.notFound
+              ? File('$dir/chat.json')
+              : bak;
+          if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+            continue;
+          }
+          final journal = jsonDecode(file.readAsStringSync());
+          if (journal is! List) throw const FormatException('旧会话记录格式有误。');
+          for (final row in journal.whereType<Map>()) {
+            final turn = row['turn_id'], wire = row['context_message'];
+            if (turn is! String ||
+                !entry.value.contains(turn) ||
+                wire is! String) {
+              continue;
+            }
+            final message = jsonDecode(wire);
+            if (message is Map &&
+                message['role'] == 'assistant' &&
+                !message.containsKey('tool_calls') &&
+                message['content'] is String) {
+              final ts = row['ts'];
+              receipts[(entry.key, turn)] = (
+                body: message['content'] as String,
+                at: ts is int && ts > 0 ? ts : null,
+              );
+            }
+          }
+        }
+      }
+    }
+    return _write(() {
+      var count = 0;
+      for (final data in value.whereType<Map>()) {
+        final sourceId = data['id'];
+        if (sourceId is! String || sourceId.isEmpty) continue;
+        final id = 'java:$sourceId';
+        if (_db.select('SELECT 1 FROM workflow_rule WHERE id=?', [
+          id,
+        ]).isNotEmpty) {
+          continue;
+        }
+        String str(String key) =>
+            data[key] is String ? data[key] as String : '';
+        int? number(Object? v) => v is int && v > 0 ? v : null;
+        final daily = data['daily_minute'];
+        final interval = number(data['interval_minutes']);
+        final trigger = daily is int && daily >= 0 && daily < 1440
+            ? OxWorkflowTrigger.daily
+            : interval != null
+            ? OxWorkflowTrigger.interval
+            : OxWorkflowTrigger.manual;
+        final minutes = trigger == OxWorkflowTrigger.daily
+            ? daily as int
+            : interval ?? 0;
+        _db.execute(
+          'INSERT INTO workflow_rule(id,name,agent,prompt,trigger,minutes,enabled,next_ms,legacy_preview,legacy_last_ms) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [
+            id,
+            str('name'),
+            str('agent_id'),
+            str('prompt'),
+            trigger.name,
+            minutes,
+            data['enabled'] == true ? 1 : 0,
+            number(data['next_run']),
+            str('last_result'),
+            number(data['last_run']),
+          ],
+        );
+        final records = data['runs'];
+        if (records is List) {
+          for (final entry in records.whereType<Map>()) {
+            final status = switch (entry['ok']) {
+              true => 'succeeded',
+              false => 'failed',
+              _ => 'unknown',
+            };
+            final when = number(entry['ts']);
+            _db.execute(
+              "INSERT INTO workflow_run(id,rule,name,agent,trigger,status,ended_ms,result) VALUES(?,?,?,?,'legacy',?,?,?)",
+              [
+                _newId(),
+                id,
+                str('name'),
+                '',
+                status,
+                when,
+                entry['text'] is String ? entry['text'] : null,
+              ],
+            );
+          }
+        }
+        final active = str('active_run');
+        if (active.isNotEmpty) {
+          final owner = str('active_agent').isEmpty
+              ? str('agent_id')
+              : str('active_agent');
+          final receipt = receipts[(owner, active)];
+          _db.execute(
+            "INSERT INTO workflow_run(id,rule,name,agent,trigger,status,ended_ms,result,detail) VALUES(?,?,?,?,'legacy',?,?,?,?)",
+            [
+              _newId(),
+              id,
+              str('name'),
+              owner,
+              receipt == null ? 'interrupted' : 'succeeded',
+              receipt?.at,
+              receipt?.body,
+              receipt == null ? '旧版运行 $active 缺少终态回执。' : '旧版会话回执 $active',
+            ],
+          );
+        }
+        count++;
+      }
+      return count;
+    });
+  }
+}

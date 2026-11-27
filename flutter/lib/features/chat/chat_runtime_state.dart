@@ -497,7 +497,7 @@ class OxChatSessionMeta {
   }
 }
 
-enum OxChatInputSource { chat, voice }
+enum OxChatInputSource { chat, voice, workflow }
 
 class OxChatMessage {
   OxChatMessage({
@@ -724,9 +724,7 @@ class OxChatMessage {
     final message = OxChatMessage(
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
-      inputSource: json['inputSource'] == 'voice'
-          ? OxChatInputSource.voice
-          : OxChatInputSource.chat,
+      inputSource: OxChatInputSource.values.where((value) => value.name == json['inputSource']).firstOrNull ?? OxChatInputSource.chat,
       text: json['text'] as String? ?? '',
       rawMarkdown: json['rawMarkdown'] as String? ?? '',
       thinkingText: json['thinkingText'] as String? ?? '',
@@ -1837,31 +1835,63 @@ class OxChatRuntimeController extends ChangeNotifier {
     return _sendConfiguredMessage(prompt, source: OxChatInputSource.voice, voiceBound: onBound);
   }
 
+  /// 工作流沿用所属会话的服务商、模型与工具审批，不改变当前显示的会话。
+  Future<bool> sendWorkflowMessage(String prompt, OxChatTaskRef task) {
+    final session = sessions.where((s) => s.id == task.session && s.agentId == task.agent).firstOrNull;
+    if (session == null || messagesOf(task.session).any((row) => row.id == task.turn || row.id == task.message)) {
+      return Future.value(false);
+    }
+    return _sendConfiguredMessage(prompt, source: OxChatInputSource.workflow, target: session, workflow: task);
+  }
+
+  String? errorForSession(String session) => _sessionErrors[session]?.message;
+
+  bool hasPendingApproval(String session) => messagesOf(session).any(
+    (row) => row.approvalStatus == OxApprovalStatus.pending &&
+        (_pendingApprovals.containsKey(row.id) || identical(_harnessReply, row)),
+  );
+
+  bool cancelWorkflowTurn(OxChatTaskRef task) {
+    if (stopNotificationTask(task)) return true;
+    final reply = notificationMessage(task);
+    if (reply == null || reply.approvalStatus != OxApprovalStatus.pending) return false;
+    _expirePendingApprovalsForSession(task.session, onlyReply: task.message);
+    if (reply.approvalStatus == OxApprovalStatus.pending) {
+      reply.approvalStatus = OxApprovalStatus.timeout;
+      reply._closePendingToolResults();
+    }
+    _persistSafely();
+    _notifySafely();
+    return true;
+  }
+
   Future<bool> _sendConfiguredMessage(
     String prompt, {
     OxChatInputSource source = OxChatInputSource.chat,
     OxChatMessage? retry,
+    OxChatSessionMeta? target,
+    OxChatTaskRef? workflow,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
   }) async {
     final trimmed = prompt.trim();
-    final session = activeSession;
+    final session = target ?? activeSession;
     final inputSource = retry?.inputSource ?? source;
     final pendingNow = List<OxChatAttachment>.of(
-      retry?.attachments ?? (voiceBound == null ? _pendingAttachments[session.id] : null) ?? const <OxChatAttachment>[],
+      retry?.attachments ?? (voiceBound == null && inputSource == OxChatInputSource.chat ? _pendingAttachments[session.id] : null) ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
     final effectivePrompt = trimmed.isNotEmpty ? trimmed : oxAttachmentOnlyPrompt;
 
     final providersState = _appProviders;
     if (providersState == null) {
-      lastErrorMessage = '全局状态容器未初始化，无法读取模型接口配置。';
+      _setSessionError(session.id,'全局状态容器未初始化，无法读取模型接口配置。');
       notifyListeners();
       return false;
     }
 
     final agent = providersState.activeAgentById(session.agentId);
     if (agent == null) {
-      lastErrorMessage = '此会话的 Agent 已不可用，请重新选择 Agent。';
+      _setSessionError(session.id,'此会话的 Agent 已不可用，请重新选择 Agent。');
       notifyListeners();
       return false;
     }
@@ -1869,12 +1899,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 并发语义必须在后端分流之前统一校验：API 与 Harness 走同一套
     // 所有权规则，避免只保护其中一条分支。
     if (_activeOperationToken != null) {
-      lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
+      _setSessionError(session.id,'上一轮仍在进行，请等待结束或先停止。');
       notifyListeners();
       return false;
     }
     if (_activeCompactToken != null) {
-      lastErrorMessage = '正在压缩上下文，请等待完成。';
+      _setSessionError(session.id,'正在压缩上下文，请等待完成。');
       notifyListeners();
       return false;
     }
@@ -1886,13 +1916,18 @@ class OxChatRuntimeController extends ChangeNotifier {
         providersState.replyMode,
       );
     } on Exception catch (error) {
-      lastErrorMessage = '无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error';
+      _setSessionError(session.id,'无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error');
       notifyListeners();
       return false;
     }
     // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
+      if (inputSource == OxChatInputSource.workflow) {
+        _setSessionError(session.id, '此 Harness 宿主无法限制本轮工具权限。请为工作流选择使用 API 服务商的会话。');
+        _notifySafely();
+        return false;
+      }
       return _sendHarnessTurn(
         inputSource: inputSource,
         prompt: effectivePrompt,
@@ -1912,12 +1947,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
 
     if (provider == null || !provider.isConfigured || model.isEmpty) {
-      lastErrorMessage = '尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。';
+      _setSessionError(session.id,'尚未配置可用的服务商或模型，请先前往「设置 → 模型与服务商」完成配置。');
       notifyListeners();
       return false;
     }
 
-    lastErrorMessage = null;
+    _sessionErrors.remove(session.id);
     final protocol = OxProviderRegistry.resolve(provider.protocol);
     final Uri endpoint;
     try {
@@ -1929,7 +1964,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         stream: true,
       );
     } on FormatException {
-      lastErrorMessage = '模型接口地址格式有误，请前往「模型与服务商」核对接口地址配置。';
+      _setSessionError(session.id,'模型接口地址格式有误，请前往「模型与服务商」核对接口地址配置。');
       notifyListeners();
       return false;
     }
@@ -1980,6 +2015,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     await sendLiveSse(
       inputSource: inputSource,
+      target: session,
+      workflow: workflow,
       endpoint: endpoint,
       headers: headers,
       prompt: effectivePrompt,
@@ -1993,6 +2030,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         agent,
         model: model,
         recallQuery: trimmed,
+        workflowTools: inputSource == OxChatInputSource.workflow,
         sourceAvailable: memorySourceAvailable,
       ),
       protocol: protocol,
@@ -3275,6 +3313,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
     OxChatInputSource inputSource = OxChatInputSource.chat,
+    OxChatSessionMeta? target,
+    OxChatTaskRef? workflow,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
     OxReplyRules? rules,
     bool? suppliedCaption,
@@ -3291,37 +3331,37 @@ class OxChatRuntimeController extends ChangeNotifier {
     int? timeoutSec,
     List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
+    final originSession = target ?? activeSession;
     final trimmed = prompt.trim();
     if (trimmed.isEmpty && userAttachments.isEmpty) return;
     if (retryUser != null &&
-        (!retryUser.isUser || !messages.contains(retryUser))) {
+        (!retryUser.isUser || !messagesOf(originSession.id).contains(retryUser))) {
       return;
     }
     final providers = _appProviders;
     if (rules == null && providers != null) {
       try {
         rules = providers.waifuStore.resolve(
-          activeSession.agentId,
+          originSession.agentId,
           providers.replyMode,
         );
       } on Exception catch (error) {
-        lastErrorMessage = '无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error';
+        _setSessionError(originSession.id,'无法读取本轮切句规则，请到 Agent 的「切句规则」检查 waifu.md。$error');
         _notifySafely();
         return;
       }
     }
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {
-      lastErrorMessage = '上一轮仍在进行，请等待结束或先停止。';
+      _setSessionError(originSession.id,'上一轮仍在进行，请等待结束或先停止。');
       _notifySafely();
       return;
     }
     if (_activeCompactToken != null) {
-      lastErrorMessage = '正在压缩上下文，请等待完成。';
+      _setSessionError(originSession.id,'正在压缩上下文，请等待完成。');
       _notifySafely();
       return;
     }
-    final originSession = activeSession;
     final originSessionId = originSession.id;
     _sessionErrors.remove(originSessionId);
     final toolContext = (
@@ -3341,7 +3381,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final userMsg =
         retryUser ??
         OxChatMessage(
-          id: 'u_$now',
+          id: workflow?.turn ?? 'u_$now',
           isUser: true,
           text: trimmed,
           rawMarkdown: trimmed,
@@ -3355,7 +3395,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       list.add(userMsg);
     }
     final reply = OxChatMessage(
-      id: 'a_${now + 1}',
+      id: workflow?.message ?? 'a_${now + 1}',
       isUser: false,
       text: '',
       model: model?.trim() ?? '',
@@ -3368,7 +3408,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           : rules,
     );
     list.add(reply);
-    if (voiceBound == null) _drafts.remove(originSessionId);
+    if (voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
     if (originIdx >= 0) {
       sessions[originIdx].updatedAt = '刚刚';
@@ -3612,7 +3652,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         var streamFailed = false;
 
         final providers = _appProviders;
-        while (providers != null &&
+        final workflow = conversation.inputSource == OxChatInputSource.workflow;
+        while (!workflow && providers != null &&
             (providers.operitChatTools?.hasLegacyPackages ?? false)) {
           final agent = providers.activeAgentById(toolContext.agentId);
           final preparation = agent == null || !agent.allowsAppToolCalls
@@ -3631,7 +3672,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             return;
           }
         }
-        final mcpPreparation = providers?.prepareMcpTools(toolContext.agentId);
+        final mcpPreparation = workflow ? null : providers?.prepareMcpTools(toolContext.agentId);
         if (mcpPreparation != null) {
           await mcpPreparation;
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
@@ -3663,7 +3704,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         final supportsToolCalls = prepared?.supportsToolCalls ?? true;
         final offeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
-            for (final tool in providers!.toolsForAgent(agent)) tool.name: tool,
+            for (final tool in providers!.toolsForAgent(agent))
+              if (!workflow || tool.availableToWorkflow) tool.name: tool,
         };
         var unsupportedToolCall = false;
         final requestBody = protocol.buildRequestBody(
@@ -3867,6 +3909,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           entry,
           context: toolContext,
           confirmed: confirmed,
+          workflow: conversation.inputSource == OxChatInputSource.workflow,
         );
 
         timer.stop();
@@ -3962,6 +4005,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _enrollDreamingTurn(String owner, OxChatMessage question) {
+    if (question.inputSource == OxChatInputSource.workflow) return;
     final epoch = _appProviders?.memoryStore.dreamingRegistration(owner);
     if (epoch != null) question._dreamingRegistration = (owner, epoch);
   }
@@ -4093,9 +4137,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _notifySafely();
   }
 
-  void _expirePendingApprovalsForSession(String sessionId) {
+  void _expirePendingApprovalsForSession(String sessionId, {String? onlyReply}) {
     final keys = _pendingApprovals.entries
-        .where((e) => e.value.sessionId == sessionId)
+        .where((e) => e.value.sessionId == sessionId && (onlyReply == null || e.key == onlyReply))
         .map((e) => e.key)
         .toList();
     for (final key in keys) {
@@ -4423,6 +4467,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _RoundToolCall entry, {
     required OxToolContext context,
     bool confirmed = false,
+    required bool workflow,
   }) async {
     final trace = entry.trace;
     if (providers.activeAgentById(context.agentId) == null) {
@@ -4443,6 +4488,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         ok: false,
         error: '工具未登记：${trace.toolName}',
       );
+    }
+    if (workflow && !spec.availableToWorkflow) {
+      const reason = '此工具不在工作流允许使用的本地工具范围内。';
+      return OxToolExecutionResult(callId: trace.callId, toolName: trace.toolName,
+          ok: false, error: reason, deniedReason: reason);
     }
     final deny = providers.toolRegistry.denyReason(trace.toolName) ??
         (entry.declared ? null : providers.toolExecutor.agentDenyReason?.call(trace.toolName, context) ??
