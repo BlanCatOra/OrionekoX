@@ -547,6 +547,8 @@ class OxChatMessage {
     this.inputSource = OxChatInputSource.chat,
     this.cardGreeting,
     this.fromTranscript = false,
+    this.transcriptAuthor,
+    this.isTranscriptSummary = false,
     this.rawMarkdown = '',
     this.thinkingText = '',
     List<OxToolCallTrace>? toolChain,
@@ -592,6 +594,18 @@ class OxChatMessage {
   final OxChatInputSource inputSource;
   final ({String agentId, String name})? cardGreeting;
   final bool fromTranscript;
+  final String? transcriptAuthor;
+  final bool isTranscriptSummary;
+  bool get isModelHistory => !isCardGreeting && !isTranscriptSummary;
+
+  String? get sourceAuthorLabel {
+    final author = transcriptAuthor;
+    if (isTranscriptSummary) {
+      return author == null || author.trim().isEmpty ? '会话摘要' : '$author · 会话摘要';
+    }
+    if (author == null) return null;
+    return author.trim().isEmpty ? (isUser ? '用户' : '助手') : author;
+  }
   bool get isCardGreeting => cardGreeting != null;
   bool _greetingLocked = false;
   String text;
@@ -727,6 +741,8 @@ class OxChatMessage {
       'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
     if (fromTranscript) 'fromTranscript': true,
+    if (transcriptAuthor != null) 'transcriptAuthor': transcriptAuthor,
+    if (isTranscriptSummary) 'transcriptSummary': true,
     if (cardGreeting case final source?)
       'cardGreeting': {
         'agentId': source.agentId,
@@ -749,7 +765,7 @@ class OxChatMessage {
     if (_reportedLatency && latencyMs == 0) 'reportedLatency': true,
     'latencyMs': latencyMs,
     'timestampLabel': timestampLabel,
-    if (createdAtMs > 0) 'createdAtMs': createdAtMs,
+    if (createdAtMs != 0) 'createdAtMs': createdAtMs,
     'deliveryState': deliveryState,
     if (turnId.isNotEmpty) 'turnId': turnId,
     if (nativeSession.isNotEmpty) 'nativeSession': nativeSession,
@@ -783,6 +799,9 @@ class OxChatMessage {
       id: json['id'] as String? ?? '',
       isUser: json['isUser'] as bool? ?? false,
       fromTranscript: json['fromTranscript'] == true,
+      isTranscriptSummary: json['fromTranscript'] == true && json['transcriptSummary'] == true,
+      transcriptAuthor: json['fromTranscript'] == true && json['transcriptAuthor'] is String
+          ? json['transcriptAuthor'] as String : null,
       cardGreeting: switch (json['cardGreeting']) {
         {'agentId': String owner, 'name': String name}
             when owner.isNotEmpty && json['isUser'] != true =>
@@ -1791,6 +1810,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     rows.add(user);
   }
 
+  static String _transcriptTime(int ms) {
+    if (ms == 0) return '导入记录';
+    final time = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${time.year}-${two(time.month)}-${two(time.day)} '
+        '${two(time.hour)}:${two(time.minute)}:${two(time.second)}';
+  }
+
   OxChatSessionMeta? importedTranscriptSession(String agentId, String digest) =>
       sessions.where((s) => s.agentId == agentId && s.transcriptDigest == digest).firstOrNull;
 
@@ -1802,6 +1829,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_appProviders != null && _appProviders.activeAgentById(agentId) == null) {
       throw const FormatException('所选 Agent 已不可用，请返回会话列表。');
     }
+    if (document.unavailable.isNotEmpty) throw FormatException(document.unavailable);
     final existing = importedTranscriptSession(agentId, document.digest);
     if (existing != null) return existing;
     final id = _allocateSessionId();
@@ -1820,8 +1848,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           text: row.text,
           fromTranscript: true,
           cardGreeting: row.greeting,
-          createdAtMs: 0,
-          timestampLabel: '导入记录',
+          transcriptAuthor: row.author,
+          isTranscriptSummary: row.summary,
+          createdAtMs: row.timestampMs,
+          timestampLabel: _transcriptTime(row.timestampMs),
         ),
     ];
     sessions.insert(0, session);
@@ -2347,7 +2377,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final prior = inputSource == OxChatInputSource.desktopPet ? null : _sessionMessages[session.id];
     for (final m in prior ?? const <OxChatMessage>[]) {
-      if (m.isCardGreeting ||
+      if (!m.isModelHistory ||
           identical(m, retry) ||
           !m.isUser && m.deliveryState == 'failed') {
         continue;
@@ -2643,7 +2673,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 只有完整回复才算 finalRow，中断与失败的行不参与完成回执。
     final rows = <OxHarnessHistoryRow>[
       for (final message in snapshot)
-        if (!message.isCardGreeting &&
+        if (message.isModelHistory &&
             message.text.trim().isNotEmpty &&
             (message.isUser || message.deliveryState != 'failed'))
           OxHarnessHistoryRow(
@@ -3379,6 +3409,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final pathRx = RegExp(r'(?:/[\w.\-]+){2,}|[\w.\-/]+\.(?:dart|kt|java|md|json|yaml|yml|ts|js|py|sh)');
 
     for (final m in older) {
+      if (m.isTranscriptSummary) continue;
       final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (clean.isNotEmpty) {
         final preview = clean.length > 140 ? '${clean.substring(0, 140)}…' : clean;
@@ -5444,7 +5475,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   Future<bool> regenerateMessage(String msgId) async {
     final idx = messages.indexWhere(
-      (m) => m.id == msgId && !m.isUser && !m.isCardGreeting,
+      (m) => m.id == msgId && !m.isUser && m.isModelHistory,
     );
     if (idx < 0) return false;
     final source = activeSession;
@@ -5639,9 +5670,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         for (final message in messages)
           if (!selectedOnly || selectedIds.contains(message.id))
             (
-              id: message.id, user: message.isUser,
+              id: message.id, user: message.isUser, summary: message.isTranscriptSummary,
               authorId: message.cardGreeting?.agentId ?? '',
-              author: message.cardGreeting?.name ?? '',
+              author: message.cardGreeting?.name ?? message.sourceAuthorLabel ?? '',
+              sourceAuthor: message.transcriptAuthor,
+              timestampMs: message.createdAtMs,
               timestamp: message.timestampLabel,
               tokens: message.inputTokens + message.outputTokens,
               markdown: message.rawMarkdown, text: message.text,

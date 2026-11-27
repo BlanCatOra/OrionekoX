@@ -9,9 +9,12 @@ enum OxExportFormat { markdown, json }
 typedef OxTranscriptRow = ({
   String id,
   bool user,
+  bool summary,
   String authorId,
   String author,
   String timestamp,
+  int timestampMs,
+  String? sourceAuthor,
   int tokens,
   String text,
   String markdown,
@@ -42,9 +45,11 @@ class OxChatTranscript {
         if (i > 0) yield ',';
         yield jsonEncode({
           'id': row.id,
-          'role': row.user ? 'user' : 'assistant',
+          'role': row.summary ? 'summary' : (row.user ? 'user' : 'assistant'),
           if (row.authorId.isNotEmpty)
             'cardGreeting': {'agentId': row.authorId, 'name': row.author},
+          if (row.timestampMs != 0) 'timestampMs': row.timestampMs,
+          if (row.sourceAuthor != null) 'sourceAuthor': row.sourceAuthor,
           'tokens': row.tokens,
           'text': row.text,
         });

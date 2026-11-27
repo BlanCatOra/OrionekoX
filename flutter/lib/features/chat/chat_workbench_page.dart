@@ -532,6 +532,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   OxAgentSummary _messageAgent(OxChatMessage message) {
+    final author = message.sourceAuthorLabel;
+    if (author != null) return OxAgentSummary(id: '', name: author, archived: true);
     final source = message.cardGreeting;
     if (source == null) {
       return widget.providers.resolveAgent(_runtime.activeSession.agentId);
@@ -546,7 +548,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _setPendingQuote(OxChatMessage m) {
     final activeAgent = _messageAgent(m);
     final author = m.isUser
-        ? widget.providers.userNickname
+        ? (m.sourceAuthorLabel ?? widget.providers.userNickname)
         : activeAgent.name;
     final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
     final excerpt =
@@ -1309,6 +1311,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       final previous = index > 1 ? messages[index - 2] : null;
       final sameSender = previous?.isUser == message.isUser &&
           previous?.cardGreeting?.agentId == message.cardGreeting?.agentId &&
+          previous?.sourceAuthorLabel == message.sourceAuthorLabel &&
           (message.isUser || previous?.modelLabel == message.modelLabel);
       final item = _buildMessageItem(tokens, message, showSenderHeader: !sameSender);
       final gap = switch (widget.providers.chatDensity) {
@@ -1461,8 +1464,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final activeAgent = _messageAgent(m);
     final openProfile = widget.onOpenAgentProfile;
     final canOpenProfile = !_runtime.multiSelect && !activeAgent.archived && openProfile != null;
-    final userNick = widget.providers.userNickname;
-    final userAvatar = widget.providers.userAvatar;
+    final userNick = m.sourceAuthorLabel ?? widget.providers.userNickname;
+    final userAvatar = m.transcriptAuthor == null ? widget.providers.userAvatar : '';
+    final canEditProfile = !_runtime.multiSelect && m.transcriptAuthor == null;
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double metaSize = (bodySize * 0.78).clamp(11.0, 16.0);
 
@@ -1550,10 +1554,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         avatarSpec: userAvatar,
                         size: 22,
                         circular: true,
-                        onTap: _runtime.multiSelect
-                            ? null
-                            : () => _openQuickProfileSheet(avatarContext),
-                        semanticLabel: _runtime.multiSelect ? null : '编辑我的昵称与头像',
+                        onTap: canEditProfile ? () => _openQuickProfileSheet(avatarContext) : null,
+                        semanticLabel: canEditProfile ? '编辑我的昵称与头像' : null,
                       ),
                     ),
                   ],
@@ -1920,6 +1922,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               const SizedBox(height: 6),
               OxMessageActionBar(
                 textToCopy: m.text,
+                copyLabel: m.isTranscriptSummary ? '复制摘要' : '复制回答',
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
@@ -1933,7 +1936,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 labelStyle: t.typography.label,
                 monoStyle: t.typography.mono,
                 actions: <OxMessageQuickAction>[
-                  if (!m.isCardGreeting)
+                  if (m.isModelHistory)
                     OxMessageQuickAction(
                       icon: Icons.refresh_rounded,
                       label: '重生成',
@@ -3376,7 +3379,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _openEditMessageSheet(m);
             },
           ),
-          if (!m.isUser && !m.isCardGreeting)
+          if (!m.isUser && m.isModelHistory)
             OxListTile(
               leading: Icon(
                 Icons.refresh_rounded,
@@ -3746,10 +3749,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final c = t.colors;
     final activeAgent = _messageAgent(m);
     final senderName = m.isUser
-        ? widget.providers.userNickname
+        ? (m.sourceAuthorLabel ?? widget.providers.userNickname)
         : activeAgent.name;
     final avatarSpec = m.isUser
-        ? widget.providers.userAvatar
+        ? (m.transcriptAuthor == null ? widget.providers.userAvatar : '')
         : activeAgent.avatar;
     final latencyLabel = m.formatLatency();
     final sourceText = m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown;

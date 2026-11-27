@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +25,42 @@ void main() {
     file = File('${folder.path}/chat.json');
   });
   tearDown(() => folder.delete(recursive: true));
+
+  test('Android 系统文档选择使用私有临时副本，取消、解析失败和选中后均保留源文件', () async {
+    final platform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = platform);
+    const channel = MethodChannel('orionekox/file_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    File? staged;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'openTranscript');
+      return staged?.path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(await OxImportedTranscript.open(), isNull);
+    await file.writeAsString('不完整');
+    staged = await file.copy('${folder.path}/picker-copy.json');
+    await expectLater(OxImportedTranscript.open(), throwsFormatException);
+    expect(await staged.exists(), isFalse);
+    await file.writeAsString(
+      jsonEncode([
+        {
+          'id': 'chat-a',
+          'title': '图志',
+          'messages': [
+            {'sender': 'user', 'content': '图例'},
+          ],
+        },
+      ]),
+    );
+    staged = await file.copy(staged.path);
+    final docs = await OxImportedTranscript.open();
+    expect(docs!.single.title, '图志');
+    expect(await staged.exists(), isFalse);
+    expect(await file.exists(), isTrue);
+  });
 
   testWidgets('会话历史的系统文件选择器取消后保留当前会话与草稿', (tester) async {
     final chat = OxChatRuntimeController(
@@ -58,7 +96,7 @@ void main() {
     expect(chat.activeSessionId, origin);
     expect(chat.currentDraft, '尚未发送');
     chat.flushDraftNow();
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   testWidgets('预览只在确认后写入，重复文件可直接打开已改名的会话', (tester) async {
     await tester.runAsync(
@@ -137,7 +175,7 @@ void main() {
     expect(chat.sessions, hasLength(2));
     expect(chat.currentDraft, '校订批注');
     chat.flushDraftNow();
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   test('带 BOM 与大量转义符号的长正文按文本读取', () async {
     final text = '青鸟🪶 "[{},]\\\n' * 40000;
@@ -151,6 +189,10 @@ void main() {
     final document = await OxImportedTranscript.readFile(file.path);
     expect(document.rows.single.text, text);
     expect(document.digest, hasLength(64));
+    expect(
+      document.digest,
+      sha256.convert(await file.readAsBytes()).toString(),
+    );
   });
 
   test('旧 JSON 与带署名的导出均保留完整正文，忽略外部执行状态、身份及用量', () async {

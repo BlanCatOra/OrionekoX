@@ -68,6 +68,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
   String get _subtitle {
     final msg = _message;
     if (msg == null) return '未指定消息 · 可从任意对话卡片点击「详情」进入';
+    if (msg.fromTranscript) return '导入的对话记录';
     final backend = msg.backend.isEmpty ? '本地' : msg.backend;
     final latency = msg.formatLatency();
     final state = _localizedDeliveryState(msg.deliveryState);
@@ -105,7 +106,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
         ? '消息检查器'
         : msg.isCardGreeting
         ? '${msg.cardGreeting!.name} · 角色卡开场白'
-        : (msg.isUser ? '用户消息' : (msg.backend.isEmpty ? '助手回复' : msg.backend));
+        : msg.sourceAuthorLabel ?? (msg.isUser ? '用户消息' : (msg.backend.isEmpty ? '助手回复' : msg.backend));
 
     return OxPageScaffold(
       title: '消息详情',
@@ -156,7 +157,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
                   OxBadge(
                     label: msg == null
                         ? '状态 待选择'
-                        : _localizedDeliveryState(msg.deliveryState),
+                        : msg.fromTranscript ? '已导入' : _localizedDeliveryState(msg.deliveryState),
                     tone: msg?.deliveryState.toLowerCase() == 'error'
                         ? OxBadgeTone.danger
                         : OxBadgeTone.success,
