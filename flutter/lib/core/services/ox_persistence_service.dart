@@ -290,14 +290,24 @@ class OxPersistenceService {
     required void Function() publish,
   }) => _saveConfirmed(
     state,
-    registryAtCommit: registryAtCommit,
+    liveField: (key: 'toolRegistry', value: registryAtCommit),
+    publish: publish,
+  );
+
+  Future<void> saveWorkspaceConfirmed(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> Function() workspaceAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    liveField: (key: 'workspaceStore', value: workspaceAtCommit),
     publish: publish,
   );
 
   Future<void> _saveConfirmed(
     Map<String, dynamic> state, {
     Set<String> deletedSlots = const <String>{},
-    Map<String, dynamic> Function()? registryAtCommit,
+    ({String key, Map<String, dynamic> Function() value})? liveField,
     void Function()? publish,
   }) {
     _ensureDiskStateInitializedSync();
@@ -371,8 +381,8 @@ class OxPersistenceService {
         }
       }
 
-      if (registryAtCommit != null) {
-        mergedLogical['toolRegistry'] = registryAtCommit();
+      if (liveField != null) {
+        mergedLogical[liveField.key] = liveField.value();
       }
 
       final tempCache =
@@ -503,8 +513,8 @@ class OxPersistenceService {
       }
 
       _lastQueueError = null;
-      if (registryAtCommit != null) {
-        _keyRevision['toolRegistry'] = ++_revision;
+      if (liveField != null) {
+        _keyRevision[liveField.key] = ++_revision;
         publish!();
       }
       _refreshVaultErrorFromCorrupted();

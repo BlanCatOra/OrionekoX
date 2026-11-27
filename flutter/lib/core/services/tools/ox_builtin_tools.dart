@@ -411,7 +411,8 @@ abstract final class OxBuiltinTools {
     });
 
     executor.registerHandler('workspace_read', (args) async {
-      final path = (args['path']?.toString() ?? '').trim();
+      final requested = args['path']?.toString() ?? '';
+      final path = workspaceStore.byPath(requested)?.path ?? requested.trim();
       if (path.isEmpty) return '错误：path 不能为空。';
       final match = workspaceStore.files.where((f) => f.path == path);
       if (match.isEmpty) return '未找到文件：$path';
@@ -419,7 +420,8 @@ abstract final class OxBuiltinTools {
     });
 
     executor.registerHandler('workspace_write', (args) async {
-      final path = (args['path']?.toString() ?? '').trim();
+      final requested = args['path']?.toString() ?? '';
+      final path = workspaceStore.byPath(requested)?.path ?? requested.trim();
       final content = args['content']?.toString() ?? '';
       if (path.isEmpty) return '错误：path 不能为空。';
       final existing = workspaceStore.files.where((f) => f.path == path);

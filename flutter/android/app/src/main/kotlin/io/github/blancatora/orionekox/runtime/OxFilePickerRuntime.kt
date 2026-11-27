@@ -40,7 +40,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var pendingDocument: String? = null
     private var textDocumentContents: String? = null
     private var backupContents: String? = null
-    private var cardContents: ByteArray? = null
+    private var binaryDocumentContents: ByteArray? = null
     private var returnBackupName = false
     private var exchangeName: String? = null
     private val exchange = OxContainerExchange(activity.applicationContext)
@@ -81,7 +81,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
-            "pickUbuntuArchive" -> pickDocument(call, result)
+            "openWorkspaceText", "saveWorkspaceText", "pickUbuntuArchive" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -220,7 +220,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             return
         }
         val intent = when (method) {
-            "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            "openWorkspaceText", "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
@@ -243,6 +243,20 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 type = "*/*"
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "image/png", "text/plain", "application/octet-stream"))
             }
+            "saveWorkspaceText" -> {
+                val name = call.argument<String>("name")
+                val bytes = call.argument<ByteArray>("bytes")
+                if (!OxWorkspaceTextDocument.validName(name) || bytes == null || bytes.size > OxWorkspaceTextDocument.MAX_BYTES) {
+                    result.error("WORKSPACE_DOCUMENT", "文件名无效或文本超过 16 MiB", null)
+                    return
+                }
+                binaryDocumentContents = bytes
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = OxWorkspaceTextDocument.mimeType(requireNotNull(name))
+                    putExtra(Intent.EXTRA_TITLE, name)
+                }
+            }
             "saveCharacterCard" -> {
                 val bytes = call.argument<ByteArray>("bytes")
                 if (bytes == null || bytes.size !in 1..(8 * 1024 * 1024)) {
@@ -250,7 +264,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     return
                 }
                 val png = call.argument<Boolean>("png") == true
-                cardContents = bytes
+                binaryDocumentContents = bytes
                 Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = if (png) "image/png" else "application/json"
@@ -322,7 +336,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             exchangeName = null
             textDocumentContents = null
             backupContents = null
-            cardContents = null
+            binaryDocumentContents = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
         }
     }
@@ -374,8 +388,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val contents = backupContents
         val textDocument = textDocumentContents
         textDocumentContents = null
-        val cardBytes = cardContents
-        cardContents = null
+        val documentBytes = binaryDocumentContents
+        binaryDocumentContents = null
         backupContents = null
         pendingDocument = null
         val photo = pendingPhoto
@@ -416,11 +430,12 @@ class OxFilePickerRuntime(private val activity: Activity) {
                             true
                         }
                         "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
+                        "openWorkspaceText" -> OxWorkspaceTextDocument.read(activity.contentResolver, uri, displayName(uri))
                         "openCharacterCard" -> OxJavaMemoryFiles.copyBackup(activity, uri, 8L * 1024 * 1024)
-                        "saveCharacterCard" -> {
+                        "saveWorkspaceText", "saveCharacterCard" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("无法打开保存位置")
-                            output.use { it.write(requireNotNull(cardBytes)) }
+                            output.use { it.write(requireNotNull(documentBytes)) }
                             true
                         }
                         "saveOxBackup" -> {
@@ -447,12 +462,15 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
                                 document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "openTranscript" || document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
+                                document == "openWorkspaceText" || document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 document == "pickUbuntuArchive" -> "UBUNTU_ARCHIVE_READ"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
                                 else -> "JAVA_MEMORY_READ"
                             },
                             when {
+                                document == "openWorkspaceText" -> if (error is IllegalArgumentException) error.message else "无法读取所选文件"
+                                document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "openTranscript" -> "无法读取对话文件，请选择不超过 16 MiB 的 JSON 文件"

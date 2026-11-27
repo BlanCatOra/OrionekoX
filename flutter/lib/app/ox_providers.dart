@@ -1172,6 +1172,34 @@ class OxAppProviders extends ChangeNotifier {
   /// 工作区存储：文件对象、来源状态与选中摘录。
   final OxWorkspaceStore workspaceStore = OxWorkspaceStore();
 
+  Future<OxWorkspaceFile> saveWorkspaceFile(
+    OxWorkspaceFile file, {
+    OxWorkspaceFile? expected,
+    bool newCopy = false,
+  }) => _enqueueConfirmedMutation(() async {
+    late OxWorkspaceFile next;
+    Map<String, dynamic> stage() {
+      if (_disposed) throw StateError('工作区已关闭');
+      if (!newCopy && !identical(workspaceStore.byPath(file.path), expected)) {
+        throw const OxWorkspaceConflict();
+      }
+      next = newCopy ? file.copyWith(path: workspaceStore.availablePath(file.path)) : file;
+      return workspaceStore.toJson(replacing: next);
+    }
+
+    void publish() => workspaceStore.upsert(next);
+    final disk = persistence;
+    if (disk == null) {
+      stage();
+      publish();
+    } else {
+      await disk.saveWorkspaceConfirmed(_composeStateMap(), workspaceAtCommit: stage, publish: publish);
+    }
+    if (!_disposed) notifyListeners();
+    return next;
+  });
+
+
   /// 收藏存储：卡片、引用、文件与项目。
   final OxCollectionStore collectionStore = OxCollectionStore();
 

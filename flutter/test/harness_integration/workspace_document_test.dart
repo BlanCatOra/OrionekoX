@@ -1,0 +1,257 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
+
+class _DelayedDisk extends OxPersistenceService {
+  _DelayedDisk(String path) : super(filePath: path);
+  Completer<void>? waiting;
+  bool failNext = false;
+
+  @override
+  Future<void> saveWorkspaceConfirmed(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> Function() workspaceAtCommit,
+    required void Function() publish,
+  }) async {
+    await waiting?.future;
+    if (failNext) {
+      failNext = false;
+      throw const FileSystemException('write failed');
+    }
+    await super.saveWorkspaceConfirmed(
+      state,
+      workspaceAtCommit: workspaceAtCommit,
+      publish: publish,
+    );
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('orionekox/file_picker');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  test(
+    'UTF-8 retains BOM, mixed endings, trailing whitespace and zero bytes',
+    () {
+      for (final text in ['', 'a \r\nb\nc\r', '汉字\t', 'new\n\n']) {
+        for (final bom in [false, true]) {
+          final bytes = Uint8List.fromList([
+            if (bom) ...[0xef, 0xbb, 0xbf],
+            ...utf8.encode(text),
+          ]);
+          final loaded = OxWorkspaceDocuments.decode('hidden | text', bytes);
+          expect(loaded.name, 'hidden | text');
+          expect(loaded.content, text);
+          expect(
+            OxWorkspaceDocuments.encode(loaded.content, bom: loaded.utf8Bom),
+            bytes,
+          );
+          expect(OxWorkspaceDocuments.fromEditor(text, text), text);
+        }
+      }
+      expect(
+        OxWorkspaceDocuments.fromEditor('a\r\nb\nc\r', 'a\r\nx\nb\nc\r'),
+        'a\r\nx\nb\nc\r',
+      );
+      expect(
+        OxWorkspaceDocuments.fromEditor('a\r\nb\r\n', 'a\nb\nnew\n'),
+        'a\r\nb\r\nnew\r\n',
+      );
+      for (final data in [
+        [0xff],
+        [0, 1],
+        [0xef, 0xbb, 0xbf, 0],
+      ]) {
+        expect(
+          () => OxWorkspaceDocuments.decode('x.txt', Uint8List.fromList(data)),
+          throwsFormatException,
+        );
+      }
+      expect(
+        () => OxWorkspaceDocuments.decode('/private/source', Uint8List(0)),
+        throwsFormatException,
+      );
+      expect(
+        () => OxWorkspaceDocuments.decode('x.pdf', utf8.encode('%PDF-1.4')),
+        throwsFormatException,
+      );
+      expect(
+        () => OxWorkspaceDocuments.decode(
+          'big',
+          Uint8List(OxWorkspaceDocuments.maxBytes + 1),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('imports do not collide; an authorized Agent write invalidates a pending edit at commit', () async {
+    final dir = await Directory.systemTemp.createTemp('ox-workspace-');
+    addTearDown(() => dir.delete(recursive: true));
+    final disk = _DelayedDisk('${dir.path}/state.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    const name = ' note |.txt ';
+    final doc = OxWorkspaceDocuments.decode(name, Uint8List(0));
+    final first = await app.saveWorkspaceFile(doc, newCopy: true);
+    final second = await app.saveWorkspaceFile(doc, newCopy: true);
+    expect(first.path, name);
+    expect(second.path, ' note | (2).txt ');
+    expect(second.name, name);
+    app.ensureBuiltinTools();
+    disk.waiting = Completer();
+    final pending = app.saveWorkspaceFile(
+      first.copyWith(content: 'old window'),
+      expected: first,
+    );
+    final checked = expectLater(pending, throwsA(isA<OxWorkspaceConflict>()));
+    final args = {'path': name, 'content': 'from agent\r\n'};
+    final ask = await app.toolExecutor.execute(
+      callId: 'ask',
+      toolName: 'workspace_write',
+      arguments: args,
+    );
+    expect(ask.needsConfirmation, isTrue);
+    expect(app.workspaceStore.byPath(name)!.content, isEmpty);
+    final wrote = await app.toolExecutor.execute(
+      callId: 'ok',
+      toolName: 'workspace_write',
+      arguments: args,
+      confirmed: true,
+    );
+    expect(wrote.ok, isTrue);
+    final read = await app.toolExecutor.execute(
+      callId: 'r',
+      toolName: 'workspace_read',
+      arguments: {'path': name},
+      confirmed: true,
+    );
+    expect(read.output, 'from agent\r\n');
+    disk.waiting!.complete();
+    await checked;
+    disk.waiting = null;
+    final current = app.workspaceStore.byPath(name)!;
+    expect(current.hasPreviousVersion, isTrue);
+    expect(current.previousVersion, '');
+    disk.failNext = true;
+    await expectLater(
+      app.saveWorkspaceFile(
+        current.copyWith(content: 'draft'),
+        expected: current,
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(app.workspaceStore.byPath(name), same(current));
+    final copy = OxWorkspaceStore()..restore(disk.loadSync()['workspaceStore']);
+    expect(copy.byPath(name)!.content, 'from agent\r\n');
+    expect(copy.byPath(name)!.hasPreviousVersion, isTrue);
+    expect(copy.byPath(second.path)!.name, name);
+  });
+
+  testWidgets(
+    'system recovery only publishes readable input; old binary entries are records',
+    (tester) async {
+      final app = OxAppProviders();
+      addTearDown(app.dispose);
+      const base = OxWorkspaceFile(
+        path: 'lost/notes.txt',
+        status: OxWorkspaceStatus.missingOriginal,
+        content: '旧索引',
+      );
+      app.workspaceStore.upsert(base);
+      app.workspaceStore.upsert(
+        const OxWorkspaceFile(
+          path: 'missing.png',
+          status: OxWorkspaceStatus.missingOriginal,
+        ),
+      );
+      Object? result;
+      Map? saved;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'saveWorkspaceText') {
+          saved = call.arguments as Map;
+          return true;
+        }
+        expect(call.method, 'openWorkspaceText');
+        return result;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: WorkspacePage(providers: app)));
+      await tester.pumpAndSettle();
+      Future<void> tap(String text) async {
+        final target = find.text(text).first;
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('重新定位原件');
+      expect(app.workspaceStore.byPath(base.path), same(base));
+      result = {
+        'name': 'notes.txt',
+        'bytes': Uint8List.fromList([0xff]),
+      };
+      await tap('重新定位原件');
+      expect(app.workspaceStore.byPath(base.path), same(base));
+      result = {'name': 'other.txt', 'bytes': Uint8List(0)};
+      await tap('重新定位原件');
+      await tap('取消');
+      expect(app.workspaceStore.byPath(base.path), same(base));
+      result = {'name': 'notes.txt', 'bytes': Uint8List(0)};
+      await tap('重新定位原件');
+      expect(
+        app.workspaceStore.byPath(base.path)!.status,
+        OxWorkspaceStatus.ready,
+      );
+      expect(app.workspaceStore.byPath(base.path)!.content, '');
+      await tap('保存到文件');
+      expect(saved!['name'], 'notes.txt');
+      expect(saved!['bytes'], isEmpty);
+      await tap('missing.png');
+      expect(find.text('重新定位原件'), findsNothing);
+      expect(find.text('保存到文件'), findsNothing);
+      expect(find.textContaining('图片文件记录'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'draft stays with the original path when a different row takes its place',
+    (tester) async {
+      final app = OxAppProviders();
+      addTearDown(app.dispose);
+      const base = OxWorkspaceFile(path: 'first.txt', content: 'one');
+      const other = OxWorkspaceFile(path: 'other.txt', content: 'two');
+      app.workspaceStore.upsert(base);
+      app.workspaceStore.upsert(other);
+      await tester.pumpWidget(MaterialApp(home: WorkspacePage(providers: app)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑副本'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'my draft');
+      app.workspaceStore.remove(base.path);
+      await app.saveWorkspaceFile(
+        other.copyWith(content: 'other latest'),
+        expected: other,
+      );
+      await tester.pumpAndSettle();
+      final save = find.text('另存草稿副本');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(app.workspaceStore.byPath(other.path)!.content, 'other latest');
+      expect(app.workspaceStore.byPath(base.path)!.content, 'my draft');
+    },
+  );
+}

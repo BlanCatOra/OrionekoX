@@ -16,6 +16,8 @@ enum OxWorkspaceFileKind {
     return OxWorkspaceFileKind.code;
   }
 
+  bool get isText => this == code || this == html;
+
   /// 按扩展名推断类型。
   static OxWorkspaceFileKind fromPath(String path) {
     final lower = path.toLowerCase();
@@ -38,6 +40,7 @@ enum OxWorkspaceFileKind {
 enum OxWorkspaceOrigin {
   originalReadOnly('原始只读'),
   agentModified('Agent 已修改'),
+  userModified('已编辑副本'),
   snapshotReadOnly('快照只读');
 
   const OxWorkspaceOrigin(this.label);
@@ -87,6 +90,10 @@ class OxWorkspaceFile {
     this.content = '',
     this.previousVersion = '',
     this.selectedExcerpt = '',
+    this.sourceName,
+    this.utf8Bom = false,
+    this.previousUtf8Bom = false,
+    this.hasSavedPrevious = false,
   });
 
   final String path;
@@ -94,13 +101,26 @@ class OxWorkspaceFile {
   final OxWorkspaceOrigin origin;
   final OxWorkspaceStatus status;
 
+  final String? sourceName;
+  final bool utf8Bom;
+  final bool previousUtf8Bom;
+  final bool hasSavedPrevious;
+  bool get hasPreviousVersion => hasSavedPrevious || previousVersion.isNotEmpty;
+  String get name => sourceName ?? path.split('/').last;
+
+  OxWorkspaceFileKind get displayKind {
+    if (!kind.isText) return kind;
+    final inferred = OxWorkspaceFileKind.fromPath(name);
+    return inferred.isText ? kind : inferred;
+  }
+
   /// 当前内容。
   final String content;
 
   /// 修改前的版本，用于对比。
   final String previousVersion;
 
-  /// 用户选中的摘录，发送时随消息带出。
+  /// 工作区记录中保存的摘录。
   final String selectedExcerpt;
 
   OxWorkspaceFile copyWith({
@@ -111,6 +131,10 @@ class OxWorkspaceFile {
     String? content,
     String? previousVersion,
     String? selectedExcerpt,
+    String? sourceName,
+    bool? utf8Bom,
+    bool? previousUtf8Bom,
+    bool? hasPreviousVersion,
   }) {
     return OxWorkspaceFile(
       path: path ?? this.path,
@@ -120,6 +144,10 @@ class OxWorkspaceFile {
       content: content ?? this.content,
       previousVersion: previousVersion ?? this.previousVersion,
       selectedExcerpt: selectedExcerpt ?? this.selectedExcerpt,
+      sourceName: sourceName ?? this.sourceName,
+      utf8Bom: utf8Bom ?? this.utf8Bom,
+      previousUtf8Bom: previousUtf8Bom ?? this.previousUtf8Bom,
+      hasSavedPrevious: hasPreviousVersion ?? hasSavedPrevious,
     );
   }
 
@@ -131,6 +159,10 @@ class OxWorkspaceFile {
         'content': content,
         'previousVersion': previousVersion,
         'selectedExcerpt': selectedExcerpt,
+        if (sourceName != null) 'sourceName': sourceName,
+        if (utf8Bom) 'utf8Bom': true,
+        if (previousUtf8Bom) 'previousUtf8Bom': true,
+        if (hasPreviousVersion) 'hasPreviousVersion': true,
       };
 
   static OxWorkspaceFile fromJson(Map<String, dynamic> json) {
@@ -145,8 +177,16 @@ class OxWorkspaceFile {
       content: json['content']?.toString() ?? '',
       previousVersion: json['previousVersion']?.toString() ?? '',
       selectedExcerpt: json['selectedExcerpt']?.toString() ?? '',
+      sourceName: json['sourceName'] is String ? json['sourceName'] as String : null,
+      utf8Bom: json['utf8Bom'] == true,
+      previousUtf8Bom: json['previousUtf8Bom'] == true,
+      hasSavedPrevious: json['hasPreviousVersion'] == true,
     );
   }
+}
+
+class OxWorkspaceConflict implements Exception {
+  const OxWorkspaceConflict();
 }
 
 /// 工作区存储：保存文件对象、来源状态与选中摘录。
@@ -181,6 +221,19 @@ class OxWorkspaceStore {
     }
   }
 
+  String availablePath(String name) {
+    if (byPath(name) == null) return name;
+    final slash = name.lastIndexOf('/') + 1;
+    final dot = name.lastIndexOf('.');
+    final split = dot > slash ? dot : name.length;
+    final base = name.substring(0, split);
+    final extension = name.substring(split);
+    for (var suffix = 2;; suffix++) {
+      final path = '$base ($suffix)$extension';
+      if (byPath(path) == null) return path;
+    }
+  }
+
   /// 移除一个文件。
   void remove(String path) {
     _files.removeWhere((f) => f.path == path);
@@ -194,6 +247,8 @@ class OxWorkspaceStore {
     _files[index] = old.copyWith(
       content: content,
       previousVersion: old.content,
+      hasPreviousVersion: true,
+      previousUtf8Bom: old.utf8Bom,
       origin: OxWorkspaceOrigin.agentModified,
     );
   }
@@ -213,8 +268,12 @@ class OxWorkspaceStore {
   }
 
   /// 序列化。
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'files': _files.map((f) => f.toJson()).toList(),
+  Map<String, dynamic> toJson({OxWorkspaceFile? replacing}) => <String, dynamic>{
+        'files': [
+          for (final file in _files)
+            (replacing?.path == file.path ? replacing! : file).toJson(),
+          if (replacing != null && byPath(replacing.path) == null) replacing.toJson(),
+        ],
       };
 
   /// 恢复。损坏条目跳过。

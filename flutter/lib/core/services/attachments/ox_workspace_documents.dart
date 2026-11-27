@@ -1,0 +1,162 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
+
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter/services.dart';
+
+import 'ox_workspace_store.dart';
+
+abstract final class OxWorkspaceDocuments {
+  static const _channel = MethodChannel('orionekox/file_picker');
+  static const maxBytes = 16 * 1024 * 1024;
+
+  static bool get supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.android);
+
+  static String filename(String name) {
+    if (name.trim().isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains(RegExp(r'[\x00-\x1f\x7f/\\]'))) {
+      throw const FormatException('所选文件缺少有效的文件名');
+    }
+    return name;
+  }
+
+  static OxWorkspaceFile decode(String name, Uint8List bytes) {
+    filename(name);
+    if (bytes.length > maxBytes) throw const FormatException('文本文件超过 16 MiB');
+    final kind = OxWorkspaceFileKind.fromPath(name);
+    final String text;
+    try {
+      text = utf8.decode(bytes);
+    } on FormatException {
+      throw const FormatException('请选择 UTF-8 编码的文本或代码文件');
+    }
+    if (!kind.isText ||
+        text.startsWith('%PDF-') ||
+        text.contains(RegExp(r'[\x00-\x08\x0b\x0e-\x1f\x7f]'))) {
+      throw const FormatException('该文件包含二进制内容，请选择 UTF-8 文本或代码');
+    }
+    return OxWorkspaceFile(
+      path: name,
+      sourceName: name,
+      kind: kind,
+      content: text,
+      utf8Bom:
+          bytes.length >= 3 &&
+          bytes[0] == 0xef &&
+          bytes[1] == 0xbb &&
+          bytes[2] == 0xbf,
+    );
+  }
+
+  static Uint8List encode(String content, {required bool bom}) {
+    if (content.length > maxBytes) throw const FormatException('文本文件超过 16 MiB');
+    final bytes = utf8.encode(content);
+    if (bytes.length + (bom ? 3 : 0) > maxBytes) {
+      throw const FormatException('文本文件超过 16 MiB');
+    }
+    if (!bom) return bytes;
+    return Uint8List(bytes.length + 3)
+      ..setAll(0, const [0xef, 0xbb, 0xbf])
+      ..setAll(3, bytes);
+  }
+
+  /// 编辑器保留原文。整份文件采用 CRLF 或 CR 时，让键盘新增的 LF 沿用它。
+  static String fromEditor(String original, String edited) {
+    if (original == edited || !original.contains('\r')) return edited;
+    final breaks = RegExp(r'\r\n?|\n').allMatches(original).iterator;
+    if (!breaks.moveNext()) return edited;
+    final ending = breaks.current[0]!;
+    while (breaks.moveNext()) {
+      if (breaks.current[0] != ending) return edited;
+    }
+    return edited.replaceAll(RegExp(r'(?<!\r)\n'), ending);
+  }
+
+  static Future<OxWorkspaceFile?> open() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final data = await _channel.invokeMapMethod<String, Object?>(
+        'openWorkspaceText',
+      );
+      if (data == null) return null;
+      final name = data['name'];
+      final bytes = data['bytes'];
+      if (name is! String || bytes is! Uint8List) {
+        throw const FormatException('未能读取所选文件的名称和内容');
+      }
+      return decode(name, bytes);
+    }
+    if (defaultTargetPlatform != TargetPlatform.linux) {
+      throw const FormatException('当前平台没有文本文件选择器');
+    }
+    final paths = await _channel.invokeListMethod<String>('pickFiles', {
+      'allowMultiple': false,
+    });
+    final path = paths?.firstOrNull;
+    if (path == null) return null;
+    final file = File(path);
+    if (await FileSystemEntity.type(path) != FileSystemEntityType.file) {
+      throw const FormatException('请选择可读取的普通文件');
+    }
+    final handle = await file.open();
+    try {
+      final size = await handle.length();
+      if (size > maxBytes) throw const FormatException('文本文件超过 16 MiB');
+      final buffer = BytesBuilder(copy: false);
+      while (true) {
+        final chunk = await handle.read(64 * 1024);
+        if (chunk.isEmpty) break;
+        if (buffer.length + chunk.length > maxBytes) {
+          throw const FormatException('文本文件超过 16 MiB');
+        }
+        buffer.add(chunk);
+      }
+      if (await handle.length() != size ||
+          (size > 0 && buffer.length != size)) {
+        throw const FormatException('文件在读取时已变化，请重新选择');
+      }
+      return decode(file.uri.pathSegments.last, buffer.takeBytes());
+    } finally {
+      await handle.close();
+    }
+  }
+
+  static Future<bool> save(
+    String name,
+    String content, {
+    required bool bom,
+  }) async {
+    filename(name);
+    final bytes = encode(content, bom: bom);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return await _channel.invokeMethod<bool>('saveWorkspaceText', {
+            'name': name,
+            'bytes': bytes,
+          }) ??
+          false;
+    }
+    if (defaultTargetPlatform != TargetPlatform.linux) {
+      throw const FormatException('当前平台没有文本文件选择器');
+    }
+    final path = await _channel.invokeMethod<String>('saveFile', {
+      'suggestedName': name,
+    });
+    if (path == null) return false;
+    final target = File(path);
+    final temp = await target.parent.createTemp('.ox-workspace-');
+    try {
+      final staged = File('${temp.path}/text');
+      await staged.writeAsBytes(bytes, flush: true);
+      await staged.rename(target.path);
+      return true;
+    } finally {
+      await temp.delete(recursive: true);
+    }
+  }
+}
