@@ -34,7 +34,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final OxAppProviders _store;
   late final bool _ownsStore;
   int _selectedProviderIndex = 0;
-  String? _draftProviderId;
+  OxProviderConfig? _draftBase;
+  String? get _draftProviderId => _draftBase?.id;
+  String? _observedActiveId;
+  bool _choosingProvider = false;
   String _draftProtocol = OxProviderRegistry.defaultProtocolId;
   String _draftEndpoint = '';
   String _draftApiKey = '';
@@ -211,6 +214,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final list = _visibleProviders;
     if (list.isNotEmpty) {
       final activeId = _store.activeProvider?.id ?? _store.activeProviderId;
+      _observedActiveId = activeId;
       final activeIdx = list.indexWhere((p) => p.id == activeId);
       _selectedProviderIndex = activeIdx >= 0 ? activeIdx : 0;
       _syncDraftFromSelected();
@@ -223,19 +227,27 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (list.isEmpty) {
       setState(() {
         _selectedProviderIndex = 0;
-        _draftProviderId = null;
+        _draftBase = null;
         _clearCatalog();
       });
       return;
     }
     final activeId = _store.activeProvider?.id ?? _store.activeProviderId;
     final activeIdx = list.indexWhere((p) => p.id == activeId);
-    final nextIdx = activeIdx >= 0
+    final edited = list.indexWhere((p) => p.id == _draftProviderId);
+    final dirty = _hasUnsavedDraft;
+    final keepEditor = edited >= 0 && (_observedActiveId == activeId || dirty);
+    _observedActiveId = activeId;
+    final fallback = activeIdx >= 0
         ? activeIdx
         : _selectedProviderIndex.clamp(0, list.length - 1);
+    final nextIdx = keepEditor ? edited : fallback;
     setState(() {
       _selectedProviderIndex = nextIdx;
-      if (list[nextIdx].id != _draftProviderId) _syncDraftFromSelected();
+      if (list[nextIdx].id != _draftProviderId ||
+          (!dirty && !identical(list[nextIdx], _draftBase))) {
+        _syncDraftFromSelected();
+      }
     });
   }
 
@@ -265,12 +277,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   bool get _hasUnsavedDraft {
-    if (_visibleProviders.isEmpty) return false;
-    final p = _current;
+    final p = _draftBase;
+    if (p == null) return false;
+    final capabilities = p.capabilitiesForModel(_draftModel);
+
     return _draftProtocol != p.protocol ||
         _draftEndpoint.trim() != p.endpoint.trim() ||
         _draftApiKey.trim() != p.apiKey.trim() ||
         _draftModel.trim() != p.selectedModel.trim() ||
+        _modelCaps.supportsTools != capabilities.supportsTools ||
+        _modelCaps.supportsVision != capabilities.supportsVision ||
+        _modelCaps.supportsThinking != capabilities.supportsThinking ||
+        _modelCaps.supportsLongContext != capabilities.supportsLongContext ||
         _thinkingLevel != p.thinkingLevel ||
         _maxTokens != p.maxTokens ||
         _temperature != p.temperature ||
@@ -285,7 +303,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
   void _syncDraftFromSelected() {
     if (_visibleProviders.isEmpty) return;
     final p = _current;
-    _draftProviderId = p.id;
+    _draftBase = p;
+    _endpointErrorText = null;
     _draftProtocol = p.protocol;
     _draftEndpoint = p.endpoint;
     _draftApiKey = p.apiKey;
@@ -370,8 +389,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (!mounted) return ok;
     setState(() {
       _saving = false;
+      if (_draftProviderId != updated.id) return;
       _lastSaveOk = ok;
       if (ok) {
+        _draftBase = _current;
         _lastTestOk = null;
         _lastSaveDetail = updated.apiKey.isNotEmpty ? '凭据已加密保存' : '配置已保存';
       } else {
@@ -444,7 +465,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _deleteCurrentProvider() async {
-    if (_visibleProviders.isEmpty) return;
+    if (_saving || _visibleProviders.isEmpty) return;
     final target = _current;
     final confirmed = await OxDialog.confirm(
       context,
@@ -470,7 +491,66 @@ class _ProvidersPageState extends State<ProvidersPage> {
     OxToast.show(context, '已删除 ${target.name}', tone: OxToastTone.info);
   }
 
+  Future<bool> _finishDraftBeforeSwitch() async {
+    if (_saving || _choosingProvider) return false;
+    if (!_hasUnsavedDraft) return true;
+    final original = _draftProviderId;
+    _choosingProvider = true;
+    try {
+      final save = await OxSheet.show<bool>(
+        context,
+        title: '「${_current.name}」有未保存的更改',
+        child: Builder(
+          builder: (sheet) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxButton(
+                label: '保存并继续',
+                onPressed: () => Navigator.pop(sheet, true),
+              ),
+              const SizedBox(height: 8),
+              OxButton(
+                label: '放弃更改',
+                tone: OxButtonTone.danger,
+                onPressed: () => Navigator.pop(sheet, false),
+              ),
+              OxButton(
+                label: '继续编辑',
+                tone: OxButtonTone.ghost,
+                onPressed: () => Navigator.pop(sheet),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || save == null || _draftProviderId != original) return false;
+      if (save && !await _saveCurrentProvider()) return false;
+      return mounted && _draftProviderId == original;
+    } finally {
+      _choosingProvider = false;
+    }
+  }
+
+  Future<void> _selectProvider(String id) async {
+    if (_draftProviderId == id) return;
+    if (!await _finishDraftBeforeSwitch() || !mounted) return;
+    final providers = _visibleProviders;
+    final index = providers.indexWhere((p) => p.id == id);
+    if (index < 0) return;
+    setState(() {
+      _selectedProviderIndex = index;
+      _lastSaveOk = null;
+      _lastSaveDetail = '';
+      _syncDraftFromSelected();
+    });
+    if (providers[index].isConfigured || !_store.hasConfiguredProvider) {
+      _store.setActiveProvider(id);
+    }
+  }
+
   Future<void> _openAddProviderSheet() async {
+    if (!await _finishDraftBeforeSwitch() || !mounted) return;
     FocusScope.of(context).unfocus();
     final providerId = await OxSheet.show<String>(
       context,
@@ -606,7 +686,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         label: '添加 Provider',
                         icon: Icons.add_rounded,
                         expanded: true,
-                        onPressed: _openAddProviderSheet,
+                        onPressed: _saving ? null : _openAddProviderSheet,
                       ),
                     ],
                   ),
@@ -750,7 +830,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 label: '删除',
                 tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
-                onPressed: _deleteCurrentProvider,
+                onPressed: _saving ? null : _deleteCurrentProvider,
               ),
               const SizedBox(width: 4),
               OxButton(
@@ -758,7 +838,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 icon: Icons.add_rounded,
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
-                onPressed: _openAddProviderSheet,
+                onPressed: _saving ? null : _openAddProviderSheet,
               ),
             ],
           ),
@@ -771,18 +851,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               (i) => OxSegmentItem<int>(value: i, label: providers[i].name),
             ),
             selectedValue: _selectedProviderIndex,
-            onChanged: (i) {
-              setState(() {
-                _selectedProviderIndex = i;
-                _lastSaveOk = null;
-                _lastSaveDetail = '';
-                _lastTestOk = null;
-                _syncDraftFromSelected();
-              });
-              if (providers[i].isConfigured || !_store.hasConfiguredProvider) {
-                _store.setActiveProvider(providers[i].id);
-              }
-            },
+            onChanged: (i) => _selectProvider(providers[i].id),
           ),
           const SizedBox(height: 16),
           _buildEndpointCard(t),
