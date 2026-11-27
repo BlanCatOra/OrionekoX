@@ -19,22 +19,65 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   bool _refreshing = false;
   bool _compacting = false;
   String? _statusMessage;
+  int _viewRevision = 0;
+  int _visibleMessages = 30;
+  (String, String, String?)? _owner;
+
+  (String, String, String?)? get _currentOwner {
+    final rt = widget.runtime;
+    if (rt == null) return null;
+    final providers = rt.appProviders;
+    final agentId = rt.activeSession.agentId;
+    final binding = rt.activeAgentUsesHarness && providers != null
+        ? providers
+              .resolveHarnessConfig(providers.resolveAgent(agentId))
+              .binding
+        : null;
+    return (rt.activeSessionId, agentId, binding);
+  }
 
   @override
   void initState() {
     super.initState();
     _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
+    _owner = _currentOwner;
     widget.runtime?.addListener(_onChanged);
+    widget.runtime?.appProviders?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(ContextGovernancePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime == widget.runtime) return;
+    oldWidget.runtime?.removeListener(_onChanged);
+    oldWidget.runtime?.appProviders?.removeListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
+    widget.runtime?.appProviders?.addListener(_onChanged);
+    _resetView();
+  }
+
+  void _resetView() {
+    _owner = _currentOwner;
+    _viewRevision++;
+    _refreshing = false;
+    _compacting = false;
+    _statusMessage = null;
+    _visibleMessages = 30;
+    _keepRecent = widget.runtime?.appProviders?.compactKeepRecent ?? 4;
   }
 
   @override
   void dispose() {
     widget.runtime?.removeListener(_onChanged);
+    widget.runtime?.appProviders?.removeListener(_onChanged);
     super.dispose();
   }
 
   void _onChanged() {
-    if (mounted) setState(() {});
+    if (mounted)
+      setState(() {
+        if (_owner != _currentOwner) _resetView();
+      });
   }
 
   bool get _usesHarness => widget.runtime?.activeAgentUsesHarness ?? false;
@@ -47,24 +90,29 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
   Future<void> _refreshHarness() async {
     final rt = widget.runtime;
     if (rt == null || _refreshing) return;
+    final revision = _viewRevision;
     setState(() {
       _refreshing = true;
       _statusMessage = null;
     });
     try {
       final res = await rt.refreshHarnessContext();
-      if (!mounted) return;
+      if (!mounted || revision != _viewRevision) return;
       setState(() {
-        _statusMessage = res.ok ? res.message : '刷新失败：${res.message}';
+        _statusMessage = res.ok
+            ? (res.message.isEmpty ? null : res.message)
+            : '刷新失败：${res.message}';
       });
     } finally {
-      if (mounted) setState(() => _refreshing = false);
+      if (mounted && revision == _viewRevision)
+        setState(() => _refreshing = false);
     }
   }
 
   Future<void> _compactNow() async {
     final rt = widget.runtime;
     if (rt == null || _compacting) return;
+    final revision = _viewRevision;
     setState(() {
       _compacting = true;
       _statusMessage = null;
@@ -72,7 +120,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     try {
       if (_usesHarness) {
         final msg = await rt.runHarnessCompact();
-        if (!mounted) return;
+        if (!mounted || revision != _viewRevision) return;
         setState(() => _statusMessage = msg);
         OxToast.show(context, msg);
       } else {
@@ -82,7 +130,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         OxToast.show(context, res.message);
       }
     } finally {
-      if (mounted) setState(() => _compacting = false);
+      if (mounted && revision == _viewRevision)
+        setState(() => _compacting = false);
     }
   }
 
@@ -95,28 +144,37 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final messages = rt?.messages ?? const [];
     final historyChars = messages.fold<int>(0, (s, m) => s + m.text.length);
     final historyTokens = (historyChars / 2.2).ceil();
-    final attachmentCount =
-        messages.fold<int>(0, (s, m) => s + m.attachments.length);
+    final attachmentCount = messages.fold<int>(
+      0,
+      (s, m) => s + m.attachments.length,
+    );
     final liveCtx = rt?.lastHarnessContext;
-    final liveTokens = liveCtx?['prompt_tokens'] is num
-        ? (liveCtx!['prompt_tokens'] as num).toInt()
-        : null;
-    final liveBudget = liveCtx?['context_budget'] is num
-        ? (liveCtx!['context_budget'] as num).toInt()
-        : null;
-    final tokenSummary = liveTokens != null && liveBudget != null
-        ? '$liveTokens / $liveBudget tok'
-        : (liveTokens != null ? '$liveTokens tok' : '~$historyTokens tok');
-    final effectiveBudget =
-        (liveBudget != null && liveBudget > 0) ? liveBudget : 32000;
-    final effectiveUsed = liveTokens ?? historyTokens;
-    final usageRatio =
-        (effectiveUsed / effectiveBudget).clamp(0.0, 1.0);
-    final usageColor = usageRatio >= 0.85
-        ? c.statusError
-        : (usageRatio >= 0.65 ? c.statusWarning : c.brandPrimary);
-    final keepFromIndex =
-        messages.length > _keepRecent ? messages.length - _keepRecent : 0;
+    int? readCount(String key, {bool positive = false}) {
+      final value = liveCtx?[key];
+      return value is int && value >= (positive ? 1 : 0) ? value : null;
+    }
+
+    final tokenCount = readCount('prompt_tokens');
+    final tokenLimit = readCount('context_budget', positive: true);
+    final charCount = readCount('prompt_chars');
+    final charLimit = readCount('context_budget_chars', positive: true);
+    final hasTokens = tokenCount != null || tokenLimit != null;
+    final used = hasTokens ? tokenCount : charCount;
+    final budget = hasTokens ? tokenLimit : charLimit;
+    final unit = hasTokens ? 'tok' : '字符';
+    final tokenSummary = !_usesHarness
+        ? '~$historyTokens tok'
+        : switch ((used, budget)) {
+            (final int u, final int b) => '$u / $b $unit',
+            (final int u, null) => '$u $unit',
+            (null, final int b) => '窗口 $b $unit',
+            _ => null,
+          };
+    final usageRatio = used != null && budget != null ? used / budget : null;
+    final lastReply = messages.reversed.where((m) => !m.isUser).firstOrNull;
+    final keepFromIndex = messages.length > _keepRecent
+        ? messages.length - _keepRecent
+        : 0;
 
     return OxPageScaffold(
       title: '上下文压缩',
@@ -137,38 +195,54 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('当前会话占用', style: t.typography.sectionTitle),
-                  ),
-                  Flexible(
                     child: Text(
-                      tokenSummary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.mono.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: c.accentInk,
-                      ),
+                      _usesHarness ? '当前会话占用' : '聊天正文估算',
+                      style: t.typography.sectionTitle,
                     ),
                   ),
+                  if (tokenSummary != null)
+                    Flexible(
+                      child: Text(
+                        tokenSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.mono.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: c.accentInk,
+                        ),
+                      ),
+                    ),
                 ],
               ),
-              SizedBox(height: sp.sm),
-              OxSpringProgressBar(
-                value: usageRatio,
-                trackColor: c.surfaceMuted,
-                fillColor: usageColor,
-                height: 7,
-                segments: 4,
-                segmentDividerColor: c.surface,
-                minVisibleFraction: effectiveUsed > 0 ? 0.04 : 0.0,
-              ),
-              SizedBox(height: sp.xs),
-              Text(
-                liveBudget != null
-                    ? '已用 ${(usageRatio * 100).toStringAsFixed(1)}%（参考窗口 $effectiveBudget tok）'
-                    : '按 32k 窗口估算约 ${(usageRatio * 100).toStringAsFixed(1)}%',
-                style: t.typography.label.copyWith(color: c.inkMuted),
-              ),
+              if (_usesHarness && usageRatio != null) ...[
+                SizedBox(height: sp.sm),
+                OxSpringProgressBar(
+                  value: usageRatio.clamp(0.0, 1.0),
+                  trackColor: c.surfaceMuted,
+                  fillColor: usageRatio >= .85
+                      ? c.statusError
+                      : usageRatio >= .65
+                      ? c.statusWarning
+                      : c.brandPrimary,
+                  height: 7,
+                  segments: 4,
+                  segmentDividerColor: c.surface,
+                ),
+                SizedBox(height: sp.xs),
+                Text(
+                  '已用 ${(usageRatio * 100).toStringAsFixed(1)}%',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
+              if (!_usesHarness &&
+                  lastReply != null &&
+                  lastReply.hasInputUsage) ...[
+                SizedBox(height: sp.xs),
+                Text(
+                  '最近回复累计输入 ${lastReply.inputTokens} tok',
+                  style: t.typography.bodyMuted,
+                ),
+              ],
               SizedBox(height: sp.sm),
               Wrap(
                 spacing: sp.xs,
@@ -186,9 +260,12 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                     ),
                 ],
               ),
-              if (_usesHarness && liveTokens == null && liveBudget == null) ...[
+              if (_usesHarness && tokenSummary == null) ...[
                 SizedBox(height: sp.xs),
-                Text('尚未查询上下文', style: t.typography.bodyMuted),
+                Text(
+                  liveCtx == null ? '尚未查询上下文' : '主机未返回上下文用量',
+                  style: t.typography.bodyMuted,
+                ),
               ],
               if (_usesHarness) ...[
                 SizedBox(height: sp.md),
@@ -259,7 +336,9 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                       semanticLabel: '压缩后保留最近消息条数',
                       onChanged: (v) {
                         setState(() => _keepRecent = v);
-                        widget.runtime?.appProviders?.updateCompactKeepRecent(v);
+                        widget.runtime?.appProviders?.updateCompactKeepRecent(
+                          v,
+                        );
                       },
                       onValueTap: () async {
                         final entered = await OxDialog.promptInt(
@@ -272,19 +351,36 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                         );
                         if (!mounted || entered == null) return;
                         setState(() => _keepRecent = entered);
-                        widget.runtime?.appProviders
-                            ?.updateCompactKeepRecent(entered);
+                        widget.runtime?.appProviders?.updateCompactKeepRecent(
+                          entered,
+                        );
                       },
                     ),
                   ],
                 ),
+                if (messages.isNotEmpty) ...[
+                  SizedBox(height: sp.sm),
+                  Text(
+                    '将收拢 $keepFromIndex / ${messages.length} 条消息',
+                    style: t.typography.label,
+                  ),
+                  SizedBox(height: sp.xs),
+                  OxSpringProgressBar(
+                    value: keepFromIndex / messages.length,
+                    trackColor: c.surfaceMuted,
+                    fillColor: c.brandPrimary,
+                    height: 7,
+                  ),
+                ],
                 SizedBox(height: sp.md),
                 OxButton(
                   label: _compacting ? '正在压缩…' : '立即压缩上下文',
                   icon: Icons.compress_rounded,
                   expanded: true,
                   busy: _compacting,
-                  onPressed: rt == null || _compacting ? null : _compactNow,
+                  onPressed: rt == null || _compacting || keepFromIndex == 0
+                      ? null
+                      : _compactNow,
                 ),
               ],
             ),
@@ -304,7 +400,11 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < messages.length; i++)
+                for (
+                  var i = messages.length - 1;
+                  i >= 0 && i >= messages.length - _visibleMessages;
+                  i--
+                )
                   Builder(
                     builder: (_) {
                       final m = messages[i];
@@ -317,7 +417,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                         ),
                         title: m.isUser ? '用户' : '助手',
                         subtitle: m.text.replaceAll('\n', ' '),
-                        showDivider: i < messages.length - 1,
+                        showDivider:
+                            i > 0 && i > messages.length - _visibleMessages,
                         trailing: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -345,6 +446,12 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
               ],
             ),
           ),
+          if (messages.length > _visibleMessages)
+            OxButton(
+              label: '显示更早的消息',
+              tone: OxButtonTone.ghost,
+              onPressed: () => setState(() => _visibleMessages += 30),
+            ),
         ],
       ],
     );

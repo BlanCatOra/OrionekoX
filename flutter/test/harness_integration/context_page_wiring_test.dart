@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:ox_motion/ox_motion.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_attachment.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
@@ -144,6 +145,52 @@ void main() {
       expect(find.textContaining('示例数据'), findsNothing);
     });
 
+    testWidgets('主机只返回输入量或窗口时不绘制百分比，完整字符用量保留单位', (tester) async {
+      await pumpPage(tester);
+      for (final item in [
+        ({'prompt_tokens': 0}, '0 tok', false),
+        ({'context_budget': 700000}, '窗口 700000 tok', false),
+        (
+          {
+            'context_budget': -1,
+            'prompt_tokens': 120,
+            'context_budget_chars': 900,
+          },
+          '120 tok',
+          false,
+        ),
+        (
+          {'prompt_chars': 180, 'context_budget_chars': 240},
+          '180 / 240 字符',
+          true,
+        ),
+        (<String, int>{}, '主机未返回上下文用量', false),
+      ]) {
+        service.contexts[runtime.activeSessionId] = item.$1;
+        await runtime.refreshHarnessContext();
+        await tester.pumpAndSettle();
+        expect(find.text(item.$2), findsOneWidget);
+        expect(
+          find.byType(OxSpringProgressBar),
+          item.$3 ? findsOneWidget : findsNothing,
+        );
+        if (item.$3) expect(find.text('已用 75.0%'), findsOneWidget);
+      }
+    });
+
+    testWidgets('切换会话后不展示上一条压缩请求的回执', (tester) async {
+      service.compactGate = Completer<void>();
+      await pumpPage(tester);
+      await tester.tap(find.text('压缩'));
+      await tester.pump();
+      runtime.createSession('另一本笔记', agentId: 'h');
+      await tester.pump();
+      service.compactGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('原生压缩完成'), findsNothing);
+      expect(find.text('压缩'), findsOneWidget);
+    });
+
     testWidgets('点击刷新触发真实 context 调用', (tester) async {
       await pumpPage(tester);
       final before = service.contextOwners.length;
@@ -197,8 +244,7 @@ void main() {
             home: OxThemeHost(
               controller: providers.themeController,
               child: Builder(
-                builder: (context) =>
-                    ContextGovernancePage(runtime: runtime),
+                builder: (context) => ContextGovernancePage(runtime: runtime),
               ),
             ),
           ),
@@ -214,9 +260,7 @@ void main() {
         MaterialApp(
           home: OxThemeHost(
             controller: providers.themeController,
-            child: Builder(
-              builder: (context) => const ContextGovernancePage(),
-            ),
+            child: Builder(builder: (context) => const ContextGovernancePage()),
           ),
         ),
       );
