@@ -73,6 +73,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(OxQuoteBanner), findsOneWidget);
       expect(find.textContaining('引用 '), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('清除引用'));
+      await tester.pumpAndSettle();
+      expect(runtime.currentQuote, isNull);
+      final question = find.text('帮我分析渲染架构');
+      await tester.ensureVisible(question);
+      await tester.longPress(question);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('引用回复'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<OxQuoteBanner>(find.byType(OxQuoteBanner)).excerpt, '帮我分析渲染架构');
+      final session = runtime.activeSessionId;
+      runtime.createSession('接下来的讨论', agentId: runtime.activeSession.agentId);
+      await tester.pumpAndSettle();
+      expect(find.byType(OxQuoteBanner), findsNothing);
+      runtime.switchSession(session);
+      await tester.pumpAndSettle();
+      expect(tester.widget<OxQuoteBanner>(find.byType(OxQuoteBanner)).excerpt, '帮我分析渲染架构');
+
 
       // 2. v4.5.0 对话页移除输入栏快捷模型胶囊，保持输入区简洁聚焦
       expect(find.text('快速切换模型与推理参数'), findsNothing);

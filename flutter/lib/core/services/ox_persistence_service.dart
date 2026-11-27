@@ -266,6 +266,35 @@ class OxPersistenceService {
   void saveCompactedChatSync(Map<String, dynamic> chat) {
     final raw = _readRawDiskMapSync(strict: true);
     _ensureDiskStateInitializedSync(raw);
+    _commitChatFields(raw, chat);
+  }
+
+  void saveChatQuoteSync(String session, {String? previous, Map<String, dynamic>? next,
+      Map<String, dynamic> chat = const {}}) {
+    final lockFile = File('$_filePath.quote.lock');
+    lockFile.parent.createSync(recursive: true);
+    final guard = lockFile.openSync(mode: FileMode.append);
+    try {
+      guard.lockSync(FileLock.exclusive);
+      final raw = _readRawDiskMapSync(strict: true);
+      _ensureDiskStateInitializedSync(raw);
+      final quotes = Map<String, dynamic>.from(raw['chatQuoteDrafts'] as Map? ?? const {});
+      final current = quotes[session];
+      if ((current is Map ? current['selection'] : null) != previous) {
+        throw StateError('此会话的引用已在另一处更改。');
+      }
+      if (next == null) {
+        quotes.remove(session);
+      } else {
+        quotes[session] = next;
+      }
+      _commitChatFields(raw, {...chat, 'chatQuoteDrafts': quotes});
+    } finally {
+      guard.closeSync();
+    }
+  }
+
+  void _commitChatFields(Map<String, dynamic> raw, Map<String, dynamic> chat) {
     final fields = <String, dynamic>{
       for (final entry in chat.entries)
         if ((entry.value != null || raw.containsKey(entry.key)) &&

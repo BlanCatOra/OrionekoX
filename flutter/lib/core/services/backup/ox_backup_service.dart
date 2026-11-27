@@ -517,6 +517,21 @@ class OxBackupService {
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]
           : entry.value;
+      if (key == 'chatQuoteDrafts' && incoming is Map) {
+        final owners = OxWorkflowBackup.sessionOwners(data);
+        final existingOwners = OxWorkflowBackup.sessionOwners(current);
+        final quotes = Map<String, dynamic>.from(current[key] as Map? ?? const {});
+        for (final item in incoming.entries) {
+          final quote = item.value;
+          if (quote is Map && item.key is String && owners.containsKey(item.key) &&
+              (!existingOwners.containsKey(item.key) || existingOwners[item.key] == owners[item.key]) &&
+              quote['agent'] == owners[item.key] && quote['session'] == item.key) {
+            quotes[item.key] = Map.of(quote);
+          }
+        }
+        merged[key] = quotes;
+        continue;
+      }
       if (hasArchives && key == 'chatMessages' && incoming is Map && current[key] is Map) {
         final local = current[key] as Map;
         final owners = OxWorkflowBackup.sessionOwners(data);
@@ -573,7 +588,7 @@ class OxBackupService {
     final filtered = Map.of(data);
     filtered['chatSessions'] = [for (final row in data['chatSessions'] as List)
       if (row is! Map || !foreign.contains(row['id'])) row];
-    for (final key in ['chatMessages', 'chatDrafts', 'chatPendingAttachments']) {
+    for (final key in ['chatMessages', 'chatDrafts', 'chatPendingAttachments', 'chatQuoteDrafts']) {
       if (data[key] case final Map source) {
         filtered[key] = Map.of(source)..removeWhere((id, _) => foreign.contains(id));
       }

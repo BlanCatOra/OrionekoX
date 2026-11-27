@@ -87,6 +87,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       }
     }
     _sessionMessages[activeSessionId] = next;
+    _discardInvalidQuotes();
     selectedIds.retainAll(next.map((m) => m.id));
     _releaseCommittedReplies();
     _notifySafely();

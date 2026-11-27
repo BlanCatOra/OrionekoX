@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +34,7 @@ export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' s
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
+part 'chat_quote_draft.dart';
 part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
@@ -1343,6 +1345,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   bool multiSelect = false;
   final Set<String> selectedIds = <String>{};
   String _acceptedShare = '';
+  final _quoteDrafts = <String, _QuoteDraft>{};
   final Map<String, String> _drafts = <String, String>{};
   final Map<String, List<OxChatMessage>> _sessionMessages =
       <String, List<OxChatMessage>>{};
@@ -1404,6 +1407,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final receipt = data['chatAcceptedShare'];
     _acceptedShare = receipt is String ? receipt : '';
+    _loadQuoteDrafts(data['chatQuoteDrafts']);
     final rawDrafts = data['chatDrafts'];
     _drafts.clear();
     if (rawDrafts is Map<String, dynamic>) {
@@ -1487,6 +1491,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (old != null && old.agentId != session.agentId) continue;
         if (old == null) {
           sessions.add(session);
+          final quotes = state['chatQuoteDrafts'];
+          final quote = _QuoteDraft.read(quotes is Map ? quotes[session.id] : null);
+          if (quote?.session == session.id && quote!.agent == session.agentId) _quoteDrafts[session.id] = quote;
           final drafts = state['chatDrafts'];
           final draft = drafts is Map ? drafts[session.id] : null;
           if (draft is String && draft.isNotEmpty) _drafts[session.id] = draft;
@@ -2125,6 +2132,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       _appProviders?.setAgent(activeSession.agentId);
     }
+    _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
   }
@@ -2239,6 +2247,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       activeSessionId = sessions.first.id;
       _syncSelectionToAppProviders();
     }
+    _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
   }
@@ -2275,6 +2284,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     activeSessionId = sessions.first.id;
     _syncSelectionToAppProviders();
+    _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
     return removed;
@@ -2446,6 +2456,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<bool> _sendConfiguredMessage(
     String prompt, {
     OxChatInputSource source = OxChatInputSource.chat,
+    OxChatComposerTurn? composer,
     OxChatMessage? retry,
     OxChatSessionMeta? target,
     OxChatTaskRef? backgroundTask,
@@ -2529,6 +2540,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         return false;
       }
       return _sendHarnessTurn(
+        composer: composer,
         inputSource: inputSource,
         prompt: effectivePrompt,
         suppliedCaption: trimmed.isNotEmpty,
@@ -2615,6 +2627,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     await sendLiveSse(
+      composer: composer,
       inputSource: inputSource,
       target: session,
       workflow: backgroundTask,
@@ -2749,6 +2762,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 用户输入只入库一次；回复行带 turnId 指回本轮输入。所有回调按
   /// 发起时的会话归档，切走再切回不会串到别的对话。
   Future<bool> _sendHarnessTurn({
+    OxChatComposerTurn? composer,
     required OxChatInputSource inputSource,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
     required OxReplyRules rules,
@@ -2855,6 +2869,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    if (!_composerCurrent(composer, originSession)) {
+      _releaseOperation(operation);
+      _setSessionError(originSessionId, '引用草稿已更改，请核对后再发送。');
+      _notifySafely();
+      return false;
+    }
     // 用户输入只入库一次，并把当前会话的待发送附件绑到这条消息上。
     _expirePendingApprovalsForSession(originSessionId);
     final userMessage =
@@ -2905,8 +2925,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     phase = OxStreamPhase.streaming;
     voiceBound?.call(reply, operation);
     lastErrorMessage = null;
-    // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
-    if (!_persistSafely()) {
+    // 聊天记录和本次消费的引用一并落盘。
+    if (!_commitComposer(composer)) {
+      if (composer != null) {
+        list.remove(reply);
+        list.remove(userMessage);
+        if (draftAtSend != null) _drafts.putIfAbsent(originSessionId, () => draftAtSend);
+      }
       _abortOperation(
         operation: operation,
         reqToken: reqToken,
@@ -2917,6 +2942,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return false;
     }
+    composer?.onAccepted();
     if (retry == null) onHumanTurnAccepted?.call(originAgentId);
     notifyListeners();
 
@@ -4072,6 +4098,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
+    OxChatComposerTurn? composer,
     OxChatInputSource inputSource = OxChatInputSource.chat,
     OxChatSessionMeta? target,
     OxChatTaskRef? workflow,
@@ -4138,6 +4165,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       return;
     }
     final originSessionId = originSession.id;
+    final draftAtSend = _drafts[originSessionId];
+    if (!_composerCurrent(composer, originSession)) {
+      _setSessionError(originSessionId, '引用草稿已更改，请核对后再发送。');
+      _notifySafely();
+      return;
+    }
     _sessionErrors.remove(originSessionId);
     final toolContext = (
       agentId: originSession.agentId,
@@ -4196,8 +4229,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     _streamingTarget = reply;
     phase = OxStreamPhase.streaming;
     voiceBound?.call(reply, operation);
-    // 首次写盘失败时立即收尾：不留 streaming 状态，也不留运行中令牌。
-    if (!_persistSafely()) {
+    // 聊天记录和本次消费的引用一并落盘。
+    if (!_commitComposer(composer)) {
+      if (composer != null) {
+        list.remove(reply);
+        list.remove(userMsg);
+        if (draftAtSend != null) _drafts.putIfAbsent(originSessionId, () => draftAtSend);
+      }
       _abortOperation(
         operation: operation,
         reqToken: reqToken,
@@ -4208,6 +4246,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return;
     }
+    composer?.onAccepted();
     if (retryUser == null && !inputSource.isBackground) onHumanTurnAccepted?.call(originSession.agentId);
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
@@ -5733,6 +5772,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (messages[idx].isCardGreeting && messages[idx].text != newText.trim()) {
       messages[idx]._greetingLocked = true;
     }
+    if (messages[idx].text != newText.trim() && _quoteDrafts[activeSessionId]?.message == msgId) {
+      _setQuote(activeSessionId, null);
+    }
     messages[idx].replySegments = const [];
     messages[idx].text = newText.trim();
     messages[idx].rawMarkdown = newText.trim();
@@ -5961,6 +6003,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _stopDeletedHarnessTurn({msgId});
     messages.removeWhere((m) => m.id == msgId);
     selectedIds.remove(msgId);
+    _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
   }
@@ -5991,6 +6034,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _stopDeletedHarnessTurn(selectedIds);
     messages.removeWhere((m) => selectedIds.contains(m.id));
     clearMultiSelect();
+    _discardInvalidQuotes();
     _persistNow();
   }
 

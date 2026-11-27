@@ -231,6 +231,31 @@ void main() {
     }
   }
 
+  test('引用随 Harness 已接收的输入消费，准备附件失败保留原草稿', () async {
+    final note = OxChatMessage(id: 'paper', isUser: true, text: '三月书单');
+    runtime.messages.add(note);
+    runtime.saveDraft('再列一本');
+    runtime.selectQuote(note);
+    final missing = File('${tempDir.path}/absent.txt');
+    runtime.addPendingAttachment(OxChatAttachment(id: 'absent', name: 'absent.txt',
+      kind: OxAttachmentKind.file, sizeLabel: '', path: missing.path));
+    var accepted = 0;
+    expect(await runtime.sendComposerDraft('再列一本', onAccepted: () => accepted++), isFalse);
+    expect(runtime.currentQuote!.excerpt, note.text);
+    expect(runtime.currentDraft, '再列一本');
+    expect(runtime.messages.where((m) => m.isUser), [note]);
+    expect(bridge.turnBodies, isEmpty);
+    runtime.removePendingAttachment('absent');
+    expect(await runtime.sendComposerDraft('再列一本', onAccepted: () => accepted++), isTrue);
+    await waitForTurn();
+    expect(accepted, 1);
+    expect(runtime.currentQuote, isNull);
+    final sent = jsonDecode((bridge.turnBodies.single['text'] as String).split('\n').last)['current_user'];
+    expect(sent, '> ${providers.userNickname}: 三月书单\n\n再列一本');
+    expect(runtime.messages.where((m) => m.isUser).last.text, sent);
+
+  });
+
   group('附件模型', () {
     test('旧记录只有显示名时没有本地定位', () {
       final legacy = <String, dynamic>{

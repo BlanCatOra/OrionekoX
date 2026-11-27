@@ -121,7 +121,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     double? viewportOffset,
     BuildContext? card,
   })? _toolCardOrigin;
-  ({String author, String excerpt, String timestamp})? _pendingQuote;
+  OxChatQuotePreview? get _pendingQuote => _runtime.currentQuote;
 
   bool get _attachmentTrayOpen =>
       widget.attachmentTrayOpen?.value ?? _standaloneTrayOpen;
@@ -200,7 +200,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final previousAnchor = _searchAnchor;
     final highlighted = _runtime.highlightedMessageId;
     final away = _scrolledAwayFromBottom;
-    final quote = _pendingQuote;
     final input = _inputCtrl.value;
     return () {
       if (!mounted || _runtime.activeSessionId != session) return;
@@ -209,7 +208,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (changedSession && input.text == _inputCtrl.text) _inputCtrl.value = input;
       final restoreRow = row != null && _runtime.messages.any((m) => m.id == row.id);
       setState(() {
-        if (changedSession) _pendingQuote = quote;
         _searchAnchor = restoreRow
             ? (session: session, message: row.id, index: row.index)
             : previousAnchor;
@@ -512,7 +510,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
     _searchQuery = '';
-    _pendingQuote = null;
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrolledAwayFromBottom = _searchAnchor != null;
     _jumpFabExpanded = true;
@@ -571,59 +568,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   void _setPendingQuote(OxChatMessage m) {
-    final activeAgent = _messageAgent(m);
-    final author = m.isUser
-        ? (m.sourceAuthorLabel ?? widget.providers.userNickname)
-        : activeAgent.name;
-    final clean = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final excerpt =
-        clean.length > 140 ? '${clean.substring(0, 140)}…' : clean;
-    setState(() {
-      _pendingQuote = (
-        author: author,
-        excerpt: excerpt,
-        timestamp: m.timestampLabel,
-      );
-    });
-    _inputFocusNode.requestFocus();
+    final error = _runtime.selectQuote(m);
+    if (error != null) {
+      OxToast.show(context, error);
+    } else {
+      _inputFocusNode.requestFocus();
+    }
   }
 
   Future<void> _handleSend() async {
     if (_requestInFlight) return;
     final raw = _inputCtrl.text;
-    if (raw.trim().isEmpty && _runtime.pendingAttachments.isEmpty) return;
-    final quote = _pendingQuote;
-    final prompt = quote == null
-        ? raw
-        : '> ${quote.author}: ${quote.excerpt}\n\n$raw';
-    final originSessionId = _runtime.activeSessionId;
-    var clearedOnAccept = false;
-
-    void clearAcceptedInput() {
-      if (!mounted || _boundSessionId != originSessionId) return;
-      if (_inputCtrl.text == raw && raw.isNotEmpty) {
+    final session = _runtime.activeSessionId;
+    await _runtime.sendComposerDraft(raw, onAccepted: () {
+      if (mounted && _boundSessionId == session && _inputCtrl.text == raw && raw.isNotEmpty) {
         _inputCtrl.clear();
         _runtime.saveDraft('');
       }
-      if (_pendingQuote != null && _pendingQuote == quote) {
-        setState(() => _pendingQuote = null);
-      }
-    }
-
-    void clearOnceOnAccept() {
-      if (clearedOnAccept || _runtime.streamingSessionId != originSessionId) return;
-      clearedOnAccept = true;
-      clearAcceptedInput();
-    }
-
-    _runtime.addListener(clearOnceOnAccept);
-    try {
-      if (await _runtime.sendMessageWithActiveConfig(prompt) && !clearedOnAccept) {
-        clearAcceptedInput();
-      }
-    } finally {
-      _runtime.removeListener(clearOnceOnAccept);
-    }
+    });
   }
 
   Future<void> _pickAttachment({bool imagesOnly = false}) async {
@@ -2371,6 +2333,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final followUpAction = _resolveFollowUpAction();
     final slashMatches = _matchingSlashCommands();
     final charCount = _inputCtrl.text.trim().length;
+    final quote = _pendingQuote;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -2389,13 +2352,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               padding: const EdgeInsets.only(bottom: 8),
               child: _buildSlashCommandTray(t, slashMatches),
             ),
-          if (_pendingQuote != null)
+          if (quote != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: OxQuoteBanner(
-                excerpt: _pendingQuote!.excerpt,
-                author: '引用 ${_pendingQuote!.author}',
-                metaLabel: _pendingQuote!.timestamp,
+                excerpt: quote.excerpt,
+                author: '引用 ${quote.author}',
+                metaLabel: quote.timestamp,
                 surfaceColor: c.surfaceElevated,
                 borderColor: c.borderDefault,
                 accentColor: c.brandPrimary,
@@ -2404,7 +2367,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 labelStyle: t.typography.label,
                 bodyStyle: t.typography.bodyMuted,
                 maxLines: 2,
-                onDismiss: () => setState(() => _pendingQuote = null),
+                onDismiss: () {
+                  final error = _runtime.dismissQuote();
+                  if (error != null) OxToast.show(context, error);
+                },
               ),
             ),
           if (charCount > 120)
