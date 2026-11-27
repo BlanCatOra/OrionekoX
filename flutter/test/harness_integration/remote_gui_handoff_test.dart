@@ -4,18 +4,24 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/attachments/ox_shared_attachment_documents.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/cross_platform/remote_gui_attachment_preview.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_harness_agents.dart';
+
+enum _PreviewResponse { verified, badDigest, paused, revoked }
 
 class _RealHttpBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
@@ -56,7 +62,17 @@ void main() {
   const input = '补充下周的日程';
   const answer = '下周日程已整理。';
   const token = 'test-device-credential';
+  const imageName = '下周会议地点示意图.png';
+  const textName = '下周会议行动项和待确认事项的长文件名.txt';
+  const binaryName = '参考资料.pdf';
   final receipt = 'R' * 43;
+  final imageBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOw7FgAAAJfAWJ6SAq1AAAAAElFTkSuQmCC',
+  );
+  final textBytes = utf8.encode(
+    List.generate(45, (index) => '第 ${index + 1} 项由电脑整理。').join('\n'),
+  );
+  final binaryBytes = [...ascii.encode('%PDF-1.4\n'), 0, 1, 2, 3];
   late HttpServer host;
   late OxAppProviders providers;
   late OxChatRuntimeController chat;
@@ -65,6 +81,7 @@ void main() {
   late List<int> cursors;
   late List<Map<String, dynamic>> submissions;
   late List<Map<String, dynamic>> replays;
+  late List<Map<String, dynamic>> previews;
   late List<({String mime, List<int> bytes})> uploads;
   late Completer<void> streamStarted, releaseStream;
   late Completer<void> releaseIncrement, incrementSent;
@@ -75,6 +92,9 @@ void main() {
   bool withTurnReplay = false, withHistoryAttachments = false;
   bool originalUploadWins = false, rejectHistory = false;
   bool historyPruned = false;
+  bool withAttachmentRead = false, withBinaryPreview = false;
+  late _PreviewResponse previewResponse;
+  late Completer<void> previewPaused, resumePreview;
   String? receivedStatus;
   late Completer<void> reattached;
   late Completer<void> replayStarted, finishReplay;
@@ -98,6 +118,35 @@ void main() {
         'bytes': bytes,
         'sha256': 'b' * 64,
       };
+
+  ({Map<String, Object> attachment, List<int> data}) previewFor(String turnId) {
+    final first = turnId == '1' * 32;
+    final image = first && !withBinaryPreview;
+    final data = image
+        ? imageBytes
+        : first
+        ? binaryBytes
+        : textBytes;
+    return (
+      attachment: {
+        'id': (first ? 'a' : 'c') * 64,
+        'name': image
+            ? imageName
+            : first
+            ? binaryName
+            : textName,
+        'kind': image ? 'image' : 'file',
+        'mime': image
+            ? 'image/png'
+            : first
+            ? 'application/pdf'
+            : 'text/plain',
+        'bytes': data.length,
+        'sha256': sha256.convert(data).toString(),
+      },
+      data: data,
+    );
+  }
 
   Map<String, dynamic> receivedTurn(int seq) {
     final received = originalUploadWins ? submissions.first : submissions.last;
@@ -152,6 +201,7 @@ void main() {
     cursors = [];
     submissions = [];
     replays = [];
+    previews = [];
     uploads = [];
     streamStarted = Completer<void>();
     releaseStream = Completer<void>();
@@ -170,6 +220,11 @@ void main() {
     originalUploadWins = false;
     rejectHistory = false;
     historyPruned = false;
+    withAttachmentRead = false;
+    withBinaryPreview = false;
+    previewResponse = _PreviewResponse.verified;
+    previewPaused = Completer<void>();
+    resumePreview = Completer<void>();
     receivedStatus = null;
     reattached = Completer<void>();
     replayStarted = Completer<void>();
@@ -201,6 +256,7 @@ void main() {
                   'expires_in': 600,
                   if (withAttachment) 'supports_attachments': true,
                   if (withTurnReplay) 'supports_turn_replay': true,
+                  if (withAttachmentRead) 'supports_attachment_read': true,
                 },
                 if (withSecondShare)
                   {
@@ -256,7 +312,9 @@ void main() {
             if (after == 0)
               {
                 ...turn(1, '1' * 32, '整理会议', '周一开会。'),
-                if (withHistoryAttachments)
+                if (withAttachmentRead)
+                  'attachment': previewFor('1' * 32).attachment
+                else if (withHistoryAttachments)
                   'attachment': historyAttachment(
                     '下周会议地点示意图.png',
                     'image',
@@ -276,7 +334,9 @@ void main() {
               else
                 {
                   ...turn(head, '$head' * 32, '还有什么？', '周三有例会。'),
-                  if (withHistoryAttachments)
+                  if (withAttachmentRead)
+                    'attachment': previewFor('$head' * 32).attachment
+                  else if (withHistoryAttachments)
                     'attachment': historyAttachment(
                       '下周会议行动项和待确认事项的长文件名.txt',
                       'file',
@@ -391,6 +451,40 @@ void main() {
           await finishReplay.future;
           completed = true;
           emit(response, 5, 'done', {'text': answer});
+        case '/project/v1/sessions/$share/gui-attachment':
+          final body = jsonDecode(
+            await utf8.decoder.bind(request).join(),
+          ) as Map<String, dynamic>;
+          previews.add(body);
+          if (previewResponse == _PreviewResponse.revoked) {
+            response.statusCode = HttpStatus.notFound;
+            response.write('{"ok":false,"code":"gui_share_unavailable"}');
+            break;
+          }
+          final preview = previewFor(body['turn_id'] as String);
+          response.headers
+            ..contentType = ContentType.binary
+            ..contentLength = preview.data.length
+            ..set('x-ox-sha256', preview.attachment['sha256']!);
+          if (previewResponse == _PreviewResponse.paused) {
+            response.bufferOutput = false;
+            response.add(preview.data.take(1).toList());
+            await response.flush();
+            previewPaused.complete();
+            await resumePreview.future;
+            try {
+              response.add(preview.data.skip(1).toList());
+              await response.close();
+            } on IOException {
+              // 关闭预览后连接可能已经断开。
+            }
+            return;
+          }
+          response.add(
+            previewResponse == _PreviewResponse.badDigest
+                ? List.filled(preview.data.length, 0)
+                : preview.data,
+          );
         default:
           response.statusCode = 404;
       }
@@ -402,6 +496,7 @@ void main() {
     if (!releaseIncrement.isCompleted) releaseIncrement.complete();
     if (!releaseStream.isCompleted) releaseStream.complete();
     if (!finishReplay.isCompleted) finishReplay.complete();
+    if (!resumePreview.isCompleted) resumePreview.complete();
     chat.dispose();
     providers.dispose();
     await host.close(force: true);
@@ -495,6 +590,277 @@ void main() {
     return folder.existsSync() ? folder.listSync().whereType<File>() : [];
   }
 
+  File? previewCopy(Directory root) {
+    final staging = Directory('${root.path}/ox-harness-upload-staging');
+    if (!staging.existsSync()) return null;
+    return staging
+        .listSync()
+        .whereType<Directory>()
+        .where(
+          (folder) =>
+              File(folder.path).uri.pathSegments.last
+                  .startsWith('ox-gui-view-'),
+        )
+        .map((folder) => File('${folder.path}/content'))
+        .singleOrNull;
+  }
+
+  Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+    for (var attempt = 0; !ready() && attempt < 80; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 24));
+    }
+    expect(ready(), isTrue);
+  }
+
+  Future<void> tapPreview(WidgetTester tester, String name) async {
+    final label = '预览附件 $name';
+    final chip = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == label,
+    );
+    expect(chip, findsOneWidget);
+    await tester.ensureVisible(chip);
+    await tester.pump();
+    expect(tester.getSemantics(chip).label, contains(label));
+    await tester.tap(chip);
+    await tester.pump();
+  }
+
+  testWidgets('点按后取回真实正文和图片，关闭与到期都释放预览内容', (tester) async {
+    withAttachmentRead = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 650);
+    addTearDown(tester.view.reset);
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(dispatcher.clearTextScaleFactorTestValue);
+    final folder = Directory.systemTemp.createTempSync(
+      'ox-read-mobile-preview-',
+    );
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await show(tester, OxHarnessService.withRoot(folder));
+    final tile = tester.widget<OxRemoteHarnessAgentTile>(
+      find.byType(OxRemoteHarnessAgentTile),
+    );
+    await tester.runAsync(tile.onTap as Future<void> Function());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey(share)));
+    await waitFor(tester, () => find.text(textName).evaluate().isNotEmpty);
+    expect(previews, isEmpty);
+    expect(previewCopy(folder), isNull);
+
+    previewResponse = _PreviewResponse.badDigest;
+    await tapPreview(tester, textName);
+    await waitFor(tester, () => button('重新读取').evaluate().isNotEmpty);
+    expect(find.text('收到的附件与原文件校验不一致。'), findsOneWidget);
+    expect(previewCopy(folder), isNull);
+    previewResponse = _PreviewResponse.verified;
+    await tester.tap(button('重新读取'));
+    await waitFor(
+      tester,
+      () => find.byType(OxExcerptReader).evaluate().isNotEmpty,
+    );
+    final preview = find.byType(OxRemoteGuiAttachmentPreview);
+    final reader = find.byType(OxExcerptReader);
+    expect(find.text(utf8.decode(textBytes)), findsOneWidget);
+    expect(
+      previews,
+      List.filled(2, {
+        'receipt': receipt,
+        'turn_id': '3' * 32,
+        'attachment_id': 'c' * 64,
+      }),
+    );
+    final content = previewCopy(folder)!;
+    expect(content.readAsBytesSync(), textBytes);
+    final scroll = find
+        .descendant(of: reader, matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(scroll, const Offset(0, -260));
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<ScrollableState>(scroll).position.pixels,
+      greaterThan(0),
+    );
+    expect(tester.takeException(), isNull);
+
+    final history = find.byKey(ValueKey('1' * 32));
+    await tester.binding.handlePopRoute();
+    await waitFor(
+      tester,
+      () => previewCopy(folder) == null && preview.evaluate().isEmpty,
+    );
+    expect(history, findsOneWidget);
+
+    await tapPreview(tester, imageName);
+    final decoded = find.descendant(
+      of: preview,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is RawImage &&
+            widget.image?.width == 1 &&
+            widget.image?.height == 1,
+      ),
+    );
+    await waitFor(tester, () => decoded.evaluate().isNotEmpty);
+    expect(previewCopy(folder)!.readAsBytesSync(), imageBytes);
+    expect(previews.last, {
+      'receipt': receipt,
+      'turn_id': '1' * 32,
+      'attachment_id': 'a' * 64,
+    });
+    await tester.pump(const Duration(minutes: 11));
+    await waitFor(
+      tester,
+      () => previewCopy(folder) == null && preview.evaluate().isEmpty,
+    );
+    final latest = button('回到最新');
+    if (latest.evaluate().isNotEmpty) {
+      await tester.tap(latest);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('这条共享对话已到期，请回到列表。'), findsOneWidget);
+    expect(find.bySemanticsLabel('预览附件 $imageName'), findsNothing);
+    expect(submissions, isEmpty);
+  });
+
+  testWidgets('取消和改绑终止附件读取，分享撤回移除预览操作', (tester) async {
+    withAttachmentRead = true;
+    previewResponse = _PreviewResponse.paused;
+    final folder = Directory.systemTemp.createTempSync('ox-read-mobile-lease-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await show(tester, OxHarnessService.withRoot(folder));
+    await selectShare(tester);
+    final preview = find.byType(OxRemoteGuiAttachmentPreview);
+
+    await tapPreview(tester, imageName);
+    await waitFor(
+      tester,
+      () => previewPaused.isCompleted && previewCopy(folder) != null,
+    );
+    await tester.binding.handlePopRoute();
+    await waitFor(
+      tester,
+      () => previewCopy(folder) == null && preview.evaluate().isEmpty,
+    );
+    resumePreview.complete();
+    expect(previews, hasLength(1));
+
+    previewPaused = Completer<void>();
+    resumePreview = Completer<void>();
+    await tapPreview(tester, textName);
+    await waitFor(
+      tester,
+      () => previewPaused.isCompleted && previewCopy(folder) != null,
+    );
+    providers.upsertAgent(
+      agent.copyWith(harnessToken: 'replacement-device-credential'),
+    );
+    await waitFor(
+      tester,
+      () => previewCopy(folder) == null && preview.evaluate().isEmpty,
+    );
+    resumePreview.complete();
+    expect(find.text('电脑连接已更改，请重新选择远端 Agent。'), findsOneWidget);
+    expect(previews, hasLength(2));
+
+    providers.upsertAgent(agent);
+    await tester.pumpAndSettle();
+    await selectShare(tester);
+    previewResponse = _PreviewResponse.revoked;
+    await tapPreview(tester, imageName);
+    await waitFor(
+      tester,
+      () =>
+          preview.evaluate().isEmpty &&
+          find.text('这条共享对话已结束，请回到列表。').evaluate().isNotEmpty,
+    );
+    expect(preview, findsNothing);
+    expect(previewCopy(folder), isNull);
+    expect(find.bySemanticsLabel('预览附件 $imageName'), findsNothing);
+    expect(previews, hasLength(3));
+  });
+
+  testWidgets(
+    '其他格式按平台提供保存，选择器返回前保留预览副本',
+    (tester) async {
+      withAttachmentRead = true;
+      withBinaryPreview = true;
+      final folder = Directory.systemTemp.createTempSync(
+        'ox-read-mobile-save-',
+      );
+      addTearDown(() => folder.deleteSync(recursive: true));
+      await show(tester, OxHarnessService.withRoot(folder));
+      await selectShare(tester);
+      await tapPreview(tester, binaryName);
+      await waitFor(tester, () => find.text('此格式暂无预览。').evaluate().isNotEmpty);
+      expect(
+        find.text('${binaryBytes.length} 字节 · application/pdf'),
+        findsOneWidget,
+      );
+      final content = previewCopy(folder)!;
+      expect(content.readAsBytesSync(), binaryBytes);
+      final save = button('保存副本');
+      if (defaultTargetPlatform != TargetPlatform.linux) {
+        expect(save, findsNothing);
+        await tester.binding.handlePopRoute();
+        await waitFor(tester, () => previewCopy(folder) == null);
+        return;
+      }
+      OxSharedAttachmentDocuments.debugLinuxApplicationDirectory = folder;
+      addTearDown(
+        () => OxSharedAttachmentDocuments.debugLinuxApplicationDirectory = null,
+      );
+      const channel = MethodChannel('orionekox/file_picker');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var choice = Completer<String?>();
+      var opened = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'commitPreparedFile') {
+          final args = call.arguments as Map;
+          await File(args['stagedPath'] as String)
+              .rename(args['path'] as String);
+          return null;
+        }
+        expect(call.method, 'saveFile');
+        expect(call.arguments, {'suggestedName': binaryName});
+        opened++;
+        return choice.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await tester.tap(save);
+      await waitFor(tester, () => opened == 1);
+      choice.complete();
+      await waitFor(tester, () => save.evaluate().isNotEmpty);
+      expect(content.readAsBytesSync(), binaryBytes);
+      expect(find.text('副本已保存。'), findsNothing);
+      choice = Completer<String?>();
+      await tester.tap(save);
+      await waitFor(tester, () => opened == 2);
+      await tester.binding.handlePopRoute();
+      await waitFor(
+        tester,
+        () => find.byType(OxRemoteGuiAttachmentPreview).evaluate().isEmpty,
+      );
+      expect(content.existsSync(), isTrue);
+      final destination = File('${folder.path}/阅读副本.pdf');
+      choice.complete(destination.path);
+      await waitFor(
+        tester,
+        () => destination.existsSync() && previewCopy(folder) == null,
+      );
+      expect(destination.readAsBytesSync(), binaryBytes);
+      expect(previews, hasLength(1));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.iOS,
+    }),
+  );
+
   Future<void> disconnectAttachmentSend(WidgetTester tester) async {
     await tester.enterText(composer(), input);
     await tester.pump();
@@ -539,6 +905,8 @@ void main() {
       findsOneWidget,
     );
     expect(inRow(file, find.byType(OxIconButton)), findsNothing);
+    expect(find.bySemanticsLabel('预览附件 $imageName'), findsNothing);
+    expect(previews, isEmpty);
     expect(iconButton('添加附件'), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -268,6 +268,25 @@ class OxHarnessService {
     onEvent: onEvent,
   );
 
+  Future<OxGuiAttachmentCopy> openGuiAttachment(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required OxHarnessContinuation turn,
+    required OxHarnessCall call,
+  }) async {
+    final staging = stagingDirectory;
+    if (staging == null) {
+      throw const OxHarnessException('本机附件暂存目录未就绪。');
+    }
+    return _transport.openGuiAttachment(
+      config,
+      share,
+      turn: turn,
+      call: call,
+      staging: staging,
+    );
+  }
+
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
     required String sessionId,
@@ -601,7 +620,7 @@ class OxHarnessService {
 
   /// 清理上次运行遗留的附件暂存副本。
   ///
-  /// 只删除本服务暂存目录下、命名符合上传临时文件规则的普通文件：
+  /// 处理本服务暂存目录下的上传文件与过期预览：
   /// - 不碰目录外的任何路径；
   /// - 不碰符号链接；
   /// - 不碰正在使用的暂存文件（调用方传入 active 集合）。
@@ -612,21 +631,38 @@ class OxHarnessService {
   }) async {
     final directory = stagingDirectory;
     if (directory == null) return 0;
-    if (!await directory.exists()) return 0;
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return 0;
+    }
     var removed = 0;
+    final expirePreviews = DateTime.now().subtract(const Duration(minutes: 30));
+    final previewName = RegExp(r'^ox-gui-view-[a-zA-Z0-9_-]+$');
     await for (final entity in directory.list(followLinks: false)) {
-      if (entity is! File) continue;
-      final name = entity.uri.pathSegments.isEmpty
-          ? ''
-          : entity.uri.pathSegments.last;
-      if (!RegExp(r'^ox-upload-[0-9]+\.part$').hasMatch(name)) continue;
       if (active.contains(entity.path)) continue;
-      // 符号链接一律跳过：暂存目录不接受链接。
-      if (await Link(entity.path).exists()) continue;
+      final name = File(entity.path).uri.pathSegments.last;
       try {
-        await entity.delete();
-        removed += 1;
-      } catch (_) {
+        if (entity is File && RegExp(r'^ox-upload-[0-9]+\.part$').hasMatch(name)) {
+          if (await Link(entity.path).exists()) continue;
+          await entity.delete();
+          removed++;
+        } else if (entity is Directory && previewName.hasMatch(name)) {
+          final files = await entity.list(followLinks: false).toList();
+          if (files.length > 1) continue;
+          final content = files.singleOrNull;
+          if (content != null &&
+              (content is! File || content.uri.pathSegments.last != 'content')) {
+            continue;
+          }
+          if (!(await (content ?? entity).stat()).modified.isBefore(expirePreviews)) {
+            continue;
+          }
+          if (content != null && active.contains(content.path)) continue;
+          await content?.delete();
+          await entity.delete();
+          removed++;
+        }
+      } on FileSystemException {
         // 单个文件删不掉不影响其他清理，也不阻断启动。
       }
     }

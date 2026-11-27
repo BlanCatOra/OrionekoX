@@ -53,6 +53,26 @@ class OxGuiShareAccessDenied extends OxHarnessException {
   const OxGuiShareAccessDenied(super.message);
 }
 
+class OxGuiAttachmentCopy {
+  OxGuiAttachmentCopy._(this._file, this.attachment);
+
+  final File _file;
+  final OxHarnessContinuationAttachment attachment;
+  bool _released = false;
+
+  String get path => _file.path;
+
+  Future<void> release() async {
+    if (_released) return;
+    try {
+      await _file.parent.delete(recursive: true);
+    } on PathNotFoundException {
+      // 临时文件已清理。
+    }
+    _released = true;
+  }
+}
+
 /// 已配对项目中临时开放的桌面对话。回执仅在当前连接的内存中使用。
 class OxGuiShare {
   const OxGuiShare({
@@ -66,11 +86,12 @@ class OxGuiShare {
     this.recentMessageCount = 0,
     this.supportsAttachment = false,
     this.supportsTurnReplay = false,
+    this.supportsAttachmentRead = false,
   });
 
   final String id, title, harness, model, receipt;
   final int after, expiresIn, recentMessageCount;
-  final bool supportsAttachment, supportsTurnReplay;
+  final bool supportsAttachment, supportsTurnReplay, supportsAttachmentRead;
 
   static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
   static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -105,6 +126,7 @@ class OxGuiShare {
         recentMessageCount: _guiRecentCount(raw['recent_message_count']),
         supportsAttachment: raw['supports_attachments'] == true,
         supportsTurnReplay: raw['supports_turn_replay'] == true,
+        supportsAttachmentRead: raw['supports_attachment_read'] == true,
       );
     }
     throw const OxHarnessException('主机返回的共享对话无效。');
@@ -205,8 +227,11 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       'gui_share_limit' => '当前项目共享的对话已达上限。',
       'continuation_changed' => '主机已有更新，请刷新对话后再发送。',
       'session_busy' => '主机正在处理上一轮，请稍候。',
-      'gui_attachment_busy' => '主机正在接收附件，请稍候重试。',
+      'gui_attachment_busy' => '主机正在处理附件，请稍候重试。',
       'gui_attachment_invalid' => '附件校验失败，请重新选择。',
+      'gui_attachment_unavailable' => '电脑上的附件已不可用。',
+      'gui_attachment_changed' => '电脑上的文件已更改，原附件无法打开。',
+      'gui_attachment_preview_storage' => '电脑无法暂存预览，请检查存储空间。',
       'gui_attachment_storage' => '电脑无法保存附件。请检查项目目录和剩余空间后重试。',
       'gui_attachment_timeout' => '附件传输超时，可以重试同一轮。',
       'gui_attachment_too_large' => '每次可以附上一个不超过 16 MiB 的文件。',
@@ -491,6 +516,105 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       onText: onText,
       onEvent: onEvent,
     );
+  }
+
+  Future<OxGuiAttachmentCopy> openGuiAttachment(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required OxHarnessContinuation turn,
+    required OxHarnessCall call,
+    required Directory staging,
+  }) async {
+    _checkGuiReceiver(config, share);
+    final attachment = turn.attachment;
+    if (!share.supportsAttachmentRead ||
+        turn.status != 'completed' ||
+        attachment == null) {
+      throw const OxHarnessException('这轮没有可打开的附件。');
+    }
+    final client = HttpClient()
+      ..connectionTimeout = connectTimeout
+      ..autoUncompress = false;
+    OxGuiAttachmentCopy? copy;
+    Object? cancelToken;
+    var complete = false;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/${share.id}/gui-attachment',
+        'POST',
+        requestReadTimeout,
+        body: {
+          'receipt': share.receipt,
+          'turn_id': turn.turnId,
+          'attachment_id': attachment.id,
+        },
+        headers: {HttpHeaders.acceptHeader: 'application/octet-stream'},
+        call: call,
+        followRedirects: false,
+      );
+      cancelToken = call.attachCancelHook(() => client.close(force: true));
+      call.throwIfCancelled();
+      if (response.statusCode != 200) {
+        throw _guiError(
+          response.statusCode,
+          await _readAll(response, requestReadTimeout, call: call, maxBytes: 8192),
+        );
+      }
+      final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+      if (response.contentLength != attachment.bytes ||
+          response.headers.contentType?.mimeType != 'application/octet-stream' ||
+          (encoding != null && encoding != 'identity') ||
+          response.headers.value('x-ox-sha256') != attachment.sha256) {
+        throw const OxHarnessException('电脑返回的附件回执不匹配。');
+      }
+      final directory = await (await staging.create(recursive: true))
+          .createTemp('ox-gui-view-');
+      final file = File('${directory.path}${Platform.pathSeparator}content');
+      copy = OxGuiAttachmentCopy._(file, attachment);
+      final output = await file.open(mode: FileMode.write);
+      final cursor = StreamIterator<List<int>>(response);
+      final digest = OxHarnessDigest.createIncremental();
+      var received = 0;
+      try {
+        while (await cursor.moveNext().timeout(requestReadTimeout)) {
+          call.throwIfCancelled();
+          final part = cursor.current;
+          received += part.length;
+          if (received > attachment.bytes) {
+            throw const OxHarnessException('附件大小与回执不符。');
+          }
+          digest.add(part);
+          await output.writeFrom(part);
+        }
+      } finally {
+        await output.close();
+        await cursor.cancel();
+      }
+      call.throwIfCancelled();
+      if (received != attachment.bytes || digest.hex != attachment.sha256) {
+        throw const OxHarnessException('收到的附件与原文件校验不一致。');
+      }
+      complete = true;
+      return copy;
+    } on IOException {
+      call.throwIfCancelled();
+      throw const OxHarnessException('附件接收未完成，请检查连接与存储后重试。');
+    } on TimeoutException {
+      call.throwIfCancelled();
+      throw const OxHarnessException('等待附件超时，请重试。');
+    } finally {
+      if (cancelToken != null) call.detachCancelHook(cancelToken);
+      client.close(force: true);
+      if (!complete) {
+        try {
+          await copy?.release();
+        } on FileSystemException {
+          // 启动清理会回收遗留副本。
+        }
+      }
+    }
   }
 
   Future<String> _streamGuiReply(

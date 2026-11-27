@@ -153,6 +153,32 @@ void main() {
       expect(await keep2.exists(), isTrue);
     });
 
+    test('启动清理过期预览并保留近期、在用和含其他文件的目录', () async {
+      final service = OxHarnessService.fromStatePath(statePath());
+      final staging = service.stagingDirectory!;
+      Future<File> preview(String name, {bool expired = true}) async {
+        final directory = await Directory('${staging.path}/ox-gui-view-$name')
+            .create(recursive: true);
+        final file = await File('${directory.path}/content').writeAsString(name);
+        if (expired) {
+          await file.setLastModified(DateTime.now().subtract(const Duration(hours: 2)));
+        }
+        return file;
+      }
+
+      final stale = await preview('old');
+      final active = await preview('in-use');
+      final fresh = await preview('recent', expired: false);
+      final unrelated = await preview('unexpected');
+      await File('${unrelated.parent.path}/other').writeAsString('保留');
+
+      expect(await service.cleanStagingDirectory(active: {active.path}), 1);
+      expect(await stale.parent.exists(), isFalse);
+      expect(await active.exists(), isTrue);
+      expect(await fresh.exists(), isTrue);
+      expect(await unrelated.exists(), isTrue);
+    });
+
     test('不碰调用方标记为活跃的文件', () async {
       final service = OxHarnessService.fromStatePath(statePath());
       final active = await stagedFile('ox-upload-3.part');

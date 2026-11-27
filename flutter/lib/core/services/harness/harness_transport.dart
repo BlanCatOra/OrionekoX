@@ -6,6 +6,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 import 'harness_attachment.dart';
 import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
+import 'harness_digest.dart';
 import 'harness_ndjson.dart';
 import 'harness_sessions.dart';
 import 'harness_terminal.dart';

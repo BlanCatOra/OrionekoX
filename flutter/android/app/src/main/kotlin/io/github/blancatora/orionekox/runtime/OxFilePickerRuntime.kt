@@ -98,7 +98,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
-            "openWorkspaceText", "saveWorkspaceText", "pickUbuntuArchive" -> pickDocument(call, result)
+            "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment",
+            "pickUbuntuArchive" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -274,6 +275,25 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     putExtra(Intent.EXTRA_TITLE, name)
                 }
             }
+            "saveSharedAttachment" -> {
+                val name = call.argument<String>("name")
+                val bytes = call.argument<ByteArray>("bytes")
+                if (name == null || !OxWorkspaceTextDocument.validName(name) ||
+                    name.trim() in setOf(".", "..") || name.length > 4096 ||
+                    name.toByteArray(Charsets.UTF_8).size > 4096 ||
+                    bytes == null || bytes.size !in 1..MAX_SHARED_ATTACHMENT_BYTES) {
+                    result.error("SHARED_ATTACHMENT_DOCUMENT", "附件名称或大小无效。每份附件最多 16 MiB。", null)
+                    return
+                }
+                val mime = call.argument<String>("mime")
+                binaryDocumentContents = bytes
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = mime?.takeIf { it.length <= 120 && SHARED_ATTACHMENT_MIME.matches(it) }
+                        ?: "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, name)
+                }
+            }
             "saveCharacterCard" -> {
                 val bytes = call.argument<ByteArray>("bytes")
                 if (bytes == null || bytes.size !in 1..(8 * 1024 * 1024)) {
@@ -424,6 +444,10 @@ class OxFilePickerRuntime(private val activity: Activity) {
         pending = null
         pendingOperitRoles = false
 
+        if (document == "saveSharedAttachment" && resultCode == Activity.RESULT_OK && data?.data == null) {
+            result.error("SHARED_ATTACHMENT_DOCUMENT", "系统未返回保存位置，请重新选择。", null)
+            return true
+        }
         if (resultCode != Activity.RESULT_OK || data == null) {
             result.success(if (document != null || photo == TemporaryPhoto.WALLPAPER) null else emptyList<String>())
             return true
@@ -458,7 +482,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                         "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
                         "openWorkspaceText" -> OxWorkspaceTextDocument.read(activity.contentResolver, uri, displayName(uri))
                         "openCharacterCard" -> OxJavaMemoryFiles.copyBackup(activity, uri, 8L * 1024 * 1024)
-                        "saveWorkspaceText", "saveCharacterCard" -> {
+                        "saveWorkspaceText", "saveCharacterCard", "saveSharedAttachment" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("无法打开保存位置")
                             output.use { it.write(requireNotNull(documentBytes)) }
@@ -489,6 +513,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "openTranscript" || document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 document == "openWorkspaceText" || document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
+                                document == "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 document == "pickUbuntuArchive" -> "UBUNTU_ARCHIVE_READ"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
@@ -497,6 +522,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                             when {
                                 document == "openWorkspaceText" -> if (error is IllegalArgumentException) error.message else "无法读取所选文件"
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
+                                document == "saveSharedAttachment" -> "无法保存附件副本，请检查保存位置。"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、JSONL、Markdown 或 ZIP、SQLite 备份"
@@ -618,6 +644,9 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private fun displayName(uri: Uri): String? = OxPickedAttachment.displayName(activity, uri)
 
     companion object {
+        private const val MAX_SHARED_ATTACHMENT_BYTES = 16 * 1024 * 1024
+        private val SHARED_ATTACHMENT_MIME =
+            Regex("^[a-z0-9][a-z0-9!#\$&^_.+-]*/[a-z0-9][a-z0-9!#\$&^_.+-]*$")
         private const val MAX_THEME_BYTES = 16 * 1024 * 1024 + ((16 * 1024 * 1024 + 2) / 3) * 4
         private const val AVATAR_CACHE = "avatar-selections"
         private val avatarLock = Any()

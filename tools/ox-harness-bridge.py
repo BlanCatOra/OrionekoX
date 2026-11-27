@@ -23,6 +23,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     GET    /v1/gui-shares                      paired project discovery
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
     POST   /v1/sessions/<alias>/gui-replay    {receipt, turn_id}  -> NDJSON
+    POST   /v1/sessions/<alias>/gui-attachment  {receipt, turn_id, attachment_id}  -> bytes
     POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text}  -> NDJSON
            With an attachment: application/octet-stream, X-Ox-Input-Bytes, then
            that many JSON bytes (including an attachment manifest) and the file.
@@ -76,7 +77,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.40"
+BRIDGE_VERSION = "0.61.41"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -135,7 +136,7 @@ SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
 SESSION_ROUTE = re.compile(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
-GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay)")
+GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay|gui-attachment)")
 WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
@@ -4665,7 +4666,8 @@ class GuiShare:
     def public(self, after, now):
         return {"session_id": self.alias, **self.status(now),
                 "harness": self.harness, "model": self.model, "receipt": self.receipt,
-                "after": after, "supports_attachments": True, "supports_turn_replay": True}
+                "after": after, "supports_attachments": True, "supports_turn_replay": True,
+                "supports_attachment_read": True}
 
     @staticmethod
     def fingerprint(alias, after, text, attachment_id=None):
@@ -4697,6 +4699,7 @@ class Bridge:
         self.sync_submissions = threading.Lock()
         self.gui_share_lock = threading.Lock()
         self.gui_upload_slots = threading.BoundedSemaphore(2)
+        self.gui_read_slots = threading.BoundedSemaphore(2)
         self.gui_sharing_enabled = False
         self.gui_shares = {}
 
@@ -4824,6 +4827,73 @@ class Bridge:
             if replay is None:
                 raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
             return replay
+
+    @contextmanager
+    def gui_share_attachment(self, alias, body, *, device_token):
+        turn_id, key = body.get("turn_id"), body.get("attachment_id")
+        if (set(body) != {"receipt", "turn_id", "attachment_id"}
+                or not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id)
+                or not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key)):
+            raise ValueError("invalid GUI attachment request")
+        receipt = body["receipt"]
+        unavailable = SessionOperationError(404, "gui_attachment_unavailable", "attachment is outside this share or unavailable")
+        with self.gui_share_lock:
+            share, sess = self.checked_gui_share(alias, receipt, device_token=device_token)
+            with self.continuations.connection() as db:
+                row = db.execute("""SELECT seq, turn_id, user_text, request_hash FROM turns
+                                    WHERE sid=? AND turn_id=? AND status='completed' AND request_hash GLOB ?""",
+                                 (sess.id, turn_id, alias + ":*")).fetchone() if db is not None else None
+                asset = self.continuations.attachment_receipt(sess, dict(row), True) if row is not None else None
+            if asset is None or asset["id"] != key or "file" not in asset:
+                raise unavailable
+            path = Path(sess.cwd) / asset["file"]
+        if not self.gui_read_slots.acquire(blocking=False):
+            raise SessionOperationError(503, "gui_attachment_busy", "Host is preparing other attachments")
+        try:
+            size, checksum = asset["bytes"], asset["sha256"]
+            if (type(size) is not int or not 0 < size <= GuiShare.attachment_limit or
+                    not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum)):
+                raise unavailable
+            with ExitStack() as files:
+                try:
+                    snapshot = files.enter_context(tempfile.TemporaryFile(dir=self.args.state_dir))
+                    self.copy_gui_attachment(path, size, checksum, snapshot)
+                    snapshot.seek(0)
+                except OSError:
+                    raise SessionOperationError(507, "gui_attachment_preview_storage", "Host could not prepare the preview") from None
+                with self.gui_share_lock:
+                    self.checked_gui_share(alias, receipt, device_token=device_token)
+                yield asset, snapshot
+        finally:
+            self.gui_read_slots.release()
+
+    @staticmethod
+    def copy_gui_attachment(path, size, checksum, snapshot):
+        changed = SessionOperationError(409, "gui_attachment_changed", "attachment no longer matches this turn")
+        try:
+            if path.resolve(strict=True) != path or not path.is_file():
+                raise changed
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(path, flags), "rb") as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size != size or path.resolve(strict=True) != path:
+                    raise changed
+                digest = hashlib.sha256()
+                remaining = size
+                while remaining:
+                    part = source.read(min(65536, remaining))
+                    if not part:
+                        raise changed
+                    remaining -= len(part)
+                    digest.update(part)
+                    try:
+                        snapshot.write(part)
+                    except OSError:
+                        raise SessionOperationError(507, "gui_attachment_preview_storage", "Host could not prepare the preview") from None
+                if source.read(1) or digest.hexdigest() != checksum:
+                    raise changed
+        except (OSError, RuntimeError):
+            raise SessionOperationError(404, "gui_attachment_unavailable", "attachment is unavailable") from None
 
     def start_gui_continuation(self, alias, body, *, chunks=None, attachment_bytes=0, device_token=None):
         receipt, text, turn_id, after = (body.get(field) for field in ("receipt", "text", "turn_id", "after"))
@@ -6521,6 +6591,25 @@ class Handler(BaseHTTPRequestHandler):
                 return
             yield gui_continuation_event(alias, line)
 
+    def stream_gui_attachment(self, alias, body, token):
+        self.close_connection = True
+        with self.bridge.gui_share_attachment(alias, body, device_token=token) as (asset, snapshot):
+            self.connection.settimeout(5)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(asset["bytes"]))
+            self.send_header("X-Ox-SHA256", asset["sha256"])
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                for part in iter(lambda: snapshot.read(65536), b""):
+                    with self.bridge.gui_share_lock:
+                        self.bridge.checked_gui_share(alias, body["receipt"], device_token=token)
+                    self.wfile.write(part)
+            except (SessionOperationError, OSError):
+                return
+
     def path_id(self) -> str | None:
         m = re.match(r"^/v1/sessions/([^/]+)(?:/(turns|compact))?$", self.path)
         if not m:
@@ -6757,6 +6846,9 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "gui-history":
                     self.send_json(200, self.bridge.gui_share_history(alias, self.read_body(2048),
                                                                     device_token=token))
+                    return
+                if action == "gui-attachment":
+                    self.stream_gui_attachment(alias, self.read_body(2048), token)
                     return
                 if action == "gui-replay":
                     body = self.read_body(2048)

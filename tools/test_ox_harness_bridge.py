@@ -712,7 +712,8 @@ class ManagedSharingTest(unittest.TestCase):
         self.share_port = uri.port
         return endpoint
 
-    def request(self, method, path, body=None, *, token=None, shared=False, headers=None, expected_turn=None):
+    def request(self, method, path, body=None, *, token=None, shared=False, headers=None, expected_turn=None,
+                expected_sha256=None):
         address, port = (self.shared, self.share_port) if shared else (self.owner, self.port)
         with closing(http.client.HTTPConnection(address, port, timeout=5)) as conn:
             fields = {"Content-Type": "application/json", "Connection": "close", **(headers or {})}
@@ -724,8 +725,14 @@ class ManagedSharingTest(unittest.TestCase):
                 self.assertIsNone(response.getheader("Location"))
                 if expected_turn is not None:
                     self.assertEqual(response.getheader("X-Ox-Turn-Id"), expected_turn)
+                if expected_sha256 is not None:
+                    self.assertEqual(response.getheader("X-Ox-SHA256"), expected_sha256)
                 raw = response.read()
-                if response.getheader("Content-Type", "").startswith("application/x-ndjson"):
+                content_type = response.getheader("Content-Type", "")
+                if content_type == "application/octet-stream":
+                    self.assertEqual(int(response.getheader("Content-Length")), len(raw))
+                    return response.status, raw
+                if content_type.startswith("application/x-ndjson"):
                     return response.status, [json.loads(line) for line in raw.splitlines() if line.strip()]
                 return response.status, json.loads(raw)
 
@@ -848,7 +855,8 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(status, 201)
         share = published["session"]
         self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after",
-                                      "expires_in", "recent_message_count", "supports_attachments", "supports_turn_replay"})
+                                      "expires_in", "recent_message_count", "supports_attachments", "supports_turn_replay",
+                                      "supports_attachment_read"})
         self.assertEqual(share["recent_message_count"], 2)
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
@@ -1036,6 +1044,25 @@ print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_
         _, remote_page = self.request("POST", remote + "/gui-history", {"receipt": share["receipt"], "after": 0},
                                       token=device, shared=True)
         self.assertEqual(remote_page["continuations"], [dict(row, attachment=file_receipt)])
+        requested = {"receipt": share["receipt"], "turn_id": turn_id, "attachment_id": key}
+        read_path = remote + "/gui-attachment"
+        self.assertEqual(self.request("POST", read_path, requested, shared=True)[0], 401)
+        self.assertEqual(owner("POST", read_path, requested)[0], 403)
+        self.assertEqual(self.request("POST", read_path, dict(requested, attachment_id="0" * 64),
+                                      token=device, shared=True)[0], 404)
+        self.assertEqual(self.request("POST", read_path, requested, token=device, shared=True,
+                                      expected_sha256=digest), (200, data))
+        materialized = self.work / local_file
+        materialized.write_bytes(b"?" + data[1:])
+        status, mismatch = self.request("POST", read_path, requested, token=device, shared=True)
+        self.assertEqual((status, mismatch["code"]), (409, "gui_attachment_changed"))
+        materialized.unlink()
+        outside = self.root / "outside-workspace.txt"
+        outside.write_bytes(data)
+        materialized.symlink_to(outside)
+        self.assertEqual(self.request("POST", read_path, requested, token=device, shared=True)[0], 409)
+        materialized.unlink()
+        materialized.write_bytes(data)
         _, remote_caught_up = self.request("POST", remote + "/gui-history",
                                            {"receipt": share["receipt"], "after": row["seq"]}, token=device, shared=True)
         self.assertNotIn("received_attachments", remote_caught_up)
@@ -1073,6 +1100,9 @@ print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_
         replay = {"receipt": next_share["receipt"], "turn_id": turn_id}
         self.assertEqual(self.request("POST", f"/v1/sessions/{next_share['session_id']}/gui-replay",
                                       replay, token=device, shared=True)[0], 404)
+        self.assertEqual(self.request("POST", f"/v1/sessions/{next_share['session_id']}/gui-attachment",
+                                      dict(requested, receipt=next_share["receipt"]),
+                                      token=device, shared=True)[0], 404)
 
     def test_revoke_gui_share_stops_public_stream_without_stopping_desktop_turn(self):
         self.start_host()

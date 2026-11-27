@@ -28,6 +28,6 @@ export 'harness_sessions.dart'
         OxHarnessSessions;
 export 'harness_transport.dart'
     show OxHarnessTransport, OxGuiShare, OxGuiHistoryPage, OxGuiRecentMessage, OxGuiShareStatus,
-        OxGuiShareAccessDenied, oxGuiRecentMessageLimit, oxGuiRecentMessageBytes, oxGuiRecentWireBytes,
+        OxGuiShareAccessDenied, OxGuiAttachmentCopy, oxGuiRecentMessageLimit, oxGuiRecentMessageBytes, oxGuiRecentWireBytes,
         OxWatchCode, OxWatchEvent, OxWatchEventKind, OxWatchException;
 export 'harness_types.dart';

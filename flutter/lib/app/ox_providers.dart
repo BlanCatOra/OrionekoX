@@ -1554,7 +1554,7 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 启动时清理上次运行遗留的附件暂存副本。
   ///
-  /// 只清理本服务暂存目录下的上传临时文件；失败不影响启动。
+  /// 清理服务暂存目录下的上传文件和过期预览。清理失败时继续启动。
   Future<int> cleanHarnessStaging() async {
     try {
       return await harnessService.cleanStagingDirectory();

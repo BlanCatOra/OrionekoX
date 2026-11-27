@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/settings/ox_data_usage.dart'
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_motion/ox_motion.dart';
 
+import 'remote_gui_attachment_preview.dart';
 import 'remote_harness_agents.dart';
 
 class OxRemoteGuiHandoffSheet extends StatefulWidget {
@@ -59,6 +60,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   OxGuiHandoffSubmission? _submission;
   OxGuiDraftAttachment? _attachment;
   bool _attachmentUnavailable = false;
+  ValueNotifier<bool>? _previewScope;
   Object? _picker;
   bool _shareUnavailable = false;
   DateTime? _sharesReadAt, _draftUntil;
@@ -106,6 +108,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     widget.providers.removeListener(_configurationChanged);
     _flushDraft();
     _detach();
+    _previewScope?.value = false;
     _shareExpiry?.cancel();
     _picker = null;
     _input.dispose();
@@ -173,6 +176,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void _leaveShare() {
     _flushDraft();
     _detach();
+    _previewScope?.value = false;
     _share = null;
     _draftScope = null;
     _draftUntil = null;
@@ -217,6 +221,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   void _invalidateShare() {
     if (_share == null) return;
+    _previewScope?.value = false;
     _shareExpiry?.cancel();
     _shareUnavailable = true;
     _sendAfter = null;
@@ -243,6 +248,54 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void _showShareList() {
     FocusScope.of(context).unfocus();
     setState(_leaveShare);
+  }
+
+  Future<void> _openHistoryAttachment(
+    OxGuiShare share,
+    OxHarnessContinuation turn,
+  ) async {
+    final config = _config;
+    final attachment = turn.attachment;
+    if (_previewScope != null ||
+        config == null ||
+        attachment == null ||
+        !identical(_share, share) ||
+        !_shareAvailable ||
+        !share.supportsAttachmentRead ||
+        turn.status != 'completed' ||
+        !_turns.contains(turn)) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final scope = ValueNotifier(true);
+    _previewScope = scope;
+    final service = widget.providers.harnessService;
+    try {
+      await OxSheet.show<void>(
+        context,
+        title: '附件预览',
+        bodyHandlesScroll: true,
+        child: OxRemoteGuiAttachmentPreview(
+          attachment: attachment,
+          scope: scope,
+          isAvailable: () =>
+              mounted && _shareAvailable && identical(_share, share),
+          open: (call) =>
+              service.openGuiAttachment(config, share, turn: turn, call: call),
+          onAccessDenied: (error) {
+            if (!mounted || !scope.value) return;
+            setState(() {
+              _invalidateShare();
+              _notice = error.message;
+            });
+          },
+        ),
+      );
+    } finally {
+      _previewScope = null;
+      scope.value = false;
+      scope.dispose();
+    }
   }
 
   void _clearSubmission() {
@@ -921,6 +974,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
                 '你',
                 turn.userText,
                 attachment: turn.attachment,
+                onOpenAttachment:
+                    share.supportsAttachmentRead &&
+                        _shareAvailable &&
+                        turn.status == 'completed' &&
+                        turn.attachment != null
+                    ? () => _openHistoryAttachment(share, turn)
+                    : null,
               ),
             if (turn.assistantText.isNotEmpty)
               _message(context, '电脑回复', turn.assistantText),
@@ -1116,62 +1176,95 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     required int bytes,
     required bool isImage,
     Widget? action,
+    VoidCallback? onOpen,
   }) {
     final t = OxThemeScope.of(context);
+    final radius = t.radius.controlBorderRadius;
+    final chip = Material(
+      color: t.colors.surfaceElevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(
+          color: t.colors.borderDefault,
+          width: t.components.borderThin,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onOpen,
+        excludeFromSemantics: true,
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: t.spacing.sm,
+            end: t.spacing.xs,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isImage ? Icons.image_outlined : Icons.description_outlined,
+                size: 18,
+                color: t.colors.contentSecondary,
+                semanticLabel: isImage ? '图片附件' : '文件附件',
+              ),
+              SizedBox(width: t.spacing.sm),
+              Flexible(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: action == null ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.label,
+                      ),
+                      Text(
+                        formatBytes(bytes),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.mono.copyWith(
+                          color: t.colors.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              ?action,
+              if (onOpen != null) ...[
+                SizedBox(width: t.spacing.xs),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: t.colors.contentSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: Container(
         constraints: const BoxConstraints(maxWidth: 244),
         margin: EdgeInsets.only(bottom: t.spacing.xs),
-        padding: EdgeInsetsDirectional.only(
-          start: t.spacing.sm,
-          end: t.spacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: t.colors.surfaceElevated,
-          borderRadius: t.radius.controlBorderRadius,
-          border: Border.all(
-            color: t.colors.borderDefault,
-            width: t.components.borderThin,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isImage ? Icons.image_outlined : Icons.description_outlined,
-              size: 18,
-              color: t.colors.contentSecondary,
-              semanticLabel: isImage ? '图片附件' : '文件附件',
-            ),
-            SizedBox(width: t.spacing.sm),
-            Flexible(
-              child: Padding(
-                padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      maxLines: action == null ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.label,
-                    ),
-                    Text(
-                      formatBytes(bytes),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.mono.copyWith(
-                        color: t.colors.inkMuted,
-                      ),
-                    ),
-                  ],
+        child: onOpen == null
+            ? chip
+            : Semantics(
+                container: true,
+                button: true,
+                label: '预览附件 $name',
+                hint: formatBytes(bytes),
+                onTap: onOpen,
+                excludeSemantics: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: chip,
                 ),
               ),
-            ),
-            ?action,
-          ],
-        ),
       ),
     );
   }
@@ -1296,6 +1389,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     String text, {
     bool live = false,
     OxHarnessContinuationAttachment? attachment,
+    VoidCallback? onOpenAttachment,
   }) {
     final t = OxThemeScope.of(context);
     return Padding(
@@ -1319,6 +1413,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               name: attachment.name,
               bytes: attachment.bytes,
               isImage: attachment.kind == 'image',
+              onOpen: onOpenAttachment,
             ),
           ],
         ],
