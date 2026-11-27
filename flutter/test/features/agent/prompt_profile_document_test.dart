@@ -10,7 +10,9 @@ import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
+import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 
 const _picker = MethodChannel('orionekox/file_picker');
@@ -43,6 +45,16 @@ Future<void> _enter(WidgetTester tester, OxAppProviders app, String id) async {
 
 Future<void> _tap(WidgetTester tester, String label) async {
   final target = find.text(label).last;
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _profileMenu(WidgetTester tester, String name) async {
+  final target = find.byWidgetPredicate(
+    (w) => w is OxIconButton && w.semanticLabel == '$name的配置操作',
+  );
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
   await tester.tap(target);
@@ -142,6 +154,7 @@ void main() {
     });
 
     await _enter(tester, source, 'a');
+    await _profileMenu(tester, '馆藏编目');
     await _tap(tester, '设为后备');
     for (final label in ['使用匹配规则', '允许请求附带召回摘要']) {
       final control = find.byWidgetPredicate(
@@ -363,6 +376,143 @@ void main() {
     expect(byKey['memory_core']!.toJson(), profile.blocks[2].toJson());
     expect(byKey['system']!.content, '按索书号排列');
     expect(byKey['style']!.content, '每册一行');
+  });
+
+  testWidgets('从当前草稿复制配置，手动添加匹配后才改变命中', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    final disk = OxPersistenceService(filePath: '${dir.path}/copies.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    app.upsertProvider(
+      const OxProviderConfig(
+        id: 'local',
+        name: '目录服务',
+        endpoint: 'http://127.0.0.1',
+        models: ['catalog-A'],
+        selectedModel: 'catalog-A',
+      ),
+    );
+    final original = _catalog().profiles.single;
+    final bundle = OxPromptProfiles(
+      enabled: true,
+      includeRecall: true,
+      profiles: [original],
+      rules: const [
+        OxProfileRule(profileId: 'catalog'),
+        OxProfileRule(
+          profileId: 'catalog',
+          provider: 'local',
+          providerDefault: true,
+        ),
+        OxProfileRule(
+          profileId: 'catalog',
+          provider: 'local',
+          model: 'catalog-A',
+          priority: 10,
+        ),
+      ],
+    );
+    app.upsertAgent(
+      OxAgentSummary(
+        id: 'a',
+        name: '馆员',
+        providerId: 'local',
+        promptProfiles: bundle,
+      ),
+    );
+    await _enter(tester, app, 'a');
+    Future<void> write(String label, String text) async {
+      final target = find.descendant(
+        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == label),
+        matching: find.byType(EditableText),
+      );
+      await tester.ensureVisible(target);
+      await tester.enterText(target, text);
+      await tester.pumpAndSettle();
+    }
+
+    const commands = ['添加匹配', '复制配置', '编辑 JSON', '设为后备', '移除'];
+    for (final action in commands) {
+      expect(find.text(action), findsNothing);
+    }
+    await _tap(tester, '编辑提示词');
+    await write('提示词正文', '按新版索书号排列');
+    await _tap(tester, '示例');
+    final enabled = find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == '启用此块',
+    );
+    await tester.ensureVisible(enabled);
+    await tester.pumpAndSettle();
+    await tester.tap(enabled);
+    await tester.pumpAndSettle();
+    await _tap(tester, '应用到草稿');
+
+    await _profileMenu(tester, '馆藏编目');
+    for (final action in commands) {
+      expect(find.text(action), findsOneWidget);
+    }
+    await _tap(tester, '复制配置');
+    expect(find.text('馆藏编目 副本'), findsOneWidget);
+    await write('配置名称', '取消的副本');
+    await _tap(tester, '取消');
+    expect(find.text('取消的副本'), findsNothing);
+    expect(find.byTooltip('配置操作'), findsOneWidget);
+
+    await _profileMenu(tester, '馆藏编目');
+    await _tap(tester, '复制配置');
+    await write('配置名称', '  馆藏试用  ');
+    await _tap(tester, '添加');
+    expect(find.text('馆藏试用'), findsOneWidget);
+    expect(app.resolveAgent('a').promptProfiles.toJson(), bundle.toJson());
+    await _tap(tester, '预览匹配与请求');
+    await _tap(tester, '生成预览');
+    expect(find.text('草稿 · 馆藏编目 · v4 · 匹配规则'), findsOneWidget);
+    expect(find.text('已保存 · 馆藏编目 · v3 · 匹配规则'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await _profileMenu(tester, '馆藏试用');
+    await _tap(tester, '添加匹配');
+    await write('服务商 ID', 'local');
+    await write('模型模式', 'catalog-A');
+    await write('优先级', '1');
+    await _tap(tester, '应用匹配');
+    await _tap(tester, '预览匹配与请求');
+    await _tap(tester, '生成预览');
+    expect(find.text('草稿 · 馆藏试用 · v4 · 匹配规则'), findsOneWidget);
+    expect(find.text('已保存 · 馆藏编目 · v3 · 匹配规则'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, '保存');
+
+    final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    final saved = cold.resolveAgent('a').promptProfiles;
+    final [source, copy] = saved.profiles;
+    expect(source.id, 'catalog');
+    expect(copy.id, isNot(source.id));
+    expect(copy.name, '馆藏试用');
+    expect(copy.toJson(), {
+      ...source.toJson(),
+      'id': copy.id,
+      'name': copy.name,
+    });
+    expect(copy.blocks.first.content, '按新版索书号排列');
+    final example = copy.blocks.singleWhere((block) => block.key == 'examples');
+    expect((example.enabled, example.budget), (false, 18));
+    expect(
+      saved.rules.take(3).map((r) => r.toJson()),
+      bundle.rules.map((r) => r.toJson()),
+    );
+    final match = saved.rules.where((r) => r.profileId == copy.id).single;
+    expect(
+      (match.priority, match.model, match.providerDefault),
+      (1, 'catalog-A', false),
+    );
+    expect(saved.enabled && saved.includeRecall, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('文件取消、编码、大小与并发变更均保留原草稿', (tester) async {

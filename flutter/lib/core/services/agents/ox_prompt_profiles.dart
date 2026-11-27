@@ -183,6 +183,22 @@ class OxPromptProfile {
     );
   }
 
+  OxPromptProfile duplicate({required String id, required String name}) =>
+      OxPromptProfile(
+        id: id,
+        name: name,
+        version: version,
+        blocks: List.unmodifiable(blocks),
+        params: Map.unmodifiable(params),
+        memoryBinding: memoryBinding,
+        toolBinding: toolBinding,
+        guardBinding: guardBinding,
+        position: position,
+        plugins: List.unmodifiable(plugins),
+        contextBudget: contextBudget,
+        endpointMode: endpointMode,
+      );
+
   Map<String, dynamic> toJson() => {
     'format_version': 1,
     'id': id,

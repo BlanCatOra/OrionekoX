@@ -101,6 +101,7 @@ void main() {
         (w) => w is OxSwitch && w.semanticLabel == '使用匹配规则',
       ),
     );
+    await tap(find.byTooltip('配置操作'));
     await button('添加匹配');
     await field('服务商 ID', 'local');
     await field('模型模式', 'catalog-*');
@@ -108,6 +109,7 @@ void main() {
     await button('对话');
     await button('应用匹配');
     expect(find.text('local / catalog-* / xhigh / chat'), findsOneWidget);
+    await tap(find.byTooltip('配置操作'));
     await button('添加匹配');
     await field('服务商 ID', 'local');
     await field('模型模式', 'catalog-A');

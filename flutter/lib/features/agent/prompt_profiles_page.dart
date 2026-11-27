@@ -14,6 +14,17 @@ import 'package:orionekox/features/agent/prompt_profile_import_sheet.dart';
 import 'package:orionekox/features/agent/prompt_profile_blocks_sheet.dart';
 import 'package:orionekox/features/agent/prompt_profile_match_preview.dart';
 
+enum _ProfileAction {
+  addRule('添加匹配'),
+  duplicate('复制配置'),
+  editJson('编辑 JSON'),
+  fallback('设为后备'),
+  remove('移除');
+
+  const _ProfileAction(this.label);
+  final String label;
+}
+
 class OxPromptProfilesPage extends StatefulWidget {
   const OxPromptProfilesPage({
     super.key,
@@ -99,6 +110,15 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
     }
   }
 
+  String _newProfileId() {
+    final used = {for (final profile in draft.profiles) profile.id};
+    var next = DateTime.now().microsecondsSinceEpoch;
+    while (used.contains('profile_$next')) {
+      next++;
+    }
+    return 'profile_$next';
+  }
+
   Future<void> _newProfile() async {
     final created = await OxSheet.show<OxPromptProfile>(
       context,
@@ -126,7 +146,7 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                 Navigator.pop(
                   sheet,
                   OxPromptProfile(
-                    id: 'profile_${DateTime.now().microsecondsSinceEpoch}',
+                    id: _newProfileId(),
                     name: name,
                     blocks: [
                       if (c[1].text.trim().isNotEmpty)
@@ -151,6 +171,61 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
       setState(
         () => draft = draft.mergeBundle(OxPromptProfiles(profiles: [edited])),
       );
+    }
+  }
+
+  Future<void> _copyProfile(OxPromptProfile profile) async {
+    final name = await OxDialog.prompt(
+      context,
+      title: '复制配置',
+      label: '配置名称',
+      initialValue: '${profile.name} 副本',
+      confirmLabel: '添加',
+    );
+    if (!mounted || name == null) return;
+    if (name.isEmpty) {
+      OxToast.show(context, '请输入配置名称');
+      return;
+    }
+    final copy = profile.duplicate(id: _newProfileId(), name: name);
+    setState(() => draft = draft.change(profiles: [...draft.profiles, copy]));
+  }
+
+  Future<void> _profileActions(
+    BuildContext anchor,
+    OxPromptProfile profile,
+  ) async {
+    final selected = await OxSheet.show<_ProfileAction>(
+      context,
+      title: profile.name,
+      trigger: anchor,
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final action in _ProfileAction.values)
+              OxListTile(
+                title: action.label,
+                destructive: action == _ProfileAction.remove,
+                showDivider: action != _ProfileAction.remove,
+                onTap: () => Navigator.pop(sheet, action),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || !anchor.mounted || selected == null) return;
+    switch (selected) {
+      case _ProfileAction.addRule:
+        await _rule(profile);
+      case _ProfileAction.duplicate:
+        await _copyProfile(profile);
+      case _ProfileAction.editJson:
+        await _editText(profile: profile);
+      case _ProfileAction.fallback:
+        setState(() => draft = draft.setFallback(profile.id));
+      case _ProfileAction.remove:
+        setState(() => draft = draft.remove(profile.id));
     }
   }
 
@@ -501,13 +576,36 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
         SizedBox(height: t.spacing.md),
         for (final profile in draft.profiles)
           OxCard(
+            key: ValueKey(profile.id),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(profile.name, style: t.typography.cardTitle),
-                Text(
-                  'v${profile.version} · ${profile.blocks.length} 个块',
-                  style: t.typography.bodyMuted,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(profile.name, style: t.typography.cardTitle),
+                          Text(
+                            'v${profile.version} · ${profile.blocks.length} 个块',
+                            style: t.typography.bodyMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Builder(
+                      builder: (anchor) => OxIconButton(
+                        icon: Icons.more_horiz_rounded,
+                        semanticLabel: '${profile.name}的配置操作',
+                        tooltip: '配置操作',
+                        onPressed: saving
+                            ? null
+                            : () => _profileActions(anchor, profile),
+                      ),
+                    ),
+                  ],
                 ),
                 for (final r in draft.rules.where(
                   (r) => r.profileId == profile.id,
@@ -522,43 +620,14 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                     ].join(' · '),
                     onTap: () => _rule(profile, existing: r),
                   ),
-                Wrap(
-                  spacing: t.spacing.xs,
-                  runSpacing: t.spacing.xs,
-                  children: [
-                    OxButton(
-                      label: '添加匹配',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => _rule(profile),
-                    ),
-                    OxButton(
-                      label: '编辑提示词',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => _editBlocks(profile),
-                    ),
-                    OxButton(
-                      label: '编辑 JSON',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () => _editText(profile: profile),
-                    ),
-                    OxButton(
-                      label: '设为后备',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () =>
-                          setState(() => draft = draft.setFallback(profile.id)),
-                    ),
-                    OxButton(
-                      label: '移除',
-                      tone: OxButtonTone.ghost,
-                      size: OxButtonSize.compact,
-                      onPressed: () =>
-                          setState(() => draft = draft.remove(profile.id)),
-                    ),
-                  ],
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OxButton(
+                    label: '编辑提示词',
+                    tone: OxButtonTone.secondary,
+                    size: OxButtonSize.compact,
+                    onPressed: saving ? null : () => _editBlocks(profile),
+                  ),
                 ),
               ],
             ),
