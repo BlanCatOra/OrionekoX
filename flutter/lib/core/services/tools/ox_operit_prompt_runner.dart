@@ -100,16 +100,15 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
   }) async {
     ensureCurrent(module);
-    if (defaultTargetPlatform == TargetPlatform.linux &&
-        (method == 'discoverFinalize' || method == 'runFinalize')) {
+    if (defaultTargetPlatform == TargetPlatform.linux) {
       void validate() {
         checkCurrent?.call();
         ensureCurrent(module);
       }
 
       final reader = OxOperitToolPackageReader();
-      final json = await _linuxWorker().finalizePrompt(
-        discover: method == 'discoverFinalize',
+      final json = await _linuxWorker().runHook(
+        method: method,
         source: module.source,
         entry: module.entry,
         arguments: event,

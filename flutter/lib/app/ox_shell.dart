@@ -104,6 +104,7 @@ import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:orionekox/features/tools/tools_page.dart';
 import 'package:orionekox/features/tools/chat_plugin_menu.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface;
@@ -415,7 +416,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   void _openMoreMenu() {
     if (_moreMenuOpen) return;
     _chatMenuPackages = _activeDestination == OxV4NavDestination.chat &&
-            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+            !kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.linux &&
+                    OxOperitLinuxTrial.installed)
         ? widget.providers.operitChatTools?.store.list()
         : null;
     setState(() => _moreMenuOpen = true);

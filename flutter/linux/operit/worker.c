@@ -13,7 +13,7 @@ int enter_sandbox(void);
 enum { INVALID = 2, MODULE = 3, REJECTED = 4, TIMEOUT = 5, OUTPUT_LIMIT = 6, ISOLATION = 7, CONFIGURATION = 8 };
 enum {
     MAX_INPUT = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256,
-    MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20
+    MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20, MAX_MENU_OUTPUT = 96 << 10
 };
 
 typedef struct {
@@ -152,13 +152,17 @@ static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue tas
 }
 
 int main(int argc, char **argv) {
-    int is_hook = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
-                              !strcmp(argv[1], "--run-finalize"));
+    int is_prompt = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
+                                !strcmp(argv[1], "--run-finalize"));
+    int is_menu = argc == 2 && (!strcmp(argv[1], "--discover-input-menu") ||
+                              !strcmp(argv[1], "--create-input-menu") ||
+                              !strcmp(argv[1], "--toggle-input-menu"));
+    int is_hook = is_prompt || is_menu;
     if (argc != 1 && !is_hook) return INVALID;
     if (enter_sandbox()) return ISOLATION;
     size_t n;
     // The hook event is sent with its script, entry path and configuration.
-    char *input = read_frame(is_hook ? MAX_HOOK_FRAME : MAX_INPUT, &n);
+    char *input = read_frame(is_prompt ? MAX_HOOK_FRAME : MAX_INPUT, &n);
     if (!input) return INVALID;
     Clock clock = {.deadline = now_ms() + 1500};
     JSRuntime *rt = JS_NewRuntime();
@@ -181,5 +185,6 @@ int main(int argc, char **argv) {
     JSValue task = JS_Call(ctx, dispatch, JS_UNDEFINED, 4, args);
     if (interrupted(rt, &clock)) return TIMEOUT;
     if (JS_IsException(task)) return INVALID;
-    return await_result(ctx, rt, &clock, task, is_hook ? MAX_HOOK_OUTPUT : MAX_OUTPUT);
+    size_t output_limit = is_prompt ? MAX_HOOK_OUTPUT : (is_menu ? MAX_MENU_OUTPUT : MAX_OUTPUT);
+    return await_result(ctx, rt, &clock, task, output_limit);
 }

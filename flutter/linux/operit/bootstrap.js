@@ -72,6 +72,8 @@
   }
 
   if (!isTool) {
+    const isMenu = operation.endsWith('-input-menu');
+    const registration = isMenu ? 'registerInputMenuTogglePlugin' : 'registerPromptFinalizeHook';
     const hooks = new Map();
     let collecting = false;
     const ignore = () => {};
@@ -86,7 +88,7 @@
       'registerSystemPromptComposeHook', 'registerToolPromptComposeHook',
       'registerPromptEstimateFinalizeHook', 'registerSummaryGenerateHook', 'registerAiProvider'
     ]) registrations[name] = ignore;
-    registrations.registerPromptFinalizeHook = spec => {
+    registrations[registration] = spec => {
       if (!collecting) return;
       const id = typeof spec?.id === 'string' ? trim(spec.id) : '';
       if (!id || typeof spec.function !== 'function') throw new Error('Invalid hook registration');
@@ -94,6 +96,7 @@
     };
     globalThis.ToolPkg = Object.freeze(registrations);
     globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
+    const menu = isMenu ? inputMenuHost() : null;
     try {
       const main = load(entry, source).exports;
       if (main && owns(main, 'registerToolPkg') && typeof main.registerToolPkg === 'function') {
@@ -101,13 +104,94 @@
         try { await main.registerToolPkg(); }
         finally { collecting = false; }
       }
-      if (operation === '--discover-finalize') return 'v' + stringify([...hooks.keys()].sort());
+      const discover = operation === '--discover-finalize' || operation === '--discover-input-menu';
+      if (discover || isMenu) {
+        const ids = [...hooks.keys()];
+        if (isMenu && (ids.length > 128 || ids.some(id => id.length > 256))) {
+          throw new Error('Invalid menu registrations');
+        }
+        if (discover) return 'v' + stringify(ids.sort());
+      }
       const handler = hooks.get(args.hookId);
       if (!handler) throw new Error('Hook unavailable');
+      if (menu) {
+        return 'v' + await (operation === '--create-input-menu'
+          ? menu.create(handler, args)
+          : menu.toggle(handler, args));
+      }
       return 'v' + (stringify(await handler(args)) ?? 'null');
     } catch (error) {
-      return error instanceof ModuleError ? 'm' : 'e';
+      if (error instanceof ModuleError) return 'm';
+      if (error instanceof ConfigurationError) return 'u';
+      return 'e';
     }
+  }
+
+  function inputMenuHost() {
+    const writes = Object.create(null);
+    const readEnv = globalThis.getEnv;
+    const isArray = Array.isArray;
+    let accepting = false, failure, attempts = 0;
+    globalThis.getEnv = key => typeof key === 'string' && owns(writes, key)
+      ? writes[key] : readEnv(key);
+    globalThis.Tools = Object.freeze({SoftwareSettings: Object.freeze({
+      async writeEnvironmentVariable(key, value) {
+        if (!accepting) throw new Error('Menu settings are read-only');
+        const requested = value ?? '';
+        if (++attempts > 128 || typeof key !== 'string' ||
+            typeof requested !== 'string' || requested.length > 8192) {
+          failure = new Error('Invalid menu setting');
+          throw failure;
+        }
+        if (!owns(values, key)) {
+          failure = new ConfigurationError();
+          throw failure;
+        }
+        const stored = trim(requested);
+        writes[key] = stored;
+        return {key, requestedValue: requested, value: stored || null,
+                exists: !!stored, cleared: !stored};
+      }
+    })});
+
+    function items(json) {
+      if (json === 'null') return [];
+      if (json.length > 96 * 1024) throw new Error('Menu response too large');
+      const value = parse(json);
+      const rows = isArray(value) ? value : value?.toggles;
+      if (!isArray(rows) || rows.length > 128) throw new Error('Invalid menu response');
+      return rows;
+    }
+
+    return {
+      async create(handler, event) {
+        const json = stringify(await handler(event)) ?? 'null';
+        items(json);
+        return json;
+      },
+      async toggle(handler, event) {
+        const {toggleId, ...payload} = event.eventPayload;
+        const json = stringify(await handler({
+          ...event, eventPayload: {...payload, action: 'create'}
+        })) ?? 'null';
+        const rows = items(json);
+        let offered = false;
+        for (let i = 0; i < rows.length; ++i) {
+          const row = rows[i];
+          if (typeof row?.id === 'string' && trim(row.id) === toggleId &&
+              typeof row.title === 'string' && trim(row.title)) {
+            offered = true;
+            break;
+          }
+        }
+        if (!offered) throw new Error('Menu item is unavailable');
+        accepting = true;
+        try { await handler(event); }
+        finally { accepting = false; }
+        if (failure) throw failure;
+        return '{"writes":' + stringify(writes) + '}';
+      }
+    };
   }
 
   const pending = new Set();

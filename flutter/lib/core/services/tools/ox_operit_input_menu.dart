@@ -49,7 +49,12 @@ class OxOperitInputMenu {
     final module = await runner.open(installed);
     checkCurrent();
     if (module == null) return null;
-    final hooks = await runner._invoke('discoverInputMenu', module, {});
+    final hooks = await runner._invoke(
+      'discoverInputMenu',
+      module,
+      {},
+      checkCurrent: checkCurrent,
+    );
     checkCurrent();
     if (hooks is! List ||
         hooks.length > 64 ||
@@ -63,6 +68,7 @@ class OxOperitInputMenu {
         'createInputMenu',
         module,
         _event(module, hook, chatId),
+        checkCurrent: checkCurrent,
       );
       checkCurrent();
       final rows = raw is Map ? raw['toggles'] : raw;
@@ -118,6 +124,7 @@ class OxOperitInputMenu {
       'toggleInputMenu',
       _module,
       _event(_module, item.hook, _chatId, toggle: item.id),
+      checkCurrent: checkCurrent,
     );
     checkCurrent();
     if (output is! Map || output['writes'] is! Map) {
@@ -129,6 +136,10 @@ class OxOperitInputMenu {
       final field = fields[entry.key];
       if (field == null || entry.value is! String) {
         throw const FormatException('菜单回执包含未声明的配置');
+      }
+      if (defaultTargetPlatform == TargetPlatform.linux &&
+          !_module.environment.containsKey(entry.key)) {
+        throw const FormatException('菜单回执包含未授权的配置');
       }
       changes[field.slot] = entry.value as String;
     }
