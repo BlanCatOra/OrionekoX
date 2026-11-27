@@ -125,11 +125,24 @@ class OxWaifuStore {
     }
   }
 
-  void save(String id, String raw, {required String? previous}) {
+  static void checkSize(String raw) {
+    if (raw.length > OxReplyRules.maxBytes ||
+        utf8.encode(raw).length > OxReplyRules.maxBytes) {
+      throw const OxWaifuSizeException();
+    }
+  }
+
+  void save(
+    String id,
+    String raw, {
+    required String? previous,
+    bool compareDocument = false,
+  }) {
     beforeEdit?.call(id);
-    OxReplyRules.parse(raw);
+    checkSize(raw);
+    OxReplyRules.parse(withoutBom(raw));
     _locked(id, (file) {
-      final current = read(id);
+      final current = compareDocument ? readDocument(id) : read(id);
       if (current == raw) return;
       if (current != previous) {
         throw const FormatException('文件已在其他地方更改，当前草稿已保留。');

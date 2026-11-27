@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/chat_features/ox_protected_reply.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -28,8 +30,30 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
   String? _previous, _error;
   var _unreadable = false;
   var _closing = false;
+  String _lineSource = '';
+  bool _bom = false;
+  Object? _transfer;
   String get _initial => _previous ?? OxReplyRules.template;
-  bool get _dirty => !_unreadable && _editor.text != _initial;
+  String get _document =>
+      '${_bom ? '\uFEFF' : ''}${OxWorkspaceDocuments.fromEditor(_lineSource, _editor.text)}';
+  bool get _dirty => !_unreadable && _document != _initial;
+
+  void _loadDraft(String raw) {
+    _bom = raw.startsWith('\uFEFF');
+    _lineSource = OxWaifuStore.withoutBom(raw);
+    _editor.text = _lineSource;
+  }
+
+  @override
+  void didUpdateWidget(WaifuRulesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers != widget.providers ||
+        oldWidget.agent.id != widget.agent.id) {
+      _transfer = null;
+      _sample = '';
+      _read();
+    }
+  }
 
   @override
   void initState() {
@@ -38,12 +62,14 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
   }
 
   void _read() {
+    _previous = null;
+    _editor.clear();
     try {
-      _previous = widget.providers.waifuStore.read(widget.agent.id);
-      _editor.text = _initial;
+      _previous = widget.providers.waifuStore.readDocument(widget.agent.id);
+      _loadDraft(_initial);
       _unreadable = false;
       _error = null;
-      if (_previous != null) OxReplyRules.parse(_previous!);
+      if (_previous != null) OxReplyRules.parse(_editor.text);
     } on Exception catch (error) {
       _unreadable = _previous == null && _editor.text.isEmpty;
       _error = _message(error);
@@ -86,9 +112,8 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
 
   void _preview() {
     try {
-      final rules = OxReplyRules.parse(
-        _editor.text,
-      ).resolve(widget.providers.replyMode);
+      final rules = OxReplyRules.parse(_editor.text)
+          .resolve(widget.providers.replyMode);
       _showWaifuPreview(context, rules, _sample, (text) => _sample = text);
     } on FormatException catch (error) {
       _ruleError(error);
@@ -97,13 +122,15 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
 
   void _save() {
     try {
+      final raw = _document;
       widget.providers.waifuStore.save(
         widget.agent.id,
-        _editor.text,
+        raw,
         previous: _previous,
+        compareDocument: true,
       );
       setState(() {
-        _previous = _editor.text;
+        _previous = raw;
         _error = null;
       });
       ScaffoldMessenger.of(context)
@@ -113,7 +140,118 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     }
   }
 
+  Future<void> _transferRules({required bool importing}) async {
+    if (_transfer != null) return;
+    final operation = Object(), providers = widget.providers;
+    final owner = widget.agent.id, selected = providers.currentAgentId;
+    final profile = providers.activeAgentById(owner);
+    final route = ModalRoute.of(context);
+    bool stale = false;
+    void checkOwner() {
+      if (providers.currentAgentId != selected ||
+          providers.activeAgentById(owner) != profile) {
+        stale = true;
+      }
+    }
+
+    bool current() =>
+        !stale && _transfer == operation && route?.isCurrent != false;
+    setState(() => _transfer = operation);
+    providers.addListener(checkOwner);
+    try {
+      if (importing) {
+        final file = await OxWorkspaceDocuments.open(
+          extensions: ['md', 'markdown'],
+        );
+        if (file == null || !mounted || !current()) return;
+        if (!RegExp(
+          r'\.(?:md|markdown)$',
+          caseSensitive: false,
+        ).hasMatch(file.path)) {
+          throw const FormatException('请选择 Markdown 规则文件。');
+        }
+        final raw = '${file.utf8Bom ? '\uFEFF' : ''}${file.content}';
+        OxWaifuStore.checkSize(raw);
+        OxReplyRules.parse(file.content);
+        if (raw == _document) return;
+        if (_dirty) {
+          final draft = _document;
+          final accepted = await OxDialog.confirm(
+            context,
+            title: '替换当前草稿？',
+            message: '导入后可继续编辑，保存时更新此 Agent 的规则。',
+            confirmLabel: '替换草稿',
+          );
+          if (!accepted || !mounted || !current()) return;
+          if (draft != _document) throw const FormatException('草稿已更改，请重新导入。');
+        }
+        setState(() {
+          _loadDraft(raw);
+          _error = null;
+        });
+        OxToast.show(context, '规则已载入草稿');
+      } else {
+        final draft = _document;
+        var savedVersion = !_dirty && _previous != null;
+        if (_dirty && _previous != null) {
+          final chosen = await OxSheet.show<bool>(
+            context,
+            title: '导出 waifu.md',
+            child: Builder(
+              builder: (sheet) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OxListTile(
+                    title: '当前草稿',
+                    showChevron: true,
+                    onTap: () => Navigator.pop(sheet, false),
+                  ),
+                  OxListTile(
+                    title: '已保存版本',
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () => Navigator.pop(sheet, true),
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (chosen == null || !mounted || !current()) return;
+          savedVersion = chosen;
+        }
+        final raw = savedVersion
+            ? providers.waifuStore.readDocument(owner)
+            : draft;
+        if (raw == null) throw const FormatException('已保存的 waifu.md 已移除。');
+        OxWaifuStore.checkSize(raw);
+        final text = OxWaifuStore.withoutBom(raw), bom = text != raw;
+        OxWorkspaceDocuments.validateVersion('waifu.md', text, bom: bom);
+        final exported = await OxWorkspaceDocuments.save(
+          'waifu.md',
+          text,
+          bom: bom,
+        );
+        if (mounted && exported && current()) {
+          OxToast.show(context, '已导出 waifu.md');
+        }
+      }
+    } on Exception catch (error) {
+      if (mounted && current()) {
+        setState(
+          () => _error = error is FormatException
+              ? error.message
+              : '文件操作失败，请检查文件权限后重试。',
+        );
+      }
+    } finally {
+      providers.removeListener(checkOwner);
+      if (mounted && _transfer == operation) setState(() => _transfer = null);
+    }
+  }
+
   Future<void> _inherit() async {
+    final owner = widget.agent.id, providers = widget.providers;
     if (!await OxDialog.confirm(
       context,
       title: '恢复全局规则？',
@@ -122,19 +260,26 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     )) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || widget.agent.id != owner || widget.providers != providers) {
+      return;
+    }
     try {
-      final store = widget.providers.waifuStore;
+      final store = providers.waifuStore;
       if (_unreadable) {
         store.preserveInvalid(widget.agent.id);
       } else {
-        store.inherit(widget.agent.id, previous: _previous);
+        store.inherit(
+          widget.agent.id,
+          previous: _previous == null
+              ? null
+              : OxWaifuStore.withoutBom(_previous!),
+        );
       }
       setState(() {
         _previous = null;
         _error = null;
         _unreadable = false;
-        _editor.text = _initial;
+        _loadDraft(_initial);
       });
     } on Exception catch (error) {
       setState(() => _error = _message(error));
@@ -155,7 +300,8 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
         trailing: OxButton(
           label: '保存',
           size: OxButtonSize.compact,
-          onPressed: !_unreadable && (_previous == null || _dirty)
+          onPressed:
+              _transfer == null && !_unreadable && (_previous == null || _dirty)
               ? _save
               : null,
         ),
@@ -172,14 +318,35 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
           ),
           SizedBox(height: t.spacing.md),
           if (!_unreadable) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OxButton(
-                label: '预览当前草稿',
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: _preview,
-              ),
+            Wrap(
+              spacing: t.spacing.sm,
+              runSpacing: t.spacing.xs,
+              children: [
+                OxButton(
+                  label: '预览当前草稿',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: _transfer == null ? _preview : null,
+                ),
+                if (OxWorkspaceDocuments.supported) ...[
+                  OxButton(
+                    label: '导入 waifu.md',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: _transfer == null
+                        ? () => _transferRules(importing: true)
+                        : null,
+                  ),
+                  OxButton(
+                    label: '导出 waifu.md',
+                    tone: OxButtonTone.ghost,
+                    size: OxButtonSize.compact,
+                    onPressed: _transfer == null
+                        ? () => _transferRules(importing: false)
+                        : null,
+                  ),
+                ],
+              ],
             ),
             SizedBox(height: t.spacing.sm),
           ],
@@ -228,7 +395,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
               child: OxButton(
                 label: '恢复全局规则',
                 tone: OxButtonTone.secondary,
-                onPressed: _inherit,
+                onPressed: _transfer == null ? _inherit : null,
               ),
             ),
         ],
