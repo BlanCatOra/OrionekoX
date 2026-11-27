@@ -73,7 +73,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.36"
+BRIDGE_VERSION = "0.61.37"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4416,7 +4416,7 @@ class Continuations:
                         break
                     cursor = row["seq"]
             if share is not None:
-                return {"ok": True, "session_id": share.alias, "harness": sess.harness, "after": head,
+                return {"ok": True, "session_id": share.alias, "harness": share.harness, "after": head,
                         "retained_after": retained, "next_after": cursor, "has_more": has_more,
                         "continuations": items}
             return {"ok": True, "session_id": sess.id, "harness": sess.harness, "retained_after": retained,
@@ -4579,6 +4579,8 @@ class GuiShare:
         self.receipt = secrets.token_urlsafe(32)
         self.sid = sess.id
         self.binding = binding
+        self.harness = sess.harness
+        self.model = sess.model
         self.title = title or CAPABILITIES[sess.harness]["label"]
         self.expires = now + self.ttl
 
@@ -4586,9 +4588,9 @@ class GuiShare:
         remaining = min(self.ttl, max(0, math.ceil(self.expires - now)))
         return {"title": self.title, "expires_in": remaining}
 
-    def public(self, sess, after, now):
+    def public(self, after, now):
         return {"session_id": self.alias, **self.status(now),
-                "harness": sess.harness, "model": sess.model, "receipt": self.receipt,
+                "harness": self.harness, "model": self.model, "receipt": self.receipt,
                 "after": after}
 
 
@@ -4640,9 +4642,9 @@ class Bridge:
             if share.expires <= now or self.registry.get(share.sid) is None:
                 del self.gui_shares[alias]
 
-    def gui_share_descriptor(self, share, sess, now):
+    def gui_share_descriptor(self, share, now):
         with self.continuations.connection() as db:
-            return share.public(sess, self.continuations.head(db, sess.id), now)
+            return share.public(self.continuations.head(db, share.sid), now)
 
     def publish_gui_share(self, sid, body):
         title = body.get("title", "")
@@ -4662,7 +4664,7 @@ class Bridge:
                 if previous is None and len(self.gui_shares) >= GuiShare.capacity:
                     raise SessionOperationError(409, "gui_share_limit", "too many GUI conversations are shared")
                 share = GuiShare(sess, binding, title.strip(), now)
-                descriptor = self.gui_share_descriptor(share, sess, now)
+                descriptor = self.gui_share_descriptor(share, now)
                 self.registry.restrict_gui_share(sess)
                 if previous is not None:
                     del self.gui_shares[previous]
@@ -4696,9 +4698,9 @@ class Bridge:
             self.prune_gui_shares(now)
             result = []
             for share in reversed(self.gui_shares.values()):
-                sess = self.registry.get(share.sid)
-                if sess is not None and not sess.lock.locked() and self.gui_share_binding(sess) == share.binding:
-                    result.append(self.gui_share_descriptor(share, sess, now))
+                descriptor = self.gui_share_descriptor(share, now)
+                if self.gui_share_binding(self.registry.get(share.sid)) == share.binding:
+                    result.append(descriptor)
             return result
 
     def checked_gui_share(self, alias, receipt):
@@ -4718,7 +4720,9 @@ class Bridge:
             raise ValueError("invalid GUI history request")
         with self.gui_share_lock:
             share, sess = self.checked_gui_share(alias, body["receipt"])
-            return self.continuations.page(sess, after, share=share)
+            page = self.continuations.page(sess, after, share=share)
+            self.checked_gui_share(alias, body["receipt"])
+            return page
 
     def start_gui_continuation(self, alias, body):
         receipt, text, turn_id, after = (body.get(field) for field in ("receipt", "text", "turn_id", "after"))

@@ -8,6 +8,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
@@ -61,7 +62,8 @@ void main() {
   late Completer<void> streamStarted, releaseStream;
   late Completer<void> releaseIncrement, incrementSent;
   bool completed = false, running = false;
-  bool withProgress = false;
+  bool withProgress = false, reconnect = false;
+  late Completer<void> reattached;
 
   Map<String, dynamic> turn(int seq, String id, String user, String reply) => {
     'seq': seq,
@@ -84,6 +86,8 @@ void main() {
     completed = false;
     running = false;
     withProgress = false;
+    reconnect = false;
+    reattached = Completer<void>();
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     agent = OxAgentSummary(
       id: 'remote',
@@ -120,6 +124,7 @@ void main() {
           final after = body['after'] as int;
           cursors.add(after);
           final head = withProgress ? 8 : 3;
+          final resumed = reconnect && submissions.isNotEmpty;
           final rows = <Map<String, dynamic>>[
             if (after == 0) turn(1, '1' * 32, '整理会议', '周一开会。'),
             if (withProgress && after == 0)
@@ -134,25 +139,39 @@ void main() {
                 }
               else
                 turn(head, '$head' * 32, '还有什么？', '周三有例会。'),
-            if (after == head && completed)
-              turn(
-                head + 1,
-                submissions.last['turn_id'] as String,
-                input,
-                answer,
-              ),
+            if (after > 0 &&
+                after <= head &&
+                (resumed || (after == head && completed)))
+              if (completed)
+                turn(
+                  head + 1,
+                  submissions.last['turn_id'] as String,
+                  input,
+                  answer,
+                )
+              else
+                {
+                  ...turn(
+                    head + 1,
+                    submissions.first['turn_id'] as String,
+                    input,
+                    '',
+                  ),
+                  'status': 'running',
+                  'finished_at': null,
+                },
           ];
           response.write(
             jsonEncode({
               'ok': true,
               'session_id': share,
               'harness': 'codex',
-              'after': completed ? head + 1 : head,
+              'after': completed || resumed ? head + 1 : head,
               'retained_after': 0,
-              'next_after':
-                  rows.isEmpty || running && rows.last['status'] == 'running'
-                  ? after
-                  : rows.last['seq'],
+              'next_after': rows.lastWhere(
+                (row) => row['status'] != 'running',
+                orElse: () => {'seq': after},
+              )['seq'],
               'has_more': after == 0,
               'continuations': rows,
             }),
@@ -206,6 +225,11 @@ void main() {
             }
             await releaseStream.future;
           } else {
+            if (reconnect) {
+              await response.flush();
+              reattached.complete();
+              await releaseStream.future;
+            }
             completed = true;
             event('done', {'text': answer});
           }
@@ -224,8 +248,17 @@ void main() {
     await host.close(force: true);
   });
 
-  Future<void> show(WidgetTester tester, OxHarnessService service) async {
-    providers = OxAppProviders(harnessService: service)..upsertAgent(agent);
+  Future<void> show(
+    WidgetTester tester,
+    OxHarnessService service, {
+    String? statePath,
+  }) async {
+    providers = OxAppProviders(
+      harnessService: service,
+      persistence: statePath == null
+          ? null
+          : OxPersistenceService(filePath: statePath),
+    )..upsertAgent(agent);
     chat = OxChatRuntimeController(
       appProviders: providers,
       seedInitialDemo: false,
@@ -264,13 +297,97 @@ void main() {
   }
 
   Finder button(String label) => find.widgetWithText(OxButton, label);
+  Finder iconButton(String label) => find.byWidgetPredicate(
+    (widget) => widget is OxIconButton && widget.semanticLabel == label,
+  );
   Finder composer() => find.descendant(
     of: find.byType(OxTextField),
     matching: find.byType(EditableText),
   );
   Future<void> Function() send(WidgetTester tester, String label) =>
-      tester.widget<OxButton>(button(label)).onPressed!
+      (label == '重试发送'
+              ? tester.widget<OxButton>(button(label)).onPressed!
+              : tester.widget<OxIconButton>(iconButton(label)).onPressed!)
           as Future<void> Function();
+
+  Future<void> closeApp(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    chat.dispose();
+    providers.dispose();
+  }
+
+  testWidgets('重新创建应用时恢复同一分享的草稿和已接收轮次', (tester) async {
+    reconnect = true;
+    final folder = Directory.systemTemp.createTempSync('ox-remote-draft-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    await show(tester, OxHarnessService(), statePath: path);
+    await selectShare(tester);
+    await tester.enterText(composer(), input);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(composer(), findsNothing);
+    expect(button('刷新分享'), findsOneWidget);
+    final shared = tester.widget<OxListTile>(find.byKey(const ValueKey(share)));
+    await tester.runAsync(shared.onTap! as Future<void> Function());
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    await closeApp(tester);
+
+    await show(tester, OxHarnessService(), statePath: path);
+    await selectShare(tester);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(submissions, isEmpty);
+
+    final submit = send(tester, '发送');
+    late Future<void> first;
+    await tester.runAsync(() async {
+      first = submit();
+      await streamStarted.future.timeout(const Duration(seconds: 3));
+    });
+    await tester.pump();
+    final file = Directory('$path.handoff').listSync().whereType<File>().single;
+    final draft = file.readAsStringSync();
+    expect(draft, contains(submissions.first['turn_id']));
+    expect(draft, isNot(contains(token)));
+    expect(draft, isNot(contains(receipt)));
+    await closeApp(tester);
+
+    await show(tester, OxHarnessService(), statePath: path);
+    await selectShare(tester);
+    await tester.runAsync(() async {
+      try {
+        await reattached.future.timeout(const Duration(seconds: 3));
+      } finally {
+        releaseStream.complete();
+      }
+      await first;
+      for (var attempt = 0; !completed && attempt < 30; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+    for (
+      var attempt = 0;
+      composer().evaluate().isEmpty && attempt < 50;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(submissions, hasLength(2));
+    expect(submissions.last, submissions.first);
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text(input), findsOneWidget);
+    expect(composer(), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, isEmpty);
+    expect(file.existsSync(), isFalse);
+    expect(chat.currentDraft, '本机的日程草稿');
+  });
 
   testWidgets('真实传输分页并流式接续，断线重试沿用同一提交', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -282,10 +399,10 @@ void main() {
     running = true;
     await selectShare(tester);
     expect(cursors, [0, 1]);
-    expect(find.text('临时接续 · 消息发送到电脑原聊天'), findsOneWidget);
+    expect(find.text(title), findsOneWidget);
     await tester.enterText(composer(), input);
     await tester.pump();
-    expect(tester.widget<OxButton>(button('发送')).onPressed, isNull);
+    expect(tester.widget<OxIconButton>(iconButton('发送')).onPressed, isNull);
     expect(find.text('电脑正在回复。'), findsOneWidget);
     running = false;
     await tester.runAsync(send(tester, '刷新历史'));
@@ -301,7 +418,7 @@ void main() {
     });
     await tester.pump();
     expect(find.text('正在整理日程'), findsOneWidget);
-    expect(button('发送'), findsNothing);
+    expect(iconButton('发送'), findsNothing);
     expect(composer(), findsNothing);
     expect(find.text('公开思考'), findsNothing);
     expect(submissions, hasLength(1));
@@ -330,7 +447,7 @@ void main() {
     expect(tester.takeException(), isNull);
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    await tester.tap(button('结束接续'));
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
     await tester.pumpAndSettle();
     expect(chat.sessions, hasLength(localCount));
     expect(chat.currentDraft, '本机的日程草稿');
@@ -463,7 +580,7 @@ void main() {
     await tester.enterText(composer(), input);
     await tester.pump();
     final leaving = send(tester, '发送')();
-    await tester.tap(button('结束接续'));
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
     await tester.pumpAndSettle();
     expect(service.call.isCancelled, isTrue);
     expect(service.call.shouldStopRemote, isFalse);

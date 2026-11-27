@@ -61,9 +61,10 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/harness/harness_gui_drafts.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
-import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/services/providers/ox_anthropic_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
@@ -960,6 +961,9 @@ class OxAppProviders extends ChangeNotifier {
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
+  late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
+    persistence?.filePath,
+  );
   late final OxWaifuStore waifuStore = OxWaifuStore(
     persistence?.filePath,
     beforeEdit: (id) {

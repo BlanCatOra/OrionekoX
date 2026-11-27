@@ -1,10 +1,11 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/harness/harness_gui_drafts.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_motion/ox_motion.dart';
 
@@ -28,12 +29,12 @@ class OxRemoteGuiHandoffSheet extends StatefulWidget {
       _OxRemoteGuiHandoffSheetState();
 }
 
-typedef _Submission = ({String id, String text, int after});
 typedef _ToolActivity = ({String name, bool? failed});
 
 enum _Disclosure { thinking, tools }
 
-class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
+class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
+    with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _timeline = ScrollController(keepScrollOffset: false);
   final _reply = StringBuffer();
@@ -48,7 +49,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   List<OxHarnessContinuation> _turns = const [];
   int _nextAfter = 0;
   int? _sendAfter;
-  _Submission? _submission;
+  OxGuiHandoffSubmission? _submission;
+  DateTime? _sharesReadAt, _draftUntil;
+  String? _draftScope;
+  Timer? _draftTimer;
+  bool _draftChanged = false;
   _Disclosure? _disclosure;
   bool _sent = false;
   bool _permission = false;
@@ -66,17 +71,67 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.providers.addListener(_configurationChanged);
     _timeline.addListener(_positionChanged);
+    try {
+      widget.providers.guiHandoffDrafts.pruneExpired();
+    } on Exception {
+      // 选择对话时单独读取对应草稿。
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.providers.removeListener(_configurationChanged);
+    _flushDraft();
     _detach();
     _input.dispose();
     _timeline.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _flushDraft(report: true);
+    }
+  }
+
+  void _editDraft() {
+    setState(() => _draftChanged = true);
+    _draftTimer?.cancel();
+    _draftTimer = Timer(
+      const Duration(milliseconds: 450),
+      () => _flushDraft(report: true),
+    );
+  }
+
+  void _saveDraft(OxGuiHandoffDraft draft) {
+    final scope = _draftScope;
+    final until = _draftUntil;
+    if (scope == null || until == null) return;
+    widget.providers.guiHandoffDrafts.write(scope, draft, until);
+    _draftChanged = false;
+  }
+
+  void _flushDraft({bool report = false}) {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    if (!_draftChanged || _submission != null) return;
+    try {
+      _saveDraft((text: _input.text, submission: null));
+    } on Exception catch (error) {
+      if (report && mounted) {
+        setState(() {
+          _notice = error is FormatException
+              ? '本机草稿未保存。请缩短消息后重试。'
+              : '本机草稿未保存。请检查存储空间后重试。';
+        });
+      }
+    }
   }
 
   void _detach() {
@@ -86,8 +141,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
   }
 
   void _leaveShare() {
+    _flushDraft();
     _detach();
     _share = null;
+    _draftScope = null;
+    _draftUntil = null;
+    _draftChanged = false;
     _turns = const [];
     _nextAfter = 0;
     _sendAfter = null;
@@ -96,6 +155,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
     _clearSubmission();
     _input.clear();
     _notice = null;
+  }
+
+  void _showShareList() {
+    FocusScope.of(context).unfocus();
+    setState(_leaveShare);
   }
 
   void _clearSubmission() {
@@ -245,13 +309,44 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
       config,
       call: call,
     );
-    if (_current(call)) setState(() => _shares = shares);
+    if (_current(call)) {
+      setState(() {
+        _shares = shares;
+        _sharesReadAt = DateTime.now();
+      });
+    }
   }, '未能读取电脑分享的聊天，请检查连接后重试。');
 
   Future<void> _chooseShare(OxGuiShare share) async {
     if (_busy) return;
-    setState(() => _share = share);
+    final agent = _agentId;
+    final config = _config;
+    if (agent == null || config == null) return;
+    final scope = OxGuiHandoffDrafts.scope(
+      agent,
+      config.memoryBinding,
+      share.id,
+    );
+    OxGuiHandoffDraft? draft;
+    var draftUnavailable = false;
+    try {
+      draft = widget.providers.guiHandoffDrafts.read(scope);
+    } on Exception {
+      draftUnavailable = true;
+    }
+    setState(() {
+      _share = share;
+      _draftScope = scope;
+      _draftUntil = (_sharesReadAt ?? DateTime.now()).add(
+        Duration(seconds: share.expiresIn),
+      );
+      _input.text = draft?.text ?? '';
+      _submission = draft?.submission;
+    });
     await _refreshHistory();
+    if (mounted && identical(_share, share) && draftUnavailable) {
+      setState(() => _notice ??= '无法读取这条对话的本机草稿。');
+    }
   }
 
   Future<void> _refreshHistory() async {
@@ -262,6 +357,16 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
       (config, call) => _readHistory(config, share, call, after: _nextAfter),
       '未能读取电脑聊天历史，请检查连接后重试。',
     );
+    final pending = _submission;
+    if (mounted &&
+        identical(_share, share) &&
+        pending != null &&
+        !_sent &&
+        _turns.any(
+          (turn) => turn.turnId == pending.id && turn.status == 'running',
+        )) {
+      unawaited(_send());
+    }
   }
 
   Future<void> _readHistory(
@@ -309,29 +414,42 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
       } else {
         _notice = '电脑上的本轮未完成，已保留输入。';
       }
-      _clearSubmission();
+      _finishDraft();
     } else if (match == null &&
         !_sent &&
         page.after > pending.after &&
         page.retainedAfter <= pending.after) {
       _notice = '电脑聊天已更新，已保留输入。';
-      _clearSubmission();
+      _finishDraft();
     }
+  }
+
+  void _finishDraft() {
+    _clearSubmission();
+    _draftChanged = true;
+    _flushDraft();
   }
 
   Future<void> _send() async {
     final share = _share;
-    final text = _input.text;
+    final text = _submission?.text ?? _input.text;
     if (_busy || share == null || _sent || text.trim().isEmpty) return;
     final after = _sendAfter;
     if (_submission == null && after == null) return;
-    if (_submission == null &&
-        utf8.encode(jsonEncode(text)).length > 512 * 1024) {
+    if (_submission == null && !OxGuiHandoffDrafts.fits(text)) {
       setState(() => _notice = '这条消息超出主机的长度上限，请缩短后发送。');
       return;
     }
     final submission =
         _submission ?? (id: _newTurnId(), text: text, after: after!);
+    if (_submission == null) {
+      try {
+        _saveDraft((text: text, submission: submission));
+      } on Exception {
+        setState(() => _notice = '无法在本机保存本轮。请检查存储空间后重试。');
+        return;
+      }
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _submission = submission;
@@ -383,7 +501,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) _detach();
       },
-      child: share == null ? _chooseChat(context) : _chat(context, share),
+      child: share == null
+          ? _chooseChat(context)
+          : OxSheetBackStep(
+              onBack: _showShareList,
+              child: _chat(context, share),
+            ),
     );
   }
 
@@ -475,68 +598,71 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet> {
       if (_turns.isEmpty && submission == null && _sendAfter != null)
         _status(context, '本次分享还没有接续记录。'),
     ];
-    final heading = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final heading = Row(
       children: [
-        Text(
-          share.title.isEmpty ? '电脑聊天' : share.title,
-          style: t.typography.label,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+        OxIconButton(
+          icon: Icons.arrow_back_rounded,
+          semanticLabel: '更换聊天',
+          tooltip: '返回共享聊天列表',
+          onPressed: _showShareList,
         ),
-        Text('临时接续 · 消息发送到电脑原聊天', style: t.typography.bodyMuted),
+        SizedBox(width: t.spacing.xs),
+        Expanded(
+          child: Text(
+            share.title.isEmpty ? '电脑聊天' : share.title,
+            style: t.typography.label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        OxIconButton(
+          icon: Icons.refresh_rounded,
+          semanticLabel: '刷新历史',
+          tooltip: '刷新历史',
+          onPressed: _busy ? null : _refreshHistory,
+        ),
       ],
     );
+    final canSend =
+        !_busy && _sendAfter != null && _input.text.trim().isNotEmpty;
     final composer = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_busy && (submission == null || _sent)) _status(context, '正在读取历史…'),
         if (_notice case final notice?) _status(context, notice),
-        if (submission == null) ...[
-          OxTextField(
-            label: '下一条消息',
-            controller: _input,
-            enabled: !_busy,
-            maxLines: 3,
-            minLines: 1,
-            onChanged: (_) => setState(() {}),
-          ),
-          SizedBox(height: t.spacing.sm),
-        ],
-        Wrap(
-          spacing: t.spacing.sm,
-          runSpacing: t.spacing.xs,
-          children: [
-            if (submission == null || _retry && !_busy)
-              OxButton(
-                label: _retry ? '重试发送' : '发送',
-                onPressed:
-                    !_busy &&
-                        (_retry || _sendAfter != null) &&
-                        _input.text.trim().isNotEmpty
-                    ? _send
-                    : null,
+        if (submission == null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: OxTextField(
+                  semanticLabel: '下一条消息',
+                  hint: '发给电脑',
+                  controller: _input,
+                  enabled: !_busy,
+                  maxLines: 3,
+                  minLines: 1,
+                  onChanged: (_) => _editDraft(),
+                ),
               ),
-            OxButton(
-              label: '刷新历史',
-              tone: OxButtonTone.ghost,
-              onPressed: _busy ? null : _refreshHistory,
-            ),
-            OxButton(
-              label: '更换聊天',
-              tone: OxButtonTone.ghost,
-              onPressed: () {
-                FocusScope.of(context).unfocus();
-                setState(_leaveShare);
-              },
-            ),
-            OxButton(
-              label: '结束接续',
-              tone: OxButtonTone.secondary,
-              onPressed: () => Navigator.pop(context),
-            ),
-          ],
-        ),
+              SizedBox(width: t.spacing.sm),
+              OxIconButton(
+                icon: Icons.arrow_upward_rounded,
+                semanticLabel: '发送',
+                tooltip: '发送到电脑',
+                tone: OxIconButtonTone.tinted,
+                selected: canSend,
+                circular: true,
+                visualSize: 42,
+                onPressed: canSend ? _send : null,
+              ),
+            ],
+          )
+        else if (_retry && !_busy)
+          Align(
+            alignment: Alignment.centerRight,
+            child: OxButton(label: '重试发送', onPressed: _send),
+          ),
       ],
     );
     return LayoutBuilder(

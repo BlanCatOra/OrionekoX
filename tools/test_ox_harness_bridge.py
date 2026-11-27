@@ -656,14 +656,15 @@ class ManagedSharingTest(unittest.TestCase):
         self.token_file.write_text(self.token)
         self.identifiers = itertools.count(1)
 
-    def start_host(self, cwd=None):
+    def start_host(self, cwd=None, *, fixture_bin=None):
+        path = os.defpath if fixture_bin is None else str(fixture_bin) + os.pathsep + os.defpath
         proc = subprocess.Popen([
             sys.executable, str(ROOT / "ox-harness-bridge.py"), "--enable-fake",
             "--host", self.owner, "--port", "0", "--announce-stdio", "--exclusive-state",
             "--stop-on-stdin-eof", "--managed-sharing", "--workdir", str(cwd or self.work),
             "--state-dir", str(self.state), "--token-file", str(self.token_file),
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-            env={"PATH": os.defpath, "PYTHONIOENCODING": "utf-8"})
+            env={"PATH": path, "PYTHONIOENCODING": "utf-8"})
         self.addCleanup(self.close_host, proc)
         self.proc = proc
         # Queue a command immediately. The bound owner port must arrive first.
@@ -919,6 +920,117 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(phone("GET", sid)[0], 404)
         self.assertEqual(owner("GET", sid)[0], 200)
 
+    def test_running_gui_share_can_be_rediscovered_and_resumed_after_disconnect(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "claude"
+        cli.write_text(f"#!{sys.executable}\n" + r"""
+import json
+import sys
+import time
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+prompt = sys.argv[-1]
+native_flag = "--resume" if "--resume" in sys.argv else "--session-id"
+sid = sys.argv[sys.argv.index(native_flag) + 1]
+print(json.dumps({"type": "system", "subtype": "init", "session_id": sid}), flush=True)
+if prompt == "mobile continuation":
+    with (root / "mobile-calls").open("a") as calls:
+        calls.write("one\n")
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+                     "delta": {"type": "text_delta", "text": "partial answer"}}}), flush=True)
+    deadline = time.monotonic() + 12
+    while not (root / "allow-finish").exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("fixture did not receive release")
+        time.sleep(.01)
+print(json.dumps({"type": "result", "session_id": sid,
+                  "result": "finished " + prompt, "is_error": False}), flush=True)
+""")
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, token = self.pair()
+        self.addCleanup((self.root / "allow-finish").touch)
+        _, created = self.request("POST", "/v1/sessions", {"harness": "claude", "model": "fixture-model"},
+                                  token=self.token)
+        sid = "/v1/sessions/" + created["session"]["session_id"]
+        _, initialized = self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)
+        self.assertEqual(initialized[-1]["type"], "done")
+        _, private = self.request("POST", sid + "/continuations", {
+            "turn_id": bridge.uuid.uuid4().hex, "after": 0, "text": "private desktop note",
+        }, token=self.token)
+        self.assertEqual(private[-1]["type"], "done")
+        unrelated = self.session()
+        self.assertEqual(self.request("POST", unrelated + "/turns", {"text": "unpublished"},
+                                      token=self.token)[1][-1]["type"], "done")
+        _, published = self.request("POST", sid + "/gui-share", {"title": "Shared project"}, token=self.token)
+        share = published["session"]
+        remote = f"/v1/sessions/{share['session_id']}"
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        submit = {"receipt": share["receipt"], "turn_id": bridge.uuid.uuid4().hex,
+                  "after": share["after"], "text": "mobile continuation"}
+
+        def read_progress(response):
+            self.assertEqual(response.getheader("X-Ox-Turn-Id"), submit["turn_id"])
+            seen = []
+            for _ in range(8):
+                line = response.readline()
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                seen.append(row)
+                if row["type"] == "text":
+                    self.assertEqual(row["text"], "partial answer")
+                    return seen
+            self.fail("fixture did not emit the gated text")
+
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", remote + "/gui-continuations", json.dumps(submit), headers)
+            with conn.getresponse() as response:
+                first_events = read_progress(response)
+        self.assertFalse((self.root / "allow-finish").exists())
+        denied = self.request("GET", "/v1/gui-shares", shared=True)
+        self.assertEqual(denied[0], 401)
+        status, listed = self.request("GET", "/v1/gui-shares", token=token, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(listed["sessions"]), 1)
+        active, = listed["sessions"]
+        self.assertEqual({k: v for k, v in active.items() if k != "expires_in"},
+                         {k: v for k, v in {**share, "after": 2}.items() if k != "expires_in"})
+        self.assertLessEqual(active["expires_in"], share["expires_in"])
+        lookup = {"receipt": active["receipt"], "after": 0}
+        status, page = self.request("POST", remote + "/gui-history", lookup, token=token, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual((page["after"], page["next_after"], page["has_more"]), (2, 1, False))
+        running, = page["continuations"]
+        self.assertEqual((running["seq"], running["turn_id"], running["status"], running["user_text"],
+                          running["assistant_text"], running["finished_at"]),
+                         (2, submit["turn_id"], "running", "mobile continuation", "", None))
+        self.assertEqual(self.request("POST", remote + "/gui-history", {**lookup, "receipt": "x" * 43},
+                                      token=token, shared=True)[0], 404)
+        competing = {**submit, "turn_id": bridge.uuid.uuid4().hex, "after": active["after"]}
+        self.assertEqual(self.request("POST", remote + "/gui-continuations", competing,
+                                     token=token, shared=True)[1]["code"], "session_busy")
+
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", remote + "/gui-continuations", json.dumps(submit), headers)
+            with conn.getresponse() as response:
+                replayed = read_progress(response)
+                self.assertEqual(replayed, first_events)
+                (self.root / "allow-finish").touch()
+                replayed.extend(json.loads(line) for line in response.read().splitlines() if line.strip())
+        self.assertEqual((replayed[-1]["type"], replayed[-1]["text"]),
+                         ("done", "finished mobile continuation"))
+        self.assertEqual(self.request("POST", remote + "/gui-continuations", submit, token=token,
+                                      shared=True, expected_turn=submit["turn_id"]), (200, replayed))
+        self.assertEqual((self.root / "mobile-calls").read_text().splitlines(), ["one"])
+        _, page = self.request("POST", remote + "/gui-history", lookup, token=token, shared=True)
+        final, = page["continuations"]
+        self.assertEqual((page["next_after"], final["turn_id"], final["status"], final["assistant_text"]),
+                         (2, submit["turn_id"], "completed", "finished mobile continuation"))
+
     def test_gui_share_stop_reopen_preserves_receipts_and_hides_original_id(self):
         self.start_host()
         endpoint = self.share()
@@ -935,7 +1047,9 @@ class ManagedSharingTest(unittest.TestCase):
             with conn.getresponse() as response:
                 self.assertEqual(response.getheader("X-Ox-Turn-Id"), prompt["turn_id"])
                 self.assertEqual(json.loads(response.readline())["session_id"], share["session_id"])
-                self.assertEqual(self.request("GET", "/v1/gui-shares", token=token, shared=True)[1]["sessions"], [])
+                active, = self.request("GET", "/v1/gui-shares", token=token, shared=True)[1]["sessions"]
+                self.assertEqual((active["session_id"], active["receipt"], active["after"]),
+                                 (share["session_id"], share["receipt"], 1))
                 self.assertEqual(self.request("GET", publication, token=self.token)[1]["share"]["title"], share["title"])
                 _, running = self.request("POST", path + "/gui-history", {"receipt": share["receipt"], "after": 0},
                                           token=token, shared=True)
@@ -1682,10 +1796,16 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         sess = self.bridge.registry.get(second)
         self.assertIsNone(self.bridge.gui_share_status(first))
         self.assertEqual(self.bridge.gui_share_status(second)["title"], share["title"])
-        with mock.patch.object(sess, "native", "changed-native"):
-            self.assertIsNone(self.bridge.gui_share_status(second))
+        with sess.lock:
+            self.assertEqual([row["session_id"] for row in self.bridge.list_gui_shares()], [share["session_id"]])
+            with mock.patch.object(sess, "native", "changed-native"):
+                self.assertIsNone(self.bridge.gui_share_status(second))
+                self.assertEqual(self.bridge.list_gui_shares(), [])
+                with self.assertRaises(bridge.SessionOperationError) as closed:
+                    self.bridge.gui_share_history(share["session_id"], {"receipt": share["receipt"], "after": 0})
+                self.assertEqual(closed.exception.code, "gui_share_unavailable")
         near_precision_change = bridge.GuiShare(sess, (), "", 124.4)
-        self.assertEqual(near_precision_change.public(sess, 0, 124.4)["expires_in"],
+        self.assertEqual(near_precision_change.public(0, 124.4)["expires_in"],
                          bridge.GuiShare.ttl)
         alias = share["session_id"]
         raw_delta = json.dumps({"type": "delta", "text": "片段", "session_id": sess.id, "event_seq": 1}).encode()
