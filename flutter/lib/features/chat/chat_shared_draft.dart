@@ -58,14 +58,16 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     if (text.trim().isEmpty && attachment == null) return '没有可加入草稿的内容。';
     final previous = _drafts[session.id];
     final original = visibleDraft ?? previous ?? '';
+    final separatorLength = original.isNotEmpty && text.isNotEmpty ? 2 : 0;
+    if (original.length + separatorLength + text.length >
+        OxChatRuntimeController.maxDraftChars) {
+      return '加入后将超过草稿的 ${OxChatRuntimeController.maxDraftChars} 字符上限。';
+    }
     final combined = text.isEmpty
         ? original
         : original.isEmpty
         ? text
         : '$original\n\n$text';
-    if (combined.length > OxChatRuntimeController.maxDraftChars) {
-      return '加入后将超过草稿的 ${OxChatRuntimeController.maxDraftChars} 字符上限。';
-    }
     final files = _pendingAttachments[session.id];
     if (attachment != null &&
         _appProviders?.agentUsesHarness(_appProviders.resolveAgent(agent)) ==

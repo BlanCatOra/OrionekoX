@@ -171,6 +171,30 @@ void main() {
     expect(runtime.activeSessionId, 'desk');
     expect(runtime.savedDraftOf('field'), '山野旧稿');
     expect(storage.loadSync()['chatMessages']['desk'], isEmpty);
+    router.pushSubRoute(OxSubRouteId.terminalHistory);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('西廊终端').last);
+    await tester.pumpAndSettle();
+    tester
+        .widget<SelectableText>(
+          find.byWidgetPredicate(
+            (w) => w is SelectableText && w.data == screen,
+          ),
+        )
+        .onSelectionChanged!(
+      TextSelection(
+        baseOffset: screen.indexOf('notes'),
+        extentOffset: screen.length,
+      ),
+      SelectionChangedCause.longPress,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('将选区加入草稿'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('山野笔记').last);
+    await tester.pumpAndSettle();
+    expect(find.text('山野旧稿\n\nnotes.txt'), findsOneWidget);
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n$screen');
     await tester.pumpWidget(const SizedBox());
     router.dispose();
   });

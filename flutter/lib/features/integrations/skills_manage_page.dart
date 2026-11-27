@@ -1,6 +1,10 @@
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/tools/ox_skill_document.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -8,7 +12,6 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 class SkillsManagePage extends StatefulWidget {
   const SkillsManagePage({super.key, this.providers});
 
-  /// 全局状态容器；传入后显示真实技能包与启用状态。
   final OxAppProviders? providers;
 
   @override
@@ -16,223 +19,311 @@ class SkillsManagePage extends StatefulWidget {
 }
 
 class _SkillsManagePageState extends State<SkillsManagePage> {
-  /// 演示开关：仅在没有 providers 时使用。
-  bool _demoReportSkill = true;
-  bool _demoSheetsSkill = true;
+  bool _busy = false;
 
-  @override
-  void initState() {
-    super.initState();
-    widget.providers?.addListener(_onChanged);
-    _seedIfEmpty();
+  bool _here(OxAppProviders app) =>
+      identical(widget.providers, app) &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  Future<void> _perform(Future<void> Function(OxAppProviders) action) async {
+    final app = widget.providers;
+    if (app == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await action(app);
+    } on Exception catch (error) {
+      if (!mounted || !_here(app)) return;
+      final message = switch (error) {
+        FormatException e => e.message,
+        PlatformException e => e.message ?? '系统无法读取所选文件，请重新选择',
+        _ => '技能资料操作失败，请检查文件和存储空间后重试',
+      };
+      OxToast.show(context, message, tone: OxToastTone.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  @override
-  void dispose() {
-    widget.providers?.removeListener(_onChanged);
-    super.dispose();
-  }
-
-  void _onChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// 首次进入时登记两个内置技能，避免空表。
-  void _seedIfEmpty() {
-    final store = widget.providers?.skillStore;
-    if (store == null || store.skills.isNotEmpty) return;
-    store.upsert(
-      const OxSkillEntry(
-        name: 'report-writing',
-        source: OxSkillSource.local,
-        version: 'v1.2',
-        description: '结构化报告与文档写作',
+  Future<void> _import(OxAppProviders app) async {
+    final doc = await OxWorkspaceDocuments.open(extensions: const ['md']);
+    if (doc == null || !mounted || !_here(app)) return;
+    final skill = doc.content.length > 65536
+        ? await compute(OxSkillDocument.parse, doc)
+        : OxSkillDocument.parse(doc);
+    if (!mounted || !_here(app)) return;
+    final previous = app.skillStore.byName(skill.name);
+    final enabled = previous?.enabled ?? true;
+    final accepted = await OxSheet.show<bool>(
+      context,
+      title: '导入技能',
+      bodyHandlesScroll: true,
+      child: _SkillPreview(
+        skill: skill,
+        action: previous == null ? '确认添加' : '确认更新',
+        message: previous == null
+            ? '将保存到本机并启用此技能。'
+            : '更新同名技能，保留当前${enabled ? '启用' : '停用'}状态。',
       ),
     );
-    store.upsert(
-      const OxSkillEntry(
-        name: 'google-sheets',
-        source: OxSkillSource.official,
-        version: 'v2.0',
-        description: '表格读写与公式',
+    if (accepted != true || !mounted || !_here(app)) return;
+    await app.replaceSkill(previous, skill.copyWith(enabled: enabled));
+    if (mounted && _here(app)) {
+      OxToast.show(context, previous == null ? '已添加技能' : '已更新技能');
+    }
+  }
+
+  Future<void> _details(OxAppProviders app, OxSkillEntry skill) async {
+    final remove = await OxSheet.show<bool>(
+      context,
+      title: '技能详情',
+      bodyHandlesScroll: true,
+      child: _SkillPreview(skill: skill, action: '删除技能', deleting: true),
+    );
+    if (remove != true || !mounted || !_here(app)) return;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '删除技能',
+      message: '从本机移除「${skill.name}」的技能记录。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (confirmed && mounted && _here(app)) await app.replaceSkill(skill, null);
+  }
+
+  Widget _list(List<OxSkillEntry> entries) {
+    final t = OxThemeScope.of(context);
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          for (final (index, skill) in entries.indexed)
+            OxListTile(
+              title: skill.name,
+              subtitle: [
+                if (skill.matchesLegacyExample) '与旧版示例资料一致',
+                if (!skill.hasBody) '尚无正文',
+                if (skill.version.isNotEmpty) skill.version,
+                if (skill.description.isNotEmpty) skill.description,
+              ].join(' · '),
+              leading: Icon(
+                skill.hasBody ? Icons.description_outlined : Icons.history,
+                size: 20,
+                color: skill.hasBody && skill.enabled
+                    ? t.colors.accent
+                    : t.colors.contentSecondary,
+              ),
+              showDivider: index + 1 < entries.length,
+              onTap: _busy
+                  ? null
+                  : () => _perform((app) => _details(app, skill)),
+              trailing: skill.hasBody
+                  ? OxSwitch(
+                      value: skill.enabled,
+                      semanticLabel: '启用 ${skill.name}',
+                      onChanged: _busy
+                          ? null
+                          : (enabled) => _perform(
+                              (app) => app.replaceSkill(
+                                skill,
+                                skill.copyWith(enabled: enabled),
+                              ),
+                            ),
+                    )
+                  : null,
+              showChevron: !skill.hasBody,
+            ),
+        ],
       ),
     );
   }
 
-  /// 真实技能列表；没有 providers 时为空。
-  List<OxSkillEntry> get _liveSkills =>
-      widget.providers?.skillStore.skills ?? const <OxSkillEntry>[];
-
-  /// 切换启用状态：真实技能写回存储。
-  void _toggle(String name, bool enabled) {
-    final providers = widget.providers;
-    if (providers != null) {
-      providers.skillStore.setEnabled(name, enabled);
-      providers.persistNow();
-      if (mounted) setState(() {});
-      return;
-    }
-    setState(() {
-      if (name == 'report-writing') _demoReportSkill = enabled;
-      if (name == 'google-sheets') _demoSheetsSkill = enabled;
-    });
+  Widget _page(OxSkillStore? store) {
+    final t = OxThemeScope.of(context);
+    final skills = store?.skills ?? const <OxSkillEntry>[];
+    final documents = skills.where((skill) => skill.hasBody).toList();
+    final legacy = skills.where((skill) => !skill.hasBody).toList();
+    final canImport = store != null && OxWorkspaceDocuments.supported;
+    return OxPageScaffold(
+      title: 'Skills 管理',
+      children: [
+        if (documents.isEmpty)
+          OxCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('尚未导入技能', style: t.typography.cardTitle),
+                SizedBox(height: t.spacing.xs),
+                Text(
+                  canImport ? '选择 SKILL.md，预览名称、说明和正文后添加。' : '当前环境无法打开技能文件。',
+                  style: t.typography.bodyMuted,
+                ),
+                if (canImport) ...[
+                  SizedBox(height: t.spacing.md),
+                  OxButton(
+                    label: '导入 SKILL.md',
+                    icon: Icons.file_open_outlined,
+                    onPressed: _busy ? null : () => _perform(_import),
+                  ),
+                ],
+              ],
+            ),
+          )
+        else ...[
+          Padding(
+            padding: EdgeInsets.only(bottom: t.spacing.xs),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: t.spacing.sm,
+              runSpacing: t.spacing.xs,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('已导入技能', style: t.typography.label),
+                    Text(
+                      '已启用 ${store!.enabledDocuments.length} / ${documents.length}',
+                      style: t.typography.bodyMuted,
+                    ),
+                  ],
+                ),
+                if (canImport)
+                  OxButton(
+                    label: '导入 SKILL.md',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.secondary,
+                    onPressed: _busy ? null : () => _perform(_import),
+                  ),
+              ],
+            ),
+          ),
+          _list(documents),
+        ],
+        if (legacy.isNotEmpty) ...[
+          OxSectionHeader(
+            title: '旧版登记',
+            subtitle: '导入同名 SKILL.md 后可在聊天中选择。',
+            topPadding: t.spacing.md,
+          ),
+          _list(legacy),
+        ],
+      ],
+    );
   }
 
-  IconData _iconForSkill(String name) {
-    final lower = name.toLowerCase();
-    if (lower.contains('report') || lower.contains('doc')) {
-      return Icons.description_outlined;
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.providers;
+    return app == null
+        ? _page(null)
+        : ListenableBuilder(
+            listenable: app,
+            builder: (context, _) => _page(app.skillStore),
+          );
+  }
+}
+
+class _SkillPreview extends StatelessWidget {
+  const _SkillPreview({
+    required this.skill,
+    required this.action,
+    this.message,
+    this.deleting = false,
+  });
+
+  final OxSkillEntry skill;
+  final String action;
+  final String? message;
+  final bool deleting;
+
+  // 长正文按可视范围排版，保留原文全部字符。
+  static const _chunkSize = 4096;
+  int _boundary(int index) {
+    final body = skill.body;
+    final offset = index * _chunkSize;
+    if (offset == 0 || offset >= body.length) {
+      return offset.clamp(0, body.length);
     }
-    if (lower.contains('sheet') || lower.contains('table')) {
-      return Icons.table_chart_outlined;
-    }
-    return Icons.extension_outlined;
+    final nearby = body.substring(offset - 256, offset);
+    final endOfLine = nearby.lastIndexOf('\n');
+    if (endOfLine >= 0) return offset - nearby.length + endOfLine + 1;
+    final next = body.codeUnitAt(offset);
+    return next >= 0xdc00 && next <= 0xdfff ? offset - 1 : offset;
   }
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final sp = t.spacing;
-    final providers = widget.providers;
-    final skills = _liveSkills;
-    final enabledCount = providers == null
-        ? (_demoReportSkill ? 1 : 0) + (_demoSheetsSkill ? 1 : 0)
-        : providers.skillStore.enabledSkills.length;
-    final totalCount = providers == null ? 2 : skills.length;
-
-    return OxPageScaffold(
-      title: 'Skills 管理',
-      subtitle: providers == null
-          ? '工作区能力扩展 · 已安装 2 个技能包'
-          : '工作区能力扩展 · 已安装 ${skills.length} 个',
+    final chunks = (skill.body.length + _chunkSize - 1) ~/ _chunkSize;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '已安装技能包',
-                style: t.typography.label.copyWith(
-                  fontSize: t.typography.sp(12.5, max: 17.2),
-                  fontWeight: FontWeight.w600,
-                  color: c.contentSecondary,
-                ),
-              ),
-            ),
-            Text(
-              '已启用 $enabledCount / $totalCount',
-              style: t.typography.mono.copyWith(
-                fontSize: t.typography.sp(11.5, max: 15.9),
-                fontWeight: FontWeight.w600,
-                color: c.contentSecondary,
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: sp.xs),
-        if (providers == null)
-          // 演示数据：仅在没有 providers 时使用。
-          OxCard(
+        Flexible(
+          child: ListView.builder(
             padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                OxListTile(
-                  leading: Icon(
-                    Icons.description_outlined,
-                    size: 20,
-                    color: _demoReportSkill ? c.accent : c.contentSecondary,
-                  ),
-                  title: 'report-writing',
-                  subtitle: '来源：本地技能目录 · v1.2 · 结构化报告与文档写作',
-                  trailing: OxSwitch(
-                    value: _demoReportSkill,
-                    semanticLabel: 'report-writing',
-                    onChanged: (v) => _toggle('report-writing', v),
-                  ),
-                ),
-                OxListTile(
-                  leading: Icon(
-                    Icons.table_chart_outlined,
-                    size: 20,
-                    color: _demoSheetsSkill ? c.accent : c.contentSecondary,
-                  ),
-                  title: 'google-sheets',
-                  subtitle: '来源：官方扩展 · v2.0 · 表格读写与公式计算',
-                  showDivider: false,
-                  trailing: OxSwitch(
-                    value: _demoSheetsSkill,
-                    semanticLabel: 'google-sheets',
-                    onChanged: (v) => _toggle('google-sheets', v),
-                  ),
-                ),
-              ],
-            ),
-          )
-        else if (skills.isEmpty)
-          OxEmptyState(
-            title: '尚无已安装技能',
-            actionHint: '技能包放入本地技能目录后会自动出现在这里。',
-            actionLabel: '返回',
-            onAction: () => Navigator.of(context).maybePop(),
-          )
-        else
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < skills.length; i++)
-                  OxListTile(
-                    leading: Icon(
-                      _iconForSkill(skills[i].name),
-                      size: 20,
-                      color: skills[i].enabled ? c.accent : c.contentSecondary,
-                    ),
-                    title: skills[i].name,
-                    subtitle: [
-                      '来源：${skills[i].source.label}',
-                      if (skills[i].version.isNotEmpty) skills[i].version,
-                      if (skills[i].description.isNotEmpty)
-                        skills[i].description,
-                    ].join(' · '),
-                    showDivider: i < skills.length - 1,
-                    trailing: OxSwitch(
-                      value: skills[i].enabled,
-                      semanticLabel: skills[i].name,
-                      onChanged: (v) => _toggle(skills[i].name, v),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        SizedBox(height: sp.md),
-        OxCard(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(
-                  Icons.folder_special_outlined,
-                  size: 19,
-                  color: c.contentSecondary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
+            shrinkWrap: chunks <= 1,
+            itemCount: 1 + chunks,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('本地技能目录说明', style: t.typography.cardTitle),
-                    SizedBox(height: sp.xxs),
+                    SelectableText(skill.name, style: t.typography.cardTitle),
+                    if (skill.version.isNotEmpty || deleting)
+                      Text(
+                        [
+                          skill.source.label,
+                          if (skill.version.isNotEmpty) skill.version,
+                        ].join(' · '),
+                        style: t.typography.label,
+                      ),
+                    if (skill.description.isNotEmpty) ...[
+                      SizedBox(height: t.spacing.xs),
+                      SelectableText(
+                        skill.description,
+                        style: t.typography.body,
+                      ),
+                    ],
+                    if (message != null) ...[
+                      SizedBox(height: t.spacing.sm),
+                      Text(message!, style: t.typography.bodyMuted),
+                    ],
+                    SizedBox(height: t.spacing.md),
                     Text(
-                      '技能包保存在本机工作区 skills 目录；启用后仅在会话上下文内按需加载说明与脚本，不自动上传外部目录。',
-                      style: t.typography.bodyMuted,
+                      skill.hasBody ? '技能正文' : '旧版记录尚无正文，可导入同名 SKILL.md。',
+                      style: t.typography.label,
                     ),
+                    SizedBox(height: t.spacing.xs),
                   ],
-                ),
-              ),
-            ],
+                );
+              }
+              final text = skill.body.substring(
+                _boundary(index - 1),
+                _boundary(index),
+              );
+              return SelectableText(text, style: t.typography.body);
+            },
           ),
+        ),
+        SizedBox(height: t.spacing.sm),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: t.spacing.sm,
+          runSpacing: t.spacing.xs,
+          children: [
+            if (!deleting)
+              OxButton(
+                label: '取消',
+                tone: OxButtonTone.ghost,
+                onPressed: () => Navigator.pop(context),
+              ),
+            OxButton(
+              label: action,
+              tone: deleting ? OxButtonTone.danger : OxButtonTone.primary,
+              onPressed: () => Navigator.pop(context, true),
+            ),
+          ],
         ),
       ],
     );

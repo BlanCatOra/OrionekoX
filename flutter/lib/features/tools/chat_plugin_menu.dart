@@ -5,11 +5,16 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_skill_store.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
 
 part 'chat_resource_panel.dart';
+part 'chat_skill_panel.dart';
+
+enum _LocalMenu { skills }
 
 enum _McpSection {
   prompts('MCP 提示词模板'),
@@ -39,7 +44,8 @@ Future<void> showChatPluginMenu(
         (server: server, section: _McpSection.resources),
     ],
   ];
-  if (features.isEmpty) {
+  final hasSkills = providers.skillStore.enabledDocuments.isNotEmpty;
+  if (features.isEmpty && !hasSkills) {
     if (packages.isNotEmpty) await showOperitInputMenu(context, chat, packages);
     return;
   }
@@ -56,7 +62,11 @@ Future<void> showChatPluginMenu(
 
   changes.addListener(checkOwner);
   try {
-    final options = <Object>[...features, ...packages];
+    final options = <Object>[
+      if (hasSkills) _LocalMenu.skills,
+      ...features,
+      ...packages,
+    ];
     final choice = options.length == 1
         ? options.single
         : await OxSheet.show<Object>(
@@ -66,6 +76,12 @@ Future<void> showChatPluginMenu(
               builder: (sheet) => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (hasSkills)
+                    OxListTile(
+                      title: 'Skills',
+                      showChevron: true,
+                      onTap: () => Navigator.pop(sheet, _LocalMenu.skills),
+                    ),
                   for (final feature in features)
                     OxListTile(
                       title: feature.section.label,
@@ -87,6 +103,23 @@ Future<void> showChatPluginMenu(
           );
     checkOwner();
     if (!context.mounted || !valid || choice == null) return;
+    if (choice == _LocalMenu.skills) {
+      await OxSheet.show<void>(
+        context,
+        title: '选择 Skill',
+        bodyHandlesScroll: true,
+        child: _ChatSkillPanel(
+          store: providers.skillStore,
+          changes: changes,
+          current: () {
+            checkOwner();
+            return valid;
+          },
+          append: (text) => appendDraft(session, owner, text),
+        ),
+      );
+      return;
+    }
     if (choice is OxInstalledOperitPackage) {
       await showOperitInputMenu(context, chat, [choice]);
       return;

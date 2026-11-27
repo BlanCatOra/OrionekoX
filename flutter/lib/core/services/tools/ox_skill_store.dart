@@ -23,6 +23,7 @@ class OxSkillEntry {
     required this.source,
     this.version = '',
     this.description = '',
+    this.body = '',
     this.enabled = true,
   });
 
@@ -37,6 +38,21 @@ class OxSkillEntry {
   /// 面向用户的说明。
   final String description;
 
+  /// SKILL.md 中 YAML 文件头之后的 Markdown 正文。
+  final String body;
+
+  static final _text = RegExp(r'\S');
+  bool get hasBody => _text.hasMatch(body);
+
+  /// 仅标记与旧版自动登记完全相符的资料，保留用户可能修改的开关。
+  bool get matchesLegacyExample =>
+      !hasBody &&
+      switch ((name, source, version, description)) {
+        ('report-writing', OxSkillSource.local, 'v1.2', '结构化报告与文档写作') ||
+        ('google-sheets', OxSkillSource.official, 'v2.0', '表格读写与公式') => true,
+        _ => false,
+      };
+
   /// 是否启用。
   final bool enabled;
 
@@ -45,6 +61,7 @@ class OxSkillEntry {
     OxSkillSource? source,
     String? version,
     String? description,
+    String? body,
     bool? enabled,
   }) {
     return OxSkillEntry(
@@ -52,17 +69,19 @@ class OxSkillEntry {
       source: source ?? this.source,
       version: version ?? this.version,
       description: description ?? this.description,
+      body: body ?? this.body,
       enabled: enabled ?? this.enabled,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'name': name,
-        'source': source.name,
-        'version': version,
-        'description': description,
-        'enabled': enabled,
-      };
+    'name': name,
+    'source': source.name,
+    'version': version,
+    'description': description,
+    if (body.isNotEmpty) 'body': body,
+    'enabled': enabled,
+  };
 
   static OxSkillEntry fromJson(Map<String, dynamic> json) {
     return OxSkillEntry(
@@ -70,6 +89,7 @@ class OxSkillEntry {
       source: OxSkillSource.fromKey(json['source']?.toString()),
       version: json['version']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
+      body: json['body'] is String ? json['body'] as String : '',
       enabled: json['enabled'] != false,
     );
   }
@@ -88,6 +108,10 @@ class OxSkillStore {
   /// 已启用的技能。
   List<OxSkillEntry> get enabledSkills =>
       _skills.where((s) => s.enabled).toList(growable: false);
+
+  /// 已启用且具有 Markdown 正文的技能，供聊天选择。
+  List<OxSkillEntry> get enabledDocuments =>
+      _skills.where((s) => s.enabled && s.hasBody).toList(growable: false);
 
   /// 按名称取技能；不存在时为 null。
   OxSkillEntry? byName(String name) {
@@ -119,9 +143,17 @@ class OxSkillStore {
   }
 
   /// 序列化。
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'skills': _skills.map((s) => s.toJson()).toList(),
-      };
+  Map<String, dynamic> toJson({OxSkillEntry? replacing, String? removing}) {
+    return {
+      'skills': [
+        for (final skill in _skills)
+          if (skill.name != removing)
+            (skill.name == replacing?.name ? replacing! : skill).toJson(),
+        if (replacing != null && byName(replacing.name) == null)
+          replacing.toJson(),
+      ],
+    };
+  }
 
   /// 恢复。损坏条目跳过。
   void restore(Map<String, dynamic> json) {

@@ -1279,6 +1279,47 @@ class OxAppProviders extends ChangeNotifier {
   /// 技能存储：已安装技能包与启用状态。
   final OxSkillStore skillStore = OxSkillStore();
 
+  /// 在写盘时核对预览的同名记录，成功后发布导入、开关或删除结果。
+  Future<void> replaceSkill(OxSkillEntry? expected, OxSkillEntry? next) =>
+      _enqueueConfirmedMutation(() async {
+        final name = next?.name ?? expected?.name;
+        if (name == null ||
+            name.trim().isEmpty ||
+            (expected != null && expected.name != name)) {
+          throw const FormatException('技能名称无效');
+        }
+        Map<String, dynamic> stage() {
+          if (_disposed || !identical(skillStore.byName(name), expected)) {
+            throw const FormatException('技能记录已变更，请重新查看');
+          }
+          return skillStore.toJson(
+            replacing: next,
+            removing: next == null ? name : null,
+          );
+        }
+
+        void publish() {
+          if (next == null) {
+            skillStore.remove(name);
+          } else {
+            skillStore.upsert(next);
+          }
+        }
+
+        final disk = persistence;
+        if (disk == null) {
+          stage();
+          publish();
+        } else {
+          await disk.saveSkillsConfirmed(
+            _composeStateMap(),
+            skillsAtCommit: stage,
+            publish: publish,
+          );
+        }
+        if (!_disposed) notifyListeners();
+      });
+
   /// 记忆存储：Markdown 事实源 + 可重建 FTS 索引，按 Agent 隔离。
   late final OxMemoryStore memoryStore = _openMemoryStore();
 

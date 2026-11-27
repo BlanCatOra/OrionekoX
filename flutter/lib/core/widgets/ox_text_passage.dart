@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
+import 'package:orionekox/core/widgets/ox_text_field.dart';
 
 /// 在当前版本的原文中定位匹配。长记录按段阅读，避免一次排版整份正文。
 class OxTextPassage extends StatefulWidget {
@@ -14,17 +15,21 @@ class OxTextPassage extends StatefulWidget {
     required this.query,
     required this.style,
     this.finding = false,
+    this.onSelectedText,
   });
+  static const pageLength = 1600;
+
   final String text, query;
   final TextStyle style;
   final bool finding;
+  final ValueChanged<String?>? onSelectedText;
 
   @override
   State<OxTextPassage> createState() => _OxTextPassageState();
 }
 
 class _OxTextPassageState extends State<OxTextPassage> {
-  static const _length = 1600;
+  static const _length = OxTextPassage.pageLength;
   Match? _match;
   OxTextMatches _matches = OxTextMatches.empty;
   RegExp? _pattern;
@@ -91,6 +96,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
         );
         if (!mounted || !_loading) return;
         if (generation != _revision) continue;
+        widget.onSelectedText?.call(null);
         setState(() {
           _loading = false;
           _matches = matches;
@@ -100,6 +106,11 @@ class _OxTextPassageState extends State<OxTextPassage> {
     } finally {
       _scanning = false;
     }
+  }
+
+  void _navigate(VoidCallback update) {
+    widget.onSelectedText?.call(null);
+    setState(update);
   }
 
   @override
@@ -164,30 +175,102 @@ class _OxTextPassageState extends State<OxTextPassage> {
                 count: count,
                 loading: _loading,
                 onSelected: (index) =>
-                    setState(() => _select(index, keepVisible: true)),
+                    _navigate(() => _select(index, keepVisible: true)),
               ),
             if (paged) ...[
               IconButton(
                 tooltip: '上一段原文',
                 icon: const Icon(Icons.chevron_left),
-                onPressed: _start == 0 ? null : () => setState(() => _page--),
+                onPressed: _start == 0 ? null : () => _navigate(() => _page--),
               ),
               IconButton(
                 tooltip: '下一段原文',
                 icon: const Icon(Icons.chevron_right),
                 onPressed: end == text.length
                     ? null
-                    : () => setState(() => _page++),
+                    : () => _navigate(() => _page++),
               ),
             ],
             if (match != null && _page != 0)
               TextButton(
-                onPressed: () => setState(() => _page = 0),
+                onPressed: () => _navigate(() => _page = 0),
                 child: const Text('定位匹配处'),
               ),
           ],
         ),
-        SelectionArea(child: body),
+        SelectionArea(
+          key: widget.onSelectedText == null
+              ? null
+              : ValueKey((_revision, _start, end)),
+          onSelectionChanged: widget.onSelectedText == null
+              ? null
+              : (content) => widget.onSelectedText!(content?.plainText),
+          child: body,
+        ),
+      ],
+    );
+  }
+}
+
+/// 弹层中选择一段原文，长文本可查找并分段显示。
+class OxExcerptReader extends StatefulWidget {
+  const OxExcerptReader({
+    super.key,
+    required this.text,
+    required this.style,
+    required this.onSelection,
+    required this.searchLabel,
+  });
+
+  final String text, searchLabel;
+  final TextStyle style;
+  final ValueChanged<String?> onSelection;
+
+  @override
+  State<OxExcerptReader> createState() => _OxExcerptReaderState();
+}
+
+class _OxExcerptReaderState extends State<OxExcerptReader> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final long = widget.text.length > OxTextPassage.pageLength;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (long)
+          OxTextField(
+            hint: '查找正文',
+            semanticLabel: widget.searchLabel,
+            showClearButton: true,
+            onChanged: (value) {
+              widget.onSelection(null);
+              setState(() => _query = value.trim());
+            },
+          ),
+        Flexible(
+          child: SingleChildScrollView(
+            child: long
+                ? OxTextPassage(
+                    text: widget.text,
+                    query: _query,
+                    finding: _query.isNotEmpty,
+                    style: widget.style,
+                    onSelectedText: widget.onSelection,
+                  )
+                : SelectableText(
+                    widget.text,
+                    style: widget.style,
+                    onSelectionChanged: (range, _) => widget.onSelection(
+                      range.isValid && !range.isCollapsed
+                          ? range.textInside(widget.text)
+                          : null,
+                    ),
+                  ),
+          ),
+        ),
       ],
     );
   }

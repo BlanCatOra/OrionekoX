@@ -1,10 +1,18 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/tools/ox_skill_document.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/integrations/skills_manage_page.dart';
@@ -27,9 +35,7 @@ void main() {
 
     test('空名不登记', () {
       final store = OxSkillStore();
-      store.upsert(
-        const OxSkillEntry(name: '', source: OxSkillSource.local),
-      );
+      store.upsert(const OxSkillEntry(name: '', source: OxSkillSource.local));
       store.upsert(
         const OxSkillEntry(name: '   ', source: OxSkillSource.local),
       );
@@ -58,9 +64,7 @@ void main() {
 
     test('切换启用状态', () {
       final store = OxSkillStore();
-      store.upsert(
-        const OxSkillEntry(name: 'a', source: OxSkillSource.local),
-      );
+      store.upsert(const OxSkillEntry(name: 'a', source: OxSkillSource.local));
       expect(store.byName('a')!.enabled, isTrue);
       store.setEnabled('a', false);
       expect(store.byName('a')!.enabled, isFalse);
@@ -76,9 +80,7 @@ void main() {
 
     test('enabledSkills 只返回启用的', () {
       final store = OxSkillStore();
-      store.upsert(
-        const OxSkillEntry(name: 'on', source: OxSkillSource.local),
-      );
+      store.upsert(const OxSkillEntry(name: 'on', source: OxSkillSource.local));
       store.upsert(
         const OxSkillEntry(
           name: 'off',
@@ -91,9 +93,7 @@ void main() {
 
     test('移除技能', () {
       final store = OxSkillStore();
-      store.upsert(
-        const OxSkillEntry(name: 'a', source: OxSkillSource.local),
-      );
+      store.upsert(const OxSkillEntry(name: 'a', source: OxSkillSource.local));
       store.remove('a');
       expect(store.skills, isEmpty);
     });
@@ -140,6 +140,102 @@ void main() {
     });
   });
 
+  group('SKILL.md 文件', () {
+    OxSkillEntry parse(String text, {String name = 'SKILL.md'}) =>
+        OxSkillDocument.parse(OxWorkspaceFile(path: name, content: text));
+
+    test('UTF-8 BOM、CRLF、中文名、折行说明和围栏正文保持原样', () {
+      const body = '\r\n  # 航海日志 🌊\r\n```yaml\r\n---\r\n```\r\n';
+      const file =
+          '---\r\nname: 航海-笔记2\r\ndescription: >-\r\n  阅读\r\n  航路\r\n'
+          'metadata:\r\n  version: "1.00"\r\nallowed-tools: Example\r\n---\r\n$body';
+      final input = OxWorkspaceDocuments.decode(
+        'skill.md',
+        OxWorkspaceDocuments.encode(file, bom: true),
+      );
+      final entry = OxSkillDocument.parse(input);
+      expect(entry.name, '航海-笔记2');
+      expect(entry.description, '阅读 航路');
+      expect(entry.version, '1.00');
+      expect(entry.source, OxSkillSource.user);
+      expect(entry.body, body);
+      expect(
+        entry.toJson().keys,
+        unorderedEquals([
+          'name',
+          'source',
+          'description',
+          'version',
+          'body',
+          'enabled',
+        ]),
+      );
+    });
+
+    test('纯数字技能名沿用文件头拼写', () {
+      expect(parse('---\nname: 007\ndescription: 说明\n---\n正文').name, '007');
+    });
+
+    test('普通 Markdown、错文件名、无效 YAML 或正文不能生成待导入记录', () {
+      const valid = '---\nname: shore\ndescription: 说明\n---\n正文';
+      expect(() => parse(valid, name: 'README.md'), throwsFormatException);
+      for (final text in [
+        '# 单篇 Markdown',
+        valid.replaceFirst('\n---\n正文', '\n正文'),
+        valid.replaceFirst('name: shore', 'name: shore\nname: tide'),
+        valid.replaceFirst('name: shore', 'name: [shore]'),
+        valid.replaceFirst('description: 说明', 'description: [说明]'),
+        valid.replaceFirst('description: 说明', 'description: "\\x00"'),
+        valid.replaceFirst('shore', 'Shore'),
+        valid.replaceFirst('shore', 'a--b'),
+        valid.replaceFirst('shore', '-a'),
+        valid.replaceFirst('shore', 's' * 65),
+        valid.replaceFirst('说明', '读' * 1025),
+        valid.replaceFirst('正文', ' \t\r\n'),
+        valid.replaceFirst('正文', '\x00'),
+        valid.replaceFirst('name: shore', '# ${'读' * 24000}\nname: shore'),
+      ]) {
+        expect(() => parse(text), throwsFormatException);
+      }
+    });
+
+    test('历史登记按资料区分示例同名与用户同名，重新导入成为正文条目', () {
+      final store = OxSkillStore()
+        ..restore({
+          'skills': [
+            {
+              'name': 'google-sheets',
+              'version': 'v2.0',
+              'source': 'official',
+              'description': '表格读写与公式',
+              'enabled': false,
+            },
+            {
+              'name': 'report-writing',
+              'version': 'v1.2',
+              'source': 'local',
+              'description': '自己的报告流程',
+              'enabled': true,
+            },
+            {'name': 'personal', 'source': 'user', 'description': '早期自留资料'},
+          ],
+        });
+      expect(store.skills.map((s) => s.matchesLegacyExample), [
+        true,
+        false,
+        false,
+      ]);
+      expect(store.enabledDocuments, isEmpty);
+      expect(store.enabledSkills, hasLength(2));
+      final real = store.byName('google-sheets')!.copyWith(body: '已导入的真实正文');
+      store.upsert(real);
+      expect(real.matchesLegacyExample, isFalse);
+      store.setEnabled(real.name, true);
+      expect(store.enabledDocuments.single.name, 'google-sheets');
+      expect(store.skills, hasLength(3));
+    });
+  });
+
   group('Skill 页接线', () {
     late Directory dir;
     late OxAppProviders providers;
@@ -183,21 +279,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('未传 providers 时保持演示数据', (tester) async {
+    testWidgets('未传 providers 时显示真实空态', (tester) async {
       await pump(tester, const SkillsManagePage());
-      expect(find.text('report-writing'), findsOneWidget);
-      expect(find.text('google-sheets'), findsOneWidget);
+      expect(find.text('尚未导入技能'), findsOneWidget);
+      expect(find.text('google-sheets'), findsNothing);
     });
 
-    testWidgets('空注册表首次进入登记内置技能', (tester) async {
+    testWidgets('空注册表首次进入不创建记录', (tester) async {
       await pump(tester, SkillsManagePage(providers: providers));
-      expect(providers.skillStore.skills, hasLength(2));
-      expect(find.text('report-writing'), findsOneWidget);
+      expect(providers.skillStore.skills, isEmpty);
+      expect(find.text('导入 SKILL.md'), findsOneWidget);
+      expect(find.text('report-writing'), findsNothing);
     });
 
     testWidgets('切换启用状态写回存储', (tester) async {
       providers.skillStore.upsert(
-        const OxSkillEntry(name: 'toggle-me', source: OxSkillSource.local),
+        const OxSkillEntry(
+          name: 'toggle-me',
+          source: OxSkillSource.user,
+          body: '正文',
+        ),
       );
       await pump(tester, SkillsManagePage(providers: providers));
       expect(providers.skillStore.byName('toggle-me')!.enabled, isTrue);
@@ -208,12 +309,123 @@ void main() {
       expect(providers.skillStore.byName('toggle-me')!.enabled, isFalse);
     });
 
+    testWidgets('系统选单、导入预览、同名停用更新、详情与删除确认', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('orionekox/file_picker');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      Object? selection;
+      var reads = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openWorkspaceText');
+        ++reads;
+        if (selection is PlatformException) {
+          throw selection as PlatformException;
+        }
+        return selection;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      void select(String body, String desc) {
+        selection = {
+          'name': 'SKILL.md',
+          'bytes': utf8.encode(
+            '---\nname: tide-notes\ndescription: $desc\n---\n$body',
+          ),
+        };
+      }
+
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text));
+        await tester.pumpAndSettle();
+      }
+
+      await pump(tester, SkillsManagePage(providers: providers));
+      await tap('导入 SKILL.md');
+      expect(providers.skillStore.skills, isEmpty);
+      select('第一版正文\n', '潮汐说明');
+      await tap('导入 SKILL.md');
+      expect(find.text('潮汐说明'), findsOneWidget);
+      expect(find.text('第一版正文\n'), findsOneWidget);
+      expect(providers.skillStore.skills, isEmpty);
+      await tap('取消');
+      expect(providers.skillStore.skills, isEmpty);
+
+      await tap('导入 SKILL.md');
+      await tap('确认添加');
+      expect(providers.skillStore.enabledDocuments.single.body, '第一版正文\n');
+      await tester.tap(find.byType(OxSwitch));
+      await tester.pumpAndSettle();
+      expect(providers.skillStore.enabledDocuments, isEmpty);
+
+      select('第二版正文\n', '新版说明');
+      await tap('导入 SKILL.md');
+      expect(find.text('更新同名技能，保留当前停用状态。'), findsOneWidget);
+      await tap('取消');
+      expect(providers.skillStore.byName('tide-notes')!.body, '第一版正文\n');
+      await tap('导入 SKILL.md');
+      await tap('确认更新');
+      final entry = providers.skillStore.skills.single;
+      expect(entry.enabled, isFalse);
+      expect(entry.body, '第二版正文\n');
+      expect(reads, 5);
+
+      final cold = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+      );
+      addTearDown(cold.dispose);
+      cold.restoreFromDisk();
+      expect(cold.skillStore.skills.single.toJson(), entry.toJson());
+
+      final before = File('${dir.path}/state.json').readAsStringSync();
+      selection = {
+        'name': 'SKILL.md',
+        'bytes': utf8.encode('# 只有 Markdown 正文'),
+      };
+      await tap('导入 SKILL.md');
+      expect(find.textContaining('填写 name 和 description'), findsOneWidget);
+      expect(File('${dir.path}/state.json').readAsStringSync(), before);
+      selection = PlatformException(code: 'DENIED', message: '没有读取权限');
+      await tap('导入 SKILL.md');
+      expect(providers.skillStore.skills.single, same(entry));
+      await tap('tide-notes');
+      expect(find.text('第二版正文\n'), findsOneWidget);
+      await tap('删除技能');
+      await tap('取消');
+      expect(providers.skillStore.skills.single, same(entry));
+      await tap('tide-notes');
+      await tap('删除技能');
+      await tap('删除');
+      expect(providers.skillStore.skills, isEmpty);
+      cold.restoreFromDisk();
+      expect(cold.skillStore.skills, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      await pump(tester, SkillsManagePage(providers: providers));
-      expect(tester.takeException(), isNull);
+      providers.skillStore.upsert(
+        const OxSkillEntry(
+          name: 'long-name-for-reading',
+          source: OxSkillSource.user,
+          description: '窄屏技能正文，查看完整说明',
+          body: '# 标题\n完整正文。',
+        ),
+      );
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: SkillsManagePage(providers: providers),
+          ),
+        ),
+      );
+      await tester.tap(find.text('long-name-for-reading'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除技能'), findsOneWidget);
     });
   });
 
@@ -226,6 +438,60 @@ void main() {
 
     tearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    test('两个不同名字并发添加；过时的更新和删除保留较新正文', () async {
+      final app = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+      );
+      addTearDown(app.dispose);
+      const first = OxSkillEntry(
+        name: 'first',
+        source: OxSkillSource.user,
+        body: '一',
+      );
+      const other = OxSkillEntry(
+        name: 'other',
+        source: OxSkillSource.user,
+        body: '另一项',
+      );
+      await Future.wait([
+        app.replaceSkill(null, first),
+        app.replaceSkill(null, other),
+      ]);
+      final newer = first.copyWith(body: '二');
+      await app.replaceSkill(first, newer);
+      await expectLater(app.replaceSkill(first, null), throwsFormatException);
+      await expectLater(app.replaceSkill(null, first), throwsFormatException);
+      final cold = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+      );
+      addTearDown(cold.dispose);
+      cold.restoreFromDisk();
+      expect(cold.skillStore.enabledDocuments.map((e) => e.body), ['二', '另一项']);
+    });
+
+    test('写盘失败时保留原条目', () async {
+      final blocked = File('${dir.path}/regular-file')
+        ..writeAsStringSync('原文件');
+      final app = OxAppProviders(
+        persistence: OxPersistenceService(
+          filePath: '${blocked.path}/state.json',
+        ),
+      );
+      addTearDown(app.dispose);
+      const old = OxSkillEntry(
+        name: 'chart',
+        source: OxSkillSource.user,
+        body: '已存正文',
+      );
+      app.skillStore.upsert(old);
+      await expectLater(
+        app.replaceSkill(old, null),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(app.skillStore.byName(old.name), same(old));
+      expect(blocked.readAsStringSync(), '原文件');
     });
 
     test('重启后恢复技能与启用状态', () async {

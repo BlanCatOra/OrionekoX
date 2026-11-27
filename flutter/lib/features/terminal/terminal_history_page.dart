@@ -4,12 +4,13 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class TerminalHistoryPage extends StatefulWidget {
   const TerminalHistoryPage({super.key, this.providers, this.onShareScreen});
 
-  final ValueChanged<OxTerminalHistoryEntry>? onShareScreen;
+  final void Function(OxTerminalHistoryEntry entry, String text)? onShareScreen;
 
   /// 全局状态容器；传入后显示真实终端历史。
   final OxAppProviders? providers;
@@ -59,11 +60,14 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
 
   Future<void> _openEntry(OxTerminalHistoryEntry entry) async {
     final t = OxThemeScope.of(context);
-    final share = await OxSheet.show<bool>(
+    String? excerpt;
+    final share = await OxSheet.show<String>(
       context,
       title: entry.isScreen ? '终端画面' : '输出回放',
-      child: Builder(
-        builder: (sheet) => Column(
+      bodyHandlesScroll: true,
+      child: StatefulBuilder(
+        builder: (sheet, update) => Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
@@ -71,29 +75,43 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               style: t.typography.cardTitle,
             ),
             SizedBox(height: t.spacing.sm),
-            Container(
-              padding: EdgeInsets.all(t.spacing.sm),
-              decoration: BoxDecoration(
-                color: t.colors.surfaceMuted.withValues(alpha: 0.72),
-                borderRadius: t.radius.controlBorderRadius,
-              ),
-              child: SelectableText(
-                entry.output.isEmpty ? '（无输出）' : entry.output,
-                style: t.typography.mono,
+            Flexible(
+              child: Container(
+                padding: EdgeInsets.all(t.spacing.sm),
+                decoration: BoxDecoration(
+                  color: t.colors.surfaceMuted.withValues(alpha: 0.72),
+                  borderRadius: t.radius.controlBorderRadius,
+                ),
+                child: entry.output.isEmpty
+                    ? Text('（无输出）', style: t.typography.mono)
+                    : OxExcerptReader(
+                        text: entry.output,
+                        style: t.typography.mono,
+                        searchLabel: '查找终端输出',
+                        onSelection: (text) {
+                          if (sheet.mounted &&
+                              entry.isScreen &&
+                              excerpt != text)
+                            update(() => excerpt = text);
+                        },
+                      ),
               ),
             ),
             SizedBox(height: t.spacing.md),
             if (entry.isScreen && widget.onShareScreen != null) ...[
               OxButton(
-                label: '加入聊天草稿',
+                label: excerpt == null ? '加入聊天草稿' : '将选区加入草稿',
                 icon: Icons.chat_bubble_outline_rounded,
                 expanded: true,
-                onPressed: () => Navigator.of(sheet).pop(true),
+                onPressed: () =>
+                    Navigator.of(sheet).pop(excerpt ?? entry.output),
               ),
               SizedBox(height: t.spacing.xs),
             ],
             OxButton(
-              label: entry.isScreen ? '复制画面' : '复制命令',
+              label: entry.isScreen
+                  ? (excerpt == null ? '复制画面' : '复制选区')
+                  : '复制命令',
               icon: Icons.copy_rounded,
               tone: OxButtonTone.secondary,
               expanded: true,
@@ -101,7 +119,9 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
                 try {
                   await Clipboard.setData(
                     ClipboardData(
-                      text: entry.isScreen ? entry.output : entry.command,
+                      text: entry.isScreen
+                          ? excerpt ?? entry.output
+                          : entry.command,
                     ),
                   );
                 } on PlatformException {
@@ -117,7 +137,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
         ),
       ),
     );
-    if (mounted && share == true) widget.onShareScreen?.call(entry);
+    if (mounted && share != null) widget.onShareScreen?.call(entry, share);
   }
 
   Widget _entryRow(OxTerminalHistoryEntry entry, bool divider) {

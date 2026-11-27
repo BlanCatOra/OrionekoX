@@ -306,6 +306,16 @@ class OxPersistenceService {
     publish: publish,
   );
 
+  Future<void> saveSkillsConfirmed(
+    Map<String, dynamic> state, {
+    required Map<String, dynamic> Function() skillsAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    liveField: (key: 'skillStore', value: skillsAtCommit),
+    publish: publish,
+  );
+
   Future<void> saveWorkspaceConfirmed(
     Map<String, dynamic> state, {
     required Map<String, dynamic> Function() workspaceAtCommit,

@@ -800,7 +800,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             .where((tool) => tool.source == OxToolSource.mcp)
             .toList() ??
         const <OxToolSpec>[];
-    final skillCount = widget.providers?.skillStore.skills.length ?? 0;
+    final skillCount =
+        providers?.skillStore.skills.where((skill) => skill.hasBody).length ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

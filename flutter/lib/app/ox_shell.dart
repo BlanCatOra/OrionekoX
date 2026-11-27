@@ -768,7 +768,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     return result?.keepFile == true;
   }
 
-  Future<void> _shareTerminalScreen(OxTerminalHistoryEntry entry) async {
+  Future<void> _shareTerminalScreen(OxTerminalHistoryEntry entry, String text) async {
     final target = await chooseOxDraftDestination(context, _chatRuntime);
     if (!mounted || target == null) return;
     if (!widget.providers.terminalHistory.entries.any((record) => record.id == entry.id && record.output == entry.output && record.isScreen)) {
@@ -777,7 +777,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     final id = target.session.id;
     final error = _chatRuntime.appendLocalText(
-      session: target.session, agent: target.agent, text: entry.output,
+      session: target.session, agent: target.agent, text: text,
       visibleDraft: _chatPageKey.currentState?.visibleDraft(id),
     );
     if (error != null) {
@@ -2024,7 +2024,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             final hasMcpPlugins = widget.providers.currentAgentId == owner &&
                 (widget.providers.mcpChatTools.promptServers(owner).isNotEmpty ||
                     widget.providers.mcpChatTools.resourceServers(owner).isNotEmpty);
-            if (!hasMcpPlugins && archives.isEmpty) return const SizedBox.shrink();
+            final hasSkills = widget.providers.skillStore.enabledDocuments.isNotEmpty;
+            if (!hasMcpPlugins && !hasSkills && archives.isEmpty) return const SizedBox.shrink();
             return _popoverMenuItem(t, '聊天插件', '', itemFg, () {
               showChatPluginMenu(context, _chatRuntime, archives, (session, agent, text) {
                 final page = _chatPageKey.currentState;
