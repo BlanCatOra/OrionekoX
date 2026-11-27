@@ -1417,6 +1417,34 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertEqual(self.bridge.uploaded(self.bridge.registry.get(sid), key)["path"], str(flat))
         self.assertFalse((flat.parent / key).exists())
 
+    def test_model_catalog_checks_auth_and_project_before_starting_cli(self):
+        route = "/v1/backends/codex/models"
+        with mock.patch.object(bridge, "backend_models", return_value=[{"id": "sample", "label": "Sample"}]) as lookup:
+            for token, cwd, status in [("wrong", "", 401), (self.token, "/", 400)]:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.request("POST", route, {"cwd": cwd}, token=token)
+                self.assertEqual(error.exception.code, status)
+                error.exception.close()
+            lookup.assert_not_called()
+            code, reply = self.request("POST", route, {"cwd": self.tmp.name})
+            self.assertEqual(code, 200)
+            self.assertEqual(reply, {"ok": True, "backend": "codex", "models": [{"id": "sample", "label": "Sample"}]})
+            lookup.assert_called_once_with("codex", str(Path(self.tmp.name).resolve()))
+
+    def test_codex_catalog_uses_model_id_and_paginates_without_opening_threads(self):
+        with mock.patch.object(bridge.shutil, "which", return_value="/cli"), \
+                mock.patch.object(bridge, "CodexConnection") as client:
+            rpc = client.return_value
+            rpc.call.side_effect = [{"data": [{"id": "picker-id", "model": "chat-id", "displayName": "Chat"},
+                                              {"model": "hidden", "hidden": True}], "nextCursor": "more"},
+                                    {"data": [{"model": "chat-id"}, {"id": "second"}], "nextCursor": None}]
+            rows = bridge.backend_models("codex", self.tmp.name)
+            self.assertEqual(rows, [{"id": "chat-id", "label": "Chat"}, {"id": "second", "label": "second"}])
+            self.assertEqual([call.args[0] for call in rpc.call.call_args_list], ["model/list", "model/list"])
+            self.assertEqual(rpc.call.call_args_list[1].args[1]["cursor"], "more")
+            rpc.open_thread.assert_not_called()
+            rpc.close.assert_called_once()
+
     def test_installed_backends_require_auth_and_only_list_executables(self):
         with mock.patch.object(bridge, "installed_backends") as inventory:
             for auth in ("", "Bearer wrong"):
@@ -2182,8 +2210,9 @@ class HarnessRegistryTest(unittest.TestCase):
         self.assertTrue(testing["fake"]["found"])
         self.assertEqual(normal["agy"]["protocolVersion"], str(bridge.PROTOCOL_VERSION))
         self.assertEqual(normal["agy"]["capabilities"], {
-            "compact": False, "resume": True, "nonTextEvents": True,
+            "compact": False, "resume": True, "nonTextEvents": True, "interactivePermissions": True,
         })
+        self.assertFalse(normal["opencode"]["capabilities"]["interactivePermissions"])
 
     def test_compact_returns_explicit_unsupported(self):
         # 新 harness 没有原生 compact，必须返回明确「不支持」而不是假成功

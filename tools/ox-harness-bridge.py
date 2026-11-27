@@ -5,6 +5,7 @@ The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
     GET    /v1/backends                 installed CLI identifiers from PATH
+    POST   /v1/backends/<id>/models     project model catalog for {cwd}
     GET    /v1/health                   optional X-Ox-Health-Harness selects one backend
     POST   /v1/sessions                 {harness, cwd, model, agent, system}
     GET    /v1/sessions/<id>
@@ -60,7 +61,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.14"
+BRIDGE_VERSION = "0.61.15"
 PROTOCOL_VERSION = 1
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
@@ -1927,11 +1928,14 @@ class CodexConnection(StdioRpcConnection):
         super().__init__([binary, "app-server", "--listen", "stdio://"], cwd, timeout,
                          jsonrpc=False, on_idle=on_idle)
 
-    def open_thread(self, sess: Session) -> str:
+    def initialize(self):
         self.call("initialize", {
             "clientInfo": {"name": "orionekox", "title": "OrionekoX", "version": BRIDGE_VERSION},
         })
         self.send({"method": "initialized", "params": {}})
+
+    def open_thread(self, sess: Session) -> str:
+        self.initialize()
         params = {"cwd": sess.cwd, "approvalPolicy": "on-request", "sandbox": "workspace-write"}
         if sess.model:
             params["model"] = sess.model
@@ -2369,6 +2373,77 @@ def installed_backends() -> list[str]:
     return installed
 
 
+def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
+    if harness not in ("opencode", "codex"):
+        raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
+    binary = shutil.which(harness)
+    if not binary:
+        raise SessionOperationError(409, "missing_cli", "CLI is not installed")
+    models = {}
+
+    def add(model, label):
+        if not isinstance(model, str) or not 0 < len(model) <= 200 or not model.isprintable():
+            raise ValueError("invalid CLI model identifier")
+        if not isinstance(label, str) or not label.isprintable() or len(label) > 200:
+            label = model
+        models.setdefault(model, label)
+        if len(models) > 4096:
+            raise ValueError("CLI model catalog is too large")
+
+    if harness == "codex":
+        connection = CodexConnection(binary, cwd, timeout)
+        try:
+            connection.initialize()
+            params = {"limit": 100, "includeHidden": False}
+            seen_cursors = set()
+            while True:
+                page = connection.call("model/list", params)
+                if not isinstance(page.get("data"), list):
+                    raise ValueError("invalid Codex model list")
+                for item in page["data"]:
+                    if not isinstance(item, dict):
+                        raise ValueError("invalid Codex model entry")
+                    if not item.get("hidden"):
+                        add(item.get("model") or item.get("id"), item.get("displayName"))
+                cursor = page.get("nextCursor")
+                if cursor is None:
+                    break
+                if not isinstance(cursor, str) or not cursor or cursor in seen_cursors or len(seen_cursors) >= 64:
+                    raise ValueError("invalid Codex model cursor")
+                seen_cursors.add(cursor)
+                params["cursor"] = cursor
+        finally:
+            connection.close()
+    else:
+        deadline = time.monotonic() + timeout
+
+        def output(arguments):
+            proc = subprocess.Popen([binary, "models", *arguments], cwd=cwd,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True,
+                                    env={**os.environ, "NO_COLOR": "1"})
+            data = bytearray()
+            try:
+                for stdout, chunk in process_output(proc, deadline - time.monotonic(), None):
+                    if stdout:
+                        data.extend(chunk)
+                        if len(data) > 1024 * 1024:
+                            raise ValueError("OpenCode model catalog is too large")
+                if proc.wait() != 0:
+                    raise ValueError("OpenCode could not list models")
+            finally:
+                close_cli_process(proc)
+            return data.decode("utf-8")
+
+        # OpenCode 2 can read the project in a private process. OpenCode 1 uses the plain command.
+        standalone = "--standalone" in output(["--help"])
+        for line in output(["--standalone"] if standalone else []).splitlines():
+            model = line.strip()
+            if re.fullmatch(r"[^/\s]+/\S+", model):
+                add(model, model)
+    return [{"id": model, "label": label} for model, label in models.items()]
+
+
 def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False) -> dict:
     out = {}
     for harness in HARNESSES:
@@ -2541,6 +2616,7 @@ class TurnReplay:
 
 class Bridge:
     def __init__(self, args):
+        self.catalog_slots = threading.BoundedSemaphore(2)
         self.args = args
         self.registry = Registry(Path(args.state_dir) / "sessions.json")
         self.started = time.time()
@@ -3662,6 +3738,25 @@ class Handler(BaseHTTPRequestHandler):
             if watch:
                 self.read_body(1024)
                 self.send_json(200, self.bridge.issue_watch(*watch.groups()))
+                return
+            catalog = re.fullmatch(r"/v1/backends/([a-z]+)/models", self.path)
+            if catalog:
+                body = self.read_body(8192)
+                cwd = body.get("cwd", "")
+                if not isinstance(cwd, str):
+                    raise ValueError("invalid working directory")
+                cwd = self.bridge.check_cwd(cwd)
+                if not self.bridge.catalog_slots.acquire(blocking=False):
+                    raise SessionOperationError(429, "catalog_busy", "model catalog is busy")
+                try:
+                    models = backend_models(catalog[1], cwd)
+                except TimeoutError:
+                    raise SessionOperationError(504, "catalog_timeout", "CLI model lookup timed out")
+                except (OSError, EOFError, ValueError):
+                    raise SessionOperationError(502, "catalog_error", "CLI could not provide its model catalog")
+                finally:
+                    self.bridge.catalog_slots.release()
+                self.send_json(200, {"ok": True, "backend": catalog[1], "models": models})
                 return
             if self.path == "/v1/watch":
                 body = self.read_body(1024)

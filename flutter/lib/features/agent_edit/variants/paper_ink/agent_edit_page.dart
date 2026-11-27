@@ -106,83 +106,11 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
   }
 
   Future<void> _openModelPicker() async {
-    final models = _resolvedModels;
-    final model = await OxSheet.show<String>(
+    final model = await showOxModelPicker(
       context,
       title: '选择默认模型',
-      child: OxModalControllers(
-        create: () => [TextEditingController()],
-        builder: (ctx, controllers) {
-          final t = OxThemeScope.of(ctx);
-          final search = controllers.single;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OxTextField(
-                hint: '搜索模型',
-                controller: search,
-                prefixIcon: Icons.search_rounded,
-                showClearButton: true,
-                textInputAction: TextInputAction.search,
-              ),
-              SizedBox(height: t.spacing.sm),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: search,
-                builder: (context, value, _) {
-                  final query = value.text.trim().toLowerCase();
-                  final matches = models.where((m) {
-                    final label = m.isEmpty ? '跟随默认' : m;
-                    return label.toLowerCase().contains(query);
-                  }).toList();
-                  if (matches.isEmpty) {
-                    return Semantics(
-                      liveRegion: true,
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: t.spacing.md),
-                        child: Text('没有匹配的模型', style: t.typography.bodyMuted),
-                      ),
-                    );
-                  }
-                  return ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: (MediaQuery.sizeOf(context).height * .42)
-                          .clamp(96.0, 360.0),
-                    ),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: ListView.builder(
-                        key: ValueKey(query),
-                        padding: EdgeInsets.zero,
-                        shrinkWrap: true,
-                        primary: false,
-                        itemCount: matches.length,
-                        itemBuilder: (context, index) {
-                          final item = matches[index];
-                          final selected = item == _selectedModel;
-                          return ListTile(
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: t.spacing.sm,
-                            ),
-                            selected: selected,
-                            selectedColor: t.colors.accentInk,
-                            selectedTileColor: t.colors.surfaceTinted,
-                            title: Text(item.isEmpty ? '跟随默认' : item),
-                            trailing: selected
-                                ? const Icon(Icons.check_rounded)
-                                : null,
-                            onTap: () => Navigator.of(context).pop(item),
-                          );
-                        },
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+      models: {for (final id in _resolvedModels) id: id.isEmpty ? '跟随默认' : id},
+      selectedId: _selectedModel,
     );
     if (mounted && model != null) setState(() => _selectedModel = model);
   }

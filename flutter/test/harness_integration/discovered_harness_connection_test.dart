@@ -27,6 +27,17 @@ class _Discovery extends OxDeviceDiscoveryService {
 
 class _Transport extends OxHarnessTransport {
   final probes = <OxHarnessConnectionConfig>[];
+  final catalogs = <({OxHarnessConnectionConfig config, OxHarnessCall call,
+      Completer<Map<String, String>?> reply})>[];
+
+  @override
+  Future<Map<String, String>?> modelCatalog(OxHarnessConnectionConfig config,
+      {required OxHarnessCall call}) {
+    final reply = Completer<Map<String, String>?>();
+    catalogs.add((config: config, call: call, reply: reply));
+    return reply.future;
+  }
+
   final inventories =
       <
         ({
@@ -129,6 +140,47 @@ void main() {
 
   String textOf(WidgetTester tester, String label) =>
       tester.widget<OxTextField>(field(label)).controller!.text;
+
+  testWidgets('按当前主机与工作目录检索模型，选择后保存实际 ID', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '从主机选择模型');
+    final old = transport.catalogs.single;
+    await enter(tester, '工作目录', '/workspace/notes');
+    expect(old.call.isCancelled, isTrue);
+    old.reply.complete({'old': '旧目录模型'});
+    await tester.pumpAndSettle();
+    expect(find.text('主机模型'), findsNothing);
+    await tap(tester, '从主机选择模型');
+    final request = transport.catalogs.last;
+    expect((request.config.harness, request.config.cwd), ('codex', '/workspace/notes'));
+    request.reply.complete({'first': 'Small', 'second': 'Large'});
+    await tester.pumpAndSettle();
+    final search = find.descendant(
+      of: find.byWidgetPredicate((widget) => widget is OxTextField && widget.hint == '搜索模型'),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, 'eConD');
+    await tester.pumpAndSettle();
+    expect(find.text('Small'), findsNothing);
+    await tap(tester, 'Large');
+    expect(textOf(tester, '指定模型 (model)'), 'second');
+    expect(providers.agents.firstWhere((a) => a.id == _agent.id).harnessModel, 'previous-model');
+    await tap(tester, '保存');
+    expect(providers.agents.firstWhere((a) => a.id == _agent.id).harnessModel, 'second');
+  });
+
+  testWidgets('旧主机与空清单保留已填模型并可重试', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await tap(tester, '从主机选择模型');
+    transport.catalogs.last.reply.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('手动填写模型'), findsOneWidget);
+    await tap(tester, '从主机选择模型');
+    transport.catalogs.last.reply.complete({});
+    await tester.pumpAndSettle();
+    expect(find.textContaining('清单为空'), findsOneWidget);
+    expect(textOf(tester, '指定模型 (model)'), 'previous-model');
+  });
 
   for (final legacy in [false, true]) {
     testWidgets('${legacy ? '跨端' : '设备'}页选择发现的 IPv6 主机后显式测试并保存', (

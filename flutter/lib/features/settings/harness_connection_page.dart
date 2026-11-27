@@ -61,6 +61,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   late bool _localContainer;
   late bool _editingHost;
   OxHarnessCall? _backendRequest;
+  OxHarnessCall? _modelRequest;
+  String? _modelMessage;
   List<String>? _installedBackends;
   String? _backendMessage;
   bool _manualBackends = false;
@@ -184,6 +186,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   @override
   void dispose() {
     _backendRequest?.cancel();
+    _modelRequest?.cancel();
     widget.providers.removeListener(_checkTarget);
     _endpointCtrl.dispose();
     _tokenCtrl.dispose();
@@ -254,7 +257,45 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       _backendRequest == null &&
       (_localContainer || _credentialOrigin != null);
 
+  void _clearModels() {
+    _modelRequest?.cancel();
+    _modelRequest = null;
+    _modelMessage = null;
+  }
+
+  Future<void> _pickHostModel() async {
+    if (_modelRequest != null || !_canReadBackends || !_backendSelected) return;
+    final call = OxHarnessCall();
+    final config = _buildDraftConnectionConfig();
+    bool current() => mounted && !call.isCancelled && identical(_modelRequest, call) &&
+        ModalRoute.of(context)?.isCurrent != false && !_targetUnavailable;
+    setState(() {
+      _modelRequest = call;
+      _modelMessage = null;
+    });
+    try {
+      final models = await widget.providers.harnessService.modelCatalog(config, call: call);
+      if (!current()) return;
+      if (models == null || models.isEmpty) {
+        setState(() => _modelMessage = models == null
+            ? '此版本的 Host 支持手动填写模型。'
+            : 'CLI 返回的模型清单为空。');
+        return;
+      }
+      final selected = await showOxModelPicker(
+        context, title: '主机模型', selectedId: _modelCtrl.text.trim(),
+        models: {'': '跟随默认', ...models},
+      );
+      if (selected != null && current()) _modelCtrl.text = selected;
+    } on OxHarnessException catch (error) {
+      if (current()) setState(() => _modelMessage = error.message);
+    } finally {
+      if (mounted && identical(_modelRequest, call)) setState(() => _modelRequest = null);
+    }
+  }
+
   void _clearBackendList() {
+    _clearModels();
     _hostRevision++;
     _backendRequest?.cancel();
     _backendRequest = null;
@@ -537,7 +578,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                   OxSegmentItem(value: id, label: _backendDisplayName(id)),
               ],
               selectedValue: _harness,
-              onChanged: (id) => setState(() => _harness = id),
+              onChanged: (id) => setState(() {
+                if (_harness != id) _clearModels();
+                _harness = id;
+              }),
             ),
           ],
         ],
@@ -792,7 +836,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             hint: '/workspace/project',
             controller: _cwdCtrl,
             mono: true,
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => setState(_clearModels),
           ),
           SizedBox(height: sp.sm),
           OxTextField(
@@ -800,8 +844,21 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             hint: '留空使用后端默认模型',
             controller: _modelCtrl,
             mono: true,
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => setState(_clearModels),
           ),
+          if (_harness == 'opencode' || _harness == 'codex')
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: OxButton(
+                label: _modelRequest == null ? '从主机选择模型' : '正在读取模型',
+                icon: Icons.manage_search_rounded, tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: _modelRequest == null && _canReadBackends && _backendSelected
+                    ? _pickHostModel : null,
+              ),
+            ),
+          if (_modelMessage != null)
+            Semantics(liveRegion: true, child: Text(_modelMessage!, style: t.typography.bodyMuted)),
           SizedBox(height: sp.sm),
           OxTextField(
             label: '目标 Agent 名称',

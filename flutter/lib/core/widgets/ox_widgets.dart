@@ -9,6 +9,7 @@ export 'ox_icon_button.dart';
 export 'ox_icons.dart';
 export 'ox_keyboard_geometry.dart';
 export 'ox_list_tile.dart';
+export 'ox_model_picker.dart';
 export 'ox_page_route.dart';
 export 'ox_page_scaffold.dart' show OxTopBarBackAction;
 export 'ox_parameter_slider.dart';

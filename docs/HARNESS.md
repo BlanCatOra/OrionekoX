@@ -4,6 +4,8 @@
 
 Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。
 
+在 OpenCode 或 Codex 的「运行参数」中，可以填写工作目录，再点「从主机选择模型」。按名称或模型 ID 搜索，选择后点「保存」。选择「跟随默认」会清空指定模型。Host 读取该目录中 CLI 提供的清单，OpenCode 使用 `opencode models`，Codex 使用 App Server 的 `model/list`。模型的实际可用性取决于 CLI 的账号和 Provider 配置。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
 ## 本机 Ubuntu
 
 在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。

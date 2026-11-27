@@ -164,6 +164,62 @@ class OxHarnessTransport {
     }
   }
 
+  Future<Map<String, String>?> modelCatalog(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) async {
+    if (config.harness != 'opencode' && config.harness != 'codex') return null;
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client, config, '/v1/backends/${config.harness}/models', 'POST',
+        healthReadTimeout, call: call, followRedirects: false,
+        body: {'cwd': config.cwd},
+      );
+      final status = response.statusCode;
+      if (status == 404 || status == 405 || status == 501) return null;
+      if (status != 200) {
+        final reason = switch (status) {
+          400 => '请检查工作目录及主机允许的路径。',
+          401 || 403 => '请检查主机鉴权设置。',
+          409 => '请先在主机安装所选 CLI。',
+          429 => '主机正在读取其他模型清单，请稍后重试。',
+          504 => 'CLI 读取模型超时。',
+          _ => '请在主机检查所选 CLI 的模型配置。',
+        };
+        throw OxHarnessException('模型清单读取失败（HTTP $status）。$reason');
+      }
+      final body = jsonDecode(await _readAll(response, healthReadTimeout,
+          call: call, maxBytes: 8 * 1024 * 1024));
+      if (body is! Map || body['ok'] != true ||
+          body['backend'] != config.harness || body['models'] is! List) {
+        throw const FormatException();
+      }
+      final rows = body['models'] as List;
+      if (rows.length > 4096) throw const FormatException();
+      final models = <String, String>{};
+      for (final row in rows) {
+        if (row is! Map) throw const FormatException();
+        final id = row['id'];
+        final label = row['label'];
+        if (id is! String || id.isEmpty || id.length > 400 ||
+            label is! String || label.isEmpty || label.length > 400) {
+          throw const FormatException();
+        }
+        models.putIfAbsent(id, () => label);
+      }
+      return models;
+    } on OxHarnessException {
+      rethrow;
+    } on FormatException {
+      throw OxHarnessException('主机返回的模型清单格式无效。');
+    } catch (error) {
+      throw OxHarnessException(_describe(error));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// 探测桥接，并把这次握手实际谈成的能力一起交回。
   Future<OxHarnessHealthResult> health(
     OxHarnessConnectionConfig config, {
@@ -1304,6 +1360,7 @@ class OxHarnessTransport {
     HttpClientResponse response,
     Duration readTimeout, {
     OxHarnessCall? call,
+    int maxBytes = _maxBodyBytes,
   }) async {
     final buffer = BytesBuilder(copy: false);
     await _readStream(
@@ -1312,7 +1369,7 @@ class OxHarnessTransport {
       call: call,
       onChunk: (chunk) {
         buffer.add(chunk);
-        return buffer.length <= _maxBodyBytes;
+        return buffer.length <= maxBytes;
       },
     );
     return utf8.decode(buffer.takeBytes(), allowMalformed: true);

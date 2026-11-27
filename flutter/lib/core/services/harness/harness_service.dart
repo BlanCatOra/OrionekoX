@@ -106,6 +106,11 @@ class OxHarnessService {
 
   final _pendingHealth = <String, Future<OxHarnessHealthResult>>{};
 
+  Future<Map<String, String>?> modelCatalog(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) => _transport.modelCatalog(config, call: call);
+
   Future<List<String>?> installedBackends(
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,
