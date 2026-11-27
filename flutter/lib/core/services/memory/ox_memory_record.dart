@@ -111,6 +111,23 @@ class OxMemoryRecord {
     this.javaSource,
   });
 
+  /// 按更新时间排列。同一时刻的记录保留传入顺序，缺少时间的列在最后。
+  static List<OxMemoryRecord> newestFirst(Iterable<OxMemoryRecord> records) {
+    final dated = [
+      for (final (index, record) in records.indexed)
+        (record: record, time: DateTime.tryParse(record.updatedAt), index: index),
+    ];
+    dated.sort((a, b) {
+      final first = a.time;
+      final second = b.time;
+      if (first == null && second != null) return 1;
+      if (first != null && second == null) return -1;
+      final order = second?.compareTo(first!) ?? 0;
+      return order == 0 ? a.index.compareTo(b.index) : order;
+    });
+    return [for (final row in dated) row.record];
+  }
+
   /// 稳定标识；同一 id + layer 视为同一条记录。
   final String id;
 

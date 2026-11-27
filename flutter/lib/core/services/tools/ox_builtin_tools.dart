@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -18,7 +19,7 @@ abstract final class OxBuiltinTools {
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxToolSpec(
       name: 'memory_search',
-      description: '按当前索引检索本 Agent 的记忆。结果含记录标识及匹配方式，语义候选附余弦相似度，请核对原文是否支持所问事实。',
+      description: '搜索当前 Agent 的记忆。用结果的 id 和 layer 分页核对原文。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -31,6 +32,19 @@ abstract final class OxBuiltinTools {
           'limit': <String, dynamic>{
             'type': 'integer',
             'description': '最多返回条数，默认 10',
+          },
+          'record_id': <String, dynamic>{
+            'type': 'string',
+            'description': '读取原文时传入搜索结果的 id，并同时传入 layer',
+          },
+          'layer': <String, dynamic>{
+            'type': 'string',
+            'enum': <String>['L0', 'L1', 'L2', 'L3'],
+            'description': '该记录在搜索结果中的层级',
+          },
+          'cursor': <String, dynamic>{
+            'type': 'string',
+            'description': '继续读取同一记录时原样传回上一页的 next_cursor',
           },
         },
       },
@@ -198,8 +212,16 @@ abstract final class OxBuiltinTools {
   /// 补齐未登记的内置工具（不覆盖用户已自定义的策略或停用状态）。
   static void registerMissingSpecs(OxToolRegistry registry) {
     for (final spec in specs) {
-      if (registry.byName(spec.name) == null) {
+      final saved = registry.byName(spec.name);
+      if (saved == null) {
         registry.upsert(spec);
+      } else if (saved.source == OxToolSource.builtin &&
+          saved.name == 'memory_search' &&
+          !identical(saved.inputSchema, spec.inputSchema)) {
+        registry.upsert(saved.copyWith(
+          description: spec.description,
+          inputSchema: spec.inputSchema,
+        ));
       }
     }
   }
@@ -220,21 +242,11 @@ abstract final class OxBuiltinTools {
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
+      if (args['record_id'] != null || args['layer'] != null || args['cursor'] != null) {
+        return OxMemoryToolReader.page(memoryStore.recordsForSharing(agentId), args);
+      }
       if (query.isEmpty) {
-        final list = memoryStore.recordsForSharing(agentId).take(limit).toList();
-        if (list.isEmpty) return '当前记忆库为空。';
-        return jsonEncode(
-          list
-              .map(
-                (r) => <String, dynamic>{
-                  'id': r.id,
-                  'layer': r.layer.key,
-                  'content': r.content,
-                  'updatedAt': r.updatedAt,
-                },
-              )
-              .toList(),
-        );
+        return OxMemoryToolReader.recent(memoryStore.recordsForSharing(agentId), limit);
       }
       final hits = (await memoryStore.recall(
         agentId,

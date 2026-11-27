@@ -17,12 +17,29 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
     addTearDown(() => api.close(force: true));
     var query = 'metro';
+    var readPages = false;
     final requests = <Map>[];
     api.listen((request) async {
       final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
       requests.add(body);
       final prompt = (body['messages'] as List).last as Map;
-      final delta = prompt['role'] == 'tool'
+      Map<String, dynamic>? arguments;
+      if (prompt['role'] != 'tool') {
+        arguments = {'query': query};
+      } else if (readPages) {
+        final result = jsonDecode(prompt['content'] as String);
+        if (result is List) {
+          final hit = result.first as Map;
+          arguments = {'record_id': hit['id'], 'layer': hit['layer']};
+        } else if (result is Map && result['next_cursor'] != null) {
+          arguments = {
+            'record_id': result['id'],
+            'layer': result['layer'],
+            'cursor': result['next_cursor'],
+          };
+        }
+      }
+      final delta = arguments == null
           ? <String, Object>{'content': '已收到检索结果 ${requests.length}'}
           : <String, Object>{
               'tool_calls': [
@@ -32,7 +49,7 @@ void main() {
                   'index': 0,
                   'function': {
                     'name': 'memory_search',
-                    'arguments': jsonEncode({'query': query}),
+                    'arguments': jsonEncode(arguments),
                   },
                 },
               ],
@@ -112,7 +129,7 @@ void main() {
       seedInitialDemo: false,
     );
     addTearDown(chat.dispose);
-    Future<Map<String, Map>> turn(String name) async {
+    Future<Map<String, Map>> turn(String name, {int toolRounds = 1}) async {
       chat.createSession(name, agentId: 'rail');
       final count = requests.length;
       final done = Completer<void>();
@@ -134,18 +151,19 @@ void main() {
       } finally {
         chat.removeListener(check);
       }
-      expect(requests.length, count + 2);
+      expect(requests.length, count + toolRounds + 1);
       final declarations = (requests[count]['tools'] as List).map(
         (t) => t['function']['name'],
       );
       expect(declarations, contains('memory_search'));
-      final tool = (requests.last['messages'] as List).last as Map;
+      final tool = (requests[count + 1]['messages'] as List).last as Map;
       expect(tool['role'], 'tool');
       expect(tool['tool_call_id'], 'read-${count + 1}');
-      expect(chat.messages.last.text, '已收到检索结果 ${count + 2}');
-      expect(chat.messages.last.toolChain.single.success, isTrue);
-      expect(chat.messages.last.inputTokens, 80);
-      expect(chat.messages.last.outputTokens, 11);
+      expect(chat.messages.last.text, '已收到检索结果 ${requests.length}');
+      expect(chat.messages.last.toolChain.length, toolRounds);
+      expect(chat.messages.last.toolChain.every((step) => step.success), isTrue);
+      expect(chat.messages.last.inputTokens, 20 + 60 * toolRounds);
+      expect(chat.messages.last.outputTokens, 5 + 6 * toolRounds);
       expect(tool['content'], isNot(contains('orchard private')));
       final rows = jsonDecode(tool['content'] as String) as List;
       return {for (final row in rows.cast<Map>()) row['id'] as String: row};
@@ -180,5 +198,24 @@ void main() {
     expect(excerpt.length, lessThan(240));
     expect(excerpt, isNot(contains('标志')));
     expect(utf8.decode(utf8.encode(excerpt)), excerpt);
+
+    final source = "行车细则 northbound\r\n${'山' * 4090}🍵\r\n末页原文";
+    app.memoryStore.upsert(OxMemoryRecord(
+      id: 'rules', agentId: 'rail', layer: OxMemoryLayer.l2, content: source,
+    ));
+    readPages = true;
+    query = 'northbound';
+    final begin = requests.length;
+    await turn('分页核对原文', toolRounds: 3);
+    final tools = requests[begin]['tools'] as List;
+    final schema = tools.singleWhere((e) => e['function']['name'] == 'memory_search')['function']['parameters'];
+    expect(schema['properties'].keys, containsAll(['record_id', 'layer', 'cursor']));
+    final pages = [
+      for (final request in requests.skip(begin + 2))
+        jsonDecode((request['messages'] as List).last['content'] as String),
+    ];
+    expect(pages.first['next_cursor'], isA<String>());
+    expect(pages.last.containsKey('next_cursor'), isFalse);
+    expect(pages.map((part) => part['content']).join(), source);
   });
 }

@@ -67,19 +67,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     final providers = widget.providers;
     if (providers == null) return const <OxMemoryRecord>[];
     final records = providers.memoryStore.recordsOf(providers.currentAgentId);
-    final dated = [
-      for (final (index, record) in records.indexed)
-        (record: record, time: DateTime.tryParse(record.updatedAt), index: index),
-    ];
-    dated.sort((a, b) {
-      final first = a.time;
-      final second = b.time;
-      if (first == null && second != null) return 1;
-      if (first != null && second == null) return -1;
-      final order = second?.compareTo(first!) ?? 0;
-      return order == 0 ? a.index.compareTo(b.index) : order;
-    });
-    return [for (final row in dated) row.record];
+    return OxMemoryRecord.newestFirst(records);
   }
 
   static final _firstVisible = RegExp(r'\S');
