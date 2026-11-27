@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
+import 'package:orionekox/features/agent/prompt_profile_import_sheet.dart';
 
 class OxPromptProfilesPage extends StatefulWidget {
   const OxPromptProfilesPage({
@@ -28,7 +30,7 @@ class OxPromptProfilesPage extends StatefulWidget {
 class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
   late OxPromptProfiles initial, draft;
   static const pretty = JsonEncoder.withIndent('  ');
-  bool saving = false;
+  bool saving = false, exporting = false;
   @override
   void initState() {
     super.initState();
@@ -69,6 +71,31 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
       '保存失败。请检查存储，若配置已在其他页面更改，请重新打开。',
       tone: OxToastTone.error,
     );
+  }
+
+  Future<void> _export() async {
+    if (exporting || draft.unreadable != null || draft.isEmpty) return;
+    setState(() => exporting = true);
+    try {
+      final saved = await OxWorkspaceDocuments.save(
+        'orionekox-prompt-profiles.json',
+        jsonEncode(draft.toJson()),
+        bom: false,
+      );
+      if (mounted && saved && ModalRoute.of(context)?.isCurrent == true) {
+        OxToast.show(context, '已导出当前草稿');
+      }
+    } on Exception catch (error) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        OxToast.show(
+          context,
+          error is FormatException ? error.message : '导出失败，请重新选择保存位置',
+          tone: OxToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
   }
 
   Future<void> _newProfile() async {
@@ -222,7 +249,74 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
     setState(() => draft = draft.change(rules: next));
   }
 
+  Future<void> _selectFile(
+    BuildContext sheet,
+    TextEditingController ctrl,
+  ) async {
+    final picked = await OxFilePickerService().pickFiles(allowMultiple: false);
+    if (!sheet.mounted ||
+        ModalRoute.of(sheet)?.isCurrent != true ||
+        picked.outcome == OxPickOutcome.cancelled) {
+      return;
+    }
+    if (picked.outcome != OxPickOutcome.selected || picked.files.isEmpty) {
+      OxToast.show(
+        sheet,
+        picked.message ?? '无法读取所选文件',
+        tone: OxToastTone.error,
+      );
+      return;
+    }
+    final String text;
+    try {
+      text = await picked.files.single.readUtf8();
+    } on Exception {
+      if (sheet.mounted && ModalRoute.of(sheet)?.isCurrent == true) {
+        OxToast.show(
+          sheet,
+          '请选择不超过 16 MiB 的 UTF-8 JSON 文件',
+          tone: OxToastTone.error,
+        );
+      }
+      return;
+    }
+    if (!sheet.mounted || ModalRoute.of(sheet)?.isCurrent != true) return;
+    final OxPromptProfiles bundle;
+    try {
+      final data = jsonDecode(text.trim());
+      if (data is! Map<String, dynamic> ||
+          !data.containsKey('profiles') ||
+          data['format_version'] != 1 ||
+          data['enabled'] is! bool ||
+          data['rules'] is! List) {
+        ctrl.text = text;
+        return;
+      }
+      bundle = OxPromptProfiles.fromJson(data);
+    } on FormatException catch (error) {
+      ctrl.text = text;
+      OxToast.show(sheet, error.message, tone: OxToastTone.error);
+      return;
+    }
+    final agent = widget.providers.activeAgentById(widget.agentId);
+    if (agent == null) return;
+    FocusScope.of(sheet).unfocus();
+    final applied = await showOxPromptProfileImport(
+      sheet,
+      agentName: agent.name,
+      draft: draft,
+      bundle: bundle,
+      matchContext: widget.providers.promptProfileContext(agent),
+    );
+    if (sheet.mounted &&
+        ModalRoute.of(sheet)?.isCurrent == true &&
+        applied != null) {
+      Navigator.pop(sheet, applied);
+    }
+  }
+
   Future<void> _editText({OxPromptProfile? profile, bool rules = false}) async {
+    var picking = false;
     final text = rules
         ? pretty.convert(draft.rules.map((r) => r.toJson()).toList())
         : profile == null
@@ -264,25 +358,12 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                       label: '选择文件',
                       tone: OxButtonTone.secondary,
                       onPressed: () async {
-                        final picked = await OxFilePickerService().pickFiles(
-                          allowMultiple: false,
-                        );
-                        if (!sheet.mounted ||
-                            picked.outcome == OxPickOutcome.cancelled) {
-                          return;
-                        }
-                        if (picked.outcome != OxPickOutcome.selected ||
-                            picked.files.isEmpty) {
-                          OxToast.show(sheet, picked.message ?? '无法读取所选文件');
-                          return;
-                        }
+                        if (picking) return;
+                        picking = true;
                         try {
-                          final value = await picked.files.single.readUtf8();
-                          if (sheet.mounted) ctrl.text = value;
-                        } on Exception {
-                          if (sheet.mounted) {
-                            OxToast.show(sheet, '请选择可读取的 UTF-8 JSON 文件');
-                          }
+                          await _selectFile(sheet, ctrl);
+                        } finally {
+                          picking = false;
                         }
                       },
                     ),
@@ -498,16 +579,7 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                   (r) => r.profileId == profile.id,
                 ))
                   OxListTile(
-                    title: r.providerDefault
-                        ? '服务商默认 · ${r.provider.isEmpty ? '任意' : r.provider}'
-                        : r.globalDefault
-                        ? '此 Agent 的后备'
-                        : [
-                            r.provider,
-                            r.model,
-                            r.reasoning,
-                            r.source,
-                          ].map((v) => v.isEmpty ? '*' : v).join(' / '),
+                    title: oxProfileRuleLabel(r),
                     onTap: () => _rule(profile, existing: r),
                   ),
                 Wrap(
@@ -567,6 +639,14 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
               tone: OxButtonTone.secondary,
               onPressed: () => _preview(agent),
             ),
+            if (!draft.isEmpty &&
+                draft.unreadable == null &&
+                OxWorkspaceDocuments.supported)
+              OxButton(
+                label: '导出 JSON',
+                tone: OxButtonTone.secondary,
+                onPressed: exporting ? null : _export,
+              ),
             if (!draft.isEmpty || draft.unreadable != null)
               OxButton(
                 label: '复制配置集',
@@ -579,6 +659,13 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
               ),
           ],
         ),
+        if (!draft.isEmpty &&
+            draft.unreadable == null &&
+            OxWorkspaceDocuments.supported)
+          Padding(
+            padding: EdgeInsets.only(top: t.spacing.sm),
+            child: Text('导出此页的配置草稿，包含尚未保存的修改。', style: t.typography.bodyMuted),
+          ),
       ],
     );
   }

@@ -1,0 +1,372 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
+import 'package:orionekox/features/agent/persona_editor_page.dart';
+
+const _picker = MethodChannel('orionekox/file_picker');
+const _local = OxPromptProfiles(
+  profiles: [
+    OxPromptProfile(id: 'catalog', name: '本地校订', version: 3),
+    OxPromptProfile(id: 'extra', name: '本地后备'),
+  ],
+  rules: [OxProfileRule(profileId: 'extra')],
+);
+
+OxPromptProfiles _catalog() => const OxPromptProfiles().importText(
+  File('test/fixtures/prompt_profiles/catalog-v3.json').readAsStringSync(),
+);
+
+Future<void> _enter(WidgetTester tester, OxAppProviders app, String id) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      key: UniqueKey(),
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(textScaler: TextScaler.linear(1.5)),
+        child: OxThemeHost(controller: app.themeController, child: child!),
+      ),
+      home: PersonaEditorPage(providers: app, agentId: id),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await _tap(tester, '高级提示词配置');
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  final target = find.text(label).last;
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _wait(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 100 && !ready(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 8)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(ready(), isTrue);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late Directory dir;
+  late File document;
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('ox-profile-doc-');
+    document = File('${dir.path}/校订.json');
+  });
+  tearDown(() {
+    messenger.setMockMethodCallHandler(_picker, null);
+    dir.deleteSync(recursive: true);
+  });
+
+  testWidgets('两份资料从人设页导出未存草稿，确认文件还原后保存并冷开', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 940);
+    addTearDown(tester.view.reset);
+    final source = OxAppProviders();
+    addTearDown(source.dispose);
+    source.upsertProvider(
+      const OxProviderConfig(
+        id: 'local',
+        name: '本机服务',
+        endpoint: 'http://127.0.0.1/private-endpoint',
+        models: ['catalog-A'],
+        selectedModel: 'catalog-A',
+        apiKey: 'synthetic-credential-only',
+      ),
+    );
+    final original = _catalog();
+    source.upsertAgent(
+      OxAgentSummary(
+        id: 'a',
+        name: '资料来源',
+        systemPrompt: '原资料私有人设',
+        providerId: 'local',
+        disabledTools: const {'tool-private-denial'},
+        promptProfiles: original,
+      ),
+    );
+    final disk = OxPersistenceService(filePath: '${dir.path}/destination.json');
+    final target = OxAppProviders(persistence: disk);
+    addTearDown(target.dispose);
+    target.upsertAgent(
+      const OxAgentSummary(
+        id: 'b',
+        name: '新编目员',
+        systemPrompt: '目标私有人设',
+        disabledTools: {'target-local-tool'},
+        promptProfiles: _local,
+      ),
+    );
+    target.upsertAgent(
+      const OxAgentSummary(id: 'other', name: '另一人', promptProfiles: _local),
+    );
+
+    var cancel = true, fail = false, commits = 0;
+    messenger.setMockMethodCallHandler(_picker, (call) async {
+      switch (call.method) {
+        case 'saveFile':
+          expect(
+            call.arguments['suggestedName'],
+            'orionekox-prompt-profiles.json',
+          );
+          return cancel ? null : document.path;
+        case 'commitPreparedFile':
+          if (fail) throw PlatformException(code: 'WRITE_FAILED');
+          File(call.arguments['stagedPath'] as String)
+              .renameSync(call.arguments['path'] as String);
+          commits++;
+          return null;
+        case 'pickFiles':
+          expect(call.arguments['allowMultiple'], false);
+          return [document.path];
+        default:
+          throw TestFailure('Unexpected document action ${call.method}');
+      }
+    });
+
+    await _enter(tester, source, 'a');
+    await _tap(tester, '设为后备');
+    for (final label in ['使用匹配规则', '允许请求附带召回摘要']) {
+      final control = find.byWidgetPredicate(
+        (w) => w is OxSwitch && w.semanticLabel == label,
+      );
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+    document.writeAsStringSync('原文件');
+    await _tap(tester, '导出 JSON');
+    expect(document.readAsStringSync(), '原文件');
+    cancel = false;
+    fail = true;
+    await _tap(tester, '导出 JSON');
+    await _wait(
+      tester,
+      () => find.textContaining('导出失败').evaluate().isNotEmpty,
+    );
+    expect(document.readAsStringSync(), '原文件');
+    fail = false;
+    await _tap(tester, '导出 JSON');
+    await _wait(tester, () => commits == 1);
+    final exported = document.readAsStringSync();
+    final expected = original
+        .setFallback('catalog')
+        .change(enabled: true, includeRecall: true);
+    expect(jsonDecode(exported), expected.toJson());
+    for (final private in [
+      '原资料私有人设',
+      'tool-private-denial',
+      'synthetic-credential-only',
+      'private-endpoint',
+    ]) {
+      expect(exported, isNot(contains(private)));
+    }
+    expect(source.resolveAgent('a').promptProfiles.toJson(), original.toJson());
+
+    await _enter(tester, target, 'b');
+    Future<void> pickBundle() async {
+      await _tap(tester, '选择文件');
+      await _wait(tester, () => find.text('预览配置集').evaluate().isNotEmpty);
+    }
+
+    await _tap(tester, '导入配置');
+    await pickBundle();
+    expect(find.text('导入到「新编目员」'), findsOneWidget);
+    expect(find.textContaining('1 份配置 · 11 个块 · 1 条规则'), findsOneWidget);
+    expect(find.textContaining('按文件设置，当前对话匹配「馆藏编目」'), findsOneWidget);
+    await _tap(tester, '馆藏编目');
+    expect(find.text('块 memory_top {{char}}'), findsOneWidget);
+    expect(find.text('此 Agent 的后备 · 优先级 100'), findsOneWidget);
+    await _tap(tester, '馆藏编目');
+    expect(find.textContaining('与本地 v3 有冲突'), findsOneWidget);
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '合并到草稿')).onPressed,
+      isNull,
+    );
+    await _tap(tester, '取消');
+    expect(target.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
+    await pickBundle();
+    await _tap(tester, '按文件还原整套草稿');
+    expect(find.text('本地校订'), findsNothing);
+    expect(target.resolveAgent('b').promptProfiles.toJson(), _local.toJson());
+    await _tap(tester, '预览匹配与请求');
+    await _tap(tester, '生成预览');
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is SelectableText && (w.data ?? '').contains('块 system 新编目员'),
+      ),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, '保存');
+    final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    final restored = cold.resolveAgent('b');
+    expect(restored.promptProfiles.toJson(), expected.toJson());
+    expect(restored.systemPrompt, '目标私有人设');
+    expect(restored.disabledTools, {'target-local-tool'});
+    expect(cold.resolveAgent('other').promptProfiles.toJson(), _local.toJson());
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('文件取消、编码、大小与并发变更均保留原草稿', (tester) async {
+    final disk = OxPersistenceService(filePath: '${dir.path}/app.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    const local = OxPromptProfiles(
+      profiles: [OxPromptProfile(id: 'local', name: '目标原配置')],
+    );
+    app.upsertAgent(
+      const OxAgentSummary(id: 'b', name: '修订员', promptProfiles: local),
+    );
+    var cancel = true;
+    messenger.setMockMethodCallHandler(_picker, (call) async {
+      expect(call.method, 'pickFiles');
+      return cancel ? null : [document.path];
+    });
+    await _enter(tester, app, 'b');
+    await _tap(tester, '导入配置');
+    await _tap(tester, '选择文件');
+    expect(find.text('预览配置集'), findsNothing);
+    cancel = false;
+    document.writeAsBytesSync([0xff]);
+    await _tap(tester, '选择文件');
+    await _wait(
+      tester,
+      () => find.textContaining('UTF-8 JSON 文件').evaluate().isNotEmpty,
+    );
+    final oversized = document.openSync(mode: FileMode.write);
+    oversized.truncateSync(OxFilePickerService.maxAttachmentBytes + 1);
+    oversized.closeSync();
+    await _tap(tester, '选择文件');
+    expect(find.textContaining('16 MB 上限'), findsOneWidget);
+    final bundle = _catalog()
+        .setFallback('catalog')
+        .change(enabled: true, includeRecall: true);
+    document.writeAsBytesSync([
+      0xef,
+      0xbb,
+      0xbf,
+      ...utf8.encode(jsonEncode(bundle.toJson())),
+    ]);
+    await _tap(tester, '选择文件');
+    await _wait(tester, () => find.text('预览配置集').evaluate().isNotEmpty);
+    await _tap(tester, '合并到草稿');
+    expect(find.text('目标原配置'), findsOneWidget);
+    expect(find.text('馆藏编目'), findsOneWidget);
+    expect(
+      tester
+          .widget<OxSwitch>(
+            find.byWidgetPredicate(
+              (w) => w is OxSwitch && w.semanticLabel == '使用匹配规则',
+            ),
+          )
+          .value,
+      isFalse,
+    );
+    final editedElsewhere = local.setFallback('local').change(enabled: true);
+    expect(await app.savePromptProfiles('b', local, editedElsewhere), isTrue);
+    await _tap(tester, '保存');
+    expect(find.textContaining('保存失败'), findsOneWidget);
+    final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    expect(
+      cold.resolveAgent('b').promptProfiles.toJson(),
+      editedElsewhere.toJson(),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('旧文件可按原文合并，大于 16 MiB 的多字节草稿留在编辑页', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    app.upsertAgent(const OxAgentSummary(id: 'a', name: '资料'));
+    final profile = _catalog().profiles.single;
+    final oldFile = jsonEncode({
+      'profiles': [profile.toJson()],
+    });
+    document.writeAsStringSync(oldFile);
+    messenger.setMockMethodCallHandler(_picker, (call) async {
+      expect(call.method, 'pickFiles');
+      return [document.path];
+    });
+    await _enter(tester, app, 'a');
+    await _tap(tester, '导入配置');
+    await _tap(tester, '选择文件');
+    await _wait(
+      tester,
+      () => tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .any((w) => w.controller.text == oldFile),
+    );
+    expect(find.text('按文件还原整套草稿'), findsNothing);
+    await _tap(tester, '应用到草稿');
+    expect(find.text(profile.name), findsOneWidget);
+    expect(app.resolveAgent('a').promptProfiles.isEmpty, isTrue);
+
+    final big = OxPromptProfiles(
+      profiles: [
+        OxPromptProfile(
+          id: 'long',
+          name: '长文',
+          blocks: [
+            OxProfileBlock(
+              key: 'system',
+              content: '书' * (OxFilePickerService.maxAttachmentBytes ~/ 3 + 1),
+            ),
+          ],
+        ),
+      ],
+    );
+    app.upsertAgent(OxAgentSummary(id: 'b', name: '长文资料', promptProfiles: big));
+    await _enter(tester, app, 'b');
+    await _tap(tester, '导出 JSON');
+    expect(find.textContaining('文本文件超过 16 MiB'), findsOneWidget);
+    expect(app.resolveAgent('b').promptProfiles, same(big));
+    expect(document.readAsStringSync(), oldFile);
+  });
+
+  testWidgets('Android 保存将当前配置字节交给 SAF，取消后仍可再次导出', (tester) async {
+    final app = OxAppProviders();
+    addTearDown(app.dispose);
+    app.upsertAgent(
+      const OxAgentSummary(id: 'a', name: '资料', promptProfiles: _local),
+    );
+    var calls = 0;
+    messenger.setMockMethodCallHandler(_picker, (call) async {
+      expect(call.method, 'saveWorkspaceText');
+      expect(call.arguments['name'], 'orionekox-prompt-profiles.json');
+      expect(
+        jsonDecode(utf8.decode(call.arguments['bytes'] as Uint8List)),
+        _local.toJson(),
+      );
+      calls++;
+      return calls == 1 ? null : true;
+    });
+    await _enter(tester, app, 'a');
+    await _tap(tester, '导出 JSON');
+    expect(find.text('已导出当前草稿'), findsNothing);
+    await _tap(tester, '导出 JSON');
+    expect(calls, 2);
+    expect(find.text('已导出当前草稿'), findsOneWidget);
+    expect(app.resolveAgent('a').promptProfiles.toJson(), _local.toJson());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+}

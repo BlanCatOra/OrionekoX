@@ -419,6 +419,10 @@ class OxPromptProfiles {
     final incoming = single
         ? OxPromptProfiles(profiles: [OxPromptProfile.fromJson(decoded)])
         : OxPromptProfiles.fromJson(decoded);
+    return mergeBundle(incoming);
+  }
+
+  OxPromptProfiles mergeBundle(OxPromptProfiles incoming) {
     final merged = {for (final p in profiles) p.id: p};
     for (final p in incoming.profiles) {
       final old = merged[p.id];
