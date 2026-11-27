@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
@@ -299,16 +300,18 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   Widget _buildHistory(OxThemeTokens t, {OxButton? newChat}) {
     final q = _query.trim().toLowerCase();
     final providers = widget.providers;
+    final pattern = q.isEmpty ? null : OxSearchText.literal(_query.trim());
+    final now = DateTime.now().millisecondsSinceEpoch;
     final activeAgentId =
         providers?.currentAgentId ?? widget.chatRuntime.activeSession.agentId;
     final chats = widget.chatRuntime.sessions.where((session) {
-      if (q.isEmpty) {
+      if (pattern == null) {
         return providers == null || session.agentId == activeAgentId;
       }
-      return session.title.toLowerCase().contains(q) ||
+      return pattern.hasMatch(session.title) ||
           widget.chatRuntime
               .messagesOf(session.id)
-              .any((message) => message.text.toLowerCase().contains(q));
+              .any((message) => pattern.hasMatch(message.visibleTextAt(now)));
     }).toList();
     final allTerminals = widget.terminalController.sessions;
     final terminals = <({int index, OxPtySessionEntry entry})>[

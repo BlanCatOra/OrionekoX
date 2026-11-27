@@ -79,15 +79,17 @@ class _PaperInkHomePageState extends State<PaperInkHomePage> {
   List<_HomeSessionItem> get _sessions {
     final runtime = widget.runtime;
     if (runtime == null) return _demoSessions;
+    final now = DateTime.now().millisecondsSinceEpoch;
     return runtime.sessions.map((s) {
       final messages = runtime.messagesOf(s.id);
-      final last = messages.isEmpty ? null : messages.last;
+      final last = messages.lastOrNull;
+      final visible = last?.visibleTextAt(now) ?? '';
       return _HomeSessionItem(
         id: s.id,
         title: s.title,
         snippet: last == null
             ? '还没有消息'
-            : (last.text.isEmpty ? '（无正文）' : _firstLineOf(last.text)),
+            : (visible.isEmpty ? '（无正文）' : _firstLineOf(visible)),
         time: s.updatedAt.isEmpty ? '未知时间' : s.updatedAt,
         tag: messages.isEmpty ? '空会话' : '进行中',
       );

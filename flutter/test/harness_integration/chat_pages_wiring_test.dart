@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -47,6 +48,27 @@ void main() {
   }
 
   group('会话列表页', () {
+    testWidgets('会话历史只查已展示的切句，并在长回复命中处显示摘要', (tester) async {
+      runtime.createSession('晚班记录');
+      final shown = '${'甲' * 220}夜航标记${'乙' * 400}';
+      runtime.messages.add(OxChatMessage(id: 'later', isUser: false,
+        text: '$shown 未发句子', replySegments: [
+          OxReplySegment(shown, 0),
+          OxReplySegment('未发句子', DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch),
+        ]));
+      await pump(tester, SessionListPage(runtime: runtime));
+      await tester.enterText(find.byType(TextField), '未发句子');
+      await tester.pump();
+      expect(find.text('晚班记录'), findsNothing);
+      await tester.enterText(find.byType(TextField), '夜航标记');
+      await tester.pump();
+      expect(find.text('晚班记录'), findsOneWidget);
+      final snippet = tester.widget<Text>(find.byWidgetPredicate((widget) =>
+          widget is Text && (widget.data ?? '').contains('夜航标记'))).data!;
+      expect(snippet.length, lessThan(160));
+      expect(snippet, isNot(contains('未发句子')));
+    });
+
     testWidgets('传入运行时显示真实会话', (tester) async {
       runtime.createSession('第二个会话', agentId: 'ox');
       await pump(tester, SessionListPage(runtime: runtime));

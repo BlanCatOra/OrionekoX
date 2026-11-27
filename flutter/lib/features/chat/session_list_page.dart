@@ -3,9 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+typedef _SessionRow = ({
+  String id,
+  String title,
+  String agentId,
+  String agentName,
+  String avatarSpec,
+  String time,
+  int count,
+  String preview,
+  bool isActive,
+});
 
 class SessionListPage extends StatefulWidget {
   const SessionListPage({
@@ -46,40 +59,38 @@ class _SessionListPageState extends State<SessionListPage> {
     if (mounted) setState(() {});
   }
 
-  List<
-      ({
-        String id,
-        String title,
-        String agentId,
-        String agentName,
-        String avatarSpec,
-        String time,
-        int count,
-        String preview,
-        bool isActive,
-      })> get _sessions {
+  List<_SessionRow> _sessions(String query) {
     final runtime = widget.runtime;
     if (runtime == null) return const [];
-    final pv = widget.providers;
-    return runtime.sessions.map((s) {
-      final msgs = runtime.messagesOf(s.id);
-      final lastMsg = msgs.isEmpty ? null : msgs.last;
-      final text = lastMsg?.text ?? '';
-      final excerpt = _query.trim().isEmpty ? text.characters.take(140).toString() : text;
-      final preview = excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final resolved = pv?.resolveAgent(s.agentId);
-      return (
-        id: s.id,
-        title: s.title,
-        agentId: s.agentId,
-        agentName: resolved?.name ?? runtime.agentLabelOf(s.agentId),
-        avatarSpec: resolved?.avatar ?? '',
-        time: s.updatedAt,
-        count: msgs.length,
-        preview: preview,
-        isActive: s.id == runtime.activeSessionId,
-      );
-    }).toList();
+    final pattern = query.isEmpty ? null : OxSearchText.literal(query);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rows = <_SessionRow>[];
+    for (final session in runtime.sessions) {
+      final messages = runtime.messagesOf(session.id);
+      final text = messages.lastOrNull?.visibleTextAt(now) ?? '';
+      final agent = widget.providers?.resolveAgent(session.agentId);
+      final name = agent?.name ?? runtime.agentLabelOf(session.agentId);
+      final match = pattern?.firstMatch(text);
+      if (pattern != null && match == null &&
+          !pattern.hasMatch(session.title) && !pattern.hasMatch(name)) {
+        continue;
+      }
+      final excerpt = match == null
+          ? text.characters.take(140).toString()
+          : OxSearchText.snippet(text, match);
+      rows.add((
+        id: session.id,
+        title: session.title,
+        agentId: session.agentId,
+        agentName: name,
+        avatarSpec: agent?.avatar ?? '',
+        time: session.updatedAt,
+        count: messages.length,
+        preview: excerpt.replaceAll(RegExp(r'\s+'), ' ').trim(),
+        isActive: session.id == runtime.activeSessionId,
+      ));
+    }
+    return rows;
   }
 
   void _deleteSelected() {
@@ -289,16 +300,7 @@ class _SessionListPageState extends State<SessionListPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final q = _query.trim().toLowerCase();
-    final filtered = _sessions
-        .where(
-          (s) =>
-              q.isEmpty ||
-              s.title.toLowerCase().contains(q) ||
-              s.agentName.toLowerCase().contains(q) ||
-              s.preview.toLowerCase().contains(q),
-        )
-        .toList();
+    final filtered = _sessions(_query.trim());
 
     if (_groupBy == '智能体') {
       filtered.sort((a, b) => a.agentName.compareTo(b.agentName));
