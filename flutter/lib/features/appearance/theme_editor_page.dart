@@ -202,7 +202,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
             min: 2,
             max: 24,
             defaultValue: 14.0,
-            valueLabel: '${liveRadius.round()}dp',
+            formatValue: (v) => '${v.round()}dp',
             lowHint: '2dp 锐角',
             highHint: '24dp 柔润',
             onChanged: _setCardRadius,

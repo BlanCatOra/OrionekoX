@@ -177,7 +177,7 @@ class _MotionSettingsPageState extends State<MotionSettingsPage> {
                   max: 2.0,
                   divisions: 6,
                   defaultValue: 1.0,
-                  valueLabel: '${_durationScale.toStringAsFixed(1)}x',
+                  formatValue: (v) => '${v.toStringAsFixed(1)}x',
                   lowHint: '0.5x 干脆',
                   highHint: '2.0x 舒缓',
                   onChanged: (v) => _apply(_config.copyWith(durationScale: v)),

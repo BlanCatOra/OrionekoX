@@ -315,7 +315,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   max: 2,
                   divisions: 40,
                   defaultValue: 0.7,
-                  valueLabel: targetAgent.temperature.toStringAsFixed(2),
+                  formatValue: (v) => v.toStringAsFixed(2),
                   onChanged: (v) => _updateSampling(temperature: v),
                 ),
                 Text('工具调用策略', style: t.typography.label),

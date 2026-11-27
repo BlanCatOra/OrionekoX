@@ -115,7 +115,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     value: hsl.hue.clamp(0.0, 360.0),
                     min: 0,
                     max: 360,
-                    valueLabel: '${hsl.hue.round()}°',
+                    formatValue: (v) => '${v.round()}°',
                     activeColor: HSLColor.fromAHSL(1.0, hsl.hue, 0.82, 0.52).toColor(),
                     trackGradient: const LinearGradient(
                       colors: <Color>[
@@ -136,7 +136,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     value: hsl.saturation.clamp(0.0, 1.0),
                     min: 0,
                     max: 1,
-                    valueLabel: '${(hsl.saturation * 100).round()}%',
+                    formatValue: (v) => '${(v * 100).round()}%',
                     activeColor: previewColor,
                     trackGradient: LinearGradient(
                       colors: <Color>[
@@ -152,7 +152,7 @@ class ThemeEditorPanel extends StatelessWidget {
                     value: hsl.lightness.clamp(0.0, 1.0),
                     min: 0,
                     max: 1,
-                    valueLabel: '${(hsl.lightness * 100).round()}%',
+                    formatValue: (v) => '${(v * 100).round()}%',
                     activeColor: previewColor,
                     trackGradient: LinearGradient(
                       colors: <Color>[
@@ -455,7 +455,7 @@ class ThemeEditorPanel extends StatelessWidget {
             min: 0,
             max: 32,
             defaultValue: 14.0,
-            valueLabel: '${config.customRadius.round()}dp',
+            formatValue: (v) => '${v.round()}dp',
             lowHint: '0dp',
             highHint: '32dp',
             activeColor: sliderColor,
@@ -471,7 +471,7 @@ class ThemeEditorPanel extends StatelessWidget {
             min: 0.7,
             max: 1.5,
             defaultValue: 1.0,
-            valueLabel: '${config.customSpacingScale.toStringAsFixed(2)}x',
+            formatValue: (v) => '${v.toStringAsFixed(2)}x',
             lowHint: '0.7×',
             highHint: '1.5×',
             activeColor: sliderColor,

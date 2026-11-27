@@ -14,7 +14,8 @@ class OxParameterSlider extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
-    required this.valueLabel,
+    String? valueLabel,
+    this.formatValue,
     this.onChangeEnd,
     this.description = '',
     this.divisions,
@@ -24,7 +25,8 @@ class OxParameterSlider extends StatelessWidget {
     this.trackGradient,
     this.lowHint,
     this.highHint,
-  });
+  }) : _valueLabel = valueLabel,
+       assert(valueLabel != null || formatValue != null);
 
   final String label;
   final double value;
@@ -34,7 +36,10 @@ class OxParameterSlider extends StatelessWidget {
   final ValueChanged<double>? onChangeEnd;
 
   /// 当前数值的格式化展示文本（如 `0.30`、`1.20x`、`14dp`）。
-  final String valueLabel;
+  final String? _valueLabel;
+  final String Function(double)? formatValue;
+  String get valueLabel =>
+      formatValue?.call(value.clamp(min, max)) ?? _valueLabel!;
 
   /// 参数作用的简短说明（支持随当前值动态生成）。
   final String description;
@@ -65,18 +70,30 @@ class OxParameterSlider extends StatelessWidget {
     final canReset =
         defaultValue != null && (clamped - defaultValue!).abs() > 0.005;
 
-    final sliderAccent = activeColor ??
+    void reset() {
+      OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+      final next = defaultValue!.clamp(min, max).toDouble();
+      onChanged(next);
+      onChangeEnd?.call(next);
+    }
+
+    final sliderAccent =
+        activeColor ??
         (t.id == 'obsidian_glass'
             ? Color.lerp(c.brandPrimary, c.accentInk, 0.35)!
             : c.brandPrimary);
 
     final double bodySize = t.typography.body.fontSize ?? 15.0;
     final double labelFontSize = (bodySize * 0.90).clamp(12.0, 20.0);
-    final double valueFontSize =
-        (t.typography.mono.fontSize ?? 13.0).clamp(11.5, 19.0);
+    final double valueFontSize = (t.typography.mono.fontSize ?? 13.0).clamp(
+      11.5,
+      19.0,
+    );
     final double hintFontSize =
-        ((t.typography.topBarSubtitle.fontSize ?? 12.0) * 1.02)
-            .clamp(11.0, 17.0);
+        ((t.typography.topBarSubtitle.fontSize ?? 12.0) * 1.02).clamp(
+          11.0,
+          17.0,
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,15 +102,17 @@ class OxParameterSlider extends StatelessWidget {
         Row(
           children: <Widget>[
             Expanded(
-              child: Text(
-                label,
-                style: t.typography.label.copyWith(
-                  fontSize: labelFontSize,
-                  fontWeight: FontWeight.w600,
-                  color: c.contentPrimary,
+              child: ExcludeSemantics(
+                child: Text(
+                  label,
+                  style: t.typography.label.copyWith(
+                    fontSize: labelFontSize,
+                    fontWeight: FontWeight.w600,
+                    color: c.contentPrimary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ),
             if (defaultValue != null) ...[
@@ -105,22 +124,14 @@ class OxParameterSlider extends StatelessWidget {
                   curve: OxMotionSpec.enterCurve,
                   child: Semantics(
                     button: canReset,
+                    container: true,
+                    excludeSemantics: true,
+                    onTap: canReset ? reset : null,
                     hidden: !canReset,
                     label: '重置$label为默认值',
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: canReset
-                          ? () {
-                              OxHaptics.trigger(
-                                OxHapticKind.select,
-                                enabled: motion.hapticsEnabled,
-                              );
-                              final resetVal =
-                                  defaultValue!.clamp(min, max).toDouble();
-                              onChanged(resetVal);
-                              onChangeEnd?.call(resetVal);
-                            }
-                          : null,
+                      onTap: canReset ? reset : null,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 36.0),
                         child: Center(
@@ -150,19 +161,21 @@ class OxParameterSlider extends StatelessWidget {
               width: 64.0,
               child: Align(
                 alignment: Alignment.centerRight,
-                child: Text(
-                  valueLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: t.typography.mono.copyWith(
-                    fontSize: valueFontSize,
-                    fontWeight: FontWeight.w600,
-                    color: c.contentPrimary,
-                    height: 1.2,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
+                child: ExcludeSemantics(
+                  child: Text(
+                    valueLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: t.typography.mono.copyWith(
+                      fontSize: valueFontSize,
+                      fontWeight: FontWeight.w600,
+                      color: c.contentPrimary,
+                      height: 1.2,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -171,19 +184,24 @@ class OxParameterSlider extends StatelessWidget {
         ),
         if (description.isNotEmpty) ...<Widget>[
           const SizedBox(height: 3),
-          Text(
-            description,
-            style: t.typography.topBarSubtitle.copyWith(
-              fontSize: hintFontSize,
-              height: 1.4,
-              color: c.contentSecondary,
+          ExcludeSemantics(
+            child: Text(
+              description,
+              style: t.typography.topBarSubtitle.copyWith(
+                fontSize: hintFontSize,
+                height: 1.4,
+                color: c.contentSecondary,
+              ),
             ),
           ),
         ],
         const SizedBox(height: 2),
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
-            padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 11.0,
+              vertical: 6.0,
+            ),
             trackHeight: trackGradient != null ? 8.0 : 4.5,
             tickMarkShape: SliderTickMarkShape.noTickMark,
             trackShape: trackGradient != null
@@ -204,61 +222,73 @@ class OxParameterSlider extends StatelessWidget {
             thumbColor: sliderAccent,
             overlayColor: sliderAccent.withValues(alpha: 0.14),
           ),
-          child: Slider(
-            key: sliderKey,
-            value: clamped,
-            min: min,
-            max: max,
-            divisions: divisions,
-            onChanged: onChanged,
-            onChangeEnd: onChangeEnd,
+          child: MergeSemantics(
+            child: Semantics(
+              label: label,
+              hint: description.isEmpty ? null : description,
+              child: Slider(
+                key: sliderKey,
+                semanticFormatterCallback:
+                    formatValue ??
+                    (next) =>
+                        next == clamped ? valueLabel : next.toStringAsFixed(2),
+                value: clamped,
+                min: min,
+                max: max,
+                divisions: divisions,
+                onChanged: onChanged,
+                onChangeEnd: onChangeEnd,
+              ),
+            ),
           ),
         ),
         if (lowHint != null || highHint != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2, bottom: 2),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: lowHint == null
-                      ? const SizedBox.shrink()
-                      : Text(
-                          lowHint!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.start,
-                          style: t.typography.topBarSubtitle.copyWith(
-                            fontSize: hintFontSize,
-                            fontWeight: FontWeight.w500,
-                            color: c.contentPrimary.withValues(
-                              alpha: t.brightness == Brightness.dark
-                                  ? 0.80
-                                  : 0.78,
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 2),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: lowHint == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            lowHint!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.start,
+                            style: t.typography.topBarSubtitle.copyWith(
+                              fontSize: hintFontSize,
+                              fontWeight: FontWeight.w500,
+                              color: c.contentPrimary.withValues(
+                                alpha: t.brightness == Brightness.dark
+                                    ? 0.80
+                                    : 0.78,
+                              ),
                             ),
                           ),
-                        ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: highHint == null
-                      ? const SizedBox.shrink()
-                      : Text(
-                          highHint!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: t.typography.topBarSubtitle.copyWith(
-                            fontSize: hintFontSize,
-                            fontWeight: FontWeight.w500,
-                            color: c.contentPrimary.withValues(
-                              alpha: t.brightness == Brightness.dark
-                                  ? 0.80
-                                  : 0.78,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: highHint == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            highHint!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: t.typography.topBarSubtitle.copyWith(
+                              fontSize: hintFontSize,
+                              fontWeight: FontWeight.w500,
+                              color: c.contentPrimary.withValues(
+                                alpha: t.brightness == Brightness.dark
+                                    ? 0.80
+                                    : 0.78,
+                              ),
                             ),
                           ),
-                        ),
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
       ],

@@ -161,7 +161,7 @@ class _OxComponentGalleryPageState extends State<OxComponentGalleryPage> {
                                 min: 0.0,
                                 max: 1.0,
                                 defaultValue: 0.35,
-                                valueLabel: _sliderValue.toStringAsFixed(2),
+                                formatValue: (v) => v.toStringAsFixed(2),
                                 description: '附带说明与一键恢复默认的参数滑块，不暴露裸露数字',
                                 lowHint: '严谨 0.0',
                                 highHint: '创意 1.0',

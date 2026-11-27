@@ -97,7 +97,7 @@ class ShaderBackdropPanel extends StatelessWidget {
             min: 0.0,
             max: 1.0,
             defaultValue: 0.65,
-            valueLabel: '${(config.glassStrength * 100).round()}%',
+            formatValue: (v) => '${(v * 100).round()}%',
             lowHint: '0%',
             highHint: '100%',
             onChanged: (v) => onChanged(config.copyWith(glassStrength: v)),

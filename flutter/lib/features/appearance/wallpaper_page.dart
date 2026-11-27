@@ -45,26 +45,22 @@ class _WallpaperPageState extends State<WallpaperPage> {
     (key: 'settings', label: '设置页强度'),
   ];
 
-  static const List<({String name, String hint, List<Color> gradient})>
-      _presetCards = <({String name, String hint, List<Color> gradient})>[
+  static const List<({String name, List<Color> gradient})>
+      _presetCards = <({String name, List<Color> gradient})>[
     (
       name: '纸张纹理',
-      hint: '温润米白纤维底纹',
       gradient: <Color>[Color(0xFFF6F1E6), Color(0xFFE7DEC9)],
     ),
     (
       name: '深色渐变',
-      hint: '深空曜石柔光过渡',
       gradient: <Color>[Color(0xFF1A202C), Color(0xFF0E1117)],
     ),
     (
       name: '蓝色棱纹',
-      hint: '冷调靛蓝光学折纹',
       gradient: <Color>[Color(0xFF1E3A5F), Color(0xFF0F2038)],
     ),
     (
       name: '纯色无背景',
-      hint: '纯净画布零干扰',
       gradient: <Color>[Color(0xFFEDE8DC), Color(0xFFEDE8DC)],
     ),
   ];
@@ -181,7 +177,6 @@ class _WallpaperPageState extends State<WallpaperPage> {
 
     return OxPageScaffold(
       title: '壁纸与背景',
-      subtitle: hasCustom ? '自定义壁纸已启用' : _presetName,
       children: [
         OxCard(
           child: Column(
@@ -244,7 +239,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
         SizedBox(height: sp.xs),
         _buildPresetGrid(t, hasCustom),
         SizedBox(height: sp.md),
-        Text('混色与景深模糊', style: sectionStyle),
+        Text('全局设置', style: sectionStyle),
         SizedBox(height: sp.xs),
         OxCard(
           child: Column(
@@ -252,23 +247,21 @@ class _WallpaperPageState extends State<WallpaperPage> {
             children: [
               OxParameterSlider(
                 label: '全局背景强度',
-                description: '控制自定义壁纸或纹理在界面的显现比例',
                 value: _intensity.clamp(0.0, 1.0),
                 min: 0,
                 max: 1.0,
                 defaultValue: 1.0,
-                valueLabel: '${(_intensity * 100).round()}%',
+                formatValue: (v) => '${(v * 100).round()}%',
                 onChanged: _setGlobalIntensity,
               ),
               SizedBox(height: sp.sm),
               OxParameterSlider(
                 label: '模糊强度',
-                description: '越高越柔化背景细节，提升前景文字对比度',
                 value: _blurRadius.clamp(0.0, 40.0),
                 min: 0,
                 max: 40,
                 defaultValue: 0,
-                valueLabel: '${_blurRadius.round()}px',
+                formatValue: (v) => '${v.round()}px',
                 onChanged: _setBlurRadius,
               ),
             ],
@@ -283,7 +276,7 @@ class _WallpaperPageState extends State<WallpaperPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      '各页面独立强度（默认 100%）',
+                      '分页面强度',
                       style: t.typography.cardTitle,
                     ),
                   ),
@@ -310,13 +303,11 @@ class _WallpaperPageState extends State<WallpaperPage> {
               for (final entry in _pageEntries) ...[
                 OxParameterSlider(
                   label: entry.label,
-                  description:
-                      '按全局强度乘以此系数，仅作用于${entry.label.replaceFirst('页强度', '')}页面',
                   value: _pageIntensity(entry.key).clamp(0.0, 1.0),
                   min: 0.0,
                   max: 1.0,
                   defaultValue: 1.0,
-                  valueLabel: '${(_pageIntensity(entry.key) * 100).round()}%',
+                  formatValue: (v) => '${(v * 100).round()}%',
                   onChanged: (v) => _setPageIntensity(entry.key, v),
                 ),
               ],
@@ -399,13 +390,6 @@ class _WallpaperPageState extends State<WallpaperPage> {
                       Text(
                         preset.name,
                         style: t.typography.cardTitle.copyWith(fontSize: t.typography.sp(13.5, max: 18.6)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        preset.hint,
-                        style: t.typography.bodyMuted.copyWith(fontSize: t.typography.sp(11.5, max: 15.9)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

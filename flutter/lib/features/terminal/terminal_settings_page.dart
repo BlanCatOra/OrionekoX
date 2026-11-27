@@ -190,7 +190,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 max: 22,
                 divisions: 24,
                 defaultValue: 13.0,
-                valueLabel: '${fontSize.round()}sp',
+                formatValue: (v) => '${v.round()}sp',
                 lowHint: '10sp',
                 highHint: '22sp',
                 onChanged: _setFontSize,
