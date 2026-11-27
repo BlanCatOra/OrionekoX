@@ -290,6 +290,7 @@ class BridgeHttpTest(unittest.TestCase):
             self.assertEqual([event["text"] for event in events if event["type"] == "done"],
                              ["你好，世界"])
             self.assertEqual(events[-1]["type"], "done")
+            self.assertEqual(set(events[-1]["turn_metrics"]), {"elapsed_ms"})
 
     def test_grok_uses_cached_login_and_preserves_stream_chunks_after_prompt_ack(self):
         with self.executable_fixture("grok-fixture", ACP_FIXTURE):
@@ -387,6 +388,9 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                                  list(range(3, 3 + len(events))))
                 self.assertEqual(events[-1]["text"], "resumed")
                 self.assertEqual(events[-1]["type"], "done")
+                self.assertGreaterEqual(events[-1]["turn_metrics"]["elapsed_ms"], 0)
+                _, again = self.request("GET", f"{path}/{turn}?after=" + str(events[-1]["event_seq"] - 1), raw=True)
+                self.assertEqual(json.loads(again), events[-1])
                 self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
             finally:
                 conn.close()
@@ -1077,8 +1081,12 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertEqual(done["text"], "fake:hello")
         self.assertEqual(done["native_session"], sess["session_id"])
         self.assertIn("context", done)
-        self.assertEqual(done["context"]["prompt_tokens"], len("hello"))
-        self.assertEqual(done["context"]["context_budget"], 1000)
+        self.assertEqual(done["context"]["prompt_chars"], len("hello"))
+        self.assertEqual(done["context"]["context_budget_chars"], 1000)
+        self.assertEqual(set(done["turn_metrics"]), {"elapsed_ms"})
+        self.assertGreaterEqual(done["turn_metrics"]["elapsed_ms"], 0)
+        self.assertNotIn("usage", done)
+        self.assertNotIn("prompt_tokens", done["context"])
         # second turn resumes the same fake session
         events2 = self.turn(sess["session_id"], "again")
         self.assertEqual(events2[-1]["session_id"], sess["session_id"])
@@ -1093,10 +1101,10 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         code, obj = self.request("GET", f"/v1/sessions/{sess['session_id']}/context")
         self.assertEqual(code, 200)
         self.assertEqual(obj["harness"], "fake")
-        self.assertEqual(obj["context"]["prompt_tokens"], len("hello context"))
-        self.assertEqual(obj["context"]["context_budget"], 1000)
+        self.assertEqual(obj["context"]["prompt_chars"], len("hello context"))
+        self.assertEqual(obj["context"]["context_budget_chars"], 1000)
         self.assertFalse(obj["context"]["should_compact"])
-        self.assertIn("usage", obj["context"])
+        self.assertNotIn("usage", obj["context"])
 
     def test_fake_attachment_is_written(self):
         sess = self.create()
@@ -1110,6 +1118,177 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertTrue(files)
         self.assertNotIn("evil name", files[0].name)
         self.assertEqual(files[0].read_text(), "hello-attachment")
+
+    def test_old_fake_context_converts_characters_and_compact_remains_available(self):
+        sid = self.create()["session_id"]
+        saved = self.bridge.registry.get(sid).to_json()
+        saved["last_context"] = {"prompt_tokens": 890, "context_budget": 1000,
+                                 "usage": {"input_tokens": 890, "output_tokens": 905}, "should_compact": True}
+        restored = bridge.Session.from_json(saved)
+        self.assertEqual(restored.last_context, {"prompt_chars": 890, "context_budget_chars": 1000,
+                                                "should_compact": True})
+        events = self.turn(sid, "汉" * 805)
+        self.assertTrue(events[-1]["context"]["should_compact"])
+        self.assertEqual(events[-1]["context"]["prompt_chars"], 805)
+        _, result = self.request("POST", f"/v1/sessions/{sid}/compact", {})
+        self.assertTrue(result["ok"])
+
+    def test_claude_result_is_current_turn_including_read_and_write_cache(self):
+        events = [
+            {"type": "system", "subtype": "init", "session_id": "native"},
+            {"type": "result", "subtype": "success", "session_id": "native", "result": "ok",
+             "usage": {"input_tokens": 10, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 3,
+                       "output_tokens": 7, "cache_creation": {"ephemeral_5m_input_tokens": 3}},
+             "modelUsage": {"previous": {"inputTokens": 400}}, "duration_ms": 9000}]
+        fixture = "import json\nfor event in " + repr(events + [events[-1]]) + ": print(json.dumps(event))\n"
+        with self.executable_fixture("local-claude", fixture):
+            sid = self.create(harness="claude")["session_id"]
+            done = self.turn(sid, "known")[-1]
+        self.assertEqual({"input_tokens": 15, "output_tokens": 7},
+                         {k: v for k, v in done["turn_metrics"].items() if k != "elapsed_ms"})
+        self.assertNotEqual(done["turn_metrics"]["elapsed_ms"], 9000)
+
+    def test_host_elapsed_uses_monotonic_clock_in_milliseconds(self):
+        sid = self.create()["session_id"]
+        with mock.patch.object(bridge.time, "monotonic_ns", side_effect=(1_000_000_000, 1_327_999_999)):
+            self.assertEqual(self.turn(sid, "timed")[-1]["turn_metrics"], {"elapsed_ms": 327})
+
+    def test_claude_partial_steps_and_child_sessions_do_not_inflate_turn(self):
+        usage = {"input_tokens": 8, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 2,
+                 "output_tokens": 9}
+        start = {"type": "stream_event", "uuid": "start", "event": {"type": "message_start",
+                                                                     "message": {"usage": usage}}}
+        delta = {"type": "stream_event", "uuid": "delta", "event": {"type": "message_delta",
+                                                                     "usage": {"output_tokens": 9}}}
+        missing_input = {**start, "uuid": "unmeasured", "event": {"type": "message_start", "message": {}}}
+        result = {"type": "result", "session_id": "main", "result": "ok", "usage": usage}
+        cases = (
+            ([start, start, delta, delta], {"input_tokens": 12, "output_tokens": 9}),
+            ([missing_input, delta], {"output_tokens": 9}),
+            ([start], {"input_tokens": 12}),
+            ([missing_input, start, delta], {}),
+            ([start, {**delta, "parent_tool_use_id": "agent-call"}], {}),
+            ([{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Agent"}]}}], {}),
+        )
+        for events, expected in cases:
+            with self.subTest(events=events):
+                stream = [{"type": "system", "subtype": "init", "session_id": "main"}, *events, result,
+                          {**result, "session_id": "another", "usage": {"output_tokens": 500}}]
+                script = "import json\nfor event in " + repr(stream) + ": print(json.dumps(event))\n"
+                with self.executable_fixture("claude-steps", script):
+                    sid = self.create(harness="claude")["session_id"]
+                    done = self.turn(sid, "receipt")[-1]
+                self.assertEqual(done["native_session"], "main")
+                self.assertEqual({k: v for k, v in done["turn_metrics"].items() if k != "elapsed_ms"}, expected)
+
+    def test_opencode_steps_handle_duplicates_foreign_sessions_and_partial_receipts(self):
+        def step(name, inputs, output, reasoning, read, write, sid="native"):
+            return {"type": "step_finish", "sessionID": sid, "part": {"id": name, "sessionID": sid,
+                    "tokens": {"input": inputs, "output": output, "reasoning": reasoning,
+                               "cache": {"read": read, "write": write}}}}
+
+        one = step("a", 3, 2, 1, 4, 5)
+        two = step("b", 6, 7, 2, 0, 1)
+        foreign = step("foreign", 100, 100, 100, 100, 100, sid="other")
+        cases = (([one, one, foreign, two, two], {"input_tokens": 19, "output_tokens": 12}),
+                 ([one, step("b", 2, 4, 3, True, 1)], {"output_tokens": 10}),
+                 ([one, {**one, "part": {**one["part"], "id": ""}}], {}),
+                 ([one, step("b", 0, 0, 0, 0, 0)], {}),
+                 ([one, step("a", 30, 2, 1, 4, 5)], {}),
+                 ([one, {"type": "tool_use", "sessionID": "native", "part": {"tool": "task"}}], {}),
+                 ([{"type": "step_start", "sessionID": "native", "part": {"id": "a", "messageID": "m"}},
+                   {**one, "part": {**one["part"], "messageID": "different"}}], {}),
+                 ([{"type": "step_start", "sessionID": "native", "part": {"id": "start-a"}},
+                   {"type": "step_start", "sessionID": "native", "part": {"id": "start-b"}}, one], {}))
+        for events, expected in cases:
+            with self.subTest(events=events):
+                fixture = "import json\nfor event in " + repr(events) + ": print(json.dumps(event))\n"
+                with self.executable_fixture("local-opencode", fixture):
+                    sid = self.create(harness="opencode")["session_id"]
+                    done = self.turn(sid, "two steps")[-1]
+                self.assertEqual(done["type"], "done")
+                metrics = done["turn_metrics"].copy()
+                self.assertGreaterEqual(metrics.pop("elapsed_ms"), 0)
+                self.assertEqual(metrics, expected)
+
+    def test_codex_thread_snapshots_distinguish_turn_receipts_and_missing_usage(self):
+        def receipt(total, last):
+            return {"total": dict(zip(("inputTokens", "outputTokens"), total)),
+                    "last": dict(zip(("inputTokens", "outputTokens"), last))}
+        old = receipt((100, 50), (35, 10))
+        step_one = receipt((112, 55), (12, 5))
+        step_two = receipt((124, 60), (12, 5))
+        meter = bridge.CodexTurnUsage(False)
+        meter.restore(old)
+        meter.item()
+        meter.observe(step_one)
+        meter.observe(step_one)
+        meter.item()
+        meter.observe(step_two)
+        self.assertEqual(meter.result(), {"input_tokens": 24, "output_tokens": 10})
+        # A new response with no provider usage re-emits the unchanged thread snapshot.
+        meter.item()
+        meter.observe(step_two)
+        self.assertEqual(meter.result(), {})
+        for baseline, report in [(None, step_one), (old, step_two), (old, old),
+                                 (old, receipt((80, 30), (8, 3)))]:
+            meter = bridge.CodexTurnUsage(False)
+            if baseline:
+                meter.restore(baseline)
+            meter.item()
+            meter.observe(report)
+            self.assertEqual(meter.result(), {})
+        meter = bridge.CodexTurnUsage(True)
+        meter.item(started=True)
+        meter.item(tool_completed=True)
+        meter.item(started=True)
+        meter.observe(receipt((12, 5), (12, 5)))
+        self.assertEqual(meter.result(), {})
+
+    def test_openclaw_uses_current_agent_run_receipt_and_commandcode_uses_print_totals(self):
+        for harness, message, expected in (
+            ("commandcode", {"type": "result", "subtype": "success", "finalText": "ok",
+                             "usage": {"inputTokens": 12, "outputTokens": 7, "cacheReadTokens": 5,
+                                       "cacheWriteTokens": 3}}, {"input_tokens": 12, "output_tokens": 7}),
+            ("openclaw", {"status": "ok", "result": {"payloads": [{"text": "ok"}], "meta": {"agentMeta": {
+                "usage": {"input": 12, "output": 7, "cacheRead": 5, "cacheWrite": 3,
+                          "cacheWrite1h": 2, "reasoningTokens": 4},
+                "lastCallUsage": {"input": 90, "output": 80}, "contextBudgetStatus": {"promptTokens": 90}
+            }}}}, {"input_tokens": 20, "output_tokens": 7}),
+            ("openclaw", {"status": "ok", "result": {"payloads": [], "meta": {"agentMeta": {
+                "usage": {"usageReport": {"state": "unavailable"}, "input": 3, "output": 8}
+            }}}}, {}),
+            ("openclaw", {"status": "ok", "result": {"payloads": [], "meta": {"agentMeta": {
+                "usage": {"usageReport": {"state": "available"}, "input": 0, "cacheRead": 0,
+                          "cacheWrite": 0, "output": 0}
+            }}}}, {"input_tokens": 0, "output_tokens": 0}),
+        ):
+            with self.subTest(harness=harness, expected=expected):
+                script = "import json\nprint(json.dumps(" + repr(message) + "))\n"
+                with self.executable_fixture(harness+"-receipt", script):
+                    sid = self.create(harness=harness)["session_id"]
+                    done = self.turn(sid, "receipt")[-1]
+                self.assertEqual(done["type"], "done")
+                metrics = done["turn_metrics"].copy()
+                self.assertGreaterEqual(metrics.pop("elapsed_ms"), 0)
+                self.assertEqual(metrics, expected)
+
+    def test_commandcode_omits_partial_run_totals(self):
+        start = {"type": "event", "event": {"type": "model_request_start"}}
+        end = {"type": "event", "event": {"type": "model_request_end", "usage": {"inputTokens": 5,
+                                                                                  "outputTokens": 4}}}
+        unknown = {"type": "event", "event": {"type": "model_request_end",
+                                             "usage": {"inputTokens": 0, "outputTokens": 0}}}
+        result = {"type": "result", "subtype": "success", "finalText": "ok",
+                  "usage": {"inputTokens": 5, "outputTokens": 4}}
+        for events, expected in (([start, end, end], {"input_tokens": 5, "output_tokens": 4}),
+                                 ([start, unknown, start, end], {}), ([start, end, start], {})):
+            with self.subTest(events=events):
+                script = "import json\nfor item in " + repr([*events, result]) + ": print(json.dumps(item))\n"
+                with self.executable_fixture("commandcode-steps", script):
+                    sid = self.create(harness="commandcode")["session_id"]
+                    metrics = self.turn(sid, "receipt")[-1]["turn_metrics"]
+                self.assertEqual({k: v for k, v in metrics.items() if k != "elapsed_ms"}, expected)
 
     def test_fake_error_event(self):
         sess = self.create()
@@ -1368,6 +1547,21 @@ class ParserTest(unittest.TestCase):
         self.assertIn("tool_call", kinds)
         self.assertIn("tool_result", kinds)
         self.assertEqual([e["text"] for e in events if e["type"] == "text"], ["O", "K"])
+
+    def test_claude_clear_switches_to_reset_session_without_reporting_historical_usage(self):
+        state = self.state(native="prior")
+        stream = [
+            {"type": "conversation_reset", "session_id": "prior", "new_conversation_id": "transcript"},
+            {"type": "system", "subtype": "init", "session_id": "new-session"},
+            {"type": "result", "session_id": "new-session", "result": "reset",
+             "usage": {"input_tokens": 6, "cache_read_input_tokens": 3,
+                       "cache_creation_input_tokens": 2, "output_tokens": 4}},
+        ]
+        for item in stream:
+            list(bridge.parse_claude_event(item, state))
+        self.assertEqual(state["native"], "new-session")
+        self.assertEqual(state["final"], "reset")
+        self.assertEqual(state["turn_metrics"], {})
 
     def test_commandcode_error_result(self):
         st = self.state()

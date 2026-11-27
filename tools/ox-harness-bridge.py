@@ -184,7 +184,14 @@ class Session:
         s.native_ready = bool(obj.get("native_ready", False))
         s.openclaw_key = obj.get("openclaw_key", "")
         s.binary_override = obj.get("binary_override", "")
-        s.last_context = obj.get("last_context") or {}
+        previous_context = obj.get("last_context")
+        s.last_context = dict(previous_context) if isinstance(previous_context, dict) else {}
+        if s.harness == "fake":
+            # Older fake sessions stored character lengths in token fields.
+            for old, new in (("prompt_tokens", "prompt_chars"), ("context_budget", "context_budget_chars")):
+                if old in s.last_context:
+                    s.last_context[new] = s.last_context.pop(old)
+            s.last_context.pop("usage", None)
         s.uploads = obj.get("uploads") or {}
         if not isinstance(s.uploads, dict):
             raise ValueError("invalid upload registry")
@@ -404,7 +411,7 @@ def fake_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int)
     yield {"type": "session", "session_id": sess.id, "native_session": sess.id}
     yield {"type": "status", "state": "thinking", "harness": "fake"}
     yield {"type": "status", "state": "context", "harness": "fake",
-           "prompt_tokens": len(prompt), "context_budget": 1000,
+           "prompt_chars": len(prompt), "context_budget_chars": 1000,
            "should_compact": len(prompt) > 800}
     if "fail" in prompt:
         yield {"type": "error", "message": "fake harness failure requested by prompt"}
@@ -425,7 +432,6 @@ def fake_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int)
     if len(parts) > 1:
         yield {"type": "text", "text": " " + parts[1]}
     yield {"type": "done", "text": "".join(parts), "native_session": sess.id,
-           "usage": {"input_tokens": len(prompt), "output_tokens": len(parts[0])},
            "exit_code": 0, "transport": "in-process"}
 
 
@@ -474,8 +480,61 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
         yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
 
 
+def token_sum(usage, *keys):
+    """Sum native counters only when each requested field is present and valid."""
+    if not isinstance(usage, dict):
+        return None
+    values = [usage.get(key) for key in keys]
+    return sum(values) if all(type(value) is int and value >= 0 for value in values) else None
+
+
+def turn_token_fields(inputs, outputs, *, measured_zero=False):
+    # Several CLIs synthesize an all-zero receipt when the model did not report usage.
+    if not measured_zero and not (inputs or outputs):
+        return {}
+    return {name: count for name, count in (("input_tokens", inputs), ("output_tokens", outputs))
+            if count is not None}
+
+
+def claude_input_tokens(usage):
+    return token_sum(usage, "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def check_claude_step_usage(obj, state):
+    # The final result can silently sum only the steps that returned usage.
+    event = obj.get("event") or {}
+    kind = event.get("type")
+    if obj.get("parent_tool_use_id") or kind not in ("message_start", "message_delta"):
+        return
+    event_id = obj.get("uuid")
+    if event_id:
+        seen = state.setdefault("usage_event_ids", set())
+        if event_id in seen:
+            return
+        seen.add(event_id)
+    if kind == "message_start":
+        if claude_input_tokens((event.get("message") or {}).get("usage")) is None:
+            state["incomplete_input"] = True
+        if state.get("awaiting_output"):
+            state["incomplete_output"] = True
+        state["awaiting_output"] = True
+    elif token_sum(event.get("usage"), "output_tokens") is not None:
+        state["awaiting_output"] = False
+
+
 def parse_claude_event(obj: dict, state: dict):
     t = obj.get("type")
+    sid = obj.get("session_id")
+    if t == "system" and obj.get("subtype") == "init" and state.get("conversation_reset"):
+        state["claude_session"] = sid
+    if sid and state.setdefault("claude_session", sid) != sid:
+        return
+    if t == "conversation_reset":
+        # The following init carries the resumable session ID. new_conversation_id is distinct.
+        state["conversation_reset"] = True
+        return
+    if obj.get("parent_tool_use_id"):
+        state["ran_subagent"] = True
     if t == "system":
         if obj.get("subtype") == "init":
             sid = obj.get("session_id")
@@ -490,6 +549,7 @@ def parse_claude_event(obj: dict, state: dict):
                 yield {"type": "status", "state": status, "harness": "claude"}
     elif t == "stream_event":
         event = obj.get("event") or {}
+        check_claude_step_usage(obj, state)
         if event.get("type") == "content_block_delta":
             delta = event.get("delta") or {}
             text = delta.get("text") if delta.get("type") == "text_delta" else None
@@ -511,6 +571,8 @@ def parse_claude_event(obj: dict, state: dict):
                     # partial stream already delivered this text
                     pass
             elif block.get("type") == "tool_use":
+                if block.get("name") in ("Agent", "Task"):
+                    state["ran_subagent"] = True
                 tid = block.get("id") or ""
                 if tid and tid not in state["tools_seen"]:
                     state["tools_seen"].add(tid)
@@ -532,6 +594,8 @@ def parse_claude_event(obj: dict, state: dict):
                        "content": clip(content, 12_000),
                        "is_error": bool(block.get("is_error"))}
     elif t == "result":
+        if obj.get("parent_tool_use_id"):
+            return
         sid = obj.get("session_id")
         if sid:
             state["native"] = sid
@@ -540,6 +604,11 @@ def parse_claude_event(obj: dict, state: dict):
             text = state["text"]
         state["final"] = text or state["text"]
         state["usage"] = obj.get("usage") or {}
+        usage = state["usage"]
+        state["turn_metrics"] = {} if state.get("ran_subagent") or state.get("conversation_reset") else turn_token_fields(
+            None if state.get("incomplete_input") else claude_input_tokens(usage),
+            None if state.get("incomplete_output") or state.get("awaiting_output") else
+            token_sum(usage, "output_tokens"))
         state["is_error"] = bool(obj.get("is_error"))
         state["error_text"] = text if state["is_error"] else ""
         state["result_seen"] = True
@@ -613,6 +682,11 @@ def parse_commandcode_event(obj: dict, state: dict):
         text = obj.get("finalText") or state["text"]
         state["final"] = text
         state["usage"] = obj.get("usage") or {}
+        # CommandCode's print result aggregates AI SDK input/output for this invocation.
+        metrics = turn_token_fields(token_sum(state["usage"], "inputTokens"),
+                                    token_sum(state["usage"], "outputTokens"))
+        state["turn_metrics"] = {} if state.get("awaiting_model_end") else {
+            key: count for key, count in metrics.items() if key not in state.get("missing_counts", ())}
         state["result_seen"] = True
         if obj.get("subtype") == "error":
             state["is_error"] = True
@@ -634,8 +708,16 @@ def parse_commandcode_event(obj: dict, state: dict):
             yield {"type": "session", "session_id": state["session"],
                    "native_session": sid}
     elif et == "model_request_start":
+        if state.get("awaiting_model_end"):
+            state["missing_counts"] = {"input_tokens", "output_tokens"}
+        state["awaiting_model_end"] = True
         yield {"type": "status", "state": "thinking", "harness": "commandcode",
                "model": event.get("model", "")}
+    elif et == "model_request_end":
+        state["awaiting_model_end"] = False
+        usage = event.get("usage")
+        counts = turn_token_fields(token_sum(usage, "inputTokens"), token_sum(usage, "outputTokens"))
+        state.setdefault("missing_counts", set()).update({"input_tokens", "output_tokens"} - counts.keys())
     elif et == "text_delta":
         piece = event.get("delta")
         if piece:
@@ -788,6 +870,9 @@ def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
 
 def parse_opencode_event(obj: dict, state: dict):
     sid = obj.get("sessionID")
+    if sid:
+        if state.setdefault("opencode_session", sid) != sid:
+            return
     if sid and sid != state["native"]:
         state["native"] = sid
         state["native_ready"] = True
@@ -796,6 +881,10 @@ def parse_opencode_event(obj: dict, state: dict):
     t = obj.get("type")
     part = obj.get("part") or {}
     if t == "step_start":
+        if isinstance(part.get("id"), str) and part["id"]:
+            state.setdefault("started_steps", set()).add(part["id"])
+        if isinstance(part.get("messageID"), str) and part["messageID"]:
+            state.setdefault("started_messages", set()).add(part["messageID"])
         yield {"type": "status", "state": "thinking", "harness": "opencode"}
     elif t == "text":
         text = part.get("text") or ""
@@ -804,6 +893,8 @@ def parse_opencode_event(obj: dict, state: dict):
             yield {"type": "text", "text": text}
     elif t == "tool_use":
         name = part.get("tool") or "tool"
+        if name == "task":
+            state["ran_subagent"] = True
         st = part.get("state") or {}
         args = st.get("input") or {}
         tid = st.get("id") or part.get("id") or ""
@@ -821,6 +912,23 @@ def parse_opencode_event(obj: dict, state: dict):
     elif t == "step_finish":
         tokens = part.get("tokens") or {}
         state["usage"] = tokens or state["usage"]
+        steps = state.setdefault("finished_steps", {})
+        step = part.get("id")
+        if not (isinstance(sid, str) and sid and isinstance(step, str) and step
+                and part.get("sessionID", sid) == sid):
+            state["unidentified_step"] = True
+        else:
+            if isinstance(part.get("messageID"), str) and part["messageID"]:
+                state.setdefault("finished_messages", set()).add(part["messageID"])
+            cache = tokens.get("cache") if isinstance(tokens, dict) else None
+            plain = token_sum(tokens, "input")
+            cached = token_sum(cache, "read", "write")
+            amounts = turn_token_fields(plain + cached if plain is not None and cached is not None else None,
+                                        token_sum(tokens, "output", "reasoning"))
+            if step in steps and steps[step] != amounts:
+                # A finished step has one identity. Conflicting receipts cannot be added.
+                amounts = {}
+            steps[step] = amounts
         yield {"type": "status", "state": "step_finished", "harness": "opencode",
                "usage": tokens}
     elif t == "error":
@@ -1051,8 +1159,15 @@ def openclaw_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
                "prompt_tokens": context.get("promptTokens"),
                "context_budget": context.get("contextTokenBudget")}
     text = "\n".join(texts)
+    metrics = {}
+    report = usage.get("usageReport") if isinstance(usage, dict) else None
+    availability = report.get("state") if isinstance(report, dict) else None
+    if availability != "unavailable":
+        # agentMeta.usage accumulates this run. lastCallUsage belongs to the context window.
+        metrics = turn_token_fields(token_sum(usage, "input", "cacheRead", "cacheWrite"),
+                                    token_sum(usage, "output"), measured_zero=availability == "available")
     yield {"type": "done", "text": text, "native_session": sid,
-           "usage": usage, "exit_code": p.returncode,
+           "usage": usage, "turn_metrics": metrics, "exit_code": p.returncode,
            "transport": "gateway-cli",
            "duration_ms": int((time.time() - started) * 1000)}
 
@@ -1144,6 +1259,8 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
              "final": "", "usage": {}, "is_error": False, "error_text": "",
              "result_seen": False, "saw_partial": False,
              "tools_seen": set(), "tool_names": {}}
+    if harness == "opencode" and sess.native and sess.native_ready:
+        state["opencode_session"] = sess.native
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
         p = subprocess.Popen(cmd, cwd=sess.cwd, stdin=subprocess.DEVNULL,
@@ -1204,7 +1321,14 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         yield {"type": "error",
                "message": clip(tail or f"{harness} exit {p.returncode}", 2000)}
         return
-    yield {"type": "done", "text": state["final"],
+    metrics = state.get("turn_metrics", {})
+    if (harness == "opencode" and (steps := state.get("finished_steps"))
+            and not state.get("unidentified_step") and not state.get("ran_subagent")
+            and len(steps) >= len(state.get("started_steps", ()))
+            and state.get("started_messages", set()) <= state.get("finished_messages", set())):
+        metrics = {key: sum(step[key] for step in steps.values())
+                   for key in ("input_tokens", "output_tokens") if all(key in step for step in steps.values())}
+    yield {"type": "done", "text": state["final"], "turn_metrics": metrics,
            "native_session": sess.native, "usage": state["usage"],
            "exit_code": p.returncode, "transport": "cli-session"}
 
@@ -1710,8 +1834,12 @@ def codex_tool_fields(item: dict):
 
 
 def codex_usage(params: dict) -> dict:
-    report = params.get("tokenUsage") or {}
-    last = report.get("last") or {}
+    report = params.get("tokenUsage")
+    if not isinstance(report, dict):
+        return {}
+    last = report.get("last")
+    if not isinstance(last, dict):
+        last = {}
     usage = {
         target: last[key]
         for key, target in (
@@ -1730,6 +1858,58 @@ def codex_usage(params: dict) -> dict:
     return context
 
 
+class CodexTurnUsage:
+    """Use the live thread ledger and attribute each increment to this turn's model receipt."""
+
+    def __init__(self, fresh):
+        self.last_total = (0, 0) if fresh else None
+        self.inputs = self.outputs = 0
+        self.incomplete = False
+        self.pending_item = False
+        self.unchanged_after_item = False
+        self.tool_completed = False
+
+    @staticmethod
+    def counts(receipt):
+        inp = token_sum(receipt, "inputTokens")
+        out = token_sum(receipt, "outputTokens")
+        return (inp, out) if inp is not None and out is not None else None
+
+    def restore(self, receipt):
+        self.last_total = self.counts(receipt.get("total"))
+
+    def item(self, started=False, tool_completed=False):
+        # A fresh thread may omit the first notification entirely. A later model item
+        # after a completed tool then has no receipt for the preceding model step.
+        if self.unchanged_after_item or (started and self.tool_completed):
+            self.incomplete = True
+        self.pending_item = True
+        self.tool_completed |= tool_completed
+
+    def observe(self, receipt):
+        total = self.counts(receipt.get("total"))
+        last = self.counts(receipt.get("last"))
+        if total is None or last is None or self.last_total is None:
+            self.incomplete = True
+            return
+        if total == self.last_total:
+            # Rate-limit or missing-usage notifications can repeat the previous model receipt.
+            self.unchanged_after_item = self.pending_item
+            return
+        delta = (total[0] - self.last_total[0], total[1] - self.last_total[1])
+        if delta != last:
+            self.incomplete = True
+        self.inputs += last[0]
+        self.outputs += last[1]
+        self.last_total = total
+        self.pending_item = self.unchanged_after_item = self.tool_completed = False
+
+    def result(self):
+        if self.incomplete or self.pending_item:
+            return {}
+        return turn_token_fields(self.inputs, self.outputs)
+
+
 def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                on_idle=None, approve=None):
     binary = shutil.which("codex")
@@ -1741,7 +1921,11 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
     active = False
     try:
         connection = CodexConnection(binary, sess.cwd, timeout, on_idle)
+        fresh_thread = not sess.native
         thread_id = connection.open_thread(sess)
+        turn_usage = CodexTurnUsage(fresh_thread)
+        observed_items = set()
+        current_started = False
         inputs = [{"type": "text", "text": prompt}]
         for attachment in attachments:
             if attachment["kind"] == "image" and attachment["mime"] in (
@@ -1805,16 +1989,25 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
                     if not sess.native:
                         yield {"type": "session", "native_session": thread_id}
                     reply = "\n\n".join(part for part in text.values() if part)
-                    yield {"type": "done", "text": reply,
+                    yield {"type": "done", "text": reply, "turn_metrics": turn_usage.result(),
                            "native_session": thread_id}
                 else:
                     error = turn.get("error") or {}
                     yield {"type": "error", "message": clip(error.get("message"), 1000)
                            or f"Codex turn {turn.get('status', 'failed')}"}
                 return
+            if method == "turn/started" and (params.get("turn") or {}).get("id") == turn_id:
+                current_started = True
             if params.get("turnId") != turn_id:
+                if (method == "thread/tokenUsage/updated" and not fresh_thread and not current_started
+                        and params.get("turnId") and isinstance(params.get("tokenUsage"), dict)):
+                    # thread/resume replays the previous native turn after its RPC response.
+                    turn_usage.restore(params["tokenUsage"])
                 continue
+            current_started = True
             if method == "thread/tokenUsage/updated":
+                if isinstance(params.get("tokenUsage"), dict):
+                    turn_usage.observe(params["tokenUsage"])
                 if context := codex_usage(params):
                     yield {"type": "status", "state": "context", **context}
             elif method in ("item/agentMessage/delta", "item/reasoning/summaryTextDelta"):
@@ -1833,6 +2026,16 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
                 item_id = item.get("id")
                 if not isinstance(item_id, str) or not item_id:
                     continue
+                if item.get("type") in ("collabAgentToolCall", "subAgentActivity"):
+                    # A separate agent thread has its own ledger.
+                    turn_usage.incomplete = True
+                tool_item = item.get("type") in ("commandExecution", "fileChange", "mcpToolCall",
+                                                 "dynamicToolCall", "webSearch", "imageView", "sleep")
+                if ((tool_item or item.get("type") in ("agentMessage", "reasoning", "plan", "imageGeneration"))
+                        and (method, item_id) not in observed_items):
+                    observed_items.add((method, item_id))
+                    turn_usage.item(started=method == "item/started",
+                                    tool_completed=tool_item and method == "item/completed")
                 if method == "item/started" and item.get("type") == "fileChange":
                     paths = [change.get("path") for change in item.get("changes") or []
                              if isinstance(change, dict) and isinstance(change.get("path"), str)]
@@ -2551,6 +2754,7 @@ class Bridge:
             options["approve"] = lambda title, detail, deadline: self.request_permission(
                 sess, on_idle, title, detail, deadline)
         terminal = None
+        started_ns = time.monotonic_ns()
         with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
             for event in stream:
                 event.setdefault("session_id", sess.id)
@@ -2561,14 +2765,16 @@ class Bridge:
                 if event.get("type") == "status" and (
                         event.get("state") == "context" or event.get("usage")):
                     ctx = dict(sess.last_context)
-                    for key in ("should_compact", "prompt_tokens",
-                                "context_budget", "usage"):
+                    for key in ("should_compact", "prompt_tokens", "context_budget",
+                                "prompt_chars", "context_budget_chars", "usage"):
                         if event.get(key) is not None:
                             ctx[key] = event[key]
                     ctx["harness"] = sess.harness
                     ctx["updated_at"] = int(time.time())
                     sess.last_context = ctx
                 elif event.get("type") == "done":
+                    event.setdefault("turn_metrics", {})["elapsed_ms"] = (
+                        time.monotonic_ns() - started_ns) // 1_000_000
                     sess.native_ready = bool(sess.native)
                     ctx = dict(sess.last_context)
                     if event.get("usage"):

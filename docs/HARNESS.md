@@ -85,6 +85,20 @@ python3 tools/ox-harness-bridge.py --connection-code https://host.example.com
 
 在聊天中停止回复时，主机会结束该轮的 Codex、ACP 或流式 CLI 进程。若 CLI 已建立原生会话，下一条消息可继续使用该会话。
 
+### 每轮耗时与 token 用量
+
+成功完成一轮后，Host 在 `done.turn_metrics` 返回本轮数据。以下示例来自含一次工具调用的会话。
+
+```json
+{"type":"done","turn_metrics":{"elapsed_ms":268,"input_tokens":73,"output_tokens":43}}
+```
+
+`elapsed_ms` 是主机从启动本轮 CLI 到收到完成结果的单调时钟耗时，包含工具执行与等待审批。断线后重读同一完成事件会得到相同数值。`input_tokens` 和 `output_tokens` 分别表示这一轮全部模型步骤的输入和输出。Host 只返回能覆盖该原生会话本轮的计数。缺少用量，或 Claude Code、OpenCode、Codex 将工作交给另一个代理且无法核对整轮用量时，只返回耗时。`done.context` 继续报告会话上下文。
+
+Claude Code 使用该轮最终结果的输入、缓存读取、缓存写入与输出计数。OpenCode 按完成步骤的标识去重，把缓存读写计入输入、推理计入输出。[Claude Code 用量说明](https://code.claude.com/docs/en/agent-sdk/cost-tracking) · [OpenCode 步骤用量定义](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/session/usage.ts)
+
+Codex 核对原生轮次和线程计数的增量，恢复会话时使用 App Server 返回的先前快照。CommandCode 和 OpenClaw 使用本次运行的汇总回执。fake 仅返回耗时，并以 `prompt_chars`、`context_budget_chars` 展示测试上下文的字符数。
+
 同一个桥接会话一次执行一项操作。生成回复期间，其他客户端会收到会话占用提示。生成结束后可再次发送或压缩上下文。
 
 编辑 Agent 系统提示词或启停 Prompt 模块后，下次发送会创建新的原生会话，使用当前提示词和 Ox 保留的聊天记录继续。日期等变量变化会在原会话中更新。
