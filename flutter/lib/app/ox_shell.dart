@@ -2682,6 +2682,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     onOpenMatch: _openRecallMatch,
     providers: widget.providers,
     sourceAvailable: _chatRuntime.memorySourceAvailable,
+    chatTitles: _chatRuntime.memoryChatTitles,
     dreamingChatSource: _chatRuntime.dreamingChatSource,
     onOpenChat: (agent, session, message) =>
         _revealMemoryMessage(agent, session, message, '整理'),
@@ -2850,6 +2851,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         );
       case OxSubRouteId.memoryRecall:
         return RecallTestPage(
+          chatTitles: _chatRuntime.memoryChatTitles,
           initialQuery: _recallQueryFor(entry), onOpenMatch: _openRecallMatch,
           providers: widget.providers, onOpenSource: _openMemorySource,
         );

@@ -1681,6 +1681,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     };
   }
 
+  Map<String, String> memoryChatTitles(String agentId) => {
+    for (final session in sessions)
+      if (session.agentId == agentId && agentId.isNotEmpty) session.id: session.title,
+  };
+
   bool memorySourceAvailable(OxMemoryRecord record) {
     if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
       return sessions.where((session) =>

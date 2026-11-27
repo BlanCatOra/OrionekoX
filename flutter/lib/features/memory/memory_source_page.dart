@@ -122,7 +122,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final record = records.singleOrNull;
     final original = record == null ? null : store!.sourceOf(record.agentId, record);
     final chat = record == null ? null : _findMessage(record, original);
-    final sourceLabel = chat?.session.title ?? record?.sourceSession ?? '';
+    final sessionKey = record != null && record.sourceSession.isNotEmpty
+        ? record.sourceSession : original?.sourceSession ?? '';
+    final sourceLabel = chat?.session.title ?? record?.javaSource?.file ??
+        widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ?? sessionKey;
     final sourceBody = chat?.message.text ?? original?.content;
     final excerpt = identical(original, record) && sourceBody == record?.content
         ? null

@@ -1,3 +1,4 @@
+import 'memory_labels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -121,7 +122,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
                           ),
                         ),
                         OxBadge(
-                          label: r.updatedAt.isEmpty ? '未知时间' : r.updatedAt,
+                          label: r.updatedAt.isEmpty ? '未知时间' : memoryDateLabel(context, r.updatedAt),
                           tone: OxBadgeTone.neutral,
                         ),
                       ],

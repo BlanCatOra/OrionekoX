@@ -37,6 +37,28 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  testWidgets('记忆库按 Agent 显示来源对话标题与本地日期', (tester) async {
+    final original = chat.activeSessionId;
+    providers.upsertAgent(const OxAgentSummary(id: 'garden', name: '园艺'));
+    chat.createSession('花园笔记', agentId: 'garden');
+    final other = chat.activeSessionId;
+    chat.switchSession(original);
+    for (final source in [original, other]) {
+      providers.memoryStore.upsert(OxMemoryRecord(
+        id: source, agentId: 'library', layer: OxMemoryLayer.l1,
+        content: '索引条目', sourceSession: source, updatedAt: '2025-02-10T05:15:00Z',
+      ));
+    }
+    await tester.pumpWidget(MaterialApp(
+      home: MemoryWorkbenchPage(providers: providers, chatTitles: chat.memoryChatTitles),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('图书归档'), findsOneWidget);
+    expect(find.textContaining('花园笔记'), findsNothing);
+    expect(find.textContaining('原会话未找到'), findsOneWidget);
+    expect(find.textContaining('T05:15:00Z'), findsNothing);
+  });
+
   Future<void> openEditor(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(

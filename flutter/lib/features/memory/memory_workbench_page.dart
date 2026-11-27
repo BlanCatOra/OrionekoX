@@ -1,3 +1,4 @@
+import 'memory_labels.dart';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -29,10 +30,12 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.initialQuery = '',
     this.onOpenTimeline,
     this.sourceAvailable,
+    this.chatTitles,
     this.dreamingChatSource,
     this.onOpenChat,
   });
 
+  final OxMemoryChatTitles? chatTitles;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final void Function(OxMemoryRecord, String)? onOpenMatch;
   final String initialQuery;
@@ -164,8 +167,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return store.recordsOf(_agentId);
   }
 
-  List<OxMemoryRecord> get _filteredRecords {
-    final all = _allRecords;
+  List<OxMemoryRecord> _filteredRecords(List<OxMemoryRecord> all) {
     return switch (_layerFilter) {
       'l0' => all.where((r) => r.layer == OxMemoryLayer.l0).toList(),
       'l1' => all.where((r) => r.layer == OxMemoryLayer.l1).toList(),
@@ -344,8 +346,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   Widget _buildLibraryTab(OxThemeTokens t) {
     final sp = t.spacing;
-    final records = _filteredRecords;
+    final titles = widget.chatTitles?.call(_agentId) ?? const <String, String>{};
     final all = _allRecords;
+    final records = _filteredRecords(all);
     final l0Count = all.where((r) => r.layer == OxMemoryLayer.l0).length;
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
     final l2Count = all.where((r) => r.layer == OxMemoryLayer.l2).length;
@@ -400,8 +403,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                 for (var i = 0; i < records.length; i++)
                   OxListTile(
                     title: records[i].content,
-                    subtitle:
-                        '${_layerLabel(records[i].layer)} · ${records[i].sourceSession} · ${records[i].updatedAt}',
+                    subtitle: [
+                      _layerLabel(records[i].layer),
+                      if (records[i].javaSource case final source?) source.file
+                      else if (records[i].sourceSession.isNotEmpty)
+                        memorySourceLabel(records[i].sourceSession, titles),
+                      if (records[i].updatedAt.isNotEmpty) memoryDateLabel(context, records[i].updatedAt),
+                    ].join(' · '),
                     showDivider: i < records.length - 1,
                     showChevron: widget.onOpenSource == null,
                     trailing: widget.onOpenSource == null
@@ -421,6 +429,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   Widget _buildRecallTab(OxThemeTokens t) {
+    final titles = widget.chatTitles?.call(_agentId) ?? const <String, String>{};
     final sp = t.spacing;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -481,7 +490,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       else
                         _recallHits[i].matchLabel,
                       if (_recallHits[i].sourceSession.isNotEmpty)
-                        _recallHits[i].sourceSession,
+                        memorySourceLabel(_recallHits[i].sourceSession, titles),
                     ].join(' · '),
                     showDivider: i < _recallHits.length - 1,
                     showChevron: widget.onOpenMatch != null || widget.onOpenSource != null,

@@ -1,3 +1,4 @@
+import 'memory_labels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -15,7 +16,8 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 /// 输入关键词后调用当前 Agent 的真实记忆检索，展示命中的片段、
 /// 所属层与相关度。没有命中就如实说没有，不展示示例结果。
 class RecallTestPage extends StatefulWidget {
-  const RecallTestPage({super.key, this.providers, this.onOpenSource, this.onOpenMatch, this.initialQuery = ''});
+  const RecallTestPage({super.key, this.providers, this.onOpenSource, this.onOpenMatch, this.initialQuery = '', this.chatTitles});
+  final OxMemoryChatTitles? chatTitles;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final void Function(OxMemoryRecord, String)? onOpenMatch;
   final String initialQuery;
@@ -113,6 +115,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final hasLive = widget.providers != null;
+    final titles = widget.chatTitles?.call(widget.providers?.currentAgentId ?? '') ?? const <String, String>{};
     final hits = _recall.result?.hits;
 
     return OxPageScaffold(
@@ -230,7 +233,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
                       if (hit.sourceSession.isNotEmpty) ...[
                         SizedBox(height: sp.xs),
                         Text(
-                          '来源会话：${hit.sourceSession}',
+                          memorySourceLabel(hit.sourceSession, titles),
                           style: t.typography.topBarSubtitle,
                         ),
                       ],
