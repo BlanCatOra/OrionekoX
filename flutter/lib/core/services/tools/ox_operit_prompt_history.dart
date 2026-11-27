@@ -9,12 +9,13 @@ class OxOperitPromptHistory {
   OxOperitPromptHistory(
     List<Map<String, dynamic>> messages, {
     OxPromptTextReplacement? onTextReplaced,
+    Expando<Map<String, dynamic>>? rewrittenFrom,
   }) : this._(
          messages,
          messages,
          _lastUser(messages),
          const {},
-         _MessageReferences(),
+         _MessageReferences(rewrittenFrom),
          onTextReplaced,
        );
 
@@ -33,10 +34,11 @@ class OxOperitPromptHistory {
   final _MessageReferences _references;
   final OxPromptTextReplacement? _onTextReplaced;
 
-  static String _lastUser(List<Map<String, dynamic>> messages) =>
-      _text(messages.where((m) => m['role'] == 'user').lastOrNull?['content']);
+  static String _lastUser(List<Map<String, dynamic>> messages) => textContent(
+    messages.where((m) => m['role'] == 'user').lastOrNull?['content'],
+  );
 
-  static String _text(Object? content) => switch (content) {
+  static String textContent(Object? content) => switch (content) {
     String text => text,
     List parts =>
       parts
@@ -63,7 +65,7 @@ class OxOperitPromptHistory {
     for (final m in history)
       {
         'kind': _kind(m),
-        'content': _text(m['content']),
+        'content': textContent(m['content']),
         if (m['name'] case final String name) 'toolName': name,
         'metadata': {
           'oxMessageIndex': _references.idFor(m),
@@ -100,7 +102,7 @@ class OxOperitPromptHistory {
         'metadata': metadata,
         'systemPrompt': [
           for (final m in messages)
-            if (_kind(m) == 'SYSTEM') _text(m['content']),
+            if (_kind(m) == 'SYSTEM') textContent(m['content']),
         ].join('\n\n'),
         'modelParameters': {if (model.isNotEmpty) 'model': model},
         'availableTools': tools,
@@ -136,17 +138,16 @@ class OxOperitPromptHistory {
     }
     final system = mutation['systemPrompt'];
     if (system is String && system.trim().isNotEmpty) {
-      final oldSystem = [
-        for (final m in next)
-          if (_kind(m) == 'SYSTEM') _text(m['content']),
-      ].join('\n\n');
+      final previous = next.where((m) => _kind(m) == 'SYSTEM').toList();
+      final oldSystem = previous
+          .map((m) => textContent(m['content']))
+          .join('\n\n');
       if (oldSystem != system) {
         final updated = <String, dynamic>{'role': 'system', 'content': system};
-        _onTextReplaced?.call(
-          next.where((m) => _kind(m) == 'SYSTEM').toList(),
-          updated,
-          oldSystem,
-        );
+        _onTextReplaced?.call(previous, updated, oldSystem);
+        if (previous.isNotEmpty) {
+          _references.recordRewrite(previous.first, updated);
+        }
         next.removeWhere((m) => _kind(m) == 'SYSTEM');
         next.insert(0, updated);
       }
@@ -189,7 +190,7 @@ class OxOperitPromptHistory {
     }
     // 一些包返回重新构造的对象。有唯一对应项时也保留其附件和工具元数据。
     final matches = fallback.where(
-      (m) => _kind(m) == kind && _text(m['content']) == content,
+      (m) => _kind(m) == kind && textContent(m['content']) == content,
     );
     if (matches.length == 1) return matches.first;
     final role = switch (kind) {
@@ -210,14 +211,15 @@ class OxOperitPromptHistory {
 
   Map<String, dynamic> _withText(Map<String, dynamic> message, String text) {
     final content = message['content'];
-    if (_text(content) == text) return message;
+    final previous = textContent(content);
+    if (previous == text) return message;
     if (message.containsKey('content_blocks')) {
       throw const FormatException('带有签名区块的消息需要保留原文');
     }
     if (content is! List) {
       final updated = {...message, 'content': text};
-      _onTextReplaced?.call([message], updated, _text(content));
-      return updated;
+      _onTextReplaced?.call([message], updated, previous);
+      return _references.recordRewrite(message, updated);
     }
     final parts = <Object?>[];
     var replaced = false;
@@ -230,7 +232,7 @@ class OxOperitPromptHistory {
       }
     }
     if (!replaced) parts.insert(0, {'type': 'text', 'text': text});
-    return {...message, 'content': parts};
+    return _references.recordRewrite(message, {...message, 'content': parts});
   }
 
   static void _validateToolPairs(List<Map<String, dynamic>> messages) {
@@ -254,8 +256,21 @@ class OxOperitPromptHistory {
 }
 
 class _MessageReferences {
+  _MessageReferences(this.rewrittenFrom);
+
+  final Expando<Map<String, dynamic>>? rewrittenFrom;
   final _messages = <Map<String, dynamic>>[];
   final _ids = Map<Map<String, dynamic>, int>.identity();
+
+  Map<String, dynamic> recordRewrite(
+    Map<String, dynamic> previous,
+    Map<String, dynamic> updated,
+  ) {
+    final origins = rewrittenFrom;
+    if (origins != null) origins[updated] = origins[previous] ?? previous;
+    return updated;
+  }
+
   int idFor(Map<String, dynamic> message) => _ids.putIfAbsent(message, () {
     _messages.add(message);
     return _messages.length - 1;

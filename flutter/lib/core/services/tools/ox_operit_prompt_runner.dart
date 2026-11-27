@@ -24,6 +24,17 @@ class OxOperitPromptModule {
   final Map<String, String> environment;
 }
 
+class OxOperitPromptCancellation {
+  OxOperitLinuxTrial? _worker;
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+    _worker?.cancel();
+  }
+}
+
 class OxOperitPromptRunner {
   const OxOperitPromptRunner(this.store)
     : _linuxWorker = OxOperitLinuxTrial.new;
@@ -91,14 +102,25 @@ class OxOperitPromptRunner {
     OxOperitPromptModule module,
     Map<String, dynamic> event, {
     void Function()? checkCurrent,
-  }) => _invoke('runFinalize', module, event, checkCurrent: checkCurrent);
+    OxOperitPromptCancellation? cancellation,
+  }) => _invoke(
+    'runFinalize',
+    module,
+    event,
+    checkCurrent: checkCurrent,
+    cancellation: cancellation,
+  );
 
   Future<Object?> _invoke(
     String method,
     OxOperitPromptModule module,
     Map<String, dynamic> event, {
     void Function()? checkCurrent,
+    OxOperitPromptCancellation? cancellation,
   }) async {
+    if (cancellation?.cancelled == true) {
+      throw const FormatException('预处理试跑已取消。');
+    }
     ensureCurrent(module);
     if (defaultTargetPlatform == TargetPlatform.linux) {
       void validate() {
@@ -107,25 +129,31 @@ class OxOperitPromptRunner {
       }
 
       final reader = OxOperitToolPackageReader();
-      final json = await _linuxWorker().runHook(
-        method: method,
-        source: module.source,
-        entry: module.entry,
-        arguments: event,
-        environment: module.environment,
-        checkCurrent: validate,
-        readModule: (name, remaining) async {
-          final bytes = await reader.readLinuxTrialModule(
-            module.archive,
-            name,
-            remaining,
-          );
-          validate();
-          return bytes;
-        },
-      );
-      validate();
-      return jsonDecode(json);
+      final worker = _linuxWorker();
+      cancellation?._worker = worker;
+      try {
+        final json = await worker.runHook(
+          method: method,
+          source: module.source,
+          entry: module.entry,
+          arguments: event,
+          environment: module.environment,
+          checkCurrent: validate,
+          readModule: (name, remaining) async {
+            final bytes = await reader.readLinuxTrialModule(
+              module.archive,
+              name,
+              remaining,
+            );
+            validate();
+            return bytes;
+          },
+        );
+        validate();
+        return jsonDecode(json);
+      } finally {
+        cancellation?._worker = null;
+      }
     }
     try {
       final json = await _channel.invokeMethod<String>(method, {

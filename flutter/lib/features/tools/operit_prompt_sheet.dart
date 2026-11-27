@@ -3,8 +3,13 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+part 'operit_prompt_trial.dart';
 
 Future<void> showOperitPromptSettings(
   BuildContext context,
@@ -12,17 +17,15 @@ Future<void> showOperitPromptSettings(
   OxInstalledOperitPackage installed, {
   required bool Function() isCurrentPage,
 }) async {
-  final store = providers.operitChatTools?.store;
-  final path = providers.persistence?.filePath;
-  if (store == null || path == null) return;
+  final pipeline = providers.operitPromptPipeline;
+  if (pipeline == null) return;
   await OxSheet.show<void>(
     context,
     title: '对话预处理',
     child: _PromptSettings(
       providers: providers,
       installed: installed,
-      store: store,
-      grants: OxOperitPromptGrants(path),
+      pipeline: pipeline,
       isCurrentPage: isCurrentPage,
     ),
   );
@@ -32,14 +35,12 @@ class _PromptSettings extends StatefulWidget {
   const _PromptSettings({
     required this.providers,
     required this.installed,
-    required this.store,
-    required this.grants,
+    required this.pipeline,
     required this.isCurrentPage,
   });
   final OxAppProviders providers;
   final OxInstalledOperitPackage installed;
-  final OxOperitPackageStore store;
-  final OxOperitPromptGrants grants;
+  final OxOperitPromptPipeline pipeline;
   final bool Function() isCurrentPage;
 
   @override
@@ -86,7 +87,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
       if (_revision != widget.providers.operitPackagesRevision) {
         _revision = widget.providers.operitPackagesRevision;
         try {
-          widget.store.currentInstallation(widget.installed);
+          widget.pipeline.runner.store.currentInstallation(widget.installed);
         } on FormatException catch (e) {
           _hooks = const [];
           _discoveryError = e.message;
@@ -101,7 +102,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
     try {
       _saved = {
         if (agent != null)
-          for (final g in widget.grants.forInstallation(
+          for (final g in widget.pipeline.grants.forInstallation(
             agent,
             widget.installed,
           ))
@@ -123,10 +124,9 @@ class _PromptSettingsState extends State<_PromptSettings> {
       _readGrants();
     });
     try {
-      final hooks = await OxOperitPromptRunner(widget.store)
-          .discover(widget.installed);
+      final hooks = await widget.pipeline.runner.discover(widget.installed);
       if (!mounted) return;
-      widget.store.currentInstallation(widget.installed);
+      widget.pipeline.runner.store.currentInstallation(widget.installed);
       setState(() => _hooks = hooks);
     } on FormatException catch (e) {
       if (mounted) setState(() => _discoveryError = e.message);
@@ -154,7 +154,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
         if (enabled && !_hooks.contains(hook)) {
           throw const FormatException('请重新读取预处理清单。');
         }
-        widget.grants.setEnabled(
+        widget.pipeline.grants.setEnabled(
           owner,
           widget.installed,
           hook,
@@ -257,6 +257,26 @@ class _PromptSettingsState extends State<_PromptSettings> {
             tone: OxButtonTone.secondary,
             onPressed: _discover,
           ),
+        if (owner != null &&
+            !_loading &&
+            _discoveryError == null &&
+            _readError == null &&
+            _saved.isNotEmpty) ...[
+          SizedBox(height: t.spacing.md),
+          _PromptTrial(
+            key: ValueKey(owner),
+            agentId: owner,
+            installed: widget.installed,
+            pipeline: widget.pipeline,
+            defaultModel:
+                widget.providers.activeAgentById(owner)?.model.trim() ?? '',
+            ownsPreview: () =>
+                mounted &&
+                _agent == owner &&
+                widget.isCurrentPage() &&
+                widget.providers.activeAgentById(owner) != null,
+          ),
+        ],
       ],
     );
   }

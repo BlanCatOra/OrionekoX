@@ -1,5 +1,7 @@
+import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 
 class OxOperitPreparedMessages {
@@ -36,6 +38,38 @@ class OxOperitPromptPipeline {
     );
   }
 
+  /// 用所选包的当前授权处理用户填写的样本。
+  Future<OxOperitPromptPreview> preview({
+    required String agentId,
+    required OxInstalledOperitPackage installed,
+    required OxOperitPromptSample sample,
+    required String defaultModel,
+    required bool Function() ownsPreview,
+    required OxOperitPromptCancellation cancellation,
+  }) async {
+    bool current() => !cancellation.cancelled && ownsPreview();
+    if (!current()) throw const FormatException('预处理试跑已取消。');
+    runner.store.currentInstallation(installed);
+    final enabled = grants.forInstallation(agentId, installed);
+    if (enabled.isEmpty) {
+      throw const FormatException('请先为所选 Agent 授权此工具包的预处理项。');
+    }
+    final rewrites = Expando<Map<String, dynamic>>();
+    final prepared = await _prepare(
+      enabled,
+      'ox-preview',
+      sample.model ?? defaultModel,
+      sample.messages,
+      sample.tools,
+      current,
+      null,
+      rewrittenFrom: rewrites,
+      cancellation: cancellation,
+    );
+    prepared.checkCurrent();
+    return OxOperitPromptPreview(sample.messages, prepared.messages, rewrites);
+  }
+
   Future<OxOperitPreparedMessages> _prepare(
     List<OxOperitPromptGrant> enabled,
     String sessionId,
@@ -43,13 +77,17 @@ class OxOperitPromptPipeline {
     List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>> tools,
     bool Function() ownsTurn,
-    OxPromptTextReplacement? onTextReplaced,
-  ) async {
+    OxPromptTextReplacement? onTextReplaced, {
+    Expando<Map<String, dynamic>>? rewrittenFrom,
+    OxOperitPromptCancellation? cancellation,
+  }) async {
     final modules = <String, OxOperitPromptModule>{};
     void checkCurrent() {
       if (!ownsTurn()) throw const FormatException('本轮对话已结束');
       if (enabled.any((grant) => !grants.isCurrent(grant))) {
-        throw const FormatException('对话预处理授权已更改，请重新发送');
+        throw FormatException(
+          cancellation == null ? '对话预处理授权已更改，请重新发送' : '对话预处理授权已更改，请重新试跑。',
+        );
       }
       for (final module in modules.values) {
         runner.ensureCurrent(module);
@@ -80,6 +118,7 @@ class OxOperitPromptPipeline {
     var history = OxOperitPromptHistory(
       messages,
       onTextReplaced: onTextReplaced,
+      rewrittenFrom: rewrittenFrom,
     );
     for (final stage in ['before_finalize_prompt', 'before_send_to_model']) {
       for (final grant in ordered) {
@@ -95,6 +134,7 @@ class OxOperitPromptPipeline {
             tools: tools,
           ),
           checkCurrent: checkCurrent,
+          cancellation: cancellation,
         );
         checkCurrent();
         history = history.apply(result);

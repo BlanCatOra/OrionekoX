@@ -105,6 +105,8 @@ ToolPkg 子包可通过 `require('./helper')` 或 `require('../shared/units.json
 
 Ox 从归档的 `main` 加载 `registerPromptFinalizeHook`，依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。
 
+授权后，可在同一面板选择「试跑预处理」。文本每行一条，按用户、助手交替填写，末行为用户消息。也可粘贴带 `role` 和 `content` 的消息数组或包含 `messages` 的请求 JSON。请求可附带样本 `model` 和 `tools`。试跑用当前包对所选 Agent 已授权的回调处理样本，显示处理后的消息及保留、改写、移除和新增。运行在本机，样本留在当前面板。
+
 Linux 在独立的 QuickJS 进程中发现并执行回调。回调可加载包内模块，并读取主入口声明、已保存且勾选「允许聊天工具读取」的配置项。脚本执行限时 1.5 秒，解释器内存上限为 16 MiB，预处理的请求和结果各以 4 MiB 为上限。
 
 ### 聊天插件菜单

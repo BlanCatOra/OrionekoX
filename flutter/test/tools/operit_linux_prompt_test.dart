@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
@@ -35,10 +36,16 @@ exports.registerToolPkg = async () => {
   }});
   ToolPkg.registerPromptFinalizeHook({id: ' rewrite ', async function(event) {
     assertSandbox();
-    const {stage, chatId, rawInput, preparedHistory, metadata, processedInput} = event.eventPayload;
+    const {stage, chatId, rawInput, preparedHistory, metadata, processedInput,
+      availableTools, modelParameters} = event.eventPayload;
     if (event.eventName !== stage || event.hookId !== 'rewrite' ||
-        event.toolPkgId !== 'promptfixture' || chatId !== 'session' || rawInput === 'stale') {
+        event.toolPkgId !== 'promptfixture' ||
+        !['session', 'ox-preview'].includes(chatId) || rawInput === 'stale') {
       throw new Error('Invalid event');
+    }
+    if (chatId === 'ox-preview' && (modelParameters.model !== 'sample-model' ||
+        availableTools[0]?.function?.name !== 'catalog')) {
+      throw new Error('Invalid sample context');
     }
     if (stage === 'before_finalize_prompt') {
       const {suffix} = require('../lib/fixture');
@@ -73,25 +80,13 @@ void main() {
   late OxOperitPromptRunner runner;
   late OxInstalledOperitPackage installed;
 
-  setUp(() async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-    dir = await Directory.systemTemp.createTemp('ox-operit-prompt-');
-    final statePath = '${dir.path}/state';
-    store = OxOperitPackageStore(
-      statePath: statePath,
-      vault: SyntheticKeyedVault(),
-    );
-    grants = OxOperitPromptGrants(statePath);
-    runner = OxOperitPromptRunner.forLinuxWorker(
-      store,
-      () => OxOperitLinuxTrial.forExecutable(worker.path),
-    );
+  Future<OxInstalledOperitPackage> install(String id) async {
     final archive = Archive()
       ..addFile(
         ArchiveFile.string(
           'manifest.json',
           jsonEncode({
-            'toolpkg_id': 'promptfixture',
+            'toolpkg_id': id,
             'version': '1',
             'main': 'src/main.js',
             'subpackages': [],
@@ -112,17 +107,32 @@ void main() {
         ArchiveFile.string('lib/fixture.json', '{"suffix":"|finalize|"}'),
       );
     final bytes = ZipEncoder().encode(archive);
-    final file = File('${dir.path}/promptfixture.toolpkg')
-      ..writeAsBytesSync(bytes);
+    final file = File('${dir.path}/$id.toolpkg')..writeAsBytesSync(bytes);
     final draft = await store.prepare(
       OxPickedFile(
         path: file.path,
-        name: 'promptfixture.toolpkg',
+        name: '$id.toolpkg',
         sizeBytes: bytes.length,
       ),
     );
     await store.install(draft);
-    installed = (await store.list()).single;
+    return store.find(store.keyFor(draft))!;
+  }
+
+  setUp(() async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    dir = await Directory.systemTemp.createTemp('ox-operit-prompt-');
+    final statePath = '${dir.path}/state';
+    store = OxOperitPackageStore(
+      statePath: statePath,
+      vault: SyntheticKeyedVault(),
+    );
+    grants = OxOperitPromptGrants(statePath);
+    runner = OxOperitPromptRunner.forLinuxWorker(
+      store,
+      () => OxOperitLinuxTrial.forExecutable(worker.path),
+    );
+    installed = await install('promptfixture');
   });
 
   tearDown(() async {
@@ -198,5 +208,52 @@ void main() {
         ),
       ),
     );
+  }, skip: !hasWorker);
+
+  test('Linux 试跑仅调用当前 Agent 与包授权，复用两阶段和附件语义', () async {
+    final other = await install('other-package');
+    final fields = installed.package.mainEnvironment;
+    final label = fields['LABEL']!.slot;
+    await store.saveEnvironment(
+      installed,
+      {label: 'sample-suffix', fields['PRIVATE']!.slot: 'local-only'},
+      chatReadable: {label},
+    );
+    grants.setEnabled('one', installed, 'rewrite', enabled: true);
+    grants.setEnabled('one', other, 'rewrite', enabled: true);
+    grants.setEnabled('two', installed, 'unused', enabled: true);
+    final before = grants.forAgent('one').map((grant) => grant.token).toList();
+    const json = '''
+      {"model":"sample-model",
+       "tools":[{"type":"function","function":{"name":"catalog"}}],
+       "messages":[
+         {"role":"assistant","tool_calls":[{"id":"call-1","type":"function","function":{"name":"catalog","arguments":"{}"}}]},
+         {"role":"tool","tool_call_id":"call-1","content":"sample tool result"},
+         {"role":"user","content":[{"type":"text","text":"sample question"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}
+      ]}
+      ''';
+    final sample = OxOperitPromptSample.parse(json, json: true);
+    final pipeline = OxOperitPromptPipeline(grants, runner);
+    Future<OxOperitPromptPreview> trial(String agent) => pipeline.preview(
+      agentId: agent,
+      installed: installed,
+      sample: sample,
+      defaultModel: 'configured-model',
+      ownsPreview: () => true,
+      cancellation: OxOperitPromptCancellation(),
+    );
+    await expectLater(trial('ungranted'), throwsFormatException);
+    final result = await trial('one');
+    expect(result.messages.single.change, OxOperitPromptChange.rewritten);
+    expect(result.messages.single.message['content'], [
+      {'type': 'text', 'text': 'sample question|finalize|sample-suffix|send'},
+      {
+        'type': 'image_url',
+        'image_url': {'url': 'data:image/png;base64,AA=='},
+      },
+    ]);
+    expect(result.removed, sample.messages.take(2));
+    expect(sample.messages.last['content'][0]['text'], 'sample question');
+    expect(grants.forAgent('one').map((grant) => grant.token), before);
   }, skip: !hasWorker);
 }
