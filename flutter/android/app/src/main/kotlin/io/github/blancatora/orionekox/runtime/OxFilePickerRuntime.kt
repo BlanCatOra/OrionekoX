@@ -41,6 +41,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var backupContents: String? = null
     private var cardContents: ByteArray? = null
     private var returnBackupName = false
+    private var exchangeName: String? = null
+    private val exchange = OxContainerExchange(activity.applicationContext)
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -66,6 +68,15 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
                 result.success(null)
             }
+            "listUbuntuExchange" -> Thread {
+                try {
+                    val files = exchange.entries()
+                    activity.runOnUiThread { result.success(files) }
+                } catch (_: Exception) {
+                    activity.runOnUiThread { result.error("EXCHANGE_READ", "无法读取交换目录", null) }
+                }
+            }.start()
+            "importUbuntuFile", "exportUbuntuFile" -> pickDocument(call, result)
             "openThemeJson", "saveThemeJson", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
@@ -205,6 +216,23 @@ class OxFilePickerRuntime(private val activity: Activity) {
             return
         }
         val intent = when (method) {
+            "importUbuntuFile" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            "exportUbuntuFile" -> {
+                val name = call.argument<String>("name")
+                if (name.isNullOrEmpty() || File(name).name != name || name == "." || name == "..") {
+                    result.error("EXCHANGE_FILE", "请选择交换目录中的文件", null)
+                    return
+                }
+                exchangeName = name
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, name)
+                }
+            }
             "pickJavaMemoryDirectory" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             "openCharacterCard" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -287,6 +315,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         } catch (_: Exception) {
             pending = null
             pendingDocument = null
+            exchangeName = null
             textDocumentContents = null
             backupContents = null
             cardContents = null
@@ -334,6 +363,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
         val document = pendingDocument
+        val outgoingFile = exchangeName
+        exchangeName = null
         val includeBackupName = returnBackupName
         returnBackupName = false
         val contents = backupContents
@@ -363,6 +394,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
             Thread {
                 try {
                     val value: Any = when (document) {
+                        "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
+                        "exportUbuntuFile" -> exchange.send(requireNotNull(outgoingFile), uri)
                         "openThemeJson" -> OxJavaMemoryFiles.copyBackup(activity, uri, MAX_THEME_BYTES.toLong())
                         "saveThemeJson", "saveTranscript" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
@@ -400,12 +433,15 @@ class OxFilePickerRuntime(private val activity: Activity) {
                         result.error(
                             when {
                                 document == "openCharacterCard" || document == "saveCharacterCard" -> "CHARACTER_CARD_DOCUMENT"
+                                document == "importUbuntuFile" || document == "exportUbuntuFile" -> "EXCHANGE_FILE"
                                 document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 archive -> "BACKUP_DOCUMENT"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
                                 else -> "JAVA_MEMORY_READ"
                             },
                             when {
+                                document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
+                                document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"
                                 document == "openCharacterCard" || document == "saveCharacterCard" ->

@@ -6,7 +6,7 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 
 ## 本机 Ubuntu
 
-在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
+在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
 安装软件或运行命令时，可以按返回去聊天或管理容器。再次打开「Ubuntu 终端」会回到原来的标签。Shell 自行退出后，标签会显示退出码。最近退出的四个 Ubuntu 会话还会保留最后一屏。「结束会话」会终止当前 shell 和它启动的任务，「关闭标签」可移除已退出的标签。终端通知里的「停止全部」会结束所有运行中的终端。Android 停止应用进程后，这些会话也会结束。
 
@@ -15,6 +15,10 @@ App 退出后本机桥接会停止。重新打开 App 发消息或测试连接�
 在 Ubuntu 终端运行 `dpkg -i ./工具包.deb` 可以安装或升级本地包。需要从已配置的软件源补齐依赖时，使用 `apt-get install ./工具包.deb`。运行 `dpkg-query -W 包名` 查看安装版本。
 
 如果旧版应用在 x86_64 设备上写入包状态时报告 `Function not implemented`，更新 OrionekoX 后重新打开 Ubuntu 终端。运行 `dpkg --audit` 查看未完成的安装，再重试原安装命令。原有 Ubuntu 和工作目录可以继续使用。
+
+### 在手机与 Ubuntu 之间传文件
+
+在终端页打开「更多操作 → 文件传输」。点「从手机传入」选择离线安装包、脚本或资料，在 Ubuntu 的 `/mnt/ox` 可以直接使用。同名文件会各自保留。要把容器里的结果带回手机，先将文件写入 `/mnt/ox`，再点「保存到手机」选择文件和目标位置。已经打开的旧终端可新开一个标签使用该目录。
 
 ### 在 Ubuntu 终端安装 Codex
 

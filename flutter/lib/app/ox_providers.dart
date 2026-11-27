@@ -44,6 +44,7 @@ import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
+import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
@@ -1185,6 +1186,25 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 文件传输记录存储。
   final OxTransferStore transferStore = OxTransferStore();
+  bool _transferringContainerFile = false;
+  bool get transferringContainerFile => _transferringContainerFile;
+
+  Future<OxTransferRecord?> transferContainerFile({String? sourceName}) async {
+    if (_transferringContainerFile) throw StateError('已有传输进行中');
+    _transferringContainerFile = true;
+    notifyListeners();
+    try {
+      final record = await OxContainerExchange.transfer(sourceName);
+      if (record != null && !_disposed) {
+        transferStore.upsert(record);
+        persistNow();
+      }
+      return record;
+    } finally {
+      _transferringContainerFile = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   /// 备份服务：导出快照、预检导入、合并导入。
   ///

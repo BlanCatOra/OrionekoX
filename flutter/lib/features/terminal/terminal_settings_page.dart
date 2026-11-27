@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:orionekox/features/terminal/terminal_background_page.dart';
@@ -261,6 +263,18 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+                  widget.providers != null)
+                OxListTile(
+                  leading: Icon(Icons.inventory_2_outlined, size: 20, color: c.contentSecondary),
+                  title: 'Ubuntu 容器',
+                  showChevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    OxPageRoute<void>(
+                      builder: (_) => ContainerManagePage(providers: widget.providers),
+                    ),
+                  ),
+                ),
               if (TerminalBackgroundPage.supported)
                 OxListTile(
                   leading: Icon(Icons.terminal_rounded, size: 20, color: c.contentSecondary),

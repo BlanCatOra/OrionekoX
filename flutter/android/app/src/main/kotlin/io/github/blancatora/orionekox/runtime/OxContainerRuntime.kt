@@ -612,6 +612,7 @@ class OxContainerRuntime internal constructor(
                 "-r", rootfsDir().absolutePath,
                 "-b", "/dev/urandom:/dev/urandom",
                 "-b", "/proc/self/fd:/proc/self/fd",
+                "-b", OxContainerExchange(context).binding(),
                 "-w", "/root",
                 shell, "-c", command,
             )
@@ -710,6 +711,7 @@ class OxContainerRuntime internal constructor(
                     "-r", rootfsDir().absolutePath,
                     "-b", "/dev/urandom:/dev/urandom",
                     "-b", "/proc/self/fd:/proc/self/fd",
+                    "-b", OxContainerExchange(context).binding(),
                     "-w", "/root",
                     shell, "-i",
                 ).redirectErrorStream(true)
@@ -785,6 +787,7 @@ class OxContainerRuntime internal constructor(
                 "-b", "/dev/null", "-b", "/dev/zero", "-b", "/dev/urandom", "-b", "/dev/random",
                 "-b", "/dev/tty", "-b", "/dev/pts", "-b", "/proc/self/fd:/proc/self/fd",
                 "-b", "/proc/self/exe:/proc/self/exe",
+                "-b", OxContainerExchange(context).binding(),
                 "-w", "/root",
             ) + command,
         ).also { builder ->
