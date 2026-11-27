@@ -22,6 +22,7 @@ dependencies:
   gpt_markdown: ^1.4.1
   drift: ^2.35.4
   sqlite3: ^3.9.1
+  archive: ^4.7.1
   cached_network_image: ^4.0.7
   animations: ^3.0.0
   xterm3: ^6.4.0

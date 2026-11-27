@@ -91,6 +91,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final sessionId = record.sourceSession.isNotEmpty ? record.sourceSession : original?.sourceSession ?? '';
     final turn = record.sourceTurnId.isNotEmpty ? record.sourceTurnId : original?.sourceTurnId ?? '';
     if (runtime == null ||
+        record.javaSource != null ||
         turn.isEmpty ||
         widget.providers?.activeAgentById(record.agentId) == null) {
       return null;
@@ -155,6 +156,24 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             ),
           )
         else if (record != null) ...[
+          if (record.javaSource case final source?)
+            OxCard(
+              child: Text(
+                [
+                  '旧版来源 · ${source.agent}/${source.file}',
+                  '原标识 · ${source.publicId}',
+                  '来源通道 · ${source.channel.isEmpty ? '未知' : source.channel}',
+                  if (record.sourceTurnId.isNotEmpty)
+                    '旧版轮次 · ${record.sourceTurnId}',
+                  if (source.sourceDeleted)
+                    '原始对话已删除'
+                  else if (record.sourceTurnId.isNotEmpty)
+                    '旧版对话原文未随记忆导入',
+                  if (source.metadata['version'] == null) '旧版没有记录版本号',
+                ].join('\n'),
+                style: t.typography.body,
+              ),
+            ),
           OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

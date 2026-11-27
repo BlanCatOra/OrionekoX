@@ -27,7 +27,10 @@ class OxCoreMemory {
     final seen = <String>{};
     var tokens = 0;
     for (final record in records) {
-      if (record.layer != OxMemoryLayer.l3 || record.agentId != agentId) {
+      if (record.layer != OxMemoryLayer.l3 ||
+          record.agentId != agentId ||
+          record.javaSource?.sourceDeleted == true ||
+          (record.javaSource != null && record.sourceTurnId.isNotEmpty)) {
         continue;
       }
       final content = record.content.trim();

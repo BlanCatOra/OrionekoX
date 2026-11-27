@@ -33,6 +33,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     /** 进行中的请求；同一时间只允许一个选择器。 */
     private var pending: MethodChannel.Result? = null
     private var pendingOperitRoles = false
+    private var pendingJavaMemory: String? = null
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -41,6 +42,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages" -> pickImages(call, result)
+            "pickJavaMemoryDirectory", "pickJavaMemoryBackup" -> pickJavaMemory(call.method, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -164,6 +166,31 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
     }
 
+    private fun pickJavaMemory(method: String, result: MethodChannel.Result) {
+        if (pending != null) {
+            result.error("ALREADY_PICKING", "已有文件选择器在进行中", null)
+            return
+        }
+        val intent = if (method == "pickJavaMemoryDirectory") {
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        } else {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
+            }
+        }
+        pending = result
+        pendingJavaMemory = method
+        try {
+            activity.startActivityForResult(intent, requestCode)
+        } catch (_: Exception) {
+            pending = null
+            pendingJavaMemory = null
+            result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
+        }
+    }
+
     private fun pickFiles(
         call: MethodCall,
         result: MethodChannel.Result,
@@ -203,13 +230,36 @@ class OxFilePickerRuntime(private val activity: Activity) {
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
+        val javaMemory = pendingJavaMemory
+        pendingJavaMemory = null
         val operitRoles = pendingOperitRoles
         pending = null
         pendingOperitRoles = false
 
         if (resultCode != Activity.RESULT_OK || data == null) {
             // 用户取消：返回空列表，Dart 侧映射成 cancelled。
-            result.success(emptyList<String>())
+            result.success(if (javaMemory != null) null else emptyList<String>())
+            return true
+        }
+
+        if (javaMemory != null) {
+            val uri = data.data
+            if (uri == null) {
+                result.success(null)
+                return true
+            }
+            Thread {
+                try {
+                    val value = if (javaMemory == "pickJavaMemoryDirectory") {
+                        OxJavaMemoryFiles.readDirectory(activity, uri)
+                    } else {
+                        OxJavaMemoryFiles.copyBackup(activity, uri)
+                    }
+                    activity.runOnUiThread { result.success(value) }
+                } catch (error: Exception) {
+                    activity.runOnUiThread { result.error("JAVA_MEMORY_READ", error.message ?: "无法读取旧版记忆", null) }
+                }
+            }.start()
             return true
         }
 

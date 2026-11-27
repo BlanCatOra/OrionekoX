@@ -248,6 +248,20 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
             }),
           ),
           SelectableText(selected.content, style: t.typography.body),
+          if (record.javaSource?.versionDetails(selected.number)
+              case final detail?)
+            Text(
+              [
+                if (detail['provenance'] is String &&
+                    (detail['provenance'] as String).isNotEmpty)
+                  '旧版来源 · ${detail['provenance']}',
+                if (detail['origin'] is String &&
+                    (detail['origin'] as String).isNotEmpty)
+                  '撰写者 · ${detail['origin']}',
+              ].join('  '),
+              style: t.typography.bodyMuted,
+            ),
+
           if (selected.sourceSession.isNotEmpty ||
               selected.sourceTurnId.isNotEmpty)
             Text(

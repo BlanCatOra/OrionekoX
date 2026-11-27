@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../backup/ox_java_memory_import.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
@@ -46,6 +47,7 @@ class OxMemoryStore {
     'agentId',
     'updatedAt',
     'history',
+    'javaSource',
   };
 
   final OxMemoryFtsService _fts;
@@ -184,6 +186,7 @@ class OxMemoryStore {
           previous.content != record.content &&
           (previous.isLongTerm || record.isLongTerm);
       record = record.copyWith(
+        javaSource: previous.javaSource,
         history: [
           ...previous.history,
           if (keepEditedBody) previous.currentVersion,
@@ -300,7 +303,7 @@ class OxMemoryStore {
   /// 回查派生记忆的来源。只带会话标识的旧记录需要唯一的 L0 来源。
   OxMemoryRecord? sourceOf(String agentId, OxMemoryRecord record) {
     _ensureLoaded();
-    if (record.agentId != agentId) return null;
+    if (record.agentId != agentId || record.javaSource != null) return null;
     if (record.sourceTurnId.isNotEmpty) {
       return findL0(
         agentId,
@@ -335,6 +338,9 @@ class OxMemoryStore {
         saved.sourceTurnId != opened.sourceTurnId ||
         saved.updatedAt != opened.updatedAt ||
         saved.version != opened.version ||
+        (saved.javaSource == null
+            ? opened.javaSource != null
+            : !saved.javaSource!.sameSource(opened.javaSource)) ||
         !_sameHistory(saved.history, opened.history)) {
       throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
     }
@@ -538,6 +544,45 @@ class OxMemoryStore {
     return OxMemoryMarkdownCodec.encode(_byAgent[agentId] ?? const []);
   }
 
+  OxJavaMemoryPlan previewJavaImport(
+    OxJavaMemoryImport source,
+    Map<String, String> targets, {
+    bool keepCopies = false,
+  }) {
+    _ensureLoaded();
+    _refreshMarkdown();
+    return source.plan(
+      targets,
+      _byAgent.values.expand((rows) => rows),
+      keepCopies: keepCopies,
+    );
+  }
+
+  int applyJavaImport(OxJavaMemoryPlan opened) {
+    _beforeWrite();
+    final current = previewJavaImport(
+      opened.source,
+      opened.targets,
+      keepCopies: opened.keepCopies,
+    );
+    if (current.signature != opened.signature) {
+      throw const OxMemoryStorageException('本地记忆已变化，请重新预览导入内容。');
+    }
+    final changes = current.entries.where((row) => row.writes).toList();
+    if (changes.isEmpty) return 0;
+    final next = Map<String, List<OxMemoryRecord>>.of(_byAgent);
+    final changedAgents = <String>{};
+    for (final entry in changes) {
+      final agent = entry.record.agentId;
+      if (changedAgents.add(agent)) {
+        next[agent] = List.of(_byAgent[agent] ?? const []);
+      }
+      next[agent]!.add(entry.record);
+    }
+    _commit(next);
+    return changes.length;
+  }
+
   Map<String, dynamic> toJson() {
     _ensureLoaded();
     return _encodeJson(_byAgent);
@@ -676,6 +721,7 @@ class OxMemoryStore {
           }
           complete = false;
           fields.remove('history');
+          fields.remove('javaSource');
           record = OxMemoryRecord.fromJson(fields);
         }
         if (record.id.isEmpty) {
@@ -686,6 +732,7 @@ class OxMemoryStore {
             item.entries.any(
               (field) =>
                   field.key != 'history' &&
+                  field.key != 'javaSource' &&
                   field.value != null &&
                   field.value is! String,
             ) ||

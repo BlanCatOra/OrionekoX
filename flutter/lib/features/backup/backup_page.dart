@@ -9,6 +9,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
+import 'java_memory_import_page.dart';
 
 enum ExportScope { all, selectedAgent, settingsOnly }
 
@@ -432,6 +433,19 @@ class _BackupPageState extends State<BackupPage> {
                   ),
                   if (widget.providers != null) ...[
                     SizedBox(height: sp.sectionGap),
+                    OxListTile(
+                      title: '导入旧版记忆',
+                      subtitle: 'Java 版 L2/L3 记忆目录或本地备份 ZIP',
+                        showChevron: true,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => JavaMemoryImportPage(
+                              providers: widget.providers!,
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: sp.sectionGap),
                     OxCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

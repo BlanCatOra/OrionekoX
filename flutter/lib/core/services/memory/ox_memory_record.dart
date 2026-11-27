@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// 记忆层级。
 ///
 /// 与原生 `OxMemoryLayers` 一致的四层：
@@ -41,6 +43,60 @@ extension OxMemoryVersionJson on OxMemoryVersion {
   };
 }
 
+/// Java 版随记录写入的原始来源。会话编号与来源通道分别存储。
+class OxJavaMemorySource {
+  OxJavaMemorySource(this.agent, this.file, Map<String, dynamic> metadata)
+    : metadata = Map.unmodifiable(metadata);
+
+  final String agent;
+  final String file;
+  final Map<String, dynamic> metadata;
+  String get publicId => metadata['id'] as String? ?? '';
+  String get channel => metadata['source'] as String? ?? '';
+  bool get sourceDeleted => metadata['source_deleted'] == true;
+  int get version => metadata['version'] as int? ?? 1;
+
+  Map<String, dynamic>? versionDetails(int number) {
+    final history = metadata['history'];
+    if (history is List) {
+      for (final entry in history.whereType<Map<String, dynamic>>()) {
+        if (entry['version'] == number) return entry;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'agent': agent,
+    'file': file,
+    'metadata': metadata,
+  };
+  static OxJavaMemorySource? decode(Object? value) {
+    if (value == null) return null;
+    if (value is Map &&
+        value['agent'] is String &&
+        (value['file'] == 'memory.md' || value['file'] == 'core.md') &&
+        value['metadata'] is Map<String, dynamic>) {
+      final meta = value['metadata'] as Map<String, dynamic>;
+      if ((meta['id'] is String) &&
+          (meta['source'] == null || meta['source'] is String) &&
+          (meta['version'] == null ||
+              (meta['version'] is int && (meta['version'] as int) > 0)) &&
+          (meta['source_deleted'] == null || meta['source_deleted'] is bool)) {
+        return OxJavaMemorySource(
+          value['agent'] as String,
+          value['file'] as String,
+          meta,
+        );
+      }
+    }
+    throw const FormatException('旧版记忆的来源信息格式不完整。');
+  }
+
+  bool sameSource(OxJavaMemorySource? other) =>
+      other != null && jsonEncode(toJson()) == jsonEncode(other.toJson());
+}
+
 /// 一条记忆记录。
 class OxMemoryRecord {
   const OxMemoryRecord({
@@ -52,6 +108,7 @@ class OxMemoryRecord {
     this.agentId = '',
     this.updatedAt = '',
     this.history = const [],
+    this.javaSource,
   });
 
   /// 稳定标识；同一 id + layer 视为同一条记录。
@@ -77,7 +134,13 @@ class OxMemoryRecord {
 
   final List<OxMemoryVersion> history;
 
-  int get version => history.isEmpty ? 1 : history.last.number + 1;
+  final OxJavaMemorySource? javaSource;
+
+  int get version {
+    final current = history.isEmpty ? 1 : history.last.number + 1;
+    final imported = javaSource?.version ?? 1;
+    return imported > current ? imported : current;
+  }
 
   bool get isLongTerm => layer == OxMemoryLayer.l2 || layer == OxMemoryLayer.l3;
 
@@ -98,6 +161,7 @@ class OxMemoryRecord {
     String? agentId,
     String? updatedAt,
     List<OxMemoryVersion>? history,
+    OxJavaMemorySource? javaSource,
   }) {
     return OxMemoryRecord(
       id: id ?? this.id,
@@ -108,6 +172,7 @@ class OxMemoryRecord {
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
       history: history == null ? this.history : List.unmodifiable(history),
+      javaSource: javaSource ?? this.javaSource,
     );
   }
 
@@ -120,6 +185,7 @@ class OxMemoryRecord {
     'agentId': agentId,
     'updatedAt': updatedAt,
     if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
+    if (javaSource != null) 'javaSource': javaSource!.toJson(),
   };
 
   static List<OxMemoryVersion> decodeHistory(Object? raw) {
@@ -166,6 +232,7 @@ class OxMemoryRecord {
       agentId: json['agentId']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString() ?? '',
       history: decodeHistory(json['history']),
+      javaSource: OxJavaMemorySource.decode(json['javaSource']),
     );
   }
 }

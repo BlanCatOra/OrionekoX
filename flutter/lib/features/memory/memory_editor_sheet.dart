@@ -199,7 +199,10 @@ Future<bool> showMemoryEditor(
                             final label = sourceCtrl.text.trim();
                             final sourceSession =
                                 source?.sessionId ??
-                                (label.isEmpty ? '手动录入' : label);
+                                (label.isEmpty &&
+                                        savedRecord?.javaSource == null
+                                    ? '手动录入'
+                                    : label);
                             final turn =
                                 source?.messageId ??
                                 (savedRecord?.sourceSession == sourceSession
