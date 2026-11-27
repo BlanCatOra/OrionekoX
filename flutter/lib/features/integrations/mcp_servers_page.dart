@@ -228,7 +228,7 @@ class _McpServersPageState extends State<McpServersPage> {
         : failed != null
         ? '连接失败'
         : ready
-        ? '已连接 · ${cat!.tools.length} 项工具'
+        ? '已连接 · ${cat!.tools.length} 项工具${cat.process.supportsPrompts ? ' · 提示词模板' : ''}'
         : cat?.process.status == OxMcpProcessStatus.starting ||
               cat?.pending != null
         ? '正在连接'

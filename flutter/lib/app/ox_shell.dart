@@ -85,7 +85,7 @@ import 'package:orionekox/features/terminal/terminal_history_page.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:orionekox/features/terminal/terminal_settings_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
-import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
+import 'package:orionekox/features/tools/chat_plugin_menu.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface;
@@ -1918,19 +1918,28 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
-        if (_chatMenuPackages case final packages?)
-          FutureBuilder<List<OxInstalledOperitPackage>>(
-            future: packages,
-            builder: (_, snapshot) {
-              final archives = snapshot.data?.where(
-                (p) => p.filename.toLowerCase().endsWith('.toolpkg'),
-              ).toList();
-              if (archives == null || archives.isEmpty) return const SizedBox.shrink();
-              return _popoverMenuItem(t, '聊天插件', '', itemFg, () {
-                showOperitInputMenu(context, _chatRuntime, archives);
-              }, icon: Icons.extension_outlined);
-            },
-          ),
+        FutureBuilder<List<OxInstalledOperitPackage>>(
+          future: _chatMenuPackages,
+          builder: (_, snapshot) {
+            final archives = snapshot.data?.where(
+              (p) => p.filename.toLowerCase().endsWith('.toolpkg'),
+            ).toList() ?? const <OxInstalledOperitPackage>[];
+            final owner = _chatRuntime.activeSession.agentId;
+            final hasPrompts = widget.providers.currentAgentId == owner &&
+                widget.providers.mcpChatTools.promptServers(owner).isNotEmpty;
+            if (!hasPrompts && archives.isEmpty) return const SizedBox.shrink();
+            return _popoverMenuItem(t, '聊天插件', '', itemFg, () {
+              showChatPluginMenu(context, _chatRuntime, archives, (session, agent, text) {
+                final page = _chatPageKey.currentState;
+                if (page == null || _activeDestination != OxV4NavDestination.chat ||
+                    widget.router.hasSubRoute) {
+                  return '当前会话已关闭';
+                }
+                return page.appendPromptToDraft(session, agent, text);
+              });
+            }, icon: Icons.extension_outlined);
+          },
+        ),
         _popoverMenuItem(t, 'Agent 资料', '', itemFg, () {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),

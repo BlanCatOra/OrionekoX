@@ -920,7 +920,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void resumeRetainedHarnessTurn() {
     if (_activeOperationToken == null && hasSavedHarnessTurn) _resumeSavedHarnessTurn();
   }
-  static const int _maxDraftChars = 8000;
+  static const int maxDraftChars = 8000;
 
   /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
   static const int _maxToolRounds = 6;
@@ -1347,8 +1347,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final nonEmptyDrafts = <String, String>{};
     _drafts.forEach((k, v) {
       if (v.trim().isNotEmpty) {
-        nonEmptyDrafts[k] = v.length > _maxDraftChars
-            ? v.substring(0, _maxDraftChars)
+        nonEmptyDrafts[k] = v.length > maxDraftChars
+            ? v.substring(0, maxDraftChars)
             : v;
       }
     });
@@ -1685,8 +1685,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (text.trim().isEmpty) {
       _drafts.remove(activeSessionId);
     } else {
-      _drafts[activeSessionId] = text.length > _maxDraftChars
-          ? text.substring(0, _maxDraftChars)
+      _drafts[activeSessionId] = text.length > maxDraftChars
+          ? text.substring(0, maxDraftChars)
           : text;
     }
     _draftPersistTimer?.cancel();

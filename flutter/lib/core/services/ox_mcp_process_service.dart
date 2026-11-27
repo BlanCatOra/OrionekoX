@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+part 'ox_mcp_prompts.dart';
+
 enum OxMcpProcessStatus { stopped, starting, running, crashed }
 
 typedef OxMcpLauncher = Future<Process> Function(
@@ -69,7 +71,8 @@ class OxMcpProcessService {
   OxMcpProcessStatus status = OxMcpProcessStatus.stopped;
   int? lastExitCode;
   String? lastError, protocolVersion;
-  bool supportsTools = false;
+  bool supportsTools = false, supportsPrompts = false;
+  int promptRevision = 0;
   int catalogRevision = 0;
   _StdioConnection? _connection;
   Future<bool>? _starting;
@@ -116,6 +119,7 @@ class OxMcpProcessService {
   Future<bool> _start(int generation) async {
     // 新的协议握手需要重新读取这次连接的工具声明。
     catalogRevision++;
+    promptRevision++;
     status = OxMcpProcessStatus.starting;
     lastError = null;
     lastExitCode = null;
@@ -136,6 +140,7 @@ class OxMcpProcessService {
       if (generation != _generation || _connection != connection) return false;
       protocolVersion = handshake.version;
       supportsTools = handshake.tools;
+      supportsPrompts = handshake.prompts;
       connection.modern = protocolVersion == modernVersion;
       status = OxMcpProcessStatus.running;
       onChanged?.call();
@@ -144,7 +149,7 @@ class OxMcpProcessService {
       if (generation == _generation) {
         _connection = null;
         status = OxMcpProcessStatus.crashed;
-        supportsTools = false;
+        supportsTools = supportsPrompts = false;
         lastError = error is ProcessException
             ? '命令启动失败（${error.errorCode}）'
             : error.toString();
@@ -179,9 +184,13 @@ class OxMcpProcessService {
         if (generation == _generation) lastExitCode = code;
       });
       link.listen(
-        onListChanged: () {
+        onListChanged: (prompts) {
           if (_connection == link) {
-            catalogRevision++;
+            if (prompts) {
+              promptRevision++;
+            } else {
+              catalogRevision++;
+            }
             onChanged?.call();
           }
         },
@@ -191,7 +200,7 @@ class OxMcpProcessService {
           lastExitCode = code ?? lastExitCode;
           lastError = message;
           status = OxMcpProcessStatus.crashed;
-          supportsTools = false;
+          supportsTools = supportsPrompts = false;
           _retire(link).ignore();
           onChanged?.call();
         },
@@ -211,7 +220,7 @@ class OxMcpProcessService {
     return cleanup;
   }
 
-  Future<({String version, bool tools})> _negotiate(
+  Future<({String version, bool tools, bool prompts})> _negotiate(
     _StdioConnection link,
   ) async {
     Map<String, dynamic>? advertised;
@@ -240,6 +249,7 @@ class OxMcpProcessService {
       return (
         version: modernVersion,
         tools: (advertised['capabilities'] as Map)['tools'] is Map,
+        prompts: (advertised['capabilities'] as Map)['prompts'] is Map,
       );
     }
     final data = _result(
@@ -261,7 +271,11 @@ class OxMcpProcessService {
       throw const OxMcpProtocolException('服务器未完成兼容的 initialize 握手');
     }
     await link.write({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
-    return (version: version, tools: caps['tools'] is Map);
+    return (
+      version: version,
+      tools: caps['tools'] is Map,
+      prompts: caps['prompts'] is Map,
+    );
   }
 
   static Map<String, dynamic> _result(Map<String, dynamic> reply) {
@@ -278,7 +292,7 @@ class OxMcpProcessService {
       throw const OxMcpProtocolException('服务器返回的结果格式无效');
     }
     if (result['resultType'] == 'input_required') {
-      throw const OxMcpProtocolException('服务器要求额外输入，当前工具调用已结束');
+      throw const OxMcpProtocolException('服务器要求额外输入，本次请求未完成');
     }
     return result;
   }
@@ -303,6 +317,65 @@ class OxMcpProcessService {
   }) async {
     if (status != OxMcpProcessStatus.running) throw StateError('MCP 服务未就绪');
     if (!supportsTools) return const [];
+    final tools = await _listCatalog('tools', '工具', timeout);
+    if (tools.any(
+      (tool) =>
+          tool['inputSchema'] is! Map ||
+          (tool['inputSchema'] as Map)['type'] != 'object',
+    )) {
+      throw const OxMcpProtocolException('工具参数 Schema 无效');
+    }
+    return tools;
+  }
+
+  Future<List<OxMcpPrompt>> listPrompts({
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (status != OxMcpProcessStatus.running) throw StateError('MCP 服务未就绪');
+    if (!supportsPrompts) return const [];
+    final revision = promptRevision;
+    final rows = await _listCatalog('prompts', '模板', timeout);
+    if (revision != promptRevision) {
+      throw const OxMcpProtocolException('模板列表已更改，请重新读取');
+    }
+    return rows.map(OxMcpPrompt.fromMap).toList();
+  }
+
+  Future<OxMcpPromptPreview> getPrompt(
+    OxMcpPrompt prompt,
+    Map<String, String> arguments,
+  ) async {
+    if (!supportsPrompts) throw const OxMcpProtocolException('该服务器未提供提示词模板');
+    for (final argument in prompt.arguments) {
+      if (argument.required &&
+          (arguments[argument.name]?.trim().isEmpty ?? true)) {
+        throw OxMcpProtocolException('请填写 ${argument.title}');
+      }
+    }
+    final origin = _connection, revision = promptRevision;
+    final data = _result(
+      await sendRequest(
+        'prompts/get',
+        params: {
+          'name': prompt.name,
+          if (arguments.isNotEmpty) 'arguments': arguments,
+        },
+      ),
+    );
+    if (protocolVersion == modernVersion && data['resultType'] != 'complete') {
+      throw const OxMcpProtocolException('服务器未返回完整的提示词模板');
+    }
+    if (origin != _connection || revision != promptRevision) {
+      throw const OxMcpProtocolException('模板或其连接已更改，请重新读取');
+    }
+    return OxMcpPromptPreview.fromMap(data);
+  }
+
+  Future<List<Map<String, dynamic>>> _listCatalog(
+    String field,
+    String label,
+    Duration timeout,
+  ) async {
     final origin = _connection;
     final elapsed = Stopwatch()..start();
     final all = <Map<String, dynamic>>[],
@@ -312,30 +385,35 @@ class OxMcpProcessService {
     do {
       if (origin != _connection) throw StateError('MCP 服务已更换');
       final remaining = timeout - elapsed.elapsed;
-      if (remaining <= Duration.zero) throw TimeoutException('读取 MCP 工具清单超时');
+      if (remaining <= Duration.zero) {
+        throw TimeoutException('读取 MCP $label清单超时');
+      }
       final data = _result(
         await sendRequest(
-          'tools/list',
+          '$field/list',
           params: {'cursor': ?cursor},
           timeout: remaining < requestTimeout ? remaining : requestTimeout,
         ),
       );
-      final rows = data['tools'];
-      if (rows is! List) throw const OxMcpProtocolException('工具清单格式无效');
+      if (field == 'prompts' &&
+          protocolVersion == modernVersion &&
+          data['resultType'] != 'complete') {
+        throw const OxMcpProtocolException('服务器未返回完整的模板列表');
+      }
+      final rows = data[field];
+      if (rows is! List) throw OxMcpProtocolException('$label清单格式无效');
       for (final row in rows) {
         if (row is! Map<String, dynamic> ||
             row['name'] is! String ||
             (row['name'] as String).trim().isEmpty ||
-            row['inputSchema'] is! Map ||
-            (row['inputSchema'] as Map)['type'] != 'object' ||
             !seen.add(row['name'] as String)) {
-          throw const OxMcpProtocolException('工具名称、参数 Schema 或分页数据无效');
+          throw OxMcpProtocolException('$label名称无效或重复');
         }
         all.add(row);
       }
       final next = data['nextCursor'];
       if (next != null && (next is! String || !cursors.add(next))) {
-        throw const OxMcpProtocolException('工具分页游标无效或重复');
+        throw OxMcpProtocolException('$label分页游标无效或重复');
       }
       cursor = next as String?;
     } while (cursor != null);
@@ -384,7 +462,7 @@ class OxMcpProcessService {
     final link = _connection;
     _connection = null;
     status = OxMcpProcessStatus.stopped;
-    supportsTools = false;
+    supportsTools = supportsPrompts = false;
     protocolVersion = null;
     if (link != null) _retire(link).ignore();
     final remaining = [..._opening, ..._retiring];
@@ -415,7 +493,7 @@ class _StdioConnection {
   Future<void> _writes = Future.value();
 
   void listen({
-    required void Function() onListChanged,
+    required void Function(bool prompts) onListChanged,
     required void Function(String, int?) onEnd,
   }) {
     process.stderr.drain<void>().catchError((Object _) {});
@@ -445,8 +523,9 @@ class _StdioConnection {
             if (data.containsKey('method')) {
               final method = data['method'];
               if (!data.containsKey('id')) {
-                if (method == 'notifications/tools/list_changed') {
-                  onListChanged();
+                if (method == 'notifications/tools/list_changed' ||
+                    method == 'notifications/prompts/list_changed') {
+                  onListChanged(method == 'notifications/prompts/list_changed');
                 }
               } else if (!modern) {
                 unawaited(

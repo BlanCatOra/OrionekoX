@@ -482,6 +482,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     super.dispose();
   }
 
+  String? appendPromptToDraft(String sessionId, String agentId, String text) {
+    if (!mounted || _boundSessionId != sessionId || _runtime.activeSessionId != sessionId ||
+        _runtime.activeSession.agentId != agentId || widget.providers.currentAgentId != agentId) {
+      return '当前会话已更改';
+    }
+    final original = _inputCtrl.text;
+    final combined = original.isEmpty ? text : '$original\n\n$text';
+    if (combined.length > OxChatRuntimeController.maxDraftChars) {
+      return '加入后将超过草稿的 ${OxChatRuntimeController.maxDraftChars} 字符上限';
+    }
+    setState(() {
+      _inputCtrl.value = TextEditingValue(text: combined,
+        selection: TextSelection.collapsed(offset: combined.length));
+    });
+    _runtime.saveDraft(combined);
+    return null;
+  }
+
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
