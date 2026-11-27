@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
@@ -113,7 +114,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
 
   void _onChanged() => setState(() {});
 
-  ({OxChatSessionMeta session, OxChatMessage message})? _findMessage(
+  OxChatReadingSource? _findMessage(
     OxMemoryRecord record,
     OxMemoryRecord? original,
   ) {
@@ -126,13 +127,64 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         widget.providers?.activeAgentById(record.agentId) == null) {
       return null;
     }
-    final matches = [
-      for (final session in runtime.sessions)
-        if (session.agentId == record.agentId && (sessionId.isEmpty || session.id == sessionId))
-          for (final message in runtime.messagesOf(session.id))
-            if (message.id == turn) (session: session, message: message),
-    ];
-    return matches.singleOrNull;
+    final source = runtime.locateMessageForReading(
+      agentId: record.agentId,
+      sessionId: sessionId,
+      messageId: turn,
+    );
+    if (source?.archived == true &&
+        (record.sourceSession.isEmpty || record.sourceTurnId.isEmpty)) {
+      return null;
+    }
+    return source;
+  }
+
+  void _readArchivedSource(OxMemoryRecord record, OxChatReadingSource opened) {
+    final providers = widget.providers!;
+    final runtime = widget.runtime!;
+    final sessionId = opened.session.id;
+    final messageId = opened.message.id;
+    OxSheet.show<void>(
+      context,
+      title: '压缩前的来源消息',
+      bodyHandlesScroll: true,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([providers, runtime]),
+        builder: (context, _) {
+          final store = providers.memoryStore;
+          final sameOwner = mounted &&
+              identical(widget.providers, providers) &&
+              identical(widget.runtime, runtime) &&
+              _owner == record.agentId &&
+              providers.currentAgentId == record.agentId;
+          final current = sameOwner
+              ? store.recordsForLink(
+                  record.agentId,
+                  id: record.id,
+                  layer: record.layer.key,
+                ).singleOrNull
+              : null;
+          final source = current == null
+              ? null
+              : _findMessage(current, store.sourceOf(current.agentId, current));
+          if (source == null ||
+              !source.archived ||
+              source.session.id != sessionId ||
+              source.message.id != messageId) {
+            return const Text('此来源已变化，请返回记忆详情查看。');
+          }
+          final text = source.message.visibleTextAt(
+            DateTime.now().millisecondsSinceEpoch,
+          );
+          if (text.isEmpty) return const Text('这条来源消息没有可阅读的正文。');
+          return OxExcerptReader(
+            text: text,
+            searchLabel: '查找来源原文',
+            style: OxThemeScope.of(context).typography.body,
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -152,7 +204,8 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         ? record.sourceSession : original?.sourceSession ?? '';
     final sourceLabel = chat?.session.title ?? record?.javaSource?.file ??
         widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ?? sessionKey;
-    final sourceBody = chat?.message.text ?? original?.content;
+    final sourceBody =
+        chat != null && !chat.archived ? chat.message.text : original?.content;
     final excerpt = identical(original, record) && sourceBody == record?.content
         ? null
         : sourceBody;
@@ -324,7 +377,15 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   OxMemoryPassage(
                     text: excerpt, query: widget.query, style: t.typography.body,
                   ),
-                if (chat != null)
+                if (chat?.archived == true)
+                  OxListTile(
+                    title: '阅读压缩前原文',
+                    subtitle: chat!.session.title,
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () => _readArchivedSource(record, chat),
+                  )
+                else if (chat != null)
                   OxListTile(
                     title: '定位来源消息',
                     subtitle: chat.session.title,

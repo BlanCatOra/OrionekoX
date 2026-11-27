@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -286,6 +287,100 @@ void main() {
     expect(runtime.currentDraft, isEmpty);
     expect(router.memoryVisit, isNull);
     expect(find.bySemanticsLabel('返回记忆来源'), findsNothing);
+  });
+
+  testWidgets('存为记忆后可搜索收拢的长原文，返回原记录并保留另一个会话草稿', (tester) async {
+    final router = await open(tester, 'ox://chat', extraRows: 18);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+    final runtime = chat.runtime!;
+    runtime.revealMessage('row-1');
+    await tester.pumpAndSettle();
+    await tester.longPress(find.textContaining('阅读行 1 ·', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('存为记忆'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '春季藏书索引');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final record = chat.providers.memoryStore.recordsOf('library')
+        .singleWhere((r) => r.content == '春季藏书索引');
+    expect(record.sourceSession, 'reading');
+    expect(record.sourceTurnId, 'row-1');
+    final text = '${'航线图。' * 1300}校对终点紫罗兰。';
+    runtime.editMessage('row-1', text);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final summary = runtime.messages.first;
+    final ids = runtime.messages.map((m) => m.id).toList();
+    expect(ids, hasLength(3));
+    expect(runtime.memorySourceAvailable(record), isFalse);
+    runtime.createSession('春季目录', agentId: 'library');
+    final otherId = runtime.activeSessionId;
+    runtime.saveDraft('正在核对的馆藏');
+    router.openDeepLink('ox://search');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('记忆').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '春季藏书索引');
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('春季藏书索引', findRichText: true).last);
+    await tester.pumpAndSettle();
+    final entry = router.activeSubEntry;
+    expect(entry?.subRoute, OxSubRouteId.memorySource);
+    expect(find.text('定位来源消息'), findsNothing);
+    Future<void> openOriginal() async {
+      final action = find.text('阅读压缩前原文');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+    }
+    await openOriginal();
+    expect(find.text('压缩前的来源消息'), findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: find.byType(OxExcerptReader), matching: find.byType(TextField)),
+      '紫罗兰',
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('校对终点紫罗兰', findRichText: true), findsOneWidget);
+    expect(find.text('恢复原文'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry, same(entry));
+    expect(find.text('春季藏书索引'), findsOneWidget);
+    expect(runtime.activeSessionId, otherId);
+    expect(runtime.currentDraft, '正在核对的馆藏');
+    expect(runtime.messagesOf('reading').map((r) => r.id), ids);
+    expect(runtime.memorySourceAvailable(record), isFalse);
+
+    await openOriginal();
+    runtime.switchSession('reading');
+    runtime.deleteMessage(summary.id);
+    await tester.pumpAndSettle();
+    expect(find.byType(OxExcerptReader), findsNothing);
+    expect(find.text('此来源已变化，请返回记忆详情查看。'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('阅读压缩前原文'), findsNothing);
+    expect(find.text('当前会话中找不到关联的消息。'), findsOneWidget);
+  });
+
+  testWidgets('旧引用、会话归属变化及重复标识无法解出压缩来源', (tester) async {
+    await open(tester, 'ox://chat', extraRows: 8);
+    final rt = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(rt.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    OxChatReadingSource? locate(String agent, String session) =>
+        rt.locateMessageForReading(agentId: agent, sessionId: session, messageId: 'page');
+    expect(locate('library', 'reading')?.archived, isTrue);
+    expect(locate('library', ''), isNull);
+    expect(locate('garden', 'reading'), isNull);
+    expect(locate('garden', 'planting')?.message.text, '幼苗原文');
+    final repeated = OxChatMessage(id: 'page', isUser: true, text: '重复标识');
+    rt.messages.add(repeated);
+    expect(locate('library', 'reading'), isNull);
+    rt.messages.remove(repeated);
+    rt.updateActiveSessionBinding(agentId: 'garden');
+    expect(locate('library', 'reading'), isNull);
+    expect(locate('garden', ''), isNull);
   });
 
   testWidgets('旧链接遇到同名记录可选择，删除或其他 Agent 的链接显示空态', (tester) async {

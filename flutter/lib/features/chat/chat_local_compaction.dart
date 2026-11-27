@@ -23,6 +23,12 @@ Map<String, dynamic> _localMessageJson(OxChatMessage message) => {
     OxLocalCompaction.key: archive.toJson(),
 };
 
+typedef OxChatReadingSource = ({
+  OxChatSessionMeta session,
+  OxChatMessage message,
+  bool archived,
+});
+
 extension OxLocalChatCompaction on OxChatRuntimeController {
   void _mergeActiveLocalHistory(
     List<OxChatMessage> live,
@@ -142,6 +148,52 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       message: '已收拢 ${originals.length} 条历史，保留最近 $keep 条原文。',
       removedCount: cut,
     );
+  }
+
+  /// 用户在记忆详情中查看原消息。归档消息只接受含会话标识的引用。
+  OxChatReadingSource? locateMessageForReading({
+    required String agentId,
+    required String sessionId,
+    required String messageId,
+  }) {
+    if (_disposed || agentId.isEmpty || messageId.isEmpty) return null;
+    OxChatReadingSource? found;
+    for (final session in sessions) {
+      if (session.agentId != agentId ||
+          (sessionId.isNotEmpty && session.id != sessionId)) {
+        continue;
+      }
+      for (final row in messagesOf(session.id)) {
+        if (row.id == messageId) {
+          if (found != null) return null;
+          found = (session: session, message: row, archived: false);
+        }
+        final archive = row._localCompaction;
+        if (archive == null ||
+            archive.agentId != agentId ||
+            archive.sessionId != session.id) {
+          continue;
+        }
+        for (final original in archive.messages) {
+          if (original['id'] != messageId) continue;
+          if (found != null || sessionId.isEmpty) return null;
+          try {
+            found = (
+              session: session,
+              message: OxChatMessage.fromJson(original),
+              archived: true,
+            );
+          } catch (_) {
+            return null;
+          }
+        }
+      }
+    }
+    if (found != null) {
+      final id = found.session.id;
+      if (sessions.where((s) => s.id == id).singleOrNull == null) return null;
+    }
+    return found;
   }
 
   OxChatMessage? _ownedSummary(
