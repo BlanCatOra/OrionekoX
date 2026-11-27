@@ -2955,7 +2955,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.router.pushSubRoute(
       OxSubRouteId.memorySource,
       targetId: record.id,
-      params: {'agent': record.agentId, 'layer': record.layer.key},
+      params: {
+        'agent': record.agentId, 'layer': record.layer.key,
+        if (widget.router.activeSubEntry?.subRoute == OxSubRouteId.chatToolLogs) 'origin': 'toolLog',
+      },
       returnToResults: fromResults,
     );
     final entry = widget.router.activeSubEntry;
@@ -2996,7 +2999,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     if (event is! KeyDownEvent ||
         (widget.router.memoryVisit == null &&
             !_isPairingFromChat &&
-            widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs) ||
+            (widget.router.activeSubEntry?.subRoute != OxSubRouteId.chatToolLogs &&
+             widget.router.activeSubEntry?.params['origin'] != 'toolLog')) ||
         ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
     }
@@ -3192,6 +3196,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           sessionId: entry.params['sessionId'] ?? '',
           messageId: entry.targetId ?? '',
           focusCall: focus,
+          onOpenMemory: (record, target) {
+            if (widget.router.activeSubEntry != entry || target.findMessage(_chatRuntime) == null) return;
+            _toolLogFocus[entry] = target;
+            _openMemorySource(record, fromResults: true);
+          },
         );
       case OxSubRouteId.toolChain:
         return ToolExecutionChainPage(

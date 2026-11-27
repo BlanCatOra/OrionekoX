@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -237,7 +238,7 @@ abstract final class OxBuiltinTools {
     required void Function() onMutated,
     void Function()? onMemoryMutated,
   }) {
-    executor.registerContextHandler('memory_search', (args, context) async {
+    executor.registerLocalHandler('memory_search', (args, context) async {
       final query = (args['query']?.toString() ?? '').trim();
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
       final agentId = context?.agentId ?? activeAgentId();
@@ -256,19 +257,20 @@ abstract final class OxBuiltinTools {
         literalFallback: true,
         purpose: OxMemoryRecallPurpose.modelTool,
       )).hits;
-      if (hits.isEmpty) return '未检索到匹配「$query」的记忆。';
-      return jsonEncode(
-        hits
-            .map(
-              (h) => <String, dynamic>{
-                'id': h.id,
-                'layer': h.layer,
-                'match': h.matchKind,
-                if (h.similarity != null) 'cosine_similarity': h.similarity,
-                if (h.isLiteral) 'content': h.snippet else 'snippet': h.snippet,
-              },
-            )
-            .toList(),
+      if (hits.isEmpty) {
+        return (text: '未检索到匹配「$query」的记忆。', memorySources: null);
+      }
+      return (
+        memorySources: OxMemoryToolSources(agentId, hits.map((hit) => (id: hit.id, layer: hit.layer))),
+        text: jsonEncode([
+          for (final hit in hits) {
+            'id': hit.id,
+            'layer': hit.layer,
+            'match': hit.matchKind,
+            if (hit.similarity != null) 'cosine_similarity': hit.similarity,
+            if (hit.isLiteral) 'content': hit.snippet else 'snippet': hit.snippet,
+          },
+        ]),
       );
     });
 

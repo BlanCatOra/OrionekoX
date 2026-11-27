@@ -3,6 +3,9 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
+import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
@@ -1101,6 +1104,7 @@ class _ToolLogCard extends StatelessWidget {
     this.onTap,
     this.pattern,
     this.onRead,
+    this.onSources,
     this.hit,
     this.origin,
   });
@@ -1112,9 +1116,10 @@ class _ToolLogCard extends StatelessWidget {
   final VoidCallback? onTap;
   final RegExp? pattern;
   final ValueChanged<bool>? onRead;
+  final VoidCallback? onSources;
 
   Widget _text(String text, TextStyle style, {required bool result}) {
-    if (detailed && text.length <= OxTextPassage.pageLength) {
+    if (detailed && !(result && onSources != null) && text.length <= OxTextPassage.pageLength) {
       return SelectableText(text, style: style);
     }
     final excerpt = Text(
@@ -1240,6 +1245,14 @@ class _ToolLogCard extends StatelessWidget {
             SizedBox(height: sp.xs),
             _text(log.visibleOutput, t.typography.bodyMuted, result: true),
           ],
+          if (onSources != null)
+            OxButton(
+              label: '记忆来源 · ${log.memorySources!.records.length}',
+              icon: Icons.menu_book_outlined,
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.secondary,
+              onPressed: onSources,
+            ),
         ],
       ),
     );

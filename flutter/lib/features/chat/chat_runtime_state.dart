@@ -22,6 +22,7 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -366,6 +367,7 @@ class OxToolCallTrace {
     required this.success,
     this.callId = '',
     this.mcpLabel = '',
+    this.memorySources,
     this.isError = false,
     this.outcome,
   });
@@ -373,6 +375,7 @@ class OxToolCallTrace {
   final String id;
   final String toolName;
   final String mcpLabel;
+  final OxMemoryToolSources? memorySources;
   final String argsSummary;
   final String outputSummary;
   final int durationMs;
@@ -404,6 +407,7 @@ class OxToolCallTrace {
   String get pairingKey => callId.isNotEmpty ? callId : id;
 
   OxToolCallTrace copyWith({
+    OxMemoryToolSources? memorySources,
     String? argsSummary,
     String? outputSummary,
     int? durationMs,
@@ -415,6 +419,7 @@ class OxToolCallTrace {
       id: id,
       toolName: toolName,
       mcpLabel: mcpLabel,
+      memorySources: memorySources ?? this.memorySources,
       argsSummary: argsSummary ?? this.argsSummary,
       outputSummary: outputSummary ?? this.outputSummary,
       durationMs: durationMs ?? this.durationMs,
@@ -429,6 +434,7 @@ class OxToolCallTrace {
     'id': id,
     'toolName': toolName,
     if (mcpLabel.isNotEmpty) 'mcpLabel': mcpLabel,
+    if (memorySources != null) 'localMemorySources': memorySources!.toJson(),
     'argsSummary': argsSummary,
     'outputSummary': outputSummary,
     'durationMs': durationMs,
@@ -438,7 +444,7 @@ class OxToolCallTrace {
     if (outcome != null) 'outcome': outcome!.name,
   };
 
-  factory OxToolCallTrace.fromJson(Map<String, dynamic> json) {
+  factory OxToolCallTrace.fromJson(Map<String, dynamic> json, {bool allowLocalSources = true}) {
     final name = json['toolName'] as String? ?? '';
     final output = json['outputSummary'] as String? ?? '';
     final rawOutcome = json['outcome'] as String?;
@@ -460,6 +466,9 @@ class OxToolCallTrace {
       id: json['id'] as String? ?? '',
       toolName: name,
       mcpLabel: json['mcpLabel'] is String ? json['mcpLabel'] as String : '',
+      memorySources: allowLocalSources && name == 'memory_search' && (json['mcpLabel'] == null || json['mcpLabel'] == '')
+          ? OxMemoryToolSources.restore(json['localMemorySources'])
+          : null,
       argsSummary: json['argsSummary'] as String? ?? '',
       outputSummary: rawOutcome == 'rejected' && output == '用户拒绝执行：$name'
           ? '用户拒绝执行' : output,
@@ -914,7 +923,8 @@ class OxChatMessage {
       toolChain:
           (json['toolChain'] as List<dynamic>?)
               ?.whereType<Map<String, dynamic>>()
-              .map(OxToolCallTrace.fromJson)
+              .map((row) => OxToolCallTrace.fromJson(row,
+                  allowLocalSources: !harness && json['isUser'] != true && json['fromTranscript'] != true))
               .toList() ??
           const <OxToolCallTrace>[],
       attachments:
@@ -5342,6 +5352,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                         ? OxToolCallOutcome.denied
                         : OxToolCallOutcome.failed)));
     reply.toolChain[traceIndex] = old.copyWith(
+      memorySources: r.memorySources,
       durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,
       outputSummary: r.needsConfirmation ? '' : r.ok ? (r.traceOutput ?? r.output) : r.error,
       success: r.ok,

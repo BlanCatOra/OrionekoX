@@ -52,11 +52,16 @@ void main() {
     note('older', '旧记录', '2026-04-01T01:00:00Z');
     note('note', '同一标识的短期事实', '', layer: OxMemoryLayer.l1);
     note('note', '另一座花园', '', owner: 'rail');
-    final recent = jsonDecode((await read({'limit': 1})).output);
+    final recentReply = await read({'limit': 1});
+    expect(recentReply.memorySources!.agent, 'garden');
+    expect(recentReply.memorySources!.records, [(id: 'note', layer: 'L2')]);
+    final recent = jsonDecode(recentReply.output);
     expect(recent.single['id'], 'note');
     expect(recent.single['truncated'], true);
     expect(recent.single['content'], '叶' * 239);
-    var page = jsonDecode((await read(target)).output);
+    final pageReply = await read(target);
+    expect(pageReply.memorySources!.records, recentReply.memorySources!.records);
+    var page = jsonDecode(pageReply.output);
     expect(page['content'], body.substring(0, 4095));
     final joined = StringBuffer(page['content']);
     var count = 1;

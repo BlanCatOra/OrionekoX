@@ -88,12 +88,14 @@ class MessageToolLogsPage extends StatefulWidget {
     required this.sessionId,
     required this.messageId,
     this.focusCall,
+    this.onOpenMemory,
   });
 
   final OxAppProviders providers;
   final OxChatRuntimeController runtime;
   final String agentId, sessionId, messageId;
   final OxToolLogTarget? focusCall;
+  final void Function(OxMemoryRecord, OxToolLogTarget)? onOpenMemory;
 
   @override
   State<MessageToolLogsPage> createState() => _MessageToolLogsPageState();
@@ -149,6 +151,121 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     );
   }
 
+  bool _ownsSources(OxToolCallTrace trace) {
+    final runtime = widget.runtime;
+    return trace.toolName == 'memory_search' &&
+        trace.resolvedOutcome == OxToolCallOutcome.success &&
+        trace.mcpLabel.isEmpty &&
+        trace.memorySources?.agent == widget.agentId &&
+        widget.providers.currentAgentId == widget.agentId &&
+        widget.providers.activeAgentById(widget.agentId) != null &&
+        runtime.activeSessionId == widget.sessionId &&
+        runtime.activeSession.agentId == widget.agentId;
+  }
+
+  Future<void> _sources(OxToolCallTrace opened, int index) async {
+    final runtime = widget.runtime;
+    final providers = widget.providers;
+    final sources = opened.memorySources!;
+    final revision = runtime.sessionSelectionRevision;
+    bool current() {
+      if (!mounted ||
+          revision != runtime.sessionSelectionRevision ||
+          !_ownsSources(opened)) {
+        return false;
+      }
+      final traces = _reply()?.toolChain;
+      if (traces == null) return false;
+      final at = _traceIndex(traces, opened, index);
+      return at >= 0 &&
+          identical(traces[at].memorySources, sources) &&
+          _ownsSources(traces[at]);
+    }
+
+    bool refresh() {
+      try {
+        providers.memoryStore.recordsForSharing(sources.agent);
+        return true;
+      } on OxMemoryStorageException {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法读取记忆库')));
+        return false;
+      }
+    }
+
+    if (!refresh()) return;
+    OxMemoryRecord? locate(OxMemoryToolRef ref) => providers.memoryStore
+        .recordsForLink(sources.agent, id: ref.id, layer: ref.layer)
+        .singleOrNull;
+    final ref = await OxSheet.show<OxMemoryToolRef>(
+      context,
+      title: '记忆来源',
+      child: ListenableBuilder(
+        listenable: Listenable.merge([runtime, providers]),
+        builder: (context, _) {
+          if (!current()) return const Text('这次调用已不可用');
+          final available = {
+            for (final ref in sources.records) ref: locate(ref),
+          };
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final ref in sources.records)
+                OxListTile(
+                  title:
+                      available[ref]?.content
+                          .trim()
+                          .characters
+                          .take(48)
+                          .join() ??
+                      '这条记忆已不在原层级',
+                  subtitle: '${ref.layer} · ${ref.id}',
+                  showChevron: available[ref] != null,
+                  onTap: available[ref] == null
+                      ? null
+                      : () => Navigator.of(context).pop(ref),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ref == null || !current() || !refresh()) return;
+    final record = locate(ref);
+    if (record == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('这条记忆已不在原层级')));
+      }
+      return;
+    }
+    final open = widget.onOpenMemory;
+    if (open != null) {
+      open(
+        record,
+        OxToolLogTarget(
+          runtime,
+          widget.messageId,
+          opened,
+          index,
+          widget.focusCall?.query ?? '',
+        ),
+      );
+    } else if (mounted) {
+      await Navigator.of(context).push(
+        OxPageRoute<void>(
+          builder: (_) => MemorySourcePage(
+            providers: providers,
+            runtime: runtime,
+            agentId: record.agentId,
+            layer: record.layer.key,
+            memoryId: record.id,
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _card(OxToolCallTrace trace, int index, int count, RegExp? pattern) =>
       _ToolLogCard(
         log: trace,
@@ -156,6 +273,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
         pattern: pattern,
         step: count > 1 ? index + 1 : null,
         onRead: (result) => _read(trace, index, result),
+        onSources: _ownsSources(trace) ? () => _sources(trace, index) : null,
       );
 
   @override

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -34,6 +35,7 @@ class OxToolExecutionResult {
     required this.ok,
     this.output = '',
     this.traceOutput,
+    this.memorySources,
     this.error = '',
     this.deniedReason = '',
     this.needsConfirmation = false,
@@ -52,6 +54,7 @@ class OxToolExecutionResult {
 
   /// 成功工具的本地记录摘要。模型仍消费完整 output。
   final String? traceOutput;
+  final OxMemoryToolSources? memorySources;
 
   /// 失败原因（失败时）。
   final String error;
@@ -103,7 +106,7 @@ class OxToolExecutor {
 
   /// 内置工具处理器：工具名 → 执行函数。
   final _handlers =
-      <String, Future<String> Function(Map<String, dynamic>, OxToolContext?)>{};
+      <String, Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?)>{};
 
   /// 登记一个内置工具处理器。
   void registerHandler(
@@ -116,6 +119,14 @@ class OxToolExecutor {
   void registerContextHandler(
     String toolName,
     Future<String> Function(Map<String, dynamic>, OxToolContext?) handler,
+  ) {
+    registerLocalHandler(toolName, (args, context) async =>
+        (text: await handler(args, context), memorySources: null));
+  }
+
+  void registerLocalHandler(
+    String toolName,
+    Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?) handler,
   ) {
     _handlers[toolName] = handler;
   }
@@ -197,8 +208,10 @@ class OxToolExecutor {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? linuxOperitRun ?? OxOperitLinuxTrial() : linuxOperitRun;
     final handler = spec.source == OxToolSource.operit
-        ? (Map<String, dynamic> args, OxToolContext? _) => _operit!(spec, args,
-              linuxRun: linuxRun, checkCurrent: checkOperitAuthorization)
+        ? (Map<String, dynamic> args, OxToolContext? _) async => (
+            text: await _operit!(spec, args, linuxRun: linuxRun, checkCurrent: checkOperitAuthorization),
+            memorySources: null,
+          )
         : _handlers[toolName];
     if (handler != null && spec.source != OxToolSource.mcp) {
       try {
@@ -207,7 +220,8 @@ class OxToolExecutor {
           callId: callId,
           toolName: toolName,
           ok: true,
-          output: out,
+          output: out.text,
+          memorySources: spec.source == OxToolSource.builtin ? out.memorySources : null,
           traceOutput: linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null,
         );
       } on _ToolAuthorizationChanged catch (e) {

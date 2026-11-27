@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import '../chat_features/ox_search_text.dart';
 import '../memory/ox_memory_record.dart';
+import 'ox_memory_tool_sources.dart';
 
 /// 为模型提供有界摘录，并按当前 Agent 的记录读取同一版原文。
 abstract final class OxMemoryToolReader {
@@ -12,27 +13,39 @@ abstract final class OxMemoryToolReader {
   static const _pageSize = 4096;
   static final _revisions = Expando<String>();
 
-  static String recent(List<OxMemoryRecord> records, int limit) {
-    if (records.isEmpty) return '当前记忆库为空。';
-    final sorted = OxMemoryRecord.newestFirst(records.reversed);
-    return jsonEncode([
-      for (final record in sorted.take(limit))
-        {
-          'id': record.id,
-          'layer': record.layer.key,
-          'content': record.content.length > _previewSize
-              ? record.content.substring(
-                  0,
-                  OxSearchText.codePointBoundary(record.content, _previewSize),
-                )
-              : record.content,
-          'updatedAt': record.updatedAt,
-          if (record.content.length > _previewSize) 'truncated': true,
-        },
-    ]);
+  static OxLocalToolOutput recent(List<OxMemoryRecord> records, int limit) {
+    if (records.isEmpty) return (text: '当前记忆库为空。', memorySources: null);
+    final sorted = OxMemoryRecord.newestFirst(records.reversed).take(limit);
+    return (
+      memorySources: OxMemoryToolSources(
+        sorted.first.agentId,
+        sorted.map((record) => (id: record.id, layer: record.layer.key)),
+      ),
+      text: jsonEncode([
+        for (final record in sorted)
+          {
+            'id': record.id,
+            'layer': record.layer.key,
+            'content': record.content.length > _previewSize
+                ? record.content.substring(
+                    0,
+                    OxSearchText.codePointBoundary(
+                      record.content,
+                      _previewSize,
+                    ),
+                  )
+                : record.content,
+            'updatedAt': record.updatedAt,
+            if (record.content.length > _previewSize) 'truncated': true,
+          },
+      ]),
+    );
   }
 
-  static String page(List<OxMemoryRecord> records, Map<String, dynamic> args) {
+  static OxLocalToolOutput page(
+    List<OxMemoryRecord> records,
+    Map<String, dynamic> args,
+  ) {
     final id = args['record_id'];
     final layer = args['layer'];
     if (id is! String ||
@@ -72,11 +85,16 @@ abstract final class OxMemoryToolReader {
       text,
       math.min(offset + _pageSize, text.length),
     );
-    return jsonEncode({
-      'id': id,
-      'layer': layer,
-      'content': text.substring(offset, end),
-      if (end < text.length) 'next_cursor': '${revision()}.$end',
-    });
+    return (
+      memorySources: OxMemoryToolSources(record.agentId, [
+        (id: id, layer: layer),
+      ]),
+      text: jsonEncode({
+        'id': id,
+        'layer': layer,
+        'content': text.substring(offset, end),
+        if (end < text.length) 'next_cursor': '${revision()}.$end',
+      }),
+    );
   }
 }
