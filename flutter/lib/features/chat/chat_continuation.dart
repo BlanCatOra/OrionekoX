@@ -31,6 +31,7 @@ class OxDesktopHandoff {
   String get command => terminalCommand();
 
   String terminalCommand({bool live = false}) {
+    if (target.endpoint == oxDesktopHarnessEndpoint) return '';
     final endpoint = Uri.parse(target.endpoint)
         .toString()
         .replaceAll("'", '%27');
@@ -58,6 +59,27 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     final config = pv.resolveHarnessConfig(agent);
     final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
     if (config.usesManagedHost || origin == null) return null;
+    return _completedDesktopTarget(session, config, origin);
+  }
+
+  /// 本机项目中的原 GUI 对话。远程与接入的终端对话使用各自入口。
+  OxDesktopTarget? get localDesktopTarget {
+    final pv = _appProviders;
+    if (_disposed || pv == null || sessions.isEmpty) return null;
+    final session = activeSession;
+    if (pv.currentAgentId != session.agentId || session.usesDesktopSettings) {
+      return null;
+    }
+    final config = _terminalConfig(session.agentId, allowDesktop: true);
+    if (config == null || !config.usesDesktop) return null;
+    return _completedDesktopTarget(session, config, '');
+  }
+
+  OxDesktopTarget? _completedDesktopTarget(
+    OxChatSessionMeta session,
+    OxHarnessConnectionConfig config,
+    String origin,
+  ) {
     final reply = messagesOf(session.id).reversed
         .where(
           (m) =>
@@ -77,15 +99,40 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       agent: session.agentId,
       binding: config.memoryBinding,
       native: reply.nativeSession,
-      endpoint: config.normalizedEndpoint,
+      endpoint: config.usesDesktop
+          ? oxDesktopHarnessEndpoint
+          : config.normalizedEndpoint,
       harness: config.harness,
     );
   }
 
-  OxHarnessConnectionConfig _desktopConfig(OxDesktopTarget target) {
-    if (desktopTarget != target) throw OxHarnessException('当前对话或主机连接已切换。');
+  OxHarnessConnectionConfig _desktopConfig(
+    OxDesktopTarget target, {
+    bool allowLocal = false,
+  }) {
+    final current = allowLocal && target.endpoint == oxDesktopHarnessEndpoint
+        ? localDesktopTarget
+        : desktopTarget;
+    if (current != target) throw OxHarnessException('当前对话或主机连接已切换。');
     final pv = _appProviders!;
     return pv.resolveHarnessConfig(pv.activeAgentById(target.agent)!);
+  }
+
+  Future<OxGuiShare?> shareLocalDesktopConversation(
+    OxDesktopTarget target, {
+    required String? title,
+    required OxHarnessCall call,
+  }) {
+    if (target.endpoint != oxDesktopHarnessEndpoint) {
+      throw const OxHarnessException('请选择本机项目中的对话。');
+    }
+    return _harnessService.shareGuiConversation(
+      _desktopConfig(target, allowLocal: true),
+      target.owner,
+      expectedNative: target.native,
+      title: title,
+      call: call,
+    );
   }
 
   Future<OxDesktopHandoff> readDesktopContinuation(
@@ -93,13 +140,13 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxHarnessCall? call,
   }) async {
     final page = await _harnessService.readContinuations(
-      _desktopConfig(target),
+      _desktopConfig(target, allowLocal: true),
       target.owner,
       expectedNative: target.native,
       call: call,
     );
     call?.throwIfCancelled();
-    _desktopConfig(target);
+    _desktopConfig(target, allowLocal: true);
     if (!RegExp(r'^oxs_[0-9a-f]{16}$').hasMatch(page.bridge) ||
         page.nativeSession != target.native) {
       throw OxHarnessException('主机会话标识已变更。');
@@ -145,7 +192,8 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     bool automatic = false,
   }) async {
     final target = handoff.target;
-    final config = _desktopConfig(target);
+    if (automatic && target.endpoint == oxDesktopHarnessEndpoint) return 0;
+    final config = _desktopConfig(target, allowLocal: true);
     final page = handoff.page;
     final key = '${_desktopKey(target)}/${page.bridge}';
     final session = activeSession;
@@ -181,6 +229,10 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     final ids = {for (final row in list) row.id};
     final added = <OxChatMessage>[];
     final digests = <String, String>{};
+    final fromPhone = config.usesDesktop;
+    final origin = fromPhone
+        ? ''
+        : OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
     int count = 0;
     for (final turn in page.turns) {
       if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
@@ -214,11 +266,11 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
                 turnId: '${prefix}_user',
                 backend: target.harness,
                 nativeSession: target.native,
-                remoteOrigin: OxAppProviders.harnessEndpointOrigin(
-                  target.endpoint,
-                )!,
+                remoteOrigin: origin,
                 fromTranscript: true,
-                transcriptAuthor: user ? '电脑终端' : null,
+                transcriptAuthor: fromPhone
+                    ? '手机续聊'
+                    : (user ? '电脑终端' : null),
               )
               .._desktopSource = (
                 owner: target.owner,
@@ -246,7 +298,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       list.removeWhere(added.toSet().contains);
       session._desktopReceipt = previousKey;
       session._desktopThrough = previousSeq;
-      throw OxHarnessException('无法保存电脑消息，请重试。');
+      throw OxHarnessException('无法保存${fromPhone ? '手机' : '电脑'}消息，请重试。');
     }
     await _harnessService.acknowledgeContinuations(
       config,

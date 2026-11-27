@@ -123,6 +123,7 @@ class OxHarnessContinuationPage {
     required String nativeSession,
     required String harness,
     required int after,
+    bool allowSequenceGaps = false,
   }) {
     if (json is! Map ||
         json['ok'] != true ||
@@ -169,7 +170,8 @@ class OxHarnessContinuationPage {
       final created = item['created_at'], finished = item['finished_at'];
       final user = item['user_text'], assistant = item['assistant_text'];
       if (seq is! int ||
-          seq != cursor + 1 ||
+          seq <= cursor ||
+          (!allowSequenceGaps && seq != cursor + 1) ||
           seq > maxCursor ||
           id is! String ||
           id.length != 32 ||

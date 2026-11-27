@@ -176,6 +176,40 @@ class OxHarnessService {
     onConnected: onConnected, onEvent: onEvent,
   );
 
+  Future<OxGuiShare?> shareGuiConversation(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    required String? title,
+    required OxHarnessCall call,
+  }) async {
+    final record = await _sessions.read(owner, config);
+    call.throwIfCancelled();
+    if (record.nativeSession != expectedNative || expectedNative.isEmpty) {
+      throw const OxHarnessException('原主机会话已变更，请回到聊天核对。');
+    }
+    return _transport.publishGuiShare(
+      config, bridge: record.bridge, nativeSession: expectedNative, title: title, call: call,
+    );
+  }
+
+  Future<List<OxGuiShare>> listGuiShares(
+    OxHarnessConnectionConfig config, {required OxHarnessCall call}
+  ) => _transport.listGuiShares(config, call: call);
+
+  Future<OxGuiHistoryPage> readGuiHistory(
+    OxHarnessConnectionConfig config, OxGuiShare share, {
+    required int after, required OxHarnessCall call,
+  }) => _transport.readGuiHistory(config, share, after: after, call: call);
+
+  Future<String> continueGuiShare(
+    OxHarnessConnectionConfig config, OxGuiShare share, {
+    required int after, required String turnId, required String text,
+    required OxHarnessCall call, required void Function(String) onText,
+  }) => _transport.continueGuiShare(
+    config, share, after: after, turnId: turnId, text: text, call: call, onText: onText,
+  );
+
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
     required String sessionId,

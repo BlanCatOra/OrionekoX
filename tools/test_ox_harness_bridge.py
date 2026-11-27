@@ -711,7 +711,7 @@ class ManagedSharingTest(unittest.TestCase):
         self.share_port = uri.port
         return endpoint
 
-    def request(self, method, path, body=None, *, token=None, shared=False, headers=None):
+    def request(self, method, path, body=None, *, token=None, shared=False, headers=None, expected_turn=None):
         address, port = (self.shared, self.share_port) if shared else (self.owner, self.port)
         with closing(http.client.HTTPConnection(address, port, timeout=5)) as conn:
             fields = {"Content-Type": "application/json", "Connection": "close", **(headers or {})}
@@ -720,6 +720,8 @@ class ManagedSharingTest(unittest.TestCase):
             conn.request(method, path, json.dumps(body) if body is not None else None, fields)
             with conn.getresponse() as response:
                 self.assertIsNone(response.getheader("Location"))
+                if expected_turn is not None:
+                    self.assertEqual(response.getheader("X-Ox-Turn-Id"), expected_turn)
                 raw = response.read()
                 if response.getheader("Content-Type", "").startswith("application/x-ndjson"):
                     return response.status, [json.loads(line) for line in raw.splitlines() if line.strip()]
@@ -795,6 +797,140 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(replay[-1]["type"], "done")
         self.assertEqual(self.share(), endpoint)
         self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 200)
+
+    def test_gui_share_resumes_original_session_and_limits_history_to_publication(self):
+        self.start_host()
+
+        def owner(method, path, body=None):
+            return self.request(method, path, body, token=self.token)
+
+        config = {"harness": "fake", "model": "原模型", "agent": "原角色",
+                  "system": "仅本机的角色设定", "permission_mode": "原权限"}
+        status, created = owner("POST", "/v1/sessions", config)
+        self.assertEqual(status, 201)
+        real_id = created["session"]["session_id"]
+        sid = f"/v1/sessions/{real_id}"
+        publication = sid + "/gui-share"
+        desk_history = sid + "/continuations"
+        self.assertEqual(owner("POST", publication)[1]["code"], "gui_sharing_inactive")
+        self.share()
+        _, device = self.pair()
+
+        def phone(method, path, body=None, **kwargs):
+            return self.request(method, path, body, token=device, shared=True, **kwargs)
+
+        self.assertEqual(phone("GET", "/v1/gui-shares")[1], {"ok": True, "sessions": []})
+        self.assertEqual(self.request("GET", "/v1/gui-shares", shared=True)[0], 401)
+        self.assertEqual(owner("POST", publication)[1]["code"], "gui_session_not_ready")
+        self.assertEqual(phone("POST", publication)[1]["code"], "local_owner_required")
+        self.assertEqual(owner("POST", sid + "/turns", {"text": "桌面原有消息"})[0], 200)
+        self.assertEqual(phone("GET", sid)[0], 200)
+        desktop_turn = bridge.uuid.uuid4().hex
+        private = {"turn_id": desktop_turn, "text": "仅本机的账本首轮", "after": 0}
+        self.assertEqual(owner("POST", desk_history, private)[0], 200)
+        _, viewing = owner("POST", f"{sid}/turns/{desktop_turn}/watch")
+
+        status, published = owner("POST", publication, {"title": "研发对话"})
+        self.assertEqual(status, 201)
+        share = published["session"]
+        self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after", "expires_in"})
+        self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
+                         ("fake", "原模型", "研发对话", 1, 900))
+        alias, receipt = share["session_id"], share["receipt"]
+        self.assertRegex(alias, r"^oxg_[a-f0-9]{32}$")
+        self.assertRegex(receipt, r"^[-_A-Za-z0-9]{43}$")
+        discovered, = phone("GET", "/v1/gui-shares")[1]["sessions"]
+        self.assertLessEqual(discovered["expires_in"], share["expires_in"])
+        self.assertEqual({k: v for k, v in discovered.items() if k != "expires_in"},
+                         {k: v for k, v in share.items() if k != "expires_in"})
+        remote = f"/v1/sessions/{alias}"
+        history = remote + "/gui-history"
+        chat = remote + "/gui-continuations"
+        self.assertEqual(phone("GET", sid)[0], 404)
+        self.assertEqual(phone("GET", desk_history)[0], 404)
+        self.assertEqual(phone("GET", remote)[0], 404)
+        self.assertEqual(phone("POST", "/v1/watch", {"code": viewing["code"], "after": 0})[0], 200)
+        self.assertEqual(owner("POST", history, {"receipt": receipt, "after": 0})[0], 403)
+        _, empty = phone("POST", history, {"receipt": receipt, "after": 0})
+        self.assertEqual(empty, {"ok": True, "session_id": alias, "harness": "fake", "after": 1,
+                                 "retained_after": 1, "next_after": 1, "has_more": False, "continuations": []})
+        self.assertEqual(phone("POST", history, {"receipt": "0" * 43, "after": 0})[1]["code"], "gui_share_unavailable")
+        turn = bridge.uuid.uuid4().hex
+        prompt = {"receipt": receipt, "text": "手机继续第一轮", "turn_id": turn, "after": 1}
+        for field in ("cwd", "model", "agent", "system", "permission_mode", "terminal_sync"):
+            with self.subTest(field=field):
+                self.assertEqual(phone("POST", chat, {**prompt, field: "override"})[0], 400)
+        status, events = phone("POST", chat, prompt, expected_turn=turn)
+        self.assertEqual(status, 200)
+        self.assertEqual(events[-1]["text"], "fake:手机继续第一轮")
+        self.assertEqual([item["event_seq"] for item in events], list(range(1, len(events) + 1)))
+        for event in events:
+            self.assertEqual(event["session_id"], alias)
+            self.assertLessEqual(set(event), {"type", "session_id", "event_seq", "state", "text"})
+        self.assertEqual(phone("POST", chat, prompt, expected_turn=turn), (status, events))
+        self.assertEqual(phone("POST", chat, {**prompt, "text": "冲突"})[1]["code"], "continuation_conflict")
+
+        self.assertEqual(owner("POST", desk_history, {"turn_id": bridge.uuid.uuid4().hex,
+                                                     "text": "仅本机的账本中间轮", "after": 2})[0], 200)
+        second = {**prompt, "turn_id": bridge.uuid.uuid4().hex, "text": "手机继续第二轮"}
+        self.assertEqual(phone("POST", chat, second)[1]["code"], "continuation_changed")
+        self.assertEqual(phone("POST", chat, {**second, "after": 3})[0], 200)
+        _, page = phone("POST", history, {"receipt": receipt, "after": 0})
+        self.assertEqual((page["after"], page["retained_after"], page["next_after"], page["has_more"]), (4, 1, 4, False))
+        self.assertEqual([(row["seq"], row["status"], row["assistant_text"]) for row in page["continuations"]],
+                         [(2, "completed", "fake:手机继续第一轮"), (4, "completed", "fake:手机继续第二轮")])
+        self.assertNotIn("仅本机", json.dumps(page, ensure_ascii=False))
+        _, owner_page = owner("GET", desk_history)
+        self.assertEqual([row["seq"] for row in owner_page["continuations"]], [1, 2, 3, 4])
+        self.assertEqual(owner_page["continuations"][1], page["continuations"][0])
+        original, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual({key: original[key] for key in config}, config)
+        self.assertEqual((original["cwd"], original["native"], original["terminal_sync"], original["turn_count"]),
+                         (str(self.work), real_id, False, 5))
+
+        replacement = owner("POST", publication)[1]["session"]
+        self.assertNotEqual(replacement["session_id"], alias)
+        self.assertEqual(phone("POST", history, {"receipt": receipt, "after": 0})[0], 404)
+        new_history = f"/v1/sessions/{replacement['session_id']}/gui-history"
+        self.assertEqual(phone("POST", new_history, {"receipt": replacement["receipt"], "after": 0})[1]["continuations"], [])
+        self.assertEqual(owner("DELETE", publication), (200, {"ok": True}))
+        self.assertEqual(phone("GET", "/v1/gui-shares")[1]["sessions"], [])
+        self.assertEqual(phone("GET", sid)[0], 404)
+        self.assertEqual(owner("GET", sid)[0], 200)
+
+    def test_gui_share_stop_reopen_preserves_receipts_and_hides_original_id(self):
+        self.start_host()
+        endpoint = self.share()
+        _, token = self.pair()
+        sid = self.session()
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)[0], 200)
+        publication = sid + "/gui-share"
+        share = self.request("POST", publication, token=self.token)[1]["session"]
+        path = f"/v1/sessions/{share['session_id']}"
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        prompt = {"receipt": share["receipt"], "text": "slow GUI chat", "turn_id": bridge.uuid.uuid4().hex, "after": 0}
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", path + "/gui-continuations", json.dumps(prompt), headers)
+            with conn.getresponse() as response:
+                self.assertEqual(response.getheader("X-Ox-Turn-Id"), prompt["turn_id"])
+                self.assertEqual(json.loads(response.readline())["session_id"], share["session_id"])
+                self.assertEqual(self.request("GET", "/v1/gui-shares", token=token, shared=True)[1]["sessions"], [])
+                _, running = self.request("POST", path + "/gui-history", {"receipt": share["receipt"], "after": 0},
+                                          token=token, shared=True)
+                self.assertEqual((running["after"], running["next_after"], running["continuations"][0]["status"]),
+                                 (1, 0, "running"))
+                self.assertEqual(self.command("share_stop"), {"endpoint": None, "lastEndpoint": endpoint})
+                self.assertNotIn(b'"type": "done"', response.read())
+        desk_replay = f"{sid}/turns/{prompt['turn_id']}?after=0"
+        self.assertEqual(self.request("GET", desk_replay, token=self.token)[1][-1]["type"], "done")
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("GET", "/v1/gui-shares", token=token, shared=True)[1]["sessions"], [])
+        self.assertEqual(self.request("POST", path + "/gui-continuations", prompt, token=token, shared=True)[0], 404)
+        self.close_host(self.proc)
+        self.start_host()
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("GET", sid, token=token, shared=True)[0], 404)
+        self.assertEqual(self.request("GET", sid + "/continuations", token=self.token)[1]["next_after"], 1)
 
     def test_remembers_endpoint_and_fails_if_its_port_is_taken(self):
         self.start_host()
@@ -1496,6 +1632,49 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
         deleted.exception.close()
         with self.bridge.continuations.connection() as db:
             self.assertFalse(db.execute("SELECT 1 FROM turns WHERE sid=?", (sid,)).fetchone())
+
+    def test_gui_publication_expiry_capacity_and_native_identity(self):
+        self.bridge.set_gui_sharing(True)
+        self.addCleanup(self.bridge.set_gui_sharing, False)
+        terminal = self.create(terminal_sync=True)["session_id"]
+        first, second = (self.create()["session_id"] for _ in range(2))
+        for sid in (terminal, first, second):
+            self.assertEqual(self.turn(sid, "ready")[-1]["type"], "done")
+        with self.assertRaises(bridge.SessionOperationError) as denied:
+            self.bridge.publish_gui_share(terminal, {})
+        self.assertEqual(denied.exception.code, "gui_session_not_ready")
+        with mock.patch.object(bridge.GuiShare, "capacity", 1):
+            previous = self.bridge.publish_gui_share(first, {})
+            with self.assertRaises(bridge.SessionOperationError) as full:
+                self.bridge.publish_gui_share(second, {})
+            self.assertEqual(full.exception.code, "gui_share_limit")
+            self.bridge.gui_shares[previous["session_id"]].expires = 0
+            share = self.bridge.publish_gui_share(second, {})
+        self.assertEqual([row["session_id"] for row in self.bridge.list_gui_shares()], [share["session_id"]])
+        with self.assertRaises(bridge.SessionOperationError) as expired:
+            self.bridge.gui_share_history(previous["session_id"], {"receipt": previous["receipt"], "after": 0})
+        self.assertEqual(expired.exception.code, "gui_share_unavailable")
+
+        sess = self.bridge.registry.get(second)
+        near_precision_change = bridge.GuiShare(sess, (), "", 124.4)
+        self.assertEqual(near_precision_change.public(sess, 0, 124.4)["expires_in"],
+                         bridge.GuiShare.ttl)
+        alias = share["session_id"]
+        raw_delta = json.dumps({"type": "delta", "text": "片段", "session_id": sess.id, "event_seq": 1}).encode()
+        self.assertEqual(json.loads(bridge.gui_continuation_event(alias, raw_delta)),
+                         {"type": "text", "text": "片段", "session_id": alias, "event_seq": 1})
+
+        def wrong_native(*args):
+            yield {"type": "session", "native_session": "other-native"}
+
+        prompt = {"receipt": share["receipt"], "after": 0, "turn_id": bridge.uuid.uuid4().hex, "text": "继续"}
+        with mock.patch.dict(bridge.TURNERS, {"fake": wrong_native}):
+            replay = self.bridge.start_gui_continuation(alias, prompt)
+            with replay.listen(0) as lines:
+                self.assertEqual([json.loads(line)["type"] for line in lines if line.strip()], ["error"])
+        self.assertEqual(sess.native, second)
+        page = self.bridge.gui_share_history(alias, {"receipt": share["receipt"], "after": 0})
+        self.assertEqual(page["continuations"][0]["status"], "failed")
 
     def test_terminal_live_link_is_directed_to_running_synced_turn_only(self):
         for flags in (["--live-sync"], ["--sync", "--share"]):
@@ -3156,6 +3335,23 @@ print('  - sample-fast')"""
         self.assertNotIn("session/new", trace)
         self.assertNotIn("session/set_model", trace)
         self.assertNotIn("session/set_config_option", trace)
+
+    def test_native_device_catalog_excludes_gui_share_only_sessions(self):
+        cwd, data, _ = self.native_fixture()
+        native = data["native"]
+        request = {"cwd": str(cwd)}
+        before = self.bridge.native_workspace_request("agy", "list", request, device=True)
+        selection = next(row["selection"] for row in before["sessions"] if row["native_session"] == native)
+        ordinary = self.bridge.registry.create("agy", str(cwd), "", "", "", "")
+        ordinary.native = native
+        self.bridge.registry.restrict_gui_share(ordinary)
+        visible = self.bridge.native_workspace_request("agy", "list", request, device=True)
+        self.assertNotIn(native, [row["native_session"] for row in visible["sessions"]])
+        self.assertIn(native, [row["native_session"] for row in
+                              self.bridge.native_workspace_request("agy", "list", request)["sessions"]])
+        with self.assertRaises(bridge.SessionOperationError) as denied:
+            self.bridge.native_workspace_request("agy", "preview", {**request, "selection": selection}, device=True)
+        self.assertEqual((denied.exception.status, denied.exception.code), (404, "session_not_found"))
 
     def test_native_workspace_refuses_empty_oversized_or_existing_host_history(self):
         cwd, data, _ = self.native_fixture()

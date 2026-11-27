@@ -284,6 +284,86 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(Uri.parse((await second.resolve(project.path)).endpoint).hasPort, isTrue);
   }, skip: !Platform.isLinux);
 
+  test('已配对设备继续桌面图形对话并读回同一份接续记录', () async {
+    final desktop = OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(resolveDesktop: host.resolve),
+    );
+    final source = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: project.path,
+    );
+    final replies = <String>[], failures = <String>[];
+    await desktop.turn(
+      config: source,
+      owner: 'paper',
+      userId: 'first',
+      rows: const [
+        OxHarnessHistoryRow(id: 'first', role: 'user', content: '桌面原对话'),
+      ],
+      callbacks: OxHarnessTurnCallbacks(
+        onDone: (text, _) => replies.add(text),
+        onError: failures.add,
+      ),
+    ).done;
+    expect(failures, isEmpty);
+    expect(replies.single, '本机 项目 --session-id');
+    final native = await desktop.nativeSessionOf('paper', source);
+    final endpoint = await host.startSharing(project.path, '127.0.0.2');
+    final pair = await host.issuePairingCode(project.path);
+    final phone = OxHarnessService();
+    final device = await phone.redeemPairing(
+      endpoint.toString(),
+      code: pair.code,
+      name: '接收端',
+      call: OxHarnessCall(),
+    );
+    final remote = source.copyWith(endpoint: endpoint.toString(), token: device.token);
+    expect(await phone.listGuiShares(remote, call: OxHarnessCall()), isEmpty);
+    await desktop.shareGuiConversation(
+      source,
+      'paper',
+      expectedNative: native,
+      title: '工作台',
+      call: OxHarnessCall(),
+    );
+    final share = (await phone.listGuiShares(remote, call: OxHarnessCall())).single;
+    expect(share.title, '工作台');
+    final initial = await phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall());
+    expect(initial.turns, isEmpty);
+    final parts = <String>[];
+    const turnId = '0123456789abcdef0123456789abcdef';
+    Future<String> send() => phone.continueGuiShare(
+      remote,
+      share,
+      after: initial.after,
+      turnId: turnId,
+      text: '手机接续',
+      call: OxHarnessCall(),
+      onText: parts.add,
+    );
+    expect(await send(), '本机 项目 --resume');
+    expect(parts.join(), '本机 项目 --resume');
+    parts.clear();
+    expect(await send(), '本机 项目 --resume');
+    final history = await phone.readGuiHistory(remote, share, after: 0, call: OxHarnessCall());
+    expect(history.turns.single.turnId, turnId);
+    expect(history.turns.single.assistantText, '本机 项目 --resume');
+    final imported = await desktop.readContinuations(source, 'paper', expectedNative: native);
+    expect(imported.turns.single.userText, '手机接续');
+    expect(imported.turns.single.assistantText, history.turns.single.assistantText);
+    await desktop.shareGuiConversation(
+      source,
+      'paper',
+      expectedNative: native,
+      title: null,
+      call: OxHarnessCall(),
+    );
+    expect(await phone.listGuiShares(remote, call: OxHarnessCall()), isEmpty);
+    await expectLater(send(), throwsA(isA<OxHarnessException>()));
+  }, skip: !Platform.isLinux);
+
   test('本机 CLI 浏览只读取当前项目，空目录使用 Host 工作区', () async {
     final cli = File('${bin.path}/pi');
     await cli.writeAsString('#!/bin/sh\nexit 0\n');

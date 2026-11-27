@@ -1,0 +1,301 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/main.dart';
+
+import '../data_migration/synthetic_keyed_vault.dart';
+
+class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+void main() {
+  _HttpBinding();
+
+  testWidgets('本机对话从聊天菜单共享并手动接收手机问答', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const events = MethodChannel('orionekox/terminal_events');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(events, null));
+    final dir = Directory.systemTemp.createTempSync('ox-gui-handoff-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final disk = OxPersistenceService(
+      filePath: '${dir.path}/state.json',
+      vaultClient: SyntheticKeyedVault(),
+    );
+    disk.saveSync({'onboardingCompleted': true});
+    const bridge = 'oxs_0000000000000024';
+    const native = 'project-chat';
+    const token = 'fixture-local-host-access';
+    final shareReceipt = List.filled(43, 'w').join();
+    final shareId = 'oxg_${List.filled(32, 'a').join()}';
+    var projectShared = false, phoneSaved = false;
+    var opened = 0, revoked = 0;
+    final cursors = <int>[];
+    final requests = <String>[];
+    final host = (await tester.runAsync(
+      () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    ))!;
+    addTearDown(() => host.close(force: true));
+
+    await tester.runAsync(() async {
+      host.listen((request) async {
+        expect(
+          request.headers.value(HttpHeaders.authorizationHeader),
+          'Bearer $token',
+        );
+        final path = request.uri.path;
+        requests.add('${request.method} $path');
+        final raw = await utf8.decoder.bind(request).join();
+        final reply = request.response;
+        reply.headers.contentType = ContentType.json;
+        if (path == '/v1/sessions' || path == '/v1/sessions/$bridge') {
+          if (path == '/v1/sessions') reply.statusCode = HttpStatus.created;
+          reply.write(
+            jsonEncode({
+              'ok': true,
+              'session': {
+                'session_id': bridge,
+                'native_session': native,
+                'harness': 'pi',
+                'cwd': dir.path,
+                'model': '',
+                'agent': '',
+              },
+            }),
+          );
+        } else if (path.endsWith('/turns')) {
+          reply.headers.contentType = ContentType(
+            'application',
+            'x-ndjson',
+            charset: 'utf-8',
+          );
+          reply.writeln(
+            jsonEncode({
+              'type': 'done',
+              'session_id': bridge,
+              'native_session': native,
+              'text': '桌面首轮回复',
+            }),
+          );
+        } else if (path == '/v1/sessions/$bridge/gui-share') {
+          if (request.method == 'DELETE') {
+            revoked++;
+            reply.write('{"ok":true}');
+          } else if (!projectShared) {
+            reply.statusCode = HttpStatus.conflict;
+            reply.write('{"ok":false,"code":"gui_sharing_inactive"}');
+          } else {
+            expect(request.method, 'POST');
+            expect(jsonDecode(raw), {'title': '项目周报'});
+            opened++;
+            reply.write(
+              jsonEncode({
+                'ok': true,
+                'session': {
+                  'session_id': shareId,
+                  'title': '已核对的周报',
+                  'harness': 'pi',
+                  'model': '',
+                  'receipt': shareReceipt,
+                  'after': 0,
+                  'expires_in': 90,
+                },
+              }),
+            );
+          }
+        } else if (path == '/v1/sessions/$bridge/continuations') {
+          final after = int.parse(request.uri.queryParameters['after']!);
+          cursors.add(after);
+          final at = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 1;
+          reply.write(
+            jsonEncode({
+              'ok': true,
+              'session_id': bridge,
+              'harness': 'pi',
+              'retained_after': 0,
+              'next_after': phoneSaved ? 1 : 0,
+              'has_more': false,
+              'continuations': [
+                if (phoneSaved && after == 0)
+                  {
+                    'seq': 1,
+                    'turn_id': '1234567890abcdef1234567890abcdef',
+                    'status': 'completed',
+                    'created_at': at,
+                    'finished_at': at,
+                    'user_text': '手机问题',
+                    'assistant_text': '手机回复',
+                    'system': 'fixture-host-system-text',
+                  },
+              ],
+            }),
+          );
+        } else {
+          reply.statusCode = HttpStatus.notFound;
+        }
+        await reply.close();
+      });
+    });
+
+    final service = OxHarnessService.withRoot(
+      dir,
+      transport: OxHarnessTransport(
+        resolveDesktop: (cwd) async {
+          expect(cwd, dir.path);
+          return (endpoint: 'http://127.0.0.1:${host.port}', token: token);
+        },
+      ),
+    );
+    final app = OxAppProviders(persistence: disk, harnessService: service);
+    addTearDown(app.dispose);
+    final project = OxAgentSummary(
+      id: 'desk',
+      name: '项目 Agent',
+      harness: 'pi',
+      harnessEndpoint: oxDesktopHarnessEndpoint,
+      harnessCwd: dir.path,
+    );
+    app.upsertAgent(project);
+    await tester.pumpWidget(OxApp(persistence: disk, providers: app));
+    await tester.pumpAndSettle();
+    final chat = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    chat.createSession('项目周报', agentId: project.id);
+    await tester.pumpAndSettle();
+    expect(chat.localDesktopTarget, isNull);
+    final owner = chat.activeSessionId;
+
+    await tester.runAsync(() async {
+      final done = Completer<void>();
+      void check() {
+        if (!done.isCompleted &&
+            chat.activeOperationToken == null &&
+            chat.messages.lastOrNull?.text == '桌面首轮回复') {
+          done.complete();
+        }
+      }
+
+      chat.addListener(check);
+      try {
+        expect(await chat.sendMessageWithActiveConfig('桌面问题'), isTrue);
+        await done.future.timeout(const Duration(seconds: 5));
+      } finally {
+        chat.removeListener(check);
+      }
+    });
+    await tester.pumpAndSettle();
+    final target = chat.localDesktopTarget!;
+    expect(target.owner, owner);
+    expect(target.native, native);
+    expect(target.endpoint, oxDesktopHarnessEndpoint);
+    expect(chat.desktopTarget, isNull);
+    chat.saveDraft('保留这份草稿');
+
+    Future<void> openHandoff() async {
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('在电脑上继续'), findsNothing);
+      await tester.tap(find.text('在手机上继续'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ox-desktop://'), findsNothing);
+    }
+
+    Future<void> pressAndWait(String label, Finder done) async {
+      final control = find.text(label);
+      await tester.ensureVisible(control);
+      await tester.runAsync(() => tester.tap(control));
+      await tester.runAsync(() async {
+        final wait = Stopwatch()..start();
+        while (done.evaluate().isEmpty &&
+            wait.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      final labels = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((t) => t.data)
+          .join(' | ');
+      expect(done, findsOneWidget, reason: '$requests\n$labels');
+    }
+
+    Future<void> closeHandoff() async {
+      await tester.tap(find.bySemanticsLabel('关闭面板'));
+      await tester.pumpAndSettle();
+    }
+
+    await openHandoff();
+    await pressAndWait('开启 15 分钟共享', find.text('请在「设备 → 从手机连接」开启此项目的共享。'));
+    expect(opened, 0);
+    projectShared = true;
+    await pressAndWait('开启 15 分钟共享', find.text('停止共享'));
+    expect(find.textContaining('「已核对的周报」已共享'), findsOneWidget);
+    expect(opened, 1);
+    await closeHandoff();
+    expect(revoked, 0);
+    await openHandoff();
+    expect(find.text('停止共享'), findsOneWidget);
+    expect(opened, 1);
+
+    phoneSaved = true;
+    await pressAndWait('接收手机问答', find.text('已接收 1 轮手机问答。'));
+    final imported = chat.messages.where((m) => m.fromTranscript).toList();
+    expect(imported.map((m) => m.text), ['手机问题', '手机回复']);
+    expect(imported.map((m) => m.sourceAuthorLabel), ['手机续聊', '手机续聊']);
+    expect(imported.map((m) => m.remoteOrigin), everyElement(isEmpty));
+    await pressAndWait('接收手机问答', find.text('暂无新的已完成手机问答。'));
+    expect(chat.messages.where((m) => m.fromTranscript), imported);
+    expect(cursors, [0, 1]);
+    expect(chat.currentDraft, '保留这份草稿');
+    expect(chat.localDesktopTarget, target);
+
+    await pressAndWait('停止共享', find.text('共享已停止。'));
+    expect(revoked, 1);
+    await closeHandoff();
+    chat.createSession('另一条对话', agentId: project.id);
+    expect(chat.localDesktopTarget, isNull);
+    await expectLater(
+      chat.readDesktopContinuation(target),
+      throwsA(isA<OxHarnessException>()),
+    );
+    expect(chat.messages.where((m) => m.fromTranscript), isEmpty);
+    chat.switchSession(owner);
+    await tester.runAsync(() async {
+      final page = await chat.readDesktopContinuation(target);
+      expect(page.command, isEmpty);
+      expect(
+        () => chat.setDesktopSync(target, enable: page),
+        throwsA(isA<OxHarnessException>()),
+      );
+      expect(await chat.importDesktopContinuation(page, automatic: true), 0);
+      await disk.flush(throwOnError: true);
+      final state = File(disk.filePath).readAsStringSync();
+      expect(state, contains('手机续聊'));
+      for (final private in [
+        shareReceipt,
+        shareId,
+        token,
+        'fixture-host-system-text',
+      ]) {
+        expect(state, isNot(contains(private)));
+      }
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

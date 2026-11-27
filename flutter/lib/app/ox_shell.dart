@@ -59,6 +59,7 @@ import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
 import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
+import 'package:orionekox/features/cross_platform/desktop_gui_handoff_sheet.dart';
 import 'package:orionekox/features/cross_platform/native_history_difference_sheet.dart';
 import 'package:orionekox/features/cross_platform/native_conversation_browser.dart';
 import 'package:orionekox/features/chat/transcript_import_sheet.dart';
@@ -157,6 +158,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   bool _moreMenuOpen = false;
   bool _choosingTerminalFolder = false;
   bool _desktopSheetOpen = false;
+  final _desktopGuiSharing = OxDesktopGuiSharing();
   Future<List<OxInstalledOperitPackage>>? _chatMenuPackages;
   bool _drawerRequestedOpen = false;
   bool _devicesInPairMode = false;
@@ -378,6 +380,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.removeListener(_checkMemoryVisit);
     FocusManager.instance.removeEarlyKeyEventHandler(_chatReturnKey);
     _runningFromRoot.dispose();
+    _desktopGuiSharing.dispose();
     TerminalBackgroundPage.detach();
     _terminalController.detach();
     _chatRuntime.flushDraftNow();
@@ -2298,6 +2301,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (_chatRuntime.desktopTarget case final target?)
           _popoverMenuItem(t, '在电脑上继续', '', itemFg,
             () => _reviewDesktopContinuation(target), icon: Icons.computer_rounded),
+        if (_chatRuntime.localDesktopTarget case final target?)
+          _popoverMenuItem(t, '在手机上继续', '', itemFg,
+            () => _reviewDesktopGuiHandoff(target), icon: Icons.phone_android_rounded),
         if (_chatRuntime.nativeHistoryTarget case final target?)
           _popoverMenuItem(t, _chatRuntime.syncingNativeHistory ? '正在同步电脑消息' : '同步电脑消息',
             '', itemFg, () => _syncNativeHistory(target), icon: Icons.sync_rounded),
@@ -2603,6 +2609,21 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     setState(() => _desktopSheetOpen = true);
     try {
       await showDesktopContinuation(context, _chatRuntime, target);
+    } finally {
+      if (mounted) setState(() => _desktopSheetOpen = false);
+    }
+  }
+
+  Future<void> _reviewDesktopGuiHandoff(OxDesktopTarget target) async {
+    if (_desktopSheetOpen || _chatRuntime.localDesktopTarget != target) return;
+    setState(() => _desktopSheetOpen = true);
+    try {
+      await showDesktopGuiHandoff(
+        context,
+        _chatRuntime,
+        target,
+        _desktopGuiSharing,
+      );
     } finally {
       if (mounted) setState(() => _desktopSheetOpen = false);
     }

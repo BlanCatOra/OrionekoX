@@ -12,6 +12,7 @@ import 'harness_terminal.dart';
 import 'harness_types.dart';
 
 part 'harness_pairing.dart';
+part 'harness_gui_handoff.dart';
 part 'harness_native_transport.dart';
 part 'harness_watch.dart';
 

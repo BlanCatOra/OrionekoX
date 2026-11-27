@@ -19,6 +19,10 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     DELETE /v1/sessions/<id>/turns/<turn>
     POST / DELETE /v1/sessions/<id>/turns/<turn>/watch   create or revoke a viewing code
     POST   /v1/watch                       {code, after}  -> public turn events
+    POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
+    GET    /v1/gui-shares                      paired project discovery
+    POST   /v1/sessions/<alias>/gui-history    {receipt, after}
+    POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text}  -> NDJSON
     POST   /v1/sessions/<id>/compact
     DELETE /v1/sessions/<id>
 
@@ -69,7 +73,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.34"
+BRIDGE_VERSION = "0.61.35"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -125,7 +129,10 @@ MAX_ATTACHMENTS_TOTAL = 32 * 1024 * 1024
 MAX_SYSTEM = 64_000
 MAX_BODY = 64 * 1024 * 1024
 SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
+SESSION_ROUTE = re.compile(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
+GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
+GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history)")
 WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
@@ -164,6 +171,7 @@ class Session:
         self.permission_mode = permission_mode
         self.terminal_sync = terminal_sync
         self.native_adopted = False
+        self.gui_share_only = False
         self.native = ""
         self.native_ready = False
         self.openclaw_key = ""
@@ -185,6 +193,7 @@ class Session:
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "native_adopted": self.native_adopted,
+            "gui_share_only": self.gui_share_only,
             "openclaw_key": self.openclaw_key,
             "binary_override": self.binary_override,
             "last_context": self.last_context, "created": self.created,
@@ -204,6 +213,7 @@ class Session:
             raise ValueError("invalid native adoption flag")
         if type(obj.get("terminal_sync")) is bool:
             s.terminal_sync = obj["terminal_sync"]
+        s.gui_share_only = obj.get("gui_share_only") is True
         s.openclaw_key = obj.get("openclaw_key", "")
         s.binary_override = obj.get("binary_override", "")
         previous_context = obj.get("last_context")
@@ -347,6 +357,21 @@ class Registry:
                                                 "this native session already has a Host conversation")
                 return session
         return None
+
+    def restrict_gui_share(self, session):
+        with self.lock:
+            if not session.gui_share_only:
+                session.gui_share_only = True
+                try:
+                    self._save_locked()
+                except OSError:
+                    session.gui_share_only = False
+                    raise SessionOperationError(503, "gui_share_state_unavailable", "Host could not save the GUI access boundary") from None
+
+    def private_gui_native_ids(self, harness, cwd):
+        with self.lock:
+            return {sess.native for sess in self.sessions.values()
+                    if sess.gui_share_only and sess.harness == harness and sess.cwd == cwd}
 
     def adopt_native(self, harness, cwd, native, model):
         with self.lock:
@@ -2133,9 +2158,9 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
             else:
                 raise ValueError("This ACP agent cannot resume its native session")
             native_session = sess.native
+            if opened.get("sessionId", native_session) != native_session:
+                raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
             if sess.native_adopted:
-                if opened.get("sessionId", native_session) != native_session:
-                    raise SessionOperationError(409, "native_selection_changed", "the CLI opened a different session")
                 if source_info is not None:
                     current = opencode_native_info(connection, sess.cwd, sess.native)
                     if opencode_source_state(current) != opencode_source_state(source_info):
@@ -3876,7 +3901,7 @@ class NativeWorkspaceHandles:
                 return record[4]
         raise SessionOperationError(409, "native_selection_expired", "refresh the list and select the session again")
 
-    def list_sessions(self, connection, backend, cwd, handle):
+    def list_sessions(self, connection, backend, cwd, handle, *, hidden=()):
         start, previous, earlier = self.get(handle, "page", backend, cwd) if handle else ("", "", ())
         sessions = []
         seen = set()
@@ -3888,7 +3913,7 @@ class NativeWorkspaceHandles:
                     if native == previous:
                         previous = ""
                     continue
-                if native in seen:
+                if native in hidden or native in seen:
                     continue
                 seen.add(native)
                 if backend == "pi":
@@ -4241,8 +4266,25 @@ def watch_event(line: bytes) -> bytes:
     return (json.dumps(public_turn_event(json.loads(line)), ensure_ascii=False) + "\n").encode()
 
 
+def gui_continuation_event(alias, line):
+    if line == b"\n":
+        return line
+    event = json.loads(line)
+    kind = "text" if event["type"] == "delta" else event["type"]
+    public = {"session_id": alias, "event_seq": event["event_seq"], "type": kind}
+    if kind in ("text", "done"):
+        if isinstance(event.get("text"), str):
+            public["text"] = event["text"]
+    elif kind == "error":
+        public["message"] = "The Host could not finish this continuation"
+    elif kind != "session":
+        public["type"] = "status"
+        public["state"] = "thinking" if kind == "thinking" or event.get("state") == "thinking" else "working"
+    return (json.dumps(public, ensure_ascii=False) + "\n").encode()
+
+
 class Continuations:
-    """Explicit terminal handoffs. Event streams continue to use TurnReplay."""
+    """Explicit handoffs. Event streams continue to use TurnReplay."""
     text_limit = 512 * 1024
     page_bytes = 2 * 1024 * 1024
     keep_per_session = 32
@@ -4338,32 +4380,42 @@ class Continuations:
                 if count <= self.total_rows and size <= self.total_bytes:
                     break
 
-    def page(self, sess, after):
+    def page(self, sess, after, *, share=None):
         with self.connection() as db:
             head = self.head(db, sess.id)
             if after > head:
                 raise SessionOperationError(409, "invalid_cursor", "continuation cursor is ahead of the session")
+            selection, args = "sid=?", (sess.id,)
+            if share is not None:
+                selection += " AND request_hash GLOB ?"
+                args += (share.alias + ":*",)
             retained = head
             if db is not None:
                 self.prune(db)
-                first = db.execute("SELECT MIN(seq) FROM turns WHERE sid=?", (sess.id,)).fetchone()[0]
+                first = db.execute(f"SELECT MIN(seq) FROM turns WHERE {selection}", args).fetchone()[0]
                 if first is not None:
                     retained = first - 1
             cursor = max(after, retained)
             items, size = [], 0
+            has_more = False
             if db is not None:
-                rows = db.execute("""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text
-                                     FROM turns WHERE sid=? AND seq>? ORDER BY seq LIMIT 9""", (sess.id, cursor))
+                rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text
+                                      FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
                     encoded = self.wire_size(record)
                     if len(items) == 8 or size + encoded > self.page_bytes - 1024:
+                        has_more = True
                         break
                     items.append(record)
                     size += encoded
                     if row["status"] == "running":
                         break
                     cursor = row["seq"]
+            if share is not None:
+                return {"ok": True, "session_id": share.alias, "harness": sess.harness, "after": head,
+                        "retained_after": retained, "next_after": cursor, "has_more": has_more,
+                        "continuations": items}
             return {"ok": True, "session_id": sess.id, "harness": sess.harness, "retained_after": retained,
                     "next_after": cursor, "has_more": bool(items and items[-1]["seq"] < head),
                     "continuations": items}
@@ -4372,7 +4424,7 @@ class Continuations:
         with self.connection(create=True) as db:
             self.prune(db)
             if self.head(db, sid) != after:
-                raise SessionOperationError(409, "continuation_changed", "terminal history changed; review the session")
+                raise SessionOperationError(409, "continuation_changed", "continuation history changed; review the session")
             seq = after + 1
             db.execute("INSERT OR REPLACE INTO cursors(sid, head) VALUES(?,?)", (sid, seq))
             db.execute("""INSERT INTO turns VALUES(?,?,?,?,'running',?,NULL,?,'',?)""",
@@ -4417,7 +4469,7 @@ class TurnReplay:
     disconnect_grace = 30
     byte_limit = 4 * 1024 * 1024
 
-    def __init__(self):
+    def __init__(self, *, keep_running=False):
         self.id = uuid.uuid4().hex
         self.changed = threading.Condition()
         self.lines = deque()
@@ -4431,6 +4483,7 @@ class TurnReplay:
         self.detached_at = time.monotonic()
         self.finished_at = None
         self.cancelled = False
+        self.keep_running = keep_running
 
     def can_watch(self, code):
         now = time.monotonic()
@@ -4462,7 +4515,7 @@ class TurnReplay:
     def check_running(self):
         with self.changed:
             if self.cancelled or (
-                not self.listeners
+                not self.keep_running and not self.listeners
                 and time.monotonic() - self.detached_at >= self.disconnect_grace
             ):
                 raise ClientDisconnected
@@ -4514,6 +4567,25 @@ class TurnReplay:
             yield line
 
 
+class GuiShare:
+    ttl = 15 * 60
+    capacity = 8
+
+    def __init__(self, sess, binding, title, now):
+        self.alias = "oxg_" + secrets.token_hex(16)
+        self.receipt = secrets.token_urlsafe(32)
+        self.sid = sess.id
+        self.binding = binding
+        self.title = title or CAPABILITIES[sess.harness]["label"]
+        self.expires = now + self.ttl
+
+    def public(self, sess, after, now):
+        remaining = min(self.ttl, max(0, math.ceil(self.expires - now)))
+        return {"session_id": self.alias, "title": self.title,
+                "harness": sess.harness, "model": sess.model, "receipt": self.receipt,
+                "after": after, "expires_in": remaining}
+
+
 class Bridge:
     def __init__(self, args):
         self.children = HostChildren()
@@ -4534,6 +4606,112 @@ class Bridge:
         self.replays = {}
         self.continuations = Continuations(Path(args.state_dir))
         self.sync_submissions = threading.Lock()
+        self.gui_share_lock = threading.Lock()
+        self.gui_sharing_enabled = False
+        self.gui_shares = {}
+
+    def set_gui_sharing(self, active):
+        with self.gui_share_lock:
+            self.gui_sharing_enabled = active
+            if not active:
+                self.gui_shares.clear()
+
+    def gui_share_binding(self, sess):
+        if (sess is None or sess.terminal_sync is not False or sess.native_adopted
+                or sess.turn_count <= 0 or not sess.native_ready or not isinstance(sess.native, str)
+                or not NATIVE_ID_RE.fullmatch(sess.native) or not CAPABILITIES[sess.harness]["resume"]):
+            return None
+        try:
+            if sess.cwd != self.check_cwd("") or sess.cwd != self.check_cwd(sess.cwd):
+                return None
+        except (OSError, ValueError):
+            return None
+        return (sess.native, sess.cwd, sess.harness, sess.model, sess.agent, sess.system,
+                sess.permission_mode, sess.binary_override, sess.openclaw_key)
+
+    def prune_gui_shares(self, now):
+        for alias, share in list(self.gui_shares.items()):
+            if share.expires <= now or self.registry.get(share.sid) is None:
+                del self.gui_shares[alias]
+
+    def gui_share_descriptor(self, share, sess, now):
+        with self.continuations.connection() as db:
+            return share.public(sess, self.continuations.head(db, sess.id), now)
+
+    def publish_gui_share(self, sid, body):
+        title = body.get("title", "")
+        if (set(body) - {"title"} or not isinstance(title, str) or len(title) > 120
+                or WORKSPACE_CONTROL.search(title)):
+            raise ValueError("invalid GUI conversation title")
+        with self.gui_share_lock:
+            if not self.gui_sharing_enabled:
+                raise SessionOperationError(409, "gui_sharing_inactive", "start sharing this project first")
+            now = time.monotonic()
+            self.prune_gui_shares(now)
+            with self.session_operation(sid) as sess:
+                binding = self.gui_share_binding(sess)
+                if binding is None:
+                    raise SessionOperationError(409, "gui_session_not_ready", "this GUI conversation cannot be shared")
+                previous = next((alias for alias, share in self.gui_shares.items() if share.sid == sid), None)
+                if previous is None and len(self.gui_shares) >= GuiShare.capacity:
+                    raise SessionOperationError(409, "gui_share_limit", "too many GUI conversations are shared")
+                share = GuiShare(sess, binding, title.strip(), now)
+                descriptor = self.gui_share_descriptor(share, sess, now)
+                self.registry.restrict_gui_share(sess)
+                if previous is not None:
+                    del self.gui_shares[previous]
+                self.gui_shares[share.alias] = share
+                return descriptor
+
+    def revoke_gui_share(self, sid):
+        with self.gui_share_lock:
+            for alias, share in list(self.gui_shares.items()):
+                if share.sid == sid:
+                    del self.gui_shares[alias]
+
+    def list_gui_shares(self):
+        with self.gui_share_lock:
+            now = time.monotonic()
+            self.prune_gui_shares(now)
+            result = []
+            for share in reversed(self.gui_shares.values()):
+                sess = self.registry.get(share.sid)
+                if sess is not None and not sess.lock.locked() and self.gui_share_binding(sess) == share.binding:
+                    result.append(self.gui_share_descriptor(share, sess, now))
+            return result
+
+    def checked_gui_share(self, alias, receipt):
+        if not isinstance(receipt, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", receipt):
+            raise ValueError("invalid GUI share receipt")
+        self.prune_gui_shares(time.monotonic())
+        share = self.gui_shares.get(alias)
+        if share is not None and hmac.compare_digest(receipt, share.receipt):
+            sess = self.registry.get(share.sid)
+            if self.gui_share_binding(sess) == share.binding:
+                return share, sess
+        raise SessionOperationError(404, "gui_share_unavailable", "GUI share is no longer available")
+
+    def gui_share_history(self, alias, body):
+        after = body.get("after")
+        if set(body) != {"receipt", "after"} or type(after) is not int or not 0 <= after < 10**12:
+            raise ValueError("invalid GUI history request")
+        with self.gui_share_lock:
+            share, sess = self.checked_gui_share(alias, body["receipt"])
+            return self.continuations.page(sess, after, share=share)
+
+    def start_gui_continuation(self, alias, body):
+        receipt, text, turn_id, after = (body.get(field) for field in ("receipt", "text", "turn_id", "after"))
+        if (set(body) != {"receipt", "text", "turn_id", "after"} or not isinstance(text, str) or not text.strip()
+                or not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id)
+                or type(after) is not int or not 0 <= after < 10**12):
+            raise ValueError("invalid GUI continuation")
+        if self.continuations.wire_size(text) > self.continuations.text_limit:
+            raise SessionOperationError(413, "continuation_too_large", "GUI input exceeds the handoff limit")
+        digest = hashlib.sha256(json.dumps([after, text], ensure_ascii=False).encode()).hexdigest()
+        fingerprint = alias + ":" + digest
+        with self.gui_share_lock:
+            share, _ = self.checked_gui_share(alias, receipt)
+            return self.submit_continuation(share.sid, {"text": text}, turn_id, after, fingerprint, gui_share=share)
 
     def start_continuation(self, sid, body):
         if self.registry.get(sid) is None:
@@ -4552,6 +4730,9 @@ class Bridge:
         if self.continuations.wire_size(text) > self.continuations.text_limit:
             raise SessionOperationError(413, "continuation_too_large", "terminal input exceeds the handoff limit")
         fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        return self.submit_continuation(sid, body, turn_id, after, fingerprint)
+
+    def submit_continuation(self, sid, body, turn_id, after, fingerprint, *, gui_share=None):
         with self.sync_submissions:
             existing = self.continuations.existing(sid, turn_id)
             if existing is not None:
@@ -4561,12 +4742,17 @@ class Bridge:
                 if replay is None:
                     raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
                 return replay
-            return self.start_replay(sid, body, (turn_id, after, fingerprint))
+            return self.start_replay(sid, body, (turn_id, after, fingerprint), gui_share=gui_share)
 
-    def start_replay(self, sid, body, sync=None):
+    def start_replay(self, sid, body, sync=None, *, gui_share=None):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
+            expected_native = None
+            if gui_share is not None:
+                if gui_share.expires <= time.monotonic() or self.gui_share_binding(sess) != gui_share.binding:
+                    raise SessionOperationError(404, "gui_share_unavailable", "GUI share is no longer available")
+                expected_native = sess.native
             self.verify_terminal_receiver(sess, body)
             with self.replay_lock:
                 if self.closing.is_set():
@@ -4582,7 +4768,7 @@ class Bridge:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
                     self.replays.pop(finished[0]).revoke_watch()
-                replay = TurnReplay()
+                replay = TurnReplay(keep_running=gui_share is not None)
                 if sync is not None:
                     turn_id, after, fingerprint = sync
                     if (sid, turn_id) in self.replays:
@@ -4593,7 +4779,8 @@ class Bridge:
                 key = (sid, replay.id)
                 self.replays[key] = replay
                 worker = threading.Thread(target=copy_context().run,
-                                          args=(self._run_replay, operation, sess, body, replay, sync is not None),
+                                          args=(self._run_replay, operation, sess, body, replay, sync is not None,
+                                                expected_native),
                                           daemon=True)
                 try:
                     worker.start()
@@ -4663,20 +4850,22 @@ class Bridge:
                         return replay
         raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
 
-    def _run_replay(self, operation, sess, body, replay, sync=False):
+    def _run_replay(self, operation, sess, body, replay, sync=False, expected_native=None):
         terminal = {"type": "error", "session_id": sess.id,
                     "message": "turn ended before reporting a result"}
         text_buffer = bytearray()
         text_overflow = False
         interrupted = False
         try:
-            with closing(self.run_turn(sess, body, on_idle=replay.check_running)) as events:
+            options = {"expected_native": expected_native} if expected_native is not None else {}
+            with closing(self.run_turn(sess, body, on_idle=replay.check_running, **options)) as events:
                 for event in events:
                     replay.check_running()
                     if event["type"] in ("done", "error"):
                         terminal = event
                         break
-                    if sync and not text_overflow and event["type"] == "text" and isinstance(event.get("text"), str):
+                    if (sync and not text_overflow and event["type"] in ("text", "delta")
+                            and isinstance(event.get("text"), str)):
                         chunk = event["text"].encode()
                         if len(text_buffer) + len(chunk) <= self.continuations.text_limit:
                             text_buffer.extend(chunk)
@@ -4873,7 +5062,7 @@ class Bridge:
                 capability = scoped_acp_capabilities(connection, backend, cwd, hello)
             yield connection, capability
 
-    def native_workspace_request(self, backend, action, body):
+    def native_workspace_request(self, backend, action, body, *, device=False):
         fields = {"capabilities": (), "list": ("cursor",), "preview": ("selection",),
                   "adopt": ("selection", "receipt")}
         if set(body) - {"cwd", *fields[action]} or any(
@@ -4909,9 +5098,12 @@ class Bridge:
                     return {**public, **capabilities}
                 require_workspace_capability(capabilities)
                 if action == "list":
-                    page = self.native_handles.list_sessions(connection, backend, cwd, body.get("cursor"))
+                    hidden = self.registry.private_gui_native_ids(backend, cwd) if device else ()
+                    page = self.native_handles.list_sessions(connection, backend, cwd, body.get("cursor"), hidden=hidden)
                     return {**public, **page}
                 cursor, native = selection
+                if device and native in self.registry.private_gui_native_ids(backend, cwd):
+                    raise SessionOperationError(404, "session_not_found", "session not found")
                 rows, _ = native_list_page(connection, backend, cwd, cursor)
                 row = rows.get(native)
                 if row is None:
@@ -5231,8 +5423,8 @@ class Bridge:
                         "kind": clip(item.get("kind"), 20)})
         return out
 
-    def run_turn(self, sess: Session, body: dict, on_idle=None):
-        adopted_native = sess.native if sess.native_adopted or "terminal_receipt" in body else None
+    def run_turn(self, sess: Session, body: dict, on_idle=None, *, expected_native=None):
+        bound_native = sess.native if sess.native_adopted or "terminal_receipt" in body else expected_native
         if sess.native_adopted:
             self.verify_native_turn(sess, body)
         text = clip(body.get("text"), MAX_TEXT)
@@ -5283,9 +5475,9 @@ class Bridge:
         started_ns = time.monotonic_ns()
         with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
             for event in stream:
-                if adopted_native and (sess.native != adopted_native or
-                        event.get("native_session") not in (None, "", adopted_native)):
-                    sess.native = adopted_native
+                if bound_native and (sess.native != bound_native or
+                        event.get("native_session") not in (None, "", bound_native)):
+                    sess.native = bound_native
                     self.registry.save()
                     raise ValueError("the CLI returned a different native session")
                 event.setdefault("session_id", sess.id)
@@ -6058,8 +6250,25 @@ class Handler(BaseHTTPRequestHandler):
         if not header.startswith("Bearer "):
             return False
         token = header[7:]
-        return (hmac.compare_digest(token.encode("utf-8"), self.bridge.token.encode("utf-8"))
-                or self.bridge.device_pairing.authorizes(token))
+        if hmac.compare_digest(token.encode("utf-8"), self.bridge.token.encode("utf-8")):
+            return True
+        if not self.bridge.device_pairing.authorizes(token):
+            return False
+        sess = self.requested_session()
+        return sess is None or not sess.gui_share_only
+
+    def requested_session(self):
+        match = SESSION_ROUTE.match(self.path)
+        return self.bridge.registry.get(match[1]) if match else None
+
+    def owner_bearer(self):
+        authorization = self.headers.get_all("Authorization", [])
+        return (len(authorization) == 1
+                and hmac.compare_digest(authorization[0].encode(), b"Bearer " + self.bridge.token.encode()))
+
+    def gui_share_owner(self):
+        return (self.bridge.args.managed_sharing and not self.server.sharing
+                and self.server.server_address[0] == "127.0.0.1" and self.owner_bearer())
 
     def read_body(self, limit=MAX_BODY) -> dict:
         try:
@@ -6110,6 +6319,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path == "/v1/gui-shares":
+            if not self.server.sharing or not self.authorized():
+                self.send_json(403, {"ok": False, "code": "device_sharing_required"})
+                return
+            try:
+                self.send_json(200, {"ok": True, "sessions": self.bridge.list_gui_shares()})
+            except SessionOperationError as exc:
+                self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
+            return
         url = urllib.parse.urlsplit(self.path)
         sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", url.path)
         if sync:
@@ -6272,10 +6490,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
+            publication = GUI_SHARE_PATH.fullmatch(self.path)
+            if publication:
+                if not self.gui_share_owner():
+                    self.close_connection = True
+                    raise SessionOperationError(403, "local_owner_required", "use the local Host owner credential")
+                session = self.bridge.publish_gui_share(publication[1], self.read_body(2048))
+                self.send_json(201, {"ok": True, "session": session})
+                return
+            continuation = GUI_SHARED_SESSION_PATH.fullmatch(self.path)
+            if continuation:
+                if not self.server.sharing:
+                    self.close_connection = True
+                    raise SessionOperationError(403, "device_sharing_required", "use the paired project endpoint")
+                alias, action = continuation.groups()
+                if action == "gui-history":
+                    self.send_json(200, self.bridge.gui_share_history(alias, self.read_body(2048)))
+                    return
+                body = self.read_body(3 * Continuations.text_limit + 64 * 1024)
+                replay = self.bridge.start_gui_continuation(alias, body)
+                with replay.listen(0) as lines:
+                    self.send_event_stream((gui_continuation_event(alias, line) for line in lines),
+                                           turn_id=replay.id)
+                return
             native = re.fullmatch(r"/v1/backends/([a-z]+)/native-sessions/(capabilities|list|preview|adopt)", self.path)
             if native:
                 body = self.read_body(8192)
-                self.send_json(200, self.bridge.native_workspace_request(*native.groups(), body))
+                self.send_json(200, self.bridge.native_workspace_request(*native.groups(), body,
+                                                                        device=not self.owner_bearer()))
                 return
             sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", self.path)
             if sync:
@@ -6371,7 +6613,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             traceback.print_exc()
             try:
-                self.send_json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+                if GUI_SHARED_SESSION_PATH.fullmatch(self.path):
+                    self.send_json(500, {"ok": False, "code": "gui_continuation_failed"})
+                else:
+                    self.send_json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             except Exception:
                 pass
 
@@ -6439,6 +6684,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not self.authorized():
             self.send_json(401, {"ok": False, "error": "unauthorized"})
+            return
+        publication = GUI_SHARE_PATH.fullmatch(self.path)
+        if publication:
+            if not self.gui_share_owner():
+                self.send_json(403, {"ok": False, "code": "local_owner_required"})
+            else:
+                self.bridge.revoke_gui_share(publication[1])
+                self.send_json(200, {"ok": True})
             return
         watch = WATCH_PATH.fullmatch(self.path)
         if watch:
@@ -6523,14 +6776,14 @@ class SharedHandler(Handler):
                     or not self.bridge.device_pairing.authorizes(token)):
                 return self.reject_request(401, "unauthorized")
             self.device_authorized = True
-            match = re.match(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)", self.path)
-            if match:
-                sess = self.bridge.registry.get(match[1])
-                if sess is not None:
-                    try:
-                        self.bridge.check_shared_session(sess)
-                    except SessionOperationError as exc:
-                        return self.reject_request(exc.status, exc.code)
+            sess = self.requested_session()
+            if sess is not None:
+                if sess.gui_share_only:
+                    return self.reject_request(404, "session_not_found")
+                try:
+                    self.bridge.check_shared_session(sess)
+                except SessionOperationError as exc:
+                    return self.reject_request(exc.status, exc.code)
 
         if (self.headers.get("Expect", "").lower() == "100-continue"
                 and self.request_version >= "HTTP/1.1"):
@@ -6780,8 +7033,10 @@ class ManagedSharing:
             raise SessionOperationError(503, "share_state_unavailable", "could not save the sharing address") from None
         self.server = server
         self.last = server.server_address
+        self.bridge.set_gui_sharing(True)
 
     def stop(self):
+        self.bridge.set_gui_sharing(False)
         if self.server is not None:
             server, self.server = self.server, None
             server.shutdown()

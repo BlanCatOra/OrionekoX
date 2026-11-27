@@ -8,7 +8,7 @@ import 'harness_digest.dart';
 ///
 /// 消息直接面向使用者：说明发生了什么、当前保留了什么、下一步可以做什么。
 class OxHarnessException implements Exception {
-  OxHarnessException(this.message);
+  const OxHarnessException(this.message);
 
   final String message;
 

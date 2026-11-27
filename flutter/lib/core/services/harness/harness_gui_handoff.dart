@@ -1,0 +1,337 @@
+part of 'harness_transport.dart';
+
+/// 已配对项目中临时开放的桌面对话。回执仅在当前连接的内存中使用。
+class OxGuiShare {
+  const OxGuiShare({
+    required this.id,
+    required this.title,
+    required this.harness,
+    required this.model,
+    required this.receipt,
+    required this.after,
+    required this.expiresIn,
+  });
+
+  final String id, title, harness, model, receipt;
+  final int after, expiresIn;
+
+  static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
+  static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
+
+  static OxGuiShare decode(Object? raw) {
+    if (raw
+        case {
+          'session_id': final String id,
+          'title': final String title,
+          'harness': final String harness,
+          'model': final String model,
+          'receipt': final String receipt,
+          'after': final int after,
+          'expires_in': final int expiresIn,
+        }
+        when _alias.hasMatch(id) &&
+            _receipt.hasMatch(receipt) &&
+            title.length <= 240 &&
+            oxHarnessSupports(harness) &&
+            model.length <= 512 &&
+            _validGuiCursor(after) &&
+            expiresIn >= 0 &&
+            expiresIn <= 900) {
+      return OxGuiShare(
+        id: id,
+        title: title,
+        harness: harness,
+        model: model,
+        receipt: receipt,
+        after: after,
+        expiresIn: expiresIn,
+      );
+    }
+    throw const OxHarnessException('主机返回的共享对话无效。');
+  }
+}
+
+class OxGuiHistoryPage {
+  const OxGuiHistoryPage({
+    required this.after,
+    required this.nextAfter,
+    required this.retainedAfter,
+    required this.hasMore,
+    required this.turns,
+  });
+
+  final int after, nextAfter, retainedAfter;
+  final bool hasMore;
+  final List<OxHarnessContinuation> turns;
+}
+
+bool _validGuiCursor(int value) => value >= 0 && value < 1000000000000;
+
+extension OxGuiHandoffTransport on OxHarnessTransport {
+  Future<Map<String, dynamic>> _guiRequest(
+    OxHarnessConnectionConfig config,
+    String path,
+    String method, {
+    Map<String, dynamic>? body,
+    OxHarnessCall? call,
+    void Function(String)? onConnection,
+  }) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        path,
+        method,
+        requestReadTimeout,
+        body: body,
+        call: call,
+        followRedirects: false,
+        onConnection: onConnection,
+      );
+      final raw = await _readAll(
+        response,
+        requestReadTimeout,
+        call: call,
+        strict: true,
+      );
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        throw _guiError(response.statusCode, raw);
+      }
+      final data = jsonDecode(raw);
+      if (data is Map<String, dynamic> && data['ok'] == true) return data;
+      throw const OxHarnessException('主机未确认接续请求。');
+    } on FormatException {
+      throw const OxHarnessException('主机返回的接续数据无效。');
+    } on IOException {
+      throw const OxHarnessException('无法连接主机，请检查项目共享。');
+    } on TimeoutException {
+      throw const OxHarnessException('主机响应超时，请重试。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static OxHarnessException _guiError(int status, String raw) {
+    String? code;
+    try {
+      final value = jsonDecode(raw);
+      if (value case {'code': final String error}) code = error;
+    } on FormatException {
+      // 网关可能返回普通文本。
+    }
+    return OxHarnessException(switch (code) {
+      'gui_sharing_inactive' => '请在「设备 → 从手机连接」开启此项目的共享。',
+      'gui_session_not_ready' => '请在桌面的这条对话完成一轮消息后再试。',
+      'gui_share_unavailable' => '这条共享对话已结束，请回到列表。',
+      'gui_share_limit' => '当前项目共享的对话已达上限。',
+      'continuation_changed' => '主机已有更新，请刷新对话后再发送。',
+      'session_busy' => '主机正在处理上一轮，请稍候。',
+      _ => switch (status) {
+        401 || 403 => '请核对已配对的项目和设备凭据。',
+        404 => '主机尚无可用的聊天接续入口。',
+        409 => '当前会话已有更新或正在处理，请刷新后重试。',
+        410 => '主机已接收此轮，请刷新查看保存的回复。',
+        413 => '这条消息超出主机的长度上限。',
+        _ => '主机未确认接续（HTTP $status）。',
+      },
+    });
+  }
+
+  Future<OxGuiShare?> publishGuiShare(
+    OxHarnessConnectionConfig config, {
+    required String bridge,
+    required String nativeSession,
+    required String? title,
+    required OxHarnessCall call,
+  }) async {
+    if (!config.usesDesktop ||
+        !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
+      throw const OxHarnessException('请选择已建立会话的本机项目。');
+    }
+    String? connection;
+    final info = await readSession(
+      config,
+      bridge,
+      verifyContinuation: true,
+      call: call,
+      onConnection: (binding) => connection = binding,
+    );
+    if (info == null ||
+        info.nativeSession != nativeSession ||
+        nativeSession.isEmpty) {
+      throw const OxHarnessException('原主机会话已变更，请回到聊天核对。');
+    }
+    final data = await _guiRequest(
+      config,
+      '/v1/sessions/$bridge/gui-share',
+      title == null ? 'DELETE' : 'POST',
+      body: title == null ? null : {'title': title},
+      call: call,
+      onConnection: (binding) {
+        if (connection != binding) {
+          throw const OxHarnessException('本机 Host 已变更。');
+        }
+      },
+    );
+    return title == null ? null : OxGuiShare.decode(data['session']);
+  }
+
+  void _checkGuiReceiver(
+    OxHarnessConnectionConfig config, [
+    OxGuiShare? share,
+  ]) {
+    _checkWatchConfig(config);
+    if (share != null &&
+        (!OxGuiShare._alias.hasMatch(share.id) ||
+            !OxGuiShare._receipt.hasMatch(share.receipt))) {
+      throw const OxHarnessException('请重新选择一条共享对话。');
+    }
+  }
+
+  Future<List<OxGuiShare>> listGuiShares(
+    OxHarnessConnectionConfig config, {
+    required OxHarnessCall call,
+  }) async {
+    _checkGuiReceiver(config);
+    final data = await _guiRequest(config, '/v1/gui-shares', 'GET', call: call);
+    final rows = data['sessions'];
+    if (rows is! List || rows.length > 8) {
+      throw const OxHarnessException('主机返回的共享对话列表无效。');
+    }
+    final shares = rows.map(OxGuiShare.decode).toList(growable: false);
+    if (shares.map((share) => share.id).toSet().length != shares.length) {
+      throw const OxHarnessException('主机返回了重复的共享对话。');
+    }
+    return shares;
+  }
+
+  Future<OxGuiHistoryPage> readGuiHistory(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required int after,
+    required OxHarnessCall call,
+  }) async {
+    _checkGuiReceiver(config, share);
+    if (!_validGuiCursor(after)) throw const OxHarnessException('请刷新共享对话。');
+    final data = await _guiRequest(
+      config,
+      '/v1/sessions/${share.id}/gui-history',
+      'POST',
+      body: {'receipt': share.receipt, 'after': after},
+      call: call,
+    );
+    final head = data.remove('after');
+    final page = OxHarnessContinuationPage.fromJson(
+      data,
+      owner: share.id,
+      binding: config.memoryBinding,
+      bridge: share.id,
+      nativeSession: '',
+      harness: share.harness,
+      after: after,
+      allowSequenceGaps: true,
+    );
+    if (head is! int ||
+        !_validGuiCursor(head) ||
+        head < page.nextAfter ||
+        page.turns.any((turn) => turn.seq > head)) {
+      throw const OxHarnessException('主机返回的接续进度无效。');
+    }
+    return OxGuiHistoryPage(
+      after: head,
+      nextAfter: page.nextAfter,
+      retainedAfter: page.retainedAfter,
+      hasMore: page.hasMore,
+      turns: page.turns,
+    );
+  }
+
+  Future<String> continueGuiShare(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required int after,
+    required String turnId,
+    required String text,
+    required OxHarnessCall call,
+    required void Function(String) onText,
+  }) async {
+    _checkGuiReceiver(config, share);
+    if (!_validGuiCursor(after) ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(turnId) ||
+        text.trim().isEmpty ||
+        utf8.encode(jsonEncode(text)).length > 512 * 1024) {
+      throw const OxHarnessException('请核对消息和共享对话后重试。');
+    }
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/${share.id}/gui-continuations',
+        'POST',
+        requestReadTimeout,
+        body: {
+          'receipt': share.receipt,
+          'turn_id': turnId,
+          'after': after,
+          'text': text,
+        },
+        call: call,
+        followRedirects: false,
+      );
+      if (response.statusCode != 200) {
+        final raw = await _readAll(
+          response,
+          requestReadTimeout,
+          call: call,
+          maxBytes: 8192,
+        );
+        throw _guiError(response.statusCode, raw);
+      }
+      if (response.headers.value('x-ox-turn-id') != turnId) {
+        throw const OxHarnessException('主机返回了另一轮回复，请重新读取对话。');
+      }
+      final partial = StringBuffer();
+      var answer = '';
+      var bytes = 0;
+      final stream = OxHarnessEventStream(
+        sessionId: share.id,
+        sequenced: true,
+        callbacks: OxHarnessTurnCallbacks(
+          onText: (piece) {
+            partial.write(piece);
+            onText(piece);
+          },
+          onDone: (text, _) =>
+              answer = text.isEmpty ? partial.toString() : text,
+          onError: (_) {},
+        ),
+      );
+      await _readStream(
+        response,
+        turnReadTimeout,
+        call: call,
+        onChunk: (chunk) {
+          bytes += chunk.length;
+          if (bytes > 4 * OxHarnessTransport._maxBodyBytes) {
+            throw const OxHarnessException('本轮事件已超出读取上限，请刷新历史。');
+          }
+          stream.addBytes(chunk);
+          return !stream.isFinished;
+        },
+      );
+      stream.close();
+      if (stream.outcome != OxHarnessStreamOutcome.done) {
+        throw const OxHarnessException('本轮回复未确认，请刷新对话或重试该轮。');
+      }
+      return answer;
+    } on IOException {
+      throw const OxHarnessException('连接中断，可以重试同一轮。');
+    } on TimeoutException {
+      throw const OxHarnessException('等待主机回复超时，可以重试同一轮。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

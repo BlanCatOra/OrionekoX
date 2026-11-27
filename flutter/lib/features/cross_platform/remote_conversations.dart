@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 
+import 'remote_gui_handoff_sheet.dart';
 import 'remote_watch_sheet.dart';
 import 'terminal_conversation_sheet.dart';
 
@@ -30,6 +31,7 @@ class OxRemoteConversations extends StatefulWidget {
 
 class _OxRemoteConversationsState extends State<OxRemoteConversations> {
   int _limit = 24;
+  bool _openingGui = false;
 
   @override
   void initState() {
@@ -55,6 +57,16 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
       return;
     }
     widget.onOpenSession?.call(id);
+  }
+
+  Future<void> _continueFromDesktop(OxAppProviders providers) async {
+    if (_openingGui) return;
+    _openingGui = true;
+    try {
+      await OxRemoteGuiHandoffSheet.show(context, providers);
+    } finally {
+      _openingGui = false;
+    }
   }
 
   @override
@@ -90,6 +102,12 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (providers != null) ...[
+              OxButton(
+                label: '从电脑聊天继续',
+                icon: Icons.chat_bubble_outline,
+                onPressed: () => _continueFromDesktop(providers),
+              ),
+              SizedBox(height: tokens.spacing.sm),
               if (widget.onOpenSession != null) ...[
                 OxButton(
                   label: '从电脑终端接入',
