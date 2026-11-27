@@ -108,6 +108,57 @@ void main() {
       ['auto', 'none'],
     );
   });
+  testWidgets('从清单继续浏览并选中第 25 个模型', (tester) async {
+    final models = [for (var i = 1; i <= 30; i++) 'book-model-${i.toString().padLeft(2, '0')}'];
+    store.upsertProvider(OxProviderConfig(id: 'models', name: 'Models', isCustom: true,
+      userAdded: true, endpoint: 'http://127.0.0.1:${host.port}/v1',
+      models: models, selectedModel: models.first));
+    await tester.pumpWidget(MaterialApp(home: OxThemeHost(
+      controller: store.themeController, child: ProvidersPage(providersState: store),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text(models[24]), findsNothing);
+    final more = find.text('显示更多模型（24/30）');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    final model = find.text(models[24]);
+    await tester.ensureVisible(model);
+    await tester.tap(model);
+    await tester.pumpAndSettle();
+    expect(store.activeProvider?.selectedModel, models[24]);
+    expect(requests, 0);
+  });
+
+  testWidgets('取消慢速探测后可立即拉取，新回执仍属于当前操作', (tester) async {
+    await open(tester);
+    final fetch = find.widgetWithText(OxButton, '拉取上游模型');
+    final action = tester.widget<OxButton>(fetch).onPressed! as Future<void> Function();
+    late Future<void> old;
+    await tester.runAsync(() async {
+      requestArrived = Completer<void>();
+      replyGate = Completer<void>();
+      old = action();
+      await requestArrived!.future.timeout(const Duration(seconds: 4));
+    });
+    await tester.pump();
+    final cancel = find.widgetWithText(OxButton, '取消拉取');
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await tester.pump();
+    final blocked = replyGate!;
+    requestArrived = null;
+    replyGate = null;
+    await tester.runAsync(() async {
+      await old.timeout(const Duration(seconds: 3));
+      await (tester.widget<OxButton>(fetch).onPressed! as Future<void> Function())();
+      blocked.complete();
+    });
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.text('上游模型 (3)'), findsOneWidget);
+  });
+
   testWidgets('修改主机时忽略前一个主机迟到的模型清单', (tester) async {
     await open(tester);
     final fetch = find.widgetWithText(OxButton, '拉取上游模型');

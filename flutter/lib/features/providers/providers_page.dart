@@ -42,7 +42,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _saving = false;
   bool? _lastSaveOk;
   String _lastSaveDetail = '';
-  String? _testingProviderId;
+  OxProviderProbe? _probe;
   bool? _lastTestOk;
   String _lastTestDetail = '';
   String _thinkingLevel = 'auto';
@@ -65,16 +65,22 @@ class _ProvidersPageState extends State<ProvidersPage> {
   double? _frequencyPenalty;
   Map<String, int> _modelOutputLimits = const {};
   int? get _detectedMaxOutput => _modelOutputLimits[_draftModel.trim()];
-  int _catalogRevision = 0;
+  void _cancelProbe() {
+    _probe?.cancel();
+    _probe = null;
+  }
 
   void _clearCatalog() {
-    _catalogRevision++;
+    _cancelProbe();
+    _shownModels = _modelPageSize;
     _fetchedModels = const [];
     _modelOutputLimits = const {};
     _lastTestOk = null;
     _lastTestDetail = '';
   }
   List<String> _fetchedModels = const <String>[];
+  static const _modelPageSize = 24;
+  int _shownModels = _modelPageSize;
   String _modelFilter = '';
   late int _timeoutSec;
   late int _maxRetries;
@@ -218,6 +224,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       setState(() {
         _selectedProviderIndex = 0;
         _draftProviderId = null;
+        _clearCatalog();
       });
       return;
     }
@@ -234,6 +241,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   @override
   void dispose() {
+    _cancelProbe();
     _store.removeListener(_onExternalStoreChanged);
     _endpointCtrl.dispose();
     _apiKeyCtrl.dispose();
@@ -374,10 +382,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _runTest() async {
-    if (_testingProviderId != null || _saving || _visibleProviders.isEmpty) {
+    if (_probe != null || _saving || _visibleProviders.isEmpty) {
       return;
     }
-    final revision = _catalogRevision;
     final target = _draftProvider();
     final trimmedEp = target.endpoint.trim();
     if (trimmedEp.isEmpty ||
@@ -388,14 +395,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
       });
       return;
     }
+    final probe = OxProviderProbe();
     setState(() {
       _endpointErrorText = null;
-      _testingProviderId = target.id;
+      _probe = probe;
       _lastTestOk = null;
       _lastTestDetail = '';
     });
 
-    final result = await probeOxProviderDetailed(
+    final result = await probe.run(
       protocolId: target.protocol,
       endpoint: target.endpoint,
       apiKey: target.apiKey,
@@ -404,15 +412,16 @@ class _ProvidersPageState extends State<ProvidersPage> {
       customHeaders: target.customHeaders,
       timeout: Duration(seconds: target.timeoutSec),
     );
-    if (!mounted) return;
+    if (!mounted || !identical(probe, _probe)) return;
     setState(() {
-      _testingProviderId = null;
-      if (revision != _catalogRevision || _visibleProviders.isEmpty || _current.id != target.id) return;
+      _probe = null;
+      if (_visibleProviders.isEmpty || _current.id != target.id) return;
       _lastTestOk = result.ok;
       _lastTestDetail = result.detail;
       if (result.ok) {
         _modelOutputLimits = result.outputTokenLimits;
         _fetchedModels = result.models;
+        _shownModels = _modelPageSize;
         if (_draftModel.trim().isEmpty && result.models.isNotEmpty) {
           _draftModel = result.models.first;
           _modelCtrl.text = _draftModel;
@@ -814,12 +823,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       children: [
         Expanded(
           child: OxButton(
-            label: '测试连接',
+            label: _probe == null ? '测试连接' : '取消测试',
             tone: OxButtonTone.secondary,
             expanded: true,
-            onPressed: (_testingProviderId != null || _saving)
-                ? null
-                : _runTest,
+            onPressed: _saving ? null : _probe == null ? _runTest : () => setState(_cancelProbe),
           ),
         ),
         const SizedBox(width: 12),
@@ -1052,7 +1059,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Widget _buildEndpointCard(OxThemeTokens t) {
     final sp = t.spacing;
     final provider = _current;
-    final testing = _testingProviderId == provider.id;
+    final testing = _probe != null;
     return OxCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1121,13 +1128,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ),
               const SizedBox(width: 8),
               OxButton(
-                label: testing ? '拉取中…' : '拉取上游模型',
+                label: testing ? '取消拉取' : '拉取上游模型',
                 icon: Icons.cloud_download_outlined,
                 tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
-                onPressed: (_testingProviderId != null || _saving)
-                    ? null
-                    : _runTest,
+                onPressed: _saving ? null : testing ? () => setState(_cancelProbe) : _runTest,
               ),
             ],
           ),
@@ -1144,7 +1149,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
                   : allModels
                       .where((m) => m.toLowerCase().contains(q))
                       .toList();
-              final shown = filtered.take(24).toList();
+              final shown = filtered.take(_shownModels).toList();
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1154,7 +1159,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
                       controller: _modelFilterCtrl,
                       prefixIcon: Icons.search_rounded,
                       showClearButton: true,
-                      onChanged: (v) => setState(() => _modelFilter = v),
+                      onChanged: (v) => setState(() {
+                        _modelFilter = v;
+                        _shownModels = _modelPageSize;
+                      }),
                     ),
                     const SizedBox(height: 8),
                   ],
@@ -1178,6 +1186,13 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         });
                         _saveCurrentProvider();
                       },
+                    ),
+                  if (shown.length < filtered.length)
+                    OxButton(
+                      label: '显示更多模型（${shown.length}/${filtered.length}）',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () => setState(() => _shownModels += _modelPageSize),
                     ),
                 ],
               );

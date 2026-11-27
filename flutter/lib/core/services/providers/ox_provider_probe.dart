@@ -30,31 +30,19 @@ class OxProviderProbeResult {
   String rawBody, {
   String protocolId = 'openai',
 }) {
-  final catalog = _parseModelCatalog(rawBody, protocolId);
-  return (models: catalog.models, maxOutputTokens: catalog.maxOutputTokens);
+  final catalog = _ModelCatalog();
+  try {
+    catalog.addPage(jsonDecode(rawBody), protocolId);
+  } on FormatException {
+    return (models: const <String>[], maxOutputTokens: null);
+  }
+  return (
+    models: List.unmodifiable(catalog.found),
+    maxOutputTokens: catalog.maxOut,
+  );
 }
 
-typedef _ModelCatalog = ({
-  List<String> models,
-  int? maxOutputTokens,
-  Map<String, int> outputTokenLimits,
-});
-
-_ModelCatalog _parseModelCatalog(String rawBody, String protocolId) {
-  const empty = (models: <String>[], maxOutputTokens: null, outputTokenLimits: <String,int>{});
-  if (rawBody.trim().isEmpty) {
-    return empty;
-  }
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(rawBody);
-  } on FormatException {
-    return empty;
-  }
-  if (decoded is! Map) {
-    return empty;
-  }
-
+class _ModelCatalog {
   final found = <String>[];
   final seen = <String>{};
   final limits = <String, int>{};
@@ -68,7 +56,11 @@ _ModelCatalog _parseModelCatalog(String rawBody, String protocolId) {
     if (seen.add(id)) found.add(id);
     int? selected;
     for (final value in candidates) {
-      if (value is! num || !value.isFinite || value <= 0 || value.toInt() != value) continue;
+      if (value is! num ||
+          !value.isFinite ||
+          value <= 0 ||
+          value.toInt() != value)
+        continue;
       final count = value.toInt();
       if (maxOut == null || count > maxOut!) maxOut = count;
       selected ??= count;
@@ -83,45 +75,187 @@ _ModelCatalog _parseModelCatalog(String rawBody, String protocolId) {
     }
   }
 
-  // OpenAI / DeepSeek / OpenRouter / SiliconFlow / Anthropic: { "data": [ { "id": ... } ] }
-  final data = decoded['data'];
-  if (data is List) {
-    for (final item in data) {
-      if (item is Map) {
-        final id = item['id'];
-        final provider = item['top_provider'];
-        if (id is String) {
-          addId(id, [if (provider is Map) provider['max_completion_tokens'],
-            item['max_output_tokens'], item['max_completion_tokens']]);
+  Map addPage(Object? decoded, String protocolId) {
+    if (decoded is! Map ||
+        decoded['error'] != null ||
+        decoded['data'] is! List && decoded['models'] is! List) {
+      throw const FormatException('未取得模型清单，请核对 Base URL 和协议。');
+    }
+
+    // OpenAI / DeepSeek / OpenRouter / SiliconFlow / Anthropic: { "data": [ { "id": ... } ] }
+    final data = decoded['data'];
+    if (data is List) {
+      for (final item in data) {
+        if (item is Map) {
+          final id = item['id'];
+          final provider = item['top_provider'];
+          if (id is String) {
+            addId(id, [
+              if (provider is Map) provider['max_completion_tokens'],
+              item['max_output_tokens'],
+              item['max_completion_tokens'],
+            ]);
+          }
+        } else if (item is String) {
+          addId(item);
         }
-      } else if (item is String) {
-        addId(item);
       }
     }
-  }
 
-  // Gemini / Ollama: { "models": [ { "name": "models/...", "outputTokenLimit": ... } ] }
-  final models = decoded['models'];
-  if (models is List) {
-    for (final item in models) {
-      if (item is Map) {
-        final methods = item['supportedGenerationMethods'];
-        if (protocolId == 'gemini' && methods is List && methods.isNotEmpty) {
-          final supportsGen = methods.any(
-            (m) => m.toString() == 'generateContent',
+    // Gemini / Ollama: { "models": [ { "name": "models/...", "outputTokenLimit": ... } ] }
+    final models = decoded['models'];
+    if (models is List) {
+      for (final item in models) {
+        if (item is Map) {
+          final methods = item['supportedGenerationMethods'];
+          if (protocolId == 'gemini' && methods is List && methods.isNotEmpty) {
+            final supportsGen = methods.any(
+              (m) => m.toString() == 'generateContent',
+            );
+            if (!supportsGen) continue;
+          }
+          final name = item['name'] ?? item['id'];
+          if (name is String)
+            addId(name, [item['outputTokenLimit'], item['max_output_tokens']]);
+        } else if (item is String) {
+          addId(item);
+        }
+      }
+    }
+
+    return decoded;
+  }
+}
+
+class OxProviderProbe {
+  final _client = HttpClient();
+
+  void cancel() => _client.close(force: true);
+
+  Future<OxProviderProbeResult> run({
+    required String protocolId,
+    required String endpoint,
+    required String apiKey,
+    required String authType,
+    required String authHeaderName,
+    required Map<String, String> customHeaders,
+    required Duration timeout,
+  }) async {
+    final elapsed = Stopwatch()..start();
+    _client.connectionTimeout = timeout;
+    int? status;
+    try {
+      if (endpoint.trim().isEmpty) {
+        return const OxProviderProbeResult(
+          ok: false,
+          detail: '请填写 API Endpoint',
+        );
+      }
+      final protocol = OxProviderRegistry.resolve(protocolId);
+      final base = protocol.resolveModelsUri(
+        baseUrl: endpoint,
+        apiKey: apiKey,
+        authTypeOverride: authType,
+      );
+      if ((base.scheme != 'http' && base.scheme != 'https') ||
+          base.host.isEmpty) {
+        return const OxProviderProbeResult(
+          ok: false,
+          detail: 'API Endpoint 格式无效',
+        );
+      }
+      final headers = protocol.buildAuthHeaders(
+        apiKey: apiKey,
+        headerName: authHeaderName,
+        authTypeOverride: authType,
+        customHeaders: customHeaders,
+      );
+      return await (() async {
+        final catalog = _ModelCatalog();
+        var next = base;
+        var remaining = 8 * 1024 * 1024;
+        final cursors = <String>{};
+        while (true) {
+          final request = await _client.getUrl(next);
+          request.followRedirects = false;
+          headers.forEach(request.headers.set);
+          final response = await request.close();
+          final code = response.statusCode;
+          status = code;
+          if (code < 200 || code >= 300) {
+            return OxProviderProbeResult(
+              ok: false,
+              detail: '端点返回异常状态码 HTTP $code',
+              statusCode: code,
+            );
+          }
+          final bytes = BytesBuilder(copy: false);
+          await for (final part in response) {
+            remaining -= part.length;
+            if (remaining < 0) throw const FormatException('上游模型清单超过 8 MiB。');
+            bytes.add(part);
+          }
+          Object? payload;
+          try {
+            payload = jsonDecode(utf8.decode(bytes.takeBytes()));
+          } on FormatException {
+            throw const FormatException('无法读取模型清单 JSON，请核对 Base URL。');
+          }
+          final page = catalog.addPage(payload, protocol.id);
+          final Object? cursor;
+          final String key;
+          if (protocol.id == 'gemini' &&
+              page['nextPageToken'] != null &&
+              page['nextPageToken'] != '') {
+            cursor = page['nextPageToken'];
+            key = 'pageToken';
+          } else if (protocol.id == 'anthropic' && page['has_more'] == true) {
+            cursor = page['last_id'];
+            key = 'after_id';
+          } else {
+            break;
+          }
+          if (cursor is! String ||
+              cursor.trim().isEmpty ||
+              cursor.length > 8192 ||
+              !cursors.add(cursor) ||
+              cursors.length >= 128) {
+            throw const FormatException('上游模型清单分页异常，请重试。');
+          }
+          next = base.replace(
+            queryParameters: {...base.queryParametersAll, key: cursor},
           );
-          if (!supportsGen) continue;
         }
-        final name = item['name'] ?? item['id'];
-        if (name is String) addId(name, [item['outputTokenLimit'], item['max_output_tokens']]);
-      } else if (item is String) {
-        addId(item);
-      }
+        final ms = elapsed.elapsedMilliseconds;
+        final count = catalog.found.length;
+        return OxProviderProbeResult(
+          ok: true,
+          detail:
+              '连接成功 · HTTP $status · ${ms}ms · ${count == 0 ? '当前没有可选模型' : '发现 $count 个模型'}',
+          models: List.unmodifiable(catalog.found),
+          maxOutputTokens: catalog.maxOut,
+          outputTokenLimits: Map.unmodifiable(catalog.limits),
+          statusCode: status,
+          latencyMs: ms,
+        );
+      })().timeout(timeout);
+    } on TimeoutException {
+      return const OxProviderProbeResult(ok: false, detail: '连接超时');
+    } on FormatException catch (e) {
+      return OxProviderProbeResult(
+        ok: false,
+        detail: status == null ? 'API Endpoint 格式无效' : e.message,
+        statusCode: status,
+      );
+    } on Exception {
+      return const OxProviderProbeResult(
+        ok: false,
+        detail: '连接失败，请检查 API Endpoint 和网络设置',
+      );
+    } finally {
+      _client.close(force: true);
     }
   }
-
-  return (models: List<String>.unmodifiable(found), maxOutputTokens: maxOut,
-    outputTokenLimits: Map<String, int>.unmodifiable(limits));
 }
 
 Future<OxProviderProbeResult> probeOxProviderDetailed({
@@ -132,84 +266,15 @@ Future<OxProviderProbeResult> probeOxProviderDetailed({
   required String authHeaderName,
   required Map<String, String> customHeaders,
   required Duration timeout,
-}) async {
-  if (endpoint.trim().isEmpty) {
-    return const OxProviderProbeResult(
-      ok: false,
-      detail: 'API Endpoint 不能为空',
-    );
-  }
-
-  final sw = Stopwatch()..start();
-  final client = HttpClient()..connectionTimeout = timeout;
-  try {
-    final protocol = OxProviderRegistry.resolve(protocolId);
-    final uri = protocol.resolveModelsUri(
-      baseUrl: endpoint,
-      apiKey: apiKey,
-      authTypeOverride: authType,
-    );
-    if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
-      return const OxProviderProbeResult(
-        ok: false,
-        detail: 'API Endpoint 格式无效',
-      );
-    }
-    final headers = protocol.buildAuthHeaders(
-      apiKey: apiKey,
-      headerName: authHeaderName,
-      authTypeOverride: authType,
-      customHeaders: customHeaders,
-    );
-    final result = await (() async {
-      final request = await client.getUrl(uri);
-      request.followRedirects = false;
-      headers.forEach((name, value) => request.headers.set(name, value));
-      final response = await request.close();
-      final bytes = <int>[];
-      const maxBytes = 1024 * 1024; // 1MB 上限防止异常大包撑爆内存
-      await for (final chunk in response) {
-        if (bytes.length < maxBytes) {
-          final take = (maxBytes - bytes.length).clamp(0, chunk.length);
-          bytes.addAll(chunk.sublist(0, take));
-        }
-      }
-      final bodyStr = utf8.decode(bytes, allowMalformed: true);
-      return (status: response.statusCode, body: bodyStr);
-    })().timeout(timeout);
-
-    final ok = result.status >= 200 && result.status < 300;
-    final parsed = ok
-        ? _parseModelCatalog(result.body, protocol.id)
-        : (models: const <String>[], maxOutputTokens: null, outputTokenLimits: const <String,int>{});
-    final latency = sw.elapsedMilliseconds;
-    final modelSuffix = parsed.models.isNotEmpty
-        ? ' · 发现 ${parsed.models.length} 个模型'
-        : '';
-    return OxProviderProbeResult(
-      ok: ok,
-      detail: ok
-          ? '连接成功 · HTTP ${result.status} · ${latency}ms$modelSuffix'
-          : '端点返回异常状态码 HTTP ${result.status}',
-      models: parsed.models,
-      maxOutputTokens: parsed.maxOutputTokens,
-      outputTokenLimits: parsed.outputTokenLimits,
-      statusCode: result.status,
-      latencyMs: latency,
-    );
-  } on TimeoutException {
-    return const OxProviderProbeResult(ok: false, detail: '连接超时');
-  } on FormatException {
-    return const OxProviderProbeResult(ok: false, detail: 'API Endpoint 格式无效');
-  } on Exception {
-    return const OxProviderProbeResult(
-      ok: false,
-      detail: '连接失败，请检查 API Endpoint 和网络设置',
-    );
-  } finally {
-    client.close(force: true);
-  }
-}
+}) => OxProviderProbe().run(
+  protocolId: protocolId,
+  endpoint: endpoint,
+  apiKey: apiKey,
+  authType: authType,
+  authHeaderName: authHeaderName,
+  customHeaders: customHeaders,
+  timeout: timeout,
+);
 
 Future<({bool ok, String detail})> probeOxProvider({
   required String protocolId,
