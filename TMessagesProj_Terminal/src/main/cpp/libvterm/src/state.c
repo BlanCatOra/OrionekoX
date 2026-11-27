@@ -315,6 +315,11 @@ static int on_text(const char bytes[], size_t len, void *user)
     state->vt->mode.utf8   ? &state->encoding_utf8 :
                              &state->encoding[state->gr_set];
 
+  /* A read starting in GL can end partway through a UTF-8 character.
+   * Its continuation must use the same decoder state on the next read. */
+  if(encoding->enc == state->encoding_utf8.enc)
+    encoding = &state->encoding_utf8;
+
   (*encoding->enc->decode)(encoding->enc, encoding->data,
       codepoints, &npoints, state->gsingle_set ? 1 : maxpoints,
       bytes, &eaten, len);
@@ -2133,8 +2138,10 @@ void vterm_state_reset(VTermState *state, int hard)
 
   vterm_state_resetpen(state);
 
+  VTermEncodingInstance *utf8 = &state->encoding_utf8;
+  (*utf8->enc->init)(utf8->enc, utf8->data);
   VTermEncoding *default_enc = state->vt->mode.utf8 ?
-      vterm_lookup_encoding(ENC_UTF8,      'u') :
+      utf8->enc :
       vterm_lookup_encoding(ENC_SINGLE_94, 'B');
 
   for(int i = 0; i < 4; i++) {

@@ -5,3 +5,6 @@ Local patch: src/screen.c resize_buffer stops continuation scanning at visible
 row 0. A top row can continue a line already in scrollback; scanning to row -1
 caused an out-of-bounds read during IME/viewport resize. Covered by the native
 wrapped-line resize stress test with AddressSanitizer and UndefinedBehaviorSanitizer.
+Local patch: src/state.c shares the terminal's UTF-8 decoder across GL and
+non-ASCII reads and clears partial input on terminal reset. Other designated
+character sets keep their own decoders.

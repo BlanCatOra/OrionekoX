@@ -4,7 +4,35 @@
 #include <sys/prctl.h>
 static void feed(Terminal& t,const std::string& text){vterm_input_write(t.vt,text.data(),text.size());vterm_screen_flush_damage(t.screen);}
 static std::string text(Terminal& t){return t.transcript();}
+static void testMixedUtf8ReadBoundaries() {
+    const std::string line = u8"  山岚目录 / Notes e\u0301 🐈";
+    const std::string input = "\033[32m" + line + "\033[0m\r\n";
+    for (size_t split = 0; split <= input.size(); ++split) {
+        Terminal terminal(4, 48, 20);
+        feed(terminal, input.substr(0, split));
+        feed(terminal, input.substr(split));
+        assert(text(terminal) == line + "\n");
+        assert(terminal.cell(0, 4).chars[0] == U'岚');
+        assert(terminal.cell(0, 5).chars[0] == 0xffffffff);
+    }
+
+    Terminal left(4, 48, 20), right(4, 48, 20);
+    feed(left, "$ \xe5");
+    feed(right, "$ \xf0\x9f");
+    feed(left, "\xb2\x9a");
+    feed(right, "\x90\x88");
+    assert(text(left) == u8"$ 岚\n");
+    assert(text(right) == u8"$ 🐈\n");
+
+    feed(left, "\xe5");
+    feed(left, "\033c");
+    feed(left, "A\033(0q\033(B");
+    assert(text(left) == u8"A─\n");
+}
+
 int main(){
+    testMixedUtf8ReadBoundaries();
+    std::cout << "PASS mixed UTF-8 at every read boundary, independent decoders and reset\n";
     {Terminal t(6,20,20);std::string bytes="中文🐈";feed(t,bytes.substr(0,2));feed(t,bytes.substr(2));assert(t.cell(0,0).chars[0]==0x4e2d);assert(t.cell(0,2).chars[0]==0x6587);assert(t.cell(0,4).chars[0]==0x1f408);}std::cout<<"PASS split UTF-8 and wide glyphs\n";
     {Terminal t(6,20,20);feed(t,"hello\rbye\033[K");assert(t.cell(0,0).chars[0]=='b');assert(t.cell(0,3).chars[0]==0);}std::cout<<"PASS carriage return and erase\n";
     {Terminal t(6,20,20);feed(t,"\033[1;38;2;32;64;128mX");auto cell=t.cell(0,0);vterm_screen_convert_color_to_rgb(t.screen,&cell.fg);assert(cell.attrs.bold&&cell.fg.rgb.red==32&&cell.fg.rgb.green==64&&cell.fg.rgb.blue==128);}std::cout<<"PASS true color and bold\n";
