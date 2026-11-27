@@ -44,7 +44,7 @@ class OxFrostedSheetSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final useGlass = oxGlassEnabled && blurSigma > 0;
+    final useGlass = OxGlassScope.allowsBlur(context) && blurSigma > 0;
     final side = BorderSide(color: borderColor, width: borderWidth);
 
     Widget content = Padding(padding: padding, child: child);
@@ -74,7 +74,7 @@ class OxFrostedSheetSurface extends StatelessWidget {
 
     final decorated = DecoratedBox(
       decoration: BoxDecoration(
-        color: useGlass ? tintColor : fallbackColor,
+        color: useGlass ? tintColor : OxGlassScope.fallbackColor(context, fallbackColor),
         borderRadius: borderRadius,
         border: topOnlyBorder
             ? Border(top: side, left: side, right: side)

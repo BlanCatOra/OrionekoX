@@ -41,7 +41,7 @@ class OxFloatingDock extends StatelessWidget {
     final panel = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: backgroundColor,
+        color: OxGlassScope.fallbackColor(context, backgroundColor),
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: 0.9),
       ),
@@ -78,7 +78,7 @@ class OxFloatingDock extends StatelessWidget {
         borderRadius: borderRadius,
         boxShadow: shadows,
       ),
-      child: oxGlassEnabled && blurSigma > 0
+      child: OxGlassScope.allowsBlur(context) && blurSigma > 0
           ? ClipRRect(
               borderRadius: borderRadius,
               child: BackdropFilter(

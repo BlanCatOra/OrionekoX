@@ -9,7 +9,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
-import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, OxGlassScope;
 
 class TerminalSessionPage extends StatefulWidget {
   const TerminalSessionPage({
@@ -573,7 +573,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
               ),
             ],
           ),
-          child: oxGlassEnabled
+          child: OxGlassScope.allowsBlur(context)
               ? ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: BackdropFilter(

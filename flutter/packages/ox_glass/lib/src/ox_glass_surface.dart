@@ -2,9 +2,33 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
-/// 全局开关。Impeller 在 Linux OpenGL 桌面后端下，[BackdropFilter] 会吞掉
-/// 其后绘制的内容层，因此桌面预览关闭玻璃。Android 端保持实时启用。
+/// 宿主与测试可关闭所有实时玻璃表面。
 bool oxGlassEnabled = true;
+
+enum OxBackdropMode { opaque, blur, refractive }
+
+/// 当前窗口的背景合成能力与用户选择。
+class OxGlassScope extends InheritedWidget {
+  const OxGlassScope({super.key, required this.mode, required super.child});
+
+  final OxBackdropMode mode;
+
+  static OxBackdropMode of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<OxGlassScope>();
+    if (!oxGlassEnabled) return OxBackdropMode.opaque;
+    return scope?.mode ?? OxBackdropMode.refractive;
+  }
+
+  static bool allowsBlur(BuildContext context) => of(context) != OxBackdropMode.opaque;
+
+  static Color fallbackColor(BuildContext context, Color color) {
+    final scope = context.dependOnInheritedWidgetOfExactType<OxGlassScope>();
+    return scope?.mode == OxBackdropMode.opaque ? color.withAlpha(255) : color;
+  }
+
+  @override
+  bool updateShouldNotify(OxGlassScope oldWidget) => mode != oldWidget.mode;
+}
 
 /// 玻璃表面的模糊档位。按设备能力与场景降级。
 enum OxGlassBlurTier {
@@ -102,11 +126,11 @@ class OxGlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool blur = oxGlassEnabled && tier != OxGlassBlurTier.none;
+    final bool blur = OxGlassScope.allowsBlur(context) && tier != OxGlassBlurTier.none;
 
     final Widget surface = DecoratedBox(
       decoration: BoxDecoration(
-        color: blur ? tintColor : fallbackColor,
+        color: blur ? tintColor : OxGlassScope.fallbackColor(context, fallbackColor),
         borderRadius: borderRadius,
         border: Border.all(color: borderColor, width: borderWidth),
       ),

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
 
 /// 向下通知当前路由下方是否激活了可见的全局壁纸/纹理层。
 ///
@@ -93,7 +93,7 @@ class OxPaperBackdrop extends StatelessWidget {
                 child: IgnorePointer(
                   child: Opacity(
                     opacity: (0.95 * effective).clamp(0.0, 1.0),
-                    child: _buildCustomImageLayer(),
+                    child: _buildCustomImageLayer(context),
                   ),
                 ),
               )
@@ -212,13 +212,13 @@ class OxPaperBackdrop extends StatelessWidget {
     );
   }
 
-  Widget _buildCustomImageLayer() {
+  Widget _buildCustomImageLayer(BuildContext context) {
     final img = Image.file(
       File(customImagePath),
       fit: BoxFit.cover,
       errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
-    if (!oxGlassEnabled || blurRadius <= 0.5) {
+    if (!OxGlassScope.allowsBlur(context) || blurRadius <= 0.5) {
       return img;
     }
     return ImageFiltered(
@@ -509,7 +509,7 @@ class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
 
     return Semantics(
       role: ui.SemanticsRole.loadingSpinner,
-      child: oxGlassEnabled && t.glass.blurSigma > 0
+      child: OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0
           ? ClipRRect(
               borderRadius: BorderRadius.circular(16),
               child: BackdropFilter(

@@ -3,6 +3,9 @@
 #include "ox_vault_channel.h"
 
 #include <flutter_linux/flutter_linux.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -37,7 +40,17 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_title(window, "orionekox");
 
+#ifdef GDK_WINDOWING_WAYLAND
+  // Map the GTK parent before Flutter creates its Wayland EGL subsurface.
+  if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)))) {
+    gtk_widget_show(GTK_WIDGET(window));
+  }
+#endif
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  if (g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

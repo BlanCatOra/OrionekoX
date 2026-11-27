@@ -37,7 +37,7 @@ class OxAdaptiveBackdropScrim extends StatelessWidget {
   Widget build(BuildContext context) {
     final centerAlpha = (opacity * 0.72).clamp(0.0, 1.0);
     final edgeAlpha = opacity.clamp(0.0, 1.0);
-    final useBlur = oxGlassEnabled && blurSigma > 0.01;
+    final useBlur = OxGlassScope.allowsBlur(context) && blurSigma > 0.01;
 
     Widget backdrop = DecoratedBox(
       decoration: BoxDecoration(

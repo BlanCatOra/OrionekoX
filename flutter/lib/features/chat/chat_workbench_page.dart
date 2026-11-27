@@ -22,7 +22,7 @@ import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'package:ox_glass/ox_glass.dart'
-    show OxPaperNoiseOverlay, OxRefractiveBackdrop, oxGlassEnabled;
+    show OxPaperNoiseOverlay, OxRefractiveBackdrop, OxGlassScope;
 
 class ChatWorkbenchPage extends StatefulWidget {
   const ChatWorkbenchPage({
@@ -2051,7 +2051,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final streaming = _streamingThisSession;
     const hint = '输入消息…';
 
-    final liveGlass = oxGlassEnabled &&
+    final liveGlass = OxGlassScope.allowsBlur(context) &&
         t.glass.blurSigma > 0 &&
         !widget.providers.highContrast &&
         !MediaQuery.highContrastOf(context);
@@ -2787,7 +2787,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ),
           ],
         ),
-        child: (!isLight && oxGlassEnabled && t.glass.blurSigma > 0)
+        child: (!isLight && OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0)
             ? ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: BackdropFilter(

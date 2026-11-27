@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'ox_glass_surface.dart';
+
 /// 在圆角玻璃边缘折射实时背景，子控件保持原有像素位置。
 class OxRefractiveBackdrop extends StatefulWidget {
   const OxRefractiveBackdrop({
@@ -28,6 +30,7 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   static ui.FragmentProgram? _loaded;
   static Future<ui.FragmentProgram?>? _loading;
   ui.FragmentProgram? _program;
+  bool _requested = false;
   ui.FragmentShader? _shader;
   ui.ImageFilter? _effect;
   static const _transparent = ui.ColorFilter.mode(
@@ -55,7 +58,18 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
     super.initState();
     _program = _loaded;
     _configure();
-    if (_program != null || !ui.ImageFilter.isShaderFilterSupported) return;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (OxGlassScope.of(context) != OxBackdropMode.refractive ||
+        _requested ||
+        _program != null ||
+        !ui.ImageFilter.isShaderFilterSupported) {
+      return;
+    }
+    _requested = true;
     (_loading ??= _load()).then((program) {
       if (!mounted || program == null) return;
       setState(() {
@@ -143,7 +157,9 @@ class _OxRefractiveBackdropState extends State<OxRefractiveBackdrop> {
   Widget build(BuildContext context) {
     _view = View.of(context);
     final corners = BorderRadius.circular(widget.radius);
-    if (_program == null || widget.radius <= 0) {
+    final mode = OxGlassScope.of(context);
+    if (mode == OxBackdropMode.opaque) return widget.child;
+    if (mode == OxBackdropMode.blur || _program == null || widget.radius <= 0) {
       return ClipRRect(
         borderRadius: corners,
         child: BackdropFilter(filter: _blur, child: widget.child),

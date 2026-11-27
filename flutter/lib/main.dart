@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ox_glass/ox_glass.dart' show oxGlassEnabled;
+import 'package:ox_glass/ox_glass.dart' show OxBackdropMode;
 
 import 'app/ox_providers.dart';
 import 'app/ox_router.dart';
@@ -14,6 +14,8 @@ import 'core/services/ox_persistence_service.dart';
 import 'core/services/memory/ox_dreaming_scheduler.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/widgets/ox_motion.dart';
+import 'core/widgets/ox_linux_glass_host.dart';
+import 'core/design_tokens/ox_appearance_types.dart';
 import 'features/home_shell/variant_switcher.dart';
 import 'features/chat/chat_runtime_state.dart';
 import 'features/integrations/workflow_runtime.dart';
@@ -60,11 +62,6 @@ Future<void> workflowWorker() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Impeller 在 Linux OpenGL 桌面后端下，BackdropFilter 会吞掉其后内容层。
-  // 桌面预览关闭玻璃，Android 保持启用；真机验证后重新评估。
-  if (Platform.isLinux) {
-    oxGlassEnabled = false;
-  }
   OxFrameTelemetry.instance.attach();
   final persistence = await OxPersistenceService.create();
   runApp(OxApp(persistence: persistence));
@@ -190,11 +187,28 @@ class _OxAppState extends State<OxApp> {
             debugShowCheckedModeBanner: false,
             theme: materialTheme,
             builder: (appContext, navigatorChild) {
+              Widget content = navigatorChild ?? const SizedBox.shrink();
+              if (Platform.isLinux) {
+                final skin = _providers.themeController.committedConfig;
+                final opaque = _providers.highContrast ||
+                    MediaQuery.highContrastOf(appContext) ||
+                    tokens.glass.blurSigma <= 0 ||
+                    skin?.glassStrength == 0 ||
+                    skin?.wallpaperBlur == 0 ||
+                    skin?.glassTier == OxGlassPerformanceTier.offFallback;
+                final reduce = !_providers.motion.physicsEnabled ||
+                    MediaQuery.disableAnimationsOf(appContext) ||
+                    skin?.glassTier == OxGlassPerformanceTier.balancedStatic;
+                final mode = opaque
+                    ? OxBackdropMode.opaque
+                    : reduce ? OxBackdropMode.blur : OxBackdropMode.refractive;
+                content = OxLinuxGlassHost(mode: mode, child: content);
+              }
               return AnnotatedRegion<SystemUiOverlayStyle>(
                 value: OxThemes.systemOverlayStyle(tokens),
                 child: OxThemeScope(
                   tokens: tokens,
-                  child: navigatorChild ?? const SizedBox.shrink(),
+                  child: content,
                 ),
               );
             },

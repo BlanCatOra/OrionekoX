@@ -12,7 +12,7 @@ import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
 import 'package:ox_glass/ox_glass.dart'
-    show OxFrostedSheetSurface, oxGlassEnabled;
+    show OxFrostedSheetSurface, OxGlassScope;
 
 /// 在弹层与对话框子树内持有 [TextEditingController] 生命周期。
 ///
@@ -78,20 +78,22 @@ Widget _wrapModalGlass({
   required Widget child,
   bool topOnlyBorder = false,
 }) {
-  final c = t.colors;
-  final useGlass = oxGlassEnabled && t.glass.blurSigma > 0;
-  return OxFrostedSheetSurface(
-    tintColor: c.glassTint,
-    fallbackColor: c.surfaceElevated,
-    borderColor: useGlass ? c.glassBorder : c.borderStrong,
-    highlightColor: c.glassHighlight,
-    shadowColor: c.shadowColor,
-    blurSigma: t.glass.blurSigma > 0 ? 12.0 : 0.0,
-    borderRadius: borderRadius,
-    borderWidth: t.components.borderThin,
-    topOnlyBorder: topOnlyBorder,
-    child: child,
-  );
+  return Builder(builder: (context) {
+    final c = t.colors;
+    final useGlass = OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0;
+    return OxFrostedSheetSurface(
+      tintColor: c.glassTint,
+      fallbackColor: c.surfaceElevated,
+      borderColor: useGlass ? c.glassBorder : c.borderStrong,
+      highlightColor: c.glassHighlight,
+      shadowColor: c.shadowColor,
+      blurSigma: t.glass.blurSigma > 0 ? 12.0 : 0.0,
+      borderRadius: borderRadius,
+      borderWidth: t.components.borderThin,
+      topOnlyBorder: topOnlyBorder,
+      child: child,
+    );
+  });
 }
 
 class _OxDialogRoute<T> extends PopupRoute<T> {

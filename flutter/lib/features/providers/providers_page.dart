@@ -921,7 +921,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       ),
     );
 
-    if (oxGlassEnabled && t.glass.blurSigma > 0) {
+    if (OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0) {
       return ClipRect(
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
