@@ -1345,7 +1345,13 @@ class OxHarnessTransport {
 
   static String _describe(Object error) {
     if (error is OxHarnessException) return error.message;
+    if (error is TlsException) {
+      return '无法与 Harness 主机建立 HTTPS 安全连接。请核对地址的协议和主机名，并检查证书是否有效且受设备信任。';
+    }
     if (error is SocketException) {
+      if (error.message.startsWith('Failed host lookup:')) {
+        return '无法解析 Harness 主机名，请检查地址拼写和设备的 DNS 设置。';
+      }
       return '无法连接 Harness 主机，请检查地址和网络后重试。';
     }
     if (error is TimeoutException) {

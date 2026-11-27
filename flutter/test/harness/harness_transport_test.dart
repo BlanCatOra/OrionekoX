@@ -9,6 +9,20 @@ import 'package:orionekox/core/services/harness/harness_sessions.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 
+class _FailedSocketConnection extends HttpOverrides {
+  _FailedSocketConnection(this.error);
+
+  final Exception error;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionFactory = (_, _, _) => Future.error(error);
+    return client;
+  }
+}
+
 /// 一次被记录下来的请求。
 class _RecordedRequest {
   _RecordedRequest({
@@ -467,6 +481,24 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.message, contains('无效的桥接地址'));
       expect(bridge.requests, isEmpty);
+    });
+
+    test('连接失败时分别提示主机名解析、HTTPS 证书和网络错误', () async {
+      final transport = OxHarnessTransport();
+      for (final (error, expected) in [
+        (const SocketException("Failed host lookup: 'host.invalid'"), 'DNS'),
+        (const HandshakeException('CERTIFICATE_VERIFY_FAILED'), '证书'),
+        (const SocketException('Connection refused'), '地址和网络'),
+      ]) {
+        final result = await HttpOverrides.runWithHttpOverrides(
+          () => transport.health(configFor()),
+          _FailedSocketConnection(error),
+        );
+        expect(result.ok, isFalse);
+        expect(result.capability.error, contains(expected));
+        expect(result.message, result.capability.error);
+      }
+      expect((await transport.health(configFor())).ok, isTrue);
     });
 
     test('401 明确报令牌被拒', () async {
