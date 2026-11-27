@@ -78,6 +78,8 @@ void main() {
     final none = server('no_tools', label: '无工具');
     expect(await none.start(), true);
     expect(await none.listTools(), isEmpty);
+    // 初始化通知没有响应。待服务进程读完管道，再核对它实际收到的消息。
+    await none.stop();
     expect(journal('无工具').map((r) => r['method']), [
       'server/discover',
       'initialize',
