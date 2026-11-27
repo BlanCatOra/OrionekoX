@@ -180,21 +180,13 @@ class OxContainerRuntime internal constructor(
                 "rootfs=" + if (isRootfsReady()) "ok" else "missing",
             )
             parts.add("rootfsDir=" + rootfsDir().absolutePath)
-            parts.add("size=" + dirSizeMb(rootfsDir()) + "MB")
+            parts.add("size=" + OxContainerDiskUsage.measure(rootfsDir()).label())
             parts.add("running=" + if (isRunning()) "yes" else "no")
             parts.joinToString("; ")
         } catch (t: Throwable) {
             parts.add("diagnostics failed: " + (t.message ?: t.javaClass.simpleName))
             parts.joinToString("; ")
         }
-    }
-
-    /** 目录大小（MB，一位小数）。不存在返回 0。 */
-    private fun dirSizeMb(dir: File): String {
-        if (!dir.isDirectory) return "0.0"
-        var total = 0L
-        dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
-        return String.format("%.1f", total / 1024.0 / 1024.0)
     }
 
     // ---------------------------------------------------------------- 路径
