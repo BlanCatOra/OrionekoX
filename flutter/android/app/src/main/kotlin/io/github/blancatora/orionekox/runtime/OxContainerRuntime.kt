@@ -765,6 +765,8 @@ class OxContainerRuntime internal constructor(
                 "-b", "/dev/null", "-b", "/dev/zero", "-b", "/dev/urandom", "-b", "/dev/random",
                 "-b", "/dev/tty", "-b", "/dev/pts", "-b", "/proc/self/fd:/proc/self/fd",
                 "-b", "/proc/self/exe:/proc/self/exe",
+                // glibc 查询主线程的栈边界时会读取当前进程的内存映射。
+                "-b", "/proc/self/maps:/proc/self/maps",
                 "-b", OxContainerExchange(context).binding(),
                 "-w", "/root",
             ) + command,
