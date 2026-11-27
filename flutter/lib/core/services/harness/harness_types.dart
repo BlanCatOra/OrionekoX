@@ -435,6 +435,8 @@ class OxHarnessHistoryRow {
     required this.role,
     required this.content,
     this.turn = '',
+    this.continuationBridge = '',
+    this.continuationDigest = '',
     this.finalRow = false,
   });
 
@@ -445,6 +447,9 @@ class OxHarnessHistoryRow {
   final String role;
 
   final String content;
+
+  /// 从已绑定电脑会话导入时的桥接标识和原文摘要。
+  final String continuationBridge, continuationDigest;
 
   /// 该行所属轮次标识。
   final String turn;

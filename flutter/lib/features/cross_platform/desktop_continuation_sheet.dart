@@ -1,0 +1,302 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+Future<void> showDesktopContinuation(
+  BuildContext context,
+  OxChatRuntimeController chat,
+  OxDesktopTarget target,
+) => OxSheet.show<void>(
+  context,
+  title: '在电脑上继续',
+  child: _DesktopSheet(chat: chat, target: target),
+);
+
+class _DesktopSheet extends StatefulWidget {
+  const _DesktopSheet({required this.chat, required this.target});
+  final OxChatRuntimeController chat;
+  final OxDesktopTarget target;
+
+  @override
+  State<_DesktopSheet> createState() => _DesktopSheetState();
+}
+
+class _DesktopSheetState extends State<_DesktopSheet> {
+  OxHarnessCall? _call;
+  OxDesktopHandoff? _handoff;
+  String _notice = '';
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _call?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({String notice = ''}) async {
+    _call?.cancel();
+    final call = _call = OxHarnessCall();
+    setState(() {
+      _handoff = null;
+      _busy = true;
+      _notice = notice;
+    });
+    try {
+      final result = await widget.chat.readDesktopContinuation(
+        widget.target,
+        call: call,
+      );
+      if (mounted && !call.isCancelled) setState(() => _handoff = result);
+    } catch (error) {
+      if (mounted && !call.isCancelled) {
+        setState(() => _notice = _errorLabel(error));
+      }
+    } finally {
+      if (mounted && !call.isCancelled) setState(() => _busy = false);
+    }
+  }
+
+  String _errorLabel(Object error) =>
+      error is OxHarnessException ? error.message : '无法同步此对话，请检查主机连接。';
+
+  Future<void> _import(OxDesktopHandoff handoff) async {
+    setState(() => _busy = true);
+    try {
+      final count = await widget.chat.importDesktopContinuation(
+        handoff,
+        acceptGap: handoff.page.hasGap,
+      );
+      if (mounted) {
+        await _load(notice: count > 0 ? '已接收 $count 轮电脑对话' : '接收进度已保存');
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _notice = _errorLabel(error);
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  void _toggle(OxDesktopHandoff? handoff, bool value) {
+    try {
+      widget.chat.setDesktopSync(widget.target, enable: value ? handoff : null);
+    } catch (error) {
+      setState(() => _notice = _errorLabel(error));
+    }
+  }
+
+  Future<void> _copy(OxDesktopHandoff handoff) async {
+    if (widget.chat.desktopTarget != widget.target) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: handoff.command));
+      if (mounted) setState(() => _notice = '终端命令已复制');
+    } catch (_) {
+      if (mounted) setState(() => _notice = '请长按命令复制。');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return ListenableBuilder(
+      listenable: widget.chat,
+      builder: (context, _) {
+        if (widget.chat.desktopTarget != widget.target) {
+          return Text('当前对话已切换', style: t.typography.body);
+        }
+        final handoff = _handoff;
+        final page = handoff?.page;
+        final enabled = widget.chat.desktopSyncEnabled(widget.target);
+        final count =
+            page?.turns.where((turn) => turn.status == 'completed').length ?? 0;
+        final omitted =
+            page?.turns
+                .where((turn) => turn.isTerminal && turn.status != 'completed')
+                .length ??
+            0;
+        final running = page?.turns.any((turn) => !turn.isTerminal) ?? false;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${widget.target.harness} · ${Uri.parse(widget.target.endpoint).host}',
+              style: t.typography.bodyMuted,
+            ),
+            if (handoff != null) ...[
+              SizedBox(height: t.spacing.md),
+              SelectableText(handoff.command, style: t.typography.mono),
+              SizedBox(height: t.spacing.sm),
+              Text('在已配置主机令牌的电脑终端执行。', style: t.typography.bodyMuted),
+              SizedBox(height: t.spacing.md),
+              OxButton(
+                label: '复制终端命令',
+                icon: Icons.copy_rounded,
+                onPressed: () => _copy(handoff),
+              ),
+              SizedBox(height: t.spacing.md),
+              if (page!.supportsSync) ...[
+                if (running) Text('电脑正在回复', style: t.typography.body),
+                if (omitted > 0)
+                  Text('$omitted 轮未取得完整回复', style: t.typography.bodyMuted),
+                if (page.hasGap)
+                  Text('部分旧轮次已过期，主机仍保留以下记录。', style: t.typography.body),
+                if (page.nextAfter > page.after)
+                  OxButton(
+                    label: page.hasGap
+                        ? '接收仍保留的记录'
+                        : count > 0
+                        ? '接收 $count 轮对话'
+                        : '确认已结束的轮次',
+                    busy: _busy,
+                    onPressed: _busy ? null : () => _import(handoff),
+                  )
+                else if (!running)
+                  Text('已同步至最新', style: t.typography.bodyMuted),
+              ] else
+                Text(
+                  '此主机支持终端续聊。升级 Host 后可接收电脑消息。',
+                  style: t.typography.bodyMuted,
+                ),
+            ],
+            if (enabled || page?.supportsSync == true)
+              OxListTile(
+                title: '打开此对话时自动接收',
+                onTap: _busy ? null : () => _toggle(handoff, !enabled),
+                trailing: OxSwitch(
+                  value: enabled,
+                  semanticLabel: '打开此对话时自动接收',
+                  onChanged: _busy ? null : (value) => _toggle(handoff, value),
+                ),
+              ),
+            SizedBox(height: t.spacing.sm),
+            OxButton(
+              label: _busy ? '正在读取主机' : '刷新',
+              tone: OxButtonTone.secondary,
+              busy: _busy,
+              onPressed: _busy ? null : _load,
+            ),
+            if (_notice.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: Text(_notice, style: t.typography.body),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 仅在聊天位于前台且用户已为这个连接启用同步时读取主机。
+class OxDesktopContinuationReceiver extends StatefulWidget {
+  const OxDesktopContinuationReceiver({
+    super.key,
+    required this.chat,
+    required this.providers,
+  });
+  final OxChatRuntimeController chat;
+  final OxAppProviders providers;
+  @override
+  State<OxDesktopContinuationReceiver> createState() => _ReceiverState();
+}
+
+class _ReceiverState extends State<OxDesktopContinuationReceiver>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+  OxHarnessCall? _call;
+  OxDesktopTarget? _target;
+  bool _foreground = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    widget.chat.addListener(_update);
+    widget.providers.addListener(_update);
+    _update();
+  }
+
+  void _update() {
+    final chat = widget.chat;
+    final target = _foreground && chat.desktopAutoReceiveConfigured
+        ? chat.desktopTarget
+        : null;
+    final next = target != null && chat.desktopSyncEnabled(target)
+        ? target
+        : null;
+    if (next == _target) return;
+    _timer?.cancel();
+    _call?.cancel();
+    _target = next;
+    if (next != null) _timer = Timer(Duration.zero, () => _poll(next));
+  }
+
+  Future<void> _poll(OxDesktopTarget target) async {
+    if (!mounted || _target != target) return;
+    var delay = const Duration(seconds: 5);
+    var pollAgain = true;
+    final call = _call = OxHarnessCall();
+    try {
+      if (widget.chat.activeOperationToken != null ||
+          widget.chat.isCompacting) {
+        return;
+      }
+      final handoff = await widget.chat.readDesktopContinuation(
+        target,
+        call: call,
+      );
+      if (!mounted || call.isCancelled || _target != target) return;
+      if (!handoff.page.supportsSync ||
+          handoff.page.hasGap ||
+          !widget.chat.desktopSyncMatches(handoff)) {
+        pollAgain = false;
+        return;
+      }
+      if (handoff.page.nextAfter > handoff.page.after) {
+        await widget.chat.importDesktopContinuation(handoff, automatic: true);
+        if (handoff.page.hasMore) delay = const Duration(milliseconds: 250);
+      }
+    } catch (_) {
+      delay = const Duration(seconds: 30);
+    } finally {
+      if (pollAgain && mounted && !call.isCancelled && _target == target) {
+        _timer = Timer(delay, () => _poll(target));
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _update();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _call?.cancel();
+    widget.chat.removeListener(_update);
+    widget.providers.removeListener(_update);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}

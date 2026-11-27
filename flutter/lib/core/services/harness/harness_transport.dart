@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'harness_attachment.dart';
+import 'harness_continuations.dart';
 import 'harness_ndjson.dart';
 import 'harness_sessions.dart';
 import 'harness_types.dart';
@@ -443,6 +444,8 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config,
     String bridge, {
     OxHarnessCall? call,
+    bool verifyContinuation = false,
+    void Function(String)? onConnection,
   }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -453,18 +456,109 @@ class OxHarnessTransport {
         'GET',
         requestReadTimeout,
         call: call,
+        followRedirects: !verifyContinuation,
+        onConnection: onConnection,
       );
       call?.throwIfCancelled();
       final code = response.statusCode;
-      final raw = await _readAll(response, requestReadTimeout, call: call);
       if (code == 404) return null;
       if (code != 200) {
         throw OxHarnessException('读取桥接会话失败 HTTP $code');
       }
+      final raw = await _readAll(response, requestReadTimeout, call: call, strict: verifyContinuation);
       final decoded = jsonDecode(raw);
       final session = decoded is Map ? decoded['session'] : null;
+      if (verifyContinuation && (decoded is! Map || decoded['ok'] != true || session is! Map ||
+          session['session_id'] != bridge || session['harness'] != config.harness ||
+          session['native_session'] is! String)) {
+        throw OxHarnessException('主机返回的会话与当前桥接或后端不匹配。');
+      }
       if (session is! Map && !config.requestsOpenCodeApproval) return null;
       return _sessionReceipt(config, session, expectedId: bridge);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<OxHarnessContinuationPage> readContinuationPage(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String bridge,
+    required String nativeSession,
+    required int after,
+    OxHarnessCall? call,
+  }) async {
+    String? connection;
+    void verifyConnection(String current) {
+      if (connection != null && connection != current) {
+        throw OxHarnessException('主机连接已改变，请重新读取电脑会话。');
+      }
+      connection = current;
+    }
+
+    Future<void> verifySession() async {
+      final info = await readSession(
+        config,
+        bridge,
+        call: call,
+        verifyContinuation: true,
+        onConnection: verifyConnection,
+      );
+      if (info == null ||
+          info.sessionId != bridge ||
+          info.harness != config.harness ||
+          info.nativeSession != nativeSession) {
+        throw OxHarnessException('原电脑会话已失效或后端不匹配，请核对会话。');
+      }
+    }
+
+    await verifySession();
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/$bridge/continuations?after=$after',
+        'GET',
+        requestReadTimeout,
+        call: call,
+        followRedirects: false,
+        onConnection: verifyConnection,
+      );
+      call?.throwIfCancelled();
+      final binding = config.memoryBinding, harness = config.harness;
+      if (response.statusCode == HttpStatus.notFound) {
+        // 先区分旧版没有分页端点和在两次请求之间失效的桥接会话。
+        await verifySession();
+        return OxHarnessContinuationPage.unsupported(
+          owner: owner,
+          binding: binding,
+          bridge: bridge,
+          nativeSession: nativeSession,
+          after: after,
+        );
+      }
+      if (response.statusCode != HttpStatus.ok) {
+        throw OxHarnessException('读取电脑接续记录失败（HTTP ${response.statusCode}）。');
+      }
+      final raw = await _readAll(
+        response,
+        requestReadTimeout,
+        call: call,
+        maxBytes: 3 * 1024 * 1024,
+        strict: true,
+      );
+      final page = await OxHarnessContinuationPage.decode(
+        raw,
+        owner: owner,
+        binding: binding,
+        bridge: bridge,
+        nativeSession: nativeSession,
+        harness: harness,
+        after: after,
+      );
+      call?.throwIfCancelled();
+      return page;
     } finally {
       client.close(force: true);
     }
@@ -1438,6 +1532,7 @@ class OxHarnessTransport {
     Duration readTimeout, {
     OxHarnessCall? call,
     int maxBytes = _maxBodyBytes,
+    bool strict = false,
   }) async {
     final buffer = BytesBuilder(copy: false);
     await _readStream(
@@ -1445,11 +1540,14 @@ class OxHarnessTransport {
       readTimeout,
       call: call,
       onChunk: (chunk) {
+        if (strict && chunk.length > maxBytes - buffer.length) {
+          throw OxHarnessException('主机返回的接续数据超过读取上限。');
+        }
         buffer.add(chunk);
         return buffer.length <= maxBytes;
       },
     );
-    return utf8.decode(buffer.takeBytes(), allowMalformed: true);
+    return utf8.decode(buffer.takeBytes(), allowMalformed: !strict);
   }
 
   /// 逐片读取响应体，每片之间按 [readTimeout] 计空闲超时。

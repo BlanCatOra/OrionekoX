@@ -6,6 +6,7 @@ library;
 
 export 'harness_attachment.dart' show OxHarnessAttachment, OxHarnessAttachmentsForRow;
 export 'harness_event_row.dart' show OxHarnessEventRow;
+export 'harness_continuations.dart' show OxHarnessContinuation, OxHarnessContinuationPage;
 export 'harness_digest.dart' show OxHarnessDigest, OxSha256;
 export 'harness_ndjson.dart'
     show OxHarnessEventStream, OxHarnessStreamOutcome, OxNdjsonLineDecoder;

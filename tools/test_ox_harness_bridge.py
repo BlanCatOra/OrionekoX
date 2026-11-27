@@ -10,6 +10,7 @@ import importlib.util
 import io
 import itertools
 import base64
+import concurrent.futures
 import hashlib
 import http.client
 import socket
@@ -17,6 +18,7 @@ import urllib.parse
 from unittest import mock
 import json
 import os
+import re
 import queue
 import select
 import shutil
@@ -681,6 +683,206 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
             self.assertIn("--harness", piped.stderr)
             inventory.assert_called_once_with()
         self.assertEqual(before, set(self.bridge.registry.sessions))
+
+    def test_only_explicit_terminal_continuations_enter_history(self):
+        sid = self.create()["session_id"]
+        other = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/continuations"
+        args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid, "--sync", "--share"])
+        marker = "普通聊天"
+        self.request("POST", f"/v1/sessions/{sid}/turns",
+                     {"text": marker, "sync": True, "source": "terminal", "resume_event_stream": True}, raw=True)
+        self.assertEqual(self.request("GET", path)[1]["continuations"], [])
+        answer, output = io.StringIO(), io.StringIO()
+        bridge.chat_from_terminal(args, self.token, io.StringIO("保存这句"), answer, output)
+        self.assertEqual(answer.getvalue(), "fake:保存这句\n")
+        watch = re.search(r"观看码 ([A-Z2-7]{12})", output.getvalue())[1]
+        for method in ("GET", "HEAD", "POST"):
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                self.request(method, path, token=watch)
+            self.assertEqual(denied.exception.code, 401)
+            denied.exception.close()
+        page = self.request("GET", path + "?after=0")[1]
+        self.assertEqual((page["session_id"], page["harness"], page["next_after"], page["retained_after"], page["has_more"]),
+                         (sid, "fake", 1, 0, False))
+        row, = page["continuations"]
+        self.assertEqual((row["status"], row["seq"], row["user_text"], row["assistant_text"]),
+                         ("completed", 1, "保存这句", "fake:保存这句"))
+        self.assertRegex(row["turn_id"], "^[a-f0-9]{32}$")
+        self.assertLessEqual(row["created_at"], row["finished_at"])
+        self.assertEqual(self.request("GET", path + "?after=0")[1], page)
+        self.assertEqual(self.request("GET", path + "?after=1")[1]["continuations"], [])
+        self.assertEqual(self.request("GET", f"/v1/sessions/{other}/continuations")[1]["continuations"], [])
+        self.assertNotIn(marker, json.dumps(page, ensure_ascii=False))
+        self.request("DELETE", f"/v1/sessions/{sid}")
+        with self.assertRaises(urllib.error.HTTPError) as deleted:
+            self.request("GET", path)
+        self.assertEqual(deleted.exception.code, 404)
+        deleted.exception.close()
+        with self.bridge.continuations.connection() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM turns WHERE sid=?", (sid,)).fetchone())
+
+    def test_continuation_retries_active_progress_and_stale_data(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/continuations"
+        started, release = threading.Event(), threading.Event()
+        original = self.bridge.run_turn
+        def gated(*args, **kwargs):
+            started.set()
+            release.wait(5)
+            yield from original(*args, **kwargs)
+        item = {"text": "one", "after": 0, "turn_id": "a" * 32}
+        with mock.patch.object(self.bridge, "run_turn", gated), concurrent.futures.ThreadPoolExecutor() as pool:
+            try:
+                one = pool.submit(self.request, "POST", path, item, raw=True)
+                self.assertTrue(started.wait(2))
+                duplicate = pool.submit(self.request, "POST", path, item, raw=True)
+                active = self.request("GET", path)[1]
+                self.assertEqual((active["next_after"], active["has_more"]), (0, False))
+                row, = active["continuations"]
+                self.assertEqual((row["status"], row["assistant_text"], row["finished_at"]), ("running", "", None))
+                with self.assertRaises(urllib.error.HTTPError) as busy:
+                    self.request("POST", path, {**item, "turn_id": "b" * 32}, raw=True)
+                self.assertEqual(busy.exception.code, 409)
+                busy.exception.close()
+            finally:
+                release.set()
+            self.assertEqual(one.result(), duplicate.result())
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+        with self.assertRaises(urllib.error.HTTPError) as conflict:
+            self.request("POST", path, {**item, "text": "changed"}, raw=True)
+        self.assertEqual(conflict.exception.code, 409)
+        conflict.exception.close()
+        with mock.patch.object(self.bridge.continuations, "keep_per_session", 0):
+            page = self.request("GET", path)[1]
+            self.assertEqual((page["retained_after"], page["next_after"], page["continuations"]), (1, 1, []))
+            with self.assertRaises(urllib.error.HTTPError) as stale:
+                self.request("POST", path, item, raw=True)
+            self.assertEqual(stale.exception.code, 409)
+            stale.exception.close()
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+
+    def test_continuation_archive_reopens_paginates_and_marks_output_overflow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sess = bridge.Session("oxs_" + "0"*16, "opencode", directory)
+            store = bridge.Continuations(root)
+            other = bridge.Continuations(root / "unused")
+            self.assertEqual(other.page(sess, 0)["continuations"], [])
+            self.assertFalse(other.path.exists())
+            for i in range(9):
+                store.reserve(sess.id, i, f"{i:032x}", "hash", "input")
+                store.finish(sess.id, f"{i:032x}", "completed", "result")
+            store.reserve(sess.id, 9, "b"*32, "hash", "large reply")
+            store.finish(sess.id, "b"*32, "completed", "x"*store.text_limit)
+            store.reserve(sess.id, 10, "c"*32, "hash", "unfinished")
+            store.close()
+            restored = bridge.Continuations(root)
+            try:
+                page = restored.page(sess, 0)
+                self.assertTrue(page["has_more"])
+                self.assertEqual((page["next_after"], len(page["continuations"])), (8, 8))
+                rest = restored.page(sess, 8)
+                self.assertEqual([row["status"] for row in rest["continuations"]],
+                                 ["completed", "overflow", "interrupted"])
+                self.assertEqual(rest["continuations"][1]["user_text"], "large reply")
+                self.assertEqual(rest["continuations"][1]["assistant_text"], "")
+                self.assertEqual((rest["next_after"], rest["has_more"]), (11, False))
+                with self.assertRaises(bridge.SessionOperationError) as ahead:
+                    restored.page(sess, 12)
+                self.assertEqual(ahead.exception.status, 409)
+            finally:
+                restored.close()
+
+    def test_continuation_storage_retries_finalization_and_keeps_live_host_ownership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sess = bridge.Session("oxs_" + "1"*16, "opencode", directory)
+            owner = bridge.Continuations(root)
+            duplicate = bridge.Continuations(root)
+            try:
+                owner.reserve(sess.id, 0, "1"*32, "hash", "question")
+                with self.assertRaises(bridge.SessionOperationError) as busy:
+                    duplicate.page(sess, 0)
+                self.assertEqual(busy.exception.status, 503)
+                self.assertEqual(owner.page(sess, 0)["continuations"][0]["status"], "running")
+                with owner.connection() as db:
+                    db.execute("""CREATE TEMP TRIGGER delay_finish BEFORE UPDATE ON turns
+                                  BEGIN SELECT RAISE(FAIL, 'temporarily unavailable'); END""")
+                with self.assertRaises(bridge.SessionOperationError):
+                    owner.finish(sess.id, "1"*32, "completed", "final response")
+                owner.db.execute("DROP TRIGGER delay_finish")
+                page = owner.page(sess, 0)
+                self.assertEqual((page["next_after"], page["continuations"][0]["assistant_text"]), (1, "final response"))
+            finally:
+                duplicate.close()
+                owner.close()
+
+    def test_sync_terminal_retries_post_after_missing_receipt_without_running_twice(self):
+        sid = self.create()["session_id"]
+        args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid, "--sync"])
+        original = bridge.Handler.send_event_stream
+        requests = []
+        def drop_headers_once(handler, lines, turn_id):
+            requests.append((handler.path, turn_id))
+            if len(requests) == 1:
+                handler.close_connection = True
+                return
+            original(handler, lines, turn_id)
+        answer = io.StringIO()
+        with mock.patch.object(bridge.Handler, "send_event_stream", drop_headers_once):
+            bridge.chat_from_terminal(args, self.token, io.StringIO("confirmed once"), answer, io.StringIO())
+        self.assertEqual(answer.getvalue(), "fake:confirmed once\n")
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+
+    def test_sync_unavailable_or_oversized_input_precedes_upload_and_model(self):
+        sid = self.create()["session_id"]
+        attachment = Path(self.tmp.name) / "handoff-input.txt"
+        attachment.write_text("local only", encoding="utf-8")
+        args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid,
+                                  "--sync", "--attach", str(attachment)])
+        def unavailable(handler):
+            handler.send_response(501)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+        with mock.patch.object(bridge.Handler, "do_HEAD", unavailable):
+            with self.assertRaisesRegex(ValueError, "未提供"):
+                bridge.chat_from_terminal(args, self.token, io.StringIO("local"), io.StringIO(), io.StringIO())
+        with self.assertRaisesRegex(ValueError, "512 KiB"):
+            bridge.chat_from_terminal(args, self.token, io.StringIO("x"*bridge.Continuations.text_limit), io.StringIO(), io.StringIO())
+        sess = self.bridge.registry.get(sid)
+        self.assertEqual((sess.turn_count, sess.uploads), (0, {}))
+        self.assertEqual(self.request("GET", f"/v1/sessions/{sid}/continuations")[1]["continuations"], [])
+
+    def test_sync_stopped_and_failed_turns_do_not_publish_partial_answers(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/continuations"
+        reached = threading.Event()
+        def events(sess, body, on_idle):
+            yield {"type": "text", "text": "partial only", "session_id": sid}
+            if body["text"] == "stop":
+                reached.set()
+                while True:
+                    on_idle()
+                    time.sleep(.02)
+            elif body["text"] == "fail":
+                yield {"type": "error", "message": "private diagnostic", "session_id": sid}
+            else:
+                yield {"type": "thinking", "text": "private thinking", "session_id": sid}
+                yield {"type": "done", "text": "", "session_id": sid}
+        with mock.patch.object(self.bridge, "run_turn", events), concurrent.futures.ThreadPoolExecutor() as pool:
+            task = pool.submit(self.request, "POST", path, {"text": "stop", "after": 0, "turn_id": "d"*32}, raw=True)
+            self.assertTrue(reached.wait(2))
+            self.request("DELETE", f"/v1/sessions/{sid}/turns/" + "d"*32)
+            task.result(timeout=4)
+            self.request("POST", path, {"text": "fail", "after": 1, "turn_id": "e"*32}, raw=True)
+            self.request("POST", path, {"text": "ok", "after": 2, "turn_id": "f"*32}, raw=True)
+        page = self.request("GET", path)[1]
+        self.assertEqual([(r["status"], r["assistant_text"]) for r in page["continuations"]],
+                         [("stopped", ""), ("failed", ""), ("completed", "partial only")])
+        self.assertNotIn("private", json.dumps(page))
 
     def test_terminal_sender_reconnects_from_last_event_without_a_second_turn(self):
         original = bridge.Handler.send_event_stream

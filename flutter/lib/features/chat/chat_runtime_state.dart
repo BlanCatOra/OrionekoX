@@ -26,6 +26,7 @@ export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' s
 
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
+part 'chat_continuation.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -503,6 +504,9 @@ class OxChatSessionMeta {
   String desktopPetId;
   final String transcriptDigest;
   _ReplyFork? _fork;
+  String _desktopSync = '';
+  String _desktopReceipt = '';
+  int _desktopThrough = 0;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
@@ -515,10 +519,12 @@ class OxChatSessionMeta {
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
     if (_fork != null) 'replyFork': _fork!.toJson(),
+    if (_desktopSync.isNotEmpty) 'desktopSync': _desktopSync,
+    if (_desktopReceipt.isNotEmpty) 'desktopReceipt': [_desktopReceipt, _desktopThrough],
   };
 
   factory OxChatSessionMeta.fromJson(Map<String, dynamic> json) {
-    return OxChatSessionMeta(
+    final meta = OxChatSessionMeta(
       id: json['id'] as String? ?? 's_main',
       title: json['title'] as String? ?? '新会话',
       agentId: json['agentId'] as String? ?? 'ox',
@@ -531,6 +537,12 @@ class OxChatSessionMeta {
           ? json['memoryBinding'] as String
           : '',
     ).._fork = _ReplyFork.read(json['replyFork']);
+    if (json['desktopSync'] case final String key) meta._desktopSync = key;
+    if (json['desktopReceipt'] case [final String key, final int seq] when seq > 0) {
+      meta._desktopReceipt = key;
+      meta._desktopThrough = seq;
+    }
+    return meta;
   }
 }
 
@@ -589,6 +601,7 @@ class OxChatMessage {
 
   final String id;
   (String, String)? _activitySource;
+  ({String owner, String binding, String bridge, String digest})? _desktopSource;
   (String, String)? _dreamingCompletion;
   (String, String)? _dreamingRegistration;
   bool? _suppliedAttachmentCaption;
@@ -729,6 +742,8 @@ class OxChatMessage {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     if (_activitySource case (final owner, final row)) 'activitySource': [owner, row],
+    if (_desktopSource case final source?)
+      'desktopSource': [source.owner, source.binding, source.bridge, source.digest],
     'attachmentCaption': ?_suppliedAttachmentCaption,
     if (_dreamingCompletion case (final agent, final epoch)) 'dreamingCompletion': [agent, epoch],
     if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
@@ -864,6 +879,9 @@ class OxChatMessage {
     if (json['cardGreeting'] case {'locked': true}) {
       message._greetingLocked = true;
     }
+    if (json['desktopSource'] case [String owner, String binding, String bridge, String digest]) {
+      message._desktopSource = (owner: owner, binding: binding, bridge: bridge, digest: digest);
+    }
     message._reportedInput = json['reportedInput'] == true;
     message._reportedOutput = json['reportedOutput'] == true;
     message._reportedLatency = json['reportedLatency'] == true;
@@ -972,6 +990,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 在第一处异步等待之前生成：准备、请求、接收、持久化、完成与取消
   /// 全过程都由它标识。旧操作只能释放自己持有的令牌，不会清掉后来者。
   Object? _activeOperationToken;
+  bool _desktopSaving = false;
 
   /// 当前轮次的操作令牌（只读，供诊断与测试）。
   Object? get activeOperationToken => _activeOperationToken;
@@ -2261,6 +2280,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     final trimmed = prompt.trim();
     final session = target ?? activeSession;
     final inputSource = retry?.inputSource ?? source;
+    if (_desktopSaving) {
+      _setSessionError(session.id, '正在保存电脑消息，请稍后发送。');
+      _notifySafely();
+      return false;
+    }
     if (inputSource == OxChatInputSource.desktopPet &&
         pet?._ownsSession(session) != true) {
       return false;
@@ -2721,6 +2745,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     // 把持久历史转成 Harness 行。turnId 与 finalRow 来自持久记录，
     // 只有完整回复才算 finalRow，中断与失败的行不参与完成回执。
+    final historyBinding = config.memoryBinding;
     final rows = <OxHarnessHistoryRow>[
       for (final message in snapshot)
         if (message.isModelHistory &&
@@ -2732,6 +2757,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             content: message.text,
             turn: message.turnId,
             finalRow: !message.isUser && message.deliveryState == 'sent',
+            continuationBridge: _desktopHistoryBridge(message, originSessionId, historyBinding),
+            continuationDigest: message._desktopSource?.digest ?? '',
           ),
     ];
 
@@ -3644,6 +3671,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final providersState = _appProviders;
     if (providersState == null) return '全局状态容器未初始化';
     // 发送进行中不允许压缩（含准备阶段）。
+    if (_desktopSaving) return '正在保存电脑消息，请稍后压缩';
     if (_activeOperationToken != null) return '本轮仍在进行，请等待结束或先停止';
     // 已经有一次压缩在跑：不重复触发。用令牌判断，同一会话上的
     // 先后两次压缩能被区分。
@@ -3903,6 +3931,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         _notifySafely();
         return;
       }
+    }
+    if (_desktopSaving) {
+      _setSessionError(originSession.id, '正在保存电脑消息，请稍后发送。');
+      _notifySafely();
+      return;
     }
     // 直接调用本入口时同样遵守并发语义：与上层分流前的校验一致。
     if (_activeOperationToken != null) {

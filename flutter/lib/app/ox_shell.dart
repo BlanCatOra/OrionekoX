@@ -52,6 +52,7 @@ import 'package:orionekox/features/context_governance/context_governance_page.da
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
+import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
@@ -137,6 +138,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
   bool _moreMenuOpen = false;
+  bool _desktopSheetOpen = false;
   Future<List<OxInstalledOperitPackage>>? _chatMenuPackages;
   bool _drawerRequestedOpen = false;
   bool _devicesInPairMode = false;
@@ -1315,6 +1317,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                           child: Stack(
                                             fit: StackFit.expand,
                                             children: [
+                                              if (!_desktopSheetOpen && !rootSubActive && _activeDestination == OxV4NavDestination.chat)
+                                                OxDesktopContinuationReceiver(chat: _chatRuntime, providers: widget.providers),
                                               Offstage(
                                                 offstage: rootSubActive,
                                                 child: TickerMode(
@@ -1951,6 +1955,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, 'Agent 资料', '', itemFg, () {
           _openChatAgentProfile(_chatRuntime.activeSession.agentId);
         }, icon: Icons.person_outline_rounded),
+        if (_chatRuntime.desktopTarget case final target?)
+          _popoverMenuItem(t, '在电脑上继续', '', itemFg, () async {
+            setState(() => _desktopSheetOpen = true);
+            try {
+              await showDesktopContinuation(context, _chatRuntime, target);
+            } finally {
+              if (mounted) setState(() => _desktopSheetOpen = false);
+            }
+          }, icon: Icons.computer_rounded),
         if (_chatRuntime.currentWatchReply case final reply?)
           _popoverMenuItem(t, '本轮观看码', '', itemFg, () {
             unawaited(showTurnWatchCode(context, _chatRuntime, _chatRuntime.activeSessionId, reply));

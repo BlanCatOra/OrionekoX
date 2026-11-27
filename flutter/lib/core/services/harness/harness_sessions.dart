@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 
+import 'harness_continuations.dart';
 import 'harness_digest.dart';
 import 'harness_types.dart';
 
@@ -25,6 +26,9 @@ class OxHarnessConversation {
 
   /// 后端原生会话标识，用于续轮。
   String nativeSession = '';
+
+  /// 当前桥接与原生会话已经确认的电脑终端轮次序号。
+  int continuationAfter = 0;
 
   /// 已发送 system 提示的摘要，用于判断是否需要补发上下文更新。
   String systemHash = '';
@@ -56,6 +60,8 @@ class OxHarnessConversation {
         'binding': binding,
         'bridge': bridge,
         'native': nativeSession,
+        if (continuationAfter > 0)
+          'continuation': {'bridge': bridge, 'native': nativeSession, 'after': continuationAfter},
         'system': systemHash,
         if (systemRevision.isNotEmpty) 'system_revision': systemRevision,
         'ack': acknowledged,
@@ -84,6 +90,20 @@ class OxHarnessConversation {
     final conversation = OxHarnessConversation(owner: owner, binding: binding);
     conversation.bridge = (data['bridge'] as String?) ?? '';
     conversation.nativeSession = (data['native'] as String?) ?? '';
+    final cursor = data['continuation'];
+    if (cursor != null) {
+      if (cursor is! Map) {
+        throw OxHarnessException('Harness 电脑接续游标无效。');
+      }
+      if (cursor['bridge'] == conversation.bridge &&
+          cursor['native'] == conversation.nativeSession) {
+        final after = cursor['after'];
+        if (after is! int || after < 0 || after > OxHarnessContinuationPage.maxCursor) {
+          throw OxHarnessException('Harness 电脑接续游标无效。');
+        }
+        conversation.continuationAfter = after;
+      }
+    }
     conversation.systemHash = (data['system'] as String?) ?? '';
     conversation.systemRevision = (data['system_revision'] as String?) ?? '';
     conversation.memoryAgent = (data['memory_agent'] as String?) ?? '';
@@ -170,6 +190,16 @@ class OxHarnessConversation {
       }
     }
 
+    // 正文先于游标落盘。重启后用来源摘要补回确认信息，后续编辑仍会触发新会话。
+    if (bridge.isNotEmpty) {
+      for (final row in rows) {
+        if (row.continuationBridge == bridge &&
+            row.continuationDigest.length == 64 &&
+            _digestPattern.hasMatch(row.continuationDigest)) {
+          acknowledged.putIfAbsent(row.id, () => row.continuationDigest);
+        }
+      }
+    }
     var changed = false;
     for (final entry in acknowledged.entries) {
       if (current[entry.key] != entry.value) {
@@ -207,6 +237,7 @@ class OxHarnessConversation {
         });
       }
       bridge = '';
+      continuationAfter = 0;
       nativeSession = '';
       acknowledged = <String, String>{};
       systemHash = '';
@@ -304,6 +335,8 @@ class OxHarnessConversation {
   /// 本轮用户行标识。
   String get pendingUser => pending?['user']?.toString() ?? '';
 
+  static final _digestPattern = RegExp(r'^[0-9a-f]{64}$');
+
   static String _newAttemptId() {
     final now = DateTime.now().microsecondsSinceEpoch;
     final salt = DateTime.now().hashCode & 0xffff;
@@ -391,6 +424,17 @@ class OxHarnessFileConversationStore implements OxHarnessConversationStore {
     }
   }
 
+  Future<T> _lockRecord<T>(File record, Future<T> Function() action) async {
+    await record.parent.create(recursive: true);
+    final handle = await File('${record.path}.lock').open(mode: FileMode.append);
+    try {
+      await handle.lock(FileLock.blockingExclusive);
+      return await action();
+    } finally {
+      await handle.close();
+    }
+  }
+
   int _writeCounter = 0;
 
   File _fileFor(String owner, String binding) {
@@ -448,7 +492,8 @@ class OxHarnessSessions {
   final OxHarnessConversationStore _store;
 
   /// 按「归属 + 连接指纹」串行化读改写。
-  final Map<String, Future<void>> _locks = <String, Future<void>>{};
+  static final _fileLocks = <String, Future<void>>{};
+  static final _storeLocks = Expando<Map<String, Future<void>>>();
 
   /// 在记录锁内执行一次读改写。
   Future<T> _withRecord<T>(
@@ -456,18 +501,27 @@ class OxHarnessSessions {
     OxHarnessConnectionConfig config,
     Future<T> Function(OxHarnessConversation conversation) action,
   ) {
-    final key = '$owner\u0000${config.binding}';
-    final previous = _locks[key] ?? Future<void>.value();
+    final store = _store;
+    final file = store is OxHarnessFileConversationStore
+        ? store._fileFor(owner, config.binding)
+        : null;
+    final locks = file == null ? (_storeLocks[store] ??= {}) : _fileLocks;
+    final key = file?.absolute.path ?? '$owner\u0000${config.binding}';
+    final previous = locks[key] ?? Future<void>.value();
     final completer = Completer<void>();
-    _locks[key] = completer.future;
+    locks[key] = completer.future;
     return previous.then((_) async {
       try {
-        final conversation = await _store.read(owner, config.binding);
-        return await action(conversation);
+        Future<T> update() async =>
+            action(await store.read(owner, config.binding));
+        if (store is OxHarnessFileConversationStore && file != null) {
+          return await store._lockRecord(file, update);
+        }
+        return await update();
       } finally {
         completer.complete();
-        if (identical(_locks[key], completer.future)) {
-          _locks.remove(key);
+        if (identical(locks[key], completer.future)) {
+          locks.remove(key);
         }
       }
     });
@@ -479,6 +533,55 @@ class OxHarnessSessions {
     OxHarnessConnectionConfig config,
   ) =>
       _store.read(owner, config.binding);
+
+  Future<void> acknowledgeContinuations(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required OxHarnessContinuationPage page,
+    required Map<String, String> rows,
+  }) {
+    final digests = Map.of(rows);
+    return _withRecord(owner, config, (record) async {
+      if (!page.supportsSync ||
+          !page.belongsTo(owner, config.memoryBinding) ||
+          record.bridge != page.bridge ||
+          record.nativeSession != page.nativeSession) {
+        throw OxHarnessException('电脑接续记录的归属已改变，请重新读取。');
+      }
+      if (!page.acceptsRows(digests)) {
+        throw OxHarnessException('电脑接续记录与已保存的消息摘要不一致。');
+      }
+      final pending = record.pending?['rows'];
+      if (record.pending != null && pending is! Map) {
+        throw OxHarnessException('Harness 待确认的历史记录无效。');
+      }
+      for (final row in digests.entries) {
+        if ((record.acknowledged.containsKey(row.key) &&
+                record.acknowledged[row.key] != row.value) ||
+            (pending is Map &&
+                pending.containsKey(row.key) &&
+                pending[row.key] != row.value)) {
+          throw OxHarnessException('已保存的消息与电脑接续记录冲突。');
+        }
+      }
+      if (record.continuationAfter != page.after) {
+        if (record.continuationAfter == page.nextAfter &&
+            digests.entries.every(
+              (e) =>
+                  record.acknowledged[e.key] == e.value &&
+                  (pending is! Map || pending[e.key] == e.value),
+            )) {
+          return;
+        }
+        throw OxHarnessException('电脑接续游标已更新，请重新读取。');
+      }
+      if (page.nextAfter == page.after) return;
+      record.acknowledged.addAll(digests);
+      if (pending is Map) pending.addAll(digests);
+      record.continuationAfter = page.nextAfter;
+      await _store.write(record);
+    });
+  }
 
   /// 暂存本轮输入并返回实际发送的正文。
   Future<OxHarnessPreparedTurn> prepare({
@@ -529,6 +632,9 @@ class OxHarnessSessions {
           conversation.pendingUser != userId ||
           conversation.pendingAttempt != attempt) {
         throw OxHarnessException('Harness 任务归属已改变');
+      }
+      if (conversation.bridge != bridge || conversation.nativeSession != nativeSession) {
+        conversation.continuationAfter = 0;
       }
       conversation.bridge = bridge;
       conversation.nativeSession = nativeSession;
@@ -599,6 +705,7 @@ class OxHarnessSessions {
         'at': DateTime.now().millisecondsSinceEpoch,
       });
       conversation.bridge = '';
+      conversation.continuationAfter = 0;
       conversation.nativeSession = '';
       conversation.clearMemory();
       conversation.pending?.remove('memory');
@@ -627,6 +734,7 @@ class OxHarnessSessions {
           conversation.nativeSession == nativeSession) {
         return null;
       }
+      conversation.continuationAfter = 0;
       conversation.nativeSession = nativeSession;
       await _store.write(conversation);
       return null;

@@ -1,0 +1,243 @@
+part of 'chat_runtime_state.dart';
+
+typedef OxDesktopTarget = ({
+  String owner,
+  String agent,
+  String binding,
+  String native,
+  String endpoint,
+  String harness,
+});
+
+String _desktopKey(OxDesktopTarget target) => OxHarnessDigest.sha256Hex(
+  jsonEncode([target.owner, target.agent, target.binding, target.native]),
+);
+
+String _desktopHistoryBridge(OxChatMessage row, String owner, String binding) {
+  final source = row._desktopSource;
+  return source != null &&
+          source.owner == owner &&
+          source.binding == binding &&
+          row._activitySource == null
+      ? source.bridge
+      : '';
+}
+
+class OxDesktopHandoff {
+  const OxDesktopHandoff._(this.target, this.page);
+  final OxDesktopTarget target;
+  final OxHarnessContinuationPage page;
+
+  String get command {
+    final endpoint = Uri.parse(target.endpoint)
+        .toString()
+        .replaceAll("'", '%27');
+    final sync = page.supportsSync ? ' --sync' : '';
+    return "python3 tools/ox-harness-bridge.py --chat '$endpoint' --resume ${page.bridge}$sync";
+  }
+}
+
+extension OxChatDesktopContinuation on OxChatRuntimeController {
+  OxDesktopTarget? get desktopTarget {
+    final pv = _appProviders;
+    if (_disposed || pv == null || sessions.isEmpty) return null;
+    final session = activeSession;
+    if (pv.currentAgentId != session.agentId) return null;
+    final agent = pv.activeAgentById(session.agentId);
+    if (agent == null ||
+        !pv.agentUsesHarness(agent) ||
+        agent.harness == 'fake') {
+      return null;
+    }
+    final config = pv.resolveHarnessConfig(agent);
+    final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
+    if (config.usesContainer || origin == null) return null;
+    final reply = messagesOf(session.id).reversed
+        .where(
+          (m) =>
+              !m.isUser &&
+              m._activitySource == null &&
+              !m.fromTranscript &&
+              m.deliveryState == 'sent' &&
+              m.backend == config.harness &&
+              m.nativeSession.isNotEmpty &&
+              m.turnId.isNotEmpty &&
+              m.remoteOrigin == origin,
+        )
+        .firstOrNull;
+    if (reply == null) return null;
+    return (
+      owner: session.id,
+      agent: session.agentId,
+      binding: config.memoryBinding,
+      native: reply.nativeSession,
+      endpoint: config.normalizedEndpoint,
+      harness: config.harness,
+    );
+  }
+
+  OxHarnessConnectionConfig _desktopConfig(OxDesktopTarget target) {
+    if (desktopTarget != target) throw OxHarnessException('当前对话或主机连接已切换。');
+    final pv = _appProviders!;
+    return pv.resolveHarnessConfig(pv.activeAgentById(target.agent)!);
+  }
+
+  Future<OxDesktopHandoff> readDesktopContinuation(
+    OxDesktopTarget target, {
+    OxHarnessCall? call,
+  }) async {
+    final page = await _harnessService.readContinuations(
+      _desktopConfig(target),
+      target.owner,
+      expectedNative: target.native,
+      call: call,
+    );
+    call?.throwIfCancelled();
+    _desktopConfig(target);
+    if (!RegExp(r'^oxs_[0-9a-f]{16}$').hasMatch(page.bridge) ||
+        page.nativeSession != target.native) {
+      throw OxHarnessException('主机会话标识已变更。');
+    }
+    return OxDesktopHandoff._(target, page);
+  }
+
+  bool get desktopAutoReceiveConfigured =>
+      !_disposed &&
+      sessions.isNotEmpty &&
+      activeSession._desktopSync.isNotEmpty;
+
+  bool desktopSyncEnabled(OxDesktopTarget target) =>
+      desktopTarget == target &&
+      activeSession._desktopSync.startsWith('${_desktopKey(target)}/');
+
+  bool desktopSyncMatches(OxDesktopHandoff handoff) =>
+      desktopTarget == handoff.target &&
+      activeSession._desktopSync ==
+          '${_desktopKey(handoff.target)}/${handoff.page.bridge}';
+
+  void setDesktopSync(OxDesktopTarget target, {OxDesktopHandoff? enable}) {
+    _desktopConfig(target);
+    if (enable != null &&
+        (enable.target != target || !enable.page.supportsSync)) {
+      throw OxHarnessException('当前主机无法同步电脑消息。');
+    }
+    final session = activeSession;
+    final previous = session._desktopSync;
+    session._desktopSync = enable == null
+        ? ''
+        : '${_desktopKey(target)}/${enable.page.bridge}';
+    if (!_persistSafely()) {
+      session._desktopSync = previous;
+      throw OxHarnessException('无法保存此对话的同步设置。');
+    }
+    _notifySafely();
+  }
+
+  Future<int> importDesktopContinuation(
+    OxDesktopHandoff handoff, {
+    bool acceptGap = false,
+    bool automatic = false,
+  }) async {
+    final target = handoff.target;
+    final config = _desktopConfig(target);
+    final page = handoff.page;
+    final key = '${_desktopKey(target)}/${page.bridge}';
+    final session = activeSession;
+    if (automatic && session._desktopSync != key) return 0;
+    if (!page.supportsSync || page.nextAfter <= page.after) return 0;
+    if (page.hasGap && !acceptGap) {
+      throw OxHarnessException('主机已清理部分旧轮次，请确认接收剩余记录。');
+    }
+    if (_activeOperationToken != null || isCompacting || _desktopSaving) {
+      throw OxHarnessException('请在当前操作结束后同步。');
+    }
+    _desktopSaving = true;
+    try {
+      final list = _sessionMessages[target.owner]!;
+      final previousKey = session._desktopReceipt;
+      final previousSeq = session._desktopThrough;
+      final seenThrough = previousKey == key ? previousSeq : 0;
+      if (seenThrough > page.nextAfter) return 0;
+      final ids = {for (final row in list) row.id};
+      final added = <OxChatMessage>[];
+      final digests = <String, String>{};
+      int count = 0;
+      for (final turn in page.turns) {
+        if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
+        final prefix =
+            'desktop_${OxHarnessDigest.sha256Hex(jsonEncode([key, turn.turnId]))}';
+        var addedTurn = false;
+        for (final user in [true, false]) {
+          final text = user ? turn.userText : turn.assistantText;
+          if (text.trim().isEmpty) continue;
+          final role = user ? 'user' : 'assistant';
+          final id = '${prefix}_$role';
+          final digest = OxHarnessHistoryRow(
+            id: id,
+            role: role,
+            content: text,
+          ).digest;
+          digests[id] = digest;
+          if (ids.contains(id) || turn.seq <= seenThrough) continue;
+          final at = user ? turn.createdAtMs : turn.finishedAtMs!;
+          final date = DateTime.fromMillisecondsSinceEpoch(at);
+          final label =
+              '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+          final message =
+              OxChatMessage(
+                  id: id,
+                  isUser: user,
+                  text: text,
+                  rawMarkdown: text,
+                  createdAtMs: at,
+                  timestampLabel: label,
+                  turnId: '${prefix}_user',
+                  backend: target.harness,
+                  nativeSession: target.native,
+                  remoteOrigin: OxAppProviders.harnessEndpointOrigin(
+                    target.endpoint,
+                  )!,
+                  fromTranscript: true,
+                  transcriptAuthor: user ? '电脑终端' : null,
+                )
+                .._desktopSource = (
+                  owner: target.owner,
+                  binding: target.binding,
+                  bridge: page.bridge,
+                  digest: digest,
+                );
+          added.add(message);
+          ids.add(id);
+          addedTurn = true;
+        }
+        if (addedTurn) count++;
+      }
+      for (final row in added) {
+        final later = list.indexWhere(
+          (old) => old.createdAtMs ~/ 1000 > row.createdAtMs ~/ 1000,
+        );
+        list.insert(later < 0 ? list.length : later, row);
+      }
+      session._desktopReceipt = key;
+      session._desktopThrough = page.nextAfter > seenThrough
+          ? page.nextAfter
+          : seenThrough;
+      if (!_persistSafely()) {
+        list.removeWhere(added.toSet().contains);
+        session._desktopReceipt = previousKey;
+        session._desktopThrough = previousSeq;
+        throw OxHarnessException('无法保存电脑消息，请重试。');
+      }
+      await _harnessService.acknowledgeContinuations(
+        config,
+        target.owner,
+        page: page,
+        rows: digests,
+      );
+      return count;
+    } finally {
+      _desktopSaving = false;
+      _notifySafely();
+    }
+  }
+}

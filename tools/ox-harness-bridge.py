@@ -6,6 +6,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
     GET    /v1/backends                 installed CLI identifiers from PATH
     POST   /v1/backends/<id>/models     project model catalog for {cwd}
+    GET    /v1/sessions/<id>/continuations?after=N  explicitly handed-off terminal turns
     GET    /v1/health                   optional X-Ox-Health-Harness selects one backend
     POST   /v1/sessions                 {harness, cwd, model, agent, system}
     GET    /v1/sessions/<id>
@@ -2593,6 +2594,177 @@ def watch_event(line: bytes) -> bytes:
     return (json.dumps(public_turn_event(json.loads(line)), ensure_ascii=False) + "\n").encode()
 
 
+class Continuations:
+    """Explicit terminal handoffs. Event streams continue to use TurnReplay."""
+    text_limit = 512 * 1024
+    page_bytes = 2 * 1024 * 1024
+    keep_per_session = 32
+    keep_seconds = 7 * 86400
+    total_bytes = 32 * 1024 * 1024
+    total_rows = 512
+
+    def __init__(self, root):
+        self.path = root / "continuations.sqlite3"
+        self.lock = threading.RLock()
+        self.db = None
+        self.closed = False
+        self.pending_finishes = {}
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.db is not None:
+                self.db.close()
+                self.db = None
+
+    @staticmethod
+    def wire_size(value):
+        return len(json.dumps(value, ensure_ascii=False).encode())
+
+    @contextmanager
+    def connection(self, create=False):
+        with self.lock:
+            if self.closed:
+                raise SessionOperationError(503, "continuations_unavailable", "Host is stopping")
+            if self.db is None and not create and not self.path.exists():
+                yield None
+                return
+            try:
+                import sqlite3
+            except ImportError:
+                raise SessionOperationError(503, "continuations_unavailable", "Python SQLite support is unavailable")
+            try:
+                if self.db is None:
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+                    except FileExistsError:
+                        pass
+                    else:
+                        os.close(fd)
+                    db = sqlite3.connect(self.path, timeout=0.25, check_same_thread=False)
+                    try:
+                        db.row_factory = sqlite3.Row
+                        db.execute("PRAGMA locking_mode = EXCLUSIVE")
+                        db.execute("PRAGMA secure_delete = ON")
+                        db.execute("CREATE TABLE IF NOT EXISTS cursors (sid TEXT PRIMARY KEY, head INTEGER NOT NULL)")
+                        db.execute("""CREATE TABLE IF NOT EXISTS turns (
+                            sid TEXT NOT NULL, seq INTEGER NOT NULL, turn_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+                            status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
+                            user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
+                            PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
+                        db.execute("UPDATE turns SET status='interrupted', finished_at=MAX(created_at,?) WHERE status='running'",
+                                   (int(time.time()),))
+                        db.commit()
+                    except BaseException:
+                        db.close()
+                        raise
+                    self.db = db
+                with self.db:
+                    for (sid, turn_id), (status, answer, ended, size) in self.pending_finishes.items():
+                        self.db.execute("""UPDATE turns SET status=?, finished_at=MAX(created_at,?), assistant_text=?,
+                                           bytes=bytes+? WHERE sid=? AND turn_id=? AND status='running'""",
+                                        (status, ended, answer, size, sid, turn_id))
+                    yield self.db
+                self.pending_finishes.clear()
+            except (OSError, sqlite3.Error):
+                raise SessionOperationError(503, "continuations_unavailable", "Host cannot access terminal history") from None
+
+    @staticmethod
+    def head(db, sid):
+        row = db.execute("SELECT head FROM cursors WHERE sid=?", (sid,)).fetchone() if db is not None else None
+        return row["head"] if row else 0
+
+    def prune(self, db):
+        db.execute("""DELETE FROM turns WHERE finished_at IS NOT NULL AND seq <=
+                    (SELECT MAX(old.seq) FROM turns AS old WHERE old.sid=turns.sid AND old.finished_at < ?)""",
+                   (int(time.time()) - self.keep_seconds,))
+        db.execute("""DELETE FROM turns WHERE finished_at IS NOT NULL AND seq <=
+                    (SELECT head FROM cursors WHERE sid=turns.sid) - ?""", (self.keep_per_session,))
+        count, size = db.execute("SELECT COUNT(*), COALESCE(SUM(bytes),0) FROM turns").fetchone()
+        if count > self.total_rows or size > self.total_bytes:
+            for row in db.execute("""SELECT rowid, bytes FROM turns WHERE finished_at IS NOT NULL
+                                     ORDER BY rowid""").fetchall():
+                db.execute("DELETE FROM turns WHERE rowid=?", (row["rowid"],))
+                count -= 1
+                size -= row["bytes"]
+                if count <= self.total_rows and size <= self.total_bytes:
+                    break
+
+    def page(self, sess, after):
+        with self.connection() as db:
+            head = self.head(db, sess.id)
+            if after > head:
+                raise SessionOperationError(409, "invalid_cursor", "continuation cursor is ahead of the session")
+            retained = head
+            if db is not None:
+                self.prune(db)
+                first = db.execute("SELECT MIN(seq) FROM turns WHERE sid=?", (sess.id,)).fetchone()[0]
+                if first is not None:
+                    retained = first - 1
+            cursor = max(after, retained)
+            items, size = [], 0
+            if db is not None:
+                rows = db.execute("""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text
+                                     FROM turns WHERE sid=? AND seq>? ORDER BY seq LIMIT 9""", (sess.id, cursor))
+                for row in rows:
+                    record = dict(row)
+                    encoded = self.wire_size(record)
+                    if len(items) == 8 or size + encoded > self.page_bytes - 1024:
+                        break
+                    items.append(record)
+                    size += encoded
+                    if row["status"] == "running":
+                        break
+                    cursor = row["seq"]
+            return {"ok": True, "session_id": sess.id, "harness": sess.harness, "retained_after": retained,
+                    "next_after": cursor, "has_more": bool(items and items[-1]["seq"] < head),
+                    "continuations": items}
+
+    def reserve(self, sid, after, turn_id, fingerprint, text):
+        with self.connection(create=True) as db:
+            self.prune(db)
+            if self.head(db, sid) != after:
+                raise SessionOperationError(409, "continuation_changed", "terminal history changed; review the session")
+            seq = after + 1
+            db.execute("INSERT OR REPLACE INTO cursors(sid, head) VALUES(?,?)", (sid, seq))
+            db.execute("""INSERT INTO turns VALUES(?,?,?,?,'running',?,NULL,?,'',?)""",
+                       (sid, seq, turn_id, fingerprint, int(time.time()), text, self.wire_size(text)))
+            self.prune(db)
+
+    def existing(self, sid, turn_id):
+        with self.connection() as db:
+            if db is None:
+                return None
+            row = db.execute("SELECT request_hash FROM turns WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone()
+            return row["request_hash"] if row else None
+
+    def finish(self, sid, turn_id, status, answer=""):
+        if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
+            status, answer = "overflow", ""
+        with self.lock:
+            self.pending_finishes[(sid, turn_id)] = (status, answer, int(time.time()), self.wire_size(answer))
+            with self.connection() as db:
+                self.prune(db)
+
+    @contextmanager
+    def removing(self, sid):
+        with self.connection() as db:
+            if db is not None:
+                db.execute("DELETE FROM turns WHERE sid=?", (sid,))
+                db.execute("DELETE FROM cursors WHERE sid=?", (sid,))
+            yield
+
+    def sweep(self, registry):
+        with self.connection() as db:
+            if db is not None:
+                for (sid,) in db.execute("SELECT sid FROM cursors").fetchall():
+                    if registry.get(sid) is None:
+                        db.execute("DELETE FROM turns WHERE sid=?", (sid,))
+                        db.execute("DELETE FROM cursors WHERE sid=?", (sid,))
+                self.prune(db)
+
+
 class TurnReplay:
     retention = 60
     disconnect_grace = 30
@@ -2707,8 +2879,37 @@ class Bridge:
         self.permission_receipts = {}
         self.replay_lock = threading.Lock()
         self.replays = {}
+        self.continuations = Continuations(Path(args.state_dir))
+        self.sync_submissions = threading.Lock()
 
-    def start_replay(self, sid, body):
+    def start_continuation(self, sid, body):
+        if self.registry.get(sid) is None:
+            raise SessionOperationError(404, "session_not_found", "session not found")
+        text, turn_id, after = body.get("text"), body.get("turn_id"), body.get("after")
+        if (not isinstance(text, str) or not text.strip() or not isinstance(turn_id, str)
+                or not re.fullmatch(r"[a-f0-9]{32}", turn_id) or type(after) is not int or not 0 <= after < 10**12
+                or set(body) - {"text", "turn_id", "after", "attachments", "interactive_permissions", "resume_event_stream"}):
+            raise ValueError("invalid terminal submission")
+        attachments = body.get("attachments", [])
+        if (not isinstance(attachments, list) or len(attachments) > MAX_UPLOAD_COUNT or
+                any(not isinstance(item, dict) or set(item) != {"id"} or not isinstance(item["id"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", item["id"]) for item in attachments)):
+            raise ValueError("invalid terminal attachment references")
+        if self.continuations.wire_size(text) > self.continuations.text_limit:
+            raise SessionOperationError(413, "continuation_too_large", "terminal input exceeds the handoff limit")
+        fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        with self.sync_submissions:
+            existing = self.continuations.existing(sid, turn_id)
+            if existing is not None:
+                if existing != fingerprint:
+                    raise SessionOperationError(409, "continuation_conflict", "this submission ID has different input")
+                replay = self.replay(sid, turn_id)
+                if replay is None:
+                    raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
+                return replay
+            return self.start_replay(sid, body, (turn_id, after, fingerprint))
+
+    def start_replay(self, sid, body, sync=None):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
@@ -2725,15 +2926,23 @@ class Bridge:
                                                     "too many active turns")
                     self.replays.pop(finished[0]).revoke_watch()
                 replay = TurnReplay()
+                if sync is not None:
+                    turn_id, after, fingerprint = sync
+                    if (sid, turn_id) in self.replays:
+                        raise SessionOperationError(409, "continuation_conflict", "turn ID already in use")
+                    self.continuations.reserve(sid, after, turn_id, fingerprint, body["text"])
+                    replay.id = turn_id
                 key = (sid, replay.id)
                 self.replays[key] = replay
                 worker = threading.Thread(target=self._run_replay,
-                                          args=(operation, sess, body, replay),
+                                          args=(operation, sess, body, replay, sync is not None),
                                           daemon=True)
                 try:
                     worker.start()
                 except Exception:
                     del self.replays[key]
+                    if sync is not None:
+                        self.continuations.finish(sid, replay.id, "failed")
                     raise
         except BaseException:
             operation.__exit__(*sys.exc_info())
@@ -2779,9 +2988,12 @@ class Bridge:
                     return replay
         raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
 
-    def _run_replay(self, operation, sess, body, replay):
+    def _run_replay(self, operation, sess, body, replay, sync=False):
         terminal = {"type": "error", "session_id": sess.id,
                     "message": "turn ended before reporting a result"}
+        text_buffer = bytearray()
+        text_overflow = False
+        interrupted = False
         try:
             with closing(self.run_turn(sess, body, on_idle=replay.check_running)) as events:
                 for event in events:
@@ -2789,12 +3001,31 @@ class Bridge:
                     if event["type"] in ("done", "error"):
                         terminal = event
                         break
+                    if sync and not text_overflow and event["type"] == "text" and isinstance(event.get("text"), str):
+                        chunk = event["text"].encode()
+                        if len(text_buffer) + len(chunk) <= self.continuations.text_limit:
+                            text_buffer.extend(chunk)
+                        else:
+                            text_overflow = True
+                            text_buffer.clear()
                     replay.publish(event)
         except ClientDisconnected:
             terminal["message"] = "turn stopped"
+            interrupted = True
         except Exception as exc:
             terminal["message"] = f"{type(exc).__name__}: {exc}"
         finally:
+            if sync:
+                if terminal["type"] == "done":
+                    answer = terminal.get("text") or text_buffer.decode()
+                    status = "overflow" if not answer and text_overflow else "completed"
+                else:
+                    status = "stopped" if replay.cancelled else "interrupted" if interrupted else "failed"
+                    answer = ""
+                try:
+                    self.continuations.finish(sess.id, replay.id, status, answer)
+                except SessionOperationError:
+                    terminal = {"type": "error", "session_id": sess.id, "message": "Host could not save the terminal handoff"}
             operation.__exit__(None, None, None)
             with replay.changed:
                 replay.publish(terminal)
@@ -3575,7 +3806,35 @@ def terminal_approval(uri, token, sid, event, input_stream, status):
                 raise
 
 
-def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=()):
+def terminal_sync_head(uri, token, sid, prompt):
+    if Continuations.wire_size(prompt) > Continuations.text_limit:
+        raise ValueError("--sync 消息超过 512 KiB，未发送")
+    with terminal_request(uri, token, "HEAD", f"/v1/sessions/{sid}/continuations") as response:
+        if response.status in (404, 405, 501):
+            raise ValueError("Host 未提供本次会话的终端接续，请核对会话 ID 和 Host 版本")
+        check_chat_response(response, 200)
+        head = response.getheader("X-Ox-Continuation-Seq", "")
+        if not re.fullmatch(r"[0-9]{1,12}", head):
+            raise ValueError("Host 未确认支持终端接续，消息尚未发送")
+        return int(head)
+
+
+def terminal_sync_result(uri, token, sid, turn_id, after, reply):
+    with terminal_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after={after}") as response:
+        check_chat_response(response, 200)
+        page = terminal_receipt(response, Continuations.page_bytes)
+    if page.get("session_id") == sid and isinstance(page.get("continuations"), list):
+        for row in page["continuations"]:
+            if isinstance(row, dict) and row.get("turn_id") == turn_id and row.get("seq") == after + 1:
+                if row.get("status") == "completed" and isinstance(row.get("assistant_text"), str):
+                    reply.write({"type": "done", "text": row["assistant_text"]})
+                    return
+                break
+    raise ValueError("本轮已由 Host 接收，完整事件无法重放，请核对原会话")
+
+
+def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=(), sync_after=None):
+    sync_id = uuid.uuid4().hex if sync_after is not None else None
     route = f"/v1/sessions/{sid}/turns"
     turn = None
     cursor = retries = 0
@@ -3588,14 +3847,21 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 }
                 if attachments:
                     body["attachments"] = attachments
-                request = terminal_request(uri, token, "POST", route, body)
+                submission = route
+                if sync_id:
+                    body.update(turn_id=sync_id, after=sync_after)
+                    submission = f"/v1/sessions/{sid}/continuations"
+                request = terminal_request(uri, token, "POST", submission, body)
             else:
                 request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}")
             try:
                 with request as response:
+                    if sync_id and (response.status == 410 or (turn and response.status in (404, 409))):
+                        return terminal_sync_result(uri, token, sid, sync_id, sync_after, reply)
                     check_chat_response(response, 200)
                     received = response.getheader("X-Ox-Turn-Id", "")
-                    if not re.fullmatch(r"[0-9a-f]{32}", received) or (turn and turn != received):
+                    if (not re.fullmatch(r"[0-9a-f]{32}", received) or (turn and turn != received)
+                            or (sync_id and received != sync_id)):
                         raise ValueError("主机未确认轮次，请检查原会话")
                     if turn is None:
                         turn = received
@@ -3624,7 +3890,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             except BrokenPipeError:
                 raise
             except (OSError, http.client.HTTPException):
-                if not turn:
+                if not turn and not sync_id:
                     raise ValueError("主机未确认收件，请核对原会话后再发送") from None
             retries += 1
             if retries > 3:
@@ -3677,11 +3943,12 @@ def chat_from_terminal(args, token, input_stream, output, status):
                     if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
                         raise ValueError("主机未返回可接续的会话")
                     print(f"会话 {sid}", file=status, flush=True)
+                after = terminal_sync_head(uri, token, sid, prompt) if args.sync else None
                 files = upload_terminal_attachments(uri, token, sid, staged) if staged else []
             pending_files = ()
             if files:
                 print(f"主机已确认 {len(files)} 个附件", file=status, flush=True)
-            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files)
+            terminal_chat_turn(uri, token, sid, prompt, args.share, input_stream, output, status, files, after)
         if not interactive:
             return
 
@@ -3736,8 +4003,48 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return m.group(1)
 
+    def do_HEAD(self):
+        matched = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", self.path)
+        if matched is None:
+            self.send_error(501, "Unsupported method ('HEAD')")
+            return
+        if not self.authorized():
+            code, head = 401, None
+        elif self.bridge.registry.get(matched[1]) is None:
+            code, head = 404, None
+        else:
+            try:
+                with self.bridge.continuations.connection() as db:
+                    head = self.bridge.continuations.head(db, matched[1])
+                code = 200
+            except SessionOperationError as error:
+                code, head = error.status, None
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        if head is not None:
+            self.send_header("X-Ox-Continuation-Seq", str(head))
+        self.end_headers()
+
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", url.path)
+        if sync:
+            if not self.authorized():
+                self.send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            sess = self.bridge.registry.get(sync[1])
+            after = re.fullmatch(r"after=([0-9]{1,12})", url.query or "after=0")
+            if sess is None:
+                self.send_json(404, {"ok": False, "error": "session not found"})
+            elif not after:
+                self.send_json(400, {"ok": False, "error": "invalid continuation cursor"})
+            else:
+                try:
+                    self.send_json(200, self.bridge.continuations.page(sess, int(after[1])))
+                except SessionOperationError as error:
+                    self.send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
+            return
         turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", url.path)
         if turn:
             if not self.authorized():
@@ -3848,6 +4155,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
+            sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", self.path)
+            if sync:
+                body = self.read_body(3 * Continuations.text_limit + 64 * 1024)
+                replay = self.bridge.start_continuation(sync[1], body)
+                self.stream_replay(replay, 0)
+                return
             watch = WATCH_PATH.fullmatch(self.path)
             if watch:
                 self.read_body(1024)
@@ -4027,7 +4340,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with self.bridge.session_operation(sid):
-                self.bridge.registry.delete(sid)
+                with self.bridge.continuations.removing(sid):
+                    self.bridge.registry.delete(sid)
             with self.bridge.replay_lock:
                 for (owner, _), replay in self.bridge.replays.items():
                     if owner == sid:
@@ -4045,6 +4359,20 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     def __init__(self, addr, bridge: Bridge):
         super().__init__(addr, Handler)
         self.bridge = bridge
+
+        self.next_history_cleanup = time.monotonic() + 60
+
+    def service_actions(self):
+        if time.monotonic() >= self.next_history_cleanup:
+            self.next_history_cleanup = time.monotonic() + 60
+            try:
+                self.bridge.continuations.sweep(self.bridge.registry)
+            except SessionOperationError:
+                log("terminal history cleanup unavailable")
+
+    def server_close(self):
+        super().server_close()
+        self.bridge.continuations.close()
 
 
 @contextmanager
@@ -4110,6 +4438,7 @@ def parse_args(argv=None):
     mode.add_argument("--chat", metavar="URL", help="send a prompt through the host or chat interactively")
     parser.add_argument("--harness", choices=[name for name in HARNESSES if name != "generic"], help="backend for a new terminal chat")
     parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
+    parser.add_argument("--sync", action="store_true", help="hand off this terminal chat's submitted turns to its Ox session")
     parser.add_argument("--share", action="store_true", help="print a viewing code for each terminal chat turn")
     parser.add_argument("--attach", metavar="PATH", action="append", default=[],
                         help="attach a local file to the first submitted prompt (repeatable)")
@@ -4142,10 +4471,10 @@ def parse_args(argv=None):
     elif args.list_models:
         if args.harness not in ("codex", "opencode", "pi"):
             parser.error("--list-models requires --harness codex, opencode or pi")
-        if args.resume or args.model or args.share or args.attach:
+        if args.resume or args.model or args.share or args.sync or args.attach:
             parser.error("--list-models accepts a backend and an optional working directory")
-    elif args.harness or args.resume or args.model or args.share or args.attach:
-        parser.error("--harness, --resume, --model, --share and --attach require --chat")
+    elif args.harness or args.resume or args.model or args.share or args.sync or args.attach:
+        parser.error("--harness, --resume, --model, --share, --sync and --attach require --chat")
     else:
         args.workdir = str(Path(args.workdir or Path.home() / "orionekox-harness").expanduser())
     if not args.allow_root:

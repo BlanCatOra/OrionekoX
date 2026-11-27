@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'harness_attachment.dart';
+import 'harness_continuations.dart';
 import 'harness_sessions.dart';
 import 'harness_transport.dart';
 import 'harness_types.dart';
@@ -177,6 +179,59 @@ class OxHarnessService {
     final conversation = await _sessions.read(owner, config);
     return conversation.nativeSession;
   }
+
+  Future<OxHarnessContinuationPage> readContinuations(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required String expectedNative,
+    OxHarnessCall? call,
+  }) async {
+    try {
+      call?.throwIfCancelled();
+      final record = await _sessions.read(owner, config);
+      final bridge = record.bridge, after = record.continuationAfter;
+      if (owner.isEmpty ||
+          !config.isConfigured ||
+          expectedNative.trim().isEmpty ||
+          expectedNative != record.nativeSession ||
+          bridge.length != 20 ||
+          !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
+        throw OxHarnessException('当前对话没有匹配的电脑会话。');
+      }
+      final page = await _transport.readContinuationPage(
+        config,
+        owner,
+        bridge: bridge,
+        nativeSession: expectedNative,
+        after: after,
+        call: call,
+      );
+      final current = await _sessions.read(owner, config);
+      call?.throwIfCancelled();
+      if (current.bridge != bridge ||
+          current.nativeSession != expectedNative ||
+          current.continuationAfter != after) {
+        throw OxHarnessException('电脑接续记录已更新，请重新读取。');
+      }
+      return page;
+    } on FormatException {
+      throw OxHarnessException('主机返回的电脑接续记录格式无效。');
+    } on TypeError {
+      throw OxHarnessException('主机返回的电脑会话字段无效。');
+    } on TimeoutException {
+      throw OxHarnessException('读取电脑接续记录超时，请重试。');
+    } on IOException {
+      throw OxHarnessException('无法读取电脑会话，请检查主机连接。');
+    }
+  }
+
+  Future<void> acknowledgeContinuations(
+    OxHarnessConnectionConfig config,
+    String owner, {
+    required OxHarnessContinuationPage page,
+    required Map<String, String> rows,
+  }) =>
+      _sessions.acknowledgeContinuations(config, owner, page: page, rows: rows);
 
   /// 发起一轮请求。
   OxHarnessTurnHandle turn({
