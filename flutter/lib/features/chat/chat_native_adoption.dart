@@ -150,8 +150,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       document: chosen,
       verify: (call) async {
         requireSource(call);
-        if (config.harness == 'pi') {
-          // Pi 的预览直接读取 Host 已保存的分支。
+        if (oxReadOnlyNativeClis.contains(config.harness)) {
           final fresh = await previewNativeConversation(
             agentId,
             preview.entry,

@@ -197,8 +197,11 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 
+const oxReadOnlyNativeClis = {'pi', 'claude'};
+
 /// 可按工作目录浏览已有会话的原生 CLI。
 const oxBrowsableNativeClis = <String, String>{
+  'claude': 'Claude Code',
   'agy': 'AGY',
   'codex': 'Codex',
   'opencode': 'OpenCode',

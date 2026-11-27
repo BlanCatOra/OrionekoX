@@ -76,6 +76,7 @@ String oxNativeSessionNotice(Object? code, String harness) => switch (code) {
   'native_already_bound' => '这条 CLI 会话已经关联其他 Host 会话。',
   'native_store_unavailable' => '主机暂时无法保存会话，请重试。',
   'native_busy' => '电脑正在处理会话，请稍后重试。',
+  'sdk_required' || 'native_sdk_required' => '请在运行 Ox Host 的 Python 环境安装或更新 claude-agent-sdk。',
   'native_history_empty' => '这条 CLI 会话还没有可读取的消息。',
   'native_history_limit' || 'native_list_limit' => '会话记录超出主机可读取的范围。',
   'native_timeout' => 'CLI 响应超时，请重试。',

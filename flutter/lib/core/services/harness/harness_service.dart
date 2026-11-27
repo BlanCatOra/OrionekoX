@@ -142,7 +142,7 @@ class OxHarnessService {
 
   Future<OxHarnessTerminalSettings> adoptNativeSession(OxHarnessConnectionConfig config,
       OxNativeSessionPreview preview, {required String agentId, required OxHarnessCall call}) async {
-    if (!preview.canAdopt || config.harness == 'pi') throw OxHarnessException('这条电脑会话仅供阅读。');
+    if (!preview.canAdopt || oxReadOnlyNativeClis.contains(config.harness)) throw OxHarnessException('这条电脑会话仅供阅读。');
     if (!preview.belongsTo(agentId, config)) throw OxHarnessException('连接已改变，请重新预览。');
     final data = await _transport.nativeSessionRequest(config, 'adopt',
         {'cwd': preview.cwd, 'selection': preview.entry.selection, 'receipt': preview.receipt}, call: call);

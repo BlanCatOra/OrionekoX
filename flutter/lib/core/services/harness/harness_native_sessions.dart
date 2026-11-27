@@ -121,7 +121,7 @@ OxNativeSessionPreview oxParseNativePreview(
   }
   return OxNativeSessionPreview(
     entry: entry,
-    canAdopt: config.harness != 'pi' && data['adopt'] != false,
+    canAdopt: !oxReadOnlyNativeClis.contains(config.harness) && data['adopt'] != false,
     cwd: cwd,
     title: title,
     model: model,

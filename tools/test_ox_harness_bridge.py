@@ -2465,6 +2465,67 @@ print('  - sample-fast')"""
                 self.assertEqual(denied.exception.code, "native_workspace_denied")
         self.assertEqual(methods, ["GET", "GET"])
 
+    def test_claude_read_only_library_requires_optional_sdk(self):
+        with mock.patch.object(bridge.shutil, "which", return_value="claude"), mock.patch.object(bridge, "claude_history_sdk", return_value=None):
+            cap = self.native_request(self.tmp.name, "capabilities", backend="claude")
+            self.assertEqual((cap["state"], cap["list"], cap["load"], cap["adopt"]), ("sdk_required", False, False, False))
+            self.assertEqual(self.native_request(self.tmp.name, "list", backend="claude", status=409)["code"], "native_sdk_required")
+
+    def test_claude_read_only_library_isolates_project_and_verifies_snapshot(self):
+        import types
+        import uuid
+        native = "790cd03a-5f22-4aad-9e5f-237cf09ae0ea"
+        q, a, hidden, tool = [str(uuid.uuid4()) for _ in range(4)]
+        async def read_messages(store, sid, *, directory):
+            self.assertEqual(sid, native)
+            self.assertIsNone(await store.load({"project_key": "foreign", "session_id": sid}))
+            items = await store.load({"project_key": "shared-encoding", "session_id": sid})
+            return [types.SimpleNamespace(type=m["type"], uuid=m["uuid"], session_id=sid,
+                                          parent_tool_use_id=None, message=m["message"]) for m in items]
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": temp}), \
+                mock.patch.object(bridge.shutil, "which", return_value="claude"), mock.patch.object(
+                    bridge, "claude_history_sdk", return_value=(lambda _: "shared-encoding", read_messages)):
+            root = Path(temp)
+            cwd, other = root / "fern-bed", root / "fern" / "bed"
+            cwd.mkdir()
+            other.mkdir(parents=True)
+            folder = root / "projects" / "shared-encoding"
+            folder.mkdir(parents=True)
+            path = folder / (native + ".jsonl")
+            def message(key, parent, role, content):
+                return {"type": role, "cwd": str(cwd), "sessionId": native, "parentUuid": parent, "uuid": key,
+                        "message": {"role": role, "content": content}}
+            events = [message(q, None, "user", "Atlas"), message(a, q, "assistant", [
+                        {"type": "thinking", "thinking": "internal"}, {"type": "text", "text": "North."}]),
+                      dict(message(hidden, a, "user", "Compressed detail"), isCompactSummary=True),
+                      message(tool, hidden, "user", [{"type": "tool_result", "content": "Private result"}])]
+            def write():
+                path.write_text("".join(json.dumps(s) + "\n" for s in events))
+            write()
+            def req(room, action, **kwargs):
+                return self.native_request(room, action, backend="claude", **kwargs)
+            count = self.bridge.registry.count()
+            self.assertEqual(req(other, "list")["sessions"], [])
+            row, = req(cwd, "list")["sessions"]
+            self.assertEqual(row["title"], "Atlas")
+            handle = {"selection": row["selection"]}
+            preview = req(cwd, "preview", **handle)
+            self.assertIs(preview["adopt"], False)
+            self.assertEqual(preview["messages"], [{"role": "user", "text": "Atlas"}, {"role": "assistant", "text": "North."}])
+            self.assertEqual(req(cwd, "adopt", status=409, receipt=preview["receipt"], **handle)["code"], "native_read_only")
+            self.assertEqual(self.bridge.registry.count(), count)
+            events[1]["cwd"] = str(other)
+            write()
+            self.assertEqual(req(cwd, "list")["sessions"], [])
+            self.assertEqual(req(cwd, "preview", status=409, **handle)["code"], "native_selection_changed")
+            events[1]["cwd"] = str(cwd)
+            events[1]["parentUuid"] = str(uuid.uuid4())
+            write()
+            self.assertEqual(req(cwd, "list")["sessions"], [])
+            path.unlink()
+            path.symlink_to(root / "missing")
+            self.assertEqual(req(cwd, "list")["sessions"], [])
+
     def test_pi_workspace_reads_only_saved_branch_and_never_binds(self):
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
                 os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):

@@ -33,6 +33,7 @@ LAN discovery requires zeroconf and an explicit --host IPv4 address.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import functools
 import hmac
@@ -66,7 +67,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.27"
+BRIDGE_VERSION = "0.61.28"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -3143,8 +3144,8 @@ def pi_workspace_directory(cwd):
 
 
 @contextmanager
-def pi_session_file(path):
-    # Use only regular files in Pi's own session store, including when a file is replaced mid-read.
+def native_transcript_file(path):
+    # Use only regular files in the CLI's own session store, including when a file is replaced mid-read.
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode) or path.resolve() != path:
         raise FileNotFoundError()
@@ -3197,7 +3198,7 @@ class PiWorkspaceHistory:
                     continue
                 path = Path(item.path)
                 try:
-                    with pi_session_file(path) as (source, info):
+                    with native_transcript_file(path) as (source, info):
                         header = pi_header(source, cwd)
                     if header:
                         native = header["id"]
@@ -3229,7 +3230,7 @@ def pi_file_preview(cwd, row, path, original):
     native = row["native_session"]
     changed = SessionOperationError(409, "native_selection_changed", "the Pi session changed, refresh it")
     try:
-        with pi_session_file(path) as (source, info):
+        with native_transcript_file(path) as (source, info):
             header = pi_header(source, cwd)
             if not header or header["id"] != native or not os.path.samestat(info, original):
                 raise changed
@@ -3302,7 +3303,172 @@ def pi_catalog_label(cwd, native, path, info, mtime_ns):
     return ""
 
 
+CLAUDE_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+NATIVE_READ_ONLY = {"pi", "claude"}
+
+
+def claude_history_sdk():
+    try:
+        from claude_agent_sdk import get_session_messages_from_store, project_key_for_directory
+    except ImportError:
+        return None
+    return project_key_for_directory, get_session_messages_from_store
+
+
+def claude_visible_text(message):
+    if message.get("model") == "<synthetic>":
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or any(not isinstance(b, dict) for b in content):
+        raise ValueError("invalid Claude message")
+    if any(b.get("type") == "tool_result" for b in content):
+        return ""
+    return pi_content_text(message)
+
+
+class ClaudeReadSnapshot:
+    """A read-only SessionStore view of one verified, immutable transcript."""
+    def __init__(self, project, native, entries):
+        self.key = {"project_key": project, "session_id": native}
+        self.entries = entries
+
+    async def load(self, key):
+        return self.entries if key == self.key else None
+
+
+def claude_scoped_snapshot(cwd, native, path, stamp):
+    changed = SessionOperationError(409, "native_selection_changed", "the Claude transcript has changed")
+    nodes, ids, hidden = [], set(), set()
+    title = ""
+    try:
+        with native_transcript_file(path) as (source, info):
+            if (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns) != stamp:
+                raise changed
+            if info.st_size > 16 * 1024 * 1024:
+                raise SessionOperationError(422, "native_history_limit", "the Claude transcript exceeds the read limit")
+            raw = source.read(info.st_size)
+            end = os.fstat(source.fileno())
+            if not os.path.samestat(info, path.lstat()) or (end.st_mtime_ns, end.st_size, end.st_ctime_ns) != stamp[2:]:
+                raise changed
+    except FileNotFoundError:
+        raise changed
+    for index, line in enumerate(io.BytesIO(raw)):
+        if index >= 100000:
+            raise SessionOperationError(422, "native_history_limit", "too many Claude session entries")
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        kind = entry["type"]
+        if kind == "custom-title" and entry.get("sessionId") == native:
+            title = native_catalog_title(entry.get("customTitle"))
+        if "parentUuid" not in entry or entry.get("isSidechain") is True or entry.get("teamName"):
+            continue
+        uid = entry.get("uuid")
+        if (entry.get("cwd") != cwd or entry.get("sessionId") != native or not isinstance(uid, str)
+                or not CLAUDE_UUID.fullmatch(uid) or uid in ids):
+            raise changed
+        parent = entry["parentUuid"]
+        if parent is not None and (not isinstance(parent, str) or parent not in ids):
+            raise changed
+        ids.add(uid)
+        nodes.append(entry)
+        if entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isApiErrorMessage"):
+            hidden.add(uid)
+        if kind in ("user", "assistant"):
+            msg = entry["message"]
+            if msg.get("role") != kind:
+                raise changed
+    if not nodes:
+        raise changed
+    return nodes, hidden, title
+
+
+@functools.lru_cache(maxsize=512)
+def claude_catalog_label(cwd, project, read_messages, native, path, stamp):
+    try:
+        return claude_file_preview(cwd, project, read_messages, native, path, stamp, title_only=True)
+    except (SessionOperationError, OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError):
+        return None
+
+
+class ClaudeWorkspaceHistory:
+    def __init__(self, cwd, sdk):
+        self.cwd = cwd
+        make_key, self.read_messages = sdk
+        self.project = make_key(cwd)
+        folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser().resolve()
+        folder = folder / "projects" / self.project
+        self.files = {}
+        if folder.exists():
+            if folder.resolve() != folder:
+                raise ValueError("unavailable Claude session directory")
+            with os.scandir(folder) as entries:
+                for index, item in enumerate(entries):
+                    if index >= 4096:
+                        raise SessionOperationError(422, "native_list_limit", "too many Claude session files")
+                    native = item.name.removesuffix(".jsonl")
+                    if not item.name.endswith(".jsonl") or not CLAUDE_UUID.fullmatch(native) or not item.is_file(follow_symlinks=False):
+                        continue
+                    try:
+                        st = item.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    self.files[native] = (Path(item.path), (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns))
+        self.ordered = sorted(self.files, key=lambda k: (-self.files[k][1][2], k))
+
+    def page(self, cursor):
+        if cursor and cursor not in self.files:
+            raise SessionOperationError(409, "native_selection_changed", "the Claude session list changed")
+        start = self.ordered.index(cursor) + 1 if cursor else 0
+        keys = self.ordered[start:start+25]
+        rows = {}
+        for native in keys:
+            path, stamp = self.files[native]
+            title = claude_catalog_label(self.cwd, self.project, self.read_messages, native, path, stamp)
+            if title is not None:
+                updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp[2] // 1_000_000_000))
+                rows[native] = {"native_session": native, "title": title, "updated_at": updated}
+        return rows, keys[-1] if start + len(keys) < len(self.ordered) else ""
+
+    def preview(self, row):
+        native = row["native_session"]
+        return claude_file_preview(self.cwd, self.project, self.read_messages, native, *self.files[native])
+
+
+def claude_file_preview(cwd, project, read_messages, native, path, stamp, *, title_only=False):
+    records, hidden, title = claude_scoped_snapshot(cwd, native, path, stamp)
+    snapshot = ClaudeReadSnapshot(project, native, records)
+    selected = asyncio.run(read_messages(snapshot, native, directory=cwd))
+    messages, total = [], 0
+    visible = False
+    for item in selected:
+        if (item.session_id != native or item.parent_tool_use_id is not None or item.type not in ("user", "assistant")
+                or item.message.get("role") != item.type):
+            raise SessionOperationError(409, "native_selection_changed", "unmatched Claude session message")
+        if item.uuid in hidden:
+            continue
+        text = claude_visible_text(item.message)
+        if text.strip():
+            visible = True
+            if title_only:
+                if title or item.type == "user":
+                    return title or native_catalog_title(text)
+                continue
+            total += len(text.encode())
+            if len(messages) >= 512 or total > 1024 * 1024:
+                raise SessionOperationError(422, "native_history_limit", "this conversation exceeds the preview limit")
+            messages.append({"role": item.type, "text": text})
+    if title_only:
+        return "" if visible else None
+    first = next((m["text"] for m in messages if m["role"] == "user"), "")
+    return native_preview("claude", cwd, {"native_session": native, "title": title or native_catalog_title(first)}, "", messages)
+
+
 def native_list_page(connection, backend, cwd, cursor):
+    if backend == "claude":
+        return connection.page(cursor)
     if backend == "pi":
         return connection.rows(), ""
     if backend == "opencode":
@@ -4309,6 +4475,13 @@ class Bridge:
 
     @contextmanager
     def native_workspace_connection(self, binary, backend, cwd):
+        if backend == "claude":
+            sdk = claude_history_sdk()
+            if sdk is None:
+                yield None, {"state": "sdk_required", "list": False, "load": False, "adopt": False}
+            else:
+                yield ClaudeWorkspaceHistory(cwd, sdk), {"state": "available", "list": True, "load": True, "adopt": False}
+            return
         if backend == "pi":
             yield PiWorkspaceHistory(cwd), {"state": "available", "list": True, "load": True, "adopt": False}
             return
@@ -4339,15 +4512,15 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         binary = None
-        if backend in ACP_COMMANDS or backend in ("codex", "pi"):
+        if backend in ACP_COMMANDS or backend == "codex" or backend in NATIVE_READ_ONLY:
             binary = shutil.which(backend)
             state = "not_installed"
         if not binary:
             if action == "capabilities":
                 return {**public, "state": state, "list": False, "load": False}
             raise SessionOperationError(409, "native_" + state, "workspace-scoped native history is unavailable")
-        if backend == "pi" and action == "adopt":
-            raise SessionOperationError(409, "native_read_only", "Pi workspace history is read-only")
+        if backend in NATIVE_READ_ONLY and action == "adopt":
+            raise SessionOperationError(409, "native_read_only", "this workspace history is read-only")
         selection = None
         if action in ("preview", "adopt"):
             selection = self.native_handles.get(body.get("selection"), "selection", backend, cwd)
@@ -4372,7 +4545,7 @@ class Bridge:
                 row = rows.get(native)
                 if row is None:
                     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
-                if backend == "pi":
+                if backend in NATIVE_READ_ONLY:
                     return {"ok": True, **connection.preview(row), "adopt": False}
                 existing = self.registry.native_binding(backend, cwd, native)
                 with self.native_preview_operation(existing):
