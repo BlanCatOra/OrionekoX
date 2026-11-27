@@ -33,3 +33,10 @@ The Linux runner dynamically links the system libsecret and OpenSSL libcrypto. l
 
 OrionekoX is not affiliated with, endorsed by, or sponsored by Telegram
 Messenger LLP. "Telegram" is a trademark of Telegram Messenger LLP.
+
+## Local memory embeddings
+
+Android bundles Microsoft's ONNX Runtime CPU under the MIT license. The
+native binding uses the public ONNX Runtime C API header. The optional
+BAAI Chinese embedding model is available under MIT and is downloaded
+separately. [Android runtime license and component notices](../flutter/android/app/src/main/assets/licenses/onnxruntime.txt) · [Bundled C API license](../flutter/packages/ox_cpu_embedding/native/third_party/LICENSE) · [Model revisions and checksums](MEMORY-SEARCH.md)

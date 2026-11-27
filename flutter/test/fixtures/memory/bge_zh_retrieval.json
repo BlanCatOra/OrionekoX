@@ -1,0 +1,768 @@
+{
+  "language": "zh",
+  "retrievalDepth": 6,
+  "records": [
+    {
+      "id": "ferry",
+      "layer": "l3",
+      "content": "海湾渡轮逢大雾停航，纸票可在北岸售票窗延期。"
+    },
+    {
+      "id": "key",
+      "layer": "l2",
+      "content": "温室的备用钥匙放在灰色雨靴里，交班时归还。"
+    },
+    {
+      "id": "clay",
+      "layer": "l2",
+      "content": "陶杯上釉前用干海绵擦掉杯底粉尘。"
+    },
+    {
+      "id": "bread",
+      "layer": "l2",
+      "content": "酸面团放冰箱冷藏时，每周日用黑麦粉续养。"
+    },
+    {
+      "id": "night",
+      "layer": "l3",
+      "content": "观星队看流星时关掉白光，只用红色手电照路。"
+    },
+    {
+      "id": "viola",
+      "layer": "l2",
+      "content": "中提琴排练设在周四傍晚的榆木厅。"
+    },
+    {
+      "id": "circuit",
+      "layer": "l2",
+      "content": "训练板的供电指示灯熄灭后才能拔出传感器。"
+    },
+    {
+      "id": "seed",
+      "layer": "l2",
+      "content": "向日葵种子存进纸袋，袋口写采收月份。"
+    },
+    {
+      "id": "courier",
+      "layer": "l3",
+      "content": "退回展板的快递单贴在木箱短边，封箱前拍照。"
+    },
+    {
+      "id": "sailing",
+      "layer": "l2",
+      "content": "练帆船时，教练用两声短哨召集全队回码头。"
+    },
+    {
+      "id": "weave",
+      "layer": "l2",
+      "content": "织布机换梭前把踏板抬起，松开经线张力。"
+    },
+    {
+      "id": "stool",
+      "layer": "l2",
+      "content": "图书角的小板凳叠放在蓝帘后，一摞最多四把。"
+    },
+    {
+      "id": "film",
+      "layer": "l3",
+      "content": "黑白胶卷冲洗后挂在浴室晾干，底端夹金属夹。"
+    },
+    {
+      "id": "cider",
+      "layer": "l2",
+      "content": "苹果汁装瓶前先把沉淀留在罐底，只虹吸上层清液。"
+    },
+    {
+      "id": "mural",
+      "layer": "l2",
+      "content": "壁画补色用剩的青蓝颜料封存在小号玻璃瓶。"
+    },
+    {
+      "id": "camp",
+      "layer": "l2",
+      "content": "营地借出的睡袋在离开前摊开通风半小时。"
+    },
+    {
+      "id": "tide",
+      "layer": "l3",
+      "content": "潮间带观察要在低潮前一小时抵达东礁。"
+    },
+    {
+      "id": "tea",
+      "layer": "l2",
+      "content": "红茶试饮统一用白瓷小盏，第二泡浸四十秒。"
+    },
+    {
+      "id": "quilt",
+      "layer": "l2",
+      "content": "拼布毯的洗护卡写着冷水手洗，平铺阴干。"
+    },
+    {
+      "id": "chalk",
+      "layer": "l2",
+      "content": "攀岩馆的散装镁粉放在前台抽屉，领用后在白板画一道。"
+    }
+  ],
+  "queries": [
+    {
+      "query": "大雾停航",
+      "relevant": [
+        "ferry"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "起雾后我的船票怎么办",
+      "relevant": [
+        "ferry"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "雾里过海的班船停了，去哪儿改日期？",
+      "relevant": [
+        "ferry"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "海湾那班船什么天气会停？",
+      "relevant": [
+        "ferry"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "灰色雨靴",
+      "relevant": [
+        "key"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "打不开玻璃花房时去哪取备用的？",
+      "relevant": [
+        "key"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "植物棚门锁的备份藏在哪里？",
+      "relevant": [
+        "key"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "轮到下一个值班人时要交回什么？",
+      "relevant": [
+        "key"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "干海绵",
+      "relevant": [
+        "clay"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "给泥杯涂釉以前如何清理底面？",
+      "relevant": [
+        "clay"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "陶艺课里底足积灰怎么处理？",
+      "relevant": [
+        "clay"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "烧制茶盏前擦粉用什么？",
+      "relevant": [
+        "clay"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "黑麦粉",
+      "relevant": [
+        "bread"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "冰箱里的天然酵母哪天添口粮？",
+      "relevant": [
+        "bread"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "养面包种的原料是哪种谷物？",
+      "relevant": [
+        "bread"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "面种冷藏以后一周的喂养安排是什么？",
+      "relevant": [
+        "bread"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "红色手电",
+      "relevant": [
+        "night"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "夜里观测天象走路开什么颜色的灯？",
+      "relevant": [
+        "night"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "去看流星雨怎样保留暗适应？",
+      "relevant": [
+        "night"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "天文小队夜间照明有什么要求？",
+      "relevant": [
+        "night"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "榆木厅",
+      "relevant": [
+        "viola"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "星期几去拉弦乐合奏？",
+      "relevant": [
+        "viola"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "练中提琴的地点叫什么？",
+      "relevant": [
+        "viola"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "木厅里的弦乐排练约在几点时段？",
+      "relevant": [
+        "viola"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "供电指示灯",
+      "relevant": [
+        "circuit"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "拆探头前如何确认开发板已经断电？",
+      "relevant": [
+        "circuit"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "电子实验中要等哪盏灯暗下来？",
+      "relevant": [
+        "circuit"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "传感器什么时候能从板子上取下？",
+      "relevant": [
+        "circuit"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "采收月份",
+      "relevant": [
+        "seed"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "太阳花籽收好以后外包装记什么？",
+      "relevant": [
+        "seed"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "留种用纸包还是用别的容器？",
+      "relevant": [
+        "seed"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "怎样标记新收获的花籽？",
+      "relevant": [
+        "seed"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "木箱短边",
+      "relevant": [
+        "courier"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "寄回陈列板时面单贴哪一面？",
+      "relevant": [
+        "courier"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "把展品打包寄走前需要留下什么记录？",
+      "relevant": [
+        "courier"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "展板寄件标签粘在包装哪里？",
+      "relevant": [
+        "courier"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "两声短哨",
+      "relevant": [
+        "sailing"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "水上训练集合返航的信号是什么？",
+      "relevant": [
+        "sailing"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "教练吹几下意味着回岸？",
+      "relevant": [
+        "sailing"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "船队听到什么指令需要靠岸集合？",
+      "relevant": [
+        "sailing"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "松开经线张力",
+      "relevant": [
+        "weave"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "替换织机上的梭子先要怎么做？",
+      "relevant": [
+        "weave"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "换纬纱时脚下的机关处于什么位置？",
+      "relevant": [
+        "weave"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "织布换工具前如何放松经线？",
+      "relevant": [
+        "weave"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "最多四把",
+      "relevant": [
+        "stool"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "阅览区矮凳收班后堆在哪儿？",
+      "relevant": [
+        "stool"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "阅读角的小椅子能摞多高？",
+      "relevant": [
+        "stool"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "藏在帘子后的座位该如何堆叠？",
+      "relevant": [
+        "stool"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "金属夹",
+      "relevant": [
+        "film"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "显影后的底片怎样让它垂直干燥？",
+      "relevant": [
+        "film"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "暗房作业冲好的胶片应挂在哪里？",
+      "relevant": [
+        "film"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "晾胶卷在最下面夹什么？",
+      "relevant": [
+        "film"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "上层清液",
+      "relevant": [
+        "cider"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "果汁转瓶时怎样避开渣子？",
+      "relevant": [
+        "cider"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "罐底的浑浊物需要倒进瓶里吗？",
+      "relevant": [
+        "cider"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "苹果饮料过滤沉降以后怎么转移？",
+      "relevant": [
+        "cider"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "青蓝颜料",
+      "relevant": [
+        "mural"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "修完墙绘余下的蓝绿色涂料装什么？",
+      "relevant": [
+        "mural"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "公共墙绘补漆后怎么存放余料？",
+      "relevant": [
+        "mural"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "哪种颜色被留下作下一次修补？",
+      "relevant": [
+        "mural"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "通风半小时",
+      "relevant": [
+        "camp"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "还露营寝具前要晾多久？",
+      "relevant": [
+        "camp"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "结束野营时睡袋怎样收拾？",
+      "relevant": [
+        "camp"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "退借的保暖睡具需要先干什么？",
+      "relevant": [
+        "camp"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "低潮前一小时",
+      "relevant": [
+        "tide"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "想看退潮时的海岸生物几点到？",
+      "relevant": [
+        "tide"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "赶海观察活动约在哪块礁石会合？",
+      "relevant": [
+        "tide"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "踏查潮池得提前多久到东边？",
+      "relevant": [
+        "tide"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "白瓷小盏",
+      "relevant": [
+        "tea"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "做茶样品评时续水一轮泡多久？",
+      "relevant": [
+        "tea"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "同批红茶测试选择什么杯子？",
+      "relevant": [
+        "tea"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "茶叶第二次出汤计时多长？",
+      "relevant": [
+        "tea"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "平铺阴干",
+      "relevant": [
+        "quilt"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "那条碎布拼成的被单可以怎样清洗？",
+      "relevant": [
+        "quilt"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "洗完拼花被以后如何晾？",
+      "relevant": [
+        "quilt"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "手洗拼接的毯子用热水还是凉水？",
+      "relevant": [
+        "quilt"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "前台抽屉",
+      "relevant": [
+        "chalk"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "抱石时手上防滑的粉去哪拿？",
+      "relevant": [
+        "chalk"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "拿过攀岩粉后怎么登记次数？",
+      "relevant": [
+        "chalk"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "攀爬馆领取干燥粉要在哪里做记号？",
+      "relevant": [
+        "chalk"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "月球南极的尘埃带多少静电？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "怎么给竖琴的七个踏板调音？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "仓鼠冬天每餐吃多少克饲料？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "冷冻机放蒸发器的压力标准是多少？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "哪部科幻小说得了今年的奖？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "公交月票余额如何转到新卡？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "积分赛小组第一有几分？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "青铜器铭文使用哪种拓印纸？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "深井抽水机的扬程怎么算？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "折叠伞骨折断后如何焊接？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "怎样用米浆做无麸质米粉条？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "报税申报表在哪一栏填租金？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "声学实验的混响时间是多少？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "牙科复诊预约在本月几号？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "高原牧场的牦牛怎样越冬？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "发光二极管的峰值波长是多少？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "山洞中的方解石长了多少年？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "云朵测高的气球几点释放？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "星芒旧编号QZ884由谁保管？",
+      "relevant": [],
+      "kind": "absent"
+    },
+    {
+      "query": "橘湾旧库的登记号ZR119是什么？",
+      "relevant": [],
+      "kind": "absent"
+    }
+  ]
+}

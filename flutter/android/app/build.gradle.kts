@@ -117,6 +117,7 @@ android {
     // 开启传统打包，使安装时将 .so 解压到 nativeLibraryDir，供 proot 可执行启动。
     packaging {
         jniLibs {
+            excludes += "**/libonnxruntime4j_jni.so"
             useLegacyPackaging = true
         }
     }
@@ -181,6 +182,7 @@ kotlin {
 }
 
 dependencies {
+    runtimeOnly("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")

@@ -4,11 +4,26 @@ import 'dart:isolate';
 
 import '../ox_memory_fts_service.dart';
 import 'ox_local_lsa.dart';
+import 'ox_bge_index.dart';
+import 'ox_bge_package.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
 
 const oxFullTextModel = 'sqlite-fts5';
+
+enum OxMemoryRecallPurpose { interactive, modelTool }
+
+class OxMemoryRecallJob {
+  OxMemoryRecallJob({this.onProgress});
+  final void Function(int completed, int total)? onProgress;
+  bool _cancelled = false;
+  void Function()? _cancel;
+  void cancel() {
+    _cancelled = true;
+    _cancel?.call();
+  }
+}
 
 class OxMemoryRecallResult {
   const OxMemoryRecallResult(this.hits, this.description, this.documents);
@@ -38,6 +53,7 @@ class _Request {
     this.fallback,
     this.rebuild,
     this.literalFallback,
+    this.purpose,
   );
   final int ticket;
   final String agent, model, query;
@@ -46,6 +62,7 @@ class _Request {
   final bool expectFile;
   final List<_Row> fallback;
   final bool rebuild, literalFallback;
+  final OxMemoryRecallPurpose purpose;
 }
 
 /// 一个记忆库使用一个后台 isolate，负责读取 Markdown、建立索引和查询。
@@ -55,6 +72,7 @@ class OxMemoryRecall {
   Future<SendPort>? _starting;
   Completer<SendPort>? _ready;
   final _pending = <int, Completer<OxMemoryRecallResult>>{};
+  final _jobs = <int, OxMemoryRecallJob>{};
   int _next = 0;
   bool _closed = false;
 
@@ -68,6 +86,8 @@ class OxMemoryRecall {
     required Iterable<OxMemoryRecord> fallback,
     bool rebuild = false,
     bool literalFallback = false,
+    OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
+    OxMemoryRecallJob? job,
   }) async {
     if (_closed) throw const OxMemoryStorageException('记忆库已关闭。');
     final port = await (_starting ??= _start());
@@ -75,6 +95,10 @@ class OxMemoryRecall {
     final ticket = ++_next;
     final answer = Completer<OxMemoryRecallResult>();
     _pending[ticket] = answer;
+    if (job != null) {
+      _jobs[ticket] = job;
+      job._cancel = () => port.send(('cancel', ticket));
+    }
     port.send(
       _Request(
         ticket,
@@ -87,9 +111,15 @@ class OxMemoryRecall {
         expectFile ? const [] : fallback.map(_row).toList(),
         rebuild,
         literalFallback,
+        purpose,
       ),
     );
-    return answer.future;
+    if (job?._cancelled == true) job!.cancel();
+    try {
+      return await answer.future;
+    } finally {
+      _jobs.remove(ticket)?._cancel = null;
+    }
   }
 
   Future<SendPort> _start() {
@@ -99,6 +129,8 @@ class OxMemoryRecall {
       if (!identical(_events, events)) return;
       if (event is SendPort) {
         if (!ready.isCompleted) ready.complete(event);
+      } else if (event case (int ticket, int completed, int total)) {
+        _jobs[ticket]?.onProgress?.call(completed, total);
       } else if (event case (int ticket, OxMemoryRecallResult result)) {
         _pending.remove(ticket)?.complete(result);
       } else if (event case (int ticket, String message)) {
@@ -155,19 +187,34 @@ class OxMemoryRecall {
     final inbox = ReceivePort();
     final index = _RecallIndex();
     client.send(inbox.sendPort);
+    final cancelled = <int>{};
+    final outstanding = <int>{};
+    var queue = Future<void>.value();
     inbox.listen((message) {
-      final request = message as _Request;
-      try {
-        client.send((request.ticket, index.run(request)));
-      } on OxMemoryStorageException catch (e) {
-        client.send((request.ticket, e.message));
-      } on FileSystemException {
-        client.send((request.ticket, '读取记忆文件失败。'));
-      } on FormatException {
-        client.send((request.ticket, '记忆文件格式不完整，无法读取。'));
-      } catch (_) {
-        client.send((request.ticket, '记忆索引查询失败，请重试。'));
+      if (message case ('cancel', int ticket)) {
+        if (outstanding.contains(ticket)) cancelled.add(ticket);
+        return;
       }
+      final request = message as _Request;
+      outstanding.add(request.ticket);
+      queue = queue.then((_) async {
+        try {
+          final result = await index.run(request, () => cancelled.contains(request.ticket),
+              (done, total) => client.send((request.ticket, done, total)));
+          client.send((request.ticket, result));
+        } on OxMemoryStorageException catch (e) {
+          client.send((request.ticket, e.message));
+        } on FileSystemException {
+          client.send((request.ticket, '读取记忆文件失败。'));
+        } on FormatException {
+          client.send((request.ticket, '记忆文件格式不完整，无法读取。'));
+        } catch (_) {
+          client.send((request.ticket, '记忆索引查询失败，请重试。'));
+        } finally {
+          cancelled.remove(request.ticket);
+          outstanding.remove(request.ticket);
+        }
+      });
     });
   }
 }
@@ -180,6 +227,7 @@ class _RecallIndex {
   List<_Row> _rows = const [];
   OxMemoryFtsService? _fts;
   OxLocalLsa? _space;
+  final _neural = OxBgeIndex();
 
   List<_Row> _source(_Request r) {
     final path = r.path;
@@ -212,7 +260,7 @@ class _RecallIndex {
     return true;
   }
 
-  OxMemoryRecallResult run(_Request r) {
+  Future<OxMemoryRecallResult> run(_Request r, bool Function() cancelled, void Function(int, int) progress) async {
     final rows = _source(r);
     if (r.rebuild || _agent != r.agent || !_same(_rows, rows)) {
       final next = OxMemoryFtsService();
@@ -271,6 +319,59 @@ class _RecallIndex {
       return OxMemoryRecallResult(hits, description, rows.length);
     }
 
+    if (r.model == OxBgePackage.model && r.path != null) {
+      final directory = File(r.path!).parent.path;
+      try {
+        final matches = await _neural.search(
+          package: OxBgePackage('$directory/recall'), agent: r.agent,
+          rows: [for (final row in rows) (id: row.id, layer: row.layer.key, content: row.content)],
+          query: r.limit > 0 ? r.query : '', rebuild: r.rebuild, cancelled: cancelled,
+          sourceIsCurrent: () => _same(rows, _source(r)), progress: progress,
+        );
+        final hits = <OxMemoryFtsHit>[];
+        final keys = <(String, String)>{};
+        void add(OxMemoryFtsHit hit) {
+          if (hits.length < r.limit && keys.add((hit.id, hit.layer))) hits.add(hit);
+        }
+        final phrase = r.query.toLowerCase();
+        if (phrase.isNotEmpty) {
+          for (final row in rows) {
+            final index = row.content.toLowerCase().indexOf(phrase);
+            if (index < 0) continue;
+            var start = (index - 45).clamp(0, row.content.length);
+            if (start > 0 && (row.content.codeUnitAt(start) & 0xfc00) == 0xdc00) start--;
+            final excerpt = String.fromCharCodes(row.content.substring(start).runes.take(160));
+            add(OxMemoryFtsHit(id: row.id, layer: row.layer.key, sourceSession: row.source,
+                snippet: excerpt, rank: 0, isLiteral: true));
+            if (hits.length == r.limit) break;
+          }
+        }
+        Iterable<({int row, double similarity})> candidates = matches;
+        if (r.purpose == OxMemoryRecallPurpose.modelTool) {
+          for (final hit in lexical) { add(hit); }
+          final confident = hits.isEmpty && matches.isNotEmpty &&
+              matches.first.similarity >= OxBgePackage.toolMinSimilarity &&
+              (matches.length == 1 ||
+               matches.first.similarity - matches[1].similarity >= OxBgePackage.toolMinGap);
+          candidates = confident ? matches.take(1) : const [];
+        }
+        for (final match in candidates) {
+          if (hits.length >= r.limit || match.similarity < OxBgePackage.minSimilarity) break;
+          final row = rows[match.row];
+          add(OxMemoryFtsHit(id: row.id, layer: row.layer.key, sourceSession: row.source,
+              snippet: String.fromCharCodes(row.content.runes.take(160)), rank: -match.similarity,
+              similarity: match.similarity));
+        }
+        for (final hit in lexical) { add(hit); }
+        return finish(hits, 'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维');
+      } on FormatException catch (e) {
+        return finish(lexical, '全文检索 · ${e.message}');
+      } on OxMemoryStorageException {
+        rethrow;
+      } on Object {
+        return finish(lexical, '全文检索 · ONNX 运行或索引读取失败，请校验模型并重建索引');
+      }
+    }
     final space = _space;
     if (space == null) {
       final description = switch (r.model) {

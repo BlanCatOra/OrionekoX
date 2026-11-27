@@ -42,7 +42,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         when (call.method) {
             "pickFiles" -> pickFiles(call, result)
             "pickImages" -> pickImages(call, result)
-            "pickJavaMemoryDirectory", "pickJavaMemoryBackup" -> pickJavaMemory(call.method, result)
+            "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive" -> pickMemoryDocument(call.method, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -166,7 +166,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
     }
 
-    private fun pickJavaMemory(method: String, result: MethodChannel.Result) {
+    private fun pickMemoryDocument(method: String, result: MethodChannel.Result) {
         if (pending != null) {
             result.error("ALREADY_PICKING", "已有文件选择器在进行中", null)
             return
@@ -253,11 +253,18 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     val value = if (javaMemory == "pickJavaMemoryDirectory") {
                         OxJavaMemoryFiles.readDirectory(activity, uri)
                     } else {
-                        OxJavaMemoryFiles.copyBackup(activity, uri)
+                        OxJavaMemoryFiles.copyBackup(activity, uri, if (javaMemory == "pickEmbeddingArchive") 26L * 1024 * 1024 else null)
                     }
                     activity.runOnUiThread { result.success(value) }
                 } catch (error: Exception) {
-                    activity.runOnUiThread { result.error("JAVA_MEMORY_READ", error.message ?: "无法读取旧版记忆", null) }
+                    val embedding = javaMemory == "pickEmbeddingArchive"
+                    activity.runOnUiThread {
+                        result.error(
+                            if (embedding) "EMBEDDING_ARCHIVE_READ" else "JAVA_MEMORY_READ",
+                            error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆",
+                            null,
+                        )
+                    }
                 }
             }.start()
             return true

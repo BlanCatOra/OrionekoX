@@ -1,10 +1,11 @@
-import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
+import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -17,7 +18,7 @@ abstract final class OxBuiltinTools {
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxToolSpec(
       name: 'memory_search',
-      description: '按当前索引检索本 Agent 的记忆。结果含记录标识及匹配方式，本地语义命中附余弦相似度。',
+      description: '按当前索引检索本 Agent 的记忆。结果含记录标识及匹配方式，语义候选附余弦相似度，请核对原文是否支持所问事实。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -240,6 +241,7 @@ abstract final class OxBuiltinTools {
         limit: limit,
         model: embeddingModel?.call() ?? OxLocalLsa.model,
         literalFallback: true,
+        purpose: OxMemoryRecallPurpose.modelTool,
       )).hits;
       if (hits.isEmpty) return '未检索到匹配「$query」的记忆。';
       return jsonEncode(

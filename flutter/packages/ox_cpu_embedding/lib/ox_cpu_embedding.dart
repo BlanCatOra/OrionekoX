@@ -1,0 +1,106 @@
+@DefaultAsset('package:ox_cpu_embedding/ox_cpu_embedding.dart')
+library;
+
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+@Native<Int64 Function(Pointer<Utf8>)>(symbol: 'ox_embedding_free_space')
+external int _freeSpace(Pointer<Utf8> path);
+@Native<Pointer<Utf8> Function()>(symbol: 'ox_embedding_runtime')
+external Pointer<Utf8> _runtime();
+@Native<Pointer<Void> Function(Pointer<Utf8>, Pointer<Uint8>, Size)>(
+  symbol: 'ox_embedding_open',
+)
+external Pointer<Void> _open(
+  Pointer<Utf8> path,
+  Pointer<Uint8> error,
+  int size,
+);
+@Native<
+  Int Function(
+    Pointer<Void>,
+    Pointer<Int64>,
+    Size,
+    Pointer<Float>,
+    Pointer<Uint8>,
+    Size,
+  )
+>(symbol: 'ox_embedding_run')
+external int _run(
+  Pointer<Void> model,
+  Pointer<Int64> tokens,
+  int length,
+  Pointer<Float> result,
+  Pointer<Uint8> error,
+  int size,
+);
+@Native<Void Function(Pointer<Void>)>(symbol: 'ox_embedding_close')
+external void _close(Pointer<Void> model);
+
+final class OxCpuEmbeddingSession implements Finalizable {
+  OxCpuEmbeddingSession._(this._pointer) {
+    _cleanup.attach(this, _pointer, detach: this);
+  }
+  static const dimension = 512;
+  static const maxTokens = 512;
+  static final _cleanup = NativeFinalizer(
+    Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(_close),
+  );
+  Pointer<Void> _pointer;
+
+  static int? freeSpace(String path) {
+    if (!Platform.isAndroid && !Platform.isLinux) return null;
+    try {
+      final bytes = using(
+        (arena) => _freeSpace(path.toNativeUtf8(allocator: arena)),
+      );
+      return bytes >= 0 ? bytes : null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static String? get runtimeVersion {
+    if (!Platform.isAndroid && !Platform.isLinux) return null;
+    try {
+      final version = _runtime();
+      return version == nullptr ? null : version.toDartString();
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  factory OxCpuEmbeddingSession.open(String modelPath) => using((arena) {
+    final error = arena<Uint8>(512);
+    final handle = _open(modelPath.toNativeUtf8(allocator: arena), error, 512);
+    if (handle == nullptr) throw StateError(error.cast<Utf8>().toDartString());
+    return OxCpuEmbeddingSession._(handle);
+  });
+
+  Float32List embed(List<int> tokens) {
+    if (_pointer == nullptr) throw StateError('模型会话已关闭。');
+    if (tokens.isEmpty || tokens.length > maxTokens) {
+      throw RangeError.range(tokens.length, 1, maxTokens);
+    }
+    return using((arena) {
+      final ids = arena<Int64>(tokens.length);
+      ids.asTypedList(tokens.length).setAll(0, tokens);
+      final values = arena<Float>(dimension);
+      final error = arena<Uint8>(512);
+      if (_run(_pointer, ids, tokens.length, values, error, 512) == 0) {
+        throw StateError(error.cast<Utf8>().toDartString());
+      }
+      return Float32List.fromList(values.asTypedList(dimension));
+    });
+  }
+
+  void close() {
+    if (_pointer == nullptr) return;
+    _cleanup.detach(this);
+    _close(_pointer);
+    _pointer = nullptr;
+  }
+}

@@ -11,6 +11,7 @@ workspace:
   - packages/ox_glass
   - packages/ox_motion
   - packages/ox_chat
+  - packages/ox_cpu_embedding
 
 dependencies:
   flutter:
@@ -22,6 +23,9 @@ dependencies:
   gpt_markdown: ^1.4.1
   drift: ^2.35.4
   sqlite3: ^3.9.1
+  crypto: ^3.0.8
+  ox_cpu_embedding:
+    path: packages/ox_cpu_embedding
   archive: ^4.7.1
   cached_network_image: ^4.0.7
   animations: ^3.0.0

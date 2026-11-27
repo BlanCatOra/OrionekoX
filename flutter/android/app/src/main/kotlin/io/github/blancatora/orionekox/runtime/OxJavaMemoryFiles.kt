@@ -28,11 +28,13 @@ internal object OxJavaMemoryFiles {
         return dir
     }
 
-    fun copyBackup(activity: Activity, uri: Uri): String {
+    fun copyBackup(activity: Activity, uri: Uri, limit: Long? = null): String {
         val file = File.createTempFile("backup-", ".zip", cache(activity))
         try {
             activity.contentResolver.openInputStream(uri)?.use { input ->
-                file.outputStream().use { output -> input.copyTo(output) }
+                file.outputStream().use { output ->
+                    if (limit == null) input.copyTo(output) else copyBounded(input, output, limit, "模型 ZIP 超过读取上限")
+                }
             } ?: throw IllegalArgumentException("无法打开所选 ZIP")
             return file.absolutePath
         } catch (error: Exception) {
@@ -90,14 +92,19 @@ internal object OxJavaMemoryFiles {
         return docs
     }
 
-    private fun copyBounded(input: InputStream, output: OutputStream, limit: Long): Long {
+    private fun copyBounded(
+        input: InputStream,
+        output: OutputStream,
+        limit: Long,
+        limitMessage: String = "旧版记忆文件超过读取上限（单个 16 MB，合计 64 MB）",
+    ): Long {
         val buffer = ByteArray(8192)
         var size = 0L
         while (true) {
             val bytes = input.read(buffer)
             if (bytes < 0) return size
             size += bytes
-            require(size <= limit) { "旧版记忆文件超过读取上限（单个 16 MB，合计 64 MB）" }
+            require(size <= limit) { limitMessage }
             output.write(buffer, 0, bytes)
         }
     }

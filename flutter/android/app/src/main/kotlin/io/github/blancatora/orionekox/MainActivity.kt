@@ -75,6 +75,15 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/embedding-device")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "profile") {
+                    result.success(io.github.blancatora.orionekox.runtime.OxEmbeddingDevice.profile(this))
+                } else {
+                    result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/lifecycle")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

@@ -1,0 +1,426 @@
+{
+  "records": [
+    {
+      "id": "watch",
+      "content": "怀表每天早晨顺时针上弦六圈。"
+    },
+    {
+      "id": "soup",
+      "content": "海带清汤关火后再撒白胡椒。"
+    },
+    {
+      "id": "leaf",
+      "content": "压制树叶标本时，每天更换吸水报纸。"
+    },
+    {
+      "id": "rope",
+      "content": "练习跳绳结束后，将绳对折挂在门后。"
+    },
+    {
+      "id": "slide",
+      "content": "放映结束，等风扇停转以后再收投影机。"
+    },
+    {
+      "id": "blue",
+      "content": "蓝晒纸曝光完成后在流动水中冲洗。"
+    },
+    {
+      "id": "pivot",
+      "content": "木偶的肘关节用红棉绳系活结。"
+    },
+    {
+      "id": "books",
+      "content": "交换书摊收下旧书时，在扉页盖绿色楔形章。"
+    },
+    {
+      "id": "chess",
+      "content": "棋赛使用木质棋钟，每局开始前双方核对剩余时间。"
+    },
+    {
+      "id": "wheel",
+      "content": "独轮车的气嘴帽拧紧后画一条白线对位。"
+    },
+    {
+      "id": "veil",
+      "content": "演出用的纱幕收工后卷在粗纸筒上。"
+    },
+    {
+      "id": "sugar",
+      "content": "制作糖霜先把细糖粉过筛两遍。"
+    }
+  ],
+  "queries": [
+    {
+      "query": "顺时针上弦六圈",
+      "relevant": [
+        "watch"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "老式口袋表早上要拧几下？",
+      "relevant": [
+        "watch"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "这块机械怀表什么时候补发条？",
+      "relevant": [
+        "watch"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "怀表是哪家钟表厂制造？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "关火后",
+      "relevant": [
+        "soup"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "煮海藻汤在哪个阶段放椒粉？",
+      "relevant": [
+        "soup"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "清汤提香要等炉火怎么样？",
+      "relevant": [
+        "soup"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "海带清汤要放几克海带？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "每天更换",
+      "relevant": [
+        "leaf"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "制作植物压片多久换一层纸？",
+      "relevant": [
+        "leaf"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "压树叶吸潮用什么纸？",
+      "relevant": [
+        "leaf"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "树叶标本来自哪个公园？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "对折挂在门后",
+      "relevant": [
+        "rope"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "体育课的绳子用完怎么收？",
+      "relevant": [
+        "rope"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "锻炼跳跃那根绳收在什么地方？",
+      "relevant": [
+        "rope"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "练习跳绳有多长？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "风扇停转",
+      "relevant": [
+        "slide"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "幻灯设备讲完课后可以立即装箱吗？",
+      "relevant": [
+        "slide"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "什么声音停下才可收起投影仪？",
+      "relevant": [
+        "slide"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "投影机的灯泡寿命有多久？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "流动水中冲洗",
+      "relevant": [
+        "blue"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "日光印相显影后怎样清掉剩余药液？",
+      "relevant": [
+        "blue"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "蓝晒结束把感光纸放到什么水里？",
+      "relevant": [
+        "blue"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "蓝晒纸这次晒了几分钟？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "红棉绳",
+      "relevant": [
+        "pivot"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "偶戏道具上胳膊的连接用什么线？",
+      "relevant": [
+        "pivot"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "木头玩偶胳膊肘要打哪种结？",
+      "relevant": [
+        "pivot"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "这只木偶一共重多少？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "绿色楔形章",
+      "relevant": [
+        "books"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "图书互换摊怎样标记刚收来的书？",
+      "relevant": [
+        "books"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "二手书进摊时戳记盖在哪一页？",
+      "relevant": [
+        "books"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "旧书交换的摊位费多少？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "木质棋钟",
+      "relevant": [
+        "chess"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "两位棋手开局前共同检查什么？",
+      "relevant": [
+        "chess"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "比赛计时装置是什么材质？",
+      "relevant": [
+        "chess"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "这场棋赛冠军奖品是什么？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "白线对位",
+      "relevant": [
+        "wheel"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "单轮车轮胎小盖拧好要留什么标记？",
+      "relevant": [
+        "wheel"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "独轮车气门上的参照线是什么颜色？",
+      "relevant": [
+        "wheel"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "独轮车内胎型号是什么？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "粗纸筒",
+      "relevant": [
+        "veil"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "舞台那块透光薄幕该怎么收纳？",
+      "relevant": [
+        "veil"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "戏演完把纱帘卷在哪里？",
+      "relevant": [
+        "veil"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "纱幕采购时花了多少钱？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "过筛两遍",
+      "relevant": [
+        "sugar"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "装饰饼干的糖衣制作前要筛多少次？",
+      "relevant": [
+        "sugar"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "调糖霜前糖粉需要怎么处理？",
+      "relevant": [
+        "sugar"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "糖霜使用的是哪个品牌的糖粉？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "松鼠在哪种树洞里过冬？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "食堂的豆腐乳可以放多久？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "合唱团下周排哪首歌？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "渡船甲板能停几辆自行车？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "网球球拍穿线用的磅数是多少？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "讲座的实时字幕怎样开启？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "热气球升空需要多长的空地？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "午休时钟楼敲几声？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "壁虎喜欢住在楼的哪一面？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "雪橇赛道的终点在哪里？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "钢梁跨越河面时允许弯曲多少？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "新电饭煲的保修凭证保管在哪里？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    }
+  ]
+}

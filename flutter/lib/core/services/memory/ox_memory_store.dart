@@ -522,6 +522,8 @@ class OxMemoryStore {
     int limit = 20,
     bool rebuild = false,
     bool literalFallback = false,
+    OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
+    OxMemoryRecallJob? job,
   }) async {
     final path = _source?.path;
     // 尚未打开的 Markdown 也由后台读取。只有旧 JSON 需要沿用迁移入口。
@@ -544,6 +546,8 @@ class OxMemoryStore {
         fallback: _byAgent[agentId] ?? const [],
         rebuild: rebuild,
         literalFallback: literalFallback,
+        purpose: purpose,
+        job: job,
       );
     } while (before != _revision);
     return result;

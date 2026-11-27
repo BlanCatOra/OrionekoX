@@ -1,0 +1,426 @@
+{
+  "records": [
+    {
+      "id": "badge",
+      "content": "蓝色访客胸牌离开时交回西门传达室。"
+    },
+    {
+      "id": "orchard",
+      "content": "梨园在枝条萌芽前剪除枯枝。"
+    },
+    {
+      "id": "ink",
+      "content": "钢笔写完紫墨后，用清水冲洗笔尖。"
+    },
+    {
+      "id": "pasta",
+      "content": "南瓜馅饺子捞起后拌鼠尾草油。"
+    },
+    {
+      "id": "tram",
+      "content": "有轨电车开放日从旧钟楼集合出发。"
+    },
+    {
+      "id": "battery",
+      "content": "收音机长期闲置时要取出电池。"
+    },
+    {
+      "id": "glaze",
+      "content": "窗画晾干后隔上描图纸再叠放。"
+    },
+    {
+      "id": "bell",
+      "content": "闭馆提示铃响三次后，阅览灯调暗。"
+    },
+    {
+      "id": "yarn",
+      "content": "羊毛线团的染色色号写在线筒内侧。"
+    },
+    {
+      "id": "bin",
+      "content": "落叶先晾至半干才加入堆肥桶。"
+    },
+    {
+      "id": "sketch",
+      "content": "素描教室的炭条放在地图柜第二格。"
+    },
+    {
+      "id": "wafer",
+      "content": "烤好的薄脆饼要先放网架散热再密封。"
+    }
+  ],
+  "queries": [
+    {
+      "query": "西门传达室",
+      "relevant": [
+        "badge"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "临时通行证最后还到哪里？",
+      "relevant": [
+        "badge"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "客人出园归还挂牌应找哪个门岗？",
+      "relevant": [
+        "badge"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "访客胸牌的补办费用是多少？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "剪除枯枝",
+      "relevant": [
+        "orchard"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "果树什么时候做枯枝修剪？",
+      "relevant": [
+        "orchard"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "梨树冒出新芽前要处理哪些枝条？",
+      "relevant": [
+        "orchard"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "梨园种的是哪一种梨？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "清水冲洗笔尖",
+      "relevant": [
+        "ink"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "用过紫色墨水以后怎么清理笔头？",
+      "relevant": [
+        "ink"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "写完字可以用什么冲钢笔尖？",
+      "relevant": [
+        "ink"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "这支钢笔的尖有多少毫米宽？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "鼠尾草油",
+      "relevant": [
+        "pasta"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "煮好的南瓜意饺最后拌什么？",
+      "relevant": [
+        "pasta"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "橙色菜馅的面食出锅后用哪种香草油？",
+      "relevant": [
+        "pasta"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "南瓜馅饺子每袋有多少只？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "旧钟楼",
+      "relevant": [
+        "tram"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "参观电车的这天在哪儿碰头？",
+      "relevant": [
+        "tram"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "有轨车体验的队伍起点在哪里？",
+      "relevant": [
+        "tram"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "电车开放日的末班车几点？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "取出电池",
+      "relevant": [
+        "battery"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "小型广播接收机长期收起来前要做什么？",
+      "relevant": [
+        "battery"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "为防电池漏液，老收音机不使用时怎么存？",
+      "relevant": [
+        "battery"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "收音机能收到哪些台？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "描图纸",
+      "relevant": [
+        "glaze"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "玻璃彩绘干燥后用什么分隔作品？",
+      "relevant": [
+        "glaze"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "收起窗户装饰画时两幅之间夹哪种纸？",
+      "relevant": [
+        "glaze"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "窗画订购的颜料要多少钱？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "提示铃响三次",
+      "relevant": [
+        "bell"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "书房打烊的铃声有几下？",
+      "relevant": [
+        "bell"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "读书区的灯在什么信号之后降低亮度？",
+      "relevant": [
+        "bell"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "阅览灯上次何时换过灯泡？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "线筒内侧",
+      "relevant": [
+        "yarn"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "补购同批毛线时从哪里看颜色编号？",
+      "relevant": [
+        "yarn"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "纱线卷的染色批次标记在哪边？",
+      "relevant": [
+        "yarn"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "毛线一团有多重？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "晾至半干",
+      "relevant": [
+        "bin"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "树叶扔进有机肥桶前怎样处理？",
+      "relevant": [
+        "bin"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "堆肥所用枯叶可以全湿加进去吗？",
+      "relevant": [
+        "bin"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "堆肥桶的盖子是什么颜色？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "地图柜第二格",
+      "relevant": [
+        "sketch"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "画灰阶练习用的黑炭笔在哪里？",
+      "relevant": [
+        "sketch"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "找美术课用的炭棒要开哪个抽屉？",
+      "relevant": [
+        "sketch"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "素描课下周由谁代课？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "网架散热",
+      "relevant": [
+        "wafer"
+      ],
+      "kind": "exact"
+    },
+    {
+      "query": "点心刚出烤箱应该什么时候装袋？",
+      "relevant": [
+        "wafer"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "怎样让脆饼放凉后再封口？",
+      "relevant": [
+        "wafer"
+      ],
+      "kind": "paraphrase"
+    },
+    {
+      "query": "脆饼配方放多少糖？",
+      "relevant": [],
+      "kind": "related-unanswerable"
+    },
+    {
+      "query": "海底隧道的通行费是多少？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "山谷里舞台今晚演哪一幕？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "木制积木适合几岁的小孩？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "水星一天相当于多久？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "怎样调整小提琴弓毛的松紧？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "踏雪板固定器的尺寸是什么？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "酸奶菌株的培养温度是多少？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "机场取托运行李要走哪个出口？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "报销单上项目编号是什么？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "桌脚的滚轮承重多少？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "药草标本的拉丁学名是什么？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    },
+    {
+      "query": "城市马拉松何时开放报名？",
+      "relevant": [],
+      "kind": "unrelated-unanswerable"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -13,6 +14,8 @@ import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
+import 'bge_model_page.dart';
 
 enum _MemoryViewTab { library, recall, embedding, dreaming }
 
@@ -51,9 +54,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     ),
     (id: oxFullTextModel, name: 'SQLite 全文检索', spec: '按当前正文检索', usable: true),
     (
-      id: 'bge-small-zh-v1.5',
+      id: OxBgePackage.model,
       name: 'bge-small-zh-v1.5',
-      spec: '未安装模型与运行器',
+      spec: '中文语义检索 · 512 维 · 管理模型',
       usable: false,
     ),
     (
@@ -82,6 +85,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   String get _model =>
       widget.providers?.embeddingModel ?? _fallbackEmbeddingModel;
   bool _rebuilding = false;
+  OxMemoryRecallJob? _rebuildJob;
+  String? _rebuildProgress;
+  bool _bgeInstalled = false;
   final TextEditingController _recallCtrl = TextEditingController();
   final _recall = MemoryRecallController();
   List<OxMemoryFtsHit> get _recallHits => _recall.result?.hits ?? const [];
@@ -106,12 +112,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     oldWidget.providers?.removeListener(_onChanged);
     widget.providers?.addListener(_onChanged);
     _resetRecall();
+    if (_tab == _MemoryViewTab.embedding) _refreshBgeState();
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
     _recall.dispose();
+    _rebuildJob?.cancel();
     _recallCtrl.dispose();
     super.dispose();
   }
@@ -128,6 +136,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   void _resetRecall() {
+    _rebuildJob?.cancel();
+    _rebuildJob = null;
+    _rebuilding = false;
+    _rebuildProgress = null;
     _shownAgentId = _agentId;
     _recall.clear();
     _indexStatus = null;
@@ -201,19 +213,29 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final store = _store;
     if (_rebuilding || store == null) return;
     final agentId = _agentId;
-    setState(() => _rebuilding = true);
+    final model = _model;
+    late final OxMemoryRecallJob job;
+    bool current() => mounted && identical(_rebuildJob, job) &&
+        identical(store, _store) && agentId == _agentId && model == _model;
+    job = OxMemoryRecallJob(onProgress: (done, total) {
+      if (current()) {
+        setState(() => _rebuildProgress = '已建立 $done / $total 条向量');
+      }
+    });
+    _rebuildJob = job;
+    setState(() {
+      _rebuilding = true;
+      _rebuildProgress = null;
+    });
     try {
-      final model = _model;
       final result = await store.recall(
         agentId,
         '',
         model: model,
         rebuild: true,
+        job: job,
       );
-      if (mounted &&
-          identical(_store, store) &&
-          agentId == _agentId &&
-          model == _model) {
+      if (mounted && current()) {
         setState(
           () => _indexStatus = (
             model: model,
@@ -224,9 +246,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         OxToast.show(context, '索引已同步（共 ${result.documents} 条记录）');
       }
     } on OxMemoryStorageException catch (error) {
-      if (mounted) OxToast.show(context, error.message);
+      if (mounted && current()) OxToast.show(context, error.message);
     } finally {
-      if (mounted) setState(() => _rebuilding = false);
+      if (mounted && identical(_rebuildJob, job)) {
+        setState(() {
+          _rebuildJob = null;
+          _rebuilding = false;
+          _rebuildProgress = null;
+        });
+      }
     }
   }
 
@@ -270,7 +298,10 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               const OxSegmentItem(value: _MemoryViewTab.dreaming, label: '整理'),
           ],
           selectedValue: _tab,
-          onChanged: (next) => setState(() => _tab = next),
+          onChanged: (next) {
+            setState(() => _tab = next);
+            if (next == _MemoryViewTab.embedding) _refreshBgeState();
+          },
         ),
         SizedBox(height: sp.md),
         OxAnimatedTabBody(
@@ -450,6 +481,27 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
+  Future<void> _refreshBgeState() async {
+    final path = _store?.markdownPath;
+    if (path == null) return;
+    final profile = await OxBgePackage('${File(path).parent.path}/recall').inspect();
+    if (mounted && path == _store?.markdownPath) {
+      setState(() => _bgeInstalled = profile.installed && profile.runtimeVersion != null);
+    }
+  }
+
+  Future<void> _manageBge() async {
+    final path = _store?.markdownPath;
+    if (path == null) { OxToast.show(context, '请在已保存的本机记忆库中安装模型。'); return; }
+    final root = '${File(path).parent.path}/recall';
+    final selected = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => BgeModelPage(root: root)));
+    if (!mounted || path != _store?.markdownPath) return;
+    final device = await OxBgePackage(root).inspect(verifyFiles: true);
+    if (!mounted || path != _store?.markdownPath) return;
+    setState(() { _bgeInstalled = device.installed && device.runtimeVersion != null; _indexStatus = null; });
+    if (selected == true && _bgeInstalled) widget.providers?.setEmbeddingModel(OxBgePackage.model);
+  }
+
   Widget _buildEmbeddingTab(OxThemeTokens t) {
     final sp = t.spacing;
     final selectedModel = _model;
@@ -465,6 +517,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               '当前使用全文检索 · $count 条记忆，满 ${OxLocalLsa.minDocuments} 条后可训练本地 LSA',
             OxLocalLsa.model => '本地 LSA 可使用 $count 条当前记忆训练',
             oxFullTextModel => 'SQLite 全文检索',
+            OxBgePackage.model when _bgeInstalled => 'ONNX Runtime CPU · BGE 中文神经向量',
             _ => '已保留偏好 $selectedModel · 当前使用全文检索',
           };
 
@@ -483,11 +536,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                   showDivider: i < _embeddingModels.length - 1,
                   trailing: selectedModel == _embeddingModels[i].id
                       ? OxBadge(
-                          label: _embeddingModels[i].usable ? '当前' : '已存偏好',
+                          label: (_embeddingModels[i].usable || (_embeddingModels[i].id == OxBgePackage.model && _bgeInstalled)) ? '当前' : '已存偏好',
                           tone: OxBadgeTone.accent,
                         )
                       : null,
-                  onTap: !_embeddingModels[i].usable
+                  onTap: _embeddingModels[i].id == OxBgePackage.model ? _manageBge : !_embeddingModels[i].usable
                       ? null
                       : () {
                           _indexStatus = null;
@@ -510,7 +563,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         OxCard(
           child: Row(
             children: [
-              Expanded(child: Text(indexStatus, style: t.typography.body)),
+              Expanded(child: Text(_rebuildProgress ?? indexStatus, style: t.typography.body)),
+              if (_rebuilding && selectedModel == OxBgePackage.model)
+                OxButton(label: '暂停', tone: OxButtonTone.secondary, size: OxButtonSize.compact, onPressed: _rebuildJob?.cancel),
               OxButton(
                 label: _rebuilding ? '同步中…' : '重建索引',
                 tone: OxButtonTone.secondary,
