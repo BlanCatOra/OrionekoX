@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,11 +16,13 @@ class _FlakyStorage extends OxPersistenceService {
   _FlakyStorage(String path) : super(filePath: path);
 
   bool fail = false;
+  int saves = 0;
 
   @override
   void saveSync(Map<String, dynamic> state) {
     if (fail) throw const FileSystemException('storage unavailable');
     super.saveSync(state);
+    saves++;
   }
 }
 
@@ -65,6 +68,8 @@ class _GateHarness extends OxHarnessService {
   Completer<void>? prepareGate;
   bool failPrepare = false;
   int turns = 0;
+  Completer<void>? turnGate;
+  late OxHarnessTurnCallbacks currentTurn;
 
   @override
   Future<OxHarnessAttachment> describeAttachment({
@@ -101,9 +106,12 @@ class _GateHarness extends OxHarnessService {
         const <String, OxHarnessAttachment>{},
   }) {
     turns++;
+    currentTurn = callbacks;
+    final gate = turnGate;
     final call = OxHarnessCall();
     final done = Completer<void>();
-    scheduleMicrotask(() {
+    scheduleMicrotask(() async {
+      if (gate != null) await gate.future;
       callbacks.onDone('answer', 'native');
       done.complete();
     });
@@ -170,6 +178,133 @@ void main() {
     );
     runtime.updateActiveSessionBinding(agentId: 'api');
   }
+
+  Future<OxHarnessTurnCallbacks> beginHeldHarness({required bool local}) async {
+    buildRuntime();
+    if (local) {
+      providers.upsertAgent(const OxAgentSummary(
+        id: 'local', name: 'Ubuntu', harness: 'pi',
+        harnessEndpoint: oxContainerHarnessEndpoint,
+      ));
+    }
+    runtime.updateActiveSessionBinding(agentId: local ? 'local' : 'h');
+    harness.turnGate = Completer<void>();
+    expect(await runtime.sendMessageWithActiveConfig('检索目录'), isTrue);
+    return harness.currentTurn;
+  }
+
+  Map<String, dynamic> snapshot() =>
+      jsonDecode(File(storage.filePath).readAsStringSync()) as Map<String, dynamic>;
+
+  Map<String, dynamic> savedReply(String owner) =>
+      (snapshot()['chatMessages'][owner] as List<dynamic>).last
+          as Map<String, dynamic>;
+
+  test('本机首段正文和思考分别保存，密集增量合并，重启显示中断', () async {
+    final turn = await beginHeldHarness(local: true);
+    final owner = runtime.activeSessionId;
+    final initial = storage.saves;
+    void thinking(String text) =>
+        turn.onEvent!(OxHarnessEvent({'type': 'thinking', 'text': text}));
+
+    turn.onText!('');
+    thinking('');
+    expect(storage.saves, initial);
+    thinking('查目录');
+    expect(savedReply(owner)['thinkingText'], '查目录');
+    turn.onText!('在第二排');
+    expect(savedReply(owner)['text'], '在第二排');
+    expect(storage.saves, initial + 2);
+    for (var i = 0; i < 40; i++) {
+      thinking('。');
+      turn.onText!('页');
+    }
+    expect(storage.saves, initial + 2);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(storage.saves, initial + 3);
+    expect(savedReply(owner)['text'], '在第二排${'页' * 40}');
+    expect(savedReply(owner)['thinkingText'], '查目录${'。' * 40}');
+    expect(savedReply(owner)['deliveryState'], 'streaming');
+    expect(snapshot()['chatHarnessReplay'], isNull);
+
+    final coldPath = '${dir.path}/cold/state.json';
+    File(coldPath).parent.createSync();
+    File(storage.filePath).copySync(coldPath);
+    final cold = OxChatRuntimeController(
+      persistence: OxPersistenceService(filePath: coldPath),
+      appProviders: providers,
+      harnessService: harness,
+      seedInitialDemo: false,
+    );
+    addTearDown(cold.dispose);
+    expect(cold.messages.last.deliveryState, 'interrupted');
+    expect(cold.messages.last.text, savedReply(owner)['text']);
+    expect(cold.messages.last.thinkingText, savedReply(owner)['thinkingText']);
+    expect(cold.messages.last.outputTokens, 0);
+    expect(harness.turns, 1);
+
+    turn.onText!('末');
+    runtime.stopStream();
+    harness.turnGate!.complete();
+    runtime.createSession('另一会话', agentId: 'api');
+    runtime.saveDraft('留给下一轮的草稿');
+    runtime.flushDraftNow();
+    final other = runtime.activeSessionId;
+    final settled = storage.saves;
+    turn.onText!('迟到');
+    thinking('迟到');
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(storage.saves, settled);
+    expect(savedReply(owner)['deliveryState'], 'interrupted');
+    expect(savedReply(owner)['text'], endsWith('页末'));
+    expect(savedReply(owner)['thinkingText'], isNot(contains('迟到')));
+    expect(snapshot()['chatMessages'][other], isEmpty);
+    expect(snapshot()['chatDrafts'][other], '留给下一轮的草稿');
+  });
+
+  test('临时写盘失败可恢复，后台会话保持所属 Agent，改绑后拒收旧分片', () async {
+    final turn = await beginHeldHarness(local: true);
+    final owner = runtime.activeSessionId;
+    storage.fail = true;
+    turn.onText!(' ');
+    turn.onText!('书签');
+    storage.fail = false;
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(savedReply(owner)['text'], ' 书签');
+
+    runtime.createSession('其他 Agent', agentId: 'api');
+    final other = runtime.activeSessionId;
+    runtime.saveDraft('独立草稿');
+    runtime.flushDraftNow();
+    turn.onText!('在原会话');
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(savedReply(owner)['text'], ' 书签在原会话');
+    expect(snapshot()['activeChatSessionId'], other);
+    expect(snapshot()['chatMessages'][other], isEmpty);
+    expect(snapshot()['chatDrafts'][other], '独立草稿');
+
+    runtime.switchSession(owner);
+    turn.onText!('。');
+    runtime.updateActiveSessionBinding(agentId: 'api');
+    turn.onText!('迟到');
+    harness.turnGate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(savedReply(owner)['deliveryState'], 'interrupted');
+    expect(savedReply(owner)['text'], ' 书签在原会话。');
+  });
+
+  test('仅远端文本到达时沿用原有持久化时机', () async {
+    final turn = await beginHeldHarness(local: false);
+    final initial = storage.saves;
+    turn.onText!('远端正文');
+    turn.onEvent!(const OxHarnessEvent({'type': 'thinking', 'text': '远端思考'}));
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(storage.saves, initial);
+    runtime.stopStream();
+    harness.turnGate!.complete();
+    expect(runtime.messages.last.deliveryState, 'interrupted');
+    expect(runtime.messages.last.text, '远端正文');
+  });
 
   group('首次写盘失败', () {
     test('API 首轮写盘失败后释放令牌且可重发', () async {

@@ -992,6 +992,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxHarnessReplay? _harnessReplay;
   OxHarnessConnectionConfig? _replayConfig;
   bool _dirtyHarnessTerminal = false;
+  Timer? _containerReplySave;
 
   ({String title, String detail, bool submitting, String? error})?
   harnessApprovalFor(String messageId) {
@@ -1322,6 +1323,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         _uncommittedReplies.isNotEmpty) {
       final awaiting = _uncommittedReplies.isNotEmpty;
       if (_persistSafely()) {
+        _cancelContainerReplySave();
         _dirtyHarnessTerminal = false;
         if (awaiting) _notifySafely();
       }
@@ -2500,6 +2502,22 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (visible) notifyListeners();
     }
 
+    final startedContent = <String>{};
+    void saveContainerProgress(String kind, String piece) {
+      if (!config.usesContainer || _persistence == null || piece.isEmpty) return;
+      if (!startedContent.contains(kind)) {
+        if (piece.trim().isEmpty) return;
+        startedContent.add(kind);
+        _cancelContainerReplySave();
+        if (_persistSafely()) return;
+      }
+      // 同一轮正文和思考共用一次延迟写入，连续到达的分片不会推迟保存。
+      _containerReplySave ??= Timer(const Duration(seconds: 1), () {
+        _containerReplySave = null;
+        if (isCurrent() && reply.deliveryState == 'streaming') _persistSafely();
+      });
+    }
+
     _HarnessPendingApproval? approval() =>
         visible && approvalsLive ? _harnessApproval : previewApproval;
     void setApproval(_HarnessPendingApproval? value) {
@@ -2567,6 +2585,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         reply.text += piece;
         reply.rawMarkdown = reply.text;
         reply.branches = <String>[reply.text];
+        saveContainerProgress('text', piece);
         changed();
       },
       onEvent: (event) {
@@ -2623,6 +2642,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (event.type == 'thinking') {
           reply.thinkingText += event.text;
+          saveContainerProgress('thinking', event.text);
           changed();
           return;
         }
@@ -3356,8 +3376,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _cancelContainerReplySave() {
+    _containerReplySave?.cancel();
+    _containerReplySave = null;
+  }
+
   /// 清掉当前 Harness 轮次的运行时引用。
   void _clearHarnessTurn(int reqToken) {
+    _cancelContainerReplySave();
     _forgetReplay();
     if (_activeStreamToken == reqToken) {
       _activeStreamToken = null;
@@ -4673,6 +4699,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() {
+    _cancelContainerReplySave();
     _streamingTarget?._endRequest();
     final wasReplay = _harnessReplay != null;
     _forgetReplay(invalidate: true);
@@ -5246,10 +5273,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     _streamTimer?.cancel();
     _streamService.stop();
     if (_harnessReplay != null ||
+        _containerReplySave != null ||
         _dirtyHarnessTerminal ||
         _uncommittedReplies.isNotEmpty) {
       checkpointActiveReply();
     }
+    _cancelContainerReplySave();
     if (_harnessReplay != null) {
       _activeHarnessCall?.detach();
     } else {
