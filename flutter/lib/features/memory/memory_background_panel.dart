@@ -157,12 +157,16 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     final draft = bg.drafts.firstOrNull;
     Widget links(String key, List<OxDreamingSource> sources) => Column(
       children: [
-        TextButton(
-          onPressed: () =>
-              setState(() => _references = _references == key ? null : key),
-          child: Text(
-            _references == key ? '收起对话来源' : '查看 ${sources.length} 个对话来源',
+        OxListTile(
+          horizontalPadding: 0,
+          showDivider: false,
+          title: _references == key ? '收起对话来源' : '查看 ${sources.length} 个对话来源',
+          trailing: Icon(
+            _references == key ? Icons.expand_less : Icons.expand_more,
+            color: t.colors.contentSecondary,
           ),
+          onTap: () =>
+              setState(() => _references = _references == key ? null : key),
         ),
         if (_references == key)
           for (var i = 0; i < sources.length; i++)
@@ -194,7 +198,18 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('后台整理', style: t.typography.cardTitle),
+          Row(
+            children: [
+              Expanded(child: Text('后台整理', style: t.typography.cardTitle)),
+              if (bg.epoch.isNotEmpty)
+                OxIconButton(
+                  icon: Icons.refresh_rounded,
+                  semanticLabel: '刷新进度',
+                  tooltip: '刷新进度',
+                  onPressed: _busy ? null : widget.refresh,
+                ),
+            ],
+          ),
           if (OxDreamingScheduler.supported)
             OxListTile(
               title: '为当前 Agent 启用',
@@ -213,89 +228,115 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
             if (bg.batch != null)
               Text('已记录 ${bg.batch!.stage} / 6 个阶段', style: t.typography.body),
             if (!bg.enabled) Text('已暂停后台整理', style: t.typography.body),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: _busy ? null : widget.refresh,
-                  child: const Text('刷新进度'),
-                ),
-                if (bg.batch != null)
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _change(() async {
-                            store.cancelBackgroundBatch(owner, opened);
-                          }),
-                    child: const Text('取消这一批'),
-                  ),
-                if (reports.isNotEmpty)
-                  TextButton(
-                    onPressed: () =>
-                        setState(() => _showDetails = !_showDetails),
-                    child: Text(_showDetails ? '收起整理过程' : '查看整理过程'),
-                  ),
-              ],
-            ),
-            if (_showDetails)
-              for (final line in reports)
-                Text(line, style: t.typography.bodyMuted),
-          ],
-          if (draft != null) ...[
-            Text('待审核草稿 ${bg.drafts.length} 条', style: t.typography.label),
-            Text(
-              draft.editedText ?? original?.text ?? '原文已移除',
-              style: t.typography.body,
-            ),
-            links(draft.digest, draft.sources),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _edit(
-                          draft,
-                          draft.editedText ?? original?.text ?? '',
-                        ),
-                  child: const Text('编辑草稿'),
-                ),
-                TextButton(
+            if (bg.batch != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OxButton(
+                  label: '取消这一批',
+                  tone: OxButtonTone.ghost,
                   onPressed: _busy
                       ? null
                       : () => _change(() async {
-                          store.decideDreaming(
-                            owner,
-                            opened,
-                            draft.digest,
-                            accept: false,
-                            background: true,
-                          );
+                          store.cancelBackgroundBatch(owner, opened);
                         }),
-                  child: const Text('忽略草稿'),
                 ),
-              ],
-            ),
-            OxButton(
-              label: '采用草稿并存为 L2',
-              onPressed: _busy
-                  ? null
-                  : () => _change(() async {
-                      store.decideDreaming(
-                        owner,
-                        opened,
-                        draft.digest,
-                        accept: true,
-                        background: true,
-                        chatSource: widget.chatSource,
-                      );
-                      widget.providers.notifyMemoryChanged();
-                    }),
+              ),
+          ],
+          if (draft != null) ...[
+            SizedBox(height: t.spacing.sm),
+            OxCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '待审核草稿 ${bg.drafts.length} 条',
+                    style: t.typography.label,
+                  ),
+                  SizedBox(height: t.spacing.sm),
+                  Text(
+                    draft.editedText ?? original?.text ?? '原文已移除',
+                    style: t.typography.body,
+                  ),
+                  links(draft.digest, draft.sources),
+                  SizedBox(height: t.spacing.sm),
+                  OxButton(
+                    label: '采用草稿并存为 L2',
+                    onPressed: _busy
+                        ? null
+                        : () => _change(() async {
+                            store.decideDreaming(
+                              owner,
+                              opened,
+                              draft.digest,
+                              accept: true,
+                              background: true,
+                              chatSource: widget.chatSource,
+                            );
+                            widget.providers.notifyMemoryChanged();
+                          }),
+                  ),
+                  SizedBox(height: t.spacing.xs),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: t.spacing.sm,
+                    children: [
+                      OxButton(
+                        label: '编辑草稿',
+                        tone: OxButtonTone.ghost,
+                        onPressed: _busy
+                            ? null
+                            : () => _edit(
+                                draft,
+                                draft.editedText ?? original?.text ?? '',
+                              ),
+                      ),
+                      OxButton(
+                        label: '忽略草稿',
+                        tone: OxButtonTone.ghost,
+                        onPressed: _busy
+                            ? null
+                            : () => _change(() async {
+                                store.decideDreaming(
+                                  owner,
+                                  opened,
+                                  draft.digest,
+                                  accept: false,
+                                  background: true,
+                                );
+                              }),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
+          if (reports.isNotEmpty) ...[
+            SizedBox(height: t.spacing.sm),
+            OxListTile(
+              horizontalPadding: 0,
+              showDivider: false,
+              title: _showDetails ? '收起整理过程' : '查看整理过程',
+              trailing: Icon(
+                _showDetails ? Icons.expand_less : Icons.expand_more,
+                color: t.colors.contentSecondary,
+              ),
+              onTap: () => setState(() => _showDetails = !_showDetails),
+            ),
+            if (_showDetails)
+              for (final line in reports)
+                Padding(
+                  padding: EdgeInsets.only(bottom: t.spacing.xs),
+                  child: Text(line, style: t.typography.bodyMuted),
+                ),
+          ],
           if (bg.conflicts.isNotEmpty) ...[
+            SizedBox(height: t.spacing.md),
             Text('需要核对的来源冲突', style: t.typography.label),
             links('conflicts', bg.conflicts.map((r) => r.source).toList()),
           ],
           if (bg.topics.isNotEmpty) ...[
+            SizedBox(height: t.spacing.md),
             Text('本批原文索引', style: t.typography.label),
             for (final topic in bg.topics) ...[
               Text(topic.title, style: t.typography.body),

@@ -19,6 +19,6 @@ OrionekoX 是一款本地优先的 Android AI Agent 客户端。你可以连接�
 
 ## 文档
 
-[连接 CLI 助手](docs/HARNESS.md) · [从源码构建](docs/DEVELOPMENT.md) · [调试包](docs/debug-build.md) · [发布流程](docs/RELEASING.md)
+[连接 CLI 助手](docs/HARNESS.md) · [整理与核对记忆](docs/memory.md) · [从源码构建](docs/DEVELOPMENT.md) · [调试包](docs/debug-build.md) · [发布流程](docs/RELEASING.md)
 
 OrionekoX 采用 [AGPL-3.0-or-later](LICENSE)。第三方组件见 [NOTICE](NOTICE) 和[许可说明](docs/LICENSING.md)。
