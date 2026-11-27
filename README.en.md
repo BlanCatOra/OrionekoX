@@ -14,10 +14,10 @@ These steps describe the current source build. For changes in published APKs, se
 
 ## What you can do
 
-- **Work with agents.** Configure a model, prompts, and a workspace for each agent, or [import one from a character card](docs/character-cards.md). Inspect tool calls, quote messages, and save a conversation or selected messages as Markdown or JSON. Import a JSON conversation from the session list to continue it with the current agent.
-- **Keep your records on-device.** Conversations, settings, and memories are stored locally. Search Markdown memories in the app. Edit UTF-8 text files in the workspace and export either the current or previous version. Model requests go to your configured provider, and tools may contact services you connect.
+- **Work with agents.** Configure a model, prompts, and a workspace for each agent, or [import one from a character card](docs/character-cards.md). Inspect tool calls, quote messages, and save a conversation or selected messages as Markdown or JSON. Import an Ox or Operit chat from the session list, choose an agent, and continue the conversation. [Import Operit chats](docs/operit-import.md#导入聊天记录)
+- **Keep your records on-device.** Conversations, settings, and memories are stored locally. Search Markdown memories in the app. Search workspace files by name or text and open a matching passage. Edit UTF-8 files and export the current or previous version. Model requests go to your configured provider, and tools may contact services you connect.
 - **Use a terminal and tools.** Run commands and install software in Ubuntu on your phone. Use the system file picker to move files into Ubuntu and save results back to the phone. Call MCP tools in chat, or add a prompt template or a passage from an MCP resource to your draft. [MCP setup](docs/MCP.md)
-- **Follow a reply on another device.** Generate a viewing code in a remote chat. A phone or computer connected to the same host can follow the response, reasoning summaries, and tool activity as they arrive. [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
+- **Follow a reply on another device.** Start a remote chat in Ox or from your computer’s terminal and generate a viewing code. A phone or computer connected to the same host can follow the response, reasoning summaries, and tool activity as they arrive. [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
 - **Make the workspace yours.** Adjust themes, wallpapers, and text size, and add a calendar, countdown, to-do list, or note to the apps desk. You can also bind a desktop pet to an API-backed agent. Turn on interaction sharing to see the agent’s replies in a dedicated conversation.
 
 ## Documentation
