@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
@@ -13,6 +15,41 @@ import 'package:orionekox/features/terminal/file_transfer_page.dart';
 import 'package:orionekox/features/terminal/ox_terminal_canvas.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
 import 'package:ox_glass/ox_glass.dart' show OxFloatingDock, OxGlassScope;
+
+class OxUbuntuCliLaunch {
+  const OxUbuntuCliLaunch({
+    required this.backend,
+    required this.directory,
+    this.login = false,
+  });
+
+  final String backend, directory;
+  final bool login;
+
+  static const _loginArguments = {
+    'codex': ' login --device-auth',
+    'claude': ' auth login',
+    'grok': ' login --device-auth',
+  };
+
+  static bool canOpen(String cli) =>
+      cli != 'generic' && cli != 'fake' && oxHarnessBridgeBackends.contains(cli);
+  static bool canLogin(String cli) => _loginArguments.containsKey(cli);
+
+  String? get shellCommand {
+    final arguments = login ? _loginArguments[backend] : '';
+    if (!canOpen(backend) ||
+        arguments == null ||
+        !directory.startsWith('/') ||
+        directory.codeUnits.any((c) => c < 32 || c >= 127 && c <= 159)) {
+      return null;
+    }
+    final quoted = directory.replaceAll("'", "'\"'\"'");
+    final command = "cd -- '$quoted' && command $backend$arguments";
+    // 给终端的一整行留出回车和行缓冲空间。
+    return utf8.encode(command).length < 4095 ? command : null;
+  }
+}
 
 class TerminalSessionPage extends StatefulWidget {
   const TerminalSessionPage({
@@ -23,6 +60,7 @@ class TerminalSessionPage extends StatefulWidget {
     this.navigationOverlayVisible,
     this.v4ShellMode = false,
     this.ubuntu = false,
+    this.ubuntuCli,
     this.onReturnToOriginCard,
   });
 
@@ -34,6 +72,7 @@ class TerminalSessionPage extends StatefulWidget {
   /// 是否作为 v4 外壳下的全黑沉浸式终端页运行（顶栏由外壳统一提供）。
   final bool v4ShellMode;
   final bool ubuntu;
+  final OxUbuntuCliLaunch? ubuntuCli;
 
   /// 从对话工具卡进入终端时的返回原卡片回调。
   final VoidCallback? onReturnToOriginCard;
@@ -62,7 +101,36 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       _syncSettings();
     }
     if (widget.ubuntu && _ownsController) {
-      _controller.openInitialSession(name: 'Ubuntu');
+      final cli = widget.ubuntuCli;
+      if (cli == null) {
+        _controller.openInitialSession(name: 'Ubuntu');
+      } else {
+        _openUbuntuCli(cli);
+      }
+    }
+  }
+
+  Future<void> _openUbuntuCli(OxUbuntuCliLaunch cli) async {
+    final command = cli.shellCommand;
+    if (command == null) return;
+    final label = oxHarnessLabel(cli.backend);
+    try {
+      final session = await _controller.createNewSession(
+        name: cli.login ? '$label 登录' : label,
+      );
+      if (session == null ||
+          !session.alive ||
+          !mounted ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      await _controller.commitTextInput(
+        '$command\r',
+        expectedSessionId: session.id,
+      );
+    } on Exception {
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      OxToast.show(context, '未能在新终端启动 $label。', tone: OxToastTone.error);
     }
   }
 

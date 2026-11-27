@@ -1,8 +1,12 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/container/ox_container_service.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'terminal_session_page.dart';
@@ -12,11 +16,14 @@ class ContainerManagePage extends StatefulWidget {
     super.key,
     this.providers,
     this.installIfMissing = false,
+    this.terminalBridge,
   });
 
   /// 全局状态容器；传入后显示真实容器状态。
   final OxAppProviders? providers;
   final bool installIfMissing;
+  @visibleForTesting
+  final OxTerminalBridge? terminalBridge;
 
   @override
   State<ContainerManagePage> createState() => _ContainerManagePageState();
@@ -34,6 +41,10 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   bool _loaded = false;
   String? _archiveError;
   final _refreshScope = OxContainerRefreshScope();
+  OxHarnessCall? _cliRequest;
+  List<String>? _installedClis;
+  String? _cliMessage;
+  bool _terminalOpen = false;
 
   @override
   void initState() {
@@ -42,7 +53,25 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   }
 
   @override
+  void didUpdateWidget(ContainerManagePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers != widget.providers) {
+      _forgetCliResults();
+      _loaded = false;
+      _refresh();
+    }
+  }
+
+  void _forgetCliResults() {
+    _cliRequest?.cancel();
+    _cliRequest = null;
+    _installedClis = null;
+    _cliMessage = null;
+  }
+
+  @override
   void dispose() {
+    _cliRequest?.cancel();
     _refreshScope.dispose();
     super.dispose();
   }
@@ -52,8 +81,9 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     final service = widget.providers?.containerService;
     if (service == null) return;
     await service.refresh(scope: _refreshScope);
-    if (!mounted) return;
+    if (!mounted || service != widget.providers?.containerService) return;
     _loaded = true;
+    if (!service.state.usable) _forgetCliResults();
     if (installIfMissing && service.state == OxContainerState.none) {
       await _install();
     } else {
@@ -133,6 +163,174 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
       await service.start();
     }
     if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _detectClis() async {
+    final providers = widget.providers;
+    if (providers == null ||
+        !providers.containerService.state.usable ||
+        _busy ||
+        _cliRequest != null) {
+      return;
+    }
+    final call = OxHarnessCall();
+    setState(() {
+      _cliRequest = call;
+      _installedClis = null;
+      _cliMessage = null;
+    });
+    bool current() =>
+        mounted &&
+        identical(providers, widget.providers) &&
+        identical(call, _cliRequest) &&
+        !call.isCancelled;
+    try {
+      final installed = await providers.harnessService.installedBackends(
+        const OxHarnessConnectionConfig(
+          harness: 'generic',
+          endpoint: oxContainerHarnessEndpoint,
+        ),
+        call: call,
+      );
+      if (!current()) return;
+      setState(() {
+        _installedClis = installed?.where(OxUbuntuCliLaunch.canOpen).toList();
+        if (installed == null) _cliMessage = '当前 Ubuntu 桥接未提供 CLI 清单。';
+      });
+    } on Exception catch (error) {
+      if (!current()) return;
+      setState(() {
+        _cliMessage = error is OxHarnessException
+            ? error.message
+            : '无法检测 Ubuntu 的 CLI，请在终端检查 Python 3 后重试。';
+      });
+    } finally {
+      if (mounted && identical(call, _cliRequest)) {
+        setState(() => _cliRequest = null);
+      }
+    }
+  }
+
+  String _cliDirectory(OxAppProviders providers) {
+    final agent = providers.currentAgent;
+    final path = agent.harnessEndpoint == oxContainerHarnessEndpoint
+        ? providers.resolveHarnessConfig(agent).cwd.trim()
+        : '';
+    if (path.isEmpty) return '/root/workspace';
+    if (path == '~') return '/root';
+    if (path.startsWith('~/')) return '/root/${path.substring(2)}';
+    return path.startsWith('/') ? path : '/root/$path';
+  }
+
+  Future<void> _openUbuntuTerminal({OxUbuntuCliLaunch? cli}) async {
+    final providers = widget.providers;
+    if (providers == null ||
+        !providers.containerService.state.usable ||
+        _busy ||
+        _terminalOpen) {
+      return;
+    }
+    if (cli != null) {
+      if (_installedClis?.contains(cli.backend) != true) return;
+      if (cli.directory != _cliDirectory(providers)) {
+        setState(() {});
+        OxToast.show(context, 'Agent 工作目录已更改，请核对后再打开。');
+        return;
+      }
+      if (cli.shellCommand == null) {
+        OxToast.show(context, '工作目录无法用于启动，请在 Agent 设置中检查路径。');
+        return;
+      }
+    }
+    _terminalOpen = true;
+    try {
+      await Navigator.of(context).push(
+        OxPageRoute<void>(
+          builder: (_) => TerminalSessionPage(
+            providers: providers,
+            bridge: widget.terminalBridge,
+            ubuntu: true,
+            ubuntuCli: cli,
+          ),
+        ),
+      );
+    } finally {
+      _terminalOpen = false;
+    }
+  }
+
+  Widget _cliCard(BuildContext context, OxAppProviders providers) {
+    final t = OxThemeScope.of(context);
+    final installed = _installedClis;
+    final checking = _cliRequest != null;
+    final directory = installed?.isNotEmpty == true
+        ? _cliDirectory(providers)
+        : null;
+    final status =
+        _cliMessage ??
+        switch (installed) {
+          null => null,
+          [] => 'Ubuntu 的 PATH 中未找到支持的 CLI。可在终端安装后重新检测。',
+          _ => '工作目录 $directory',
+        };
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('已安装 CLI', style: t.typography.cardTitle),
+          if (status != null) ...[
+            SizedBox(height: t.spacing.xs),
+            Text(status, style: t.typography.bodyMuted),
+          ],
+          for (final cli in installed ?? <String>[]) ...[
+            SizedBox(height: t.spacing.sm),
+            Text(oxHarnessLabel(cli), style: t.typography.label),
+            SizedBox(height: t.spacing.xs),
+            Wrap(
+              spacing: t.spacing.sm,
+              runSpacing: t.spacing.xs,
+              children: [
+                OxButton(
+                  label: '打开 CLI',
+                  semanticLabel: '打开 ${oxHarnessLabel(cli)}',
+                  onPressed: _busy
+                      ? null
+                      : () => _openUbuntuTerminal(
+                          cli: OxUbuntuCliLaunch(
+                            backend: cli,
+                            directory: directory!,
+                          ),
+                        ),
+                ),
+                if (OxUbuntuCliLaunch.canLogin(cli))
+                  OxButton(
+                    label: '登录',
+                    semanticLabel: '登录 ${oxHarnessLabel(cli)}',
+                    tone: OxButtonTone.secondary,
+                    onPressed: _busy
+                        ? null
+                        : () => _openUbuntuTerminal(
+                            cli: OxUbuntuCliLaunch(
+                              backend: cli,
+                              directory: directory!,
+                              login: true,
+                            ),
+                          ),
+                  ),
+              ],
+            ),
+          ],
+          SizedBox(height: t.spacing.sm),
+          OxButton(
+            label: checking ? '检测中…' : '检测 CLI',
+            icon: Icons.refresh_rounded,
+            tone: OxButtonTone.secondary,
+            busy: checking,
+            onPressed: checking || _busy ? null : _detectClis,
+          ),
+        ],
+      ),
+    );
   }
 
   OxBadgeTone _stateTone(OxContainerState state) {
@@ -262,14 +460,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                     OxButton(
                       label: '打开 Ubuntu 终端',
                       tone: OxButtonTone.secondary,
-                      onPressed: () => Navigator.of(context).push(
-                        OxPageRoute<void>(
-                          builder: (_) => TerminalSessionPage(
-                            providers: providers,
-                            ubuntu: true,
-                          ),
-                        ),
-                      ),
+                      onPressed: _busy ? null : _openUbuntuTerminal,
                     ),
                   if (providers != null)
                     OxButton(
@@ -294,6 +485,10 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             ],
           ),
         ),
+        if (providers != null &&
+            state.usable &&
+            defaultTargetPlatform == TargetPlatform.android)
+          _cliCard(context, providers),
       ],
     );
   }
