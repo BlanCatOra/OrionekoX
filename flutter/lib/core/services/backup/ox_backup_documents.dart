@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/ox_linux_document_writer.dart';
 
 /// 通过系统选择器交接完整的 .oxbak 文件。
 abstract final class OxBackupDocuments {
@@ -40,7 +41,7 @@ abstract final class OxBackupDocuments {
     try {
       final prepared = File('${staging.path}/snapshot');
       await prepared.writeAsString(raw, flush: true);
-      await prepared.rename(target.path);
+      await OxLinuxDocumentWriter.commitPrepared(target.path, prepared.path);
       return target.uri.pathSegments.last;
     } finally {
       await staging.delete(recursive: true);

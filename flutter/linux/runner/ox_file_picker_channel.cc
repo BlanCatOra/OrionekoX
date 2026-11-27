@@ -1,4 +1,5 @@
 #include "ox_file_picker_channel.h"
+#include "ox_document_writer.h"
 
 #include <cstring>
 #include <initializer_list>
@@ -88,6 +89,14 @@ void add_filter(GtkFileChooser* chooser, bool images, FlValue* extensions) {
 void handle_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto* picker = static_cast<Picker*>(data);
   const char* method = fl_method_call_get_name(call);
+  if (g_str_equal(method, "commitPreparedFile")) {
+    FlValue* args = fl_method_call_get_args(call);
+    FlValue* path = option(args, "path", FL_VALUE_TYPE_STRING);
+    FlValue* staged = option(args, "stagedPath", FL_VALUE_TYPE_STRING);
+    ox_commit_prepared_file(call, path ? fl_value_get_string(path) : nullptr,
+                            staged ? fl_value_get_string(staged) : nullptr);
+    return;
+  }
   const bool images = g_str_equal(method, "pickImages");
   const bool saving = g_str_equal(method, "saveFile");
   const bool directory = g_str_equal(method, "pickDirectory");

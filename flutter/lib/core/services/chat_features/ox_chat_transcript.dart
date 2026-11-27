@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/ox_linux_document_writer.dart';
 
 enum OxExportFormat { markdown, json }
 
@@ -107,7 +108,7 @@ class OxChatTranscript {
             utf8.encoder.bind(Stream<String>.fromIterable(chunks(format))),
           )
           .whenComplete(sink.close);
-      await file.rename(target.path);
+      await OxLinuxDocumentWriter.commitPrepared(target.path, file.path);
       return true;
     } finally {
       await staging.delete(recursive: true);

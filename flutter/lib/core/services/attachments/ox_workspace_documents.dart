@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/services.dart';
 
+import '../ox_linux_document_writer.dart';
 import 'ox_workspace_store.dart';
 
 abstract final class OxWorkspaceDocuments {
@@ -148,15 +149,7 @@ abstract final class OxWorkspaceDocuments {
       'suggestedName': name,
     });
     if (path == null) return false;
-    final target = File(path);
-    final temp = await target.parent.createTemp('.ox-workspace-');
-    try {
-      final staged = File('${temp.path}/text');
-      await staged.writeAsBytes(bytes, flush: true);
-      await staged.rename(target.path);
-      return true;
-    } finally {
-      await temp.delete(recursive: true);
-    }
+    await OxLinuxDocumentWriter.write(path, bytes);
+    return true;
   }
 }

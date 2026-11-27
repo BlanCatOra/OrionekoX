@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:orionekox/core/services/agents/ox_character_card_png.dart';
+import 'package:orionekox/core/services/ox_linux_document_writer.dart';
 
 abstract final class OxCharacterCardDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
@@ -77,7 +78,7 @@ abstract final class OxCharacterCardDocuments {
     try {
       final prepared = File('${temp.path}/card');
       await prepared.writeAsBytes(bytes, flush: true);
-      await prepared.rename(target.path);
+      await OxLinuxDocumentWriter.commitPrepared(target.path, prepared.path);
       return true;
     } finally {
       await temp.delete(recursive: true);

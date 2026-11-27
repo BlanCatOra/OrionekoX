@@ -19,6 +19,12 @@ void main() {
     String? destination;
     final choices = <MethodCall>[];
     messenger.setMockMethodCallHandler(picker, (call) async {
+      if (call.method == 'commitPreparedFile') {
+        expect(call.arguments['path'], target.path);
+        await File(call.arguments['stagedPath'] as String).rename(target.path);
+        return true;
+      }
+      expect(call.method, 'saveFile');
       choices.add(call);
       return destination;
     });

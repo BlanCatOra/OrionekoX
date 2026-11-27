@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_linux_document_writer.dart';
 import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 
 abstract final class OxSkinDocuments {
@@ -82,7 +83,7 @@ abstract final class OxSkinDocuments {
       try {
         final staged = File('${temporary.path}${Platform.pathSeparator}theme');
         await staged.writeAsString(document.json, flush: true);
-        await staged.rename(target.path);
+        await OxLinuxDocumentWriter.commitPrepared(target.path, staged.path);
       } finally {
         if (await temporary.exists()) await temporary.delete(recursive: true);
       }
