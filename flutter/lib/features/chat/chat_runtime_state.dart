@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
@@ -926,6 +927,34 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxStreamPhase phase = OxStreamPhase.idle;
   String activeSessionId = 's_main';
   String? streamingSessionId;
+  OxChatTaskRef? get runningNotificationTask {
+    final reply = _harnessReply ?? _streamingTarget;
+    if (reply == null || reply.turnId.isEmpty ||
+        reply.deliveryState != 'streaming' || _activeOperationToken == null) {
+      return null;
+    }
+    final session = sessions.where((s) => s.id == streamingSessionId).firstOrNull;
+    if (session == null || _appProviders?.activeAgentById(session.agentId) == null) {
+      return null;
+    }
+    return (agent: session.agentId, session: session.id, message: reply.id, turn: reply.turnId);
+  }
+
+  OxChatMessage? notificationMessage(OxChatTaskRef task) {
+    if (_appProviders?.activeAgentById(task.agent) == null ||
+        !sessions.any((s) => s.id == task.session && s.agentId == task.agent)) {
+      return null;
+    }
+    return _sessionMessages[task.session]?.where((m) =>
+        !m.isUser && m.id == task.message && m.turnId == task.turn).firstOrNull;
+  }
+
+  bool stopNotificationTask(OxChatTaskRef task) {
+    if (runningNotificationTask != task || notificationMessage(task) == null) return false;
+    stopStream();
+    return true;
+  }
+
   int _streamTokenCounter = 0;
   int? _activeStreamToken;
   String? highlightedMessageId;

@@ -1,19 +1,33 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/features/chat/chat_task_notifications.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class NotificationsPage extends StatefulWidget {
-  const NotificationsPage({super.key, this.providers});
+  const NotificationsPage({
+    super.key,
+    this.providers,
+    this.onOpenTask,
+    this.canOpenTask,
+  });
 
   final OxAppProviders? providers;
+  final void Function(OxChatTaskRef)? onOpenTask;
+  final bool Function(OxChatTaskRef)? canOpenTask;
 
   @override
   State<NotificationsPage> createState() => _NotificationsPageState();
 }
 
-class _NotificationsPageState extends State<NotificationsPage> {
+class _NotificationsPageState extends State<NotificationsPage>
+    with WidgetsBindingObserver {
+  String _permission = 'unavailable';
+  int _permissionQuery = 0;
   String _fallbackLanguage = 'system';
   bool _fallbackEnabled = true;
   bool _fallbackTaskComplete = true;
@@ -24,11 +38,39 @@ class _NotificationsPageState extends State<NotificationsPage> {
   void initState() {
     super.initState();
     widget.providers?.addListener(_onChanged);
+    widget.providers?.notificationSync.addListener(_onChanged);
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_checkPermission());
+  }
+
+  Future<void> _checkPermission({bool request = false}) async {
+    final query = ++_permissionQuery;
+    final value = await OxChatTaskNotifications.permission(request: request);
+    if (mounted && query == _permissionQuery && value != _permission) {
+      setState(() => _permission = value);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_checkPermission());
+  }
+
+  @override
+  void didUpdateWidget(covariant NotificationsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.providers == widget.providers) return;
+    oldWidget.providers?.removeListener(_onChanged);
+    oldWidget.providers?.notificationSync.removeListener(_onChanged);
+    widget.providers?.addListener(_onChanged);
+    widget.providers?.notificationSync.addListener(_onChanged);
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
+    widget.providers?.notificationSync.removeListener(_onChanged);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -85,6 +127,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
     });
   }
 
+  String _taskTitle(OxTaskNotificationPayload record) {
+    final task = record.chatTask;
+    if (task == null) {
+      return record.summary.isEmpty ? '任务 ${record.taskId}' : record.summary;
+    }
+    final agent = widget.providers?.activeAgentById(task.agent);
+    return agent == null ? '对话回复' : '${agent.name}的回复';
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -95,14 +146,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
       fontWeight: FontWeight.w600,
       color: c.contentSecondary,
     );
-    final tasks = widget.providers?.notificationSync.dispatchedNotifications ??
-        const [];
+    final tasks = widget.providers?.notificationSync.inAppTasks ?? const [];
 
     return OxPageScaffold(
       title: '通知与语言',
       children: [
         if (tasks.isNotEmpty) ...[
-          Text('进行中任务', style: sectionStyle),
+          Text('最近任务', style: sectionStyle),
           SizedBox(height: sp.xs),
           OxCard(
             padding: EdgeInsets.zero,
@@ -110,10 +160,17 @@ class _NotificationsPageState extends State<NotificationsPage> {
               children: [
                 for (var i = 0; i < tasks.length; i++)
                   OxListTile(
-                    title: tasks[i].summary.isEmpty
-                        ? '任务 ${tasks[i].taskId}'
-                        : tasks[i].summary,
-                    subtitle: tasks[i].displayStatus,
+                    title: _taskTitle(tasks[i]),
+                    subtitle: tasks[i].displayStatus != tasks[i].lastKnownStatus
+                        ? tasks[i].displayStatus
+                        : null,
+                    onTap:
+                        tasks[i].chatTask == null ||
+                            widget.onOpenTask == null ||
+                            widget.canOpenTask?.call(tasks[i].chatTask!) ==
+                                false
+                        ? null
+                        : () => widget.onOpenTask!(tasks[i].chatTask!),
                     showDivider: i < tasks.length - 1,
                     trailing: OxBadge(
                       label: tasks[i].lastKnownStatus.isEmpty
@@ -167,14 +224,27 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   onChanged: (v) => _updatePrefs(enabled: v),
                 ),
               ),
+              if (_enabled &&
+                  _permission != 'unavailable' &&
+                  _permission != 'allowed')
+                OxListTile(
+                  title: '系统通知权限',
+                  subtitle: '允许后，可从通知打开或停止后台回复',
+                  trailing: OxButton(
+                    label: _permission == 'ask' ? '允许通知' : '打开系统设置',
+                    size: OxButtonSize.compact,
+                    onPressed: () => _checkPermission(request: true),
+                  ),
+                ),
               OxListTile(
                 title: '长任务完成提醒',
                 subtitle: '后台模型生成或终端命令结束时通知',
                 trailing: OxSwitch(
                   value: _enabled && _taskComplete,
                   semanticLabel: '长任务完成提醒',
-                  onChanged:
-                      _enabled ? (v) => _updatePrefs(taskComplete: v) : null,
+                  onChanged: _enabled
+                      ? (v) => _updatePrefs(taskComplete: v)
+                      : null,
                 ),
               ),
               OxListTile(
@@ -183,8 +253,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 trailing: OxSwitch(
                   value: _enabled && _toolApproval,
                   semanticLabel: '高危工具审批提醒',
-                  onChanged:
-                      _enabled ? (v) => _updatePrefs(toolApproval: v) : null,
+                  onChanged: _enabled
+                      ? (v) => _updatePrefs(toolApproval: v)
+                      : null,
                 ),
               ),
               OxListTile(
@@ -194,8 +265,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 trailing: OxSwitch(
                   value: _enabled && _quietHours,
                   semanticLabel: '安静时段',
-                  onChanged:
-                      _enabled ? (v) => _updatePrefs(quietHours: v) : null,
+                  onChanged: _enabled
+                      ? (v) => _updatePrefs(quietHours: v)
+                      : null,
                 ),
               ),
             ],

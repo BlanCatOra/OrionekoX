@@ -1,0 +1,244 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/ox_chat_stream_service.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_task_notifications.dart';
+
+class _WaitingStream extends OxChatStreamService {
+  Completer<void>? request;
+
+  @override
+  Future<void> streamCompletion({
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required Map<String, dynamic> body,
+    required String sessionId,
+    required void Function(String, String) onDelta,
+    required FutureOr<void> Function(String) onDone,
+    required void Function(String, String) onError,
+    void Function(String, String)? onThinking,
+    void Function(String, OxStreamToolCallDelta)? onToolCall,
+  }) {
+    request = Completer<void>();
+    return request!.future;
+  }
+
+  @override
+  void stop() {
+    if (request?.isCompleted == false) request!.complete();
+  }
+}
+
+void main() {
+  testWidgets('系统拒绝通知时可在应用内查看，关闭通知不影响正在生成的回复', (tester) async {
+    final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'orchard', name: '果园'));
+    final stream = _WaitingStream();
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      streamService: stream,
+      seedInitialDemo: false,
+    )..createSession('生长记录', agentId: 'orchard');
+    const channel = OxChatTaskNotifications.channel;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final posts = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'show') {
+        posts.add(call);
+        return false;
+      }
+      return null;
+    });
+    final notices = OxChatTaskNotifications(runtime, providers, (_) {})
+      ..attach();
+    addTearDown(() {
+      notices.dispose();
+      runtime.dispose();
+      providers.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    final turn = runtime.sendLiveSse(
+      endpoint: Uri.parse('https://example.test/chat'),
+      headers: {},
+      prompt: '这段正文只留在对话里',
+    );
+    await tester.pump();
+    final owner = runtime.runningNotificationTask!;
+    notices.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await tester.pump();
+    expect(posts.single.arguments, {...owner.toFields(), 'status': 'running'});
+    final inApp = providers.notificationSync.inAppTasks.single;
+    expect(inApp.chatTask, owner);
+    expect(inApp.summary, '正在生成回复');
+    expect(inApp.permissionGranted, isFalse);
+    expect(providers.notificationSync.dispatchedNotifications, isEmpty);
+    providers.updateNotificationPrefs(enabled: false);
+    await tester.pump();
+    expect(providers.notificationSync.inAppTasks, isEmpty);
+    expect(runtime.runningNotificationTask, owner);
+    runtime.stopStream();
+    await turn;
+    expect(posts, hasLength(1));
+  });
+
+  testWidgets('冷启动点击已中断回复会定位历史，不会重发或停止其它会话', (tester) async {
+    final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'original', name: '星图'))
+      ..upsertAgent(const OxAgentSummary(id: 'other', name: '航线'));
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    runtime.createSession('原会话', agentId: 'original');
+    final ref = (
+      agent: 'original',
+      session: runtime.activeSessionId,
+      message: 'a1',
+      turn: 'u1',
+    );
+    runtime.messages.add(
+      OxChatMessage(
+        id: ref.message,
+        turnId: ref.turn,
+        isUser: false,
+        text: '已收到的部分',
+        deliveryState: 'interrupted',
+      ),
+    );
+    runtime.switchSession('s_main');
+    final opened = <OxChatTaskRef>[];
+    final calls = <String>[];
+    var pending = true;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = OxChatTaskNotifications.channel;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'pending' && pending) {
+        return {...ref.toFields(), 'id': 'cold', 'action': 'open'};
+      }
+      if (call.method == 'acknowledge') pending = false;
+      return null;
+    });
+    final service = OxChatTaskNotifications(runtime, providers, opened.add)
+      ..attach();
+    addTearDown(() {
+      service.dispose();
+      runtime.dispose();
+      providers.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(opened, [ref]);
+    expect(calls.where((s) => s == 'acknowledge'), hasLength(1));
+    expect(runtime.runningNotificationTask, isNull);
+    expect(runtime.notificationMessage(ref)!.deliveryState, 'interrupted');
+  });
+
+  testWidgets('后台通知打开原 Agent 的回复，过期及错归属停止不影响新轮次', (tester) async {
+    final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'alpha', name: '星图'))
+      ..upsertAgent(const OxAgentSummary(id: 'beta', name: '航线'));
+    final stream = _WaitingStream();
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      streamService: stream,
+      seedInitialDemo: false,
+    );
+    runtime.createSession('航线记录', agentId: 'beta');
+    final other = runtime.activeSessionId;
+    await tester.pump(const Duration(milliseconds: 5));
+    runtime.createSession('观测', agentId: 'alpha');
+    final origin = runtime.activeSessionId;
+    final calls = <MethodCall>[];
+    final opened = <OxChatTaskRef>[];
+    Map<String, String>? event;
+    const channel = OxChatTaskNotifications.channel;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'pending' => event,
+        'acknowledge' => (event = null),
+        'show' => true,
+        _ => null,
+      };
+    });
+    final notices = OxChatTaskNotifications(runtime, providers, opened.add)
+      ..attach();
+    addTearDown(() {
+      notices.dispose();
+      runtime.dispose();
+      providers.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    Future<void> drain() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+    }
+
+    Future<void> action(String name, Map<String, String> owner) async {
+      event = {...owner, 'id': 'event', 'action': name};
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('actionAvailable'),
+        ),
+        (_) {},
+      );
+      await drain();
+      expect(event, isNull);
+    }
+
+    final turn = runtime.sendLiveSse(
+      endpoint: Uri.parse('https://example.test/chat'),
+      headers: {},
+      prompt: '私有正文',
+    );
+    await drain();
+    final owner = runtime.runningNotificationTask!;
+    runtime.switchSession(other);
+    notices.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await drain();
+    final posted = Map<String, String>.from(
+      calls.lastWhere((c) => c.method == 'show').arguments,
+    );
+    expect(posted, {...owner.toFields(), 'status': 'running'});
+    expect(owner.agent, 'alpha');
+    expect(owner.session, origin);
+    expect(providers.notificationSync.inAppTasks.single.summary, '正在生成回复');
+    await action('open', owner.toFields());
+    expect(opened.single, owner);
+    await action('stop', {...owner.toFields(), 'agent': 'beta'});
+    await action('stop', {...owner.toFields(), 'turn': 'other-turn'});
+    expect(runtime.runningNotificationTask, owner);
+    await action('stop', owner.toFields());
+    await turn;
+    expect(runtime.runningNotificationTask, isNull);
+    expect(runtime.notificationMessage(owner)?.deliveryState, 'interrupted');
+    final next = runtime.sendLiveSse(
+      endpoint: Uri.parse('https://example.test/chat'),
+      headers: {},
+      prompt: '新轮次',
+    );
+    await drain();
+    final newOwner = runtime.runningNotificationTask!;
+    expect(newOwner.session, other);
+    final opens = opened.length;
+    await action('stop', owner.toFields());
+    expect(opened, hasLength(opens));
+    expect(runtime.runningNotificationTask, newOwner);
+    runtime.stopStream();
+    await next;
+  });
+}

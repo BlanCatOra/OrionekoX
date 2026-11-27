@@ -71,6 +71,8 @@ import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
+import 'package:orionekox/features/chat/chat_task_notifications.dart';
+import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
@@ -103,6 +105,9 @@ class OxShell extends StatefulWidget {
 class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxLifecycleCoordinator _lifecycle;
   late final OxChatRuntimeController _chatRuntime;
+  late final OxChatTaskNotifications _replyNotifications;
+  OxChatTaskRef? _pendingReplyTask;
+  bool _replyNavigationScheduled = false;
   late final OxTerminalController _terminalController;
   late final AnimationController _drawerCtrl;
   late final AnimationController _subRouteCtrl;
@@ -145,6 +150,8 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       seedInitialDemo: false,
     );
     _chatRuntime.addListener(_updateRunningFromRoot);
+    _popGuardCtrl.addListener(_scheduleReplyNavigation);
+    _replyNotifications = OxChatTaskNotifications(_chatRuntime, widget.providers, _openReplyTask)..attach();
     _terminalController = OxTerminalController();
     _syncTerminalSettings();
     widget.providers.addListener(_syncTerminalSettings);
@@ -285,6 +292,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _moreMenuCtrl.dispose();
     _navOverlayVisible.dispose();
     _chatAttachmentTrayOpen.dispose();
+    _replyNotifications.dispose();
+    _popGuardCtrl.removeListener(_scheduleReplyNavigation);
+    _popGuardCtrl.dispose();
     _chatRuntime.removeListener(_updateRunningFromRoot);
     _runningFromRoot.dispose();
     _terminalController.dispose();
@@ -621,6 +631,48 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onTab: OxMainTab.settings,
       params: const <String, String>{'v4': 'devices', 'mode': 'pair'},
     );
+  }
+
+  void _openReplyTask(OxChatTaskRef task) {
+    if (!mounted || _chatRuntime.notificationMessage(task) == null) return;
+    _pendingReplyTask = task;
+    _scheduleReplyNavigation();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    ModalRoute.isCurrentOf(context);
+    _scheduleReplyNavigation();
+  }
+
+  void _scheduleReplyNavigation() {
+    if (_pendingReplyTask == null || _replyNavigationScheduled) return;
+    _replyNavigationScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _replyNavigationScheduled = false;
+      if (!mounted || ModalRoute.isCurrentOf(context) == false ||
+          _popGuardCtrl.hasGuards) {
+        return;
+      }
+      final task = _pendingReplyTask;
+      _pendingReplyTask = null;
+      if (task != null && _chatRuntime.notificationMessage(task) != null) {
+        _showReplyTask(task);
+      }
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void _showReplyTask(OxChatTaskRef task) {
+    _selectChatSession(task.session);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _chatRuntime.activeSessionId == task.session &&
+          _chatRuntime.notificationMessage(task) != null) {
+        _chatRuntime.revealMessage(task.message);
+      }
+    });
   }
 
   void _selectChatSession(String id) {
@@ -2778,7 +2830,11 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.stateGallery:
         return const OxStateGalleryPage();
       case OxSubRouteId.notifications:
-        return NotificationsPage(providers: widget.providers);
+        return NotificationsPage(
+          providers: widget.providers,
+          onOpenTask: _openReplyTask,
+          canOpenTask: (task) => _chatRuntime.notificationMessage(task) != null,
+        );
       case OxSubRouteId.search:
         return SearchPage(
           key: ValueKey((entry, widget.providers.currentAgentId)),

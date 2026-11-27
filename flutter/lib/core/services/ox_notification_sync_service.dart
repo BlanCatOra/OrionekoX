@@ -1,8 +1,49 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+typedef OxChatTaskRef = ({
+  String agent,
+  String session,
+  String message,
+  String turn,
+});
+
+extension OxChatTaskRefFields on OxChatTaskRef {
+  Map<String, String> toFields() => {
+    'agent': agent,
+    'session': session,
+    'message': message,
+    'turn': turn,
+  };
+
+  String get taskId => jsonEncode([agent, session, message, turn]);
+}
+
+OxChatTaskRef? oxChatTaskRefFrom(Map<dynamic, dynamic> map) {
+  final agent = map['agent'],
+      session = map['session'],
+      message = map['message'],
+      turn = map['turn'];
+  if (agent is! String ||
+      agent.isEmpty ||
+      session is! String ||
+      session.isEmpty ||
+      message is! String ||
+      message.isEmpty ||
+      turn is! String ||
+      turn.isEmpty) {
+    return null;
+  }
+  return (agent: agent, session: session, message: message, turn: turn);
+}
+
 enum OxTaskConnectionState { connected, disconnected, reconnecting }
 
 class OxTaskNotificationPayload {
   const OxTaskNotificationPayload({
     required this.taskId,
+    this.chatTask,
     required this.sessionId,
     required this.messageId,
     required this.deviceId,
@@ -15,6 +56,7 @@ class OxTaskNotificationPayload {
   });
 
   final String taskId;
+  final OxChatTaskRef? chatTask;
   final String sessionId;
   final String messageId;
   final String deviceId;
@@ -76,7 +118,7 @@ class OxNotificationStopRequest {
 
 /// 通知与跨端任务一致服务：
 /// 通知仅携带摘要与稳定 ID，原文保留在应用内，支持断线状态与权限拒绝降级。
-class OxNotificationSyncService {
+class OxNotificationSyncService extends ChangeNotifier {
   static const int maxSummaryRunes = 64;
 
   final Map<String, String> _inAppFullText = <String, String>{};
@@ -84,6 +126,14 @@ class OxNotificationSyncService {
       <String, OxTaskNotificationPayload>{};
   final List<OxTaskNotificationPayload> _dispatchedNotifications =
       <OxTaskNotificationPayload>[];
+
+  List<OxTaskNotificationPayload> get inAppTasks {
+    final tasks = _records.values
+        .where((record) => !_stoppedTaskIds.contains(record.taskId))
+        .toList();
+    tasks.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return List.unmodifiable(tasks);
+  }
 
   /// 已被用户请求停止的任务 id，保证停止操作幂等。
   final Set<String> _stoppedTaskIds = <String>{};
@@ -102,6 +152,7 @@ class OxNotificationSyncService {
 
   OxTaskNotificationPayload buildAndDispatch({
     required String taskId,
+    OxChatTaskRef? chatTask,
     required String sessionId,
     required String messageId,
     required String deviceId,
@@ -115,6 +166,7 @@ class OxNotificationSyncService {
 
     final payload = OxTaskNotificationPayload(
       taskId: taskId,
+      chatTask: chatTask,
       sessionId: sessionId,
       messageId: messageId,
       deviceId: deviceId,
@@ -127,10 +179,24 @@ class OxNotificationSyncService {
     );
 
     _records[taskId] = payload;
+    _dispatchedNotifications.removeWhere((prior) => prior.taskId == taskId);
     if (permissionGranted) {
       _dispatchedNotifications.add(payload);
     }
+    notifyListeners();
     return payload;
+  }
+
+  void forgetChatTask(OxChatTaskRef task) {
+    final prior = _records[task.taskId];
+    if (prior == null || prior.chatTask != task) return;
+    _records.remove(task.taskId);
+    _inAppFullText.remove(prior.fullTextRef);
+    _stoppedTaskIds.remove(task.taskId);
+    _dispatchedNotifications.removeWhere(
+      (record) => record.taskId == task.taskId,
+    );
+    notifyListeners();
   }
 
   OxNotificationTapTarget? resolveTapTarget(String taskId) {
@@ -162,6 +228,7 @@ class OxNotificationSyncService {
     if (_stoppedTaskIds.contains(taskId)) return null;
     _stoppedTaskIds.add(taskId);
     _dispatchedNotifications.removeWhere((n) => n.taskId == taskId);
+    notifyListeners();
     return OxNotificationStopRequest(
       taskId: record.taskId,
       sessionId: record.sessionId,

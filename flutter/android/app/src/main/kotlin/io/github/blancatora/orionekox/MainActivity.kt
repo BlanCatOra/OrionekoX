@@ -1,5 +1,6 @@
 package io.github.blancatora.orionekox
 
+import io.github.blancatora.orionekox.runtime.OxReplyNotifications
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessions = ConcurrentHashMap<String, ManagedPty>()
     private var eventSink: EventChannel.EventSink? = null
+    private var replyNotifications: OxReplyNotifications? = null
 
     /// 文件选择器运行时；onActivityResult 需要转发给它。
     private var filePicker: OxFilePickerRuntime? = null
@@ -70,6 +72,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/lifecycle")
             .setMethodCallHandler { call, result ->
@@ -291,7 +294,19 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        replyNotifications?.receive(intent)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        replyNotifications?.permissionReturned(requestCode)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        replyNotifications?.detach()
+        replyNotifications = null
         releaseVaultRuntime()
         releaseContainerRuntime()
         releaseAllSessions()

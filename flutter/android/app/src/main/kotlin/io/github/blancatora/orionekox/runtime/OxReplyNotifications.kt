@@ -1,0 +1,216 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.Manifest
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.R
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/** 显示正在后台进行的回复，点击后通过原会话的稳定标识交还 Flutter。 */
+class OxReplyNotifications(
+    private val activity: Activity,
+    messenger: BinaryMessenger,
+) {
+    private val channel = MethodChannel(messenger, "orionekox/chat_notifications")
+    private val manager = activity.getSystemService(NotificationManager::class.java)
+    private val prefs = activity.getSharedPreferences("ox_reply_notice", Context.MODE_PRIVATE)
+    private var permissionResult: MethodChannel.Result? = null
+    private var attached = true
+
+    init {
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "permission" -> result.success(permission())
+                "requestPermission" -> requestPermission(result)
+                "show" -> {
+                    val fields = call.arguments as? Map<*, *>
+                    val owner = fields?.let { map -> OWNER_FIELDS.associateWith { map[it] as? String ?: "" } }
+                    val status = fields?.get("status") as? String
+                    if (owner == null || owner.values.any { it.isEmpty() } || status == null || status !in LABELS) {
+                        result.error("INVALID_TASK", "缺少回复任务标识", null)
+                    } else {
+                        onWorker(result) { show(owner, status) }
+                    }
+                }
+                "clear" -> onWorker(result) {
+                    // 冷启动时，系统可在首次恢复前台后才递送通知点击。
+                    manager.cancel(NOTICE)
+                    null
+                }
+                "pending" -> onWorker(result) {
+                    read("pending")?.let { event ->
+                        (OWNER_FIELDS + listOf("action", "id")).associateWith { event.optString(it) }
+                    }
+                }
+                "acknowledge" -> onWorker(result) {
+                    if (read("pending")?.optString("id") == call.argument<String>("id")) {
+                        if (!prefs.edit().remove("pending").commit()) throw IllegalStateException()
+                    }
+                    null
+                }
+                else -> result.notImplemented()
+            }
+        }
+        receive(activity.intent)
+    }
+
+    private fun onWorker(result: MethodChannel.Result, operation: () -> Any?) {
+        worker.execute {
+            try {
+                result.success(operation())
+            } catch (_: RuntimeException) {
+                result.error("NOTIFICATION_UNAVAILABLE", "无法更新系统任务通知。", null)
+            }
+        }
+    }
+
+    private fun read(key: String): JSONObject? =
+        runCatching { prefs.getString(key, null)?.let { JSONObject(it) } }.getOrNull()
+
+    fun receive(intent: Intent?) {
+        val action = when (intent?.action) {
+            OPEN -> "open"
+            STOP -> "stop"
+            else -> return
+        }
+        val nonce = intent.getStringExtra("nonce")?.takeIf { it.isNotEmpty() } ?: return
+        worker.execute {
+            val record = read("record") ?: return@execute
+            if (OWNER_FIELDS.any { record.optString(it).isEmpty() } ||
+                record.optString("nonce") != nonce ||
+                (action == "stop" && record.optString("status") != "running")) return@execute
+            val event = JSONObject().apply {
+                OWNER_FIELDS.forEach { put(it, record.getString(it)) }
+                put("action", action)
+                put("id", UUID.randomUUID().toString())
+            }
+            if (!prefs.edit().putString("pending", event.toString()).remove("record").commit()) return@execute
+            runCatching { manager.cancel(NOTICE) }
+            activity.runOnUiThread { if (attached) channel.invokeMethod("actionAvailable", null) }
+        }
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "对话任务", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    private fun permission(): String {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return if (!prefs.getBoolean("asked", false) ||
+                activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) "ask" else "settings"
+        }
+        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return "settings"
+        if (Build.VERSION.SDK_INT >= 26 &&
+            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return "settings"
+        return "allowed"
+    }
+
+    private fun requestPermission(result: MethodChannel.Result) {
+        ensureChannel()
+        when (permission()) {
+            "ask" -> if (Build.VERSION.SDK_INT >= 33) {
+                if (permissionResult != null) { result.success("ask"); return }
+                permissionResult = result
+                prefs.edit().putBoolean("asked", true).apply()
+                activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
+            } else result.success(permission())
+            "settings" -> {
+                val intent = if (Build.VERSION.SDK_INT >= 26 && manager.areNotificationsEnabled()) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                } else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}"))
+                runCatching { activity.startActivity(intent) }
+                result.success(permission())
+            }
+            else -> result.success("allowed")
+        }
+    }
+
+    fun permissionReturned(requestCode: Int) {
+        if (requestCode != PERMISSION_REQUEST) return
+        permissionResult?.success(permission())
+        permissionResult = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun show(owner: Map<String, String>, status: String): Boolean {
+        ensureChannel()
+        if (permission() != "allowed") return false
+        val old = read("record")
+        val nonce = if (old != null && old.optString("nonce").isNotEmpty() && OWNER_FIELDS.all { old.optString(it) == owner[it] }) old.getString("nonce")
+                    else UUID.randomUUID().toString()
+        val record = JSONObject(owner).put("status", status).put("nonce", nonce)
+        val opening = intent(OPEN, nonce)
+        val notice = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(activity, CHANNEL)
+                     else Notification.Builder(activity).setPriority(Notification.PRIORITY_LOW)
+        notice.setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(LABELS.getValue(status))
+            .setContentText("点击返回所属对话")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true)
+            .setOngoing(status == "running")
+            .setAutoCancel(status != "running")
+            .setContentIntent(opening)
+        if (status == "running") {
+            notice.addAction(Notification.Action.Builder(null, "停止本轮", intent(STOP, nonce)).build())
+        }
+        return try {
+            // 已进入后台的进程可能随即被冻结或回收。通知发布前先确认归属写入。
+            if (!prefs.edit().putString("record", record.toString()).commit()) return false
+            manager.notify(NOTICE, notice.build())
+            true
+        } catch (_: SecurityException) {
+            prefs.edit().remove("record").apply()
+            false
+        }
+    }
+
+    private fun intent(action: String, nonce: String): PendingIntent {
+        val target = Intent(activity, activity.javaClass).setAction(action)
+            .addCategory("${activity.packageName}.reply.${UUID.randomUUID()}")
+            .putExtra("nonce", nonce)
+            .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(activity, nonce.hashCode(), target, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    fun detach() {
+        attached = false
+        permissionResult?.success(permission())
+        permissionResult = null
+        channel.setMethodCallHandler(null)
+    }
+
+    companion object {
+        // 文件落盘、通知发布和点击确认按序执行。空闲后释放线程。
+        private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>())
+        private const val CHANNEL = "ox_chat_replies"
+        private const val NOTICE = 0x4f5852
+        private const val OPEN = "io.github.blancatora.orionekox.OPEN_REPLY"
+        private const val STOP = "io.github.blancatora.orionekox.STOP_REPLY"
+        private const val PERMISSION_REQUEST = 0x4f52
+        private val OWNER_FIELDS = listOf("agent", "session", "message", "turn")
+        private val LABELS = mapOf("running" to "正在生成回复", "sent" to "回复已完成", "failed" to "回复未完成", "interrupted" to "回复已停止")
+    }
+}

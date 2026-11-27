@@ -5,17 +5,18 @@ import 'package:orionekox/core/widgets/ox_dialog.dart';
 typedef OxBeforePopCallback = Future<bool> Function();
 
 /// 全局或子树级返回拦截注册表，统一衔接顶栏返回按钮、系统返回键与跟手右滑返回。
-class OxPopGuardController {
+class OxPopGuardController extends ChangeNotifier {
   final List<OxBeforePopCallback> _guards = <OxBeforePopCallback>[];
 
   void register(OxBeforePopCallback guard) {
     if (!_guards.contains(guard)) {
       _guards.add(guard);
+      notifyListeners();
     }
   }
 
   void unregister(OxBeforePopCallback guard) {
-    _guards.remove(guard);
+    if (_guards.remove(guard)) notifyListeners();
   }
 
   bool get hasGuards => _guards.isNotEmpty;
@@ -112,7 +113,21 @@ class _OxUnsavedChangesGuardState extends State<OxUnsavedChangesGuard> {
     if (next != _attachedController) {
       _attachedController?.unregister(_guardCallback);
       _attachedController = next;
+      _syncGuard();
+    }
+  }
+
+  @override
+  void didUpdateWidget(OxUnsavedChangesGuard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.hasUnsavedChanges != oldWidget.hasUnsavedChanges) _syncGuard();
+  }
+
+  void _syncGuard() {
+    if (widget.hasUnsavedChanges) {
       _attachedController?.register(_guardCallback);
+    } else {
+      _attachedController?.unregister(_guardCallback);
     }
   }
 
