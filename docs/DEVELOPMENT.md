@@ -24,6 +24,12 @@ flutter build apk --debug --target-platform android-arm64
 
 产物是 `flutter/build/app/outputs/flutter-apk/app-debug.apk`。架构、包名和安装命令见[调试包](debug-build.md)。用于分发的 APK 按[发布流程](RELEASING.md)构建。
 
+### Linux 桌面安装
+
+在 `flutter/` 运行 `flutter build linux --release`，然后在生成的 `build/linux/<架构>/release/bundle/` 中运行 `./install-desktop.sh`。应用菜单中会出现 OrionekoX。升级前退出应用，再运行新版安装脚本。
+
+安装脚本将可执行文件 `orionekox`、Flutter 资源 `data/`、运行库 `lib/`、工具 `libexec/`、桌面资源 `share/` 和安装脚本复制到 `$XDG_DATA_HOME/orionekox-desktop/bundle/`。菜单入口与图标分别安装至同一数据目录的 `applications/` 和 `icons/hicolor/scalable/apps/`。未设置 `XDG_DATA_HOME` 时使用 `~/.local/share/`。也可保留完整构建目录，在其中直接运行 `./orionekox`。
+
 ## 测试
 
 在 Linux 上先用同一份源码运行 `flutter build linux --release`，工具包测试会使用该构建中的 `libexec/ox-operit-worker`。如已构建 Debug 版，可将 `OX_TEST_OPERIT_WORKER` 设为对应可执行文件的绝对路径。
