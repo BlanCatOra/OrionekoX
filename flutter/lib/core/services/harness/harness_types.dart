@@ -42,6 +42,27 @@ enum OxHarnessCapabilityState {
   failed,
 }
 
+enum OxHarnessAuthentication {
+  unknown('主机 CLI 登录状态未知'),
+  signedIn('主机 CLI 账号已登录'),
+  signedOut('主机 CLI 账号未登录'),
+  apiKey('主机 CLI 使用 API key'),
+  token('主机 CLI 使用访问令牌'),
+  external('主机 CLI 使用外部认证');
+
+  const OxHarnessAuthentication(this.label);
+  final String label;
+
+  static OxHarnessAuthentication fromReport(Object? value) => switch (value) {
+    'signed_in' => signedIn,
+    'signed_out' => signedOut,
+    'api_key' => apiKey,
+    'token' => token,
+    'external' => external,
+    _ => unknown,
+  };
+}
+
 /// 一次探测谈成的能力。
 class OxHarnessCapability {
   const OxHarnessCapability({
@@ -53,6 +74,7 @@ class OxHarnessCapability {
     this.nonTextEvents = false,
     this.memoryContext = false,
     this.interactivePermissions = false,
+    this.authentication = OxHarnessAuthentication.unknown,
     this.discoveryNote = '',
     this.error = '',
   });
@@ -109,6 +131,9 @@ class OxHarnessCapability {
       harness: harness,
       state: OxHarnessCapabilityState.ready,
       protocolVersion: protocolVersion,
+      authentication: harness == 'codex' || harness == 'claude'
+          ? OxHarnessAuthentication.fromReport(handshake?['authentication'])
+          : OxHarnessAuthentication.unknown,
       compact: compact,
       resume: resume,
       nonTextEvents: nonTextEvents,
@@ -119,6 +144,7 @@ class OxHarnessCapability {
 
   final String harness;
   final OxHarnessCapabilityState state;
+  final OxHarnessAuthentication authentication;
 
   /// 探测到的协议版本；未知为空串。
   final String protocolVersion;

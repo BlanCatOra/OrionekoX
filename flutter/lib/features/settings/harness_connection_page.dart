@@ -771,6 +771,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     final String statusDetail;
     final Color detailColor;
 
+    final showAuthentication = !testing && hasEndpoint &&
+        capability.state != OxHarnessCapabilityState.unprobed;
     if (testing) {
       badgeTone = OxBadgeTone.accent;
       badgeLabel = '测试中';
@@ -790,6 +792,12 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '已发现';
       statusDetail = capability.discoveryNote;
+      detailColor = c.inkSecondary;
+    } else if (capability.authentication == OxHarnessAuthentication.signedOut) {
+      badgeTone = OxBadgeTone.warning;
+      badgeLabel = '待登录';
+      final command = capability.harness == 'codex' ? 'codex login' : 'claude auth login';
+      statusDetail = '在主机终端运行 $command';
       detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
@@ -825,6 +833,10 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                 ? OxBlueFlutedGlassBanner(label: statusDetail)
                 : Text(statusDetail, style: t.typography.body.copyWith(color: detailColor)),
           ),
+          if (showAuthentication) ...[
+            SizedBox(height: sp.xs),
+            Text(capability.authentication.label, style: t.typography.body),
+          ],
           SizedBox(height: sp.sm),
           OxButton(
             label: '测试连接',

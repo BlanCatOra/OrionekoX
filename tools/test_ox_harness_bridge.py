@@ -3022,6 +3022,84 @@ print('  - sample-fast')"""
             self.assertEqual((actual["version"], actual["startup"]), ("v1.2.3", {"state": "ready"}))
             self.assertEqual(calls.read_text().splitlines(), ["codex"])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX CLI status probes")
+    def test_login_probe_is_selected_explicit_and_returns_only_the_method(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PATH": directory}):
+            root = Path(directory)
+            calls = root / "calls"
+            for name in ("codex", "claude", "agy"):
+                binary = root / name
+                binary.write_text(
+                    f"#!{sys.executable}\nimport json, sys\n"
+                    f"with open({str(calls)!r}, 'a') as log: "
+                    f"log.write(' '.join([{name!r}, *sys.argv[1:]]) + '\\n')\n"
+                    "if sys.argv[1:] == ['--version']: print('v2.0.0')\n"
+                    "elif sys.argv[1:] == ['login', 'status']: "
+                    "print('API key configured - synthetic-key', file=sys.stderr)\n"
+                    "elif sys.argv[1:] == ['auth', 'status', '--json']: "
+                    "print(json.dumps({'loggedIn': True, 'authMethod': 'claude.ai', "
+                    "'email': 'private@example.invalid'}))\n"
+                    "else: raise SystemExit(9)\n")
+                binary.chmod(0o700)
+            headers = {"X-Ox-Health-Auth": "status"}
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                self.request("GET", "/v1/health", token="wrong",
+                             headers={**headers, "X-Ox-Health-Harness": "codex"})
+            self.assertEqual(denied.exception.code, 401)
+            denied.exception.close()
+            for extra in ({}, {"X-Ox-Health-Harness": "codex", "X-Ox-Health-Probe": "capabilities"}):
+                _, report = self.request("GET", "/v1/health", headers={**headers, **extra})
+                self.assertNotIn("authentication", report["harnesses"]["codex"])
+            self.assertFalse(calls.exists())
+            for name, expected in (("codex", "api_key"), ("claude", "signed_in"), ("agy", "unknown")):
+                _, report = self.request("GET", "/v1/health", headers={**headers, "X-Ox-Health-Harness": name})
+                self.assertEqual(report["harnesses"][name]["authentication"], expected)
+                self.assertNotIn("private@example.invalid", json.dumps(report))
+                self.assertNotIn("synthetic-key", json.dumps(report))
+            self.assertEqual(calls.read_text().splitlines(), [
+                "codex --version", "codex login status", "claude --version", "claude auth status --json",
+                "agy --version"])
+
+    def test_login_probe_distinguishes_account_credentials_and_unreadable_status(self):
+        for code, message, expected in (
+            (0, "Logged in using ChatGPT", "signed_in"),
+            (1, "Not logged in", "signed_out"),
+            (0, "Logged in using workload identity", "external"),
+            (0, "Logged in using personal access token", "token"),
+            (1, "Error checking login status: unavailable", "unknown"),
+            (0, "Not logged in", "unknown"),
+            (0, "help: codex login status", "unknown"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(bridge.cli_login_state("codex", code, b"", message.encode()), expected)
+        for code, report, expected in (
+            (1, {"loggedIn": False, "authMethod": "none"}, "signed_out"),
+            (0, {"loggedIn": True, "authMethod": "oauth_token"}, "signed_in"),
+            (0, {"loggedIn": True, "authMethod": "api_key_helper"}, "api_key"),
+            (0, {"loggedIn": True, "authMethod": "third_party"}, "external"),
+            (0, {"loggedIn": True, "authMethod": "other"}, "unknown"),
+            (1, {"loggedIn": True, "authMethod": "claude.ai"}, "unknown"),
+            (0, {"loggedIn": 1, "authMethod": "claude.ai"}, "unknown"),
+            (1, {}, "unknown"),
+        ):
+            with self.subTest(code=code, report=report):
+                self.assertEqual(bridge.cli_login_state("claude", code, json.dumps(report).encode(), b""), expected)
+        self.assertEqual(bridge.cli_login_state("claude", 1, b"not JSON", b""), "unknown")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX CLI status probes")
+    def test_failed_login_probe_preserves_startup(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PATH": directory}):
+            binary = Path(directory) / "codex"
+            for attempt in ("print('x' * 17000)", "import time; time.sleep(8)"):
+                binary.write_text(f"#!{sys.executable}\nimport sys\n"
+                                  "if sys.argv[1:] == ['--version']: print('1.0')\n"
+                                  f"else: {attempt}\n")
+                binary.chmod(0o700)
+                with mock.patch.object(bridge, "CLI_LOGIN_TIMEOUT", .2):
+                    result = bridge.harness_status(False, "codex", probe_login=True)["codex"]
+                self.assertEqual(result["startup"], {"state": "ready"})
+                self.assertEqual(result["authentication"], "unknown")
+
     @unittest.skipUnless(os.name == "posix", "POSIX executable modes and signals")
     def test_cli_startup_distinguishes_failures_and_optional_version(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PATH": directory}):

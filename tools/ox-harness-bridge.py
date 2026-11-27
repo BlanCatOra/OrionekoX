@@ -69,7 +69,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.32"
+BRIDGE_VERSION = "0.61.33"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2987,8 +2987,72 @@ def probe_cli_startup(harness, binary):
     return "", {"state": "ready"}
 
 
+CLI_LOGIN_TIMEOUT = 4
+
+
+def cli_login_state(harness, code, output, diagnostics):
+    if harness == "claude":
+        try:
+            report = json.loads(output)
+        except (ValueError, RecursionError):
+            return "unknown"
+        if not isinstance(report, dict):
+            return "unknown"
+        method = report.get("authMethod")
+        if code == 1 and report.get("loggedIn") is False and method in (None, "none"):
+            return "signed_out"
+        if code == 0 and report.get("loggedIn") is True:
+            if method in ("claude.ai", "oauth_token"):
+                return "signed_in"
+            if method in ("api_key", "api_key_helper"):
+                return "api_key"
+            if method == "third_party":
+                return "external"
+        return "unknown"
+
+    # Codex writes its status to stderr; only recognize a complete status line.
+    lines = strip_ansi((diagnostics or output).decode("utf-8", "replace")).strip().splitlines()
+    if code == 1 and lines == ["Not logged in"]:
+        return "signed_out"
+    if code != 0 or not lines:
+        return "unknown"
+    if lines == ["Logged in using ChatGPT"]:
+        return "signed_in"
+    if lines in (["Logged in using access token"], ["Logged in using personal access token"]):
+        return "token"
+    if lines in (["Logged in using workload identity"], ["Logged in using Amazon Bedrock API key"],
+                 ["Logged in using Amazon Bedrock AWS access keys"]):
+        return "external"
+    if lines[0].startswith(("API key configured - ", "Logged in using an API key - ")):
+        if lines[1:] in ([], ["Authentication is checked when you send a request."]):
+            return "api_key"
+    return "unknown"
+
+
+def probe_cli_login(harness, binary):
+    commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"]}
+    if os.name != "posix" or harness not in commands:
+        return "unknown"
+    env = {**os.environ, "NO_COLOR": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    try:
+        proc = cli_popen([binary, *commands[harness]], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         start_new_session=True, env=env)
+        output, diagnostics = bytearray(), bytearray()
+        try:
+            for is_stdout, chunk in process_output(proc, CLI_LOGIN_TIMEOUT, None):
+                if len(output) + len(diagnostics) + len(chunk) > 16384:
+                    return "unknown"
+                (output if is_stdout else diagnostics).extend(chunk)
+            return cli_login_state(harness, proc.wait(), output, diagnostics)
+        finally:
+            close_cli_process(proc)
+    except (OSError, TimeoutError):
+        return "unknown"
+
+
 def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False,
-                   probe_startup: bool = True) -> dict:
+                   probe_startup: bool = True, probe_login: bool = False) -> dict:
     out = {}
     for harness in HARNESSES:
         if selected is not None and harness != selected:
@@ -3019,6 +3083,9 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
                 "interactivePermissions": harness in ("codex", "agy", "grok") or (harness == "opencode" and opencode_acp),
             },
         })
+        if selected and probe_startup and probe_login:
+            cap["authentication"] = (probe_cli_login(harness, binary)
+                                     if binary and startup["state"] == "ready" else "unknown")
         if harness == "opencode":
             cap["capabilities"]["sessionPermissionModes"] = [OPENCODE_APPROVAL_MODE]
         out[harness] = cap
@@ -4851,7 +4918,8 @@ class Bridge:
         finally:
             self.catalog_slots.release()
 
-    def health(self, selected: str | None = None, *, probe_startup: bool = True) -> dict:
+    def health(self, selected: str | None = None, *, probe_startup: bool = True,
+               probe_login: bool = False) -> dict:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
             "version": BRIDGE_VERSION, "protocol": PROTOCOL_VERSION,
@@ -4859,7 +4927,7 @@ class Bridge:
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
             "sessions": self.registry.count(),
             "harnesses": harness_status(self.args.enable_fake, selected, opencode_acp=self.args.opencode_acp,
-                                        probe_startup=probe_startup),
+                                        probe_startup=probe_startup, probe_login=probe_login),
             "uploads": {"version": 1, "max_image_bytes": MAX_UPLOAD_IMAGE,
                         "max_file_bytes": MAX_UPLOAD_FILE, "max_total_bytes": MAX_UPLOAD_TOTAL,
                         "scope": "session", "checksum": "sha256"},
@@ -6083,7 +6151,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, self.bridge.health(
                 self.headers.get("X-Ox-Health-Harness"),
-                probe_startup=self.headers.get("X-Ox-Health-Probe") != "capabilities"))
+                probe_startup=self.headers.get("X-Ox-Health-Probe") != "capabilities",
+                probe_login=self.headers.get("X-Ox-Health-Auth") == "status"))
             return
         m = re.match(r"^/v1/sessions/([^/]+)/context$", self.path)
         if m:

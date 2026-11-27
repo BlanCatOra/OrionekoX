@@ -74,6 +74,7 @@ class _FakeBridge {
   bool rejectAuth = false;
   String cliVersion = '1.2.3';
   Map<String, dynamic>? cliStartup;
+  Object? cliAuthentication;
 
   List<Object> workspaces = [];
   int workspaceStatus = 200;
@@ -108,6 +109,7 @@ class _FakeBridge {
           'accept',
           'content-type',
           'x-ox-health-harness',
+          'x-ox-health-auth',
           'x-ox-sha256',
           'x-ox-name',
           'x-ox-mime',
@@ -150,6 +152,7 @@ class _FakeBridge {
             'found': true,
             'version': cliVersion,
             if (cliStartup != null) 'startup': cliStartup,
+            if (cliAuthentication != null) 'authentication': cliAuthentication,
             'transport': 'print-session',
             'protocolVersion': '1',
             'capabilities': <String, dynamic>{
@@ -569,6 +572,30 @@ void main() {
       expect(request.headers['authorization'], 'Bearer secret');
       expect(request.headers['accept'], contains('application/x-ndjson'));
       expect(request.headers['x-ox-health-harness'], 'claude');
+      expect(request.headers['x-ox-health-auth'], 'status');
+      expect(result.capability.authentication, OxHarnessAuthentication.unknown);
+    });
+
+    test('登录状态只采纳选定 CLI 的已知回执', () async {
+      final transport = OxHarnessTransport();
+      for (final (report, expected) in <(Object, OxHarnessAuthentication)>[
+        ('signed_in', OxHarnessAuthentication.signedIn),
+        ('signed_out', OxHarnessAuthentication.signedOut),
+        ('api_key', OxHarnessAuthentication.apiKey),
+        ('token', OxHarnessAuthentication.token),
+        ('external', OxHarnessAuthentication.external),
+        ('unrecognized', OxHarnessAuthentication.unknown),
+        ({'account': 'test'}, OxHarnessAuthentication.unknown),
+      ]) {
+        bridge.cliAuthentication = report;
+        final result = await transport.health(configFor());
+        expect(result.capability.authentication, expected);
+        expect(result.capability.usable, isTrue);
+      }
+      expect(
+        OxHarnessCapability.ready('agy', {'authentication': 'signed_in'}).authentication,
+        OxHarnessAuthentication.unknown,
+      );
     });
 
     test('版本检查区分 CLI 已启动、仅发现和确定的启动错误', () async {

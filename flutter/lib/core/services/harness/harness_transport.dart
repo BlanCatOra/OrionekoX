@@ -282,7 +282,8 @@ class OxHarnessTransport {
         healthReadTimeout,
         headers: {
           'X-Ox-Health-Harness': Uri.encodeComponent(config.harness),
-          if (!probeStartup) 'X-Ox-Health-Probe': 'capabilities',
+          if (probeStartup) 'X-Ox-Health-Auth': 'status'
+          else 'X-Ox-Health-Probe': 'capabilities',
         },
         call: call,
         followRedirects: call == null,

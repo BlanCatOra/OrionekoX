@@ -28,12 +28,12 @@ class _PendingHealthTransport extends OxHarnessTransport {
     return reply.future;
   }
 
-  void finish(int index, {required bool ready}) {
+  void finish(int index, {required bool ready, String? authentication}) {
     requests[index].reply.complete(OxHarnessHealthResult(
       ok: ready,
       message: ready ? '已连接' : '后端未安装',
       capability: ready
-          ? OxHarnessCapability.ready('codex', null)
+          ? OxHarnessCapability.ready('codex', {'authentication': authentication})
           : OxHarnessCapability.failed('codex', '后端未安装'),
     ));
   }
@@ -266,10 +266,12 @@ void main() {
     expect(find.text('未测试'), findsOneWidget);
     await probe();
     expect(transport.requests.map((r) => r.endpoint), [first, second]);
-    transport.finish(1, ready: true);
+    transport.finish(1, ready: true, authentication: 'signed_in');
     await tester.pump();
     expect(find.text('就绪'), findsOneWidget);
+    expect(find.text('主机 CLI 账号已登录'), findsOneWidget);
     await edit(first);
+    expect(find.text('主机 CLI 账号已登录'), findsNothing);
     expect(find.text('测试中'), findsOneWidget);
     await edit(second);
     transport.finish(0, ready: false);
@@ -277,6 +279,18 @@ void main() {
     expect(find.text('就绪'), findsOneWidget);
     await edit(first);
     expect(find.text('后端未安装'), findsOneWidget);
+    expect(find.text('主机 CLI 登录状态未知'), findsOneWidget);
+    await probe();
+    transport.finish(2, ready: true, authentication: 'signed_out');
+    await tester.pump();
+    expect(find.text('待登录'), findsOneWidget);
+    expect(find.text('在主机终端运行 codex login'), findsOneWidget);
+    expect(find.text('主机 CLI 账号未登录'), findsOneWidget);
+    await probe();
+    transport.finish(3, ready: true);
+    await tester.pump();
+    expect(find.text('主机 CLI 登录状态未知'), findsOneWidget);
+    expect(find.text('在主机终端运行 codex login'), findsNothing);
   });
 
   test('同一配置清除后再次探测，旧响应不能覆盖新结果', () async {
