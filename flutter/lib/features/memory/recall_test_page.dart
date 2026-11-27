@@ -7,6 +7,8 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
+import 'package:orionekox/features/memory/memory_recall_controller.dart';
+import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 
 /// 召回测试。
 ///
@@ -26,15 +28,17 @@ class RecallTestPage extends StatefulWidget {
 class _RecallTestPageState extends State<RecallTestPage> {
   final TextEditingController _queryCtrl = TextEditingController();
 
-  /// 最近一次检索结果；null 表示还没检索。
-  List<OxMemoryFtsHit>? _hits;
-  String _lastQuery = '';
+  final _recall = MemoryRecallController();
   String? _shownAgentId;
-  int? _revision;
+  String get _model => widget.providers?.embeddingModel ?? OxLocalLsa.model;
+  void _displayRecall() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
+    _recall.addListener(_displayRecall);
     _shownAgentId = widget.providers?.currentAgentId;
     widget.providers?.addListener(_onAgentChanged);
   }
@@ -51,6 +55,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
   @override
   void dispose() {
     widget.providers?.removeListener(_onAgentChanged);
+    _recall.dispose();
     _queryCtrl.dispose();
     super.dispose();
   }
@@ -59,47 +64,36 @@ class _RecallTestPageState extends State<RecallTestPage> {
     if (!mounted) return;
     if (_shownAgentId != widget.providers?.currentAgentId) {
       setState(_resetRecall);
-    } else if (_hits != null && _lastQuery.isNotEmpty && _revision != widget.providers?.memoryStore.revision) {
-      _runSearch(_lastQuery);
+    } else if (_recall.needsRefresh(widget.providers?.memoryStore, _model)) {
+      _runSearch(_recall.query);
     }
   }
 
   void _resetRecall() {
     _shownAgentId = widget.providers?.currentAgentId;
-    _hits = null;
-    _lastQuery = '';
-    _revision = null;
+    _recall.clear();
     _queryCtrl.clear();
   }
 
-  /// 执行检索。
-  void _runSearch(String query) {
-    final providers = widget.providers;
-    if (providers == null || query.isEmpty) {
-      setState(() {
-        _hits = const <OxMemoryFtsHit>[];
-        _lastQuery = query;
-      });
-      return;
-    }
-    try {
-      final hits = providers.memoryStore.search(providers.currentAgentId, query);
-      setState(() {
-        _hits = hits;
-        _revision = providers.memoryStore.revision;
-        _lastQuery = query;
-      });
-    } on OxMemoryStorageException catch (error) {
-      setState(() => _hits = null);
-      OxToast.show(context, error.message);
-    }
-  }
+  Future<void> _runSearch(String query) => _recall.search(
+    widget.providers?.memoryStore,
+    widget.providers?.currentAgentId ?? '',
+    _model,
+    query,
+  );
 
   void _openHit(OxMemoryFtsHit hit) {
     final providers = widget.providers;
     if (providers == null) return;
-    final record = providers.memoryStore.recordsForLink(providers.currentAgentId, id: hit.id, layer: hit.layer).singleOrNull;
-    if (record != null) widget.onOpenSource?.call(record);
+    try {
+      final record = providers.memoryStore.resolveRecallHit(
+        providers.currentAgentId,
+        hit,
+      );
+      if (record != null) widget.onOpenSource?.call(record);
+    } on OxMemoryStorageException catch (error) {
+      OxToast.show(context, error.message);
+    }
   }
 
   @override
@@ -107,7 +101,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final hasLive = widget.providers != null;
-    final hits = _hits;
+    final hits = _recall.result?.hits;
 
     return OxPageScaffold(
       title: '召回测试',
@@ -140,27 +134,35 @@ class _RecallTestPageState extends State<RecallTestPage> {
             ],
           ),
         ),
+        if (_recall.result != null || _recall.error != null)
+          Text(
+            _recall.error ?? _recall.result!.description,
+            style: t.typography.bodyMuted,
+          ),
+        if (_recall.loading) const Text('正在检索记忆…'),
         if (hits != null) ...[
           SizedBox(height: sp.md),
           if (hits.isEmpty)
             OxCard(
               child: Text(
-                _lastQuery.isEmpty
+                _recall.query.isEmpty
                     ? '请输入关键词。'
-                    : '没有命中「$_lastQuery」的记忆。',
+                    : '没有命中「${_recall.query}」的记忆。',
                 style: t.typography.bodyMuted,
               ),
             )
           else ...[
             OxCitationStrip(
               heading: '命中溯源',
-              onTapItem: widget.onOpenSource == null ? null : (item) => _openHit(hits[item.index - 1]),
+              onTapItem: widget.onOpenSource == null
+                  ? null
+                  : (item) => _openHit(hits[item.index - 1]),
               items: <OxCitationItem>[
                 for (var i = 0; i < hits.length; i++)
                   OxCitationItem(
                     index: i + 1,
                     title: '${hits[i].id} · ${hits[i].layer}',
-                    confidence: (1.0 / (1.0 + hits[i].rank.abs())).clamp(0.1, 1.0),
+                    subtitle: hits[i].similarity == null ? '全文命中' : '语义命中',
                   ),
               ],
               backgroundColor: t.colors.surfaceSubtle,
@@ -174,19 +176,17 @@ class _RecallTestPageState extends State<RecallTestPage> {
               monoStyle: t.typography.mono,
             ),
             SizedBox(height: sp.sm),
-            Text(
-              '命中 ${hits.length} 条',
-              style: t.typography.label,
-            ),
+            Text('命中 ${hits.length} 条', style: t.typography.label),
             SizedBox(height: sp.sm),
             ...hits.map((hit) {
-              final strength =
-                  (1.0 / (1.0 + hit.rank.abs())).clamp(0.12, 1.0);
+              final similarity = hit.similarity;
               return Padding(
                 padding: EdgeInsets.only(bottom: sp.sm),
                 child: OxCard(
                   highlighted: true,
-                  onTap: widget.onOpenSource == null ? null : () => _openHit(hit),
+                  onTap: widget.onOpenSource == null
+                      ? null
+                      : () => _openHit(hit),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -199,19 +199,22 @@ class _RecallTestPageState extends State<RecallTestPage> {
                             ),
                           ),
                           OxBadge(
-                            label: '相关度 ${hit.rank.toStringAsFixed(2)}',
+                            label: similarity == null
+                                ? 'BM25 ${hit.rank.toStringAsPrecision(3)}'
+                                : '余弦相似度 ${similarity.toStringAsFixed(2)}',
                             tone: OxBadgeTone.success,
                           ),
                         ],
                       ),
                       SizedBox(height: sp.xs),
-                      OxSpringProgressBar(
-                        value: strength,
-                        height: 4.5,
-                        segments: 5,
-                        trackColor: t.colors.surfaceMuted,
-                        fillColor: t.colors.statusSuccess,
-                      ),
+                      if (similarity != null)
+                        OxSpringProgressBar(
+                          value: similarity,
+                          height: 4.5,
+                          segments: 5,
+                          trackColor: t.colors.surfaceMuted,
+                          fillColor: t.colors.statusSuccess,
+                        ),
                       SizedBox(height: sp.xs),
                       Text(hit.snippet, style: t.typography.bodyMuted),
                       if (hit.sourceSession.isNotEmpty) ...[

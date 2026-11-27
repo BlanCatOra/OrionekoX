@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+
+import '../ox_memory_fts_service.dart';
+import 'ox_local_lsa.dart';
+import 'ox_memory_markdown_codec.dart';
+import 'ox_memory_markdown_file.dart';
+import 'ox_memory_record.dart';
+
+const oxFullTextModel = 'sqlite-fts5';
+
+class OxMemoryRecallResult {
+  const OxMemoryRecallResult(this.hits, this.description, this.documents);
+  final List<OxMemoryFtsHit> hits;
+  final String description;
+  final int documents;
+}
+
+typedef _Row = ({
+  String id,
+  OxMemoryLayer layer,
+  String content,
+  String source,
+});
+_Row _row(OxMemoryRecord r) =>
+    (id: r.id, layer: r.layer, content: r.content, source: r.sourceSession);
+
+class _Request {
+  const _Request(
+    this.ticket,
+    this.agent,
+    this.model,
+    this.query,
+    this.limit,
+    this.path,
+    this.expectFile,
+    this.fallback,
+    this.rebuild,
+    this.literalFallback,
+  );
+  final int ticket;
+  final String agent, model, query;
+  final int limit;
+  final String? path;
+  final bool expectFile;
+  final List<_Row> fallback;
+  final bool rebuild, literalFallback;
+}
+
+/// 一个记忆库使用一个后台 isolate，负责读取 Markdown、建立索引和查询。
+class OxMemoryRecall {
+  Isolate? _worker;
+  ReceivePort? _events;
+  Future<SendPort>? _starting;
+  Completer<SendPort>? _ready;
+  final _pending = <int, Completer<OxMemoryRecallResult>>{};
+  int _next = 0;
+  bool _closed = false;
+
+  Future<OxMemoryRecallResult> search({
+    required String agent,
+    required String model,
+    required String query,
+    required int limit,
+    required String? path,
+    required bool expectFile,
+    required Iterable<OxMemoryRecord> fallback,
+    bool rebuild = false,
+    bool literalFallback = false,
+  }) async {
+    if (_closed) throw const OxMemoryStorageException('记忆库已关闭。');
+    final port = await (_starting ??= _start());
+    if (_closed) throw const OxMemoryStorageException('记忆库已关闭。');
+    final ticket = ++_next;
+    final answer = Completer<OxMemoryRecallResult>();
+    _pending[ticket] = answer;
+    port.send(
+      _Request(
+        ticket,
+        agent,
+        model,
+        query,
+        limit,
+        path,
+        expectFile,
+        expectFile ? const [] : fallback.map(_row).toList(),
+        rebuild,
+        literalFallback,
+      ),
+    );
+    return answer.future;
+  }
+
+  Future<SendPort> _start() {
+    final ready = _ready = Completer<SendPort>();
+    final events = _events = ReceivePort();
+    events.listen((event) {
+      if (!identical(_events, events)) return;
+      if (event is SendPort) {
+        if (!ready.isCompleted) ready.complete(event);
+      } else if (event case (int ticket, OxMemoryRecallResult result)) {
+        _pending.remove(ticket)?.complete(result);
+      } else if (event case (int ticket, String message)) {
+        _pending
+            .remove(ticket)
+            ?.completeError(OxMemoryStorageException(message));
+      } else {
+        _stop('记忆检索进程已退出，请重试。');
+      }
+    });
+    Isolate.spawn(
+      _serve,
+      events.sendPort,
+      debugName: 'ox-memory-recall',
+      onExit: events.sendPort,
+      onError: events.sendPort,
+    ).then(
+      (worker) {
+        if (_closed || !identical(_events, events)) {
+          worker.kill(priority: Isolate.immediate);
+        } else {
+          _worker = worker;
+        }
+      },
+      onError: (Object _, StackTrace stack) {
+        if (identical(_events, events)) _stop('无法启动记忆检索进程。');
+      },
+    );
+    return ready.future;
+  }
+
+  void _stop(String message) {
+    final failure = OxMemoryStorageException(message);
+    _events?.close();
+    _events = null;
+    _worker?.kill(priority: Isolate.immediate);
+    _worker = null;
+    final ready = _ready;
+    if (ready != null && !ready.isCompleted) ready.completeError(failure);
+    _ready = null;
+    _starting = null;
+    for (final answer in _pending.values) {
+      answer.completeError(failure);
+    }
+    _pending.clear();
+  }
+
+  void dispose() {
+    _closed = true;
+    _stop('记忆库已关闭。');
+  }
+
+  static void _serve(SendPort client) {
+    final inbox = ReceivePort();
+    final index = _RecallIndex();
+    client.send(inbox.sendPort);
+    inbox.listen((message) {
+      final request = message as _Request;
+      try {
+        client.send((request.ticket, index.run(request)));
+      } on OxMemoryStorageException catch (e) {
+        client.send((request.ticket, e.message));
+      } on FileSystemException {
+        client.send((request.ticket, '读取记忆文件失败。'));
+      } on FormatException {
+        client.send((request.ticket, '记忆文件格式不完整，无法读取。'));
+      } catch (_) {
+        client.send((request.ticket, '记忆索引查询失败，请重试。'));
+      }
+    });
+  }
+}
+
+class _RecallIndex {
+  String? _markdown;
+  Map<String, List<_Row>> _library = {};
+  String? _agent;
+  String? _model;
+  List<_Row> _rows = const [];
+  OxMemoryFtsService? _fts;
+  OxLocalLsa? _space;
+
+  List<_Row> _source(_Request r) {
+    final path = r.path;
+    if (path == null) return r.fallback;
+    final file = File(path);
+    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
+      if (r.expectFile || _markdown != null) {
+        throw const OxMemoryStorageException('找不到已保存的记忆文件。');
+      }
+      return r.fallback;
+    }
+    final text = file.readAsStringSync();
+    if (text != _markdown) {
+      final next = <String, List<_Row>>{};
+      for (final record in OxMemoryMarkdownCodec.decodeLibrary(text).records) {
+        (next[record.agentId] ??= []).add(_row(record));
+      }
+      _library = next;
+      _markdown = text;
+    }
+    return _library[r.agent] ?? const [];
+  }
+
+  static bool _same(List<_Row> a, List<_Row> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  OxMemoryRecallResult run(_Request r) {
+    final rows = _source(r);
+    if (r.rebuild || _agent != r.agent || !_same(_rows, rows)) {
+      final next = OxMemoryFtsService();
+      try {
+        next.replaceAgentRecords(r.agent, [
+          for (final row in rows)
+            OxMemoryRecord(
+              id: row.id,
+              agentId: r.agent,
+              layer: row.layer,
+              content: row.content,
+              sourceSession: row.source,
+            ),
+        ]);
+      } catch (_) {
+        next.dispose();
+        rethrow;
+      }
+      _fts?.dispose();
+      _fts = next;
+      _rows = rows;
+      _agent = r.agent;
+      _model = null;
+      _space = null;
+    }
+    if (_model != r.model) {
+      _space = r.model == OxLocalLsa.model
+          ? OxLocalLsa.train(_rows.map((r) => r.content).toList())
+          : null;
+      _model = r.model;
+    }
+    final lexical = r.query.isEmpty || r.limit <= 0
+        ? <OxMemoryFtsHit>[]
+        : _fts!.query(r.query, agentId: r.agent, limit: r.limit);
+    OxMemoryRecallResult finish(List<OxMemoryFtsHit> hits, String description) {
+      if (hits.isEmpty &&
+          r.literalFallback &&
+          r.query.isNotEmpty &&
+          r.limit > 0) {
+        final needle = r.query.toLowerCase();
+        hits = [
+          for (final row
+              in rows
+                  .where((row) => row.content.toLowerCase().contains(needle))
+                  .take(r.limit))
+            OxMemoryFtsHit(
+              id: row.id,
+              layer: row.layer.key,
+              snippet: row.content,
+              sourceSession: row.source,
+              rank: 0,
+              isLiteral: true,
+            ),
+        ];
+      }
+      return OxMemoryRecallResult(hits, description, rows.length);
+    }
+
+    final space = _space;
+    if (space == null) {
+      final description = switch (r.model) {
+        oxFullTextModel => 'SQLite 全文检索',
+        OxLocalLsa.model when rows.length < OxLocalLsa.minDocuments =>
+          '全文检索 · 当前 ${rows.length} 条，训练本地 LSA 至少需要 ${OxLocalLsa.minDocuments} 条',
+        OxLocalLsa.model => '全文检索 · 当前语料没有可训练的词项',
+        _ => '全文检索 · 所选向量模型不可用',
+      };
+      return finish(lexical, description);
+    }
+    final description = '全文检索与本地 LSA · ${space.rank} 个有效维度';
+    if (r.query.isEmpty || r.limit <= 0) {
+      return finish(lexical, description);
+    }
+    final neighbors = space.nearest(r.query);
+    if (neighbors == null) {
+      return finish(lexical, '全文检索 · 查询词不在当前向量词表中');
+    }
+    final keys = {for (final hit in lexical) (hit.id, hit.layer)};
+    final hits = [...lexical];
+    for (final match in neighbors) {
+      if (hits.length >= r.limit) break;
+      final row = rows[match.row];
+      if (!keys.add((row.id, row.layer.key))) continue;
+      final end = row.content.runes.take(160);
+      hits.add(
+        OxMemoryFtsHit(
+          id: row.id,
+          layer: row.layer.key,
+          snippet: String.fromCharCodes(end),
+          sourceSession: row.source,
+          rank: -match.similarity,
+          similarity: match.similarity,
+        ),
+      );
+    }
+    return finish(hits, description);
+  }
+}

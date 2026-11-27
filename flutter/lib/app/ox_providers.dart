@@ -35,6 +35,7 @@ import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
@@ -989,6 +990,7 @@ class OxAppProviders extends ChangeNotifier {
       homeAppsStore: homeAppsStore,
       workspaceStore: workspaceStore,
       activeAgentId: () => _currentAgentId,
+      embeddingModel: () => _embeddingModel,
       onMutated: () {
         persistNow();
         if (!_disposed) notifyListeners();
@@ -1168,7 +1170,7 @@ class OxAppProviders extends ChangeNotifier {
   double _wallpaperBlurRadius = 0.0;
   String _wallpaperScope = 'global';
   int _preferredRefreshRate = 0;
-  String _embeddingModel = 'bge-small-zh-v1.5';
+  String _embeddingModel = OxLocalLsa.model;
   String _userNickname = '我';
   String _userAvatar = '';
   bool _showChatAvatars = true;

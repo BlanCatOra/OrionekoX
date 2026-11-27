@@ -11,6 +11,8 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/about/about_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 
+import '../features/memory/pump_memory_recall.dart';
+
 void main() {
   late Directory dir;
   late OxAppProviders providers;
@@ -89,8 +91,7 @@ void main() {
       await pump(tester, RecallTestPage(providers: providers));
       await tester.enterText(find.byType(TextField).first, '不存在的词');
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('检索'));
-      await tester.pump(const Duration(milliseconds: 200));
+      await pumpMemoryRecall(tester);
       expect(find.textContaining('没有命中'), findsOneWidget);
       // 旧的写死示例结果不能出现。
       expect(find.textContaining('相关度 0.94'), findsNothing);
@@ -111,8 +112,7 @@ void main() {
       await pump(tester, RecallTestPage(providers: providers));
       await tester.enterText(find.byType(TextField).first, '窄屏');
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('检索'));
-      await tester.pump(const Duration(milliseconds: 200));
+      await pumpMemoryRecall(tester);
       expect(find.textContaining('命中'), findsWidgets);
       expect(tester.takeException(), isNull);
     });

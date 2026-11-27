@@ -10,6 +10,8 @@ class OxMemoryFtsHit {
     required this.snippet,
     required this.sourceSession,
     required this.rank,
+    this.similarity,
+    this.isLiteral = false,
   });
 
   final String id;
@@ -17,6 +19,13 @@ class OxMemoryFtsHit {
   final String snippet;
   final String sourceSession;
   final double rank;
+  final double? similarity;
+  final bool isLiteral;
+
+  String get matchKind {
+    if (isLiteral) return 'substring';
+    return similarity == null ? 'full_text' : 'semantic';
+  }
 }
 
 /// 可从记忆原文重建的 SQLite FTS5 索引。

@@ -15,6 +15,8 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
+import '../features/memory/pump_memory_recall.dart';
+
 void main() {
   _HarnessMemoryTestBinding();
   const timeout = Duration(seconds: 5);
@@ -291,8 +293,7 @@ void main() {
     await tester.tap(find.text('召回测试'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'orchard');
-    await tester.tap(find.text('检索'));
-    await tester.pumpAndSettle();
+    await pumpMemoryRecall(tester);
     expect(find.textContaining('meeting point'), findsOneWidget);
     await tester.tap(find.text('记忆库'));
     await tester.pumpAndSettle();

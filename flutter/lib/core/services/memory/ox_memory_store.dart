@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:math';
 
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
@@ -7,6 +8,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
+import 'ox_memory_recall.dart';
 
 export 'ox_memory_markdown_file.dart' show OxMemoryStorageException;
 export 'ox_memory_record.dart';
@@ -47,6 +49,7 @@ class OxMemoryStore {
   };
 
   final OxMemoryFtsService _fts;
+  final _recall = OxMemoryRecall();
   final OxMemoryMarkdownFile? _source;
   final Map<String, dynamic> Function()? _readState;
   _MemoryRecords _byAgent = {};
@@ -490,6 +493,45 @@ class OxMemoryStore {
     }
   }
 
+  Future<OxMemoryRecallResult> recall(
+    String agentId,
+    String query, {
+    required String model,
+    int limit = 20,
+    bool rebuild = false,
+    bool literalFallback = false,
+  }) async {
+    final path = _source?.path;
+    // 尚未打开的 Markdown 也由后台读取。只有旧 JSON 需要沿用迁移入口。
+    if (!_loaded && path != null && (_expectsMarkdown || await File(path).exists())) {
+      _expectsMarkdown = true;
+    } else {
+      _ensureLoaded();
+    }
+    late OxMemoryRecallResult result;
+    late int before;
+    do {
+      before = _revision;
+      result = await _recall.search(
+        agent: agentId,
+        model: model,
+        query: query.trim(),
+        limit: limit,
+        path: path,
+        expectFile: _sourceText != null || _expectsMarkdown,
+        fallback: _byAgent[agentId] ?? const [],
+        rebuild: rebuild,
+        literalFallback: literalFallback,
+      );
+    } while (before != _revision);
+    return result;
+  }
+
+  OxMemoryRecord? resolveRecallHit(String agentId, OxMemoryFtsHit hit) =>
+      recordsForSharing(agentId)
+          .where((record) => record.id == hit.id && record.layer.key == hit.layer)
+          .singleOrNull;
+
   String exportMarkdown(String agentId) {
     _ensureLoaded();
     _refreshMarkdown();
@@ -657,5 +699,8 @@ class OxMemoryStore {
     return (records: decoded, complete: complete);
   }
 
-  void dispose() => _fts.dispose();
+  void dispose() {
+    _recall.dispose();
+    _fts.dispose();
+  }
 }

@@ -10,6 +10,8 @@ import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 
+import '../features/memory/pump_memory_recall.dart';
+
 void main() {
   group('记忆存储', () {
     test('写入与按 Agent 读取', () {
@@ -521,8 +523,7 @@ void main() {
         Future<void> recall() async {
           await tester.enterText(find.byType(TextField).first, 'beacon');
           await tester.pump();
-          await tester.tap(find.text('检索'));
-          await tester.pumpAndSettle();
+          await pumpMemoryRecall(tester);
         }
 
         await recall();

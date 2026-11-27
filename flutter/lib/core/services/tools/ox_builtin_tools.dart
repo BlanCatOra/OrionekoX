@@ -1,3 +1,4 @@
+import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -16,7 +17,7 @@ abstract final class OxBuiltinTools {
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxToolSpec(
       name: 'memory_search',
-      description: '检索当前 Agent 的本地记忆库（支持关键词与 FTS 召回）。',
+      description: '按当前索引检索本 Agent 的记忆。结果含记录标识及匹配方式，本地语义命中附余弦相似度。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -208,6 +209,7 @@ abstract final class OxBuiltinTools {
     required OxHomeAppsStore homeAppsStore,
     required OxWorkspaceStore workspaceStore,
     required String Function() activeAgentId,
+    String Function()? embeddingModel,
     required void Function() onMutated,
     void Function()? onMemoryMutated,
   }) {
@@ -217,7 +219,7 @@ abstract final class OxBuiltinTools {
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
       if (query.isEmpty) {
-        final list = memoryStore.recordsOf(agentId).take(limit).toList();
+        final list = memoryStore.recordsForSharing(agentId).take(limit).toList();
         if (list.isEmpty) return '当前记忆库为空。';
         return jsonEncode(
           list
@@ -232,33 +234,23 @@ abstract final class OxBuiltinTools {
               .toList(),
         );
       }
-      final hits = memoryStore.search(agentId, query, limit: limit);
-      if (hits.isEmpty) {
-        final fallback = memoryStore
-            .recordsOf(agentId)
-            .where((r) => r.content.toLowerCase().contains(query.toLowerCase()))
-            .take(limit)
-            .toList();
-        if (fallback.isEmpty) return '未检索到匹配「$query」的记忆。';
-        return jsonEncode(
-          fallback
-              .map(
-                (r) => <String, dynamic>{
-                  'id': r.id,
-                  'layer': r.layer.key,
-                  'content': r.content,
-                },
-              )
-              .toList(),
-        );
-      }
+      final hits = (await memoryStore.recall(
+        agentId,
+        query,
+        limit: limit,
+        model: embeddingModel?.call() ?? OxLocalLsa.model,
+        literalFallback: true,
+      )).hits;
+      if (hits.isEmpty) return '未检索到匹配「$query」的记忆。';
       return jsonEncode(
         hits
             .map(
               (h) => <String, dynamic>{
                 'id': h.id,
                 'layer': h.layer,
-                'snippet': h.snippet,
+                'match': h.matchKind,
+                if (h.similarity != null) 'cosine_similarity': h.similarity,
+                if (h.isLiteral) 'content': h.snippet else 'snippet': h.snippet,
               },
             )
             .toList(),

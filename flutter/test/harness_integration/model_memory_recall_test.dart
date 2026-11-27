@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+void main() {
+  test('API 聊天把所选索引的召回结果送回发起工具调用的模型', () async {
+    final root = await Directory.systemTemp.createTemp('model_memory_');
+    final api = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => root.delete(recursive: true));
+    addTearDown(() => api.close(force: true));
+    final requests = <Map>[];
+    api.listen((request) async {
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      requests.add(body);
+      final prompt = (body['messages'] as List).last as Map;
+      final delta = prompt['role'] == 'tool'
+          ? <String, Object>{'content': '已收到检索结果 ${requests.length}'}
+          : <String, Object>{
+              'tool_calls': [
+                {
+                  'id': 'read-${requests.length}',
+                  'type': 'function',
+                  'index': 0,
+                  'function': {
+                    'name': 'memory_search',
+                    'arguments': jsonEncode({'query': 'metro'}),
+                  },
+                },
+              ],
+            };
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      request.response.write(
+        'data: ${jsonEncode({
+          'choices': [
+            {'delta': delta},
+          ],
+        })}\n\ndata: [DONE]\n\n',
+      );
+      await request.response.close();
+    });
+    final app = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${root.path}/state.json'),
+    );
+    addTearDown(app.dispose);
+    app.ensureBuiltinTools();
+    app.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+    app.upsertProvider(
+      OxProviderConfig(
+        id: 'library',
+        name: '样本书库',
+        endpoint: 'http://127.0.0.1:${api.port}/v1',
+        models: ['reader'],
+        selectedModel: 'reader',
+      ),
+    );
+    app.upsertAgent(
+      const OxAgentSummary(id: 'rail', name: '铁路', providerId: 'library'),
+    );
+    for (final (i, text) in [
+      'train station',
+      'train rail commute',
+      'station metro',
+      'rail metro',
+      'passenger track',
+      'station track passenger',
+      'passenger commute',
+      'orchid petal',
+    ].indexed) {
+      app.memoryStore.upsert(
+        OxMemoryRecord(
+          id: 'n$i',
+          agentId: 'rail',
+          layer: OxMemoryLayer.l2,
+          content: text,
+        ),
+      );
+    }
+    app.memoryStore.upsert(
+      const OxMemoryRecord(
+        id: 'n2',
+        agentId: 'orchard',
+        layer: OxMemoryLayer.l2,
+        content: 'metro orchard private',
+      ),
+    );
+    final chat = OxChatRuntimeController(
+      appProviders: app,
+      seedInitialDemo: false,
+    );
+    addTearDown(chat.dispose);
+    Future<Map<String, Map>> turn(String name) async {
+      chat.createSession(name, agentId: 'rail');
+      final count = requests.length;
+      final done = Completer<void>();
+      void check() {
+        final answer = chat.messages.lastOrNull;
+        if (!done.isCompleted &&
+            answer != null &&
+            !answer.isUser &&
+            answer.deliveryState == 'sent') {
+          done.complete();
+        }
+      }
+
+      chat.addListener(check);
+      try {
+        expect(await chat.sendMessageWithActiveConfig('查找地铁相关记忆'), isTrue);
+        check();
+        await done.future.timeout(const Duration(seconds: 5));
+      } finally {
+        chat.removeListener(check);
+      }
+      expect(requests.length, count + 2);
+      final declarations = (requests[count]['tools'] as List).map(
+        (t) => t['function']['name'],
+      );
+      expect(declarations, contains('memory_search'));
+      final tool = (requests.last['messages'] as List).last as Map;
+      expect(tool['role'], 'tool');
+      expect(tool['tool_call_id'], 'read-${count + 1}');
+      expect(chat.messages.last.text, '已收到检索结果 ${count + 2}');
+      expect(chat.messages.last.toolChain.single.success, isTrue);
+      expect(tool['content'], isNot(contains('orchard private')));
+      final rows = jsonDecode(tool['content'] as String) as List;
+      return {for (final row in rows.cast<Map>()) row['id'] as String: row};
+    }
+
+    final semantic = await turn('本地语义');
+    expect(semantic['n2']?['snippet'], 'station [metro]');
+    expect(semantic['n2']?['match'], 'full_text');
+    expect(semantic['n4']?['snippet'], 'passenger track');
+    expect(semantic['n4']?['match'], 'semantic');
+    expect(semantic['n4']?['cosine_similarity'], closeTo(0.577350269, 1e-6));
+    app.setEmbeddingModel(oxFullTextModel);
+    final lexical = await turn('全文检索');
+    expect(lexical['n2']?['snippet'], 'station [metro]');
+    expect(lexical.containsKey('n4'), isFalse);
+  });
+}
