@@ -58,6 +58,7 @@ class OxPtySessionEntry {
   int lastScrollTotal = 0;
   int frameEpoch = 0;
   String? occupiedByAgentName;
+  bool directIme = false;
 }
 
 class OxTerminalController extends ChangeNotifier {
@@ -78,6 +79,7 @@ class OxTerminalController extends ChangeNotifier {
   final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
   int _activeIndex = -1;
   int _inputEpoch = 0;
+  int? _imeRequestedEpoch;
   int _sessionSeq = 0;
   bool _disposed = false;
   int _lastRows = 24;
@@ -269,6 +271,20 @@ class OxTerminalController extends ChangeNotifier {
       notifyListeners();
       return entry;
     }
+  }
+
+  bool takeImeRequest(int epoch) {
+    if (_imeRequestedEpoch != epoch) return false;
+    _imeRequestedEpoch = null;
+    return true;
+  }
+
+  void toggleDirectIme() {
+    final session = activeSession;
+    if (_disposed || session == null || !session.alive) return;
+    session.directIme = !session.directIme;
+    _imeRequestedEpoch = ++_inputEpoch;
+    notifyListeners();
   }
 
   void switchSession(int index) {
@@ -508,11 +524,34 @@ class OxTerminalController extends ChangeNotifier {
   Future<void> pasteFromClipboard() async {
     final s = activeSession;
     if (s == null || !s.alive) return;
+    final epoch = _inputEpoch;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text ?? '';
-    if (text.isEmpty) return;
+    await pasteTextInput(
+      data?.text ?? '',
+      expectedSessionId: s.id,
+      expectedEpoch: epoch,
+    );
+  }
+
+  Future<void> pasteTextInput(
+    String text, {
+    required String expectedSessionId,
+    required int expectedEpoch,
+  }) async {
+    if (text.isEmpty ||
+        !_matchesActiveBinding(
+          expectedSessionId: expectedSessionId,
+          expectedEpoch: expectedEpoch,
+        )) {
+      return;
+    }
     await scrollToBottom();
-    await _bridge.pasteText(s.id, text);
+    if (_matchesActiveBinding(
+      expectedSessionId: expectedSessionId,
+      expectedEpoch: expectedEpoch,
+    )) {
+      await _bridge.pasteText(expectedSessionId, text);
+    }
   }
 
   Future<void> fillConfiguredSecret() async {

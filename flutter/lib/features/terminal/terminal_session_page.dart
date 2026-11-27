@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -67,6 +68,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   List<OxTerminalShortcutItem> get _configuredShortcuts =>
       widget.providers?.terminalShortcuts ?? OxTerminalShortcutItem.defaults();
+
+  bool get _canChangeIme =>
+      defaultTargetPlatform == TargetPlatform.android &&
+      (_controller.activeSession?.alive ?? false);
+  String get _imeAction =>
+      (_controller.activeSession?.directIme ?? false) ? '切换到候选词输入' : '切换到逐键输入';
 
   Future<void> _renameSessionDialog(int index, String currentName) async {
     final next = await OxDialog.prompt(
@@ -615,6 +622,17 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       );
     }
 
+    final expandedButtons = <Widget>[
+      ...expandedKeys.map(buildKey),
+      if (_canChangeIme)
+        _V4DarkKeyButton(
+          label: (_controller.activeSession?.directIme ?? false) ? '候选' : '逐键',
+          tooltip: _imeAction,
+          semanticLabel: _imeAction,
+          onTap: _controller.toggleDirectIme,
+        ),
+    ];
+
     return OxFloatingDock(
       padding: const EdgeInsets.all(4),
       borderRadius: BorderRadius.circular(14),
@@ -629,7 +647,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             duration: motion.scale(OxMotionSpec.inPageMoveDuration),
             curve: OxMotionSpec.inPageMoveCurve,
             alignment: Alignment.bottomCenter,
-            child: (_v4ExtraKeysExpanded && expandedKeys.isNotEmpty)
+            child: (_v4ExtraKeysExpanded && expandedButtons.isNotEmpty)
                 ? ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: maxExpandedHeight),
                     child: SingleChildScrollView(
@@ -640,7 +658,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                         children: [
                           for (
                             var start = 0;
-                            start < expandedKeys.length;
+                            start < expandedButtons.length;
                             start += 6
                           ) ...[
                             if (start > 0) const SizedBox(height: 4),
@@ -648,11 +666,11 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                               children: [
                                 for (
                                   var i = start;
-                                  i < expandedKeys.length && i < start + 6;
+                                  i < expandedButtons.length && i < start + 6;
                                   i++
                                 ) ...[
                                   if (i > start) const SizedBox(width: 4),
-                                  Expanded(child: buildKey(expandedKeys[i])),
+                                  Expanded(child: expandedButtons[i]),
                                 ],
                               ],
                             ),
@@ -669,7 +687,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                 if (i > 0) const SizedBox(width: 4),
                 Expanded(child: buildKey(primaryKeys[i])),
               ],
-              if (expandedKeys.isNotEmpty) ...[
+              if (expandedButtons.isNotEmpty) ...[
                 if (primaryKeys.isNotEmpty) const SizedBox(width: 4),
                 SizedBox(
                   width: 48,
@@ -939,6 +957,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     Padding(
                       padding: EdgeInsets.only(right: sp.xs),
                       child: _buildShortcutItemCap(item),
+                    ),
+                  if (_canChangeIme)
+                    OxButton(
+                      label: _imeAction,
+                      tone: OxButtonTone.secondary,
+                      onPressed: _controller.toggleDirectIme,
                     ),
                   OxButton(
                     label: _controller.displayPaused ? '恢复' : '暂停',

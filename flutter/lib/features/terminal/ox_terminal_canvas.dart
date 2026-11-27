@@ -44,6 +44,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       });
     _imeController = _TerminalImeEditingController(
       onCommitText: _handleImeCommit,
+      onPasteText: (text) => widget.controller.pasteTextInput(
+        text, expectedSessionId: _boundSessionId, expectedEpoch: _boundEpoch,
+      ),
       onComposingChanged: _handleComposingChanged,
       onDeleteBackward: _handleBackspace,
       onNewline: _handleEnter,
@@ -52,7 +55,8 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
       if (!mounted || !_isBindingCurrent) return;
       final touch = defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS;
-      (touch ? _hardwareFocus : _focusNode).requestFocus();
+      (touch && !widget.controller.takeImeRequest(_boundEpoch)
+          ? _hardwareFocus : _focusNode).requestFocus();
     });
   }
 
@@ -107,6 +111,24 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     );
   }
 
+  static final _specialKeys = <LogicalKeyboardKey, int>{
+    LogicalKeyboardKey.enter: OxPtyKeyCode.enter,
+    LogicalKeyboardKey.numpadEnter: OxPtyKeyCode.enter,
+    LogicalKeyboardKey.backspace: OxPtyKeyCode.backspace,
+    LogicalKeyboardKey.delete: OxPtyKeyCode.forwardDelete,
+    LogicalKeyboardKey.insert: OxPtyKeyCode.insert,
+    LogicalKeyboardKey.home: OxPtyKeyCode.home,
+    LogicalKeyboardKey.end: OxPtyKeyCode.end,
+    LogicalKeyboardKey.pageUp: OxPtyKeyCode.pageUp,
+    LogicalKeyboardKey.pageDown: OxPtyKeyCode.pageDown,
+    LogicalKeyboardKey.tab: OxPtyKeyCode.tab,
+    LogicalKeyboardKey.escape: OxPtyKeyCode.escape,
+    LogicalKeyboardKey.arrowUp: OxPtyKeyCode.arrowUp,
+    LogicalKeyboardKey.arrowDown: OxPtyKeyCode.arrowDown,
+    LogicalKeyboardKey.arrowLeft: OxPtyKeyCode.arrowLeft,
+    LogicalKeyboardKey.arrowRight: OxPtyKeyCode.arrowRight,
+  };
+
   KeyEventResult _handleHardwareKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -122,73 +144,10 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
 
     if (!_isBindingCurrent) return KeyEventResult.ignored;
 
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
+    final special = _specialKeys[key];
+    if (special != null) {
       widget.controller.sendSpecialKey(
-        OxPtyKeyCode.enter,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.backspace) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.backspace,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.tab) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.tab,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.escape) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.escape,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowUp) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.arrowUp,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowDown) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.arrowDown,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.arrowLeft,
-        extraModifiers: extraMod,
-        expectedSessionId: _boundSessionId,
-        expectedEpoch: _boundEpoch,
-      );
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      widget.controller.sendSpecialKey(
-        OxPtyKeyCode.arrowRight,
+        special,
         extraModifiers: extraMod,
         expectedSessionId: _boundSessionId,
         expectedEpoch: _boundEpoch,
@@ -367,16 +326,11 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
                           height: _lineHeight,
                           child: Opacity(
                             opacity: 0.0,
-                            child: EditableText(
+                            child: _TerminalEditable(
                               controller: _imeController,
                               focusNode: _focusNode,
                               style: monoStyle,
-                              cursorColor: const Color(0x00000000),
-                              backgroundCursorColor: const Color(0x00000000),
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              keyboardType: TextInputType.text,
-                              textInputAction: TextInputAction.none,
+                              directIme: session?.directIme ?? false,
                               onSubmitted: (_) => _handleEnter(),
                             ),
                           ),
@@ -395,9 +349,43 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   }
 }
 
+class _TerminalEditable extends EditableText {
+  _TerminalEditable({
+    required super.controller,
+    required super.focusNode,
+    required super.style,
+    required super.onSubmitted,
+    required bool directIme,
+  }) : super(
+         cursorColor: const Color(0x00000000),
+         backgroundCursorColor: const Color(0x00000000),
+         autocorrect: false,
+         // Android 的可见密码输入模式会关闭拼音候选。
+         enableSuggestions:
+             defaultTargetPlatform == TargetPlatform.android && !directIme,
+         enableIMEPersonalizedLearning: false,
+         maxLines: null,
+         keyboardType: TextInputType.text,
+         textInputAction: TextInputAction.none,
+       );
+
+  @override
+  EditableTextState createState() => _TerminalEditableState();
+}
+
+class _TerminalEditableState extends EditableTextState {
+  // 输入法可以提交换行字符，也可以调用系统编辑动作。两者都要送入 PTY。
+  @override
+  void performAction(TextInputAction action) {
+    widget.controller.clearComposing();
+    widget.onSubmitted?.call('');
+  }
+}
+
 class _TerminalImeEditingController extends TextEditingController {
   _TerminalImeEditingController({
     required this.onCommitText,
+    required this.onPasteText,
     required this.onComposingChanged,
     required this.onDeleteBackward,
     required this.onNewline,
@@ -409,51 +397,108 @@ class _TerminalImeEditingController extends TextEditingController {
   );
 
   final void Function(String text) onCommitText;
+  final ValueChanged<String> onPasteText;
   final void Function(String composing) onComposingChanged;
   final VoidCallback onDeleteBackward;
   final VoidCallback onNewline;
-  bool _suppressSync = false;
+  // 两个空白占位符区分输入法已经收到的清空请求与仍在途的整值更新。
+  // 同一批仅发一次清空，后到的快照沿用输入法自己的文本和选区。
+  static const _alternatePlaceholder = '\u00a0';
+  String _placeholder = _sentinelValue.text;
+  String? _pendingPlaceholder;
+  TextEditingValue _previous = _sentinelValue;
+  bool _disposed = false;
 
-  void resetState() {
-    _suppressSync = true;
-    super.value = _sentinelValue;
-    _suppressSync = false;
-    onComposingChanged('');
+  static TextEditingValue _emptyBuffer(String placeholder) => TextEditingValue(
+    text: placeholder,
+    selection: const TextSelection.collapsed(offset: 1),
+  );
+
+  static String _committed(TextEditingValue edit) {
+    if (!edit.isComposingRangeValid || edit.composing.isCollapsed) {
+      return edit.text;
+    }
+    return edit.text.replaceRange(edit.composing.start, edit.composing.end, '');
+  }
+
+  void _dispatch(TextEditingValue before, TextEditingValue after) {
+    final composing = after.composing;
+    onComposingChanged(
+      after.isComposingRangeValid ? composing.textInside(after.text) : '',
+    );
+    String withoutPlaceholder(String text) => text.startsWith(_placeholder)
+        ? text.substring(_placeholder.length)
+        : text;
+    final previous = withoutPlaceholder(_committed(before));
+    final next = withoutPlaceholder(_committed(after));
+    if (before.text.startsWith(_placeholder) && after.text.isEmpty) {
+      onDeleteBackward();
+    }
+    if (previous == next) return;
+    var common = previous.length;
+    if (!next.startsWith(previous)) {
+      final oldChars = previous.characters.iterator;
+      final newChars = next.characters.iterator;
+      common = 0;
+      while (oldChars.moveNext() &&
+          newChars.moveNext() &&
+          oldChars.current == newChars.current) {
+        common += oldChars.current.length;
+      }
+      for (final _ in previous.substring(common).characters) {
+        onDeleteBackward();
+      }
+    }
+    final inserted = next.substring(common);
+    if (inserted.isEmpty) return;
+    final newline = inserted.indexOf('\n');
+    if (newline < 0) {
+      onCommitText(inserted);
+    } else if (inserted == '\n') {
+      onNewline();
+    } else if (newline == inserted.length - 1 &&
+        before.isComposingRangeValid &&
+        !before.composing.isCollapsed) {
+      onCommitText(inserted.substring(0, newline));
+      onNewline();
+    } else {
+      onPasteText(inserted);
+    }
   }
 
   @override
   set value(TextEditingValue newValue) {
-    if (_suppressSync) {
+    if (_disposed) return;
+    if (newValue.text == value.text && newValue.composing == value.composing) {
       super.value = newValue;
       return;
     }
-
-    final composing = newValue.composing;
-    if (composing.isValid && !composing.isCollapsed) {
+    final pending = _pendingPlaceholder;
+    if (pending != null &&
+        (newValue.text.isEmpty || newValue.text.startsWith(pending))) {
+      _placeholder = pending;
+      _pendingPlaceholder = null;
+      _previous = _emptyBuffer(pending);
+    }
+    _dispatch(_previous, newValue);
+    _previous = newValue;
+    if (_pendingPlaceholder != null ||
+        (newValue.isComposingRangeValid && !newValue.composing.isCollapsed) ||
+        newValue == _emptyBuffer(_placeholder)) {
       super.value = newValue;
-      final preview = composing.textInside(newValue.text);
-      onComposingChanged(preview);
       return;
     }
+    final fresh = _placeholder == _alternatePlaceholder
+        ? ' '
+        : _alternatePlaceholder;
+    _pendingPlaceholder = fresh;
+    super.value = _emptyBuffer(fresh);
+  }
 
-    onComposingChanged('');
-    final raw = newValue.text;
-    if (raw.isEmpty) {
-      onDeleteBackward();
-    } else if (raw.startsWith(' ')) {
-      final inserted = raw.substring(1);
-      if (inserted == '\n') {
-        onNewline();
-      } else if (inserted.isNotEmpty) {
-        onCommitText(inserted);
-      }
-    } else {
-      onCommitText(raw);
-    }
-
-    _suppressSync = true;
-    super.value = _sentinelValue;
-    _suppressSync = false;
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
 

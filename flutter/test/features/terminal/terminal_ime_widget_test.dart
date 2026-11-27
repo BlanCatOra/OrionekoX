@@ -16,6 +16,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   final StreamController<OxTerminalEvent> _events =
       StreamController<OxTerminalEvent>.broadcast();
   final List<Map<String, String>> writes = <Map<String, String>>[];
+  final pastes = <String>[];
   int _seq = 0;
   int historyLines = 0;
   final frameReads = <int>[];
@@ -61,7 +62,9 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
   }) async {}
 
   @override
-  Future<void> pasteText(String sessionId, String text) async {}
+  Future<void> pasteText(String sessionId, String text) async {
+    pastes.add(text);
+  }
 
   @override
   Future<void> resize(
@@ -175,6 +178,218 @@ void main() {
     await tester.pump();
     expect(bridge.writes.map((w) => w['text']), ['a', '你好']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android 连续提交、候选词和退格使用本次编辑的范围', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    final input = tester.testTextInput;
+    String placeholder() => input.editingState!['text'] as String;
+    void edit(String text, {int? composingAt}) {
+      input.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+          composing: composingAt == null
+              ? TextRange.empty
+              : TextRange(start: composingAt, end: text.length),
+        ),
+      );
+    }
+
+    var base = placeholder();
+    edit('${base}A');
+    edit('${base}AA');
+    edit('${base}AAB');
+    base = placeholder();
+    edit('${base}shu', composingAt: 1);
+    edit('$base书');
+    edit('$base书shu', composingAt: 2);
+    edit('$base书书');
+    edit('$base书书mu', composingAt: 3);
+    edit('$base书书');
+    base = placeholder();
+    edit('$base🌙');
+    edit(base);
+    base = placeholder();
+    edit('${base}e');
+    edit('${base}e\u0301');
+    await tester.pump();
+    expect(bridge.writes.map((w) => w['text']), [
+      'A',
+      'A',
+      'B',
+      '书',
+      '书',
+      '🌙',
+      'e',
+      '\u0301',
+    ]);
+    expect(keys.map((k) => k['key']), [OxPtyKeyCode.backspace]);
+    expect(placeholder().trim(), isEmpty);
+    edit('');
+    base = placeholder();
+    edit('${base}command', composingAt: 1);
+    edit('${base}command\n');
+    base = placeholder();
+    edit('$base一\n二');
+    await input.receiveAction(TextInputAction.newline);
+    await tester.pump();
+    expect(bridge.writes.last['text'], 'command');
+    expect(bridge.pastes, ['一\n二']);
+    expect(keys.map((k) => k['key']), [
+      OxPtyKeyCode.backspace,
+      OxPtyKeyCode.backspace,
+      OxPtyKeyCode.enter,
+      OxPtyKeyCode.enter,
+    ]);
+    expect(input.isVisible, true);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('终端硬件编辑键保留方向、前删与修饰键', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    for (final key in [
+      LogicalKeyboardKey.home,
+      LogicalKeyboardKey.end,
+      LogicalKeyboardKey.delete,
+      LogicalKeyboardKey.insert,
+      LogicalKeyboardKey.pageUp,
+      LogicalKeyboardKey.pageDown,
+    ]) {
+      await tester.sendKeyEvent(key);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(keys.map((k) => k['key']), [
+      OxPtyKeyCode.home,
+      OxPtyKeyCode.end,
+      OxPtyKeyCode.forwardDelete,
+      OxPtyKeyCode.insert,
+      OxPtyKeyCode.pageUp,
+      OxPtyKeyCode.pageDown,
+    ]);
+    expect(
+      keys.every(
+        (k) =>
+            k['modifiers'] == OxPtyKeyCode.modShift &&
+            k['sessionId'] == controller.activeSession!.id,
+      ),
+      isTrue,
+    );
+    expect(bridge.writes, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('逐键与候选输入各自绑定会话，切换时丢弃旧的未确认组合', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    final input = tester.testTextInput;
+    expect(input.setClientArgs!['enableSuggestions'], true);
+    expect(input.setClientArgs!['enableIMEPersonalizedLearning'], false);
+    input.updateEditingValue(
+      const TextEditingValue(
+        text: ' ni',
+        selection: TextSelection.collapsed(offset: 3),
+        composing: TextRange(start: 1, end: 3),
+      ),
+    );
+    final old = tester
+        .widget<EditableText>(find.bySubtype<EditableText>())
+        .controller;
+    await tester.ensureVisible(find.text('切换到逐键输入'));
+    await tester.tap(find.text('切换到逐键输入'));
+    await tester.pumpAndSettle();
+    expect(input.isVisible, true);
+    expect(input.setClientArgs!['enableSuggestions'], false);
+    old.value = const TextEditingValue(
+      text: ' 你',
+      selection: TextSelection.collapsed(offset: 2),
+    );
+    input.enterText(' q');
+    await tester.pump();
+    expect(bridge.writes.map((w) => w['text']), ['q']);
+    await controller.createNewSession();
+    await tester.pumpAndSettle();
+    expect(input.isVisible, false);
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    expect(input.setClientArgs!['enableSuggestions'], true);
+    await tester.tap(find.text('tty1'));
+    await tester.pumpAndSettle();
+    expect(find.text('切换到候选词输入'), findsOneWidget);
+    expect(bridge.writes.length, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('读取剪贴板期间切换往返会话，旧粘贴失效', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    await controller.createNewSession();
+    await controller.createNewSession();
+    controller.switchSession(0);
+    final clipboard = Completer<Map<String, Object?>>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return clipboard.future;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final pending = controller.pasteFromClipboard();
+    controller.switchSession(1);
+    controller.switchSession(0);
+    clipboard.complete({'text': '第一行\n第二行'});
+    await pending;
+    expect(bridge.pastes, isEmpty);
+    await controller.pasteFromClipboard();
+    expect(bridge.pastes, ['第一行\n第二行']);
+  });
 
   testWidgets('缓慢下拉逐行查看更早的输出，反向拖动回到末尾', (tester) async {
     final bridge = _WidgetFakeTerminalBridge()..historyLines = 80;
@@ -331,7 +546,7 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     final s1Id = controller.activeSession!.id;
 
-    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    final editable = tester.widget<EditableText>(find.bySubtype<EditableText>());
     final oldImeCtrl = editable.controller;
 
     oldImeCtrl.value = const TextEditingValue(
