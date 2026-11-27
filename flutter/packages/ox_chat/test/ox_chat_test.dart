@@ -315,6 +315,65 @@ def run():
       expect(tapped, isTrue);
     });
 
+    test('两处分离的修订各自计数，相同的中间行保持原行号', () {
+      final common = [for (var i = 0; i < 30; i++) '索引 $i\n'].join();
+      final previous = '甲\n${common}乙\n';
+      final current = '新甲\n${common}新乙  ';
+      final diff = oxUnifiedTextDiff(previous, current)!;
+      final parsed = OxCodeDiffView.parseUnifiedDiff(diff);
+      expect(parsed.where((l) => l.kind == OxDiffLineKind.added).map((l) => l.text),
+          ['新甲', '新乙  ']);
+      expect(parsed.where((l) => l.kind == OxDiffLineKind.removed).map((l) => l.oldLine),
+          [1, 32]);
+      expect(diff, isNot(contains('索引 15')));
+      expect(diff, endsWith(r'\ No newline at end of file' '\n'));
+      expect(oxUnifiedTextDiff('a\n', 'a\n'), '');
+      expect(oxUnifiedTextDiff('', 'a\n'), '@@ -0,0 +1,1 @@\n+a\n');
+      expect(oxUnifiedTextDiff('a\n', ''), '@@ -1,1 +0,0 @@\n-a\n');
+      expect(oxUnifiedTextDiff('a\r\n', 'a\n'), contains('-a\r\n+a\n'));
+      expect(oxUnifiedTextDiff('a\n' * 3000, 'b\n' * 3000), isNull);
+    });
+
+    testWidgets('差异保留补丁头、正文符号与空白，复制提供完整原文', (tester) async {
+      const patch = '--- a/a.txt\r\n+++ b/a.txt\r\n@@ -7,2 +7,2 @@\r\n'
+          '--- 旧  \r\n+++ 新  \r\n 尾\r\n';
+      final parsed = OxCodeDiffView.parseUnifiedDiff(patch);
+      expect(parsed.take(3).every((l) => l.oldLine == null && l.newLine == null), isTrue);
+      expect((parsed[3].kind, parsed[3].oldLine, parsed[3].text),
+          (OxDiffLineKind.removed, 7, '-- 旧  '));
+      expect((parsed[4].kind, parsed[4].newLine, parsed[4].text),
+          (OxDiffLineKind.added, 7, '++ 新  '));
+      expect((parsed.last.oldLine, parsed.last.newLine), (8, 8));
+      String? copied;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: OxCodeDiffView.fromUnified(patch))));
+      await tester.widget<OxCopyFeedbackButton>(find.byType(OxCopyFeedbackButton)).onCopy();
+      expect(copied, patch);
+    });
+
+    testWidgets('长补丁按页阅读，最后一页可返回原位置', (tester) async {
+      final diff = [for (var i = 1; i <= 121; i++) '+段落 $i'].join('\n');
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+        child: OxCodeDiffView.fromUnified(diff),
+      ))));
+      expect(find.text('段落 1'), findsOneWidget);
+      expect(find.text('段落 61'), findsNothing);
+      for (var page = 2; page <= 3; page++) {
+        await tester.tap(find.byTooltip('下一页差异'));
+        await tester.pumpAndSettle();
+        expect(find.text('${(page - 1) * 60 + 1}', findRichText: true), findsOneWidget);
+      }
+      expect(find.text('段落 121'), findsOneWidget);
+      await tester.tap(find.byTooltip('上一页差异'));
+      await tester.pumpAndSettle();
+      expect(find.text('段落 61'), findsOneWidget);
+    });
+
     testWidgets('OxCodeDiffView 解析 Unified Diff 并展示增删统计与双列行号', (tester) async {
       const diff = '''
 @@ -10,3 +10,3 @@

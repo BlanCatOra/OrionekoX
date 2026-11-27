@@ -140,6 +140,7 @@ class OxCodeDiffView extends StatelessWidget {
     this.showLineNumbers = true,
     this.showCopyButton = true,
     this.onCopied,
+    this.unifiedDiff,
   });
 
   /// 直接解析 Unified Diff 字符串生成差异视图。
@@ -157,6 +158,7 @@ class OxCodeDiffView extends StatelessWidget {
     return OxCodeDiffView(
       key: key,
       lines: parseUnifiedDiff(unifiedDiff),
+      unifiedDiff: unifiedDiff,
       palette: palette,
       fileLabel: fileLabel,
       monoFontFamily: monoFontFamily,
@@ -168,6 +170,7 @@ class OxCodeDiffView extends StatelessWidget {
   }
 
   final List<OxDiffLine> lines;
+  final String? unifiedDiff;
   final OxCodeDiffPalette palette;
   final String? fileLabel;
   final String monoFontFamily;
@@ -177,7 +180,7 @@ class OxCodeDiffView extends StatelessWidget {
   final VoidCallback? onCopied;
 
   static final RegExp _hunkHeaderRe = RegExp(
-    r'^@@\s*-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s*@@',
+    r'^@@\s*-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s*@@',
   );
 
   /// 解析标准 Unified Diff 文本为带旧/新行号的结构化行列表。
@@ -189,41 +192,45 @@ class OxCodeDiffView extends StatelessWidget {
     final result = <OxDiffLine>[];
     var oldLine = 1;
     var newLine = 1;
+    var oldRemaining = 0, newRemaining = 0;
     for (final raw in rawLines) {
-      if (raw.isEmpty && result.isEmpty) continue;
-      if (raw.startsWith('@@')) {
-        final m = _hunkHeaderRe.firstMatch(raw);
-        if (m != null) {
-          oldLine = int.tryParse(m.group(1) ?? '') ?? oldLine;
-          newLine = int.tryParse(m.group(2) ?? '') ?? newLine;
-        }
+      final header = _hunkHeaderRe.firstMatch(raw);
+      if (header != null) {
+        oldLine = int.tryParse(header[1]!) ?? 1;
+        newLine = int.tryParse(header[3]!) ?? 1;
+        oldRemaining = int.tryParse(header[2] ?? '1') ?? 1;
+        newRemaining = int.tryParse(header[4] ?? '1') ?? 1;
         result.add(OxDiffLine(kind: OxDiffLineKind.hunk, text: raw));
-      } else if (raw.startsWith('+') && !raw.startsWith('+++')) {
-        result.add(
-          OxDiffLine(
-            kind: OxDiffLineKind.added,
-            text: raw.substring(1),
-            newLine: newLine++,
-          ),
-        );
-      } else if (raw.startsWith('-') && !raw.startsWith('---')) {
-        result.add(
-          OxDiffLine(
-            kind: OxDiffLineKind.removed,
-            text: raw.substring(1),
-            oldLine: oldLine++,
-          ),
-        );
-      } else {
-        final content = raw.startsWith(' ') ? raw.substring(1) : raw;
-        result.add(
-          OxDiffLine(
-            kind: OxDiffLineKind.context,
-            text: content,
-            oldLine: oldLine++,
-            newLine: newLine++,
-          ),
-        );
+        continue;
+      }
+      final inHunk = oldRemaining > 0 || newRemaining > 0;
+      if (raw.startsWith('diff --git ')) {
+        oldRemaining = newRemaining = 0;
+        oldLine = newLine = 1;
+      }
+      final fileHeader = !inHunk &&
+          (raw.startsWith('--- ') || raw.startsWith('+++ '));
+      if (fileHeader || raw.startsWith(r'\ ') ||
+          (raw.isNotEmpty && !' +-'.contains(raw[0]))) {
+        result.add(OxDiffLine(kind: OxDiffLineKind.hunk, text: raw));
+      } else if (raw.startsWith('+')) {
+        newRemaining--;
+        result.add(OxDiffLine(
+          kind: OxDiffLineKind.added, text: raw.substring(1), newLine: newLine++,
+        ));
+      } else if (raw.startsWith('-')) {
+        oldRemaining--;
+        result.add(OxDiffLine(
+          kind: OxDiffLineKind.removed, text: raw.substring(1), oldLine: oldLine++,
+        ));
+      } else if (inHunk || raw.isNotEmpty) {
+        oldRemaining--;
+        newRemaining--;
+        result.add(OxDiffLine(
+          kind: OxDiffLineKind.context,
+          text: raw.startsWith(' ') ? raw.substring(1) : raw,
+          oldLine: oldLine++, newLine: newLine++,
+        ));
       }
     }
     return result;
@@ -235,12 +242,12 @@ class OxCodeDiffView extends StatelessWidget {
   int get removedCount =>
       lines.where((e) => e.kind == OxDiffLineKind.removed).length;
 
-  String get _rawCopyText => lines.map((line) {
+  String get _rawCopyText => unifiedDiff ?? lines.map((line) {
         final prefix = switch (line.kind) {
-          OxDiffLineKind.added => '+ ',
-          OxDiffLineKind.removed => '- ',
+          OxDiffLineKind.added => '+',
+          OxDiffLineKind.removed => '-',
           OxDiffLineKind.hunk => '',
-          OxDiffLineKind.context => '  ',
+          OxDiffLineKind.context => ' ',
         };
         return '$prefix${line.text}';
       }).join('\n');
@@ -322,8 +329,8 @@ class OxCodeDiffView extends StatelessWidget {
                           size: 14,
                           color: p.addedFg,
                         ),
-                        onCopy: () {
-                          Clipboard.setData(ClipboardData(text: _rawCopyText));
+                        onCopy: () async {
+                          await Clipboard.setData(ClipboardData(text: _rawCopyText));
                           onCopied?.call();
                         },
                       ),
@@ -331,26 +338,10 @@ class OxCodeDiffView extends StatelessWidget {
                   ],
                 ),
               ),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final minWidth =
-                    constraints.maxWidth.isFinite ? constraints.maxWidth : 280.0;
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: minWidth),
-                    child: IntrinsicWidth(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          for (final line in lines)
-                            _buildLineRow(line, p, monoStyle),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
+            _DiffPages(
+              lines: lines,
+              buildRow: (line) => _buildLineRow(line, p, monoStyle),
+              labelStyle: monoStyle.copyWith(color: p.textMuted),
             ),
           ],
         ),
@@ -436,6 +427,76 @@ class OxCodeDiffView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DiffPages extends StatefulWidget {
+  const _DiffPages({
+    required this.lines,
+    required this.buildRow,
+    required this.labelStyle,
+  });
+
+  final List<OxDiffLine> lines;
+  final Widget Function(OxDiffLine) buildRow;
+  final TextStyle labelStyle;
+
+  @override
+  State<_DiffPages> createState() => _DiffPagesState();
+}
+
+class _DiffPagesState extends State<_DiffPages> {
+  static const _pageSize = 60;
+  int _page = 0;
+
+  @override
+  void didUpdateWidget(_DiffPages oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_page == 0) return;
+    final first = _page * _pageSize;
+    if (first >= widget.lines.length ||
+        widget.lines[first].text != oldWidget.lines[first].text ||
+        widget.lines[first].kind != oldWidget.lines[first].kind) {
+      _page = 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = (widget.lines.length + _pageSize - 1) ~/ _pageSize;
+    final first = _page * _pageSize;
+    final end = (first + _pageSize).clamp(first, widget.lines.length);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (total > 1)
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            IconButton(tooltip: '上一页差异', icon: const Icon(Icons.chevron_left),
+                onPressed: _page == 0 ? null : () => setState(() => _page--)),
+            Text('${_page + 1} / $total', style: widget.labelStyle),
+            IconButton(tooltip: '下一页差异', icon: const Icon(Icons.chevron_right),
+                onPressed: _page + 1 == total ? null : () => setState(() => _page++)),
+          ]),
+        LayoutBuilder(builder: (context, constraints) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: constraints.maxWidth.isFinite ? constraints.maxWidth : 280,
+              ),
+              child: IntrinsicWidth(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = first; i < end; i++) widget.buildRow(widget.lines[i]),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
     );
   }
 }

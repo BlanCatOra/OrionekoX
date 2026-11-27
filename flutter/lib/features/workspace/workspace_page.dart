@@ -39,6 +39,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
   int _matchIndex = 0;
 
   _VersionView _view = _VersionView.current;
+  OxWorkspaceFile? _compared;
+  String? _difference;
   OxWorkspaceFile? _editBase;
   String _editSource = '';
   bool _editBom = false;
@@ -253,40 +255,6 @@ class _WorkspacePageState extends State<WorkspacePage> {
     return 'text';
   }
 
-  String _buildUnifiedDiff(String previous, String current) {
-    final oldLines = previous.split('\n');
-    final newLines = current.split('\n');
-    var prefix = 0;
-    while (prefix < oldLines.length &&
-        prefix < newLines.length &&
-        oldLines[prefix] == newLines[prefix]) {
-      prefix += 1;
-    }
-    var suffix = 0;
-    while (suffix < oldLines.length - prefix &&
-        suffix < newLines.length - prefix &&
-        oldLines[oldLines.length - 1 - suffix] ==
-            newLines[newLines.length - 1 - suffix]) {
-      suffix += 1;
-    }
-    final buf = StringBuffer(
-      '@@ -1,${oldLines.length} +1,${newLines.length} @@\n',
-    );
-    for (var i = 0; i < prefix; i++) {
-      buf.writeln(' ${oldLines[i]}');
-    }
-    for (var i = prefix; i < oldLines.length - suffix; i++) {
-      buf.writeln('-${oldLines[i]}');
-    }
-    for (var i = prefix; i < newLines.length - suffix; i++) {
-      buf.writeln('+${newLines[i]}');
-    }
-    for (var i = oldLines.length - suffix; i < oldLines.length; i++) {
-      buf.writeln(' ${oldLines[i]}');
-    }
-    return buf.toString().trimRight();
-  }
-
   IconData _icon(OxWorkspaceFileKind kind) => switch (kind) {
     OxWorkspaceFileKind.code => Icons.code_rounded,
     OxWorkspaceFileKind.html => Icons.language_rounded,
@@ -459,6 +427,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
         file.previousVersion.length <= _previewLimit;
     final diff =
         file.hasPreviousVersion && shortDiff && _view == _VersionView.diff;
+    if (diff && !identical(file, _compared)) {
+      _compared = file;
+      _difference = oxUnifiedTextDiff(file.previousVersion, file.content);
+    }
     final content = previous ? file.previousVersion : file.content;
     final bom = previous ? file.previousUtf8Bom : file.utf8Bom;
     if (!identical(content, _measuredText)) {
@@ -559,9 +531,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
             ],
           ),
           SizedBox(height: t.spacing.md),
-          if (diff)
+          if (diff && _difference == null)
+            Text('变更较多，可切换两个版本阅读原文。', style: t.typography.bodyMuted)
+          else if (diff && _difference!.isEmpty)
+            Text(file.utf8Bom == file.previousUtf8Bom
+                ? '两个版本的内容相同。'
+                : '正文相同，UTF-8 BOM 已${file.utf8Bom ? '添加' : '移除'}。',
+                style: t.typography.bodyMuted)
+          else if (diff)
             OxCodeDiffView.fromUnified(
-              _buildUnifiedDiff(file.previousVersion, file.content),
+              _difference!,
               fileLabel: file.name,
               palette: OxCodeDiffPalette.resolve(
                 themeId: t.id,
