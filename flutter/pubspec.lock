@@ -245,6 +245,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  hjson_dart:
+    dependency: "direct main"
+    description:
+      name: hjson_dart
+      sha256: "7fd81f60aa90a72dcdc66251c5a4767baa3a73cdea64ea0a67a7606bec48d298"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.1"
   hooks:
     dependency: transitive
     description:

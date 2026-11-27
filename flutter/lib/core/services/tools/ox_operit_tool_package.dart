@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart' as zip;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:hjson_dart/hjson_dart.dart' show HjsonDecodeError, hjsonDecode;
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
 typedef OxOperitTool = ({
@@ -309,12 +310,12 @@ class OxOperitToolPackageReader {
   }
 
   Future<Map<String, dynamic>> _decodeManifest(String source) async {
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      return Isolate.run(() => _decodeDesktopManifest(source));
+    }
     try {
       return _decodeObject(source);
     } on FormatException {
-      if (defaultTargetPlatform == TargetPlatform.linux) {
-        throw const FormatException('Linux 预览需要 JSON 格式的清单，HJSON 清单可在 Android 上预览');
-      }
       try {
         final normalized = await _channel.invokeMethod<String>(
           'decodeOperitHjson',
@@ -327,6 +328,30 @@ class OxOperitToolPackageReader {
         throw FormatException(error.message ?? '工具包声明无效');
       }
     }
+  }
+
+  static Map<String, dynamic> _decodeDesktopManifest(String source) {
+    final text = _withoutBom(source);
+    Object? value;
+    try {
+      value = jsonDecode(text);
+    } on FormatException {
+      try {
+        value = hjsonDecode(text);
+      } on HjsonDecodeError catch (error) {
+        throw FormatException(
+          'HJSON 清单在第 ${error.line} 行、第 ${error.column} 列附近无法解析',
+        );
+      } on StackOverflowError {
+        throw const FormatException('工具包声明层级过深');
+      } on FormatException {
+        throw const FormatException('HJSON 清单中的数值无效');
+      } on UnsupportedError {
+        throw const FormatException('HJSON 清单中的数值超出范围');
+      }
+    }
+    if (value is Map<String, dynamic>) return value;
+    throw const FormatException('清单必须是对象');
   }
 
   static OxOperitToolPackage parseScript(String source) =>
