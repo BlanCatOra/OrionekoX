@@ -2,19 +2,21 @@
 
 [English](README.en.md) · [下载安装](https://github.com/BlanCatOra/OrionekoX/releases/latest) · [版本记录](CHANGELOG.md)
 
-OrionekoX 是一款本地优先的 Android AI Agent 客户端。你可以连接自己的模型服务，在手机上对话、整理记忆和文件，也可以打开终端继续手头的工作。
+OrionekoX 是一款本地优先的 Android AI Agent 客户端。在同一个聊天界面，你可以连接自己的模型服务，或使用手机 Ubuntu、电脑上已安装的 CLI 助手。对话、文件与记忆在设备上管理。
 
 ## 开始使用
 
+下列入口对应当前源码。已发布 APK 的功能见[版本记录](CHANGELOG.md)。
+
 1. 打开 [Releases](https://github.com/BlanCatOra/OrionekoX/releases/latest)，为大多数 Android 手机选择文件名以 `arm64-v8a.apk` 结尾的正式包。x86_64 模拟器使用双架构包。
-2. 进入「Provider」，添加服务地址和 API Key，再选一个模型。OrionekoX 支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini 协议。
-3. 新建对话。你可以附上图片或文件、查看工具调用，或切到终端。
+2. 选择 Agent 的连接方式。使用 API 时，在「Provider」填写地址和 API Key，选择模型。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini。使用已登录的 CLI 时，在「Harness 连接」选择「远端主机」或「本机 Ubuntu」，读取已安装的 CLI，测试并保存。[连接 CLI 助手](docs/HARNESS.md)
+3. 新建对话，发送第一条消息。回复中的工具卡可以展开查看输入和结果。
 
 ## 你可以用它做什么
 
-- **和 Agent 协作。** 为不同用途建立 Agent，分别设置模型、[提示词配置](docs/prompt-profiles.md)和工作区，也可以[导入或导出角色卡](docs/character-cards.md)。在对话中查看工具的执行过程、引用消息或将整段对话、选中的消息保存为 Markdown 或 JSON。
+- **和 Agent 协作。** 为不同用途建立 Agent，分别设置模型、[提示词配置](docs/prompt-profiles.md)和工作区，也可以[导入或导出角色卡](docs/character-cards.md)。在对话中查看工具的执行过程、引用消息或将整段对话、选中的消息保存为 Markdown 或 JSON。在会话列表导入 JSON，可选择当前 Agent 接着聊。
 - **整理本地资料。** 对话、设置与记忆保存在设备上。记忆以 Markdown 存储，可在应用里搜索。向模型发送的内容会交给你配置的服务，工具也可能访问你连接的服务。
-- **使用终端和工具。** 本地 PTY 支持多会话和自定义快捷键，可以接入 MCP 服务，也可以通过局域网配对设备。[配置 MCP 服务器](docs/MCP.md)
+- **使用终端和工具。** 在手机的 Ubuntu 中运行命令、安装软件，通过文件选择器传入文件或保存运行结果。对话可以使用当前 Agent 已连接的 MCP 工具与提示词模板。[配置 MCP 服务器](docs/MCP.md)
 - **布置自己的界面。** 更换主题、壁纸和字号，把日历、倒数日、待办或便笺放到应用桌面。桌宠可以绑定使用 API 的 Agent，开启互动同步后，从「查看回复」进入它的专属对话。
 
 ## 文档
