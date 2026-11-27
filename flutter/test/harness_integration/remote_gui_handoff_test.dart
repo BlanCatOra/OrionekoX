@@ -64,6 +64,7 @@ void main() {
   late List<String> auth;
   late List<int> cursors;
   late List<Map<String, dynamic>> submissions;
+  late List<Map<String, dynamic>> replays;
   late List<({String mime, List<int> bytes})> uploads;
   late Completer<void> streamStarted, releaseStream;
   late Completer<void> releaseIncrement, incrementSent;
@@ -71,7 +72,12 @@ void main() {
   bool withProgress = false, reconnect = false;
   bool withRecent = false, recentDenied = false;
   bool withAttachment = false, withSecondShare = false;
+  bool withTurnReplay = false, withHistoryAttachments = false;
+  bool originalUploadWins = false, rejectHistory = false;
+  bool historyPruned = false;
+  String? receivedStatus;
   late Completer<void> reattached;
+  late Completer<void> replayStarted, finishReplay;
 
   Map<String, dynamic> turn(int seq, String id, String user, String reply) => {
     'seq': seq,
@@ -83,10 +89,69 @@ void main() {
     'assistant_text': reply,
   };
 
+  Map<String, Object> historyAttachment(String name, String kind, int bytes) =>
+      {
+        'id': 'a' * 64,
+        'name': name,
+        'kind': kind,
+        'mime': kind == 'image' ? 'image/png' : 'application/octet-stream',
+        'bytes': bytes,
+        'sha256': 'b' * 64,
+      };
+
+  Map<String, dynamic> receivedTurn(int seq) {
+    final received = originalUploadWins ? submissions.first : submissions.last;
+    final status = receivedStatus ?? (completed ? 'completed' : 'running');
+    return {
+      ...turn(
+        seq,
+        received['turn_id'] as String,
+        received['text'] as String,
+        status == 'completed' ? answer : '',
+      ),
+      'status': status,
+      if (status == 'running') 'finished_at': null,
+      if (received['attachment'] case final Map attachment
+          when withHistoryAttachments)
+        'attachment': {
+          for (final key in ['id', 'name', 'kind', 'mime', 'bytes', 'sha256'])
+            key: attachment[key],
+        },
+    };
+  }
+
+  void startEvents(HttpResponse response, String turnId) {
+    response
+      ..bufferOutput = false
+      ..headers.contentType = ContentType(
+        'application',
+        'x-ndjson',
+        charset: 'utf-8',
+      )
+      ..headers.set('x-ox-turn-id', turnId);
+  }
+
+  void emit(
+    HttpResponse response,
+    int seq,
+    String type,
+    Map<String, Object> fields,
+  ) {
+    response.writeln(
+      jsonEncode({
+        'session_id': share,
+        'event_seq': seq,
+        'type': type,
+        ...fields,
+      }),
+    );
+  }
+
   setUp(() async {
     auth = [];
     cursors = [];
     submissions = [];
+    replays = [];
     uploads = [];
     streamStarted = Completer<void>();
     releaseStream = Completer<void>();
@@ -100,7 +165,15 @@ void main() {
     recentDenied = false;
     withAttachment = false;
     withSecondShare = false;
+    withTurnReplay = false;
+    withHistoryAttachments = false;
+    originalUploadWins = false;
+    rejectHistory = false;
+    historyPruned = false;
+    receivedStatus = null;
     reattached = Completer<void>();
+    replayStarted = Completer<void>();
+    finishReplay = Completer<void>();
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     agent = OxAgentSummary(
       id: 'remote',
@@ -127,6 +200,7 @@ void main() {
                   'after': 3,
                   'expires_in': 600,
                   if (withAttachment) 'supports_attachments': true,
+                  if (withTurnReplay) 'supports_turn_replay': true,
                 },
                 if (withSecondShare)
                   {
@@ -152,12 +226,43 @@ void main() {
             response.write('{"ok":false,"code":"gui_share_unavailable"}');
             break;
           }
+          if (rejectHistory) {
+            response.statusCode = HttpStatus.serviceUnavailable;
+            response.write('{"ok":false,"code":"continuations_unavailable"}');
+            break;
+          }
           final after = body['after'] as int;
           cursors.add(after);
           final head = withProgress ? 8 : 3;
-          final resumed = reconnect && submissions.isNotEmpty;
+          if (historyPruned) {
+            response.write(
+              jsonEncode({
+                'ok': true,
+                'session_id': share,
+                'harness': 'codex',
+                'after': head + 2,
+                'retained_after': head + 1,
+                'next_after': head + 1,
+                'has_more': false,
+                'continuations': [],
+              }),
+            );
+            break;
+          }
+          final resumed =
+              submissions.isNotEmpty &&
+              (reconnect || receivedStatus != null || originalUploadWins);
           final rows = <Map<String, dynamic>>[
-            if (after == 0) turn(1, '1' * 32, '整理会议', '周一开会。'),
+            if (after == 0)
+              {
+                ...turn(1, '1' * 32, '整理会议', '周一开会。'),
+                if (withHistoryAttachments)
+                  'attachment': historyAttachment(
+                    '下周会议地点示意图.png',
+                    'image',
+                    4096,
+                  ),
+              },
             if (withProgress && after == 0)
               for (var seq = 2; seq < head; seq++)
                 turn(seq, '$seq' * 32, '历史问题 $seq', '归档内容。\n' * 7),
@@ -169,28 +274,19 @@ void main() {
                   'finished_at': null,
                 }
               else
-                turn(head, '$head' * 32, '还有什么？', '周三有例会。'),
+                {
+                  ...turn(head, '$head' * 32, '还有什么？', '周三有例会。'),
+                  if (withHistoryAttachments)
+                    'attachment': historyAttachment(
+                      '下周会议行动项和待确认事项的长文件名.txt',
+                      'file',
+                      2048,
+                    ),
+                },
             if (after > 0 &&
                 after <= head &&
                 (resumed || (after == head && completed)))
-              if (completed)
-                turn(
-                  head + 1,
-                  submissions.last['turn_id'] as String,
-                  input,
-                  answer,
-                )
-              else
-                {
-                  ...turn(
-                    head + 1,
-                    submissions.first['turn_id'] as String,
-                    input,
-                    '',
-                  ),
-                  'status': 'running',
-                  'finished_at': null,
-                },
+              receivedTurn(head + 1),
           ];
           response.write(
             jsonEncode({
@@ -233,24 +329,15 @@ void main() {
           }
           final body = jsonDecode(encoded) as Map<String, dynamic>;
           submissions.add(body);
-          response
-            ..bufferOutput = false
-            ..headers.contentType = ContentType(
-              'application',
-              'x-ndjson',
-              charset: 'utf-8',
-            )
-            ..headers.set('x-ox-turn-id', body['turn_id'] as String);
+          if (originalUploadWins && submissions.length > 1) {
+            response.statusCode = HttpStatus.conflict;
+            response.write('{"ok":false,"code":"continuation_changed"}');
+            break;
+          }
+          startEvents(response, body['turn_id'] as String);
           var seq = 0;
           void event(String type, [Map<String, Object> fields = const {}]) {
-            response.writeln(
-              jsonEncode({
-                'session_id': share,
-                'event_seq': ++seq,
-                'type': type,
-                ...fields,
-              }),
-            );
+            emit(response, ++seq, type, fields);
           }
           if (withProgress && submissions.length == 1) {
             event('thinking', {'text': '先核对会议记录。'});
@@ -259,6 +346,7 @@ void main() {
             event('tool_result', {'name': 'calendar', 'is_error': false});
             event('permission', {'message': '内部审批细节'});
           }
+          if (withTurnReplay) event('tool_call', {'name': 'calendar'});
           event('text', {'text': '正在整理日程'});
           if (submissions.length == 1) {
             await response.flush();
@@ -285,6 +373,24 @@ void main() {
             completed = true;
             event('done', {'text': answer});
           }
+        case '/project/v1/sessions/$share/gui-replay':
+          final body = jsonDecode(
+            await utf8.decoder.bind(request).join(),
+          ) as Map<String, dynamic>;
+          replays.add(body);
+          startEvents(response, body['turn_id'] as String);
+          emit(response, 1, 'tool_call', {'name': 'calendar'});
+          emit(response, 2, 'text', {'text': '正在整理日程'});
+          emit(response, 3, 'tool_result', {
+            'name': 'calendar',
+            'is_error': false,
+          });
+          emit(response, 4, 'text', {'text': '，已核对。'});
+          await response.flush();
+          replayStarted.complete();
+          await finishReplay.future;
+          completed = true;
+          emit(response, 5, 'done', {'text': answer});
         default:
           response.statusCode = 404;
       }
@@ -295,6 +401,7 @@ void main() {
   tearDown(() async {
     if (!releaseIncrement.isCompleted) releaseIncrement.complete();
     if (!releaseStream.isCompleted) releaseStream.complete();
+    if (!finishReplay.isCompleted) finishReplay.complete();
     chat.dispose();
     providers.dispose();
     await host.close(force: true);
@@ -387,6 +494,268 @@ void main() {
     final folder = Directory('$path.handoff/attachments');
     return folder.existsSync() ? folder.listSync().whereType<File>() : [];
   }
+
+  Future<void> disconnectAttachmentSend(WidgetTester tester) async {
+    await tester.enterText(composer(), input);
+    await tester.pump();
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    final submit = send(tester, '发送');
+    await tester.runAsync(() async {
+      final request = submit();
+      try {
+        await streamStarted.future.timeout(const Duration(seconds: 3));
+      } finally {
+        releaseStream.complete();
+      }
+      await request;
+    });
+    await tester.pumpAndSettle();
+    expect(submissions, hasLength(1));
+    expect(button('重试发送'), findsOneWidget);
+  }
+
+  testWidgets('接续历史在用户消息里显示图片与文件大小，适配窄屏大字', (tester) async {
+    withHistoryAttachments = true;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 650);
+    addTearDown(tester.view.reset);
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(dispatcher.clearTextScaleFactorTestValue);
+    await show(tester, OxHarnessService());
+    await selectShare(tester);
+    final image = find.byKey(ValueKey('1' * 32));
+    final file = find.byKey(ValueKey('3' * 32));
+    Finder inRow(Finder row, Finder content) =>
+        find.descendant(of: row, matching: content);
+    expect(inRow(image, find.text('下周会议地点示意图.png')), findsOneWidget);
+    expect(inRow(image, find.text('4.0 KB')), findsOneWidget);
+    expect(inRow(image, find.byIcon(Icons.image_outlined)), findsOneWidget);
+    expect(inRow(file, find.text('下周会议行动项和待确认事项的长文件名.txt')), findsOneWidget);
+    expect(inRow(file, find.text('2.0 KB')), findsOneWidget);
+    expect(
+      inRow(file, find.byIcon(Icons.description_outlined)),
+      findsOneWidget,
+    );
+    expect(inRow(file, find.byType(OxIconButton)), findsNothing);
+    expect(iconButton('添加附件'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('附件丢失时只读接回已收到的流，保留进度且不重复发送', (tester) async {
+    withAttachment = true;
+    withTurnReplay = true;
+    withHistoryAttachments = true;
+    final folder = Directory.systemTemp.createTempSync(
+      'ox-remote-file-replay-',
+    );
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final picked = File('${folder.path}/议程.txt')..writeAsStringSync('内容');
+    mockFilePicker(tester, () async => [picked.path]);
+    await show(tester, OxHarnessService.withRoot(folder), statePath: path);
+    await selectShare(tester);
+    await disconnectAttachmentSend(tester);
+    expect(find.text('正在整理日程'), findsOneWidget);
+    expect(find.text('工具动态 · 1'), findsOneWidget);
+    final pending = submissions.single['turn_id'] as String;
+    final draftFile = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    privateCopies(path).single.deleteSync();
+    reconnect = true;
+    final refresh = send(tester, '刷新历史');
+    await tester.runAsync(() async {
+      await refresh();
+      await replayStarted.future.timeout(const Duration(seconds: 3));
+    });
+    for (
+      var attempt = 0;
+      find.text('正在整理日程，已核对。').evaluate().isEmpty && attempt < 30;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(replays, [
+      {'receipt': receipt, 'turn_id': pending},
+    ]);
+    expect(submissions, hasLength(1));
+    expect(uploads, hasLength(1));
+    expect(find.text('正在整理日程，已核对。'), findsOneWidget);
+    expect(find.text('工具动态 · 1'), findsOneWidget);
+    expect(find.text('议程.txt'), findsOneWidget);
+    expect(find.text(input), findsOneWidget);
+    expect(composer(), findsNothing);
+    expect(jsonDecode(draftFile.readAsStringSync())['turn'], pending);
+
+    await tester.runAsync(() async {
+      finishReplay.complete();
+      for (var attempt = 0; draftFile.existsSync() && attempt < 30; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+    await tester.pumpAndSettle();
+    for (
+      var attempt = 0;
+      composer().evaluate().isEmpty && attempt < 30;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(find.text(answer), findsOneWidget);
+    final historicalTurn = find.byKey(ValueKey(pending));
+    expect(
+      find.descendant(of: historicalTurn, matching: find.text('议程.txt')),
+      findsOneWidget,
+    );
+    expect(draftFile.existsSync(), isFalse);
+    expect(tester.widget<EditableText>(composer()).controller.text, isEmpty);
+  });
+
+  testWidgets('副本损坏时先查收件，迟到的原轮仍受同一个 after 保护', (tester) async {
+    withAttachment = true;
+    withHistoryAttachments = true;
+    final folder = Directory.systemTemp.createTempSync('ox-remote-file-race-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final original = File('${folder.path}/原议程.txt')..writeAsStringSync('123');
+    final replacement = File('${folder.path}/替换议程.txt')
+      ..writeAsStringSync('789');
+    var picked = original;
+    mockFilePicker(tester, () async => [picked.path]);
+    OxHarnessService service() => OxHarnessService.withRoot(folder);
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    await disconnectAttachmentSend(tester);
+    final first = submissions.single;
+    final draft = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    privateCopies(path).single.writeAsStringSync('456');
+
+    rejectHistory = true;
+    await tester.runAsync(send(tester, '重试发送'));
+    await tester.pumpAndSettle();
+    expect(composer(), findsNothing);
+    expect(button('重试发送'), findsNothing);
+    expect(submissions, [first]);
+    expect(jsonDecode(draft.readAsStringSync())['turn'], first['turn_id']);
+
+    rejectHistory = false;
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('电脑尚未收到这条消息。正文已保留，可以重新选择附件。'), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(privateCopies(path), isEmpty);
+    final unfrozen = jsonDecode(draft.readAsStringSync()) as Map;
+    expect(unfrozen['text'], input);
+    expect(unfrozen.containsKey('turn'), isFalse);
+    expect(unfrozen.containsKey('attachment'), isFalse);
+    await closeApp(tester);
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+
+    picked = replacement;
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    originalUploadWins = true;
+    completed = true;
+    await tester.runAsync(send(tester, '发送'));
+    await tester.pumpAndSettle();
+    expect(submissions, hasLength(2));
+    expect(submissions.last['after'], first['after']);
+    expect(submissions.last['turn_id'], isNot(first['turn_id']));
+    expect(find.text('主机已有更新，请刷新对话后再发送。'), findsOneWidget);
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text('原议程.txt'), findsOneWidget);
+    expect(find.text('替换议程.txt'), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(submissions, hasLength(2));
+    expect(replays, isEmpty);
+  });
+
+  testWidgets('旧主机仍在处理时保留原轮，确认失败后恢复正文草稿', (tester) async {
+    withAttachment = true;
+    final folder = Directory.systemTemp.createTempSync(
+      'ox-remote-file-fallback-',
+    );
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final picked = File('${folder.path}/议程.txt')..writeAsStringSync('内容');
+    mockFilePicker(tester, () async => [picked.path]);
+    OxHarnessService service() => OxHarnessService.withRoot(folder);
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    await disconnectAttachmentSend(tester);
+    final pending = submissions.single['turn_id'] as String;
+    final draft = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    privateCopies(path).single.deleteSync();
+    await closeApp(tester);
+
+    receivedStatus = 'running';
+    await show(tester, service(), statePath: path);
+    await selectShare(tester);
+    expect(find.text('电脑已收到这条消息。请刷新查看回复。'), findsOneWidget);
+    expect(find.text('电脑正在回复。'), findsOneWidget);
+    expect(composer(), findsNothing);
+    expect(button('重试发送'), findsNothing);
+    expect(jsonDecode(draft.readAsStringSync())['turn'], pending);
+
+    receivedStatus = 'failed';
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('这轮未完成。'), findsOneWidget);
+    expect(find.text('电脑上的本轮未完成。正文已保留，可以重新选择附件。'), findsOneWidget);
+    expect(tester.widget<EditableText>(composer()).controller.text, input);
+    expect(iconButton('添加附件'), findsOneWidget);
+    expect(submissions, hasLength(1));
+    expect(replays, isEmpty);
+  });
+
+  testWidgets('历史游标已越过被裁剪的目标轮次时保留原提交', (tester) async {
+    withAttachment = true;
+    final folder = Directory.systemTemp.createTempSync(
+      'ox-remote-file-pruned-',
+    );
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final path = '${folder.path}/state.json';
+    final picked = File('${folder.path}/议程.txt')..writeAsStringSync('内容');
+    mockFilePicker(tester, () async => [picked.path]);
+    await show(tester, OxHarnessService.withRoot(folder), statePath: path);
+    await selectShare(tester);
+    await disconnectAttachmentSend(tester);
+    privateCopies(path).single.deleteSync();
+    historyPruned = true;
+    await tester.runAsync(send(tester, '刷新历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('现有历史无法确认电脑是否收到这条消息。'), findsOneWidget);
+    expect(composer(), findsNothing);
+    expect(button('重试发送'), findsNothing);
+    expect(submissions, hasLength(1));
+    final draft = Directory('$path.handoff')
+        .listSync()
+        .whereType<File>()
+        .single;
+    expect(
+      jsonDecode(draft.readAsStringSync())['turn'],
+      submissions.single['turn_id'],
+    );
+  });
 
   testWidgets('附件等到正文发送才走 HTTP，重启和失败重试用同一附件与轮次', (tester) async {
     withAttachment = true;

@@ -297,29 +297,94 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
     _desktopSaving = true;
     try {
-      return await _writeDesktopPage(target, config, page, session);
+      return await _writeDesktopPage(
+        target,
+        config,
+        page,
+        session,
+        automatic: automatic,
+      );
     } finally {
       _desktopSaving = false;
       _notifySafely();
     }
   }
 
+  Future<String?> _desktopContinuationProject(
+    OxHarnessConnectionConfig config,
+    OxHarnessContinuationPage page,
+  ) async {
+    final reported = page.localProjectDirectory;
+    if (reported == null || reported.isEmpty) return null;
+    try {
+      final project = await _appProviders?.desktopHarnessHost?.projectDirectory(
+        config.cwd,
+      );
+      return project == reported ? project : null;
+    } on FileSystemException {
+      return null;
+    } on OxHarnessException {
+      return null;
+    }
+  }
+
+  Future<String> _desktopContinuationAttachmentPath(
+    String project,
+    String relative,
+    OxHarnessContinuationAttachment attachment,
+  ) async {
+    final file = File.fromUri(Directory(project).uri.resolve(relative));
+    try {
+      if (await file.resolveSymbolicLinks() != file.path) return '';
+      final digest = await readAttachmentDigest(
+        path: file.path,
+        expectedBytes: attachment.bytes,
+        checkSize: (size) {
+          if (size > OxFilePickerService.maxAttachmentBytes) {
+            throw const FormatException('本机附件超过 16 MiB。');
+          }
+        },
+      );
+      if (digest == attachment.sha256 &&
+          await file.resolveSymbolicLinks() == file.path) {
+        return file.path;
+      }
+    } on FileSystemException {
+      return '';
+    } on FormatException {
+      return '';
+    }
+    return '';
+  }
+
   Future<int> _writeDesktopPage(
     OxDesktopTarget target,
     OxHarnessConnectionConfig config,
     OxHarnessContinuationPage page,
-    OxChatSessionMeta session,
-  ) async {
+    OxChatSessionMeta session, {
+    bool automatic = false,
+  }) async {
     final key = '${_desktopKey(target)}/${page.bridge}';
     final list = _sessionMessages[target.owner]!;
     final previousKey = session._desktopReceipt;
     final previousSeq = session._desktopThrough;
     final seenThrough = previousKey == key ? previousSeq : 0;
     if (seenThrough > page.nextAfter) return 0;
+    final selectionRevision = _sessionSelectionRevision;
     final ids = {for (final row in list) row.id};
     final added = <OxChatMessage>[];
     final digests = <String, String>{};
     final fromPhone = config.usesDesktop;
+    final project =
+        fromPhone &&
+            page.turns.any(
+              (turn) =>
+                  turn.seq > seenThrough &&
+                  turn.status == 'completed' &&
+                  turn.attachment?.localFile != null,
+            )
+        ? await _desktopContinuationProject(config, page)
+        : null;
     final origin = fromPhone
         ? ''
         : OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
@@ -341,6 +406,15 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         ).digest;
         digests[id] = digest;
         if (ids.contains(id) || turn.seq <= seenThrough) continue;
+        final attachment = user && fromPhone ? turn.attachment : null;
+        final relative = attachment?.localFile;
+        final path = project != null && relative != null
+            ? await _desktopContinuationAttachmentPath(
+                project,
+                relative,
+                attachment!,
+              )
+            : '';
         final at = user ? turn.createdAtMs : turn.finishedAtMs!;
         final date = DateTime.fromMillisecondsSinceEpoch(at);
         final label =
@@ -358,9 +432,21 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
                 nativeSession: target.native,
                 remoteOrigin: origin,
                 fromTranscript: true,
-                transcriptAuthor: fromPhone
-                    ? '手机续聊'
-                    : (user ? '电脑终端' : null),
+                attachments: [
+                  if (attachment != null)
+                    OxChatAttachment.local(
+                      id: attachment.id,
+                      name: attachment.name,
+                      path: path,
+                      bytes: attachment.bytes,
+                      kind: attachment.kind == 'image'
+                          ? OxAttachmentKind.image
+                          : OxAttachmentKind.file,
+                      mime: attachment.mime,
+                      sha256: attachment.sha256,
+                    ),
+                ],
+                transcriptAuthor: fromPhone ? '手机续聊' : (user ? '电脑终端' : null),
               )
               .._desktopSource = (
                 owner: target.owner,
@@ -373,6 +459,14 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         addedTurn = true;
       }
       if (addedTurn) count++;
+    }
+    if (fromPhone) {
+      _desktopConfig(target, allowLocal: true);
+      if (_sessionSelectionRevision != selectionRevision ||
+          !identical(_sessionMessages[target.owner], list)) {
+        throw OxHarnessException('当前对话或主机连接已切换。');
+      }
+      if (automatic && session._desktopSync != key) return 0;
     }
     for (final row in added) {
       final later = list.indexWhere(

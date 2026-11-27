@@ -45,6 +45,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   final _tools = <_ToolActivity>[];
   String? _agentId, _notice;
   String? _turnStatus;
+  int _lastProgressSequence = 0;
   OxHarnessConnectionConfig? _config;
   OxHarnessCall? _call;
   List<OxGuiShare>? _shares;
@@ -57,6 +58,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   int? _sendAfter;
   OxGuiHandoffSubmission? _submission;
   OxGuiDraftAttachment? _attachment;
+  bool _attachmentUnavailable = false;
   Object? _picker;
   bool _shareUnavailable = false;
   DateTime? _sharesReadAt, _draftUntil;
@@ -75,7 +77,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       remoteHarnessAgents(widget.providers, requireAuth: true);
   bool get _busy => _call != null;
   bool get _remoteRunning => _turns.lastOrNull?.status == 'running';
-  bool get _retry => _submission != null && !_sent;
+  bool get _retry => _submission != null && !_sent && !_attachmentUnavailable;
   bool get _shareAvailable =>
       !_shareUnavailable && _draftUntil?.isAfter(DateTime.now()) == true;
   bool get _canEditAttachment =>
@@ -245,6 +247,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   void _clearSubmission() {
     _submission = null;
+    _attachmentUnavailable = false;
     _sent = false;
     _clearTurnProgress();
   }
@@ -254,12 +257,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _thinking.clear();
     _tools.clear();
     _turnStatus = null;
+    _lastProgressSequence = 0;
     _permission = false;
     _disclosure = null;
   }
 
   void _receiveProgress(OxHarnessCall call, OxHarnessEvent event) {
     if (!_current(call) || _sent) return;
+    if (event.raw['event_seq'] case final int seq) {
+      if (seq <= _lastProgressSequence) return;
+      _lastProgressSequence = seq;
+    }
     switch (event.type) {
       case 'status' when event.state == 'thinking' || event.state == 'working':
         if (_turnStatus != event.state) {
@@ -436,28 +444,49 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   Future<void> _refreshHistory() async {
     final share = _share;
     if (_busy || share == null || !_shareAvailable) return;
-    setState(() => _sendAfter = null);
-    await _request(
-      (config, call) => _readHistory(config, share, call, after: _nextAfter),
-      '未能读取电脑聊天历史，请检查连接后重试。',
-    );
     final pending = _submission;
-    if (mounted &&
+    OxHarnessAttachment? checkedAttachment;
+    var refreshed = false;
+    setState(() => _sendAfter = null);
+    await _request((config, call) async {
+      checkedAttachment = await _readHistory(
+        config,
+        share,
+        call,
+        after: min(_nextAfter, pending?.after ?? _nextAfter),
+        checkPendingAttachment: true,
+      );
+      refreshed = _current(call);
+    }, '未能读取电脑聊天历史，请检查连接后重试。');
+    if (refreshed &&
+        mounted &&
         identical(_share, share) &&
         pending != null &&
+        _submission == pending &&
         !_sent &&
         _turns.any(
           (turn) => turn.turnId == pending.id && turn.status == 'running',
         )) {
-      unawaited(_send());
+      if (share.supportsTurnReplay) {
+        unawaited(
+          _request(
+            (config, call) =>
+                _readReply(config, share, call, pending, replay: true),
+            '未能读取本轮回复，请刷新历史。',
+          ),
+        );
+      } else if (_retry) {
+        unawaited(_send(checkedAttachment: checkedAttachment));
+      }
     }
   }
 
-  Future<void> _readHistory(
+  Future<OxHarnessAttachment?> _readHistory(
     OxHarnessConnectionConfig config,
     OxGuiShare share,
     OxHarnessCall call, {
     required int after,
+    bool checkPendingAttachment = false,
   }) async {
     var cursor = after;
     List<OxGuiRecentMessage>? recent;
@@ -469,7 +498,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         after: cursor,
         call: call,
       );
-      if (!_current(call)) return;
+      if (!_current(call)) return null;
       if (cursor == 0) recent = page.recentMessages;
       if (page.hasMore && page.nextAfter <= cursor) {
         throw OxHarnessException('电脑聊天的历史游标无效，请刷新历史。');
@@ -480,36 +509,107 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         cursor = page.nextAfter;
         continue;
       }
+      final pending = _submission;
+      final accepted = turns
+          .where((turn) => turn.turnId == pending?.id)
+          .firstOrNull;
+      final attachment = _attachment;
+      final scope = _draftScope;
+      OxHarnessAttachment? checkedAttachment;
+      var unavailable = _attachmentUnavailable;
+      if (checkPendingAttachment &&
+          pending != null &&
+          attachment != null &&
+          scope != null &&
+          !unavailable &&
+          !_sent &&
+          !_handledOnComputer(accepted) &&
+          !(share.supportsTurnReplay && accepted?.status == 'running')) {
+        try {
+          checkedAttachment = await _describeAttachment(
+            scope,
+            share,
+            pending,
+            attachment,
+            call,
+          );
+        } on Exception {
+          unavailable = true;
+        }
+        if (!_current(call)) return null;
+      }
       setState(() {
         _turns = turns;
+        _attachmentUnavailable = unavailable;
         if (recent case final rows?) _showRecent(rows);
         _nextAfter = page.nextAfter;
         _sendAfter = _remoteRunning ? null : page.after;
-        _reconcileSubmission(page);
+        if (pending != null) {
+          _reconcileSubmission(pending, accepted, page, readAfter: after);
+        }
       });
-      return;
+      return checkedAttachment;
     }
+    return null;
   }
 
-  void _reconcileSubmission(OxGuiHistoryPage page) {
-    final pending = _submission;
-    if (pending == null) return;
-    final match = _turns.where((turn) => turn.turnId == pending.id).firstOrNull;
+  bool _handledOnComputer(OxHarnessContinuation? turn) =>
+      turn?.status == 'completed' || turn?.status == 'overflow';
+
+  void _reconcileSubmission(
+    OxGuiHandoffSubmission pending,
+    OxHarnessContinuation? match,
+    OxGuiHistoryPage page, {
+    required int readAfter,
+  }) {
     if (match != null && match.isTerminal) {
-      if (match.status == 'completed') {
+      if (_handledOnComputer(match)) {
         _input.clear();
         _forgetAttachment();
+      } else if (_attachmentUnavailable) {
+        _recoverUnavailableSubmission(pending, '电脑上的本轮未完成。');
+        return;
       } else {
         _notice = '电脑上的本轮未完成，已保留输入。';
       }
       _finishDraft();
+      return;
+    }
+    // 主机只能在 after 尚未推进时接收本轮，轮次会占用 after + 1。
+    final coversSubmission =
+        readAfter <= pending.after &&
+        page.retainedAfter <= pending.after &&
+        page.after >= pending.after;
+    if (_attachmentUnavailable) {
+      if (match != null) {
+        _notice = '电脑已收到这条消息。请刷新查看回复。';
+      } else if (coversSubmission && !_sent) {
+        _recoverUnavailableSubmission(pending, '电脑尚未收到这条消息。');
+      } else {
+        _notice = '现有历史无法确认电脑是否收到这条消息。';
+      }
     } else if (match == null &&
         !_sent &&
-        page.after > pending.after &&
-        page.retainedAfter <= pending.after) {
+        coversSubmission &&
+        page.after > pending.after) {
       _notice = '电脑聊天已更新，已保留输入。';
       _finishDraft();
     }
+  }
+
+  void _recoverUnavailableSubmission(
+    OxGuiHandoffSubmission pending,
+    String status,
+  ) {
+    try {
+      _saveDraft((text: pending.text, submission: null, attachment: null));
+    } on Exception {
+      _notice = '无法更新本机草稿，请检查存储后刷新历史。';
+      return;
+    }
+    _attachment = null;
+    _clearSubmission();
+    _notice = '$status正文已保留，可以重新选择附件。';
   }
 
   void _finishDraft() {
@@ -580,7 +680,21 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
   }
 
-  Future<void> _send() async {
+  Future<OxHarnessAttachment> _describeAttachment(
+    String scope,
+    OxGuiShare share,
+    OxGuiHandoffSubmission submission,
+    OxGuiDraftAttachment attachment,
+    OxHarnessCall call,
+  ) => widget.providers.guiHandoffDrafts.describeAttachment(
+    scope,
+    attachment,
+    owner: share.id,
+    messageId: submission.id,
+    active: () => _current(call),
+  );
+
+  Future<void> _send({OxHarnessAttachment? checkedAttachment}) async {
     final share = _share;
     final scope = _draftScope;
     final draftAttachment = _attachment;
@@ -591,6 +705,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         scope == null ||
         !_shareAvailable ||
         _sent ||
+        _attachmentUnavailable ||
         text.trim().isEmpty ||
         (draftAttachment != null && !share.supportsAttachment)) {
       return;
@@ -605,21 +720,32 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         _submission ?? (id: _newTurnId(), text: text, after: after!);
     FocusScope.of(context).unfocus();
     await _request((config, call) async {
-      OxHarnessAttachment? attachment;
-      if (draftAttachment != null) {
+      var attachment = checkedAttachment;
+      if (draftAttachment != null && attachment == null) {
         try {
-          attachment = await widget.providers.guiHandoffDrafts
-              .describeAttachment(
-                scope,
-                draftAttachment,
-                owner: share.id,
-                messageId: submission.id,
-                active: () => _current(call),
-              );
-        } on Exception {
-          throw OxHarnessException(
-            _submission == null ? '本机附件已不可用，请移除后重新选择。' : '本机附件已不可用，可以刷新查看这一轮。',
+          attachment = await _describeAttachment(
+            scope,
+            share,
+            submission,
+            draftAttachment,
+            call,
           );
+        } on Exception {
+          if (!_current(call)) return;
+          if (_submission == null) {
+            throw const OxHarnessException('本机附件已不可用，请移除后重新选择。');
+          }
+          setState(() {
+            _attachmentUnavailable = true;
+            _sendAfter = null;
+          });
+          await _readHistory(
+            config,
+            share,
+            call,
+            after: min(_nextAfter, submission.after),
+          );
+          return;
         }
         if (!_current(call)) return;
       }
@@ -639,37 +765,68 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         _clearTurnProgress();
         _following = true;
       });
-      final answer = await widget.providers.harnessService.continueGuiShare(
-        config,
-        share,
-        after: submission.after,
-        turnId: submission.id,
-        text: submission.text,
-        call: call,
-        onText: (chunk) {
-          if (_current(call) && !_sent) setState(() => _reply.write(chunk));
-        },
-        onEvent: (event) => _receiveProgress(call, event),
-        attachment: attachment,
-      );
-      if (!_current(call)) return;
-      setState(() {
-        _sent = true;
-        _reply
-          ..clear()
-          ..write(answer);
-        _input.clear();
-        _forgetAttachment();
-        _sendAfter = null;
-      });
-      try {
-        await _readHistory(config, share, call, after: submission.after);
-      } on OxGuiShareAccessDenied {
-        rethrow;
-      } on Exception {
-        throw OxHarnessException('电脑已完成回复，请刷新历史后继续。');
-      }
+      await _readReply(config, share, call, submission, attachment: attachment);
     }, '连接中断，已保留输入。重试会接续同一条消息。');
+  }
+
+  Future<void> _readReply(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share,
+    OxHarnessCall call,
+    OxGuiHandoffSubmission submission, {
+    bool replay = false,
+    OxHarnessAttachment? attachment,
+  }) async {
+    // 只读流从第一条事件重放，保留已经显示的正文和活动。
+    var shown = replay ? _reply.length : 0;
+    void onText(String chunk) {
+      if (!_current(call) || _sent) return;
+      final skip = min(shown, chunk.length);
+      shown -= skip;
+      if (skip < chunk.length) {
+        setState(() => _reply.write(chunk.substring(skip)));
+      }
+    }
+
+    void onEvent(OxHarnessEvent event) => _receiveProgress(call, event);
+    final service = widget.providers.harnessService;
+    final answer = replay
+        ? await service.replayGuiShare(
+            config,
+            share,
+            turnId: submission.id,
+            call: call,
+            onText: onText,
+            onEvent: onEvent,
+          )
+        : await service.continueGuiShare(
+            config,
+            share,
+            after: submission.after,
+            turnId: submission.id,
+            text: submission.text,
+            call: call,
+            onText: onText,
+            onEvent: onEvent,
+            attachment: attachment,
+          );
+    if (!_current(call)) return;
+    setState(() {
+      _sent = true;
+      _reply
+        ..clear()
+        ..write(answer);
+      _input.clear();
+      _forgetAttachment();
+      _sendAfter = null;
+    });
+    try {
+      await _readHistory(config, share, call, after: submission.after);
+    } on OxGuiShareAccessDenied {
+      rethrow;
+    } on Exception {
+      throw OxHarnessException('电脑已完成回复，请刷新历史后继续。');
+    }
   }
 
   String _newTurnId() {
@@ -744,6 +901,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   Widget _chat(BuildContext context, OxGuiShare share) {
     final t = OxThemeScope.of(context);
     final submission = _submission;
+    final pendingTurn = submission == null
+        ? null
+        : _turns.where((turn) => turn.turnId == submission.id).firstOrNull;
     final reply = _reply.toString();
     final thinking = _thinking.toString();
     final hasProgress =
@@ -755,12 +915,21 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           key: ValueKey(turn.turnId),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (turn.userText.isNotEmpty) _message(context, '你', turn.userText),
+            if (turn.userText.isNotEmpty || turn.attachment != null)
+              _message(
+                context,
+                '你',
+                turn.userText,
+                attachment: turn.attachment,
+              ),
             if (turn.assistantText.isNotEmpty)
               _message(context, '电脑回复', turn.assistantText),
             if (!turn.isTerminal) _status(context, '电脑正在回复。'),
             if (turn.isTerminal && turn.status != 'completed')
-              _status(context, '这轮未完成。'),
+              _status(
+                context,
+                turn.status == 'overflow' ? '电脑已处理，回复超出历史保存上限。' : '这轮未完成。',
+              ),
           ],
         ),
       if (submission != null)
@@ -768,12 +937,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           key: ValueKey('pending:${submission.id}'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!_turns.any((turn) => turn.turnId == submission.id))
-              _message(context, '你', submission.text),
+            if (pendingTurn == null) _message(context, '你', submission.text),
             if (hasProgress) _progress(context, thinking),
             if (reply.isNotEmpty)
               _message(context, '电脑回复', reply, live: true)
-            else if (!hasProgress && _busy && !_sent)
+            else if (!hasProgress && _busy && !_sent && !_attachmentUnavailable)
               _status(context, switch (_turnStatus) {
                 'thinking' => '正在思考…',
                 'working' => '正在处理…',
@@ -824,8 +992,24 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
             attachment != null && _sendAfter != null ? '正在准备发送…' : '正在读取历史…',
           ),
         if (_notice case final notice?) _status(context, notice),
+        if (_attachmentUnavailable && _notice == null)
+          _status(context, _busy ? '正在核对电脑是否收到这条消息…' : '本机附件已不可用。'),
         if (attachmentUnsupported) _status(context, '电脑端当前不支持附件，草稿已保留。'),
-        if (attachment != null) _attachmentChip(context, attachment),
+        if (attachment != null && pendingTurn?.attachment == null)
+          _attachmentChip(
+            context,
+            name: attachment.name,
+            bytes: attachment.bytes,
+            isImage: attachment.isImage,
+            action: submission != null
+                ? null
+                : OxIconButton(
+                    icon: Icons.close_rounded,
+                    semanticLabel: '移除附件 ${attachment.name}',
+                    tooltip: '移除附件',
+                    onPressed: _canEditAttachment ? _removeAttachment : null,
+                  ),
+          ),
         if (submission == null)
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -863,7 +1047,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               ),
             ],
           )
-        else if (_retry && canSubmit)
+        else if (_retry &&
+            canSubmit &&
+            !(share.supportsTurnReplay && pendingTurn?.status == 'running'))
           Align(
             alignment: Alignment.centerRight,
             child: OxButton(label: '重试发送', onPressed: _send),
@@ -925,9 +1111,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   }
 
   Widget _attachmentChip(
-    BuildContext context,
-    OxGuiDraftAttachment attachment,
-  ) {
+    BuildContext context, {
+    required String name,
+    required int bytes,
+    required bool isImage,
+    Widget? action,
+  }) {
     final t = OxThemeScope.of(context);
     return Align(
       alignment: AlignmentDirectional.centerStart,
@@ -950,11 +1139,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              attachment.isImage
-                  ? Icons.image_outlined
-                  : Icons.description_outlined,
+              isImage ? Icons.image_outlined : Icons.description_outlined,
               size: 18,
               color: t.colors.contentSecondary,
+              semanticLabel: isImage ? '图片附件' : '文件附件',
             ),
             SizedBox(width: t.spacing.sm),
             Flexible(
@@ -964,13 +1152,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      attachment.name,
-                      maxLines: 1,
+                      name,
+                      maxLines: action == null ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.label,
                     ),
                     Text(
-                      formatBytes(attachment.bytes),
+                      formatBytes(bytes),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.typography.mono.copyWith(
@@ -981,13 +1169,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
                 ),
               ),
             ),
-            if (_submission == null)
-              OxIconButton(
-                icon: Icons.close_rounded,
-                semanticLabel: '移除附件 ${attachment.name}',
-                tooltip: '移除附件',
-                onPressed: _canEditAttachment ? _removeAttachment : null,
-              ),
+            ?action,
           ],
         ),
       ),
@@ -1113,6 +1295,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     String label,
     String text, {
     bool live = false,
+    OxHarnessContinuationAttachment? attachment,
   }) {
     final t = OxThemeScope.of(context);
     return Padding(
@@ -1127,8 +1310,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               style: t.typography.resolvedBodyReading,
               onSelect: () => _following = false,
             )
-          else
+          else if (text.isNotEmpty)
             SelectableText(text, style: t.typography.resolvedBodyReading),
+          if (attachment != null) ...[
+            SizedBox(height: t.spacing.xs),
+            _attachmentChip(
+              context,
+              name: attachment.name,
+              bytes: attachment.bytes,
+              isImage: attachment.kind == 'image',
+            ),
+          ],
         ],
       ),
     );

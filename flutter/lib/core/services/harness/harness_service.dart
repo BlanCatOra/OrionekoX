@@ -252,6 +252,22 @@ class OxHarnessService {
     staging: stagingDirectory,
   );
 
+  Future<String> replayGuiShare(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required String turnId,
+    required OxHarnessCall call,
+    required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
+  }) => _transport.replayGuiShare(
+    config,
+    share,
+    turnId: turnId,
+    call: call,
+    onText: onText,
+    onEvent: onEvent,
+  );
+
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
     required String sessionId,

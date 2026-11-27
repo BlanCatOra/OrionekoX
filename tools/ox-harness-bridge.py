@@ -22,6 +22,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
     GET    /v1/gui-shares                      paired project discovery
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
+    POST   /v1/sessions/<alias>/gui-replay    {receipt, turn_id}  -> NDJSON
     POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text}  -> NDJSON
            With an attachment: application/octet-stream, X-Ox-Input-Bytes, then
            that many JSON bytes (including an attachment manifest) and the file.
@@ -75,7 +76,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.39"
+BRIDGE_VERSION = "0.61.40"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -134,7 +135,7 @@ SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
 SESSION_ROUTE = re.compile(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
-GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history)")
+GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay)")
 WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
@@ -4385,7 +4386,35 @@ class Continuations:
                 if count <= self.total_rows and size <= self.total_bytes:
                     break
 
-    def page(self, sess, after, *, share=None):
+    @staticmethod
+    def attachment_receipt(sess, row, local):
+        fingerprint = row.pop("request_hash")
+        alias, _, _ = fingerprint.partition(":")
+        if not re.fullmatch(r"oxg_[a-f0-9]{32}", alias) or not sess.uploads:
+            return None
+        after, text = row["seq"] - 1, row["user_text"]
+        if GuiShare.fingerprint(alias, after, text) == fingerprint:
+            return None
+        # 上传记录与接续摘要已在同一轮中写入。保持旧 Host 的表结构。
+        source = hashlib.sha256((alias + "\0" + row["turn_id"]).encode()).hexdigest()
+        for candidate, record in sess.uploads.copy().items():
+            if not isinstance(record, dict) or record.get("source") != source:
+                continue
+            if (not re.fullmatch(r"[0-9a-f]{64}", candidate) or
+                    GuiShare.fingerprint(alias, after, text, candidate) != fingerprint):
+                continue
+            fields = ("name", "kind", "mime", "bytes", "sha256")
+            if not all(field in record for field in fields):
+                continue
+            receipt = {field: record[field] for field in fields}
+            receipt["id"] = candidate
+            file = record.get("file")
+            if local and isinstance(file, str) and re.fullmatch(candidate + r"/input\.[a-z0-9]{1,12}", file):
+                receipt["file"] = f".ox-attachments/{sess.id}/{file}"
+            return receipt
+        return None
+
+    def page(self, sess, after, *, share=None, local_attachments=False):
         with self.connection() as db:
             head = self.head(db, sess.id)
             if after > head:
@@ -4404,10 +4433,14 @@ class Continuations:
             items, size = [], 0
             has_more = False
             if db is not None:
-                rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text
+                rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text,
+                                      request_hash
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
+                    attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
+                    if attachment is not None:
+                        record["attachment"] = attachment
                     encoded = self.wire_size(record)
                     if len(items) == 8 or size + encoded > self.page_bytes - 1024:
                         has_more = True
@@ -4614,7 +4647,14 @@ class GuiShare:
     def public(self, after, now):
         return {"session_id": self.alias, **self.status(now),
                 "harness": self.harness, "model": self.model, "receipt": self.receipt,
-                "after": after, "supports_attachments": True}
+                "after": after, "supports_attachments": True, "supports_turn_replay": True}
+
+    @staticmethod
+    def fingerprint(alias, after, text, attachment_id=None):
+        identity = [after, text]
+        if attachment_id is not None:
+            identity.append(attachment_id)
+        return alias + ":" + hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
 
 
 class Bridge:
@@ -4753,6 +4793,20 @@ class Bridge:
                 page["recent_messages"] = [{"role": role, "text": text} for role, text in share.recent]
             return page
 
+    def gui_share_replay(self, alias, body, *, device_token):
+        turn_id = body.get("turn_id")
+        if set(body) != {"receipt", "turn_id"} or not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id):
+            raise ValueError("invalid GUI replay request")
+        with self.gui_share_lock:
+            share, _ = self.checked_gui_share(alias, body["receipt"], device_token=device_token)
+            fingerprint = self.continuations.existing(share.sid, turn_id)
+            if fingerprint is None or not fingerprint.startswith(alias + ":"):
+                raise SessionOperationError(404, "gui_turn_unavailable", "turn is outside this GUI share")
+            replay = self.replay(share.sid, turn_id)
+            if replay is None:
+                raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
+            return replay
+
     def start_gui_continuation(self, alias, body, *, chunks=None, attachment_bytes=0, device_token=None):
         receipt, text, turn_id, after = (body.get(field) for field in ("receipt", "text", "turn_id", "after"))
         fields = {"receipt", "text", "turn_id", "after"}
@@ -4765,13 +4819,12 @@ class Bridge:
         if self.continuations.wire_size(text) > self.continuations.text_limit:
             raise SessionOperationError(413, "continuation_too_large", "GUI input exceeds the handoff limit")
         turn = {"text": text}
-        identity = [after, text]
+        attachment_id = None
         if chunks is not None:
             attachment = self.gui_attachment_manifest(alias, turn_id, body["attachment"], attachment_bytes)
-            identity.append(attachment["id"])
-            turn["attachments"] = [{"id": attachment["id"]}]
-        digest = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
-        fingerprint = alias + ":" + digest
+            attachment_id = attachment["id"]
+            turn["attachments"] = [{"id": attachment_id}]
+        fingerprint = GuiShare.fingerprint(alias, after, text, attachment_id)
         with self.gui_share_lock:
             share, _ = self.checked_gui_share(alias, receipt, device_token=device_token)
             if chunks is None:
@@ -4916,8 +4969,8 @@ class Bridge:
                 return None
             return result
 
-    def continuation_page(self, sess, after):
-        page = self.continuations.page(sess, after)
+    def continuation_page(self, sess, after, *, local_attachments=False):
+        page = self.continuations.page(sess, after, local_attachments=local_attachments)
         page["supports_live_view"] = True
         for row in page["continuations"]:
             if row["status"] != "running":
@@ -6518,7 +6571,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "invalid continuation cursor"})
             else:
                 try:
-                    self.send_json(200, self.bridge.continuation_page(sess, int(after[1])))
+                    self.send_json(200, self.bridge.continuation_page(sess, int(after[1]),
+                                                                    local_attachments=self.gui_share_owner()))
                 except SessionOperationError as error:
                     self.send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
             return
@@ -6686,7 +6740,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, self.bridge.gui_share_history(alias, self.read_body(2048),
                                                                     device_token=token))
                     return
-                replay, receipt = self.receive_gui_turn(alias, token)
+                if action == "gui-replay":
+                    body = self.read_body(2048)
+                    replay = self.bridge.gui_share_replay(alias, body, device_token=token)
+                    receipt = body["receipt"]
+                else:
+                    replay, receipt = self.receive_gui_turn(alias, token)
                 with replay.listen(0) as lines:
                     self.send_event_stream(self.gui_replay_events(alias, receipt, token, lines),
                                            turn_id=replay.id)

@@ -65,11 +65,12 @@ class OxGuiShare {
     required this.expiresIn,
     this.recentMessageCount = 0,
     this.supportsAttachment = false,
+    this.supportsTurnReplay = false,
   });
 
   final String id, title, harness, model, receipt;
   final int after, expiresIn, recentMessageCount;
-  final bool supportsAttachment;
+  final bool supportsAttachment, supportsTurnReplay;
 
   static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
   static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -103,6 +104,7 @@ class OxGuiShare {
         expiresIn: expiresIn,
         recentMessageCount: _guiRecentCount(raw['recent_message_count']),
         supportsAttachment: raw['supports_attachments'] == true,
+        supportsTurnReplay: raw['supports_turn_replay'] == true,
       );
     }
     throw const OxHarnessException('主机返回的共享对话无效。');
@@ -208,6 +210,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       'gui_attachment_storage' => '电脑无法保存附件。请检查项目目录和剩余空间后重试。',
       'gui_attachment_timeout' => '附件传输超时，可以重试同一轮。',
       'gui_attachment_too_large' => '每次可以附上一个不超过 16 MiB 的文件。',
+      'gui_turn_unavailable' => '目前无法接收这轮回复，请刷新历史。',
       _ => switch (status) {
         404 => '主机尚无可用的聊天接续入口。',
         409 => '当前会话已有更新或正在处理，请刷新后重试。',
@@ -435,7 +438,6 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       }
       attachment.verifyOwnership(owner: share.id, rowId: turnId);
     }
-    final client = HttpClient()..connectionTimeout = connectTimeout;
     File? staged;
     try {
       if (attachment != null) {
@@ -444,15 +446,12 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
           checkCancelled: call.throwIfCancelled,
         );
       }
-      final response = await _open(
-        client,
+      return await _streamGuiReply(
         config,
-        '/v1/sessions/${share.id}/gui-continuations',
-        'POST',
-        attachment == null ? requestReadTimeout : uploadReadTimeout,
-        body: {
-          'receipt': share.receipt,
-          'turn_id': turnId,
+        share,
+        action: 'gui-continuations',
+        turnId: turnId,
+        fields: {
           'after': after,
           'text': text,
           if (attachment != null) 'attachment': attachment.toManifest(),
@@ -460,6 +459,61 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         upload: staged == null
             ? null
             : (file: staged, bytes: attachment!.bytes),
+        call: call,
+        onText: onText,
+        onEvent: onEvent,
+      );
+    } on FileSystemException {
+      throw const OxHarnessException('无法暂存附件，请检查文件和本机存储。');
+    } finally {
+      if (staged != null && await staged.exists()) await staged.delete();
+    }
+  }
+
+  Future<String> replayGuiShare(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required String turnId,
+    required OxHarnessCall call,
+    required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
+  }) async {
+    _checkGuiReceiver(config, share);
+    if (!share.supportsTurnReplay || !RegExp(r'^[a-f0-9]{32}$').hasMatch(turnId)) {
+      throw const OxHarnessException('目前无法接收这轮回复，请刷新历史。');
+    }
+    return _streamGuiReply(
+      config,
+      share,
+      action: 'gui-replay',
+      turnId: turnId,
+      call: call,
+      onText: onText,
+      onEvent: onEvent,
+    );
+  }
+
+  Future<String> _streamGuiReply(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required String action,
+    required String turnId,
+    Map<String, dynamic> fields = const {},
+    ({File file, int bytes})? upload,
+    required OxHarnessCall call,
+    required void Function(String) onText,
+    void Function(OxHarnessEvent)? onEvent,
+  }) async {
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client,
+        config,
+        '/v1/sessions/${share.id}/$action',
+        'POST',
+        upload == null ? requestReadTimeout : uploadReadTimeout,
+        body: {'receipt': share.receipt, 'turn_id': turnId, ...fields},
+        upload: upload,
         call: call,
         followRedirects: false,
       );
@@ -521,7 +575,6 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       throw const OxHarnessException('等待主机回复超时，可以重试同一轮。');
     } finally {
       client.close(force: true);
-      if (staged != null && await staged.exists()) await staged.delete();
     }
   }
 

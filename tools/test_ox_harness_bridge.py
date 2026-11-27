@@ -848,7 +848,7 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(status, 201)
         share = published["session"]
         self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after",
-                                      "expires_in", "recent_message_count", "supports_attachments"})
+                                      "expires_in", "recent_message_count", "supports_attachments", "supports_turn_replay"})
         self.assertEqual(share["recent_message_count"], 2)
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
@@ -1021,6 +1021,13 @@ print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_
         _, history = owner("GET", sid + "/continuations?after=0")
         row, = history["continuations"]
         self.assertEqual((row["turn_id"], row["user_text"], row["assistant_text"]), (turn_id, "Read this file", digest))
+        file_receipt = {field: value for field, value in manifest.items() if field != "source"}
+        local_file = f".ox-attachments/{sid.rsplit('/', 1)[-1]}/{key}/input.txt"
+        self.assertEqual(row["attachment"], dict(file_receipt, file=local_file))
+        self.assertEqual((self.work / local_file).read_bytes(), data)
+        _, remote_page = self.request("POST", remote + "/gui-history", {"receipt": share["receipt"], "after": 0},
+                                      token=device, shared=True)
+        self.assertEqual(remote_page["continuations"], [dict(row, attachment=file_receipt)])
 
         new_id = bridge.uuid.uuid4().hex
         new_source = hashlib.sha256((alias + "\0" + new_id).encode()).hexdigest()
@@ -1040,6 +1047,21 @@ print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_
                 self.assertEqual(response.status, 404)
         self.assertEqual((self.root / "attachment-calls").read_text().splitlines(), [native])
         self.assertEqual(owner("GET", sid + f"/attachments/{new_key}")[0], 404)
+
+        # Host restart restores both the original continuation and its upload receipt.
+        self.close_host(self.proc)
+        self.start_host(fixture_bin=fixture_bin)
+        self.assertEqual(owner("GET", sid + "/continuations?after=0")[1]["continuations"], [row])
+        self.share()
+        _, next_share = owner("POST", sid + "/gui-share", {"title": "New share"})
+        next_share = next_share["session"]
+        status, new_page = self.request("POST", f"/v1/sessions/{next_share['session_id']}/gui-history",
+                                        {"after": 0, "receipt": next_share["receipt"]}, token=device, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(new_page["continuations"], [])
+        replay = {"receipt": next_share["receipt"], "turn_id": turn_id}
+        self.assertEqual(self.request("POST", f"/v1/sessions/{next_share['session_id']}/gui-replay",
+                                      replay, token=device, shared=True)[0], 404)
 
     def test_revoke_gui_share_stops_public_stream_without_stopping_desktop_turn(self):
         self.start_host()
@@ -1157,8 +1179,9 @@ print(json.dumps({"type": "result", "session_id": sid,
         self.assertEqual(self.request("POST", remote + "/gui-continuations", competing,
                                      token=token, shared=True)[1]["code"], "session_busy")
 
+        resume = {"receipt": share["receipt"], "turn_id": submit["turn_id"]}
         with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
-            conn.request("POST", remote + "/gui-continuations", json.dumps(submit), headers)
+            conn.request("POST", remote + "/gui-replay", json.dumps(resume), headers)
             with conn.getresponse() as response:
                 replayed = read_progress(response)
                 self.assertEqual(replayed, first_events)
@@ -1167,6 +1190,8 @@ print(json.dumps({"type": "result", "session_id": sid,
         self.assertEqual((replayed[-1]["type"], replayed[-1]["text"]),
                          ("done", "finished mobile continuation"))
         self.assertEqual(self.request("POST", remote + "/gui-continuations", submit, token=token,
+                                      shared=True, expected_turn=submit["turn_id"]), (200, replayed))
+        self.assertEqual(self.request("POST", remote + "/gui-replay", resume, token=token,
                                       shared=True, expected_turn=submit["turn_id"]), (200, replayed))
         self.assertEqual((self.root / "mobile-calls").read_text().splitlines(), ["one"])
         _, page = self.request("POST", remote + "/gui-history", lookup, token=token, shared=True)

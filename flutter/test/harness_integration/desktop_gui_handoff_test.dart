@@ -41,6 +41,32 @@ void main() {
     const bridge = 'oxs_0000000000000024';
     const native = 'project-chat';
     const token = 'fixture-local-host-access';
+    const fileText = '这份合成笔记来自手机附件。';
+    final fileDigest = OxHarnessDigest.sha256Hex(fileText);
+    final fileBytes = utf8.encode(fileText).length;
+    final workspace = Directory('${dir.path}/desktop-harness/workspace')
+      ..createSync(recursive: true);
+    String relativeFile(String id) => '.ox-attachments/$bridge/$id/input.txt';
+    final validId = 'a' * 64, changedId = 'b' * 64, linkId = 'c' * 64;
+    final staged = File('${workspace.path}/${relativeFile(validId)}')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(fileText);
+    File('${workspace.path}/${relativeFile(changedId)}')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(fileText.replaceFirst('手机', '电脑'));
+    final outside = File('${dir.path}/outside.txt')
+      ..writeAsStringSync(fileText);
+    Link('${workspace.path}/${relativeFile(linkId)}')
+        .createSync(outside.path, recursive: true);
+    Map<String, Object> attachment(String id, String name) => {
+      'id': id,
+      'name': name,
+      'bytes': fileBytes,
+      'kind': 'file',
+      'mime': 'text/plain',
+      'sha256': fileDigest,
+      'file': relativeFile(id),
+    };
     final shareReceipt = List.filled(43, 'w').join();
     final shareId = 'oxg_${List.filled(32, 'a').join()}';
     const liveId = '2234567890abcdef1234567890abcdef';
@@ -76,7 +102,7 @@ void main() {
                 'session_id': bridge,
                 'native_session': native,
                 'harness': 'pi',
-                'cwd': dir.path,
+                'cwd': workspace.resolveSymbolicLinksSync(),
                 'model': '',
                 'agent': '',
               },
@@ -168,7 +194,7 @@ void main() {
               'session_id': bridge,
               'harness': 'pi',
               'retained_after': 0,
-              'next_after': liveSaved ? 2 : (phoneSaved ? 1 : 0),
+              'next_after': liveSaved ? 3 : (phoneSaved ? 1 : 0),
               'has_more': false,
               'continuations': [
                 if (phoneSaved && after == 0)
@@ -181,6 +207,7 @@ void main() {
                     'user_text': '手机问题',
                     'assistant_text': '手机回复',
                     'system': 'fixture-host-system-text',
+                    'attachment': attachment(validId, '校对笔记.txt'),
                   },
                 if ((liveRunning || liveSaved) && after < 2)
                   {
@@ -191,6 +218,18 @@ void main() {
                     'finished_at': liveRunning ? null : at,
                     'user_text': '第二条手机问题',
                     'assistant_text': liveRunning ? '' : '手机完整回复',
+                    if (liveSaved) 'attachment': attachment(changedId, '已更改.txt'),
+                  },
+                if (liveSaved && after < 3)
+                  {
+                    'seq': 3,
+                    'turn_id': '3234567890abcdef1234567890abcdef',
+                    'status': 'completed',
+                    'created_at': at,
+                    'finished_at': at,
+                    'user_text': '第三条手机问题',
+                    'assistant_text': '第三条手机回复',
+                    'attachment': attachment(linkId, '链接.txt'),
                   },
               ],
             }),
@@ -206,7 +245,7 @@ void main() {
       dir,
       transport: OxHarnessTransport(
         resolveDesktop: (cwd) async {
-          expect(cwd, dir.path);
+          expect(cwd, isEmpty);
           return (endpoint: 'http://127.0.0.1:${host.port}', token: token);
         },
       ),
@@ -218,7 +257,6 @@ void main() {
       name: '项目 Agent',
       harness: 'pi',
       harnessEndpoint: oxDesktopHarnessEndpoint,
-      harnessCwd: dir.path,
     );
     app.upsertAgent(project);
     await tester.pumpWidget(OxApp(persistence: disk, providers: app));
@@ -325,6 +363,15 @@ void main() {
     expect(imported.map((m) => m.text), ['手机问题', '手机回复']);
     expect(imported.map((m) => m.sourceAuthorLabel), ['手机续聊', '手机续聊']);
     expect(imported.map((m) => m.remoteOrigin), everyElement(isEmpty));
+    final saved = imported.first.attachments.single;
+    expect(saved.id, validId);
+    expect(saved.kind, OxAttachmentKind.file);
+    expect(saved.name, '校对笔记.txt');
+    expect(saved.mime, 'text/plain');
+    expect(saved.bytes, fileBytes);
+    expect(saved.sha256, fileDigest);
+    expect(saved.path, staged.path);
+    expect(imported.last.attachments, isEmpty);
     await pressAndWait('接收手机问答', find.text('暂无新的已完成手机问答。'));
     expect(chat.messages.where((m) => m.fromTranscript), imported);
     expect(cursors, [0, 1]);
@@ -333,6 +380,9 @@ void main() {
 
     projectShared = false;
     published = false;
+    await closeHandoff();
+    await pressAndWait('FILE: 校对笔记.txt', find.text(fileText));
+    expect(find.text('附件预览 · 校对笔记.txt'), findsOneWidget);
     await closeHandoff();
     await openHandoff();
     expect(find.text('停止共享'), findsNothing);
@@ -425,9 +475,23 @@ void main() {
       liveRunning = false;
       liveSaved = true;
       final completed = await chat.readDesktopContinuation(target);
-      expect(await chat.importDesktopContinuation(completed, automatic: true), 1);
+      expect(await chat.importDesktopContinuation(completed, automatic: true), 2);
       expect(await chat.importDesktopContinuation(completed, automatic: true), 0);
       expect(chat.messages.where((row) => row.text == '手机完整回复'), hasLength(1));
+      expect(chat.messages.where((row) => row.text == '第三条手机回复'), hasLength(1));
+      for (final (prompt, id, name) in [
+        ('第二条手机问题', changedId, '已更改.txt'),
+        ('第三条手机问题', linkId, '链接.txt'),
+      ]) {
+        final file = chat.messages
+            .singleWhere((row) => row.text == prompt)
+            .attachments
+            .single;
+        expect(file.id, id);
+        expect(file.name, name);
+        expect(file.sha256, fileDigest);
+        expect(file.hasLocalFile, isFalse);
+      }
       chat.setDesktopSync(target);
       expect(chat.autoReceiveDesktopTarget, isNull);
       await disk.flush(throwOnError: true);

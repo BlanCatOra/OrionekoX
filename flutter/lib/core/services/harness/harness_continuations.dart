@@ -3,7 +3,82 @@ import 'dart:isolate';
 
 import 'harness_types.dart';
 
-/// 电脑终端在同一原生会话中登记的一轮可见文字。
+/// 接续问答中的一份附件。只有原会话的 owner 记录可以携带项目内路径。
+class OxHarnessContinuationAttachment {
+  const OxHarnessContinuationAttachment._({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.mime,
+    required this.bytes,
+    required this.sha256,
+    required this.localFile,
+  });
+
+  final String id, name, kind, mime, sha256;
+  final int bytes;
+  final String? localFile;
+
+  static const _maxBytes = 16 * 1024 * 1024;
+  static final _digest = RegExp(r'^[0-9a-f]{64}$');
+  static final _unsafeName = RegExp(
+    r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff/\\]',
+    unicode: true,
+  );
+  static final _mime = RegExp(r'^[ -~]{1,120}$');
+  static final _bridge = RegExp(r'^oxs_[0-9a-f]{16}$');
+  static final _extension = RegExp(r'^[a-z0-9]{1,12}$');
+
+  static OxHarnessContinuationAttachment? _read(
+    Object? raw, {
+    required String? localBridge,
+  }) {
+    if (raw case {
+      'id': final String id,
+      'name': final String name,
+      'kind': final String kind,
+      'mime': final String mime,
+      'bytes': final int bytes,
+      'sha256': final String sha256,
+    }
+        when id.length == 64 &&
+            _digest.hasMatch(id) &&
+            sha256.length == 64 &&
+            _digest.hasMatch(sha256) &&
+            (kind == 'image' || kind == 'file') &&
+            bytes > 0 &&
+            bytes <= _maxBytes &&
+            _mime.hasMatch(mime) &&
+            name.trim().isNotEmpty &&
+            name != '.' &&
+            name != '..' &&
+            name.length <= 4096 &&
+            !_unsafeName.hasMatch(name) &&
+            utf8.encode(name).length <= 4096) {
+      return OxHarnessContinuationAttachment._(
+        id: id,
+        name: name,
+        kind: kind,
+        mime: mime,
+        bytes: bytes,
+        sha256: sha256,
+        localFile: _readLocalFile(raw['file'], localBridge, id),
+      );
+    }
+    return null;
+  }
+
+  static String? _readLocalFile(Object? raw, String? bridge, String id) {
+    if (raw is! String || bridge == null || !_bridge.hasMatch(bridge)) {
+      return null;
+    }
+    final prefix = '.ox-attachments/$bridge/$id/input.';
+    if (!raw.startsWith(prefix)) return null;
+    return _extension.hasMatch(raw.substring(prefix.length)) ? raw : null;
+  }
+}
+
+/// 在同一原生会话中登记的一轮问答。
 class OxHarnessContinuation {
   const OxHarnessContinuation._(
     this.seq,
@@ -14,12 +89,14 @@ class OxHarnessContinuation {
     this.userText,
     this.assistantText,
     this.liveView,
+    this.attachment,
   );
 
   final int seq, createdAtMs;
   final int? finishedAtMs;
   final String turnId, status, userText, assistantText;
   final String? liveView;
+  final OxHarnessContinuationAttachment? attachment;
   bool get isTerminal => status != 'running';
 }
 
@@ -36,6 +113,7 @@ class OxHarnessContinuationPage {
     required this.hasMore,
     required this.supportsSync,
     this.supportsLiveView = false,
+    this.localProjectDirectory,
     required this.turns,
   });
 
@@ -43,6 +121,9 @@ class OxHarnessContinuationPage {
   final int after, retainedAfter, nextAfter;
   final bool hasMore, supportsSync, supportsLiveView;
   final List<OxHarnessContinuation> turns;
+
+  /// 本机 Host 的同一会话校验回执中报告的目录。
+  final String? localProjectDirectory;
   final String _owner, _binding;
   final Map<String, int> _digests;
 
@@ -103,6 +184,7 @@ class OxHarnessContinuationPage {
     required String nativeSession,
     required String harness,
     required int after,
+    String? localProjectDirectory,
   }) => Isolate.run(
     () => OxHarnessContinuationPage.fromJson(
       jsonDecode(raw),
@@ -112,6 +194,7 @@ class OxHarnessContinuationPage {
       nativeSession: nativeSession,
       harness: harness,
       after: after,
+      localProjectDirectory: localProjectDirectory,
     ),
   );
 
@@ -124,6 +207,7 @@ class OxHarnessContinuationPage {
     required String harness,
     required int after,
     bool allowSequenceGaps = false,
+    String? localProjectDirectory,
   }) {
     if (json is! Map ||
         json['ok'] != true ||
@@ -209,6 +293,10 @@ class OxHarnessContinuationPage {
         user,
         assistant,
         liveView,
+        OxHarnessContinuationAttachment._read(
+          item['attachment'],
+          localBridge: nativeSession.isEmpty ? null : bridge,
+        ),
       );
       turns.add(turn);
       if (turn.isTerminal) {
@@ -232,6 +320,7 @@ class OxHarnessContinuationPage {
       hasMore: more,
       supportsSync: true,
       supportsLiveView: json['supports_live_view'] == true,
+      localProjectDirectory: localProjectDirectory,
       turns: List.unmodifiable(turns),
     );
   }

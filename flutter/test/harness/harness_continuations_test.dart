@@ -437,6 +437,73 @@ void main() {
     expect(page('running', 'invalid').turns.single.liveView, isNull);
     expect(page('running', 12).nextAfter, 0);
   });
+
+  test('接续附件解码保留正文，只有原会话可携带匹配的本机文件', () {
+    final id = 'a' * 64, sha256 = 'b' * 64;
+    final file = '.ox-attachments/$bridge/$id/input.png';
+    final metadata = {
+      'id': id,
+      'name': '手机截图 🐈.png',
+      'kind': 'image',
+      'mime': 'image/png',
+      'bytes': 16 * 1024 * 1024,
+      'sha256': sha256,
+      'file': file,
+    };
+    OxHarnessContinuation decode(Object? attachment, {bool shared = false}) =>
+        OxHarnessContinuationPage.fromJson(
+          receipt([
+            {...turn(1), 'attachment': ?attachment},
+          ]),
+          owner: owner,
+          binding: host.config.memoryBinding,
+          bridge: bridge,
+          nativeSession: shared ? '' : native,
+          harness: 'opencode',
+          after: 0,
+          allowSequenceGaps: shared,
+        ).turns.single;
+
+    final OxHarnessContinuationAttachment local = decode(metadata).attachment!;
+    expect(local.id, id);
+    expect(local.name, metadata['name']);
+    expect(local.kind, 'image');
+    expect(local.mime, 'image/png');
+    expect(local.bytes, 16 * 1024 * 1024);
+    expect(local.sha256, sha256);
+    expect(local.localFile, file);
+    expect(decode(metadata, shared: true).attachment?.localFile, isNull);
+    for (final invalidPath in [
+      '/$file',
+      '.ox-attachments/oxs_0000000000000000/$id/input.png',
+      '.ox-attachments/$bridge/$sha256/input.png',
+      '.ox-attachments/$bridge/$id/input.png/../input.png',
+      '.ox-attachments/$bridge/$id/input.png%2f',
+      '.ox-attachments/$bridge/$id/input.png\n',
+    ]) {
+      final decoded = decode({...metadata, 'file': invalidPath});
+      expect(decoded.attachment?.id, id);
+      expect(decoded.attachment?.localFile, isNull);
+      expect(decoded.userText, turn(1)['user_text']);
+    }
+    for (final malformed in [
+      {...metadata, 'id': 'short'},
+      {...metadata, 'sha256': 'x' * 64},
+      {...metadata, 'name': '../截图.png'},
+      {...metadata, 'name': '文件\u2028.png'},
+      {...metadata, 'kind': 'audio'},
+      {...metadata, 'mime': 'image/png\n'},
+      {...metadata, 'bytes': 0},
+      {...metadata, 'bytes': 16 * 1024 * 1024 + 1},
+      [metadata, metadata],
+      null,
+    ]) {
+      final decoded = decode(malformed);
+      expect(decoded.attachment, isNull);
+      expect(decoded.assistantText, turn(1)['assistant_text']);
+    }
+  });
+
   test('拒绝跨序号、错类型、无终帧、重复轮次以及超限正文', () {
     OxHarnessContinuationPage decode(Map<String, dynamic> r) =>
         OxHarnessContinuationPage.fromJson(

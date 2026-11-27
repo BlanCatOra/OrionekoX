@@ -527,6 +527,7 @@ class OxHarnessTransport {
     OxHarnessTerminalSettings? terminal,
   }) async {
     String? connection;
+    String? localProjectDirectory;
     void verifyConnection(String current) {
       if (connection != null && connection != current) {
         throw OxHarnessException('主机连接已改变，请重新读取电脑会话。');
@@ -551,6 +552,7 @@ class OxHarnessTransport {
       if (terminal != null && OxHarnessTerminalSettings.fromSession(config, info).receipt != terminal.receipt) {
         throw OxHarnessException('电脑会话的设置已改变，请重新预览。');
       }
+      if (config.usesDesktop) localProjectDirectory = info.cwd;
     }
 
     if (terminal == null) await verifySession();
@@ -597,6 +599,7 @@ class OxHarnessTransport {
         nativeSession: nativeSession,
         harness: harness,
         after: after,
+        localProjectDirectory: localProjectDirectory,
       );
       if (terminal != null) await verifySession();
       call?.throwIfCancelled();
