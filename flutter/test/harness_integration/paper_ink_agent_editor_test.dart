@@ -4,6 +4,7 @@ import 'dart:ui' show SemanticsAction, Tristate;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -187,16 +188,97 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('大字编辑风格可取消，冲突降档显示在草稿预览，保存后重启可恢复', (tester) async {
+    await open(tester, scale: 1.8);
+    Future<void> option(OxWritingStyle style, String text) => tap(
+      tester,
+      find.descendant(
+        of: find.byKey(ValueKey(style.key)),
+        matching: find.text(text),
+      ),
+    );
+    await tap(tester, find.text('写作风格'));
+    await option(OxWritingStyle.lowInfo, '强');
+    await tap(tester, find.text('取消'));
+    expect(reopen().promptModules, isEmpty);
+    await tap(tester, find.text('写作风格'));
+    await option(OxWritingStyle.lowInfo, '强');
+    await option(OxWritingStyle.highInfo, '强');
+    expect(find.text(OxWritingStyle.densityNote), findsOneWidget);
+    await tap(tester, find.text('保存风格'));
+    expect(reopen().promptModules, isEmpty);
+    await tap(tester, find.text('预览'));
+    expect(find.text(OxWritingStyle.densityNote), findsOneWidget);
+    final output = tester
+        .widget<SelectableText>(find.byType(SelectableText))
+        .data!;
+    expect(output, contains(OxWritingStyle.lowInfo.medium));
+    expect(output, contains(OxWritingStyle.highInfo.medium));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('保存'));
+    final levels = OxPromptModule.writingLevels(reopen().promptModules);
+    expect(levels, {
+      OxWritingStyle.lowInfo: OxStyleLevel.strong,
+      OxWritingStyle.highInfo: OxStyleLevel.strong,
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('草稿预览显示预算和缺值，返回编辑后才决定是否保存', (tester) async {
+    final original = OxPromptModule.persona(
+      title: '馆藏索引',
+      content: '甲乙丙丁{{missing}}',
+    );
+    await providers.saveAgentPromptModule(agent.id, original);
+    await open(tester, scale: 1.7);
+    Future<void> changeBudget() async {
+      await tap(tester, find.text('馆藏索引'));
+      await tester.enterText(moduleFields().at(2), '2');
+      await tap(tester, find.text('保存模块'));
+    }
+
+    await changeBudget();
+    await tap(tester, find.text('预览'));
+    expect(find.textContaining('未提供 {{missing}}'), findsOneWidget);
+    expect(find.textContaining('按 2 的预算'), findsOneWidget);
+    final body = tester
+        .widget<SelectableText>(find.byType(SelectableText))
+        .data!;
+    expect(body, contains('## 馆藏索引\n甲乙'));
+    expect(body, isNot(contains('甲乙丙')));
+    expect(reopen().promptModules.single.tokenBudget, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap(tester, find.bySemanticsLabel('返回'));
+    expect(reopen().promptModules.single.tokenBudget, 0);
+    await tap(tester, find.text('编辑'));
+    await changeBudget();
+    await tester.runAsync(
+      () => providers.saveAgentPromptModule(
+        agent.id,
+        original.copyWith(content: '书目修订'),
+      ),
+    );
+    await tap(tester, find.text('保存'));
+    expect(reopen().promptModules.single.tokenBudget, 2);
+    expect(reopen().promptModules.single.content, '书目修订');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('切换人设预设更新名称和正文，保存后可作为指令使用', (tester) async {
     await open(tester);
     await tap(tester, find.text('添加'));
     await tap(tester, find.text('性格特质'));
     final before = tester
-        .widget<TextField>(moduleFields().last)
+        .widget<TextField>(moduleFields().at(1))
         .controller!
         .text;
     await tap(tester, find.text('表达风格'));
-    final body = tester.widget<TextField>(moduleFields().last).controller!.text;
+    final body = tester
+        .widget<TextField>(moduleFields().at(1))
+        .controller!
+        .text;
     expect(body, isNot(equals(before)));
     expect(body, isNot(contains('例如')));
     expect(body.trim(), isNotEmpty);
@@ -212,7 +294,7 @@ void main() {
     await open(tester);
     await tap(tester, find.text('添加'));
     await tap(tester, find.text('性格特质'));
-    await tester.enterText(moduleFields().last, '将页码写在条目末尾。');
+    await tester.enterText(moduleFields().at(1), '将页码写在条目末尾。');
     await tap(tester, find.text('表达风格'));
     expect(
       tester.widget<TextField>(moduleFields().first).controller!.text,
@@ -225,7 +307,7 @@ void main() {
       '索引格式',
     );
     expect(
-      tester.widget<TextField>(moduleFields().last).controller!.text,
+      tester.widget<TextField>(moduleFields().at(1)).controller!.text,
       '将页码写在条目末尾。',
     );
     await tap(tester, find.text('保存模块'));

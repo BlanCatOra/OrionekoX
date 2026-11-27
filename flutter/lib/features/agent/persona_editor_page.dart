@@ -1,8 +1,10 @@
 import 'dart:async' show unawaited;
 
-import 'package:flutter/services.dart';
+import 'package:orionekox/features/agent/writing_style_sheet.dart';
+import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -49,18 +51,22 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     return p?.activeAgentById(widget.agentId ?? p.currentAgentId);
   }
 
-  String get _composedPrompt {
+  OxPromptPreview get _preview {
     final p = widget.providers;
     final agent = _targetAgent;
-    if (p != null) {
-      return agent == null ? '' : p.composeModularSystemPrompt(
-        agent, sourceAvailable: widget.sourceAvailable,
+    if (p != null && agent != null) {
+      return p.previewSystemPrompt(
+        agent,
+        sourceAvailable: widget.sourceAvailable,
       );
     }
-    return _fallbackModules
-        .where((m) => m.enabled && m.content.trim().isNotEmpty)
-        .map((m) => '## ${m.title}\n${m.content.trim()}')
-        .join('\n\n');
+    return (
+      text: _fallbackModules
+          .where((m) => m.enabled && m.content.trim().isNotEmpty)
+          .map((m) => '## ${m.title}\n${m.content.trim()}')
+          .join('\n\n'),
+      notes: const [],
+    );
   }
 
   Future<bool> _writeModule(
@@ -123,11 +129,17 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
           TextEditingController(text: existing?.title ?? ''),
           TextEditingController(text: existing?.content ?? ''),
           TextEditingController(text: existing?.description ?? ''),
+          TextEditingController(
+            text: (existing?.tokenBudget ?? 0) > 0
+                ? existing!.tokenBudget.toString()
+                : '',
+          ),
         ],
         builder: (ctx, ctrls) {
           final titleCtrl = ctrls[0];
           final contentCtrl = ctrls[1];
           final descriptionCtrl = ctrls[2];
+          final budgetCtrl = ctrls[3];
           return StatefulBuilder(
             builder: (ctx, setSheetState) {
               final t = OxThemeScope.of(ctx);
@@ -213,6 +225,13 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                       ),
                       SizedBox(height: sp.xs),
                       OxTextField(label: '模块说明', controller: descriptionCtrl),
+                      SizedBox(height: sp.xs),
+                      OxTextField(
+                        label: '模块正文预算',
+                        hint: '估算 token 数，留空时使用全文',
+                        controller: budgetCtrl,
+                        keyboardType: TextInputType.number,
+                      ),
                       SizedBox(height: sp.md),
                       Row(
                         children: [
@@ -240,9 +259,18 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                                         OxToast.show(ctx, '请填写模块名称与内容');
                                         return;
                                       }
+                                      final rawBudget = budgetCtrl.text.trim();
+                                      final limit = rawBudget.isEmpty
+                                          ? 0
+                                          : int.tryParse(rawBudget);
+                                      if (limit == null || limit < 0) {
+                                        OxToast.show(ctx, '请输入非负整数预算');
+                                        return;
+                                      }
                                       unawaited(
                                         submit(
                                           OxPromptModule(
+                                            tokenBudget: limit,
                                             id:
                                                 existing?.id ??
                                                 'mod_custom_${DateTime.now().millisecondsSinceEpoch}',
@@ -392,7 +420,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
                   icon: Icons.copy_rounded,
                   tone: OxButtonTone.secondary,
                   expanded: true,
-                  onPressed: () => _copy(oxMd, '已复制 OX.md'),
+                  onPressed: () => copyOxPromptText(context, oxMd, '已复制 OX.md'),
                 ),
               ],
             ],
@@ -402,68 +430,7 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     );
   }
 
-  Future<void> _copy(String text, String successMessage) async {
-    try {
-      await Clipboard.setData(ClipboardData(text: text));
-    } on Exception {
-      if (mounted) {
-        OxToast.show(context, '无法写入剪贴板', tone: OxToastTone.error);
-      }
-      return;
-    }
-    if (mounted) {
-      OxToast.show(context, successMessage, tone: OxToastTone.success);
-    }
-  }
-
-  void _openPreviewSheet() {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final composed = _composedPrompt;
-    final name = _targetAgent?.name;
-    OxSheet.show<void>(
-      context,
-      title: name == null ? '合成后系统提示词' : '系统提示词 · $name',
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 420),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(t.radius.sm),
-                  border: Border.all(color: c.borderSubtle),
-                ),
-                child: SelectableText(
-                  composed.isEmpty ? '系统提示词为空' : composed,
-                  style: t.typography.body,
-                ),
-              ),
-              if (composed.isNotEmpty) ...[
-                SizedBox(height: t.spacing.xs),
-                Text(
-                  '共 ${composed.characters.length} 字',
-                  style: t.typography.resolvedTimestamp,
-                ),
-              ],
-              const SizedBox(height: 12),
-              OxButton(
-                label: '复制合成提示词',
-                icon: Icons.copy_rounded,
-                tone: OxButtonTone.secondary,
-                expanded: true,
-                onPressed: composed.isEmpty ? null : () => _copy(composed, '已复制系统提示词'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  void _openPreviewSheet() => showOxPromptPreview(context, _preview, name: _targetAgent?.name);
 
   @override
   Widget build(BuildContext context) {
@@ -535,7 +502,18 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
               onPressed: () => _openModuleEditor(agentId: owner?.id),
             ),
           ),
-          for (final module in owner?.promptModules ?? modules) ...[
+          if (widget.providers case final providers?)
+            OxListTile(
+              title: owner == null ? '全局写作风格' : '此 Agent 的写作风格',
+              onTap: () => showOxWritingStyles(
+                context,
+                globalModules: providers.promptModules,
+                agentModules: owner?.promptModules,
+                agentName: owner?.name,
+                save: (changes) => providers.saveWritingStyles(changes, agentId: owner?.id),
+              ),
+            ),
+          for (final module in (owner?.promptModules ?? modules).where((m) => m.writingStyle == null)) ...[
             _moduleCard(context, module, agentId: owner?.id),
             SizedBox(height: sp.sm),
           ],

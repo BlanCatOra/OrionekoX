@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -115,16 +116,25 @@ void main() {
       addTearDown(runtime.dispose);
       runtime.createSession('续聊会话', agentId: agent.id);
 
-      await runtime.sendMessageWithActiveConfig('第一句');
-      for (var i = 0; i < 80; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (runtime.messages.length >= 2) break;
+      Future<void> sendAndWait(String text, int rows) async {
+        final delivered = Completer<void>();
+        void observe() {
+          final messages = runtime.messages;
+          if (!delivered.isCompleted && messages.length == rows &&
+              !messages.last.isUser && messages.last.deliveryState == 'sent') {
+            delivered.complete();
+          }
+        }
+        runtime.addListener(observe);
+        try {
+          expect(await runtime.sendMessageWithActiveConfig(text), isTrue);
+          await delivered.future.timeout(const Duration(seconds: 5));
+        } finally {
+          runtime.removeListener(observe);
+        }
       }
-      await runtime.sendMessageWithActiveConfig('第二句');
-      for (var i = 0; i < 80; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (runtime.messages.length >= 4) break;
-      }
+      await sendAndWait('第一句', 2);
+      await sendAndWait('第二句', 4);
 
       expect(bridge.turnTexts, containsAll(<String>['第一句', '第二句']));
       // 只建过一次会话：续聊复用，不是每轮新建。

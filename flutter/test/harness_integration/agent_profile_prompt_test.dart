@@ -158,7 +158,13 @@ void main() {
       matching: find.byType(TextField),
     );
     await tester.enterText(fields.first, '摘要格式');
-    await tester.enterText(fields.last, '{{assistant_name}} 使用三行摘要。');
+    await tester.enterText(
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '模块内容'),
+        matching: find.byType(TextField),
+      ),
+      '{{assistant_name}} 使用三行摘要。',
+    );
     await tap(tester, find.text('保存模块'));
     expect(state.resolveAgent(source.id).promptModules, hasLength(1));
     await tap(tester, find.text('保存'));

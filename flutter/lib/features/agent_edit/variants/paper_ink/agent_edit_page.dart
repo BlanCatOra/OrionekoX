@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
+import 'package:orionekox/features/agent/writing_style_sheet.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -16,6 +19,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
     this.initialModel = '',
     this.availableModels = const <String>[],
     this.providers,
+    this.sourceAvailable,
     this.agent,
     this.agentId,
     this.onSave,
@@ -29,6 +33,7 @@ class PaperInkAgentEditPage extends StatefulWidget {
   final String initialModel;
   final List<String> availableModels;
   final OxAppProviders? providers;
+  final bool Function(OxMemoryRecord)? sourceAvailable;
   final OxAgentSummary? agent;
   final String? agentId;
   final void Function(Map<String, dynamic> draft)? onSave;
@@ -189,10 +194,16 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
         create: () => <TextEditingController>[
           TextEditingController(text: existing?.title ?? ''),
           TextEditingController(text: existing?.content ?? ''),
+          TextEditingController(
+            text: (existing?.tokenBudget ?? 0) > 0
+                ? existing!.tokenBudget.toString()
+                : '',
+          ),
         ],
         builder: (ctx, ctrls) {
           final titleCtrl = ctrls[0];
           final contentCtrl = ctrls[1];
+          final budgetCtrl = ctrls[2];
           final t = OxThemeScope.of(ctx);
           final sp = t.spacing;
           return Column(
@@ -231,6 +242,13 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 onChanged: (_) => contentEdited = true,
                 maxLines: 4,
               ),
+              SizedBox(height: sp.sm),
+              OxTextField(
+                label: '模块正文预算',
+                hint: '估算 token 数，留空时使用全文',
+                controller: budgetCtrl,
+                keyboardType: TextInputType.number,
+              ),
               SizedBox(height: sp.md),
               Row(
                 children: [
@@ -258,18 +276,28 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                         Navigator.of(ctx).pop();
                         return;
                       }
+                      final rawBudget = budgetCtrl.text.trim();
+                      final budget = rawBudget.isEmpty
+                          ? 0
+                          : int.tryParse(rawBudget);
+                      if (budget == null || budget < 0) {
+                        OxToast.show(ctx, '请输入非负整数预算');
+                        return;
+                      }
                       setState(() {
                         if (existing != null) {
                           final index = _plugins.indexOf(existing);
                           _plugins[index] = existing.copyWith(
                             title: title.isEmpty ? '自定义模块' : title,
                             content: content,
+                            tokenBudget: budget,
                           );
                         } else {
                           _plugins.add(
                             OxPromptModule.persona(
                               title: title.isEmpty ? '自定义模块' : title,
                               content: content,
+                              tokenBudget: budget,
                             ),
                           );
                         }
@@ -283,6 +311,48 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
           );
         },
       ),
+    );
+  }
+
+  void _editWritingStyles() {
+    showOxWritingStyles(
+      context,
+      globalModules: widget.providers?.promptModules ?? const [],
+      agentName: _nameController.text.trim(),
+      agentModules: _plugins,
+      save: (changes) async {
+        if (!mounted) return false;
+        final next = OxPromptModule.withWritingLevels(_plugins, changes);
+        setState(() {
+          _plugins
+            ..clear()
+            ..addAll(next);
+        });
+        return true;
+      },
+    );
+  }
+
+  void _previewDraft() {
+    final providers = widget.providers;
+    final agent = widget.agent;
+    if (providers == null || agent == null) return;
+    final draft = agent.copyWith(
+      name: _nameController.text.trim().isEmpty
+          ? agent.name
+          : _nameController.text.trim(),
+      systemPrompt: _promptController.text,
+      model: _selectedModel,
+      promptModules: _plugins,
+      disabledTools: _disabledTools,
+    );
+    showOxPromptPreview(
+      context,
+      providers.previewSystemPrompt(
+        draft,
+        sourceAvailable: widget.sourceAvailable,
+      ),
+      name: draft.name,
     );
   }
 
@@ -565,6 +635,13 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                   Wrap(
                     spacing: sp.xs,
                     children: [
+                      if (widget.providers != null && widget.agent != null)
+                        OxButton(
+                          label: '预览',
+                          tone: OxButtonTone.ghost,
+                          size: OxButtonSize.compact,
+                          onPressed: _previewDraft,
+                        ),
                       OxButton(
                         label: '性格测评',
                         tone: OxButtonTone.secondary,
@@ -581,22 +658,24 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                   ),
                 ],
               ),
-              if (_plugins.isNotEmpty) ...[
+              OxListTile(title: '写作风格', onTap: _editWritingStyles),
+              if (_plugins.any((module) => module.writingStyle == null)) ...[
                 SizedBox(height: sp.sm),
                 for (var i = 0; i < _plugins.length; i++)
-                  OxListTile(
-                    title: _plugins[i].title,
-                    subtitle: _plugins[i].content,
-                    showDivider: i < _plugins.length - 1,
-                    trailing: OxSwitch(
-                      value: _plugins[i].enabled,
-                      semanticLabel: _plugins[i].title,
-                      onChanged: (v) => setState(() {
-                        _plugins[i] = _plugins[i].copyWith(enabled: v);
-                      }),
+                  if (_plugins[i].writingStyle == null)
+                    OxListTile(
+                      title: _plugins[i].title,
+                      subtitle: _plugins[i].content,
+                      showDivider: i < _plugins.length - 1,
+                      trailing: OxSwitch(
+                        value: _plugins[i].enabled,
+                        semanticLabel: _plugins[i].title,
+                        onChanged: (v) => setState(() {
+                          _plugins[i] = _plugins[i].copyWith(enabled: v);
+                        }),
+                      ),
+                      onTap: () => _openPluginEditor(existing: _plugins[i]),
                     ),
-                    onTap: () => _openPluginEditor(existing: _plugins[i]),
-                  ),
               ],
             ],
           ),

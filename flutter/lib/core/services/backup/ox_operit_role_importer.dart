@@ -26,6 +26,14 @@ class OxOperitRoleImport {
 
 /// 将 Operit 角色卡中的资料与提示词转换为本地 Agent 设定。
 class OxOperitRoleImporter {
+  static const _cardPrefix = 'operit_card_';
+  static const _tagPrefix = 'operit_tag_';
+
+  static final _cardId = RegExp('^$_cardPrefix[a-f0-9]{64}\$');
+
+  static bool isImportedCard(String id) => _cardId.hasMatch(id);
+  static bool isImportedModule(String id) => id.startsWith(_tagPrefix) || id == 'operit_card_marks';
+
   static const _maxCards = 100;
   static const _maxImportedCharacters = 4 * 1024 * 1024;
 
@@ -238,7 +246,7 @@ class OxOperitRoleImporter {
         ? jsonEncode(<String>['content', name, systemPrompt])
         : jsonEncode(<String>['operit-id', sourceId]);
     return OxOperitRoleCard(
-      id: 'operit_card_${OxHarnessDigest.sha256Hex(identity)}',
+      id: '$_cardPrefix${OxHarnessDigest.sha256Hex(identity)}',
       name: name,
       systemPrompt: systemPrompt,
       promptModules: List<OxPromptModule>.unmodifiable(<OxPromptModule>[
@@ -281,7 +289,7 @@ class OxOperitRoleImporter {
       final category = tag?['tagType'];
       modules.add(
         OxPromptModule(
-          id: 'operit_tag_$id',
+          id: '$_tagPrefix$id',
           title: title,
           content: content,
           category: category is String && category.isNotEmpty

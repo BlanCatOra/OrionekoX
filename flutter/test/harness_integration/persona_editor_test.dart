@@ -6,8 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
+
+class _StylePersistence extends OxPersistenceService {
+  _StylePersistence({required super.filePath});
+  bool failSave = true;
+  @override
+  Future<void> saveConfirmed(
+    Map<String, dynamic> state, {
+    Set<String> deletedSlots = const {},
+  }) {
+    if (failSave) throw const FileSystemException('无法保存测试文件');
+    return super.saveConfirmed(state, deletedSlots: deletedSlots);
+  }
+}
 
 void main() {
   late Directory dir;
@@ -37,6 +51,37 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 200));
   }
+
+  testWidgets('全局写作风格确认落盘才生效，失败保留选择可重试', (tester) async {
+    providers.dispose();
+    final store = _StylePersistence(filePath: '${dir.path}/style.json');
+    providers = OxAppProviders(persistence: store);
+    await pump(tester, PersonaEditorPage(providers: providers));
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('全局写作风格'));
+    await tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('deai')),
+        matching: find.text('中'),
+      ),
+    );
+    await tap(find.text('保存风格'));
+    expect(find.text('写作风格保存失败，请重试'), findsOneWidget);
+    expect(OxPromptModule.writingLevels(providers.promptModules), isEmpty);
+    store.failSave = false;
+    await tap(find.text('保存风格'));
+    expect(find.text('保存风格'), findsNothing);
+    final fresh = OxAppProviders(persistence: store)..restoreFromDisk();
+    addTearDown(fresh.dispose);
+    expect(OxPromptModule.writingLevels(fresh.promptModules), {
+      OxWritingStyle.deai: OxStyleLevel.medium,
+    });
+  });
 
   group('人设与资料（插件化系统提示词）', () {
     testWidgets('未传 providers 时展示默认内置模块与 OX.md 入口', (tester) async {

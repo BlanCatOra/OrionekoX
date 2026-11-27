@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。
 @immutable
@@ -175,6 +176,9 @@ class OxPromptModule {
     this.description = '',
     this.enabled = true,
     this.builtIn = false,
+    this.tokenBudget = 0,
+    this.writingStyle,
+    this.styleLevel = OxStyleLevel.off,
   });
 
   final String id;
@@ -184,16 +188,21 @@ class OxPromptModule {
   final String description;
   final bool enabled;
   final bool builtIn;
+  final int tokenBudget;
+  final OxWritingStyle? writingStyle;
+  final OxStyleLevel styleLevel;
 
   factory OxPromptModule.persona({
     required String title,
     required String content,
+    int tokenBudget = 0,
   }) {
     return OxPromptModule(
       id: 'mod_persona_${DateTime.now().microsecondsSinceEpoch}',
       title: title,
       category: '人设',
       content: content,
+      tokenBudget: tokenBudget,
     );
   }
 
@@ -203,6 +212,7 @@ class OxPromptModule {
     String? content,
     String? description,
     bool? enabled,
+    int? tokenBudget,
   }) {
     return OxPromptModule(
       id: id,
@@ -212,6 +222,9 @@ class OxPromptModule {
       description: description ?? this.description,
       enabled: enabled ?? this.enabled,
       builtIn: builtIn,
+      writingStyle: writingStyle,
+      styleLevel: styleLevel,
+      tokenBudget: tokenBudget ?? this.tokenBudget,
     );
   }
 
@@ -223,6 +236,11 @@ class OxPromptModule {
         if (description.isNotEmpty) 'description': description,
         'enabled': enabled,
         'builtIn': builtIn,
+        if (tokenBudget > 0) 'tokenBudget': tokenBudget,
+        if (writingStyle != null) ...{
+          'writingStyle': writingStyle!.key,
+          'styleLevel': styleLevel.name,
+        },
       };
 
   factory OxPromptModule.fromJson(Map<String, dynamic> json) {
@@ -234,7 +252,61 @@ class OxPromptModule {
       description: json['description']?.toString() ?? '',
       enabled: json['enabled'] != false,
       builtIn: json['builtIn'] == true,
+      writingStyle: OxWritingStyle.values
+          .where((style) => style.key == json['writingStyle'])
+          .firstOrNull,
+      styleLevel: OxStyleLevel.values
+          .where((level) => level.name == json['styleLevel'])
+          .firstOrNull ?? OxStyleLevel.off,
+      tokenBudget: switch (json['tokenBudget']) {
+        int value when value > 0 => value,
+        _ => 0,
+      },
     );
+  }
+
+  static Map<OxWritingStyle, OxStyleLevel> writingLevels(
+    Iterable<OxPromptModule> modules,
+  ) => {
+    for (final module in modules)
+      if (module.writingStyle != null)
+        module.writingStyle!: module.enabled
+            ? module.styleLevel
+            : OxStyleLevel.off,
+  };
+
+  static List<OxPromptModule> withWritingLevels(
+    List<OxPromptModule> source,
+    Map<OxWritingStyle, OxStyleLevel?> changes,
+  ) {
+    final modules = List.of(source);
+    for (final change in changes.entries) {
+      final style = change.key;
+      final old = modules
+          .where((entry) => entry.writingStyle == style)
+          .firstOrNull;
+      modules.removeWhere((entry) => entry.writingStyle == style);
+      final level = change.value;
+      if (level == null) continue;
+      final stem = 'ox_style_${style.key}';
+      var id = old?.id ?? stem;
+      var suffix = 1;
+      while (modules.any((entry) => entry.id == id)) {
+        id = '${stem}_${++suffix}';
+      }
+      modules.add(
+        OxPromptModule(
+          id: id,
+          title: style.label,
+          category: '写作风格',
+          content: '',
+          enabled: level != OxStyleLevel.off,
+          writingStyle: style,
+          styleLevel: level,
+        ),
+      );
+    }
+    return modules;
   }
 
   static List<OxPromptModule> defaultModules() => const <OxPromptModule>[

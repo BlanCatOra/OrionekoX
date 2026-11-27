@@ -1,0 +1,187 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart' show StringCharacters;
+
+typedef OxPromptPreview = ({String text, List<String> notes});
+
+enum OxPromptSyntax { module, persona, roleCard }
+
+class OxPromptBlock {
+  const OxPromptBlock(this.text, this.notes);
+  final String text;
+  final List<String> notes;
+  static final _tokens = RegExp(
+    r'\\\{\\\{|\\\{\{|\{\{|`+|~{3,}|\{(?=\s*")|\[(?=\s*(?:[\[{"0-9-]|true\b|false\b|null\b))',
+  );
+  static final _braceTokens = RegExp(r'\{\{|\}\}|[\r\n]');
+  static final _name = RegExp(r'^[\p{L}_][\p{L}\p{N}_-]*$', unicode: true);
+  static const _optionalVariables = {'{{workspace_root}}', '{{memory_top}}'};
+
+  static String _substitute(
+    String source,
+    Map<String, String> values,
+    Set<String> missing, {
+    required bool keepDate,
+    required OxPromptSyntax syntax,
+  }) {
+    if (!source.contains('{{') && !source.contains(r'\{\{')) return source;
+    final out = StringBuffer();
+    var from = 0;
+    var skipJsonUntil = 0;
+    while (from < source.length) {
+      final token = _tokens.allMatches(source, from).firstOrNull;
+      if (token == null) break;
+      out.write(source.substring(from, token.start));
+      final marker = token[0]!;
+      from = token.end;
+      if (marker.startsWith('`') || marker.startsWith('~')) {
+        final end = source.indexOf(marker, from);
+        final next = end < 0
+            ? (marker.length >= 3 ? source.length : from)
+            : end + marker.length;
+        out.write(source.substring(token.start, next));
+        from = next;
+        continue;
+      }
+      if (marker == '{' || marker == '[') {
+        if (token.start >= skipJsonUntil) {
+          final end = _structuredEnd(source, token.start);
+          if (end > 0) {
+            final example = source.substring(token.start, end);
+            try {
+              jsonDecode(example);
+              out.write(example);
+              from = end;
+              continue;
+            } on FormatException {
+              // Markdown 链接标题也使用方括号，里面可包含变量或单独的 JSON 示例。
+            }
+          } else {
+            skipJsonUntil = -end;
+          }
+        }
+        out.write(marker);
+        continue;
+      }
+      if (marker == r'\{\{') {
+        final end = source.indexOf(r'\}\}', from);
+        if (end < 0) {
+          out.write(marker);
+        } else {
+          out.write('{{${source.substring(from, end)}}}');
+          from = end + 4;
+        }
+        continue;
+      }
+      final start = from - 2;
+      var depth = 1;
+      var end = source.length;
+      for (final brace in _braceTokens.allMatches(source, from)) {
+        if (brace[0] == '{{') {
+          depth++;
+        } else if (brace[0] == '}}') {
+          if (--depth == 0) {
+            end = brace.end;
+            break;
+          }
+        } else {
+          end = brace.start;
+          break;
+        }
+      }
+      final raw = source.substring(start, end);
+      if (marker.startsWith('\\') || depth != 0) {
+        out.write(depth != 0 ? source.substring(token.start, end) : raw);
+      } else {
+        final name = raw.substring(2, raw.length - 2);
+        final key = '{{$name}}';
+        if (syntax == OxPromptSyntax.roleCard &&
+            key != '{{char}}' &&
+            key != '{{user}}') {
+          out.write(raw);
+        } else if (keepDate &&
+            (key == '{{current_date}}' || key == '{{date}}')) {
+          out.write(raw);
+        } else if (values.containsKey(key)) {
+          out.write(values[key]);
+        } else if (_optionalVariables.contains(key) ||
+            (syntax == OxPromptSyntax.module && _name.hasMatch(name))) {
+          missing.add(key);
+        } else {
+          out.write(raw);
+        }
+      }
+      from = end;
+    }
+    out.write(source.substring(from));
+    return out.toString();
+  }
+
+  // JSON 对象和数组中的字符串作为示例原文保留。负数记录已扫描到的位置。
+  static int _structuredEnd(String text, int start) {
+    final ends = <int>[];
+    var quoted = false;
+    for (var i = start; i < text.length; i++) {
+      final c = text.codeUnitAt(i);
+      if (quoted) {
+        if (c == 92) {
+          i++;
+        } else if (c == 34) {
+          quoted = false;
+        }
+      } else if (c == 34) {
+        quoted = true;
+      } else if (c == 123 || c == 91) {
+        ends.add(c == 123 ? 125 : 93);
+      } else if (c == 125 || c == 93) {
+        if (ends.removeLast() != c) return -(i + 1);
+        if (ends.isEmpty) return i + 1;
+      }
+    }
+    return -text.length;
+  }
+
+  static OxPromptBlock expand({
+    required String title,
+    required String source,
+    required Map<String, String> values,
+    int tokenBudget = 0,
+    bool keepDate = false,
+    OxPromptSyntax syntax = OxPromptSyntax.module,
+  }) {
+    final missing = <String>{};
+    var body = _substitute(
+      source.trim(),
+      values,
+      missing,
+      keepDate: keepDate,
+      syntax: syntax,
+    ).trim();
+    final notes = <String>[
+      if (missing.isNotEmpty) '「$title」未提供 ${missing.join('、')}，已略去这些变量。',
+    ];
+    if (tokenBudget > 0 && body.isNotEmpty) {
+      var units = 0;
+      var used = 0;
+      final prefix = StringBuffer();
+      for (final character in body.characters) {
+        final cost = character.runes.fold<int>(
+          0,
+          (sum, rune) => sum + (rune >= 0x3400 && rune <= 0x9fff ? 4 : 1),
+        );
+        units += cost;
+        if (units <= tokenBudget * 4) {
+          prefix.write(character);
+          used = units;
+        }
+      }
+      if (units > tokenBudget * 4) {
+        body = prefix.toString().trimRight();
+        notes.add(
+          '「$title」正文约 ${(units + 3) ~/ 4} token，按 $tokenBudget 的预算保留了约 ${(used + 3) ~/ 4} token。',
+        );
+      }
+    }
+    return OxPromptBlock(body, notes);
+  }
+}

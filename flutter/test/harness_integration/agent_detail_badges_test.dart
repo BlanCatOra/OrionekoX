@@ -44,6 +44,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
+  testWidgets('从详情进入纸墨编辑的草稿预览按当前会话核对常驻记忆', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 1600);
+    addTearDown(tester.view.reset);
+    providers.ensureBuiltinTools();
+    providers.upsertAgent(const OxAgentSummary(id: 'a', name: '编目员'));
+    runtime.createSession('装订', agentId: 'a');
+    for (final source in [(runtime.activeSessionId, '线装本使用护套'), ('s_removed', '已移除的资料')]) {
+      providers.memoryStore.upsert(OxMemoryRecord(
+        id: source.$1, layer: OxMemoryLayer.l3, content: source.$2,
+        agentId: 'a', sourceSession: source.$1,
+      ));
+    }
+    final sent = providers.composeModularSystemPrompt(providers.resolveAgent('a'), sourceAvailable: runtime.memorySourceAvailable);
+    expect(sent, contains('线装本使用护套'));
+    expect(sent, isNot(contains('已移除的资料')));
+    await pump(tester, AgentDetailPage(providers: providers, agentId: 'a', runtime: runtime));
+    for (final label in ['编辑 Agent', '浅色纸墨', '预览']) {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, sent);
+  });
+
   testWidgets('未传依赖时徽章显示未知而非假数字', (tester) async {
     await pump(tester, const AgentDetailPage());
     expect(find.textContaining('会话数未知'), findsOneWidget);

@@ -1,4 +1,6 @@
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_block.dart';
+import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
@@ -1306,8 +1308,6 @@ class OxAppProviders extends ChangeNotifier {
     notifyListeners();
   }
 
-  static final _promptVariable = RegExp(r'\{\{[a-z_]+\}\}');
-
   /// 当前 Agent 的模块变量。工作目录采用已配置的 Harness 路径。
   Map<String, String> promptVariablesForAgent(OxAgentSummary agent) {
     final language = _appLanguage == 'system'
@@ -1352,22 +1352,62 @@ class OxAppProviders extends ChangeNotifier {
     bool keepDateVariable = false,
     bool Function(OxMemoryRecord)? sourceAvailable,
   }) {
+    final prepare = _capturePromptPreview(
+      agent,
+      keepDateVariable: keepDateVariable,
+      sourceAvailable: sourceAvailable,
+    );
+    return (current) => prepare(current).text;
+  }
+
+  OxPromptPreview previewSystemPrompt(
+    OxAgentSummary agent, {
+    bool Function(OxMemoryRecord)? sourceAvailable,
+  }) => _capturePromptPreview(agent, sourceAvailable: sourceAvailable)(agent);
+
+  OxPromptPreview Function(OxAgentSummary) _capturePromptPreview(
+    OxAgentSummary agent, {
+    bool keepDateVariable = false,
+    bool Function(OxMemoryRecord)? sourceAvailable,
+  }) {
     final variables = promptVariablesForAgent(agent);
-    // 日期用于更新当轮上下文，避免自然跨日时重建原生会话。
-    if (keepDateVariable) variables.remove('{{current_date}}');
-    final modules = <({String text, bool desktop})>[];
-    for (final mod in <OxPromptModule>[..._promptModules, ...agent.promptModules]) {
-      if (!mod.enabled || mod.content.trim().isEmpty) continue;
-      final expanded = mod.content.trim().replaceAllMapped(
-        _promptVariable,
-        (match) => variables[match[0]] ?? match[0]!,
+    variables.addAll({
+      '{{char}}': agent.name.isEmpty ? '助手' : agent.name,
+      '{{user}}': _userNickname.isEmpty ? '用户' : _userNickname,
+      '{{date}}': variables['{{current_date}}']!,
+    });
+    final modules = <({String text, List<String> notes, bool desktop})>[];
+    for (final mod in [..._promptModules, ...agent.promptModules]) {
+      if (mod.writingStyle != null || !mod.enabled || mod.content.trim().isEmpty) {
+        continue;
+      }
+      final block = OxPromptBlock.expand(
+        title: mod.title,
+        source: mod.content,
+        values: variables,
+        keepDate: keepDateVariable,
+        syntax: OxOperitRoleImporter.isImportedModule(mod.id)
+            ? OxPromptSyntax.roleCard : OxPromptSyntax.module,
+        tokenBudget: mod.tokenBudget,
       );
       modules.add((
-        text: '## ${mod.title}\n$expanded',
+        text: block.text.isEmpty ? '' : '## ${mod.title}\n${block.text}',
+        notes: block.notes,
         desktop: mod.builtIn && mod.id == 'mod_ox_md',
       ));
     }
-    final agentPrompt = agent.systemPrompt.trim();
+    final writing = OxWritingStyle.resolve(
+      OxPromptModule.writingLevels(_promptModules),
+      OxPromptModule.writingLevels(agent.promptModules),
+    );
+    final agentPrompt = OxPromptBlock.expand(
+      title: '基础系统提示词',
+      source: agent.systemPrompt,
+      values: variables,
+      keepDate: keepDateVariable,
+      syntax: OxOperitRoleImporter.isImportedCard(agent.id)
+          ? OxPromptSyntax.roleCard : OxPromptSyntax.persona,
+    );
     final usesLocalTools = !agentUsesHarness(agent);
     bool memoryModuleEnabled() => _promptModules.any(
       (module) => module.id == 'mod_memory' && module.builtIn && module.enabled,
@@ -1383,13 +1423,15 @@ class OxAppProviders extends ChangeNotifier {
           tool.policy == OxToolPolicy.auto &&
           !tool.disabledFor(owner.disabledTools);
     }
+
     final initialProvider = resolveProviderForAgent(agent);
     final includeCore = memoryModuleEnabled() && canReadMemory(agent);
 
     bool sameDestination(OxAgentSummary current) {
       final destination = resolveProviderForAgent(current);
       if (identical(initialProvider, destination)) return true;
-      return initialProvider != null && destination != null &&
+      return initialProvider != null &&
+          destination != null &&
           initialProvider.id == destination.id &&
           initialProvider.endpoint == destination.endpoint &&
           initialProvider.protocol == destination.protocol &&
@@ -1401,31 +1443,44 @@ class OxAppProviders extends ChangeNotifier {
 
     return (current) {
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
-      final tools = _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
+      final tools =
+          _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
           ? toolRegistry.availableTo(current.disabledTools)
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(
-        (tool) => tool.source == OxToolSource.builtin && tool.name.startsWith('desk_'),
+        (tool) =>
+            tool.source == OxToolSource.builtin &&
+            tool.name.startsWith('desk_'),
       );
       var core = '';
-      if (includeCore && memoryModuleEnabled() &&
-          canReadMemory(current) && sameDestination(current)) {
+      if (includeCore &&
+          memoryModuleEnabled() &&
+          canReadMemory(current) &&
+          sameDestination(current)) {
         try {
           core = OxCoreMemory.select(
-            current.id, memoryStore.recordsForSharing(current.id),
+            current.id,
+            memoryStore.recordsForSharing(current.id),
             sourceAvailable: sourceAvailable,
           ).prompt;
         } on OxMemoryStorageException {
           // 事实源尚不可读时，本轮仍可使用人设与普通对话。
         }
       }
-      return [
-        for (final module in modules)
-          if (!module.desktop || hasDesktopTools) module.text,
-        if (agentPrompt.isNotEmpty) agentPrompt,
-        if (core.isNotEmpty) core,
-        if (tools.isNotEmpty) buildAgentOxMdContext(current),
-      ].join('\n\n');
+      final visible = modules
+          .where((m) => !m.desktop || hasDesktopTools)
+          .toList();
+      return (
+        text: [
+          for (final module in visible)
+            if (module.text.isNotEmpty) module.text,
+          if (agentPrompt.text.isNotEmpty) agentPrompt.text,
+          if (writing.text.isNotEmpty) writing.text,
+          if (core.isNotEmpty) core,
+          if (tools.isNotEmpty) buildAgentOxMdContext(current),
+        ].join('\n\n'),
+        notes: [for (final module in visible) ...module.notes, ...agentPrompt.notes, ...writing.notes],
+      );
     };
   }
 
@@ -3033,12 +3088,15 @@ class OxAppProviders extends ChangeNotifier {
         List<OxPromptModule>? modules;
         if (!listEquals(original.promptModules, edited.promptModules)) {
           final merged = {
-            for (final module in current.promptModules) module.id: module,
+            for (final module in current.promptModules)
+              if (module.writingStyle == null) module.id: module,
           };
           final edits = {
-            for (final module in edited.promptModules) module.id: module,
+            for (final module in edited.promptModules)
+              if (module.writingStyle == null) module.id: module,
           };
           for (final before in original.promptModules) {
+            if (before.writingStyle != null) continue;
             final after = edits.remove(before.id);
             final latest = merged[before.id];
             if (after == null) {
@@ -3054,11 +3112,25 @@ class OxAppProviders extends ChangeNotifier {
                     ? null
                     : after.description,
                 enabled: after.enabled == before.enabled ? null : after.enabled,
+                tokenBudget: after.tokenBudget == before.tokenBudget
+                    ? null
+                    : after.tokenBudget,
               );
             }
           }
           merged.addAll(edits);
-          modules = List<OxPromptModule>.unmodifiable(merged.values);
+          final oldStyles = OxPromptModule.writingLevels(original.promptModules);
+          final newStyles = OxPromptModule.writingLevels(edited.promptModules);
+          modules = List.unmodifiable(OxPromptModule.withWritingLevels(
+            [
+              ...merged.values,
+              ...current.promptModules.where((module) => module.writingStyle != null),
+            ],
+            {
+              for (final style in OxWritingStyle.values)
+                if (oldStyles[style] != newStyles[style]) style: newStyles[style],
+            },
+          ));
         }
         final disabledTools = Set<String>.of(current.disabledTools)
           ..removeAll(original.disabledTools.difference(edited.disabledTools))
@@ -3169,6 +3241,21 @@ class OxAppProviders extends ChangeNotifier {
       return modules;
     }
 
+    return _changePromptModules(agentId, apply);
+  }
+
+  Future<bool> saveWritingStyles(
+    Map<OxWritingStyle, OxStyleLevel?> changes, {
+    String? agentId,
+  }) => _changePromptModules(
+    agentId,
+    (modules) => OxPromptModule.withWritingLevels(modules, changes),
+  );
+
+  Future<bool> _changePromptModules(
+    String? agentId,
+    List<OxPromptModule>? Function(List<OxPromptModule>) apply,
+  ) {
     return _enqueueConfirmedMutation<bool>(() async {
       if (agentId != null) {
         return _saveAgentLocked(agentId, (agent) {

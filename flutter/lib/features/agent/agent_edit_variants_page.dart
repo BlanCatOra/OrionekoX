@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
@@ -15,13 +16,14 @@ import 'package:orionekox/features/agent_edit/variants/terminal_mono/agent_edit_
 /// 三个变体页各自是完整实现，但此前没有任何路由引用，用户无法进入。
 /// 这里按当前 Agent 的真实字段初始化，保存后写回同一个 Agent。
 class AgentEditVariantsPage extends StatefulWidget {
-  const AgentEditVariantsPage({super.key, this.providers, this.agentId});
+  const AgentEditVariantsPage({super.key, this.providers, this.agentId, this.sourceAvailable});
 
   /// 共享状态；为空时只展示变体，不写回。
   final OxAppProviders? providers;
 
   /// 要编辑的 Agent；为空时使用当前 Agent。
   final String? agentId;
+  final bool Function(OxMemoryRecord)? sourceAvailable;
 
   @override
   State<AgentEditVariantsPage> createState() => _AgentEditVariantsPageState();
@@ -111,6 +113,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
           onTap: () => _open(
             (_) => PaperInkAgentEditPage(
               agent: agent,
+              sourceAvailable: widget.sourceAvailable,
               providers: _providers,
               initialName: name,
               initialRole: role,

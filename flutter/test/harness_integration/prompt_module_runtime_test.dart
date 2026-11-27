@@ -5,10 +5,19 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+class _DatedProviders extends OxAppProviders {
+  _DatedProviders({required super.harnessService});
+  String testDate = '2026-11-27';
+  @override
+  Map<String, String> promptVariablesForAgent(OxAgentSummary agent) =>
+      super.promptVariablesForAgent(agent)..['{{current_date}}'] = testDate;
+}
 
 class _PromptPersistence extends OxPersistenceService {
   _PromptPersistence({required super.filePath});
@@ -95,7 +104,7 @@ void main() {
       }
       await response.close();
     });
-    providers = OxAppProviders(harnessService: harness)..ensureBuiltinTools();
+    providers = _DatedProviders(harnessService: harness)..ensureBuiltinTools();
     providers.updateUserNickname('读者');
     expect(await providers.savePromptModule(module), isTrue);
     runtime = OxChatRuntimeController(
@@ -261,6 +270,122 @@ void main() {
     expect(updatedSystem, isNot(contains(agentModule.content)));
   });
 
+  test('基础提示词和导入的角色卡只展开识别的变量，保留第三方宏和 JSON 示例', () async {
+    const raw =
+        '卡片 {{char}} 与 {{user}}。\n'
+        '缺少工作目录 {{workspace_root}}。第三方 {{vendor}} {{getvar::{{char}}}}。\n'
+        r'保留 \{{char}} 和 \{\{user\}\}。'
+        '\n'
+        '原样 `{{char}}`。\n```txt\n{{user}}\n```\n'
+        '示例 {"meta":{"name":"{{char}}"},"items":["{{user}}"]}。{{"key":"value"}}';
+    const tag = '引用 {{char}}；外部 {{plugin_hint}}。';
+    final plan = OxOperitRoleImporter.parseDocuments([
+      jsonEncode({
+        'spec': 'chara_card_v2',
+        'data': {
+          'extensions': {
+            'operit': {
+              'schema': 'operit_character_card_v1',
+              'character_card': {
+                'id': 'template-reader',
+                'name': '卡片员',
+                'characterSetting': raw,
+                'attachedTags': [
+                  {'id': 'reference', 'name': '引用资料', 'promptContent': tag},
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    expect((await providers.importOperitRoleCards(plan)).added, 1);
+    expect((await providers.importOperitRoleCards(plan)).added, 0);
+    providers.upsertProvider(
+      OxProviderConfig(
+        id: 'local',
+        name: '本机',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        models: const ['catalog'],
+        selectedModel: 'catalog',
+      ),
+    );
+    final imported = providers
+        .resolveAgent(plan.cards.single.id)
+        .copyWith(providerId: 'local');
+    providers.upsertAgent(imported);
+    const own = OxAgentSummary(
+      id: 'editor',
+      name: '作者',
+      providerId: 'local',
+      systemPrompt: raw,
+    );
+    providers.upsertAgent(own);
+    for (final owner in [own, imported]) {
+      runtime.createSession('编辑', agentId: owner.id);
+      await sendAndWait('抄录。');
+      final body = requests['/v1/chat/completions']!.last['messages'] as List;
+      final wire = body.first['content'] as String;
+      final preview = providers.previewSystemPrompt(owner);
+      expect(wire, preview.text);
+      expect(wire, contains('卡片 ${owner.name} 与 读者。'));
+      expect(
+        wire,
+        contains(owner == imported ? '缺少工作目录 {{workspace_root}}。' : '缺少工作目录 。'),
+      );
+      expect(wire, contains('第三方 {{vendor}} {{getvar::{{char}}}}。'));
+      expect(wire, contains('保留 {{char}} 和 {{user}}。'));
+      expect(wire, contains('原样 `{{char}}`。\n```txt\n{{user}}\n```'));
+      expect(
+        wire,
+        contains(
+          '{"meta":{"name":"{{char}}"},"items":["{{user}}"]}。{{"key":"value"}}',
+        ),
+      );
+      expect(
+        preview.notes.join().contains('{{workspace_root}}'),
+        owner != imported,
+      );
+      expect(owner.systemPrompt, raw);
+      if (owner == imported) {
+        expect(wire, contains('引用 卡片员；外部 {{plugin_hint}}。'));
+        expect(owner.promptModules.single.content, tag);
+      }
+    }
+    expect(requests['/v1/chat/completions'], hasLength(2));
+  });
+
+  test('基础人设日期跨日使用同一原生 Harness 会话，更新实际正文', () async {
+    final owner = OxAgentSummary(
+      id: 'dated',
+      name: '编目员',
+      harness: 'generic',
+      harnessEndpoint: 'http://127.0.0.1:${server.port}',
+      harnessAuthType: 'none',
+      systemPrompt: '日期 {{date}}，工作日 {{current_date}}。',
+    );
+    providers.upsertAgent(owner);
+    runtime.createSession('日期', agentId: owner.id);
+    await sendAndWait('首日');
+    (providers as _DatedProviders).testDate = '2026-11-28';
+    await sendAndWait('次日');
+    expect(requests['/v1/sessions'], hasLength(1));
+    expect(
+      requests['/v1/sessions']!.single['system'],
+      contains('日期 2026-11-27，工作日 2026-11-27。'),
+    );
+    final turns = requests['/v1/sessions/oxs_0000000000000001/turns']!;
+    expect(turns, hasLength(2));
+    final text = turns.last['text'] as String;
+    final envelope = jsonDecode(
+      text.substring(text.indexOf('\n') + 1),
+    ) as Map<String, dynamic>;
+    expect(
+      envelope['host_context_update'],
+      contains('日期 2026-11-28，工作日 2026-11-28。'),
+    );
+  });
+
   test('Harness 关闭模块后改用新原生会话，保留聊天记录', () async {
     final agent = OxAgentSummary(
       id: 'role',
@@ -292,9 +417,11 @@ void main() {
     expect(firstSystem, isNot(contains('OX.md')));
     expect(
       firstSystem,
-      matches(RegExp(r'\d{4}-\d{2}-\d{2} zh-CN /work/library \{\{unknown\}\}')),
+      matches(RegExp(r'\d{4}-\d{2}-\d{2} zh-CN /work/library')),
     );
 
+    expect(firstSystem, isNot(contains('{{unknown}}')));
+    expect(providers.previewSystemPrompt(agent).notes.join(), contains('{{unknown}}'));
     expect(await providers.setPromptModuleEnabled(module.id, false), isTrue);
     await sendAndWait('第二批资料');
     final creation = requests['/v1/sessions']!;

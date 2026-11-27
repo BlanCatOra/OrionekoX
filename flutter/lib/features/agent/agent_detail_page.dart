@@ -352,6 +352,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     builder: (_) => AgentEditVariantsPage(
                       providers: providers,
                       agentId: targetAgentId,
+                      sourceAvailable: widget.runtime?.memorySourceAvailable,
                     ),
                   ),
                 ),

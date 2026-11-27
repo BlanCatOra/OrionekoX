@@ -148,6 +148,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
       OxPageRoute<void>(
         builder: (_) => PaperInkAgentEditPage(
           agent: agent,
+          sourceAvailable: widget.runtime?.memorySourceAvailable,
           availableModels: _availableModels(),
           providers: widget.providers,
           onSave: (draft) {
