@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -47,6 +49,27 @@ class MemorySourcePage extends StatefulWidget {
 class _MemorySourcePageState extends State<MemorySourcePage> {
   String? _owner;
   String? _chosenLayer;
+  bool _finding = false;
+  String _query = '';
+  Timer? _debounce;
+
+  void _closeFind() {
+    _debounce?.cancel();
+    _finding = false;
+    _query = widget.query;
+  }
+
+  void _find(String query, {bool immediately = false}) {
+    _debounce?.cancel();
+    void update() {
+      if (_finding && mounted && _query != query) setState(() => _query = query);
+    }
+    if (immediately) {
+      update();
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 180), update);
+    }
+  }
 
   @override
   void initState() {
@@ -59,6 +82,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
   void _bindOwner() {
     _owner = widget.agentId ?? widget.providers?.currentAgentId;
     _chosenLayer = null;
+    _closeFind();
   }
 
   @override
@@ -73,13 +97,15 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
       widget.runtime?.addListener(_onChanged);
     }
     if (widget.providers != oldWidget.providers || widget.agentId != oldWidget.agentId ||
-        widget.memoryId != oldWidget.memoryId || widget.layer != oldWidget.layer) {
+        widget.memoryId != oldWidget.memoryId || widget.layer != oldWidget.layer ||
+        widget.query != oldWidget.query) {
       _bindOwner();
     }
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     widget.providers?.removeListener(_onChanged);
     widget.runtime?.removeListener(_onChanged);
     super.dispose();
@@ -193,6 +219,18 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                       tone: OxBadgeTone.accent,
                     ),
                     const Spacer(),
+                    IconButton(
+                      tooltip: _finding ? '关闭正文查找' : '在正文中查找',
+                      icon: Icon(_finding ? Icons.close_rounded : Icons.search_rounded,
+                          size: 19, color: t.colors.contentSecondary),
+                      onPressed: () => setState(() {
+                        if (_finding) {
+                          _closeFind();
+                        } else {
+                          _finding = true;
+                        }
+                      }),
+                    ),
                     OxCopyFeedbackButton.clipboard(
                       textToCopy: record.content,
                       copiedLabel: '已复制摘录',
@@ -212,6 +250,19 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   ],
                 ),
                 SizedBox(height: sp.sm),
+                if (_finding) ...[
+                  OxTextField(
+                    hint: '查找正文',
+                    semanticLabel: '查找正文',
+                    initialValue: _query,
+                    autofocus: true,
+                    showClearButton: true,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _find,
+                    onSubmitted: (value) => _find(value, immediately: true),
+                  ),
+                  SizedBox(height: sp.sm),
+                ],
                 OxMaterialBevelFrame(
                   backgroundColor: t.colors.surfaceSubtle,
                   borderRadius: 10,
@@ -230,7 +281,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                     ),
                     child: OxMemoryPassage(
                       key: ValueKey((record.agentId, record.id, record.layer)),
-                      text: record.content, query: widget.query,
+                      text: record.content, query: _query, finding: _finding,
                       style: (t.typography.bodyReading ?? t.typography.body)
                           .copyWith(height: 1.55),
                     ),

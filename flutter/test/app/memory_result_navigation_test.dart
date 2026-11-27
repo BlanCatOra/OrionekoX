@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/features/memory/memory_passage.dart';
 import 'package:orionekox/main.dart';
 
@@ -26,7 +28,8 @@ void main() {
       addTearDown(tester.view.reset);
       const query = 'lice42';
       const token = 'Slice42Tag';
-      final text = "开头${'🌙x' * 1201}$token${'z🍊' * 1201}结尾";
+      const other = 'Slice42Appendix';
+      final text = "开头${'🌙x' * 1201}$token${'z🍊' * 1201}$other　结尾";
       providers.memoryStore.upsert(
         OxMemoryRecord(
           agentId: providers.currentAgentId,
@@ -85,6 +88,13 @@ void main() {
         }
 
         Finder arrow(String tip) => find.byTooltip(tip).first;
+        expect(find.text('1 / 2'), findsOneWidget);
+        await press(arrow('下一处匹配'));
+        expect(body(), contains(other));
+        expect(body(), isNot(contains(token)));
+        expect(find.text('2 / 2'), findsOneWidget);
+        await press(arrow('上一处匹配'));
+        expect(body(), focus);
         while (!body().startsWith('开头')) {
           await press(arrow('上一段原文'));
         }
@@ -97,6 +107,19 @@ void main() {
         }
         expect(pages.toString(), text);
         await press(find.text('定位匹配处').first);
+        expect(body(), focus);
+        await press(find.byTooltip('在正文中查找'));
+        final localField = find.byType(EditableText).last;
+        expect(tester.widget<EditableText>(localField).controller.text, query);
+        await tester.enterText(localField, '结尾');
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(body(), contains('结尾'));
+        expect(marked.single.text, '结尾');
+        await tester.enterText(localField, '读者附注');
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('未找到'), findsOneWidget);
+        await press(find.byTooltip('关闭正文查找'));
+        expect(find.text('1 / 2'), findsOneWidget);
         expect(body(), focus);
       }
       await tester.binding.handlePopRoute();
@@ -118,4 +141,40 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+  testWidgets('密集和相隔很远的匹配保留原文位置，更换记录后忽略旧查询', (tester) async {
+    Future<void> show(String text, String query) => tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(home: Scaffold(body: SingleChildScrollView(
+          child: OxMemoryPassage(text: text, query: query, finding: true, style: const TextStyle()),
+        ))),
+      ),
+    );
+    Future<void> awaitCount(String label) async {
+      await tester.runAsync(() async {
+        final deadline = DateTime.now().add(const Duration(seconds: 4));
+        while (find.text(label).evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump();
+        }
+      });
+      expect(find.text(label), findsOneWidget);
+    }
+    final text = "İz 开头 ${'x🌿' * 20000} ${'iz ' * 33}附录";
+    await show(text, 'iz');
+    await awaitCount('1 / 34');
+    Future<void> next() async {
+      await tester.tap(find.byTooltip('下一处匹配'));
+      await tester.pump();
+    }
+    for (var i = 1; i < 34; i++) await next();
+    expect(find.text('34 / 34'), findsOneWidget);
+    expect(find.textContaining('附录', findRichText: true), findsWidgets);
+    expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.keyboard_arrow_down_rounded)).onPressed, isNull);
+    await show(text, 'x');
+    await show('替换后的短记录', '短记录');
+    await awaitCount('1 / 1');
+    expect(find.textContaining('替换后的短记录', findRichText: true), findsWidgets);
+  });
+
 }
