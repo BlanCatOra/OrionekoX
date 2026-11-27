@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -543,6 +544,65 @@ def run():
       await tester.pump();
       expect(tappedUrl, equals('https://orionekox.local/spec'));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('围栏的标记与长度决定闭合位置，代码从同一张卡完整复制', (tester) async {
+      const body = '第一行。\n```\n~~~\n````带文字\n末尾  ';
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      for (final marker in ['````', '~~~~']) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OxEditorialMarkdown(
+                text: '第一段。\n${marker}text\n$body\n $marker$marker \n末班车出发。',
+                theme: _testTheme(),
+              ),
+            ),
+          ),
+        );
+        final copy = find.byType(OxCopyFeedbackButton);
+        expect(copy, findsOneWidget);
+        await tester.widget<OxCopyFeedbackButton>(copy).onCopy();
+        expect(copied, body);
+        expect(find.textContaining('末班车出发。'), findsOneWidget);
+      }
+    });
+
+    testWidgets('内联链接的标签和目标保留成对括号与转义', (tester) async {
+      String? target;
+      const url = 'https://rail.example/guide_(east)/part_(2)/map';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OxEditorialMarkdown(
+              text:
+                  '[站台[东口]]($url)。再看 [图](map_(3) "平面图") 和 '
+                  r'[标记](track_\(x\))，以及 [大图](<image_(wide)> "大图")。',
+              theme: _testTheme(),
+              onTapLink: (v) => target = v,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('站台[东口]'));
+      expect(target, url);
+      await tester.tap(find.text('图'));
+      expect(target, 'map_(3)');
+      await tester.tap(find.text('标记'));
+      expect(target, 'track_(x)');
+      await tester.tap(find.text('大图'));
+      expect(target, 'image_(wide)');
     });
 
     testWidgets('OxToolTimeline 展开明细与 OxStreamingStatusPill 停止回调均零异常', (

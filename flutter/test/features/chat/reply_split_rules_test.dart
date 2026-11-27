@@ -76,6 +76,22 @@ void main() {
       expect(segments.first.availableAt, 800);
     }
   });
+  test('正文切句保留成对行内格式并继续切分其余正文', () {
+    const marks = ['**雨停了。灯也亮了。**', '*风轻了。云散了。*', '~~旧票。已更换。~~'];
+    for (final mode in ['short', 'longform']) {
+      final rules = OxReplyRules.parse(doc({'mode': mode}));
+      final body = '开场。${marks.join(' 接下来。')} 终点。再见。';
+      final parts = rules.schedule(body, 0).map((s) => s.text);
+      expect(parts.join(), body);
+      for (final mark in marks) {
+        expect(parts.any((part) => part.contains(mark)), isTrue, reason: mark);
+      }
+      expect(parts.last, '再见。');
+      final unmatched = rules.schedule('先走。*一颗星。路灯亮。', 0);
+      expect(unmatched.last.text, '路灯亮。');
+    }
+  });
+
   test('段数上限合并、第一段立即显示、间隔按当前段 Unicode 字数计算', () {
     final rules = OxReplyRules.parse(
       doc({

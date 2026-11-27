@@ -10,6 +10,7 @@ import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 Widget wrap(Widget page) => OxMotionScope(
@@ -102,6 +103,45 @@ void main() {
     expect(visible(), ['半句']);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('旧存档分开的强调按原到期时间展示，复制与落盘段保持原文', (tester) async {
+    final later = DateTime.now()
+        .add(const Duration(days: 1))
+        .millisecondsSinceEpoch;
+    final rows = [
+      const OxReplySegment('**雨停。', 0),
+      const OxReplySegment('灯亮。', 0),
+      const OxReplySegment('**晴。*风小。', 0),
+      const OxReplySegment('云散。', 0),
+      const OxReplySegment('* ~~旧票。', 0),
+      const OxReplySegment('换票。', 0),
+      const OxReplySegment('~~\n', 0),
+      OxReplySegment('后话。', later),
+    ];
+    final original = rows.map((r) => r.toJson()).toList();
+    await tester.pumpWidget(
+      wrap(
+        OxScheduledReply(
+          segments: rows,
+          onReveal: () {},
+          buildSegment: (text, _) => Text(text),
+        ),
+      ),
+    );
+    final visible = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((w) => w.data);
+    expect(visible, [
+      '**雨停。**',
+      '**灯亮。**',
+      '晴。*风小。*',
+      '*云散。*',
+      ' ~~旧票。~~',
+      '~~换票。~~',
+    ]);
+    expect(rows.map((r) => r.toJson()), original);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Agent 列表打开对应规则，验证失败保留草稿，放弃后仍继承', (tester) async {

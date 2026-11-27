@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart' show StringCharacters;
+import 'package:ox_chat/ox_markdown_syntax.dart';
 
 typedef _Span = ({int start, int end, bool block});
 typedef _Line = ({int start, int end, String text});
 
-final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
 final _list = RegExp(r'^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+');
 final _quote = RegExp(r'^ {0,3}>');
 final _heading = RegExp(r'^ {0,3}#{1,6}[ \t]+');
@@ -30,7 +30,7 @@ final _emotion = RegExp(
 
 bool _indent(String s) => s.startsWith('    ') || s.startsWith('\t');
 bool _startsBlock(String s) =>
-    _fence.hasMatch(s) ||
+    OxMarkdownFence.open(s) != null ||
     _list.hasMatch(s) ||
     _quote.hasMatch(s) ||
     _heading.hasMatch(s) ||
@@ -55,13 +55,11 @@ List<String> _cells(String line) {
 
 int _blockEnd(List<_Line> lines, int at) {
   final first = lines[at].text;
-  final open = _fence.firstMatch(first);
-  if (open != null && !(open[1]!.startsWith('`') && open[2]!.contains('`'))) {
-    final marker = open[1]!;
-    final close = RegExp('^ {0,3}${marker[0]}{${marker.length},}[ \\t]*\$');
+  final fence = OxMarkdownFence.open(first);
+  if (fence != null) {
     var i = at + 1;
     while (i < lines.length) {
-      if (close.hasMatch(lines[i++].text)) break;
+      if (fence.closes(lines[i++].text)) break;
     }
     return i;
   }
@@ -117,7 +115,7 @@ int _blockEnd(List<_Line> lines, int at) {
 class _MarkdownRanges {
   _MarkdownRanges(this.text);
   final String text;
-  final _labels = <int, int>{}, _destinations = <int, int>{};
+  late final _syntax = OxMarkdownInlineSyntax(text);
   int _lastUnclosedDollar = -1;
 
   bool _escaped(int at) {
@@ -128,69 +126,11 @@ class _MarkdownRanges {
     return (at - i - 1).isOdd;
   }
 
-  int _codeEnd(int start) {
-    var next = start;
-    while (next < text.length && text[next] == '`') {
-      next++;
-    }
-    final length = next - start;
-    while (next < text.length) {
-      final i = text.indexOf('`', next);
-      if (i < 0) break;
-      next = i + 1;
-      while (next < text.length && text[next] == '`') {
-        next++;
-      }
-      if (next - i == length) return next;
-    }
-    return -1;
-  }
-
-  int _pair(int start, String open, String close, Map<int, int> cache) {
-    final known = cache[start];
-    if (known != null) return known;
-    final stack = <int>[];
-    var quote = '';
-    for (var i = start; i < text.length; i++) {
-      final c = text[i];
-      if (c == r'\') {
-        i++;
-        continue;
-      }
-      if (quote.isNotEmpty) {
-        if (c == quote) quote = '';
-        continue;
-      }
-      if (open == '(' &&
-          (c == '"' || c == "'") &&
-          i > start &&
-          _space.hasMatch(text[i - 1])) {
-        quote = c;
-        continue;
-      }
-      if (open == '[' && c == '`') {
-        final end = _codeEnd(i);
-        if (end > i) {
-          i = end - 1;
-          continue;
-        }
-      }
-      if (c == open) stack.add(i);
-      if (c == close && stack.isNotEmpty) {
-        cache[stack.removeLast()] = i + 1;
-        if (stack.isEmpty) return i + 1;
-      }
-    }
-    for (final i in stack) {
-      cache[i] = -1;
-    }
-    return -1;
-  }
-
   int _inline(int i) {
     final c = text[i], n = text.length;
+    if (c == '*' || c == '~') return _syntax.emphasisEnd(i);
     if (c == '`') {
-      final next = _codeEnd(i);
+      final next = _syntax.codeEnd(i);
       return next < 0 ? n : next;
     }
     if (c == r'\' && (text.startsWith(r'\(', i) || text.startsWith(r'\[', i))) {
@@ -223,14 +163,14 @@ class _MarkdownRanges {
       _lastUnclosedDollar = i;
     }
     if (c == '[' || c == '!' && text.startsWith('![', i)) {
-      final end = _pair(c == '!' ? i + 1 : i, '[', ']', _labels);
+      final end = _syntax.labelEnd(c == '!' ? i + 1 : i);
       if (end > 0 && end < n) {
         if (text[end] == '(') {
-          final dest = _pair(end, '(', ')', _destinations);
+          final dest = _syntax.destinationEnd(end);
           return dest < 0 ? n : dest;
         }
         if (text[end] == '[') {
-          final ref = _pair(end, '[', ']', _labels);
+          final ref = _syntax.labelEnd(end);
           if (ref > 0) return ref;
         }
       }
@@ -314,6 +254,47 @@ class _MarkdownRanges {
     }
     return spans;
   }
+}
+
+/// 旧的展示计划可能在强调内部断句。为每个气泡补齐自己的格式标记，
+/// 保留原来的到期时刻、分段原文和消息复制内容。
+List<String> formatScheduledReplyParts(List<String> parts) {
+  final markers = RegExp(r'[*~]');
+  if (parts.where(markers.hasMatch).take(2).length < 2) return parts;
+  final text = parts.join();
+  final formatted = List.of(parts);
+  var index = parts.length - 1;
+  var end = text.length;
+  // 从末端修补，同一个气泡中的其他原文位置仍然有效。
+  for (final span in _MarkdownRanges(text).scan().reversed) {
+    if (span.block || !markers.hasMatch(text[span.start])) continue;
+    while (index > 0 && end - parts[index].length >= span.end) {
+      end -= parts[index--].length;
+    }
+    if (end - parts[index].length <= span.start) continue;
+    final width =
+        text.startsWith('**', span.start) || text.startsWith('~~', span.start)
+        ? 2
+        : 1;
+    final mark = text.substring(span.start, span.start + width);
+    var right = end;
+    for (var i = index; right > span.start; i--) {
+      final left = right - parts[i].length;
+      final first = span.start.clamp(left, right);
+      final last = span.end.clamp(left, right);
+      final content = text.substring(
+        (span.start + width).clamp(first, last),
+        (span.end - width).clamp(first, last),
+      );
+      formatted[i] = formatted[i].replaceRange(
+        first - left,
+        last - left,
+        content.isEmpty ? '' : '$mark$content$mark',
+      );
+      right = left;
+    }
+  }
+  return formatted;
 }
 
 bool _sentence(String s, int i, int limit) {

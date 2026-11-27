@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:orionekox/core/services/chat_features/ox_protected_reply.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 /// 只为当前可见回复的下一段设一次唤醒。重新挂载和回到前台时按原绝对时间补齐。
@@ -23,6 +24,9 @@ class _OxScheduledReplyState extends State<OxScheduledReply>
     with WidgetsBindingObserver {
   Timer? _timer;
   int _visible = 0;
+  List<String> _displayParts() =>
+      formatScheduledReplyParts(widget.segments.map((s) => s.text).toList());
+  late List<String> _parts = _displayParts();
   bool _active = true;
   @override
   void initState() {
@@ -38,6 +42,7 @@ class _OxScheduledReplyState extends State<OxScheduledReply>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.segments != widget.segments) {
       _visible = 0;
+      _parts = _displayParts();
       _schedule();
     }
   }
@@ -90,11 +95,12 @@ class _OxScheduledReplyState extends State<OxScheduledReply>
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       for (var i = 0; i < _visible; i++)
-        Padding(
-          key: ValueKey(i),
-          padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
-          child: widget.buildSegment(widget.segments[i].text, i),
-        ),
+        if (_parts[i].trim().isNotEmpty)
+          Padding(
+            key: ValueKey(i),
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+            child: widget.buildSegment(_parts[i], i),
+          ),
     ],
   );
 }

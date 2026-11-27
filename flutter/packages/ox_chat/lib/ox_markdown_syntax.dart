@@ -1,0 +1,109 @@
+/// Markdown 围栏只有遇到相同字符、长度足够的独占行才会闭合。
+class OxMarkdownFence {
+  OxMarkdownFence._(this._marker, this.info);
+
+  static final _open = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
+  static final _close = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*$');
+  final String _marker;
+  final String info;
+
+  static OxMarkdownFence? open(String line) {
+    final found = _open.firstMatch(line);
+    if (found == null) return null;
+    final marker = found[1]!;
+    final info = found[2]!;
+    if (marker.startsWith('`') && info.contains('`')) return null;
+    return OxMarkdownFence._(marker, info.trim());
+  }
+
+  bool closes(String line) =>
+      _close.firstMatch(line)?[1]?.startsWith(_marker) ?? false;
+}
+
+/// 渲染与切句都从相同的原文位置识别行内标记。返回值是闭合标记之后的位置。
+class OxMarkdownInlineSyntax {
+  OxMarkdownInlineSyntax(this.text);
+
+  final String text;
+  final _labels = <int, int>{}, _destinations = <int, int>{};
+  static final _space = RegExp(r'\s');
+  static final _emphasis = RegExp(
+    r'\*\*[^*\r\n]+\*\*|~~[^~\r\n]+~~|(?<!\*)\*[^*\r\n]+\*(?!\*)',
+  );
+
+  int emphasisEnd(int at) => _emphasis.matchAsPrefix(text, at)?.end ?? -1;
+  int labelEnd(int at) => _pair(at, '[', ']', _labels);
+  int destinationEnd(int at) => _pair(at, '(', ')', _destinations);
+
+  static final _angleTarget = RegExp(r'^<((?:\\.|[^<>\\\r\n])*)>(?:\s|$)');
+  static final _bareTarget = RegExp(r'^(?:\\.|[^\s\\])+');
+  static final _escapedPunctuation = RegExp(r'\\([!-/:-@\[-`{-~])');
+
+  String linkTarget(int open, int end) {
+    final value = text.substring(open + 1, end - 1).trim();
+    final target =
+        _angleTarget.firstMatch(value)?[1] ??
+        _bareTarget.firstMatch(value)?[0] ??
+        '';
+    return target.replaceAllMapped(_escapedPunctuation, (m) => m[1]!);
+  }
+
+  int codeEnd(int start) {
+    var next = start;
+    while (next < text.length && text[next] == '`') {
+      next++;
+    }
+    final length = next - start;
+    while (next < text.length) {
+      final i = text.indexOf('`', next);
+      if (i < 0) break;
+      next = i + 1;
+      while (next < text.length && text[next] == '`') {
+        next++;
+      }
+      if (next - i == length) return next;
+    }
+    return -1;
+  }
+
+  int _pair(int start, String open, String close, Map<int, int> cache) {
+    final known = cache[start];
+    if (known != null) return known;
+    final stack = <int>[];
+    var quote = '';
+    for (var i = start; i < text.length; i++) {
+      final c = text[i];
+      if (c == r'\') {
+        i++;
+        continue;
+      }
+      if (quote.isNotEmpty) {
+        if (c == quote) quote = '';
+        continue;
+      }
+      if (open == '(' &&
+          (c == '"' || c == "'") &&
+          i > start &&
+          _space.hasMatch(text[i - 1])) {
+        quote = c;
+        continue;
+      }
+      if (open == '[' && c == '`') {
+        final end = codeEnd(i);
+        if (end > i) {
+          i = end - 1;
+          continue;
+        }
+      }
+      if (c == open) stack.add(i);
+      if (c == close && stack.isNotEmpty) {
+        cache[stack.removeLast()] = i + 1;
+        if (stack.isEmpty) return i + 1;
+      }
+    }
+    for (final i in stack) {
+      cache[i] = -1;
+    }
+    return -1;
+  }
+}

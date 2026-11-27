@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
 
+import '../ox_markdown_syntax.dart';
 import 'ox_code_diff_view.dart';
 import 'ox_streaming_caret.dart';
 import 'ox_syntax_highlighter.dart';
@@ -98,24 +99,19 @@ class OxEditorialMarkdown extends StatelessWidget {
       }
 
       // 围栏代码块（支持未闭合流式输出）
-      if (trimmed.startsWith('```')) {
-        final lang = trimmed.substring(3).trim();
+      final fence = OxMarkdownFence.open(line);
+      if (fence != null) {
         final buf = <String>[];
         i++;
         while (i < lines.length) {
-          if (lines[i].trim().startsWith('```')) {
+          if (fence.closes(lines[i])) {
             i++;
             break;
           }
           buf.add(lines[i]);
           i++;
         }
-        blocks.add(
-          _MdCodeBlock(
-            language: lang,
-            code: buf.join('\n').trimRight(),
-          ),
-        );
+        blocks.add(_MdCodeBlock(language: fence.info, code: buf.join('\n')));
         continue;
       }
 
@@ -220,7 +216,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         final cur = lines[i];
         final t = cur.trim();
         if (t.isEmpty ||
-            t.startsWith('```') ||
+            OxMarkdownFence.open(cur) != null ||
             t.startsWith('>') ||
             RegExp(r'^(#{1,4})\s+').hasMatch(t) ||
             RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(t) ||
@@ -980,20 +976,39 @@ class OxEditorialMarkdown extends StatelessWidget {
     return Text.rich(TextSpan(style: style, children: children));
   }
 
+  static final _inlineMarkers = RegExp(r'\\.|`+|\*+|~+|\[');
+
   List<InlineSpan> _parseInline(String line, TextStyle style) {
     final spans = <InlineSpan>[];
-    final pattern = RegExp(
-      r'(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\[[^\]]+\]\([^)]+\)|(?<!\*)\*[^*\n]+\*(?!\*))',
-    );
+    final syntax = OxMarkdownInlineSyntax(line);
     var cursor = 0;
 
-    for (final match in pattern.allMatches(line)) {
-      if (match.start > cursor) {
-        spans.add(TextSpan(text: line.substring(cursor, match.start)));
+    for (final mark in _inlineMarkers.allMatches(line)) {
+      final start = mark.start;
+      if (start < cursor) continue;
+      final marker = line[start];
+      var labelEnd = -1;
+      int end;
+      if (marker == '[') {
+        labelEnd = syntax.labelEnd(start);
+        if (labelEnd <= start + 2 ||
+            labelEnd >= line.length ||
+            line[labelEnd] != '(') {
+          continue;
+        }
+        end = syntax.destinationEnd(labelEnd);
+      } else if (marker == '`') {
+        end = syntax.codeEnd(start);
+      } else {
+        end = syntax.emphasisEnd(start);
       }
-      final token = match.group(0)!;
-      if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
-        final code = token.substring(1, token.length - 1);
+      if (end <= start) continue;
+      if (start > cursor) {
+        spans.add(TextSpan(text: line.substring(cursor, start)));
+      }
+      final token = line.substring(start, end);
+      if (marker == '`') {
+        final code = line.substring(mark.end, end - (mark.end - start));
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -1039,10 +1054,9 @@ class OxEditorialMarkdown extends StatelessWidget {
             ),
           ),
         );
-      } else if (token.startsWith('[') && token.contains('](')) {
-        final closeBracket = token.indexOf('](');
-        final label = token.substring(1, closeBracket);
-        final url = token.substring(closeBracket + 2, token.length - 1).trim();
+      } else if (labelEnd >= 0) {
+        final label = line.substring(start + 1, labelEnd - 1);
+        final url = syntax.linkTarget(labelEnd, end);
         final linkStyle = style.copyWith(
           color: theme.accentColor,
           fontWeight: FontWeight.w500,
@@ -1075,7 +1089,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       } else {
         spans.add(TextSpan(text: token));
       }
-      cursor = match.end;
+      cursor = end;
     }
 
     if (cursor < line.length) {
