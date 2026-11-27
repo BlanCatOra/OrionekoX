@@ -3,6 +3,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/cross_platform/native_conversation_reader.dart';
 
 class OxNativeConversationBrowser extends StatefulWidget {
   const OxNativeConversationBrowser({
@@ -25,6 +26,8 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
   String _cwd = '', _next = '', _notice = '';
   OxNativeSessionPreview? _preview;
   bool _loaded = false;
+  bool _reading = false;
+  int? _initialMessage;
 
   @override
   void initState() {
@@ -93,6 +96,13 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
     if (mounted && !call.isCancelled) setState(() => _preview = preview);
   });
 
+  void _read(int? index) {
+    setState(() {
+      _initialMessage = index;
+      _reading = true;
+    });
+  }
+
   Future<void> _adopt(OxNativeSessionPreview preview) => _request((call) async {
     final owner = await widget.chat.acceptNativeConversation(
       widget.agentId,
@@ -126,6 +136,14 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context), p = _preview, busy = _call != null;
+    if (p != null && _reading) {
+      return OxNativeConversationReader(
+        messages: p.messages,
+        cliName: widget.cliName,
+        initialMessage: _initialMessage,
+        onBack: () => setState(() => _reading = false),
+      );
+    }
     return PopScope<String>(
       onPopInvokedWithResult: (popped, _) {
         if (popped) _call?.cancel();
@@ -183,15 +201,21 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               '${p.messages.length} 条消息${p.model.isEmpty ? '' : ' · ${p.model}'}',
               style: t.typography.bodyMuted,
             ),
-            for (final msg in [
-              p.messages.first,
-              if (p.messages.length > 1) p.messages.last,
+            for (final index in [
+              0,
+              if (p.messages.length > 1) p.messages.length - 1,
             ])
               OxListTile(
-                title: msg.isUser ? '用户' : widget.cliName,
-                subtitle: msg.text.characters.take(160).join(),
-                showChevron: false,
+                title: p.messages[index].isUser ? '用户' : widget.cliName,
+                subtitle: p.messages[index].text.characters.take(160).join(),
+                showChevron: true,
+                onTap: busy ? null : () => _read(index),
               ),
+            OxButton(
+              label: '浏览完整对话',
+              tone: OxButtonTone.secondary,
+              onPressed: busy ? null : () => _read(null),
+            ),
             SizedBox(height: t.spacing.md),
             OxButton(label: '接入并打开', onPressed: busy ? null : () => _adopt(p)),
           ],

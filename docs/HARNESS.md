@@ -345,6 +345,8 @@ Ox Host 0.61.25 增加 Codex CLI。让 Host 使用电脑终端的 `CODEX_HOME`�
 
 出现 `native_selection_expired` 或 `native_selection_changed` 时重新列表和选择。选择与分页句柄最长有效十分钟，重启 Host 后重新获取。正文或当前模型在确认前有变化时，`adopt` 会返回 409 `native_preview_changed`。Codex 无法核对原模型设置时返回 409 `native_settings_changed`。CLI 没有可见正文时返回 422 `native_history_empty`。预览最多 512 条消息，正文 UTF-8 合计最多 1 MiB，整个 JSON 回执最多 2 MiB。超限或 Codex 仅返回历史摘要时，Host 返回 422 `native_history_limit`。
 
+在手机的会话预览点「浏览完整对话」，可以按原顺序阅读，或查找某段原文再逐处查看匹配。回到预览后点「接入并打开」继续聊天。
+
 客户端只接收原问与助手可见的纯文本。CLI 没有提供标题、更新时间或当前模型时，对应字符串为空。可见正文中用户或助手写下的路径随原文显示。原生历史没有 Host 的提交序号或完成回执，Host 的 `turn_count` 只计接入后的提交。预览及接入只读取会话，用户发送下一条时才使用普通 `POST /v1/sessions/{id}/turns` 接续。
 
 ### 在另一台设备观看当前回复

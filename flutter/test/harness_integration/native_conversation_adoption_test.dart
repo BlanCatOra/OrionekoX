@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
+import 'package:orionekox/features/cross_platform/native_conversation_reader.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -229,6 +230,50 @@ void main() {
       chat.removeListener(observe);
     }
   }
+
+  testWidgets('接入前从工作目录预览中查找中间消息，按匹配位置阅读原文', (tester) async {
+    final paragraph = '${'山野笔记' * 800} 🧭𠮷桥 第一处\n${'溪边路径' * 700} 🧭𠮷桥 第二处';
+    nativeRows.insert(2, {'role': 'assistant', 'text': paragraph});
+    final preview = (await tester.runAsync(browse))!;
+    final readPaths = List.of(paths);
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: OxNativeConversationReader(
+                messages: preview.messages,
+                cliName: 'AGY',
+                onBack: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '🧭𠮷桥');
+    await tester.pumpAndSettle();
+    expect(find.text('用户 · 2'), findsNothing);
+    await tester.tap(find.text('AGY · 3'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一处匹配'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    final back = find.text('返回消息列表');
+    await tester.ensureVisible(back);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      '🧭𠮷桥',
+    );
+    expect(paths, readPaths);
+    expect(chat.sessions.length, 1);
+    expect(chat.currentDraft, '留在原对话里的草稿');
+  });
 
   testWidgets('已接入的 CLI 会话可直接从设备打开，续聊后保留唯一入口', (tester) async {
     final owner = await tester.runAsync(
