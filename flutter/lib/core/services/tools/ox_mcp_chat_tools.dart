@@ -9,6 +9,15 @@ import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
+Object? _orderedJson(Object? value) {
+  if (value is Map<String, dynamic>) {
+    final keys = value.keys.toList()..sort();
+    return {for (final key in keys) key: _orderedJson(value[key])};
+  }
+  if (value is List) return value.map(_orderedJson).toList();
+  return value;
+}
+
 /// 当前安装已授权的 stdio 连接。每个模型工具名只指向产生清单的进程与声明。
 class OxMcpChatTools {
   OxMcpChatTools(
@@ -31,14 +40,21 @@ class OxMcpChatTools {
     List<String> args,
     Map<String, String> env,
   ) {
-    if (Platform.isAndroid) return _launchUbuntu(command, args, env);
+    if (Platform.isAndroid) {
+      return Process.start(
+        command,
+        args,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+    }
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       return OxMcpProcessService.launchDesktop(command, args, env);
     }
     throw UnsupportedError('此平台无法启动本地 MCP 服务');
   }
 
-  static Future<Process> _launchUbuntu(
+  static Future<OxMcpLaunchCommand> _prepareUbuntu(
     String command,
     List<String> args,
     Map<String, String> env,
@@ -56,11 +72,10 @@ class OxMcpChatTools {
       );
       final argv = (launch!['command'] as List).cast<String>();
       final base = Map<String, String>.from(launch['environment'] as Map);
-      return await Process.start(
-        argv.first,
-        argv.skip(1).toList(),
-        environment: {...base, ...env},
-        includeParentEnvironment: false,
+      return (
+        command: argv.first,
+        arguments: argv.skip(1).toList(),
+        environment: <String, String>{...base, ...env},
       );
     } on PlatformException catch (e) {
       throw StateError(e.message ?? 'Ubuntu 启动失败');
@@ -126,6 +141,7 @@ class OxMcpChatTools {
         arguments: config.arguments,
         environment: config.env,
         launch: _launch,
+        prepare: Platform.isAndroid ? _prepareUbuntu : null,
         onChanged: () {
           if (identical(_sessions[id], created)) onChanged();
         },
@@ -172,9 +188,10 @@ class OxMcpChatTools {
                 jsonEncode([
                   cfg.id,
                   entry.generation,
+                  revision,
                   name,
                   description,
-                  schema,
+                  _orderedJson(schema),
                 ]),
               ),
             )
@@ -276,7 +293,8 @@ class OxMcpCatalog {
         published.remoteName == spec.remoteName &&
         published.description == spec.description &&
         (identical(published.inputSchema, spec.inputSchema) ||
-            jsonEncode(published.inputSchema) == jsonEncode(spec.inputSchema));
+            jsonEncode(_orderedJson(published.inputSchema)) ==
+                jsonEncode(_orderedJson(spec.inputSchema)));
   }
 
   int listRevision = -1;

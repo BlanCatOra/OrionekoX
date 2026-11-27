@@ -2,15 +2,49 @@
 import datetime
 import json
 import os
+import signal
 import sys
 import time
 
 era, journal = sys.argv[1:3]
+settings = sys.argv[3] if len(sys.argv) > 3 else None
+
+
+def settings_value(name, default):
+    if settings and os.path.exists(settings):
+        with open(settings, encoding='utf-8') as data:
+            return json.load(data).get(name, default)
+    return default
+
+
+def reverse_keys(value):
+    if isinstance(value, dict):
+        return {key: reverse_keys(value[key]) for key in reversed(value)}
+    if isinstance(value, list):
+        return [reverse_keys(item) for item in value]
+    return value
+
+
+def advertised_schema():
+    if not settings:
+        return schema
+    value = {**schema, 'allOf': [{'type': 'object', 'title': 'Calendar'}],
+             'examples': [{'date': '2024-01-05'}, {'date': '2024-01-08'}]}
+    mode = settings_value('schema', 'original')
+    if mode == 'reverse_array':
+        value['examples'].reverse()
+    return value if mode == 'original' else reverse_keys(value)
+
+
+if era == 'configured':
+    era = settings_value('protocol', 'legacy')
 modern = '2026-07-28'
 legacy = '2025-11-25'
 list_reads = 0
 initialized = False
 ready = False
+if era == 'finish_cleanup':
+    signal.signal(signal.SIGTERM, lambda *_: None)
 schema = {'type': 'object', 'properties': {'date': {'type': 'string', 'description': 'ISO calendar date'}}, 'required': ['date']}
 for line in sys.stdin:
     req = json.loads(line)
@@ -35,7 +69,7 @@ for line in sys.stdin:
             continue
         if era == 'unsupported':
             error = {'code': -32022, 'message': 'Unsupported protocol version', 'data': {'supported': ['2099-01-01']}}
-        elif era == 'modern':
+        elif era in ('modern', 'finish_cleanup'):
             assert params['_meta']['io.modelcontextprotocol/protocolVersion'] == modern
             result = {'resultType': 'complete', 'supportedVersions': [modern], 'capabilities': {'tools': {}}, '_meta': {'io.modelcontextprotocol/serverInfo': {'name': 'calendar', 'version': '1'}}}
             ready = True
@@ -52,12 +86,14 @@ for line in sys.stdin:
         continue
     elif not ready:
         error = {'code': -32600, 'message': 'Session is not initialized'}
+    elif method == 'tools/list' and era == 'finish_cleanup':
+        result = {'resultType': 'complete', 'tools': []}
     elif method == 'tools/list' and era == 'many_pages':
         number = int(params.get('cursor', 0))
         time.sleep(.03)
         result = {'tools': [{'name': 'page_' + str(number), 'inputSchema': {'type': 'object'}}], 'nextCursor': str(number + 1)}
     elif method == 'tools/list':
-        result = {'tools': [{'name': 'weekday', 'description': '按公历日期查询星期', 'inputSchema': schema}], 'nextCursor': 'more'} if 'cursor' not in params else {'tools': [{'name': 'edition', 'description': '查询版本', 'inputSchema': {'type': 'object', 'properties': {}}}]}
+        result = {'tools': [{'name': 'weekday', 'description': '按公历日期查询星期', 'inputSchema': advertised_schema()}], 'nextCursor': 'more'} if 'cursor' not in params else {'tools': [{'name': 'edition', 'description': '查询版本', 'inputSchema': {'type': 'object', 'properties': {}}}]}
     elif method == 'tools/call':
         if era == 'modern':
             assert params['_meta']['io.modelcontextprotocol/protocolVersion'] == modern
@@ -87,3 +123,7 @@ for line in sys.stdin:
         out = {'jsonrpc': '2.0', 'id': req['id']}
         out.update({'error': error} if error else {'result': result})
         print(json.dumps(out, ensure_ascii=False), flush=True)
+        if era == 'finish_cleanup' and method == 'tools/list':
+            os.close(1)
+            time.sleep(2.5)
+            break

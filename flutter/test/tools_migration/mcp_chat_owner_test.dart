@@ -38,7 +38,12 @@ void main() {
     id: id,
     name: '$id 日历',
     command: 'python3',
-    arguments: [fixture, 'modern', '${root.path}/$id.jsonl'],
+    arguments: [
+      fixture,
+      'modern',
+      '${root.path}/$id.jsonl',
+      '${root.path}/$id.catalog',
+    ],
     env: {'CALENDAR_NAME': id},
     agentIds: {owner},
   );
@@ -151,10 +156,22 @@ void main() {
       expect(events('A').where((e) => e['method'] == 'tools/call'), isEmpty);
       expect(events('B'), isEmpty);
       expect(events('legacy'), isEmpty);
+      File('${root.path}/A.catalog').writeAsStringSync(
+        '{"schema":"reverse_keys"}',
+      );
+      expect(await app.mcpChatTools.connect('A', retry: true), isTrue);
+      final refreshed = app
+          .toolsForAgent(app.activeAgentById('A')!)
+          .singleWhere((tool) => tool.remoteName == 'weekday');
+      expect(
+        jsonEncode(refreshed.inputSchema),
+        isNot(jsonEncode(initial['parameters'])),
+      );
       final resultArrived = replies.stream.first;
       chat.resolveApproval(reply.id, OxApprovalStatus.approved);
       chat.resolveApproval(reply.id, OxApprovalStatus.approved);
       await resultArrived.timeout(const Duration(seconds: 5));
+      expect(refreshed.name, initial['name']);
       final finished = Completer<void>();
       void check() {
         if (chat.messages.last.text == '星期五' && !finished.isCompleted) {

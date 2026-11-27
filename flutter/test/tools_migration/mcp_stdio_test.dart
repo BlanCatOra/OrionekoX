@@ -102,6 +102,99 @@ void main() {
     );
   });
 
+  test('在容器准备期间停用会取消启动，恢复授权后可以正常连接', () async {
+    final entered = Completer<void>(), release = Completer<void>();
+    var launches = 0;
+    final service = OxMcpProcessService(
+      command: 'python3',
+      arguments: [fixture, 'modern', '${directory.path}/prepare'],
+      prepare: (command, arguments, environment) async {
+        if (!entered.isCompleted) entered.complete();
+        await release.future;
+        return (
+          command: command,
+          arguments: arguments,
+          environment: environment,
+        );
+      },
+      launch: (command, arguments, environment) {
+        launches++;
+        return OxMcpProcessService.launchDesktop(
+          command,
+          arguments,
+          environment,
+        );
+      },
+    );
+    addTearDown(service.stop);
+    final first = service.start();
+    await entered.future;
+    await service.stop();
+    release.complete();
+    expect(await first, isFalse);
+    expect(launches, 0);
+    expect(File('${directory.path}/prepare').existsSync(), isFalse);
+    expect(await service.start(), isTrue);
+    expect(launches, 1);
+    expect(journal('prepare').single['method'], 'server/discover');
+  });
+
+  test('停用等待系统已启动的旧进程，并保留同时建立的新连接', () async {
+    final submitted = Completer<Process>(), release = Completer<void>();
+    final service = OxMcpProcessService(
+      command: 'python3',
+      arguments: [fixture, 'modern', '${directory.path}/overlap'],
+      launch: (command, arguments, environment) async {
+        final process = await OxMcpProcessService.launchDesktop(
+          command,
+          arguments,
+          environment,
+        );
+        if (!submitted.isCompleted) {
+          submitted.complete(process);
+          await release.future;
+        }
+        return process;
+      },
+    );
+    addTearDown(service.stop);
+    final starting = service.start();
+    final old = await submitted.future;
+    var stopped = false;
+    final stopping = service.stop().then((_) => stopped = true);
+    expect(await service.start(), isTrue);
+    expect(stopped, isFalse);
+    release.complete();
+    await stopping;
+    expect(await starting, isFalse);
+    await old.exitCode.timeout(const Duration(seconds: 1));
+    expect(service.status, OxMcpProcessStatus.running);
+    expect((await service.listTools()).first['name'], 'weekday');
+    expect(journal('overlap').map((row) => row['pid']).toSet(), hasLength(1));
+  });
+
+  test('收到输出 EOF 后停用会等旧进程退出，旧退出不会覆盖新连接', () async {
+    final service = server('finish_cleanup');
+    expect(await service.start(), isTrue);
+    expect(await service.listTools(), isEmpty);
+    final old = Directory('/proc/${journal('公历').first['pid']}');
+    for (
+      var attempt = 0;
+      attempt < 100 && service.status == OxMcpProcessStatus.running;
+      attempt++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(service.status, OxMcpProcessStatus.crashed);
+    expect(old.existsSync(), isTrue);
+    final stopping = service.stop();
+    expect(await service.start(), isTrue);
+    await stopping;
+    expect(old.existsSync(), isFalse);
+    expect(service.status, OxMcpProcessStatus.running);
+    expect(service.lastExitCode, isNull);
+  }, skip: !Platform.isLinux);
+
   test('超时、停止、跨进程迟到回复、崩溃与双服务器各自结束', () async {
     final a = server('modern', label: '甲'), b = server('legacy', label: '乙');
     await Future.wait([a.start(), b.start()]);

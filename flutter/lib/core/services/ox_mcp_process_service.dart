@@ -10,6 +10,17 @@ typedef OxMcpLauncher = Future<Process> Function(
   Map<String, String> environment,
 );
 
+typedef OxMcpLaunchCommand = ({
+  String command,
+  List<String> arguments,
+  Map<String, String> environment,
+});
+typedef OxMcpPrepare = Future<OxMcpLaunchCommand> Function(
+  String command,
+  List<String> arguments,
+  Map<String, String> environment,
+);
+
 class OxMcpProtocolException implements Exception {
   const OxMcpProtocolException(this.message, {this.code, this.data});
   final String message;
@@ -26,6 +37,7 @@ class OxMcpProcessService {
     this.arguments = const [],
     this.environment = const {},
     OxMcpLauncher? launch,
+    this.prepare,
     this.requestTimeout = const Duration(seconds: 5),
     this.probeTimeout = const Duration(seconds: 2),
     this.onChanged,
@@ -49,6 +61,9 @@ class OxMcpProcessService {
   final List<String> arguments;
   final Map<String, String> environment;
   final OxMcpLauncher _launch;
+  final OxMcpPrepare? prepare;
+  final _opening = <Future<void>>{};
+  final _retiring = <Future<void>>{};
   final Duration requestTimeout, probeTimeout;
   final void Function()? onChanged;
   OxMcpProcessStatus status = OxMcpProcessStatus.stopped;
@@ -99,39 +114,24 @@ class OxMcpProcessService {
   }
 
   Future<bool> _start(int generation) async {
+    // 新的协议握手需要重新读取这次连接的工具声明。
+    catalogRevision++;
     status = OxMcpProcessStatus.starting;
     lastError = null;
     lastExitCode = null;
     onChanged?.call();
     _StdioConnection? connection;
     try {
-      final proc = await _launch(command, arguments, environment);
-      connection = _StdioConnection(proc);
-      if (generation != _generation) {
-        await connection.close();
+      final plan = prepare == null
+          ? (command: command, arguments: arguments, environment: environment)
+          : await prepare!(command, arguments, environment);
+      if (generation != _generation) return false;
+      connection = await _open(generation, plan);
+      if (connection == null ||
+          _connection != connection ||
+          generation != _generation) {
         return false;
       }
-      _connection = connection;
-      proc.exitCode.then((code) {
-        if (generation == _generation) lastExitCode = code;
-      });
-      connection.listen(
-        onListChanged: () {
-          if (_connection == connection) {
-            catalogRevision++;
-            onChanged?.call();
-          }
-        },
-        onEnd: (message, code) {
-          if (_connection != connection || generation != _generation) return;
-          _connection = null;
-          lastExitCode = code ?? lastExitCode;
-          lastError = message;
-          status = OxMcpProcessStatus.crashed;
-          supportsTools = false;
-          onChanged?.call();
-        },
-      );
       final handshake = await _negotiate(connection);
       if (generation != _generation || _connection != connection) return false;
       protocolVersion = handshake.version;
@@ -150,11 +150,65 @@ class OxMcpProcessService {
             : error.toString();
         onChanged?.call();
       }
-      await connection?.close();
+      if (connection != null) await _retire(connection);
       return false;
     } finally {
       if (generation == _generation) _starting = null;
     }
+  }
+
+  Future<_StdioConnection?> _open(
+    int generation,
+    OxMcpLaunchCommand plan,
+  ) async {
+    final settled = Completer<void>();
+    _opening.add(settled.future);
+    try {
+      final process = await _launch(
+        plan.command,
+        plan.arguments,
+        plan.environment,
+      );
+      final link = _StdioConnection(process);
+      if (generation != _generation) {
+        await _retire(link);
+        return null;
+      }
+      _connection = link;
+      process.exitCode.then((code) {
+        if (generation == _generation) lastExitCode = code;
+      });
+      link.listen(
+        onListChanged: () {
+          if (_connection == link) {
+            catalogRevision++;
+            onChanged?.call();
+          }
+        },
+        onEnd: (message, code) {
+          if (_connection != link || generation != _generation) return;
+          _connection = null;
+          lastExitCode = code ?? lastExitCode;
+          lastError = message;
+          status = OxMcpProcessStatus.crashed;
+          supportsTools = false;
+          _retire(link).ignore();
+          onChanged?.call();
+        },
+      );
+      return link;
+    } finally {
+      _opening.remove(settled.future);
+      settled.complete();
+    }
+  }
+
+  Future<void> _retire(_StdioConnection link) {
+    final cleanup = link.close();
+    if (_retiring.add(cleanup)) {
+      cleanup.whenComplete(() => _retiring.remove(cleanup)).ignore();
+    }
+    return cleanup;
   }
 
   Future<({String version, bool tools})> _negotiate(
@@ -295,6 +349,7 @@ class OxMcpProcessService {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     if (!supportsTools) throw const OxMcpProtocolException('该服务器未提供工具能力');
+    final generation = _generation;
     final result = _result(
       await sendRequest(
         'tools/call',
@@ -302,6 +357,7 @@ class OxMcpProcessService {
         timeout: timeout,
       ),
     );
+    if (generation != _generation) throw StateError('MCP 服务已更换');
     final content = result['content'];
     if (content is! List ||
         content.any((block) => block is! Map || block['type'] is! String) ||
@@ -323,15 +379,25 @@ class OxMcpProcessService {
   }
 
   Future<void> stop() async {
-    _generation++;
+    final stopping = ++_generation;
     _starting = null;
     final link = _connection;
     _connection = null;
     status = OxMcpProcessStatus.stopped;
     supportsTools = false;
     protocolVersion = null;
+    if (link != null) _retire(link).ignore();
+    final remaining = [..._opening, ..._retiring];
     onChanged?.call();
-    await link?.close();
+    try {
+      await Future.wait(remaining).timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      if (stopping == _generation) {
+        status = OxMcpProcessStatus.crashed;
+        lastError = '等待 MCP 进程退出超时';
+        onChanged?.call();
+      }
+    }
   }
 
   Future<bool> restart() async {
@@ -371,7 +437,6 @@ class _StdioConnection {
               data = jsonDecode(line);
             } on FormatException {
               end('服务器的标准输出含有无效 JSON', null);
-              process.kill();
               return;
             }
             if (data is! Map<String, dynamic> || data['jsonrpc'] != '2.0') {
@@ -407,11 +472,9 @@ class _StdioConnection {
           },
           onError: (Object _) {
             end('无法读取 MCP 标准输出', null);
-            process.kill();
           },
           onDone: () {
             end('MCP 服务已关闭输出', null);
-            process.kill();
           },
         );
     process.exitCode.then((code) => end('MCP 服务已退出（$code）', code));
@@ -468,7 +531,10 @@ class _StdioConnection {
     _pending.clear();
   }
 
-  Future<void> close() async {
+  Future<void>? _closing;
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     ended = true;
     _failPending('MCP 服务已停止');
     try {
@@ -484,6 +550,7 @@ class _StdioConnection {
       await process.exitCode.timeout(const Duration(milliseconds: 350));
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
+      await process.exitCode.timeout(const Duration(seconds: 1));
     }
   }
 }

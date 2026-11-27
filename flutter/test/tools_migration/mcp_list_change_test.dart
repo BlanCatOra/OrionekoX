@@ -7,6 +7,86 @@ import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 void main() {
+  test('数组换序需新声明，进程重新协商协议前后的批准各自独立', () async {
+    final root = Directory.systemTemp.createTempSync('mcp-catalog-order-');
+    final settings = File('${root.path}/config');
+    final events = File('${root.path}/events');
+    final registry = OxToolRegistry();
+    final config = OxMcpServerConfig(
+      id: 'calendar',
+      name: '日历',
+      command: 'python3',
+      arguments: [
+        File('test/fixtures/mcp/calendar_server.py').absolute.path,
+        'configured',
+        events.path,
+        settings.path,
+      ],
+      agentIds: {'A'},
+      launchGrant: OxMcpServerConfig.newGrant(),
+    );
+    final mcp = OxMcpChatTools(
+      registry,
+      configs: () => [config],
+      onChanged: () {},
+    );
+    addTearDown(() async {
+      await mcp.catalog('calendar')?.process.stop();
+      mcp.dispose();
+      root.deleteSync(recursive: true);
+    });
+    OxToolSpec current() =>
+        registry.tools.singleWhere((tool) => tool.remoteName == 'weekday');
+    Iterable<Map> requests(String method) => events
+        .readAsLinesSync()
+        .map((s) => jsonDecode(s) as Map)
+        .where((v) => v['method'] == method);
+
+    expect(await mcp.connect('calendar'), isTrue);
+    final process = mcp.catalog('calendar')!.process;
+    expect(process.protocolVersion, '2025-11-25');
+    final first = current();
+    settings.writeAsStringSync('{"schema":"reverse_keys"}');
+    expect(await mcp.connect('calendar', retry: true), isTrue);
+    expect(current().name, first.name);
+    expect(
+      jsonEncode(current().inputSchema),
+      isNot(jsonEncode(first.inputSchema)),
+    );
+    expect(mcp.available(first, 'A'), isTrue);
+    settings.writeAsStringSync('{"schema":"reverse_array"}');
+    expect(await mcp.connect('calendar', retry: true), isTrue);
+    final reordered = current();
+    expect(reordered.name, isNot(first.name));
+    expect(
+      reordered.inputSchema['examples'],
+      (first.inputSchema['examples'] as List).reversed.toList(),
+    );
+    await expectLater(mcp.call(first, {}, 'A'), throwsStateError);
+
+    settings.writeAsStringSync(
+      '{"protocol":"modern","schema":"reverse_array"}',
+    );
+    expect(await process.restart(), isTrue);
+    expect(process.protocolVersion, '2026-07-28');
+    expect(mcp.available(reordered, 'A'), isFalse);
+    await expectLater(mcp.call(reordered, {}, 'A'), throwsStateError);
+    expect(requests('tools/call'), isEmpty);
+    expect(await mcp.connect('calendar'), isTrue);
+    expect(current().name, isNot(reordered.name));
+    await expectLater(mcp.call(reordered, {}, 'A'), throwsStateError);
+    expect(
+      (await mcp.call(current(), {'date': '2024-01-05'}, 'A')).content,
+      contains('星期5'),
+    );
+    expect(
+      requests('server/discover').map((r) => r['pid']).toSet(),
+      hasLength(2),
+    );
+    expect(requests('initialize'), hasLength(1));
+    expect(requests('tools/call'), hasLength(1));
+  });
+
   test('工具在执行中更新清单时保留其本次结果，下一次使用新的声明', () async {
     final root = Directory.systemTemp.createTempSync('mcp-list-change-');
     addTearDown(() => root.deleteSync(recursive: true));
