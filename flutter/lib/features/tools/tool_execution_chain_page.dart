@@ -498,6 +498,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     String? action,
     required String success,
     Future<bool> Function(BuildContext)? submit,
+    bool inDesktopLibrary = false,
     OxInstalledOperitPackage? runnable,
     OxInstalledOperitPackage? promptPackage,
   }) async {
@@ -546,11 +547,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
             children: [
               Text(
                 [
+                  if (Theme.of(context).platform == TargetPlatform.linux) package.id,
                   if (package.version.isNotEmpty) package.version,
                   '${package.tools.length} 个工具',
                 ].join(' · '),
                 style: t.typography.bodyMuted,
               ),
+              if (inDesktopLibrary)
+                Text('本机工具包库 · 各 Agent 共用清单', style: t.typography.bodyMuted),
               if (package.environment.isNotEmpty) ...[
                 SizedBox(height: t.spacing.sm),
                 if (runnable != null && tools != null)
@@ -666,14 +670,19 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     OxInstalledOperitPackage installed,
   ) async {
     final providers = widget.providers!;
+    final platform = Theme.of(context).platform;
     final canRun =
-        Theme.of(context).platform == TargetPlatform.android &&
+        platform == TargetPlatform.android &&
         OxOperitChatTools.supports(installed);
     await _showOperitPackage(
       installed.package,
       action: '移除工具包',
+      inDesktopLibrary: platform == TargetPlatform.linux,
       runnable: canRun ? installed : null,
-      promptPackage: installed.filename.toLowerCase().endsWith('.toolpkg') ? installed : null,
+      promptPackage: platform != TargetPlatform.linux &&
+              installed.filename.toLowerCase().endsWith('.toolpkg')
+          ? installed
+          : null,
       success: '已移除工具包',
       submit: (sheetContext) async {
         final confirmed = await OxDialog.confirm(
@@ -812,7 +821,8 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                       OxListTile(
                         title: installed.package.name,
                         trailing: Text(
-                          widget.providers?.operitChatTools?.isEnabled(installed) == true
+                          Theme.of(context).platform != TargetPlatform.linux &&
+                              widget.providers?.operitChatTools?.isEnabled(installed) == true
                               ? '对话已启用'
                               : '已保存',
                           style: t.typography.bodyMuted,

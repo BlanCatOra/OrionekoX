@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' as zip;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
@@ -235,6 +238,9 @@ class OxOperitToolPackageReader {
     String? path,
     Uint8List? archive,
   }) async {
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      return Isolate.run(() => _readDesktopEntries(entries, path, archive));
+    }
     try {
       return await _channel.invokeMapMethod<String, Uint8List>(
             'readOperitToolPackage',
@@ -242,9 +248,63 @@ class OxOperitToolPackageReader {
           ) ??
           const {};
     } on MissingPluginException {
-      throw const FormatException('此设备支持预览独立脚本，ToolPkg 预览可在 Android 上使用');
+      throw const FormatException('此设备支持预览独立脚本，ToolPkg 可在 Android 或 Linux 上预览');
     } on PlatformException catch (error) {
       throw FormatException(error.message ?? '无法读取 ToolPkg');
+    }
+  }
+
+  static Map<String, Uint8List> _readDesktopEntries(
+    List<String> names,
+    String? path,
+    Uint8List? archive,
+  ) {
+    final selected = names.toSet();
+    if (selected.isEmpty || selected.length > 32) {
+      throw const FormatException('工具包子包数量超过上限');
+    }
+    final zip.InputStream input = archive == null
+        ? zip.InputFileStream(path!)
+        : zip.InputMemoryStream(archive);
+    try {
+      if (input.length > OxFilePickerService.maxAttachmentBytes) {
+        throw const FormatException('工具包超过 16 MB');
+      }
+      final directory = zip.ZipDirectory();
+      final documents = <String, Uint8List>{};
+      var count = 0;
+      var remaining = _maxScriptBytes;
+      for (final entry in directory.headers(input, verify: true)) {
+        if (++count > 2048) throw const FormatException('工具包文件数量超过上限');
+        if (!selected.contains(entry.filename)) continue;
+        final file = entry.file;
+        if (documents.containsKey(entry.filename) ||
+            file == null ||
+            (entry.generalPurposeBitFlag & 1) != 0 ||
+            !const {0, 8}.contains(entry.compressionMethod) ||
+            (entry.externalFileAttributes >> 16 & 0xf000) == 0xa000 ||
+            entry.uncompressedSize < 0 ||
+            entry.uncompressedSize > remaining ||
+            file.uncompressedSize != entry.uncompressedSize) {
+          throw const FormatException('工具包包含重复、过大或不支持的清单文件');
+        }
+        file.throwOnError = true;
+        final output = zip.OutputMemoryStream(size: entry.uncompressedSize);
+        file.decompress(output);
+        if (output.length != entry.uncompressedSize) {
+          throw const FormatException('工具包清单文件不完整');
+        }
+        documents[entry.filename] = output.getBytes();
+        remaining -= output.length;
+      }
+      if (directory.filePosition < 0) {
+        throw const FormatException('ToolPkg 压缩包不完整');
+      }
+      return documents;
+    } on zip.ArchiveException {
+      throw const FormatException('无法读取 ToolPkg 压缩包');
+    } finally {
+      input.closeSync();
     }
   }
 
@@ -252,6 +312,9 @@ class OxOperitToolPackageReader {
     try {
       return _decodeObject(source);
     } on FormatException {
+      if (defaultTargetPlatform == TargetPlatform.linux) {
+        throw const FormatException('Linux 预览需要 JSON 格式的清单，HJSON 清单可在 Android 上预览');
+      }
       try {
         final normalized = await _channel.invokeMethod<String>(
           'decodeOperitHjson',

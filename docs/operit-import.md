@@ -71,6 +71,8 @@ Download/Operit2/backup/*.zip
 
 在「设置 → 工具与 MCP → MCP 与技能」选择「预览 Operit 工具包」。打开 `.js`、`.ts` 或 `.toolpkg` 文件，核对工具清单后保存。
 
+Linux 桌面支持预览和保存使用 JSON 声明的独立脚本和 ToolPkg。保存后可在「MCP 与技能」重新打开，查看包 ID、版本和子包工具。工具包保存在本机资料中，各 Agent 共用清单。HJSON 声明、工具试运行和对话预处理可在 Android 上使用。
+
 工具包名称、工具说明和提供给模型的参数说明均支持 Operit2 的 `values` 语言映射。Ox 优先读取中文，缺少中文时使用其他可用译文。升级后，Ox 在首次向模型提供旧工具时从已保存的原始文件补全说明。打开工具包列表也会补全已安装包的说明。
 
 Android 上，已保存的独立 `.js` 工具与 `.toolpkg` 子包工具支持「试运行」和「在对话中启用」。Ox 按 ToolPkg 清单加载子包脚本。工具支持 `async/await`，可通过 `return`、`complete` 或 Promise 返回结果，延迟操作可用 `Tools.System.sleep(seconds)`。通过 API Provider 对话时，模型可以选择已启用的工具，工具按当前授权策略执行，结果随对话发回。替换工具包后可重新启用新版本。
