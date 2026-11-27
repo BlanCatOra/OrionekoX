@@ -192,6 +192,8 @@ class _SessionListPageState extends State<SessionListPage> {
                         : '文件中有 ${doc.rows.length} 条消息',
                     style: theme.typography.bodyMuted,
                   ),
+                  if (doc.previewNote.isNotEmpty)
+                    Text(doc.previewNote, style: theme.typography.bodyMuted),
                   if (doc.operit) ...[
                     Text(
                       '从 Operit 导入文字和署名。附件引用保留在正文中，附件文件与工具执行记录不随对话导入。',

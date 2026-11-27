@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
+part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
 
 typedef OxImportedTranscriptRow = ({
@@ -26,6 +27,7 @@ class OxImportedTranscript {
     this.rows,
     this.digest, {
     this.operit = false,
+    this.previewNote = '',
     this.unavailable = '',
     this.alternatives = 0,
     this.emptyMessages = 0,
@@ -35,6 +37,7 @@ class OxImportedTranscript {
   final List<OxImportedTranscriptRow> rows;
   final String digest;
   final bool operit;
+  final String previewNote;
   final String unavailable;
   final int alternatives;
   final int emptyMessages;
@@ -146,7 +149,18 @@ class OxImportedTranscript {
         ),
       ];
     }
-    return _readOperit(data, bytes);
+    if (data case {'info': Map info, 'messages': List messages}
+        when info['id'] is String && (info['id'] as String).startsWith('ses')) {
+      return [_readOpenCode(info, messages)];
+    }
+    if (data is List ||
+        data is Map &&
+            (data.containsKey('formatVersion') || data.containsKey('chats'))) {
+      return _readOperit(data, bytes);
+    }
+    throw const FormatException(
+      '请选择 OrionekoX、Operit 或 OpenCode 导出的聊天 JSON 文件。',
+    );
   }
 
   // 旧 Ox 文件没有时间戳，0 也是原有的未知时间标记。
