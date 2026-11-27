@@ -2151,6 +2151,232 @@ if prompt == "new-unsettled-step": send("turn_start")
         ctx.exception.close()
 
 
+class TailscalePairingTest(unittest.TestCase):
+    name = "paper.example.test"
+    site = name + ":443"
+    port = 8765
+    address = bridge.ipaddress.ip_address("127.0.0.1")
+    proxy = "http://127.0.0.1:8765"
+
+    def config(self, *, tls_port="443", path="/", proxy=None):
+        site = f"{self.name}:{tls_port}"
+        return {"TCP": {tls_port: {"HTTPS": True}},
+                "Web": {site: {"Handlers": {path: {"Proxy": self.proxy if proxy is None else proxy}}}}}
+
+    def match(self, config):
+        return bridge.tailscale_serve_endpoint(self.name, config, self.address, self.port)
+
+    def test_private_https_uses_current_node_port_and_mount(self):
+        self.assertEqual(self.match(self.config()), "https://" + self.name)
+        config = self.config(tls_port="8443", path="/my ox/工作/", proxy="8765")
+        self.assertEqual(self.match({"Foreground": {"lease": config}}),
+                         "https://" + self.name + ":8443/my%20ox/%E5%B7%A5%E4%BD%9C")
+        self.assertEqual(self.match(self.config(path="/ox:chat")), "https://" + self.name + "/ox:chat")
+        for proxy in ("127.0.0.1:8765", "http://127.0.0.1:8765/"):
+            self.assertEqual(self.match(self.config(proxy=proxy)), "https://" + self.name)
+        config = self.config()
+        config["AllowFunnel"] = {self.site: False, self.name + ":8443": True}
+        config["Web"][self.site]["Handlers"]["/info"] = {"Text": "another page"}
+        self.assertEqual(self.match(config), "https://" + self.name)
+
+    def test_rejects_other_backends_nodes_and_ambiguous_ownership(self):
+        for proxy in ("http://127.0.0.2:8765", "http://127.0.0.1:8766",
+                      "http://127.0.0.1:8765/prefix", "http://127.0.0.1:8765/?q=1",
+                      "https://127.0.0.1:8765", "http://127.0.0.1:8765@elsewhere.test",
+                      "unix:/example/socket"):
+            with self.subTest(proxy=proxy), self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(self.config(proxy=proxy))
+        config = self.config()
+        config["Web"]["other.example.test:443"] = config["Web"].pop(self.site)
+        for invalid in (None, config, {"Services": {"svc:example": self.config()}}):
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(invalid)
+        for handler in ({"HTTP": True}, {"TCPForward": "127.0.0.1:8765"},
+                        {"HTTPS": True, "TCPForward": "127.0.0.1:8765"}):
+            config = self.config()
+            config["TCP"]["443"] = handler
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(config)
+        config = self.config()
+        config["Web"][self.site]["Handlers"]["/second"] = {"Proxy": self.proxy}
+        with self.assertRaisesRegex(ValueError, "多个"):
+            self.match(config)
+        for field in ("Redirect", "Text", "Path"):
+            config = self.config()
+            config["Web"][self.site]["Handlers"]["/"][field] = "example"
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(config)
+
+    def test_applies_foreground_precedence_and_funnel_across_layers(self):
+        for foreground in (False, True):
+            config = self.config()
+            layer = config.setdefault("Foreground", {}).setdefault("lease", {}) if foreground else config
+            layer["AllowFunnel"] = {self.site: True}
+            with self.assertRaisesRegex(ValueError, "Funnel"):
+                self.match(config)
+        config = {"AllowFunnel": {self.site: True}, "Foreground": {"lease": self.config()}}
+        with self.assertRaisesRegex(ValueError, "Funnel"):
+            self.match(config)
+        config["AllowFunnel"] = {self.name.upper() + ".:443": True}
+        with self.assertRaisesRegex(ValueError, "Funnel"):
+            self.match(config)
+        for override in ({"TCP": {"443": {"HTTP": True}}},
+                         {"Web": {self.site: {"Handlers": {"/": {"Path": "/example"}}}}}):
+            config = self.config()
+            config["Foreground"] = {"lease": override}
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(config)
+            config["Foreground"]["second"] = self.config()
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(config)
+
+    def test_specific_api_handlers_hide_the_credentialed_route(self):
+        for mount, conflict in (("/", "/v1/health"), ("/", "/v1/"),
+                                ("/ox/", "/ox/v1/sessions"), ("/ox", "/ox/")):
+            config = self.config(path=mount)
+            config["Web"][self.site]["Handlers"][conflict] = {"Redirect": "https://elsewhere.test/"}
+            with self.subTest(conflict=conflict), self.assertRaisesRegex(ValueError, "未找到"):
+                self.match(config)
+
+    def test_localhost_alias_only_when_it_points_unambiguously_to_the_host(self):
+        ipv4 = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 8765))
+        ipv6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 8765, 0, 0))
+        remote = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 8765))
+        config = self.config(proxy="http://localhost:8765")
+        with (mock.patch.object(socket, "getaddrinfo", return_value=[ipv4, ipv6]),
+              mock.patch.object(socket, "create_connection", side_effect=ConnectionRefusedError)):
+            self.assertEqual(self.match(config), "https://" + self.name)
+        with (mock.patch.object(socket, "getaddrinfo", return_value=[ipv4, ipv6]),
+              mock.patch.object(socket, "create_connection"),
+              self.assertRaisesRegex(ValueError, "未找到")):
+            self.match(config)
+        with (mock.patch.object(socket, "getaddrinfo", return_value=[ipv4, remote]),
+              mock.patch.object(socket, "create_connection") as connect,
+              self.assertRaisesRegex(ValueError, "未找到")):
+            self.match(config)
+        connect.assert_not_called()
+
+    def test_local_probe_sends_no_credentials_and_does_not_follow_redirects(self):
+        requests = []
+
+        class OtherServer(bridge.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get("Authorization")))
+                self.send_response(302)
+                self.send_header("Location", "/unexpected")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        with bridge.ThreadingHTTPServer(("127.0.0.1", 0), OtherServer) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            port = server.server_port
+            state = {"BackendState": "Running", "Self": {"DNSName": self.name + "."}}
+            try:
+                with mock.patch.object(shutil, "which", return_value="fixture"), mock.patch.object(
+                        bridge, "tailscale_status_json", side_effect=[(0, state), (0, self.config(proxy=str(port)))]):
+                    with self.assertRaisesRegex(ValueError, "鉴权响应"):
+                        bridge.tailscale_pairing_address("127.0.0.1", port)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(requests, [("/v1/health", None)])
+
+    def test_missing_client_and_malformed_serve_state_withhold_address(self):
+        with mock.patch.object(shutil, "which", return_value=None), self.assertRaisesRegex(ValueError, "tailscale"):
+            bridge.tailscale_pairing_address("127.0.0.1", self.port)
+        for config in ({"Foreground": {"lease": None}}, {"AllowFunnel": []}):
+            with self.assertRaisesRegex(ValueError, "格式"):
+                self.match(config)
+        for name in ("", "example.test@another.test", "127.0.0.1", "../example.test"):
+            with self.assertRaisesRegex(ValueError, "DNS"):
+                bridge.tailscale_node({"BackendState": "Running", "Self": {"DNSName": name}}, 0)
+
+    def test_cli_from_running_host_outputs_address_or_explicit_existing_code(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            directory = Path(tmp)
+            program = directory / "status_fixture.py"
+            program.write_text(
+                "import json, os, sys\nfrom pathlib import Path\n"
+                "assert 'OX_BRIDGE_TOKEN' not in os.environ\n"
+                "root = Path(__file__).parent\n"
+                "cmd = ' '.join(sys.argv[1:])\n"
+                "with (root / 'calls').open('a') as f: print(cmd, file=f)\n"
+                "print('fixture-private-diagnostic', file=sys.stderr)\n"
+                "if cmd == 'status --json --peers=false': name = 'node'\n"
+                "elif cmd == 'serve status --json': name = 'serve'\n"
+                "else: sys.exit(9)\n"
+                "print((root / name).read_text())\n", encoding="utf-8")
+            if os.name == "nt":
+                (directory / "tailscale.cmd").write_text(f'@"{sys.executable}" "%~dp0status_fixture.py" %*\n')
+            else:
+                cli = directory / "tailscale"
+                cli.write_text(f"#!{sys.executable}\n" + program.read_text())
+                cli.chmod(0o700)
+            token = "fixture-pairing-token"
+            token_file = directory / "token"
+            command = [sys.executable, str(ROOT / "ox-harness-bridge.py")]
+            env = {**os.environ, "HOME": tmp, "USERPROFILE": tmp, "PATH": tmp, "OX_BRIDGE_TOKEN": ""}
+            host = cleanup.enter_context(subprocess.Popen(
+                command + ["--port", "0", "--workdir", tmp, "--state-dir", str(directory / "state"),
+                           "--token", token, "--announce-stdio", "--stop-on-stdin-eof"],
+                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+            cleanup.callback(host.kill)
+            port = json.loads(host.stdout.readline())["port"]
+            node = {"BackendState": "Running", "Self": {"DNSName": self.name + ".", "Online": True}}
+            (directory / "node").write_text(json.dumps(node))
+            (directory / "serve").write_text(json.dumps(self.config(proxy=f"http://127.0.0.1:{port}")))
+            calls = directory / "calls"
+            reads = ["status --json --peers=false", "serve status --json"]
+
+            def run(*args, **overrides):
+                result = subprocess.run(command + ["--port", str(port), "--token-file", str(token_file), *args],
+                                        env={**env, **overrides}, capture_output=True, text=True, timeout=15)
+                self.assertNotIn(token, result.stderr)
+                self.assertNotIn(self.name, result.stderr)
+                self.assertNotIn("fixture-private-diagnostic", result.stderr)
+                return result
+
+            result = run("--tailscale-address", OX_BRIDGE_TOKEN=token)
+            self.assertEqual((result.returncode, result.stdout.splitlines()), (0, ["https://" + self.name]))
+            self.assertEqual(calls.read_text().splitlines(), reads)
+            missing = run("--connection-code", "tailscale")
+            self.assertEqual((missing.returncode, missing.stdout), (2, ""))
+            self.assertFalse(token_file.exists())
+            token_file.write_text(token)
+            paired = run("--connection-code", "tailscale")
+            self.assertEqual(paired.returncode, 0, paired.stderr)
+            self.assertTrue(paired.stdout.startswith("oxh1:"))
+            encoded = paired.stdout.strip()[5:]
+            self.assertEqual(json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))),
+                             {"endpoint": "https://" + self.name, "token": token})
+            self.assertEqual(calls.read_text().splitlines(), reads * 3)
+            for data, message in (({"BackendState": "NeedsLogin"}, "登录"),
+                                  ({"BackendState": "Stopped"}, "尚未连接"),
+                                  ({**node, "Self": {"Online": False}}, "未在线")):
+                (directory / "node").write_text(json.dumps(data))
+                result = run("--connection-code", "tailscale")
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn(message, result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), reads * 3 + [reads[0]] * 3)
+            (directory / "node").write_text(json.dumps(node))
+            (directory / "serve").write_text("null")
+            for args, message in ((["--connection-code", "tailscale"], "私有 HTTPS"),
+                                  (["--tailscale-address", "--host", "0.0.0.0"], "回环"),
+                                  (["--tailscale-address", "--print-token"], "--print-token")):
+                result = run(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn(message, result.stderr)
+            host.stdin.close()
+            self.assertEqual(host.wait(timeout=8), 0)
+            (directory / "serve").write_text(json.dumps(self.config(proxy=str(port))))
+            stopped = run("--connection-code", "tailscale")
+            self.assertEqual((stopped.returncode, stopped.stdout), (2, ""))
+            self.assertIn("Ox Host", stopped.stderr)
+
+
 class LanDiscoveryTest(unittest.TestCase):
     def test_default_and_interface_selection(self):
         default = bridge.parse_args([])

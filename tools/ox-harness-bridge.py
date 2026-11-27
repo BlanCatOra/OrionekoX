@@ -3513,6 +3513,179 @@ def connection_code(endpoint: str, token: str) -> str:
     return "oxh1:" + base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
 
 
+def tailscale_status_json(binary, *command):
+    failure = "无法读取 Tailscale 状态。请检查本机服务和 CLI 的状态读取权限。"
+    limit = 2 * 1024 * 1024
+    env = {key: os.environ[key] for key in os.environ if key != "OX_BRIDGE_TOKEN"}
+    try:
+        with subprocess.Popen([binary, *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=env) as process:
+            timer = threading.Timer(5, process.kill)
+            timer.start()
+            try:
+                data = process.stdout.read(limit + 1)
+                if len(data) > limit:
+                    raise ValueError("Tailscale 状态过大，无法核对映射。")
+                code = process.wait()
+            finally:
+                timer.cancel()
+                if process.poll() is None:
+                    process.kill()
+        return code, json.loads(data)
+    except (OSError, json.JSONDecodeError, UnicodeError, RecursionError):
+        raise ValueError(failure) from None
+
+
+def tailscale_node(status, code):
+    if isinstance(status, dict) and status.get("BackendState") in ("NeedsLogin", "NeedsMachineAuth"):
+        raise ValueError("Tailscale 设备尚未登录或获准加入 tailnet。")
+    if code or not isinstance(status, dict) or status.get("BackendState") != "Running":
+        raise ValueError("本机 Tailscale 尚未连接。请检查设备状态。")
+    node = status.get("Self")
+    if not isinstance(node, dict) or node.get("Online", True) is not True:
+        raise ValueError("本机 Tailscale 设备未在线。")
+    name = node.get("DNSName")
+    name = name.removesuffix(".").lower() if isinstance(name, str) else ""
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if (len(name) > 253 or not re.fullmatch(rf"{label}(?:\.{label})+", name)
+            or name.rsplit(".", 1)[-1].isdigit()):
+        raise ValueError("Tailscale 未提供本机的有效 DNS 名称。")
+    return name
+
+
+def localhost_targets(address, port):
+    # A localhost proxy can reach another listener on the other loopback family.
+    try:
+        records = socket.getaddrinfo("localhost", port, type=socket.SOCK_STREAM)
+        addresses = {ipaddress.ip_address(record[4][0]) for record in records}
+        if address not in addresses or not all(ip.is_loopback for ip in addresses):
+            return False
+        for other in addresses - {address}:
+            try:
+                with socket.create_connection((str(other), port), timeout=1):
+                    return False
+            except ConnectionRefusedError:
+                pass
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def tailscale_serve_endpoint(name, config, address, port):
+    invalid = "Tailscale Serve 状态格式无效，无法核对私有映射。"
+
+    def mapping(value):
+        if not isinstance(value, dict):
+            raise ValueError(invalid)
+        return value
+
+    config = mapping({} if config is None else config)
+    layers = [config, *mapping(config.get("Foreground", {})).values()]
+    for layer in layers:
+        for field in ("TCP", "Web", "AllowFunnel"):
+            mapping(mapping(layer).get(field, {}))
+
+    def effective(field, key):
+        # Serve resolves TCP and Web independently, preferring foreground entries.
+        front = [layer[field][key] for layer in layers[1:] if key in layer.get(field, {})]
+        if not front:
+            return config.get(field, {}).get(key)
+        if all(entry == front[0] for entry in front):
+            return front[0]
+        return None
+
+    host = f"[{address}]" if address.version == 6 else str(address)
+    direct = {f"{scheme}{host}:{port}{slash}" for scheme in ("", "http://") for slash in ("", "/")}
+    if host == "127.0.0.1":
+        direct.add(str(port))
+    localhost = {f"{scheme}localhost:{port}{slash}" for scheme in ("", "http://") for slash in ("", "/")}
+    local_alias = None
+    candidates = set()
+    public = False
+    ports = {key for layer in layers for key in layer.get("TCP", {})}
+    for key in ports:
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", key) or int(key) > 65535:
+            continue
+        site = f"{name}:{key}"
+        tcp, web = effective("TCP", key), effective("Web", site)
+        if (not isinstance(tcp, dict) or tcp.get("HTTPS") is not True
+                or any(tcp.get(k) for k in ("HTTP", "TCPForward", "TerminateTLS"))
+                or not isinstance(web, dict)):
+            continue
+        handlers = mapping(web.get("Handlers", {}))
+        # Serve gives a more specific mount priority. It would receive the Bearer token.
+        mounts, shadowed = set(), set()
+        for route in handlers:
+            base = route.rstrip("/")
+            if base in mounts:
+                shadowed.add(base)
+            mounts.add(base)
+            shadowed.update(route[:part.start()] for part in re.finditer(r"/v1(?=/|$)", route))
+        same_site = {site, f"{name}.:{key}"}
+        funnel = any(allowed is not False and target.lower() in same_site for layer in layers
+                     for target, allowed in layer.get("AllowFunnel", {}).items())
+        for mount, handler in handlers.items():
+            if (not isinstance(handler, dict) or not mount.startswith("/") or "//" in mount
+                    or any(part in (".", "..") for part in mount.split("/"))
+                    or not mount.isprintable() or "\\" in mount
+                    or mount.rstrip("/") in shadowed
+                    or any(handler.get(k) for k in ("Path", "Text", "Redirect"))):
+                continue
+            proxy = handler.get("Proxy")
+            if not isinstance(proxy, str):
+                continue
+            if proxy in localhost:
+                if local_alias is None:
+                    local_alias = localhost_targets(address, port)
+                if not local_alias:
+                    continue
+            elif proxy not in direct:
+                continue
+            if funnel:
+                public = True
+                continue
+            authority = name if key == "443" else site
+            endpoint = "https://" + authority + urllib.parse.quote(mount.rstrip("/"), safe="/$&+,:;=@")
+            if len(endpoint) <= 2048:
+                candidates.add(endpoint)
+    if len(candidates) > 1:
+        raise ValueError("有多个符合条件的 HTTPS 映射。请核对地址后用 --connection-code URL 选择。")
+    if not candidates:
+        if public:
+            raise ValueError("匹配的 HTTPS 映射已开启 Funnel。请使用仅限 tailnet 的 Serve 地址。")
+        raise ValueError("未找到指向此 Host 的私有 HTTPS Serve 映射。请核对 --port 和现有映射。")
+    return candidates.pop()
+
+
+def tailscale_pairing_address(host, port):
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is None or not address.is_loopback or not 1 <= port <= 65535:
+        raise ValueError("请用 --host 和 --port 指定本机 Ox Host 的回环 IP 和监听端口。")
+    binary = shutil.which("tailscale")
+    if not binary:
+        raise ValueError("未找到 tailscale 命令。请检查本机 Tailscale CLI。")
+    code, status = tailscale_status_json(binary, "status", "--json", "--peers=false")
+    name = tailscale_node(status, code)
+    code, config = tailscale_status_json(binary, "serve", "status", "--json")
+    if code:
+        raise ValueError("无法读取 Tailscale Serve 配置。请检查 CLI 版本和读取权限。")
+    endpoint = tailscale_serve_endpoint(name, config, address, port)
+    try:
+        with closing(http.client.HTTPConnection(str(address), port, timeout=2)) as connection:
+            connection.request("GET", "/v1/health", headers={"Connection": "close"})
+            with connection.getresponse() as response:
+                if response.status == 401 and response.getheader("Server", "").startswith("OrionekoXHarnessBridge/"):
+                    body = response.read(1025)
+                    if len(body) <= 1024 and json.loads(body) == {"ok": False, "error": "unauthorized"}:
+                        return endpoint
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        pass
+    raise ValueError("该回环端口未返回 Ox Host 的鉴权响应。请检查 Host 是否已启动及 --port。")
+
+
 def terminal_text(value):
     return "".join(char for char in value if char in "\n\t" or char.isprintable())
 
@@ -4434,9 +4607,11 @@ def parse_args(argv=None):
                         help="enable the deterministic fake harness (tests only)")
     parser.add_argument("--print-token", action="store_true",
                         help="print the resolved token to stdout and exit")
-    parser.add_argument("--connection-code", metavar="URL",
-                        help="print a connection code for the phone and exit")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--connection-code", metavar="URL|tailscale",
+                      help="print a phone connection code containing the token; tailscale checks existing private Serve mappings")
+    mode.add_argument("--tailscale-address", action="store_true",
+                      help="print the private HTTPS address of this loopback Host from existing Tailscale Serve settings")
     mode.add_argument("--chat", metavar="URL", help="send a prompt through the host or chat interactively")
     parser.add_argument("--harness", choices=[name for name in HARNESSES if name != "generic"], help="backend for a new terminal chat")
     parser.add_argument("--resume", metavar="SESSION", help="continue a host session with --chat")
@@ -4455,6 +4630,9 @@ def parse_args(argv=None):
                         help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    if (args.tailscale_address or args.connection_code == "tailscale") and (
+            args.print_token or args.advertise_lan or args.opencode_acp):
+        parser.error("Tailscale address lookup cannot be combined with --print-token, --advertise-lan or --opencode-acp")
     if args.advertise_lan:
         try:
             address = ipaddress.IPv4Address(args.host)
@@ -4514,6 +4692,23 @@ def main(argv=None) -> int:
         except (ValueError, OSError, EOFError, http.client.HTTPException) as exc:
             log(str(exc))
             return 2
+    if args.tailscale_address or args.connection_code == "tailscale":
+        try:
+            endpoint = tailscale_pairing_address(args.host, args.port)
+            if args.tailscale_address:
+                print(endpoint)
+            else:
+                try:
+                    code = connection_code(endpoint, load_token(args, create=False))
+                except (OSError, ValueError):
+                    raise ValueError("无法读取有效的 Host 令牌。请指定启动时使用的 --token-file。") from None
+                print(code)
+            return 0
+        except ValueError as exc:
+            log(str(exc))
+            return 2
+        except KeyboardInterrupt:
+            return 130
     if args.connection_code:
         try:
             print(connection_code(args.connection_code, load_token(args)))

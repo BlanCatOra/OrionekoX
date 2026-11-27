@@ -145,7 +145,13 @@ python3 tools/ox-harness-bridge.py \
 python3 tools/ox-harness-bridge.py --print-token
 ```
 
-- **Tailscale**。手机和电脑连接到同一个 tailnet，在电脑运行 `tailscale serve 8765`。在 Ox 选择「远端主机」，填写命令输出的 HTTPS 地址和桥接令牌。[Tailscale Serve 文档](https://tailscale.com/docs/features/tailscale-serve)
+- **Tailscale**。手机和电脑需连接同一个 tailnet。先在电脑上将 Tailscale Serve 的私有 HTTPS 地址指向桥接，例如用 `tailscale serve 8765` 发布默认端口。已有映射时，在另一终端运行以下命令查看地址。桥接使用其他端口时，请加上对应的 `--port`。在 Ox 选择「远端主机」，填入地址和桥接令牌。[Tailscale Serve 文档](https://tailscale.com/docs/features/tailscale-serve)
+
+  ```bash
+  python3 tools/ox-harness-bridge.py --tailscale-address
+  ```
+
+  如需把地址和现有令牌一起粘贴到手机，使用 `python3 tools/ox-harness-bridge.py --connection-code tailscale`。两条命令均只读取本机 Tailscale 状态，核对回环端口上的 Ox Host。已开启 Funnel 的地址或被其他处理程序接管的 Ox API 路径无法生成私有配对地址。
 - **局域网**。启动桥接时用 `--host` 指定电脑在可信局域网里的 IP。在 Ox 选择「远端主机」，填写电脑的地址、端口和桥接令牌。
 
 也可以在电脑生成连接码。将命令中的 URL 换成手机访问的桥接地址。
