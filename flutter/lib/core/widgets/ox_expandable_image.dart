@@ -16,6 +16,8 @@ class OxExpandableImage extends StatelessWidget {
     super.key,
     required this.title,
     this.imagePath,
+    this.imageProvider,
+    this.fullscreenImageProvider,
     this.subtitle,
     this.thumbnailBuilder,
     this.width = 136.0,
@@ -25,6 +27,12 @@ class OxExpandableImage extends StatelessWidget {
 
   final String title;
   final String? imagePath;
+
+  /// 调用方提供的预览图，可指定解码尺寸。
+  final ImageProvider<Object>? imageProvider;
+
+  /// 全屏按需加载的清晰版本，加载时继续显示已有预览。
+  final ImageProvider<Object>? fullscreenImageProvider;
   final String? subtitle;
   final WidgetBuilder? thumbnailBuilder;
   final double width;
@@ -185,15 +193,24 @@ class OxExpandableImage extends StatelessWidget {
 
   Widget _buildPreviewVisual(BuildContext context, {required bool fullscreen}) {
     final t = OxThemeScope.of(context);
-
-    if (_hasRealFile) {
-      return Image(
-        image: oxLocalImageProvider(imagePath!.trim()),
-        fit: fullscreen ? BoxFit.contain : BoxFit.cover,
-        errorBuilder: (_, _, _) => _buildFallbackCanvas(t, fullscreen),
-      );
-    }
-    return _buildFallbackCanvas(t, fullscreen);
+    final source =
+        imageProvider ??
+        (_hasRealFile ? oxLocalImageProvider(imagePath!.trim()) : null);
+    final preview = source == null
+        ? _buildFallbackCanvas(t, fullscreen)
+        : Image(
+            image: source,
+            fit: fullscreen ? BoxFit.contain : BoxFit.cover,
+            errorBuilder: (_, _, _) => _buildFallbackCanvas(t, fullscreen),
+          );
+    final detail = fullscreen ? fullscreenImageProvider : null;
+    if (detail == null) return preview;
+    return Image(
+      image: detail,
+      fit: BoxFit.contain,
+      frameBuilder: (_, child, frame, _) => frame == null ? preview : child,
+      errorBuilder: (_, _, _) => preview,
+    );
   }
 
   Widget _buildFallbackCanvas(OxThemeTokens t, bool fullscreen) {

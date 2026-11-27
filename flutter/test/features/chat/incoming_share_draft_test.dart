@@ -672,7 +672,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('问屏预览实际图片，取消释放副本，确认只追加到助手绑定会话的草稿', (tester) async {
+  testWidgets('问屏原位放大并回到已选会话，取消释放副本，确认仅加入草稿', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 640);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -696,6 +696,64 @@ void main() {
     expect(_shareControl('书桌笔记'), findsOneWidget);
     expect(runtime.activeSessionId, 'field');
     expect(runtime.draftAttachmentCount('desk'), 0);
+    await _tapShareControl(tester, '书桌笔记');
+    await tester.tap(find.text('山野笔记').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_screenshotPreview);
+    final sourceRect = tester.getRect(_screenshotPreview);
+    await tester.tap(_screenshotPreview);
+    await tester.pump();
+    final viewer = find.byType(InteractiveViewer);
+    expect(tester.getRect(viewer), sourceRect);
+    await tester.pumpAndSettle();
+    final detail = find.descendant(of: viewer, matching: find.byType(RawImage));
+    await _pumpUntil(
+      tester,
+      () => tester.widget<RawImage>(detail).image?.height == 1920,
+    );
+    final detailPixels = tester.widget<RawImage>(detail).image!;
+    expect(detailPixels.height, 1920);
+    expect(
+      detailPixels.width / detailPixels.height,
+      closeTo(1080 / 2400, 0.001),
+    );
+    final sizeBeforeZoom = tester.getRect(detail).size;
+    final center = tester.getCenter(viewer);
+    final left = await tester.startGesture(center - const Offset(32, 0));
+    final right = await tester.startGesture(center + const Offset(32, 0));
+    await left.moveBy(const Offset(-70, 0));
+    await right.moveBy(const Offset(70, 0));
+    await tester.pump();
+    expect(
+      tester.getRect(detail).height,
+      greaterThan(sizeBeforeZoom.height * 1.2),
+    );
+    await left.up();
+    await right.up();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(viewer, findsNothing);
+    expect(tester.getRect(_screenshotPreview), sourceRect);
+    expect(_shareControl('山野笔记'), findsOneWidget);
+    expect(runtime.currentDraft, '山野旧稿');
+    expect(runtime.draftAttachmentCount('field'), 0);
+    expect(incoming.finished, isEmpty);
+    expect(canceled.existsSync(), isTrue);
+    await tester.tap(_screenshotPreview);
+    await tester.pumpAndSettle();
+    expect(viewer, findsOneWidget);
+    final close = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.button == true &&
+          widget.properties.label == '关闭全屏预览',
+    );
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(viewer, findsNothing);
+    expect(_shareControl('山野笔记'), findsOneWidget);
+    expect(incoming.finished, isEmpty);
     await _tapShareControl(tester, '取消');
     expect(canceled.existsSync(), isFalse);
     expect(runtime.savedDraftOf('desk'), '书桌旧稿');

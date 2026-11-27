@@ -231,6 +231,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   String? _error;
   late bool _readable;
   ResizeImage? _screenPreview;
+  ResizeImage? _screenZoom;
   bool? _screenReady;
   bool _done = false;
   bool _openChat = true;
@@ -285,10 +286,17 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
     super.didChangeDependencies();
     final screenshot = widget.share._screenshot;
     if (_screenPreview != null || screenshot == null || !_readable) return;
+    final file = FileImage(File(screenshot.path));
     final preview = ResizeImage(
-      FileImage(File(screenshot.path)),
+      file,
       width: 1024,
       height: 1024,
+      policy: ResizeImagePolicy.fit,
+    );
+    _screenZoom = ResizeImage(
+      file,
+      width: 1920,
+      height: 1920,
       policy: ResizeImagePolicy.fit,
     );
     _screenPreview = preview;
@@ -308,6 +316,7 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
   @override
   void dispose() {
     unawaited(_screenPreview?.evict());
+    unawaited(_screenZoom?.evict());
     super.dispose();
   }
 
@@ -371,6 +380,24 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
         )
       : _buildReview(context);
 
+  Widget _screenThumbnail(BuildContext context) {
+    final theme = OxThemeScope.of(context);
+    return ClipRRect(
+      borderRadius: theme.radius.controlBorderRadius,
+      child: ColoredBox(
+        color: theme.colors.surfaceSubtle,
+        child: Image(
+          image: _screenPreview!,
+          width: double.infinity,
+          height: (MediaQuery.sizeOf(context).height * 0.32).clamp(80.0, 256.0),
+          fit: BoxFit.contain,
+          semanticLabel: '屏幕截图',
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
+
   Widget _buildReview(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final share = widget.share;
@@ -404,23 +431,15 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
             overflow: TextOverflow.ellipsis,
           ),
         if (share.isAssistantScreen && content)
-          ClipRRect(
-            borderRadius: theme.radius.controlBorderRadius,
-            child: ColoredBox(
-              color: theme.colors.surfaceSubtle,
-              child: Image(
-                image: _screenPreview!,
-                width: double.infinity,
-                height: (MediaQuery.sizeOf(context).height * 0.32).clamp(
-                  80.0,
-                  256.0,
-                ),
-                fit: BoxFit.contain,
-                semanticLabel: '屏幕截图',
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            ),
-          ),
+          if (_screenReady == true)
+            OxExpandableImage(
+              title: '屏幕截图',
+              imageProvider: _screenPreview,
+              fullscreenImageProvider: _screenZoom,
+              thumbnailBuilder: _screenThumbnail,
+            )
+          else
+            _screenThumbnail(context),
         if (!share.isAssistantScreen && _readable)
           for (final attachment in share.attachments)
             OxListTile(
