@@ -36,6 +36,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var pendingOperitRoles = false
     private var pendingDocument: String? = null
     private var backupContents: String? = null
+    private var returnBackupName = false
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -203,6 +204,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     return
                 }
                 backupContents = contents
+                returnBackupName = call.argument<Boolean>("returnDisplayName") == true
                 Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/octet-stream"
@@ -271,6 +273,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
         val document = pendingDocument
+        val includeBackupName = returnBackupName
+        returnBackupName = false
         val contents = backupContents
         backupContents = null
         pendingDocument = null
@@ -300,7 +304,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
                                 ?: throw IllegalStateException("无法打开保存位置")
                             output.bufferedWriter(Charsets.UTF_8).use { it.write(requireNotNull(contents)) }
-                            true
+                            if (includeBackupName) displayName(uri).orEmpty() else true
                         }
                         else -> OxJavaMemoryFiles.copyBackup(
                             activity, uri, if (document == "pickEmbeddingArchive") 26L * 1024 * 1024 else null,

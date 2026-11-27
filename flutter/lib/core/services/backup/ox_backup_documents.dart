@@ -22,23 +22,27 @@ abstract final class OxBackupDocuments {
     return (result.stdout as String).replaceFirst(RegExp(r'\r?\n$'), '');
   }
 
-  static Future<bool> save(String raw) async {
+  static Future<bool> save(String raw) async => (await saveNamed(raw)) != null;
+
+  static Future<String?> saveNamed(String raw) async {
     if (Platform.isAndroid) {
-      return await _channel.invokeMethod<bool>('saveOxBackup', {
-            'contents': raw,
-          }) ??
-          false;
+      final result = await _channel.invokeMethod<Object?>('saveOxBackup', {
+        'contents': raw,
+        'returnDisplayName': true,
+      });
+      if (result is String) return result;
+      return result == true ? '' : null;
     }
     if (!Platform.isLinux) throw const FileSystemException('当前平台无法打开文件选择器');
     final path = await _desktopPath(save: true);
-    if (path == null || path.isEmpty) return false;
+    if (path == null || path.isEmpty) return null;
     final target = File(path);
     final staging = await target.parent.createTemp('.oxbak-');
     try {
       final prepared = File('${staging.path}/snapshot');
       await prepared.writeAsString(raw, flush: true);
       await prepared.rename(target.path);
-      return true;
+      return target.uri.pathSegments.last;
     } finally {
       await staging.delete(recursive: true);
     }

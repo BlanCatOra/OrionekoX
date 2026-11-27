@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/backup/ox_backup_history.dart';
+import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -47,7 +49,59 @@ class _BackupPageState extends State<BackupPage> {
 
   /// 最近一次导出结果文本与真实快照内容。
   String? _exportMessage;
-  String? _lastExportJson;
+  OxBackupDocument? _lastDocument;
+  String? get _lastExportJson => _lastDocument?.json;
+  String _lastScopeLabel = '';
+  List<OxBackupReceipt> _receipts = const [];
+  bool _historyUnavailable = false;
+
+  OxBackupHistory? get _history {
+    final path = widget.providers?.persistence?.filePath;
+    return path == null || path.isEmpty ? null : OxBackupHistory(path);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _readHistory();
+  }
+
+  @override
+  void didUpdateWidget(BackupPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.providers != oldWidget.providers) {
+      _exportRevision++;
+      _lastDocument = null;
+      _readHistory();
+    }
+  }
+
+  void _readHistory() {
+    try {
+      _receipts = _history?.recent() ?? const [];
+      _historyUnavailable = false;
+    } catch (_) {
+      _receipts = const [];
+      _historyUnavailable = true;
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    final provider = widget.providers;
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '清除导出记录？',
+      message: '已导出的文件仍保存在所选位置。',
+      confirmLabel: '清除记录',
+    );
+    if (!mounted || !confirmed || widget.providers != provider) return;
+    try {
+      _history?.clear();
+      setState(_readHistory);
+    } catch (_) {
+      OxToast.show(context, '无法清除记录，请重试');
+    }
+  }
 
   /// 大备份只展示预检报告，保留原文供确认后导入。
   final TextEditingController _backupCtrl = TextEditingController();
@@ -74,7 +128,7 @@ class _BackupPageState extends State<BackupPage> {
       _exportAgentId = agentId;
       _exportRevision++;
       _exportMessage = null;
-      _lastExportJson = null;
+      _lastDocument = null;
     });
   }
 
@@ -110,7 +164,7 @@ class _BackupPageState extends State<BackupPage> {
     if (providers == null) {
       setState(() {
         _exportMessage = '预览模式：未连接真实数据';
-        _lastExportJson = null;
+        _lastDocument = null;
       });
       return;
     }
@@ -140,13 +194,14 @@ class _BackupPageState extends State<BackupPage> {
           '已生成快照 ${document.size} 字节',
           if (missing > 0) '$missing 张头像的原图不可读取',
         ].join('，');
-        _lastExportJson = document.json;
+        _lastDocument = document;
+        _lastScopeLabel = choice == ExportScope.selectedAgent ? agent!.name : scope.label;
       });
     } on OxMemoryStorageException catch (error) {
       if (mounted && revision == _exportRevision && widget.providers == providers) {
         setState(() {
           _exportMessage = error.message;
-          _lastExportJson = null;
+          _lastDocument = null;
         });
       }
     } finally {
@@ -193,13 +248,26 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _selectDocument({required bool save}) async {
     if (_choosingDocument || _importing) return;
-    final snapshot = _lastExportJson;
+    final snapshot = _lastDocument;
+    final history = _history;
+    final provider = widget.providers;
+    final scope = _lastScopeLabel;
     if (save && snapshot == null) return;
     setState(() => _choosingDocument = true);
     try {
       if (save) {
-        final saved = await OxBackupDocuments.save(snapshot!);
-        if (mounted && saved) OxToast.show(context, '已保存备份文件');
+        final name = await OxBackupDocuments.saveNamed(snapshot!.json);
+        if (name == null) return;
+        var feedback = '已保存备份文件';
+        try {
+          history?.record(name: name, scope: scope, bytes: snapshot.size);
+        } catch (_) {
+          feedback = '已保存备份文件，导出记录写入失败';
+        }
+        if (mounted && widget.providers == provider) {
+          setState(_readHistory);
+          OxToast.show(context, feedback);
+        }
       } else {
         final input = await OxBackupDocuments.open();
         if (mounted && input != null) _loadArchive(input, fromFile: true);
@@ -219,12 +287,17 @@ class _BackupPageState extends State<BackupPage> {
     if (providers == null) return;
     final revision = ++_previewRevision;
     final input = _incoming;
-    if (input.length > _maxEditorLength) {
+    if (input.trim().isEmpty) {
       setState(() {
-        _preflighting = true;
+        _preflighting = false;
         _preflight = null;
       });
+      return;
     }
+    setState(() {
+      _preflighting = true;
+      _preflight = null;
+    });
     final result = await providers.backupService.preflightDocument(input);
     if (!mounted || revision != _previewRevision) return;
     setState(() {
@@ -616,7 +689,9 @@ class _BackupPageState extends State<BackupPage> {
                           OxButton(
                             label: '按预检方案导入',
                             expanded: true,
-                            onPressed: _importingOperit || _preflighting ? null : _confirmAndImport,
+                            onPressed: _importingOperit || _preflighting ||
+                                (app != null && _preflight?.ok != true)
+                                ? null : _confirmAndImport,
                           ),
                       ],
                     ),
@@ -663,34 +738,7 @@ class _BackupPageState extends State<BackupPage> {
                     ),
                   ],
                   SizedBox(height: sp.sectionGap),
-                  Text('历史备份', style: t.typography.sectionTitle),
-                  SizedBox(height: sp.sm),
-                  OxCard(
-                    padding: EdgeInsets.zero,
-                    child: widget.providers == null
-                        ? OxListTile(
-                            leading: Icon(
-                              Icons.archive_outlined,
-                              size: 19,
-                              color: c.inkMuted,
-                            ),
-                            title: 'orionekox_20261113.oxbak',
-                            subtitle: '全部数据 · 4.2 MB（演示数据）',
-                            trailing: const OxBadge(label: '可恢复'),
-                            showDivider: false,
-                            onTap: _confirmAndImport,
-                          )
-                        : OxListTile(
-                            leading: Icon(
-                              Icons.history_rounded,
-                              size: 19,
-                              color: c.inkMuted,
-                            ),
-                            title: '没有历史备份记录',
-                            subtitle: '选择备份文件或粘贴快照即可预检。',
-                            showDivider: false,
-                          ),
-                  ),
+                  ..._exportHistory(t),
                   SizedBox(height: sp.xl),
                   ],
                 ),
@@ -702,6 +750,54 @@ class _BackupPageState extends State<BackupPage> {
     );
   }
 
+  List<Widget> _exportHistory(OxThemeTokens t) {
+    final iconColor = t.colors.inkMuted;
+    final preview = widget.providers == null;
+    final children = <Widget>[];
+    if (preview) {
+      children.add(OxListTile(
+        leading: Icon(Icons.archive_outlined, size: 19, color: iconColor),
+        title: 'orionekox_20261113.oxbak',
+        subtitle: '全部数据 · 4.2 MB（演示数据）',
+        trailing: const OxBadge(label: '可恢复'),
+        showDivider: false,
+        onTap: _confirmAndImport,
+      ));
+    } else if (_receipts.isEmpty) {
+      children.add(OxListTile(
+        leading: Icon(Icons.history_rounded, size: 19, color: iconColor),
+        title: _historyUnavailable ? '暂时无法读取导出记录' : '没有历史备份记录',
+        showDivider: false,
+      ));
+    } else {
+      final dates = MaterialLocalizations.of(context);
+      for (final receipt in _receipts) {
+        final time = dates.formatTimeOfDay(TimeOfDay.fromDateTime(receipt.savedAt),
+            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
+        children.add(OxListTile(
+          leading: Icon(Icons.archive_outlined, size: 19, color: iconColor),
+          title: receipt.name.isEmpty ? '备份文件' : receipt.name,
+          subtitle: [receipt.scope, formatBytes(receipt.bytes),
+            receipt.savedAt.toIso8601String().split('T').first, time].join(' · '),
+          showDivider: receipt != _receipts.last,
+        ));
+      }
+    }
+    return [
+      Row(children: [
+        Expanded(child: Text('最近导出', style: t.typography.sectionTitle)),
+        if (_receipts.isNotEmpty)
+          IconButton(
+            tooltip: '清除导出记录',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: _clearHistory,
+          ),
+      ]),
+      SizedBox(height: t.spacing.sm),
+      OxCard(padding: EdgeInsets.zero, child: Column(children: children)),
+    ];
+  }
+
   Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
@@ -711,23 +807,11 @@ class _BackupPageState extends State<BackupPage> {
         children: [
           const OxTopBarBackAction(),
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '备份与导入导出',
-                  style: t.typography.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  '导入前显式预检冲突与覆盖范围',
-                  style: t.typography.topBarSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+            child: Text(
+              '备份与导入导出',
+              style: t.typography.topBarTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
