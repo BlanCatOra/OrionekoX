@@ -504,6 +504,62 @@ void main() {
     }
   });
 
+  test('仅本机原会话读取有界且已接收的附件回执，回执无效时保留新正文', () {
+    final id = 'a' * 64, digest = 'b' * 64;
+    Map<String, Object> projection(int seq) => {
+      'seq': seq,
+      'turn_id': seq.toRadixString(16).padLeft(32, '0'),
+      'user_digest': digest,
+      'attachment': {
+        'id': id,
+        'name': '手机记录.txt',
+        'kind': 'file',
+        'mime': 'text/plain',
+        'bytes': 31,
+        'sha256': digest,
+        'file': '.ox-attachments/$bridge/$id/input.txt',
+      },
+    };
+    OxHarnessContinuationPage decode(
+      Object raw, {
+      String? project = '/synthetic-project',
+    }) => OxHarnessContinuationPage.fromJson(
+      {...receipt([turn(3)]), 'received_attachments': raw},
+      owner: owner,
+      binding: host.config.memoryBinding,
+      bridge: bridge,
+      nativeSession: native,
+      harness: 'opencode',
+      after: 2,
+      localProjectDirectory: project,
+    );
+
+    final valid = [projection(1), projection(2)];
+    final page = decode(valid);
+    expect(page.receivedAttachments.map((row) => row.seq), [1, 2]);
+    expect(page.receivedAttachments.first.turnId, valid.first['turn_id']);
+    expect(page.receivedAttachments.first.userDigest, digest);
+    expect(
+      page.receivedAttachments.first.attachment.localFile,
+      '.ox-attachments/$bridge/$id/input.txt',
+    );
+    expect(decode(valid, project: null).receivedAttachments, isEmpty);
+    for (final invalid in [
+      [projection(0)],
+      [projection(3)],
+      [projection(2), projection(1)],
+      [projection(1), projection(1)],
+      [{...projection(1), 'user_digest': 'wrong'}],
+      List.generate(33, (i) => projection(i + 1)),
+      <String, Object>{},
+    ]) {
+      final decoded = decode(invalid);
+      expect(decoded.receivedAttachments, isEmpty);
+      expect(decoded.turns.single.userText, turn(3)['user_text']);
+      expect(decoded.nextAfter, 3);
+    }
+  });
+
   test('拒绝跨序号、错类型、无终帧、重复轮次以及超限正文', () {
     OxHarnessContinuationPage decode(Map<String, dynamic> r) =>
         OxHarnessContinuationPage.fromJson(

@@ -13,6 +13,14 @@ String _desktopKey(OxDesktopTarget target) => OxHarnessDigest.sha256Hex(
   jsonEncode([target.owner, target.agent, target.binding, target.native]),
 );
 
+String _desktopTurnPrefix(String key, String turnId) =>
+    'desktop_${OxHarnessDigest.sha256Hex(jsonEncode([key, turnId]))}';
+
+typedef _DesktopAttachmentMatch = ({
+  OxChatMessage row,
+  OxHarnessReceivedAttachment receipt,
+});
+
 String _desktopHistoryBridge(OxChatMessage row, String owner, String binding) {
   final source = row._desktopSource;
   return source != null &&
@@ -281,14 +289,19 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     OxDesktopHandoff handoff, {
     bool acceptGap = false,
     bool automatic = false,
+    OxHarnessCall? call,
+    void Function(int count)? onAttachmentsRestored,
   }) async {
+    call?.throwIfCancelled();
     final target = handoff.target;
     final config = _desktopConfig(target, allowLocal: true);
     final page = handoff.page;
     final key = '${_desktopKey(target)}/${page.bridge}';
     final session = activeSession;
     if (automatic && session._desktopSync != key) return 0;
-    if (!page.supportsSync || page.nextAfter <= page.after) return 0;
+    if (!page.supportsSync) return 0;
+    final received = _matchDesktopAttachments(target, config, page, key);
+    if (page.nextAfter <= page.after && received.isEmpty) return 0;
     if (page.hasGap && !acceptGap) {
       throw OxHarnessException('主机已清理部分旧轮次，请确认接收剩余记录。');
     }
@@ -297,18 +310,68 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
     _desktopSaving = true;
     try {
-      return await _writeDesktopPage(
+      final result = await _writeDesktopPage(
         target,
         config,
         page,
         session,
         automatic: automatic,
+        call: call,
+        received: received,
       );
+      if (result.attachments > 0)
+        onAttachmentsRestored?.call(result.attachments);
+      return result.turns;
     } finally {
       _desktopSaving = false;
       _notifySafely();
     }
   }
+
+  List<_DesktopAttachmentMatch> _matchDesktopAttachments(
+    OxDesktopTarget target,
+    OxHarnessConnectionConfig config,
+    OxHarnessContinuationPage page,
+    String key,
+  ) {
+    if (!config.usesDesktop ||
+        page.receivedAttachments.isEmpty ||
+        page.nativeSession != target.native ||
+        !page.belongsTo(target.owner, config.memoryBinding)) {
+      return const [];
+    }
+    final expected = {
+      for (final receipt in page.receivedAttachments)
+        '${_desktopTurnPrefix(key, receipt.turnId)}_user': receipt,
+    };
+    return [
+      for (final row in messagesOf(target.owner))
+        if (expected.remove(row.id) case final receipt?
+            when _matchesDesktopAttachment(row, receipt, target, page.bridge))
+          (row: row, receipt: receipt),
+    ];
+  }
+
+  bool _matchesDesktopAttachment(
+    OxChatMessage row,
+    OxHarnessReceivedAttachment receipt,
+    OxDesktopTarget target,
+    String bridge,
+  ) =>
+      row.isUser &&
+      row.attachments.isEmpty &&
+      row.nativeSession == target.native &&
+      row.backend == target.harness &&
+      row.remoteOrigin.isEmpty &&
+      row._desktopSource ==
+          (
+            owner: target.owner,
+            binding: target.binding,
+            bridge: bridge,
+            digest: receipt.userDigest,
+          ) &&
+      OxHarnessHistoryRow(id: row.id, role: 'user', content: row.text).digest ==
+          receipt.userDigest;
 
   Future<String?> _desktopContinuationProject(
     OxHarnessConnectionConfig config,
@@ -357,42 +420,103 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     return '';
   }
 
-  Future<int> _writeDesktopPage(
+  Future<OxChatAttachment> _desktopContinuationAttachment(
+    OxHarnessContinuationAttachment attachment,
+    String? project,
+  ) async {
+    final relative = attachment.localFile;
+    final path = project != null && relative != null
+        ? await _desktopContinuationAttachmentPath(
+            project,
+            relative,
+            attachment,
+          )
+        : '';
+    return OxChatAttachment.local(
+      id: attachment.id,
+      name: attachment.name,
+      path: path,
+      bytes: attachment.bytes,
+      kind: attachment.kind == 'image'
+          ? OxAttachmentKind.image
+          : OxAttachmentKind.file,
+      mime: attachment.mime,
+      sha256: attachment.sha256,
+    );
+  }
+
+  bool _persistDesktopAttachmentRepairs() {
+    try {
+      _persistence?.saveCompactedChatSync(_chatState(clearReplay: true));
+      _releaseCommittedReplies();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<({int turns, int attachments})> _writeDesktopPage(
     OxDesktopTarget target,
     OxHarnessConnectionConfig config,
     OxHarnessContinuationPage page,
     OxChatSessionMeta session, {
     bool automatic = false,
+    OxHarnessCall? call,
+    List<_DesktopAttachmentMatch> received = const [],
   }) async {
     final key = '${_desktopKey(target)}/${page.bridge}';
     final list = _sessionMessages[target.owner]!;
     final previousKey = session._desktopReceipt;
     final previousSeq = session._desktopThrough;
     final seenThrough = previousKey == key ? previousSeq : 0;
-    if (seenThrough > page.nextAfter) return 0;
+    if (seenThrough > page.nextAfter) return (turns: 0, attachments: 0);
+    final advance = page.nextAfter > page.after;
     final selectionRevision = _sessionSelectionRevision;
     final ids = {for (final row in list) row.id};
     final added = <OxChatMessage>[];
     final digests = <String, String>{};
     final fromPhone = config.usesDesktop;
+    void checkSelection() {
+      call?.throwIfCancelled();
+      _desktopConfig(target, allowLocal: true);
+      if (_sessionSelectionRevision != selectionRevision ||
+          !identical(_sessionMessages[target.owner], list)) {
+        throw OxHarnessException('当前对话或主机连接已切换。');
+      }
+    }
+
     final project =
         fromPhone &&
-            page.turns.any(
-              (turn) =>
-                  turn.seq > seenThrough &&
-                  turn.status == 'completed' &&
-                  turn.attachment?.localFile != null,
-            )
+            (received.isNotEmpty ||
+                page.turns.any(
+                  (turn) =>
+                      turn.seq > seenThrough &&
+                      turn.status == 'completed' &&
+                      turn.attachment?.localFile != null,
+                ))
         ? await _desktopContinuationProject(config, page)
         : null;
+    final repairs =
+        <({_DesktopAttachmentMatch match, OxChatAttachment file})>[];
+    if (project != null) {
+      for (final match in received) {
+        checkSelection();
+        repairs.add((
+          match: match,
+          file: await _desktopContinuationAttachment(
+            match.receipt.attachment,
+            project,
+          ),
+        ));
+      }
+    }
     final origin = fromPhone
         ? ''
         : OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
     int count = 0;
     for (final turn in page.turns) {
       if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
-      final prefix =
-          'desktop_${OxHarnessDigest.sha256Hex(jsonEncode([key, turn.turnId]))}';
+      final prefix = _desktopTurnPrefix(key, turn.turnId);
       var addedTurn = false;
       for (final user in [true, false]) {
         final text = user ? turn.userText : turn.assistantText;
@@ -407,14 +531,6 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
         digests[id] = digest;
         if (ids.contains(id) || turn.seq <= seenThrough) continue;
         final attachment = user && fromPhone ? turn.attachment : null;
-        final relative = attachment?.localFile;
-        final path = project != null && relative != null
-            ? await _desktopContinuationAttachmentPath(
-                project,
-                relative,
-                attachment!,
-              )
-            : '';
         final at = user ? turn.createdAtMs : turn.finishedAtMs!;
         final date = DateTime.fromMillisecondsSinceEpoch(at);
         final label =
@@ -434,17 +550,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
                 fromTranscript: true,
                 attachments: [
                   if (attachment != null)
-                    OxChatAttachment.local(
-                      id: attachment.id,
-                      name: attachment.name,
-                      path: path,
-                      bytes: attachment.bytes,
-                      kind: attachment.kind == 'image'
-                          ? OxAttachmentKind.image
-                          : OxAttachmentKind.file,
-                      mime: attachment.mime,
-                      sha256: attachment.sha256,
-                    ),
+                    await _desktopContinuationAttachment(attachment, project),
                 ],
                 transcriptAuthor: fromPhone ? '手机续聊' : (user ? '电脑终端' : null),
               )
@@ -460,13 +566,33 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       }
       if (addedTurn) count++;
     }
-    if (fromPhone) {
-      _desktopConfig(target, allowLocal: true);
-      if (_sessionSelectionRevision != selectionRevision ||
-          !identical(_sessionMessages[target.owner], list)) {
-        throw OxHarnessException('当前对话或主机连接已切换。');
+    if (repairs.isNotEmpty) {
+      final bound = await _harnessService.sessions.read(target.owner, config);
+      if (bound.bridge != page.bridge ||
+          bound.nativeSession != target.native ||
+          bound.continuationAfter < page.after) {
+        throw OxHarnessException('电脑接续记录的归属已改变，请重新读取。');
       }
-      if (automatic && session._desktopSync != key) return 0;
+    }
+    if (fromPhone) {
+      checkSelection();
+      if (automatic && session._desktopSync != key) {
+        return (turns: 0, attachments: 0);
+      }
+    }
+    repairs.removeWhere(
+      (update) =>
+          !list.contains(update.match.row) ||
+          !_matchesDesktopAttachment(
+            update.match.row,
+            update.match.receipt,
+            target,
+            page.bridge,
+          ),
+    );
+    if (!advance && repairs.isEmpty) return (turns: 0, attachments: 0);
+    for (final (:match, :file) in repairs) {
+      match.row.attachments.add(file);
     }
     for (final row in added) {
       final later = list.indexWhere(
@@ -474,22 +600,30 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
       );
       list.insert(later < 0 ? list.length : later, row);
     }
-    session._desktopReceipt = key;
-    session._desktopThrough = page.nextAfter > seenThrough
-        ? page.nextAfter
-        : seenThrough;
-    if (!_persistSafely()) {
+    if (advance) {
+      session._desktopReceipt = key;
+      session._desktopThrough = page.nextAfter;
+    }
+    final saved = repairs.isEmpty
+        ? _persistSafely()
+        : _persistDesktopAttachmentRepairs();
+    if (!saved) {
+      for (final (:match, :file) in repairs) {
+        match.row.attachments.remove(file);
+      }
       list.removeWhere(added.toSet().contains);
       session._desktopReceipt = previousKey;
       session._desktopThrough = previousSeq;
       throw OxHarnessException('无法保存${fromPhone ? '手机' : '电脑'}消息，请重试。');
     }
-    await _harnessService.acknowledgeContinuations(
-      config,
-      target.owner,
-      page: page,
-      rows: digests,
-    );
-    return count;
+    if (advance) {
+      await _harnessService.acknowledgeContinuations(
+        config,
+        target.owner,
+        page: page,
+        rows: digests,
+      );
+    }
+    return (turns: count, attachments: repairs.length);
   }
 }

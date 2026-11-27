@@ -21,6 +21,21 @@ class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
   bool get overrideHttpClient => false;
 }
 
+class _RepairDisk extends OxPersistenceService {
+  _RepairDisk({required super.filePath})
+    : super(vaultClient: SyntheticKeyedVault());
+
+  bool failRepair = false;
+  int repairWrites = 0;
+
+  @override
+  void saveCompactedChatSync(Map<String, dynamic> chat) {
+    if (failRepair) throw const FileSystemException('测试写盘失败');
+    super.saveCompactedChatSync(chat);
+    repairWrites++;
+  }
+}
+
 void main() {
   _HttpBinding();
 
@@ -33,10 +48,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(events, null));
     final dir = Directory.systemTemp.createTempSync('ox-gui-handoff-');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final disk = OxPersistenceService(
-      filePath: '${dir.path}/state.json',
-      vaultClient: SyntheticKeyedVault(),
-    );
+    final disk = _RepairDisk(filePath: '${dir.path}/state.json');
     disk.saveSync({'onboardingCompleted': true});
     const bridge = 'oxs_0000000000000024';
     const native = 'project-chat';
@@ -46,6 +58,7 @@ void main() {
     final fileBytes = utf8.encode(fileText).length;
     final workspace = Directory('${dir.path}/desktop-harness/workspace')
       ..createSync(recursive: true);
+    var reportedProject = workspace.resolveSymbolicLinksSync();
     String relativeFile(String id) => '.ox-attachments/$bridge/$id/input.txt';
     final validId = 'a' * 64, changedId = 'b' * 64, linkId = 'c' * 64;
     final staged = File('${workspace.path}/${relativeFile(validId)}')
@@ -69,8 +82,12 @@ void main() {
     };
     final shareReceipt = List.filled(43, 'w').join();
     final shareId = 'oxg_${List.filled(32, 'a').join()}';
+    const historyId = '1234567890abcdef1234567890abcdef';
+    const historyPrompt = '手机问题';
+    final historyDigest = OxHarnessDigest.sha256Hex('user\u0000$historyPrompt');
     const liveId = '2234567890abcdef1234567890abcdef';
     var projectShared = false, published = false, phoneSaved = false;
+    var historyReceipt = false;
     var liveRunning = false, liveSaved = false;
     var opened = 0, revoked = 0;
     var publishedRecentCount = 0;
@@ -102,7 +119,7 @@ void main() {
                 'session_id': bridge,
                 'native_session': native,
                 'harness': 'pi',
-                'cwd': workspace.resolveSymbolicLinksSync(),
+                'cwd': reportedProject,
                 'model': '',
                 'agent': '',
               },
@@ -196,18 +213,26 @@ void main() {
               'retained_after': 0,
               'next_after': liveSaved ? 3 : (phoneSaved ? 1 : 0),
               'has_more': false,
+              if (historyReceipt && after >= 1)
+                'received_attachments': [
+                  {
+                    'seq': 1,
+                    'turn_id': historyId,
+                    'user_digest': historyDigest,
+                    'attachment': attachment(validId, '校对笔记.txt'),
+                  },
+                ],
               'continuations': [
                 if (phoneSaved && after == 0)
                   {
                     'seq': 1,
-                    'turn_id': '1234567890abcdef1234567890abcdef',
+                    'turn_id': historyId,
                     'status': 'completed',
                     'created_at': at,
                     'finished_at': at,
-                    'user_text': '手机问题',
+                    'user_text': historyPrompt,
                     'assistant_text': '手机回复',
                     'system': 'fixture-host-system-text',
-                    'attachment': attachment(validId, '校对笔记.txt'),
                   },
                 if ((liveRunning || liveSaved) && after < 2)
                   {
@@ -363,6 +388,78 @@ void main() {
     expect(imported.map((m) => m.text), ['手机问题', '手机回复']);
     expect(imported.map((m) => m.sourceAuthorLabel), ['手机续聊', '手机续聊']);
     expect(imported.map((m) => m.remoteOrigin), everyElement(isEmpty));
+    final original = imported.first;
+    expect(original.attachments, isEmpty);
+    final withoutAttachment = original.toJson()..remove('attachments');
+    final messageOrder = chat.messages.map((row) => row.id).toList();
+    await pressAndWait('接收手机问答', find.text('暂无新的已完成手机问答。'));
+    expect(cursors, [0, 1]);
+
+    historyReceipt = true;
+    await tester.runAsync(() async {
+      reportedProject = dir.path;
+      final foreign = await chat.readDesktopContinuation(target);
+      expect(await chat.importDesktopContinuation(foreign), 0);
+      expect(original.attachments, isEmpty);
+      reportedProject = workspace.resolveSymbolicLinksSync();
+
+      final pending = await chat.readDesktopContinuation(target);
+      expect(pending.page.receivedAttachments, hasLength(1));
+      expect(pending.page.nextAfter, pending.page.after);
+      final config = app.resolveHarnessConfig(project);
+      final record = await service.sessions.read(owner, config);
+      final records = OxHarnessFileConversationStore(
+        Directory('${dir.path}/oxharness'),
+      );
+      record.bridge = 'oxs_0000000000000099';
+      await records.write(record);
+      try {
+        await expectLater(
+          chat.importDesktopContinuation(pending),
+          throwsA(isA<OxHarnessException>()),
+        );
+        expect(original.attachments, isEmpty);
+      } finally {
+        record.bridge = bridge;
+        await records.write(record);
+      }
+      original.text = '用户已编辑的问题';
+      expect(await chat.importDesktopContinuation(pending), 0);
+      expect(original.attachments, isEmpty);
+      original.text = historyPrompt;
+
+      final updating = chat.importDesktopContinuation(pending);
+      final failure = expectLater(updating, throwsA(isA<OxHarnessException>()));
+      chat.createSession('切换时暂存', agentId: project.id);
+      final other = chat.activeSessionId;
+      await failure;
+      expect(original.attachments, isEmpty);
+      chat.switchSession(owner);
+      chat.deleteSession(other);
+
+      liveSaved = true;
+      disk.failRepair = true;
+      final mixed = await chat.readDesktopContinuation(target);
+      await expectLater(
+        chat.importDesktopContinuation(mixed),
+        throwsA(isA<OxHarnessException>()),
+      );
+      expect(original.attachments, isEmpty);
+      expect(chat.messages.map((row) => row.id), messageOrder);
+      expect((await service.sessions.read(owner, config)).continuationAfter, 1);
+      final stored = disk.loadSync()['chatMessages'][owner] as List;
+      expect(
+        stored.singleWhere((row) => row['id'] == original.id)['attachments'],
+        isEmpty,
+      );
+      disk.failRepair = false;
+      liveSaved = false;
+    });
+    await tester.pumpAndSettle();
+    await pressAndWait('接收手机问答', find.text('已补齐 1 个历史附件。'));
+    expect(disk.repairWrites, 1);
+    expect(chat.messages.map((row) => row.id), messageOrder);
+    expect(original.toJson()..remove('attachments'), withoutAttachment);
     final saved = imported.first.attachments.single;
     expect(saved.id, validId);
     expect(saved.kind, OxAttachmentKind.file);
@@ -374,7 +471,7 @@ void main() {
     expect(imported.last.attachments, isEmpty);
     await pressAndWait('接收手机问答', find.text('暂无新的已完成手机问答。'));
     expect(chat.messages.where((m) => m.fromTranscript), imported);
-    expect(cursors, [0, 1]);
+    expect(disk.repairWrites, 1);
     expect(chat.currentDraft, '保留这份草稿');
     expect(chat.localDesktopTarget, target);
 
@@ -494,6 +591,12 @@ void main() {
       }
       chat.setDesktopSync(target);
       expect(chat.autoReceiveDesktopTarget, isNull);
+      chat.deleteMessage(original.id);
+      final afterDeletion = await chat.readDesktopContinuation(target);
+      expect(afterDeletion.page.receivedAttachments, hasLength(1));
+      expect(await chat.importDesktopContinuation(afterDeletion), 0);
+      expect(chat.messages.where((row) => row.id == original.id), isEmpty);
+      expect(disk.repairWrites, 1);
       await disk.flush(throwOnError: true);
       final state = File(disk.filePath).readAsStringSync();
       expect(state, contains('手机续聊'));

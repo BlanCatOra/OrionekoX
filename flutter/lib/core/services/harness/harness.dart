@@ -7,7 +7,11 @@ library;
 export 'harness_attachment.dart' show OxHarnessAttachment, OxHarnessAttachmentsForRow;
 export 'harness_event_row.dart' show OxHarnessEventRow;
 export 'harness_continuations.dart'
-    show OxHarnessContinuation, OxHarnessContinuationAttachment, OxHarnessContinuationPage;
+    show
+        OxHarnessContinuation,
+        OxHarnessContinuationAttachment,
+        OxHarnessContinuationPage,
+        OxHarnessReceivedAttachment;
 export 'harness_native_sessions.dart' show OxNativeSessionEntry, OxNativeSessionPage, OxNativeSessionPreview, OxNativeMessage;
 export 'harness_terminal.dart' show OxHarnessTerminalConflict, OxHarnessTerminalPreview;
 export 'harness_digest.dart' show OxHarnessDigest, OxSha256;

@@ -231,6 +231,7 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
       _notice = null;
     });
     var count = 0;
+    var attachments = 0;
     try {
       while (true) {
         final handoff = await widget.chat.readDesktopContinuation(
@@ -254,12 +255,18 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
         count += await widget.chat.importDesktopContinuation(
           handoff,
           acceptGap: page.hasGap,
+          call: call,
+          onAttachmentsRestored: (value) => attachments += value,
         );
         if (!mounted || call.isCancelled) return;
         if (!page.hasMore || page.nextAfter <= page.after) {
+          final received = [
+            if (count > 0) '已接收 $count 轮手机问答',
+            if (attachments > 0) '已补齐 $attachments 个历史附件',
+          ];
           setState(
-            () => _notice = count > 0
-                ? '已接收 $count 轮手机问答。'
+            () => _notice = received.isNotEmpty
+                ? '${received.join('，')}。'
                 : page.turns.any((turn) => !turn.isTerminal)
                 ? '手机正在生成回复，完成后可再次接收。'
                 : '暂无新的已完成手机问答。',

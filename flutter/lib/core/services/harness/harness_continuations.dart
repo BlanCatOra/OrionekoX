@@ -100,6 +100,14 @@ class OxHarnessContinuation {
   bool get isTerminal => status != 'running';
 }
 
+/// 本机原会话中已经接收过正文的一轮的附件回执。
+typedef OxHarnessReceivedAttachment = ({
+  int seq,
+  String turnId,
+  String userDigest,
+  OxHarnessContinuationAttachment attachment,
+});
+
 class OxHarnessContinuationPage {
   OxHarnessContinuationPage._(
     this._owner,
@@ -114,6 +122,7 @@ class OxHarnessContinuationPage {
     required this.supportsSync,
     this.supportsLiveView = false,
     this.localProjectDirectory,
+    this.receivedAttachments = const [],
     required this.turns,
   });
 
@@ -121,6 +130,7 @@ class OxHarnessContinuationPage {
   final int after, retainedAfter, nextAfter;
   final bool hasMore, supportsSync, supportsLiveView;
   final List<OxHarnessContinuation> turns;
+  final List<OxHarnessReceivedAttachment> receivedAttachments;
 
   /// 本机 Host 的同一会话校验回执中报告的目录。
   final String? localProjectDirectory;
@@ -321,6 +331,16 @@ class OxHarnessContinuationPage {
       supportsSync: true,
       supportsLiveView: json['supports_live_view'] == true,
       localProjectDirectory: localProjectDirectory,
+      receivedAttachments:
+          localProjectDirectory?.startsWith('/') == true &&
+              nativeSession.isNotEmpty &&
+              !allowSequenceGaps
+          ? _readReceivedAttachments(
+              json['received_attachments'],
+              bridge,
+              after,
+            )
+          : const [],
       turns: List.unmodifiable(turns),
     );
   }
@@ -328,4 +348,48 @@ class OxHarnessContinuationPage {
   static bool _fitsText(String text) =>
       text.length <= 512 * 1024 &&
       utf8.encode(jsonEncode(text)).length <= 512 * 1024;
+
+  static List<OxHarnessReceivedAttachment> _readReceivedAttachments(
+    Object? raw,
+    String bridge,
+    int after,
+  ) {
+    if (raw is! List || raw.length > 32) return const [];
+    var previous = 0;
+    final ids = <String>{};
+    final out = <OxHarnessReceivedAttachment>[];
+    for (final item in raw) {
+      if (item
+          case {
+            'seq': final int seq,
+            'turn_id': final String id,
+            'user_digest': final String digest,
+            'attachment': final Object? rawAttachment,
+          }
+          when seq > previous &&
+              seq <= after &&
+              id.length == 32 &&
+              _turnId.hasMatch(id) &&
+              ids.add(id) &&
+              digest.length == 64 &&
+              OxHarnessContinuationAttachment._digest.hasMatch(digest)) {
+        previous = seq;
+        final attachment = OxHarnessContinuationAttachment._read(
+          rawAttachment,
+          localBridge: bridge,
+        );
+        if (attachment != null) {
+          out.add((
+            seq: seq,
+            turnId: id,
+            userDigest: digest,
+            attachment: attachment,
+          ));
+        }
+      } else {
+        return const [];
+      }
+    }
+    return List.unmodifiable(out);
+  }
 }

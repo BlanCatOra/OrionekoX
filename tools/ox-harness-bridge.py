@@ -4414,6 +4414,19 @@ class Continuations:
             return receipt
         return None
 
+    def received_attachments(self, db, sess, after):
+        receipts = []
+        rows = db.execute("""SELECT seq, turn_id, user_text, request_hash FROM turns
+                             WHERE sid=? AND seq<=? AND status='completed' AND request_hash GLOB 'oxg_*:*'
+                             ORDER BY seq DESC LIMIT ?""", (sess.id, after, self.keep_per_session))
+        for row in rows:
+            receipt = self.attachment_receipt(sess, dict(row), True)
+            if receipt is not None:
+                digest = hashlib.sha256(("user\0" + row["user_text"]).encode()).hexdigest()
+                receipts.append({"seq": row["seq"], "turn_id": row["turn_id"],
+                                 "user_digest": digest, "attachment": receipt})
+        return list(reversed(receipts))
+
     def page(self, sess, after, *, share=None, local_attachments=False):
         with self.connection() as db:
             head = self.head(db, sess.id)
@@ -4431,8 +4444,12 @@ class Continuations:
                     retained = first - 1
             cursor = max(after, retained)
             items, size = [], 0
+            received = []
             has_more = False
             if db is not None:
+                if local_attachments and share is None and after > 0:
+                    received = self.received_attachments(db, sess, after)
+                    size = self.wire_size(received)
                 rows = db.execute(f"""SELECT seq, turn_id, status, created_at, finished_at, user_text, assistant_text,
                                       request_hash
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
@@ -4456,6 +4473,7 @@ class Continuations:
                         "continuations": items}
             return {"ok": True, "session_id": sess.id, "harness": sess.harness, "retained_after": retained,
                     "next_after": cursor, "has_more": bool(items and items[-1]["seq"] < head),
+                    **({"received_attachments": received} if received else {}),
                     "continuations": items}
 
     def reserve(self, sid, after, turn_id, fingerprint, text):

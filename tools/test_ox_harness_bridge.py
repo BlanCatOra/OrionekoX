@@ -1025,9 +1025,20 @@ print(json.dumps({"type": "result", "session_id": native, "result": answer, "is_
         local_file = f".ox-attachments/{sid.rsplit('/', 1)[-1]}/{key}/input.txt"
         self.assertEqual(row["attachment"], dict(file_receipt, file=local_file))
         self.assertEqual((self.work / local_file).read_bytes(), data)
+        _, already_received = owner("GET", sid + f"/continuations?after={row['seq']}")
+        self.assertEqual(already_received["continuations"], [])
+        restored, = already_received["received_attachments"]
+        self.assertEqual(restored, {
+            "seq": row["seq"], "turn_id": turn_id,
+            "user_digest": hashlib.sha256(b"user\0Read this file").hexdigest(),
+            "attachment": row["attachment"],
+        })
         _, remote_page = self.request("POST", remote + "/gui-history", {"receipt": share["receipt"], "after": 0},
                                       token=device, shared=True)
         self.assertEqual(remote_page["continuations"], [dict(row, attachment=file_receipt)])
+        _, remote_caught_up = self.request("POST", remote + "/gui-history",
+                                           {"receipt": share["receipt"], "after": row["seq"]}, token=device, shared=True)
+        self.assertNotIn("received_attachments", remote_caught_up)
 
         new_id = bridge.uuid.uuid4().hex
         new_source = hashlib.sha256((alias + "\0" + new_id).encode()).hexdigest()

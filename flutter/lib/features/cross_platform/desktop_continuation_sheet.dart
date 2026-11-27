@@ -344,8 +344,13 @@ class _ReceiverState extends State<OxDesktopContinuationReceiver>
         return;
       }
       final running = handoff.page.turns.any((turn) => !turn.isTerminal);
-      if (handoff.page.nextAfter > handoff.page.after) {
-        await widget.chat.importDesktopContinuation(handoff, automatic: true);
+      if (handoff.page.nextAfter > handoff.page.after ||
+          (local && handoff.page.receivedAttachments.isNotEmpty)) {
+        await widget.chat.importDesktopContinuation(
+          handoff,
+          automatic: true,
+          call: call,
+        );
         if (handoff.page.hasMore) delay = const Duration(milliseconds: 250);
       }
       if (!mounted || call.isCancelled || _target != target) return;
