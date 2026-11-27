@@ -342,23 +342,26 @@ abstract final class OxSkinAssetAuditor {
     return false;
   }
 
-  static bool looksLikeWallpaper(List<int> b) {
-    if (b.length < 4) return false;
+  static bool looksLikeWallpaper(List<int> bytes) =>
+      wallpaperMime(bytes) != null;
+
+  static String? wallpaperMime(List<int> b) {
+    if (b.length < 4) return null;
     // PNG
     if (b.length >= 8 &&
         b[0] == 0x89 &&
         b[1] == 0x50 &&
         b[2] == 0x4E &&
         b[3] == 0x47) {
-      return true;
+      return 'image/png';
     }
     // JPEG
     if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
-      return true;
+      return 'image/jpeg';
     }
     // GIF
     if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38) {
-      return true;
+      return 'image/gif';
     }
     // WEBP: RIFF....WEBP
     if (b.length >= 12 &&
@@ -370,13 +373,13 @@ abstract final class OxSkinAssetAuditor {
         b[9] == 0x45 &&
         b[10] == 0x42 &&
         b[11] == 0x50) {
-      return true;
+      return 'image/webp';
     }
     // BMP
     if (b[0] == 0x42 && b[1] == 0x4D) {
-      return true;
+      return 'image/bmp';
     }
-    return false;
+    return null;
   }
 }
 
@@ -405,6 +408,8 @@ abstract final class OxSkinImporter {
   static OxSkinImportResult importJson(
     String rawJson, {
     Brightness brightness = Brightness.light,
+    OxSkinAssetNotice Function(String) checkWallpaper =
+        OxSkinAssetAuditor.checkWallpaperFile,
   }) {
     final trimmed = rawJson.trim();
     if (trimmed.isEmpty) {
@@ -429,7 +434,7 @@ abstract final class OxSkinImporter {
     final schema = root['schema']?.toString() ?? '';
     if (schema.isNotEmpty) {
       if (schema == OxSkinDocument.schemaVersion) {
-        return _importOxSkinV1(root);
+        return _importOxSkinV1(root, checkWallpaper);
       }
       if (schema.startsWith('oxskin/')) {
         throw OxSkinImportException('不支持的皮肤协议版本：$schema');
@@ -450,7 +455,7 @@ abstract final class OxSkinImporter {
         ].every((key) => root[key] is Map<String, dynamic>)) {
       return _importOperit2Visual(root, palette, brightness, rawJson);
     }
-    return _importExternalOrLegacy(root);
+    return _importExternalOrLegacy(root, checkWallpaper);
   }
 
   static OxSkinImportResult _importOperit2Visual(
@@ -520,7 +525,10 @@ abstract final class OxSkinImporter {
     return OxSkinDocument.fromJson(merged);
   }
 
-  static OxSkinImportResult _importOxSkinV1(Map<String, dynamic> root) {
+  static OxSkinImportResult _importOxSkinV1(
+    Map<String, dynamic> root,
+    OxSkinAssetNotice Function(String) checkWallpaper,
+  ) {
     final mappings = <OxSkinFieldMapping>[];
     final extraExtensions = <String, dynamic>{};
 
@@ -552,7 +560,7 @@ abstract final class OxSkinImporter {
       );
     }
 
-    final notices = _auditDocumentAssets(doc);
+    final notices = _auditDocumentAssets(doc, checkWallpaper);
     doc = _sanitizeUnavailableAssetsInDocument(doc, notices);
 
     return OxSkinImportResult(
@@ -565,6 +573,7 @@ abstract final class OxSkinImporter {
 
   static OxSkinImportResult _importExternalOrLegacy(
     Map<String, dynamic> rawRoot,
+    OxSkinAssetNotice Function(String) checkWallpaper,
   ) {
     final outerExtensions = <String, dynamic>{};
     var source = Map<String, dynamic>.from(rawRoot);
@@ -1309,7 +1318,7 @@ abstract final class OxSkinImporter {
         'background_image',
       ],
       (k, v) {
-        final notice = OxSkinAssetAuditor.checkWallpaperFile(v);
+        final notice = checkWallpaper(v);
         notices.add(notice);
         if (notice.available) {
           shellBg['image'] = v;
@@ -1858,7 +1867,10 @@ abstract final class OxSkinImporter {
     );
   }
 
-  static List<OxSkinAssetNotice> _auditDocumentAssets(OxSkinDocument doc) {
+  static List<OxSkinAssetNotice> _auditDocumentAssets(
+    OxSkinDocument doc,
+    OxSkinAssetNotice Function(String) checkWallpaper,
+  ) {
     final notices = <OxSkinAssetNotice>[];
     final typeMap = doc.tokens['type'];
     if (typeMap is Map) {
@@ -1893,7 +1905,7 @@ abstract final class OxSkinImporter {
     if (bg is Map) {
       final img = bg['image'];
       if (img is String && img.trim().isNotEmpty) {
-        notices.add(OxSkinAssetAuditor.checkWallpaperFile(img));
+        notices.add(checkWallpaper(img));
       }
       final preset = bg['preset'];
       if (preset is String && preset.trim().isNotEmpty) {

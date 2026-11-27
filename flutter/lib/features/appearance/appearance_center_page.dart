@@ -8,6 +8,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -284,14 +285,22 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     setState(() {});
   }
 
-  String? _handleImportJson(String rawJson) {
+  Future<String?> _handleImportJson(
+    String rawJson,
+    bool Function() current,
+  ) async {
+    final draft = _draftConfig;
     try {
-      final previewDraft = _service.importForPreview(
+      final previewDraft = await _service.importForPreview(
         rawJson,
         fallbackVariant: _draftVariant,
         baseDocument: _draftDocument,
       );
-      _pendingWallpaper = null;
+      if (!mounted || !current() || !identical(draft, _draftConfig)) {
+        return null;
+      }
+      final photo = previewDraft.wallpaper;
+      _pendingWallpaper = photo;
       final importRes = previewDraft.importResult;
       final isWarn =
           (importRes != null &&
@@ -299,7 +308,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
               (importRes.exactCount == 0 && importRes.approxCount == 0)));
       setState(() {
         _draftVariant = previewDraft.baseVariant;
-        _draftConfig = previewDraft.config;
+        _draftConfig = photo == null
+            ? previewDraft.config
+            : previewDraft.config.copyWith(
+                customWallpaperPath: photo.sourcePath,
+                wallpaperPreset: '相册自选',
+              );
         _draftDocument = previewDraft.document;
         _hasUnsavedDraft = true;
         _importNotice = importRes?.summaryMessage;
@@ -307,6 +321,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       });
       return null;
     } on OxSkinImportException catch (e) {
+      if (!mounted || !current()) return null;
       setState(() {
         _importNotice = e.message;
         _importNoticeIsWarning = true;
@@ -315,8 +330,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
     }
   }
 
-  String _exportCurrentDraftJson() {
-    return _service.exportSkinJson(
+  Future<OxSkinExport> _exportCurrentDraftJson() {
+    return _service.exportTheme(
+      wallpaper: _pendingWallpaper,
       variant: _draftVariant,
       config: _draftConfig,
       document: _draftDocument,
@@ -636,7 +652,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                                   _deleteCustomPreset,
                                               onImportJson: _handleImportJson,
                                               onPickImportFile: () => _service.pickImportJson(
-                                                widget.filePicker ?? OxFilePickerService(),
+                                                widget.filePicker,
                                               ),
                                             ),
                                           ),

@@ -40,19 +40,56 @@ class OxWallpaperPhoto {
       if (await FileSystemEntity.type(file.path) != FileSystemEntityType.file) {
         throw const FormatException('所选图片已不可读取。');
       }
-      final builder = BytesBuilder(copy: false);
-      await for (final block in file.openRead(0, maxBytes + 1)) {
-        if (builder.length + block.length > maxBytes) {
-          throw const FormatException('壁纸图片不能超过 16 MiB。');
-        }
-        builder.add(block);
-      }
-      bytes = builder.takeBytes().asUnmodifiableView();
+      bytes = (await _readBounded(file)).asUnmodifiableView();
     } finally {
       await source.releaseAfterRead?.call();
     }
     await validate(bytes);
     return OxWallpaperPhoto._(source.path, source.name, bytes);
+  }
+
+  static Future<Uint8List> _readBounded(File file) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final block in file.openRead(0, maxBytes + 1)) {
+      if (builder.length + block.length > maxBytes) {
+        throw const FormatException('壁纸图片不能超过 16 MiB。');
+      }
+      builder.add(block);
+    }
+    return builder.takeBytes();
+  }
+
+  static Future<OxWallpaperPhoto> fromTheme(Uint8List bytes) async {
+    if (bytes.length > maxBytes) {
+      throw const FormatException('壁纸图片不能超过 16 MiB。');
+    }
+    final snapshot = Uint8List.fromList(bytes).asUnmodifiableView();
+    await validate(snapshot);
+    return OxWallpaperPhoto._('', '主题壁纸', snapshot);
+  }
+
+  /// 读取当前资料库中按原始内容摘要命名的壁纸，用于用户主动导出。
+  static Future<Uint8List?> readManaged(String? statePath, String path) async {
+    if (statePath == null || statePath.isEmpty || path.isEmpty) return null;
+    final root = Directory('$statePath.wallpapers');
+    final name = path.split(Platform.pathSeparator).last;
+    if (!RegExp(r'^[a-f0-9]{64}\.img$').hasMatch(name) ||
+        path != '${root.path}${Platform.pathSeparator}$name') {
+      return null;
+    }
+    if (await FileSystemEntity.type(root.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        await FileSystemEntity.type(path, followLinks: false) !=
+            FileSystemEntityType.file) {
+      throw const FormatException('壁纸文件已丢失或更改，请重新选图。');
+    }
+    final data = await _readBounded(File(path));
+    final digest = await Isolate.run(() => sha256.convert(data).toString());
+    if ('$digest.img' != name) {
+      throw const FormatException('壁纸文件已更改，请重新选图。');
+    }
+    await validate(data);
+    return data;
   }
 
   static Future<void> validate(Uint8List bytes) async {

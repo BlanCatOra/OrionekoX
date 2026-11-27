@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -22,6 +23,7 @@ class OxTextField extends StatefulWidget {
     this.minLines,
     this.maxLines = 1,
     this.maxLength,
+    this.inputFormatters,
     this.obscureText = false,
     this.mono = false,
     this.showClearButton = false,
@@ -47,6 +49,7 @@ class OxTextField extends StatefulWidget {
   final int? minLines;
   final int maxLines;
   final int? maxLength;
+  final List<TextInputFormatter>? inputFormatters;
   final bool obscureText;
   final bool mono;
   final bool showClearButton;
@@ -206,6 +209,7 @@ class _OxTextFieldState extends State<OxTextField> {
               },
               obscureText: _obscured,
               maxLength: widget.maxLength,
+              inputFormatters: widget.inputFormatters,
               minLines: widget.obscureText ? 1 : widget.minLines,
               maxLines: widget.obscureText ? 1 : widget.maxLines,
               style: widget.mono ? t.typography.mono : t.typography.body,

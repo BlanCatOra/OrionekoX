@@ -104,7 +104,7 @@ void main() {
   });
 
   group('导入字段消费、未知扩展保留与多层令牌投影', () {
-    test('扁平与点号外部主题字段映射为实际渲染令牌并原样保留未知扩展', () {
+    test('扁平与点号外部主题字段映射为实际渲染令牌并原样保留未知扩展', () async {
       final fixture = jsonEncode(<String, Object>{
         'background': '#1B2430',
         'surface': '#243040',
@@ -122,7 +122,7 @@ void main() {
       final service = OxThemeSkinService();
       addTearDown(service.dispose);
 
-      final draft = service.importForPreview(fixture);
+      final draft = await service.importForPreview(fixture);
       final importRes = draft.importResult!;
 
       expect(importRes.exactCount, 6);
@@ -141,7 +141,7 @@ void main() {
       expect(tokens.colors.surface.r, closeTo(const Color(0xFF243040).r, 0.01));
     });
 
-    test('快照式外部外观字段消费字体缩放、背景不透明度、模糊半径与气泡颜色', () {
+    test('快照式外部外观字段消费字体缩放、背景不透明度、模糊半径与气泡颜色', () async {
       final fixture = jsonEncode(<String, Object>{
         'theme_mode': 'dark',
         'bubble_ai_bubble_color': '#1E293B',
@@ -158,7 +158,7 @@ void main() {
       final service = OxThemeSkinService();
       addTearDown(service.dispose);
 
-      final draft = service.importForPreview(fixture);
+      final draft = await service.importForPreview(fixture);
       final tokens = draft.previewTokens;
 
       expect(tokens.brightness, Brightness.dark);
@@ -209,12 +209,12 @@ void main() {
       final service = OxThemeSkinService();
       addTearDown(service.dispose);
 
-      final draft = service.importForPreview(legacyWrapped);
+      final draft = await service.importForPreview(legacyWrapped);
       final cfg = draft.config;
       final tokens = draft.previewTokens;
 
-      expect(draft.importResult!.unavailableAssets, isEmpty);
-      expect(cfg.customWallpaperPath, validWallpaper.path);
+      expect(draft.importResult!.unavailableAssets.single.requested, validWallpaper.path);
+      expect(cfg.customWallpaperPath, isNull);
       expect(cfg.customFontPath, validFont.path);
       expect(cfg.customRadius, 20.0);
       expect(cfg.customSpacingScale, closeTo(1.15, 0.01));
@@ -420,10 +420,10 @@ void main() {
 
       await _scrollTo(
         tester,
-        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
+        find.byKey(const ValueKey<String>('ox_wallpaper_fallback_status')),
       );
       expect(
-        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
+        find.byKey(const ValueKey<String>('ox_wallpaper_fallback_status')),
         findsOneWidget,
       );
 
@@ -475,7 +475,7 @@ void main() {
       );
       expect(rolledBackPadding.padding, const EdgeInsets.all(20.0));
       expect(
-        find.byKey(const ValueKey<String>('ox_wallpaper_file_status')),
+        find.byKey(const ValueKey<String>('ox_wallpaper_fallback_status')),
         findsNothing,
       );
 
@@ -630,7 +630,7 @@ void main() {
       final reimportSvc = OxThemeSkinService.withRoot(cleanDir);
       addTearDown(reimportSvc.dispose);
 
-      final reimportedDraft = reimportSvc.importForPreview(exportedJson);
+      final reimportedDraft = await reimportSvc.importForPreview(exportedJson);
       final saveReimported = reimportSvc.saveCommitted(
         variant: reimportedDraft.baseVariant,
         config: reimportedDraft.config,
@@ -781,7 +781,7 @@ void main() {
             find.byKey(const ValueKey<String>('ox_skin_import_notice')),
           )
           .data!;
-      expect(noticeText, contains('壁纸文件不存在'));
+      expect(noticeText, contains('重新选择原主题的壁纸'));
       expect(noticeText, contains('界面字体文件不存在'));
       expect(noticeText, contains('未内置界面字体'));
 

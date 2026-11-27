@@ -378,7 +378,7 @@ void main() {
                     onApplyCustomPreset: (_) {},
                     onSaveAsCustomPreset: (_) {},
                     onDeleteCustomPreset: (_) {},
-                    onImportJson: (_) => null,
+                    onImportJson: (_, _) => null,
                   ),
                   const SizedBox(height: 12),
                   WallpaperPanel(

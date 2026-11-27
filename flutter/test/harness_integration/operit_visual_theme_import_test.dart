@@ -42,12 +42,12 @@ Map<String, dynamic> _theme() => {
 };
 
 void main() {
-  test('Operit2 浅色和深色调色板投影到对应的预览颜色', () {
+  test('Operit2 浅色和深色调色板投影到对应的预览颜色', () async {
     final service = OxThemeSkinService();
     addTearDown(service.dispose);
     final raw = jsonEncode(_theme());
-    final light = service.importForPreview(raw);
-    final dark = service.importForPreview(
+    final light = await service.importForPreview(raw);
+    final dark = await service.importForPreview(
       raw,
       fallbackVariant: OxThemeVariant.obsidianGlass,
     );
@@ -71,13 +71,13 @@ void main() {
     expect(dark.previewTokens.colors.danger.toARGB32(), 0xFFF3A09A);
   });
 
-  test('主题预览在确认后落盘，重载和导出保留另一模式及源字段', () {
+  test('主题预览在确认后落盘，重载和导出保留另一模式及源字段', () async {
     final root = Directory.systemTemp.createTempSync('ox-visual-theme-');
     addTearDown(() => root.deleteSync(recursive: true));
     final service = OxThemeSkinService.withRoot(root);
     addTearDown(service.dispose);
     final raw = const JsonEncoder.withIndent('  ').convert(_theme());
-    final draft = service.importForPreview(raw);
+    final draft = await service.importForPreview(raw);
     final reader = OxThemeSkinService.withRoot(root)..restore();
     addTearDown(reader.dispose);
     expect(reader.savedSnapshot, isNull);
@@ -98,8 +98,8 @@ void main() {
 
     reader.restore();
     expect(reader.savedSnapshot!.config.accentHex, 0x80426B89);
-    final exported = reader.exportSkinJson();
-    final restored = reader.importForPreview(exported);
+    final exported = await reader.exportSkinJson();
+    final restored = await reader.importForPreview(exported);
     expect(restored.previewTokens.colors.accent.toARGB32(), 0x80426B89);
     expect(restored.document.extensions['operit2VisualJson'], raw);
   });
@@ -163,10 +163,10 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  test('已有皮肤指定明暗时按文档模式导入', () {
+  test('已有皮肤指定明暗时按文档模式导入', () async {
     final service = OxThemeSkinService();
     addTearDown(service.dispose);
-    final draft = service.importForPreview(
+    final draft = await service.importForPreview(
       jsonEncode(_theme()),
       baseDocument: OxSkinDocument(meta: {'mode': 'dark'}),
     );
@@ -194,10 +194,10 @@ void main() {
     expect(jsonDecode(result.patch.extensions['operit2VisualJson']), theme);
   });
 
-  test('普通主题中的八位 ARGB 和 CSS rgba 延续既有颜色解释', () {
+  test('普通主题中的八位 ARGB 和 CSS rgba 延续既有颜色解释', () async {
     final service = OxThemeSkinService();
     addTearDown(service.dispose);
-    final draft = service.importForPreview(
+    final draft = await service.importForPreview(
       jsonEncode({
         'accent': '#12345678',
         'text_color': 'rgba(18, 26, 34, 0.5)',

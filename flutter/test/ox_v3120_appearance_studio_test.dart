@@ -46,7 +46,7 @@ void main() {
                     onApplyCustomPreset: (_) {},
                     onSaveAsCustomPreset: (_) {},
                     onDeleteCustomPreset: (_) {},
-                    onImportJson: (_) => null,
+                    onImportJson: (_, _) => null,
                   ),
                 ),
               ),

@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/design_tokens/ox_skin_projection.dart';
+import 'package:orionekox/core/services/settings/ox_skin_documents.dart';
+import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_skin_importer.dart';
 import 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
@@ -31,7 +36,7 @@ class PresetManagerPanel extends StatelessWidget {
   final void Function(OxThemeVariant variant)? onSelectVariant;
   final List<OxAppearancePreset> customPresets;
   final OxAppearanceConfig currentConfig;
-  final String Function()? exportJsonBuilder;
+  final Future<OxSkinExport> Function()? exportJsonBuilder;
   final String? importNotice;
   final bool importNoticeIsWarning;
   final void Function(OxAppearancePreset preset) onApplyCustomPreset;
@@ -39,11 +44,18 @@ class PresetManagerPanel extends StatelessWidget {
   final void Function(String id) onDeleteCustomPreset;
 
   /// 解析并导入 JSON；成功返回 null，输入损坏或非法时返回错误说明文本。
-  final String? Function(String jsonText) onImportJson;
+  final FutureOr<String?> Function(String jsonText, bool Function() current)
+  onImportJson;
   final Future<String?> Function()? onPickImportFile;
 
-  String _resolvedExportJson() =>
-      exportJsonBuilder?.call() ?? currentConfig.exportJson(pretty: true);
+  Future<OxSkinExport> _resolvedExportJson() =>
+      exportJsonBuilder?.call() ??
+      OxSkinTransfer.export(
+        OxSkinProjection.syncConfigToDocument(
+          currentConfig,
+          baseVariant: activeVariant ?? themeController.value,
+        ),
+      );
 
   String _variantLabel(OxThemeVariant variant) {
     return switch (variant) {
@@ -512,12 +524,22 @@ class PresetManagerPanel extends StatelessWidget {
           return StatefulBuilder(
             builder: (sheetCtx, setSheetState) {
               final sheetTokens = OxThemeScope.of(sheetCtx);
-              void preview(String json) {
-                final error = onImportJson(json);
-                if (error == null) {
-                  Navigator.of(sheetCtx).pop();
-                } else {
-                  setSheetState(() => errorText = error);
+              bool current() =>
+                  sheetCtx.mounted &&
+                  ModalRoute.of(sheetCtx)?.isCurrent == true;
+              Future<void> preview(String json) async {
+                if (picking) return;
+                setSheetState(() => picking = true);
+                try {
+                  final error = await onImportJson(json, current);
+                  if (!sheetCtx.mounted || !current()) return;
+                  if (error == null) {
+                    Navigator.of(sheetCtx).pop();
+                  } else {
+                    setSheetState(() => errorText = error);
+                  }
+                } finally {
+                  if (current()) setSheetState(() => picking = false);
                 }
               }
 
@@ -537,7 +559,7 @@ class PresetManagerPanel extends StatelessWidget {
                 if (sheetCtx.mounted &&
                     ModalRoute.of(sheetCtx)?.isCurrent == true &&
                     json != null) {
-                  preview(json);
+                  await preview(json);
                 }
               }
 
@@ -549,6 +571,24 @@ class PresetManagerPanel extends StatelessWidget {
                     label: '粘贴配置 JSON',
                     hint: '{"schema":"oxskin/1", ...}',
                     controller: ctrl,
+                    inputFormatters: [
+                      TextInputFormatter.withFunction((oldValue, next) {
+                        final text = next.text;
+                        if (text.length > OxSkinTransfer.maxClipboardChars &&
+                            (text.length > OxSkinTransfer.maxTextBytes ||
+                                text.contains('data:image/'))) {
+                          scheduleMicrotask(() {
+                            if (current()) {
+                              setSheetState(
+                                () => errorText = '带图片的大主题请通过“选择文件”导入。',
+                              );
+                            }
+                          });
+                          return oldValue;
+                        }
+                        return next;
+                      }),
+                    ],
                     maxLines: 5,
                     mono: true,
                   ),
@@ -596,59 +636,112 @@ class PresetManagerPanel extends StatelessWidget {
   }
 
   Future<void> _openExportSheet(BuildContext context) async {
-    final jsonOut = _resolvedExportJson();
+    final transfer = _resolvedExportJson();
+    var saving = false;
+    String? error;
     await OxSheet.show<void>(
       context,
       title: '导出外观预设 JSON',
-      child: Builder(
-        builder: (sheetCtx) {
-          final t = OxThemeScope.of(sheetCtx);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText(
-                jsonOut,
-                key: const ValueKey<String>('ox_skin_export_json'),
-                style: t.typography.mono,
-              ),
-              SizedBox(height: t.spacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: OxButton(
-                      label: '复制 JSON',
-                      tone: OxButtonTone.tintedCapsule,
-                      expanded: true,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: jsonOut));
-                        Navigator.of(sheetCtx).pop();
-                        OxToast.show(context, '已复制外观 JSON');
-                      },
+      child: StatefulBuilder(
+        builder: (sheetCtx, update) => FutureBuilder<OxSkinExport>(
+          future: transfer,
+          builder: (ctx, snapshot) {
+            final t = OxThemeScope.of(ctx);
+            final doc = snapshot.data;
+            if (doc == null) {
+              if (snapshot.hasError) {
+                return Text(
+                  snapshot.error is OxSkinImportException
+                      ? (snapshot.error! as OxSkinImportException).message
+                      : '主题导出失败，请重试。',
+                );
+              }
+              return const Center(child: CircularProgressIndicator());
+            }
+            Future<void> save(bool toFile) async {
+              if (saving) return;
+              update(() {
+                saving = true;
+                error = null;
+              });
+              try {
+                final bool done;
+                if (toFile) {
+                  done = await OxSkinDocuments.save(doc);
+                } else {
+                  await Clipboard.setData(ClipboardData(text: doc.json));
+                  done = true;
+                }
+                if (done &&
+                    ctx.mounted &&
+                    ModalRoute.of(ctx)?.isCurrent == true) {
+                  Navigator.of(ctx).pop();
+                  if (context.mounted) {
+                    OxToast.show(context, toFile ? '已保存主题文件' : '已复制外观 JSON');
+                  }
+                }
+              } catch (e) {
+                if (ctx.mounted) {
+                  update(
+                    () => error = e is OxSkinImportException
+                        ? e.message
+                        : '操作失败，请重试。',
+                  );
+                }
+              } finally {
+                if (ctx.mounted && ModalRoute.of(ctx)?.isCurrent == true) {
+                  update(() => saving = false);
+                }
+              }
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (doc.imageBytes == 0 && doc.json.length <= 32768)
+                  SelectableText(
+                    doc.json,
+                    key: const ValueKey<String>('ox_skin_export_json'),
+                    style: t.typography.mono,
+                  )
+                else if (doc.imageBytes > 0)
+                  Text('主题中包含壁纸图片。', style: t.typography.body)
+                else
+                  Text('主题文档已准备好。', style: t.typography.body),
+                if (doc.needsReselection)
+                  Text(
+                    '旧壁纸保存在原设备上。如需附上图片，请重新选图再导出。',
+                    style: t.typography.bodyMuted,
+                  ),
+                if (error != null)
+                  Text(
+                    error!,
+                    style: t.typography.bodyMuted.copyWith(
+                      color: t.colors.danger,
                     ),
                   ),
-                  SizedBox(width: t.spacing.xs),
-                  OxCopyFeedbackButton.clipboard(
-                    textToCopy: jsonOut,
-                    semanticLabel: '快速复制 JSON',
-                    badgeBackgroundColor: t.colors.contentPrimary,
-                    badgeTextColor: t.colors.surface,
-                    idleIcon: Icon(
-                      Icons.content_copy_rounded,
-                      size: 18,
-                      color: t.colors.contentSecondary,
+                SizedBox(height: t.spacing.md),
+                Wrap(
+                  spacing: t.spacing.sm,
+                  runSpacing: t.spacing.sm,
+                  children: [
+                    OxButton(
+                      label: '保存 JSON 文件',
+                      onPressed: saving ? null : () => save(true),
                     ),
-                    copiedIcon: Icon(
-                      Icons.check_rounded,
-                      size: 18,
-                      color: t.colors.statusSuccess,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
+                    if (doc.canCopy)
+                      OxButton(
+                        label: '复制 JSON',
+                        tone: OxButtonTone.secondary,
+                        onPressed: saving ? null : () => save(false),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

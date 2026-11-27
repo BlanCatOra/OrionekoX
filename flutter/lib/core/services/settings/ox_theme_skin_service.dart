@@ -10,6 +10,9 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/ox_wallpaper_photo.dart';
+import 'package:orionekox/core/services/settings/ox_skin_documents.dart';
+import 'package:orionekox/core/services/settings/ox_skin_transfer.dart';
 import 'package:ox_motion/ox_motion.dart' show OxMotionConfig;
 
 enum OxSkinLoadStatus { found, missing, corrupted }
@@ -348,6 +351,7 @@ class OxSkinPreviewDraft {
     required this.document,
     required this.previewTokens,
     this.importResult,
+    this.wallpaper,
   });
 
   final OxThemeVariant baseVariant;
@@ -355,6 +359,7 @@ class OxSkinPreviewDraft {
   final OxSkinDocument document;
   final OxThemeTokens previewTokens;
   final OxSkinImportResult? importResult;
+  final OxWallpaperPhoto? wallpaper;
 }
 
 @immutable
@@ -368,7 +373,7 @@ class OxSkinSaveResult {
 
 /// 主题与皮肤编排服务：负责导入解析、草稿预览投影、改版预设保存、持久化屏障与重启恢复。
 class OxThemeSkinService extends ChangeNotifier {
-  OxThemeSkinService({OxSkinStore? store})
+  OxThemeSkinService({OxSkinStore? store, this.statePath})
     : _store = store ?? OxMemorySkinStore();
 
   factory OxThemeSkinService.withRoot(Directory root) {
@@ -382,7 +387,11 @@ class OxThemeSkinService extends ChangeNotifier {
       return OxThemeSkinService();
     }
     final parent = File(trimmed).parent;
-    return OxThemeSkinService.withRoot(parent);
+    final skinRoot = Directory('${parent.path}${Platform.pathSeparator}oxskin');
+    return OxThemeSkinService(
+      store: OxFileSkinStore(skinRoot),
+      statePath: trimmed,
+    );
   }
 
   static final Expando<OxThemeSkinService> _controllerBindings =
@@ -392,6 +401,7 @@ class OxThemeSkinService extends ChangeNotifier {
       _controllerBindings[controller];
 
   final OxSkinStore _store;
+  final String? statePath;
   OxThemeController? _boundController;
 
   OxSkinSavedSnapshot? _savedSnapshot;
@@ -509,51 +519,54 @@ class OxThemeSkinService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> pickImportJson(OxFilePickerService picker) async {
-    final result = await picker.pickFiles(allowMultiple: false);
-    if (result.outcome == OxPickOutcome.cancelled && result.message == null) {
-      return null;
-    }
-    if (result.outcome != OxPickOutcome.selected || result.files.length != 1) {
-      throw OxSkinImportException(result.message ?? '未能读取所选文件');
-    }
-    try {
-      final input = await File(result.files.single.path).open();
-      try {
-        final size = await input.length();
-        if (size > OxFilePickerService.maxAttachmentBytes) {
-          throw const OxSkinImportException('主题文件超过 16 MB');
-        }
-        final bytes = await input.read(size + 1);
-        if (bytes.length != size) {
-          throw const OxSkinImportException('文件在读取期间发生变化，请重新选择');
-        }
-        return utf8.decode(bytes);
-      } finally {
-        await input.close();
-      }
-    } on FormatException {
-      throw const OxSkinImportException('请选择 UTF-8 编码的 JSON 文件');
-    } on FileSystemException {
-      throw const OxSkinImportException('无法读取主题文件，请重新选择');
-    }
-  }
+  Future<String?> pickImportJson([OxFilePickerService? picker]) =>
+      OxSkinDocuments.open(picker);
 
   /// 只读导入并构建预览草稿：不修改已保存皮肤，也不写入磁盘。
-  OxSkinPreviewDraft importForPreview(
+  Future<OxSkinPreviewDraft> importForPreview(
     String rawJson, {
     OxThemeVariant fallbackVariant = OxThemeVariant.paperInk,
     OxSkinDocument? baseDocument,
-  }) {
+  }) async {
+    final portable = await OxSkinTransfer.prepareImport(rawJson);
     final brightness = switch (baseDocument?.meta['mode']) {
       'dark' => Brightness.dark,
       'light' => Brightness.light,
       _ => OxThemes.of(fallbackVariant).brightness,
     };
-    final importResult = OxSkinImporter.importJson(
-      rawJson,
+    final requested = <String>{};
+    final available = <String>{};
+    OxSkinAssetNotice checkWallpaper(String path) {
+      requested.add(path);
+      return available.contains(path)
+          ? OxSkinAssetAuditor.checkWallpaperFile(path)
+          : OxSkinAssetNotice(
+              kind: OxSkinAssetKind.wallpaper,
+              requested: path,
+              available: false,
+              fallbackUsed: '纯色无图',
+              message: '请在此设备上重新选择原主题的壁纸。',
+            );
+    }
+
+    OxSkinImportResult parse() => OxSkinImporter.importJson(
+      portable.json,
       brightness: brightness,
+      checkWallpaper: checkWallpaper,
     );
+    var importResult = parse();
+    for (final path in requested) {
+      try {
+        if (await OxWallpaperPhoto.readManaged(statePath, path) != null) {
+          available.add(path);
+        }
+      } on FormatException {
+        continue;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    if (available.isNotEmpty) importResult = parse();
     final mergedDoc =
         baseDocument != null &&
             importResult.sourceFormat != OxSkinDocument.schemaVersion
@@ -585,6 +598,7 @@ class OxThemeSkinService extends ChangeNotifier {
       document: syncedDoc,
       previewTokens: previewTokens,
       importResult: importResult,
+      wallpaper: portable.photo,
     );
   }
 
@@ -767,10 +781,23 @@ class OxThemeSkinService extends ChangeNotifier {
   }
 
   /// 导出完整的 `oxskin/1` JSON（包含全部定制令牌与保留的未知 `extensions`）。
-  String exportSkinJson({
+  Future<String> exportSkinJson({
     OxThemeVariant? variant,
     OxAppearanceConfig? config,
     OxSkinDocument? document,
+    bool pretty = true,
+  }) async => (await exportTheme(
+    variant: variant,
+    config: config,
+    document: document,
+    pretty: pretty,
+  )).json;
+
+  Future<OxSkinExport> exportTheme({
+    OxThemeVariant? variant,
+    OxAppearanceConfig? config,
+    OxSkinDocument? document,
+    OxWallpaperPhoto? wallpaper,
     bool pretty = true,
   }) {
     final fallbackSnap = effectiveSaved(
@@ -786,7 +813,12 @@ class OxThemeSkinService extends ChangeNotifier {
       baseVariant: resolvedVariant,
       baseDocument: resolvedBaseDoc,
     );
-    return exportedDoc.toJsonString(pretty: pretty);
+    return OxSkinTransfer.export(
+      exportedDoc,
+      statePath: statePath,
+      photo: wallpaper,
+      pretty: pretty,
+    );
   }
 
   /// 序列化为可嵌入全局状态 JSON 的快照字典（供共享持久化接线使用）。
