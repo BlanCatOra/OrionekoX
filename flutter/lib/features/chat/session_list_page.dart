@@ -204,18 +204,16 @@ class _SessionListPageState extends State<SessionListPage> {
                   ],
                   if (doc.previewNote.isNotEmpty)
                     Text(doc.previewNote, style: theme.typography.bodyMuted),
-                  if (doc.operit) ...[
-                    if (doc.alternatives > 0)
-                      Text(
-                        '仅导入当时显示的回复，另有 ${doc.alternatives} 个备选版本。',
-                        style: theme.typography.bodyMuted,
-                      ),
-                    if (doc.emptyMessages > 0)
-                      Text(
-                        '已略过 ${doc.emptyMessages} 条无可见正文的消息。',
-                        style: theme.typography.bodyMuted,
-                      ),
-                  ],
+                  if (doc.alternatives > 0)
+                    Text(
+                      '仅导入当时显示的回复，另有 ${doc.alternatives} 个备选版本。',
+                      style: theme.typography.bodyMuted,
+                    ),
+                  if (doc.emptyMessages > 0)
+                    Text(
+                      '已略过 ${doc.emptyMessages} 条无可见正文的消息。',
+                      style: theme.typography.bodyMuted,
+                    ),
                   SizedBox(height: theme.spacing.md),
                   if (existing == null)
                     OxTextField(

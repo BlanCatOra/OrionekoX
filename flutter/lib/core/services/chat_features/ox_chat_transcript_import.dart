@@ -16,6 +16,7 @@ part 'ox_claude_transcript_import.dart';
 part 'ox_pi_transcript_import.dart';
 part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
+part 'ox_sillytavern_transcript_import.dart';
 part 'ox_operit_chat_backup.dart';
 part 'ox_operit_chat_markdown.dart';
 part 'ox_operit_chat_database.dart';
@@ -64,7 +65,8 @@ class OxImportedTranscript {
     } else {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'allowMultiple': false,
-        'extensions': ['json', 'jsonl', 'zip', 'sqlite', 'md'],
+        if (defaultTargetPlatform != TargetPlatform.linux)
+          'extensions': ['json', 'jsonl', 'zip', 'sqlite', 'md'],
       });
       path = paths?.firstOrNull;
     }
@@ -108,8 +110,11 @@ class OxImportedTranscript {
       final header = _sessionLogType(file, length);
       if (header == 'session') return [_readPiSession(file, length)];
       if (_claudeLogHeaders.contains(header)) return [_readClaudeSession(file, length)];
-      if (header == 'session_meta' || path.toLowerCase().endsWith('.jsonl')) {
-        return [_readCodexRollout(file, length)];
+      if (header == 'session_meta') return [_readCodexRollout(file, length)];
+      final tavern = _trySillyTavern(file, length);
+      if (tavern != null) return [tavern];
+      if (path.toLowerCase().endsWith('.jsonl')) {
+        return [_readCodexRollout(file, length, knownHeader: false)];
       }
       if (length > maxBytes) {
         throw const FormatException('对话文件超过 16 MiB。');
@@ -132,7 +137,7 @@ class OxImportedTranscript {
     try {
       data = utf8.decoder.fuse(json.decoder).convert(bytes);
     } on FormatException {
-      throw const FormatException('无法识别对话文件，请选择聊天 JSON、Operit Markdown 或聊天备份。');
+      throw const FormatException('无法识别对话文件，请选择聊天 JSON、JSONL、Operit Markdown 或聊天备份。');
     }
     if (data is Map && data.containsKey('archiveType')) {
       return _readOperit(data, bytes);
@@ -193,7 +198,7 @@ class OxImportedTranscript {
       return _readOperit(data, bytes);
     }
     throw const FormatException(
-      '请选择 OrionekoX、Operit 或 OpenCode 导出的聊天 JSON 文件。',
+      '无法识别此对话格式。请选择来源应用导出的聊天或会话文件。',
     );
   }
 

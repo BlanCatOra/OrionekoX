@@ -63,7 +63,9 @@ class _CodexImportTurn {
   bool hasUser = false;
 }
 
-OxImportedTranscript _readCodexRollout(RandomAccessFile file, int length) {
+OxImportedTranscript _readCodexRollout(
+  RandomAccessFile file, int length, {bool knownHeader = true}
+) {
   if (length > OxImportedTranscript.maxBackupBytes) {
     throw const FormatException('Codex 会话文件超过 64 MiB。');
   }
@@ -75,7 +77,9 @@ OxImportedTranscript _readCodexRollout(RandomAccessFile file, int length) {
   final uuid = RegExp(
     r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$',
   );
-  FormatException invalid() => FormatException('Codex 会话第 $lineNumber 行的事件无效。');
+  FormatException invalid() => FormatException(
+    knownHeader ? 'Codex 会话第 $lineNumber 行的事件无效。' : '无法识别此 JSONL 会话。请从来源应用导出原始对话文件。',
+  );
   for (final line in _sessionLogLines(file, length)) {
     lineNumber++;
     if (lineNumber > 200000) throw const FormatException('Codex 会话中的事件过多。');
@@ -90,6 +94,7 @@ OxImportedTranscript _readCodexRollout(RandomAccessFile file, int length) {
     final kind = record['type'];
     final payload = record['payload'];
     if (kind == 'session_meta') {
+      knownHeader = true;
       final id = payload is Map ? payload['id'] : null;
       if (id is! String ||
           !uuid.hasMatch(id) ||

@@ -89,7 +89,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.single.method, 'pickFiles');
     expect(calls.single.arguments, {
-      'extensions': ['json', 'jsonl', 'zip', 'sqlite', 'md'],
+      if (defaultTargetPlatform != TargetPlatform.linux)
+        'extensions': ['json', 'jsonl', 'zip', 'sqlite', 'md'],
       'allowMultiple': false,
     });
     expect(chat.sessions, hasLength(1));
