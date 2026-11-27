@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="ox_assistant_voice_service_enabled">false</bool>
+    <string name="ox_assistant_app_name" translatable="false">OrionekoX</string>
+    <string name="ox_assistant_voice">Speak</string>
+    <string name="ox_assistant_text">Type</string>
+    <string name="ox_assistant_close">Close</string>
+    <string name="ox_assistant_open_failed">Couldn’t open chat. Try again.</string>
+    <string name="ox_assistant_tile_label">OrionekoX Voice</string>
+    <style name="OxAssistantTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.2</item>
+        <item name="android:colorAccent">#52604A</item>
+    </style>
+</resources>

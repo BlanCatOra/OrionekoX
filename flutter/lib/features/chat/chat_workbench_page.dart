@@ -115,6 +115,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _scrollFollowScheduled = false;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
+  String? _assistantInputSession;
   int _lastRevealEpoch = 0;
   ({String session, String message, int index})? _searchAnchor;
   ({
@@ -518,6 +519,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    if (_assistantInputSession != _boundSessionId) _assistantInputSession = null;
     _searchQuery = '';
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrolledAwayFromBottom = _searchAnchor != null;
@@ -531,6 +533,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   String? visibleDraft(String session) =>
       _boundSessionId == session ? _inputCtrl.text : null;
+
+  String? get _assistantInputBlockReason => _assistantInputSession == _runtime.activeSessionId
+      ? _runtime.inputBusyReason(_runtime.activeSessionId)
+      : null;
+
+  void focusAssistantInput(String session) {
+    if (!mounted || session != _runtime.activeSessionId) return;
+    setState(() => _assistantInputSession = session);
+    _inputFocusNode.requestFocus();
+  }
 
   void refreshSharedDraft(String session) {
     if (_boundSessionId != session || _runtime.activeSessionId != session) return;
@@ -587,7 +599,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _handleSend() async {
     _pasteEpoch++;
-    if (_requestInFlight) return;
+    if (_requestInFlight || _assistantInputBlockReason != null) return;
     final raw = _inputCtrl.text;
     final session = _runtime.activeSessionId;
     await _runtime.sendComposerDraft(raw, onAccepted: () {
@@ -2264,6 +2276,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final c = t.colors;
     final isLight = t.brightness == Brightness.light;
     final streaming = _streamingThisSession;
+    final assistantBlock = _assistantInputBlockReason;
     const hint = '输入消息…';
 
     final liveGlass = OxGlassScope.allowsBlur(context) &&
@@ -2382,6 +2395,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             builder: (_) {
               final canSend =
                   !_requestInFlight &&
+                  assistantBlock == null &&
                   (_inputCtrl.text.trim().isNotEmpty ||
                       _runtime.pendingAttachments.isNotEmpty);
               final VoidCallback? action = streaming
@@ -2509,6 +2523,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.desktopContinuation case final notice?) notice,
+          if (assistantBlock != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text('$assistantBlock可先编辑草稿。', style: t.typography.bodyMuted),
+              ),
+            ),
           if (slashMatches.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

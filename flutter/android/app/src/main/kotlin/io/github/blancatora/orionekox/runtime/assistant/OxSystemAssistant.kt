@@ -1,0 +1,237 @@
+package io.github.blancatora.orionekox.runtime.assistant
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.service.voice.VoiceInteractionService
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.R
+
+internal object OxSystemAssistant {
+    private const val PREFERENCES = "ox_system_assistant"
+    private const val DISPLAY_NAME = "display_name"
+    private const val ROLE_REQUEST = 0x4f55
+
+    private val settingsActions = listOf(
+        Settings.ACTION_VOICE_INPUT_SETTINGS,
+        Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+    )
+
+    private fun roleManager(context: Context): RoleManager? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return context.getSystemService(RoleManager::class.java)
+            ?.takeIf { it.isRoleAvailable(RoleManager.ROLE_ASSISTANT) }
+    }
+
+    fun isDefault(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            roleManager(context)?.let { return it.isRoleHeld(RoleManager.ROLE_ASSISTANT) }
+            return VoiceInteractionService.isActiveService(
+                context, ComponentName(context, OxAssistantVoiceService::class.java),
+            )
+        }
+        // Android 9 及以下使用系统保存的 ACTION_ASSIST 组件。
+        val selected = Settings.Secure.getString(context.contentResolver, "assistant")
+            ?: return false
+        return ComponentName.unflattenFromString(selected) == ComponentName(
+            context, OxAssistActivity::class.java,
+        )
+    }
+
+    fun isLocked(context: Context): Boolean {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        return keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked ||
+            power?.isInteractive != true
+    }
+
+    fun canOpen(context: Context, source: OxAssistantSource): Boolean =
+        !isLocked(context) && (!source.requiresDefault || isDefault(context))
+
+    private fun settingsIntent(context: Context, action: String): Intent? {
+        val intent = Intent(action)
+        val activity = context.packageManager.resolveActivity(
+            intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY,
+        )?.activityInfo ?: return null
+        return intent.setComponent(ComponentName(activity.packageName, activity.name))
+    }
+
+    fun status(context: Context): Map<String, Boolean> {
+        val canRequestRole = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            roleManager(context) != null
+        } else {
+            false
+        }
+        val selected = isDefault(context)
+        return mapOf(
+            "available" to (
+                selected || canRequestRole || settingsActions.any { settingsIntent(context, it) != null }
+            ),
+            "isDefault" to selected,
+            "canRequestRole" to canRequestRole,
+        )
+    }
+
+    fun openSettings(activity: Activity): Boolean {
+        for (action in settingsActions) {
+            val intent = settingsIntent(activity, action) ?: continue
+            if (tryStart { activity.startActivity(intent) }) return true
+        }
+        return false
+    }
+
+    fun requestDefault(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = roleManager(activity)
+            if (roles != null && !roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                val started = tryStart {
+                    @Suppress("DEPRECATION")
+                    activity.startActivityForResult(
+                        roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), ROLE_REQUEST,
+                    )
+                }
+                if (started) return true
+            }
+        }
+        return openSettings(activity)
+    }
+
+    fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode != ROLE_REQUEST) return false
+        // AOSP 对不可请求的助手角色直接返回 RESULT_CANCELED。
+        if (resultCode != Activity.RESULT_OK && !isDefault(activity) && !isLocked(activity)) {
+            openSettings(activity)
+        }
+        return true
+    }
+
+    fun displayName(context: Context): String =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getString(DISPLAY_NAME, null) ?: context.getString(R.string.ox_assistant_app_name)
+
+    fun setDisplayName(context: Context, name: String) {
+        val trimmed = name.trim()
+        val length = trimmed.codePointCount(0, trimmed.length).coerceAtMost(48)
+        val value = trimmed.substring(0, trimmed.offsetByCodePoints(0, length))
+        val editor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+        if (value.isEmpty()) editor.remove(DISPLAY_NAME) else editor.putString(DISPLAY_NAME, value)
+        editor.apply()
+    }
+
+    fun tryStart(operation: () -> Unit): Boolean = try {
+        operation()
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    } catch (_: IllegalStateException) {
+        false
+    }
+}
+
+internal class OxSystemAssistantBridge(private val activity: Activity) {
+    private var channel: MethodChannel? = null
+    private var resumed = false
+    private var returnActivationId: String? = null
+
+    fun attach(messenger: BinaryMessenger) {
+        detach()
+        channel = MethodChannel(messenger, "orionekox/system-assistant").also {
+            it.setMethodCallHandler(::handle)
+        }
+        notifyActivation()
+    }
+
+    fun detach() {
+        channel?.setMethodCallHandler(null)
+        channel = null
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getStatus" -> result.success(OxSystemAssistant.status(activity))
+            "requestDefault" -> result.success(OxSystemAssistant.requestDefault(activity))
+            "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
+            "requestAddTile" -> OxAssistantTileService.requestAdd(activity) { result.success(it) }
+            "setDisplayName" -> {
+                val name = call.arguments as? String
+                if (name == null) {
+                    result.error("invalid_name", "助手名称必须为字符串。", null)
+                } else {
+                    OxSystemAssistant.setDisplayName(activity, name)
+                    result.success(null)
+                }
+            }
+            "takePendingActivation" -> result.success(takeActivation())
+            "returnToCaller" -> result.success(returnToCaller(call.arguments as? String))
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun takeActivation(): Map<String, Any>? {
+        val pending = OxAssistantActivations.pending(activity) ?: return null
+        if (!isForeground()) return null
+        OxAssistantActivations.clearPending()
+        if (returnActivationId == null && pending.canReturnToCaller) {
+            returnActivationId = pending.id
+        }
+        return pending.asMap()
+    }
+
+    private fun returnToCaller(id: String?): Boolean {
+        if (id == null || id != returnActivationId || !isForeground() ||
+            OxSystemAssistant.isLocked(activity)
+        ) return false
+        returnActivationId = null
+        return activity.moveTaskToBack(true)
+    }
+
+    fun receive(intent: Intent) {
+        if (OxAssistantActivations.receive(activity, intent)) notifyActivation()
+    }
+
+    fun onStart() {
+        OxAssistantActivations.onMainActivityStarted()
+    }
+
+    fun onResume() {
+        resumed = true
+        notifyActivation()
+    }
+
+    fun onPause() {
+        resumed = false
+        OxAssistantActivations.pending(activity)
+    }
+
+    fun onStop() {
+        OxAssistantActivations.onMainActivityStopped()
+        if (!activity.isChangingConfigurations) {
+            OxAssistantActivations.clearPending()
+            returnActivationId = null
+        }
+    }
+
+    fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (hasFocus) notifyActivation() else OxAssistantActivations.pending(activity)
+    }
+
+    private fun isForeground(): Boolean = resumed && activity.hasWindowFocus()
+
+    private fun notifyActivation() {
+        if (isForeground() && OxAssistantActivations.pending(activity) != null) {
+            channel?.invokeMethod("activationAvailable", null)
+        }
+    }
+}

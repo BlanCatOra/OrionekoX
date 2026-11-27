@@ -38,6 +38,72 @@
             android:name=".runtime.OxOperitScriptService"
             android:exported="false"
             android:isolatedProcess="true" />
+        <service
+            android:name=".runtime.assistant.OxAssistantVoiceService"
+            android:enabled="@bool/ox_assistant_voice_service_enabled"
+            android:exported="true"
+            android:label="@string/ox_assistant_app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/ox_assistant_voice_service" />
+        </service>
+        <service
+            android:name=".runtime.assistant.OxAssistantSessionService"
+            android:enabled="@bool/ox_assistant_voice_service_enabled"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".runtime.assistant.OxAssistantRecognitionService"
+            android:enabled="@bool/ox_assistant_voice_service_enabled"
+            android:exported="false" />
+        <service
+            android:name=".runtime.assistant.OxAssistantTileService"
+            android:exported="true"
+            android:icon="@drawable/ox_assistant_tile"
+            android:label="@string/ox_assistant_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".runtime.assistant.OxAssistActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/OxAssistantTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".runtime.assistant.OxAssistantLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity
+            android:name=".runtime.assistant.OxExternalAssistantShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="orionekox" android:host="assistant" android:path="/open" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".runtime.OxShareReceiverActivity"
             android:exported="true"
@@ -83,6 +149,12 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent>
+            <action android:name="android.settings.VOICE_INPUT_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

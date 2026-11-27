@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 
+typedef OxSystemAssistantBinding = ({String agent, String? session});
+
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。
 @immutable
 class OxModelCapabilities {

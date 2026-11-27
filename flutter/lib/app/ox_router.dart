@@ -59,6 +59,7 @@ enum OxSubRouteId {
   dataOverview,
   themePresets,
   notifications,
+  systemAssistant,
   search,
   lifeHub,
 }
@@ -320,6 +321,8 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.themePresets;
       case 'notifications':
         return OxSubRouteId.notifications;
+      case 'systemAssistant':
+        return OxSubRouteId.systemAssistant;
       default:
         return null;
     }

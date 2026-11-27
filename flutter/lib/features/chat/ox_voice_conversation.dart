@@ -94,6 +94,8 @@ class OxVoiceConversation extends OxVoiceChainService {
       chat.activeSessionId == session &&
       chat.sessions.any((s) => s.id == session && s.agentId == agent) &&
       providers.activeAgentById(agent) != null;
+  String? get chatBusy => chat.inputBusyReason(session);
+
   String? get chatUnavailable {
     if (!ownsSession) return '原会话已关闭或切换，请返回聊天。';
     final current = providers.resolveAgent(agent);
@@ -179,8 +181,8 @@ class OxVoiceConversation extends OxVoiceChainService {
       _update();
       return;
     }
-    if (chat.activeOperationToken != null || chat.isCompacting) {
-      notice = '当前会话仍有任务在执行。';
+    if (chatBusy case final busy?) {
+      notice = busy;
       _update();
       return;
     }
@@ -202,6 +204,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     try {
       await _closing;
       if (!_live(t)) return;
+      if (chatBusy case final busy?) throw FormatException(busy);
       await audio.capture(
         t,
         (pcm) {
@@ -249,6 +252,7 @@ class OxVoiceConversation extends OxVoiceChainService {
       if (!_live(t)) return;
       _capture = null;
       heard = transcript;
+      if (chatBusy case final busy?) throw FormatException(busy);
       transitionTo(OxVoicePhase.thinking);
       final answer = Completer<bool>();
       _answer = answer;
@@ -296,6 +300,7 @@ class OxVoiceConversation extends OxVoiceChainService {
   String _describe(Object e) {
     if (e is FormatException) return e.message;
     if (e is PlatformException) return e.message ?? '系统音频操作失败。';
+    if (e is MissingPluginException) return '当前设备没有可用的录音与播放后端。';
     if (e is ProcessException) return '缺少可用的系统录音或播放程序。';
     if (e is TimeoutException) return '语音服务响应超时，请重试。';
     if (e is SocketException || e is HttpException || e is TlsException) {

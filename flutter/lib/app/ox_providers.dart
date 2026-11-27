@@ -1555,6 +1555,8 @@ class OxAppProviders extends ChangeNotifier {
 
   String _currentAgentId = 'ox';
   String _currentSessionId = 's_main';
+  static const _systemAssistantBindingKey = 'systemAssistantBinding';
+  OxSystemAssistantBinding? _systemAssistantBinding;
   String _defaultStartupRoot = 'chat';
   String _activeProviderId = 'openai_compatible';
   OxConnectionSummary _connections = const OxConnectionSummary();
@@ -2097,6 +2099,7 @@ class OxAppProviders extends ChangeNotifier {
 
   String get currentAgentId => _currentAgentId;
   String get currentSessionId => _currentSessionId;
+  OxSystemAssistantBinding? get systemAssistantBinding => _systemAssistantBinding;
   String get defaultStartupRoot => _defaultStartupRoot;
   String get activeProviderId => _activeProviderId;
   OxConnectionSummary get connections => _connections;
@@ -3041,6 +3044,11 @@ class OxAppProviders extends ChangeNotifier {
     if (data['sessionId'] is String) {
       _currentSessionId = data['sessionId'] as String;
     }
+    _systemAssistantBinding = switch (data[_systemAssistantBindingKey]) {
+      {'agent': final String agent, 'session': final String? session}
+          when agent.isNotEmpty => (agent: agent, session: session),
+      _ => null,
+    };
     if (data['fontScale'] is num) {
       _fontScale = (data['fontScale'] as num).toDouble().clamp(0.85, 1.35);
     }
@@ -3542,6 +3550,24 @@ class OxAppProviders extends ChangeNotifier {
     if (_defaultStartupRoot == rootKey) return;
     _defaultStartupRoot = rootKey;
     persistNow();
+    notifyListeners();
+  }
+
+  void setSystemAssistantBinding(OxSystemAssistantBinding? binding) {
+    if (_systemAssistantBinding == binding) return;
+    if (persistence case final store?) {
+      final state = store.loadSync();
+      if (binding == null) {
+        state.remove(_systemAssistantBindingKey);
+      } else {
+        state[_systemAssistantBindingKey] = {
+          'agent': binding.agent,
+          'session': binding.session,
+        };
+      }
+      store.saveSync(state);
+    }
+    _systemAssistantBinding = binding;
     notifyListeners();
   }
 

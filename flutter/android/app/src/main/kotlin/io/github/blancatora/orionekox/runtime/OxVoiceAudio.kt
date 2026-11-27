@@ -19,6 +19,7 @@ import android.os.SystemClock
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -41,6 +42,8 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         val waiting = mutableListOf<MethodChannel.Result>()
     }
 
+    private class DeviceLockedException : IllegalStateException()
+
     init { channel.setMethodCallHandler(::handle) }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -51,7 +54,9 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         }
         when (call.method) {
             "capture" -> {
-                if (active != null || permissionDialog) {
+                if (OxSystemAssistant.isLocked(activity)) {
+                    result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
+                } else if (active != null || permissionDialog) {
                     result.error("VOICE_BUSY", "系统音频操作仍在进行。", null)
                 } else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     permission = ticket to result
@@ -99,6 +104,10 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
             result.error("VOICE_BUSY", "系统音频设备仍在使用。", null)
             return
         }
+        if (recording && OxSystemAssistant.isLocked(activity)) {
+            result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
+            return
+        }
         val job = Job(ticket, recording, result)
         active = job
         val focus = AudioManager.OnAudioFocusChangeListener { change ->
@@ -128,6 +137,8 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                 val error = try {
                     if (job.live) run(job)
                     null
+                } catch (_: DeviceLockedException) {
+                    UNLOCK_TO_RECORD
                 } catch (_: SecurityException) {
                     "麦克风权限已被系统收回。"
                 } catch (_: Exception) {
@@ -141,6 +152,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     private fun capture(job: Job) {
+        if (OxSystemAssistant.isLocked(activity)) throw DeviceLockedException()
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")
         }
@@ -155,6 +167,8 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                 if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(input.audioSessionId)?.also { it.enabled = true } else null
             } catch (_: RuntimeException) { null }
             val echoOn = echo?.enabled == true
+            if (!job.live) return
+            if (OxSystemAssistant.isLocked(activity)) throw DeviceLockedException()
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val startupDeadline = SystemClock.elapsedRealtime() + 8000
@@ -262,5 +276,8 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         worker.shutdown()
     }
 
-    companion object { private const val RECORD_PERMISSION = 0x4f56 }
+    companion object {
+        private const val RECORD_PERMISSION = 0x4f56
+        private const val UNLOCK_TO_RECORD = "解锁设备后才能开始录音。"
+    }
 }

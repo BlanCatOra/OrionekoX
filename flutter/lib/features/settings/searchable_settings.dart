@@ -1,4 +1,5 @@
 import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 
 /// 设置搜索只匹配入口名称及常用术语。
 enum OxSearchSetting {
@@ -22,6 +23,7 @@ enum OxSearchSetting {
   backup('备份与导入导出', '数据、备份与隐私', OxSubRouteId.backup, 'backup 恢复 oxbak 迁移'),
   credentials('凭据保险箱', '数据、备份与隐私', OxSubRouteId.credentials, 'credentials 凭证 密钥'),
   notifications('通知与语言', '系统', OxSubRouteId.notifications, 'notifications language 语言'),
+  systemAssistant('Android 助手', '系统', OxSubRouteId.systemAssistant, '默认数字助理 语音助手 assistant 快捷设置 磁贴'),
   accessibility('无障碍', '系统', OxSubRouteId.accessibility, 'accessibility 辅助功能'),
   diagnostics('开发者诊断', '系统', OxSubRouteId.diagnostics, 'diagnostics 调试 日志'),
   about('关于 OrionekoX', '系统', OxSubRouteId.about, 'about 版本号');
@@ -34,6 +36,7 @@ enum OxSearchSetting {
   final String aliases;
 
   double score(String term) {
+    if (this == systemAssistant && !OxSystemAssistant.isAndroid) return 0;
     final name = title.toLowerCase();
     if (name == term) return 1;
     if (name.contains(term)) return 0.91;

@@ -20,10 +20,14 @@ class VoiceCallPage extends StatefulWidget {
     required this.providers,
     required this.chat,
     this.conversation,
+    this.startOnFocus = false,
+    this.onReturnToCaller,
   });
   final OxAppProviders providers;
   final OxChatRuntimeController chat;
   final OxVoiceConversation? conversation;
+  final bool startOnFocus;
+  final Future<void> Function()? onReturnToCaller;
   @override
   State<VoiceCallPage> createState() => _VoiceCallPageState();
 }
@@ -36,6 +40,11 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   final _voice = TextEditingController(text: 'alloy');
   String? _provider;
   bool _edit = false;
+  bool _startPending = false;
+  bool _startScheduled = false;
+  bool _leaving = false;
+  Animation<double>? _routeAnimation;
+  ({String? unavailable, String? busy})? _chatStatus;
   List<OxProviderConfig> get available =>
       widget.providers.providers.where(OxSpeechSettings.supports).toList();
   @override
@@ -51,7 +60,10 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     _provider = available.any((p) => p.id == chatProvider?.id)
         ? chatProvider?.id
         : available.firstOrNull?.id;
+    _startPending = widget.startOnFocus;
+    _chatStatus = (unavailable: call.chatUnavailable, busy: call.chatBusy);
     call.addListener(_refresh);
+    widget.chat.addListener(_refreshChatStatus);
     widget.providers.addListener(_refresh);
     WidgetsBinding.instance.addObserver(this);
   }
@@ -60,18 +72,68 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     if (mounted) setState(() {});
   }
 
+  void _refreshChatStatus() {
+    final status = (unavailable: call.chatUnavailable, busy: call.chatBusy);
+    if (status == _chatStatus) return;
+    _chatStatus = status;
+    _refresh();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (_routeAnimation != route?.animation) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimation);
+      _routeAnimation = route?.animation;
+      _routeAnimation?.addStatusListener(_onRouteAnimation);
+    }
+    if (route?.isCurrent == false) _startPending = false;
+    _scheduleStartOnFocus();
+  }
+
+  void _onRouteAnimation(AnimationStatus status) {
+    if (status == AnimationStatus.completed) _scheduleStartOnFocus();
+  }
+
+  void _scheduleStartOnFocus() {
+    if (!_startPending || _startScheduled) return;
+    _startScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _startScheduled = false;
+      if (!mounted ||
+          !_startPending ||
+          _leaving ||
+          binding.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          (_routeAnimation != null &&
+              _routeAnimation!.status != AnimationStatus.completed)) {
+        return;
+      }
+      _startPending = false;
+      unawaited(_start());
+    });
+    binding.ensureVisualUpdate();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _startPending = false;
       unawaited(call.cancel('应用已离开前台，语音已停止。'));
+    } else if (state == AppLifecycleState.resumed) {
+      _scheduleStartOnFocus();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _routeAnimation?.removeStatusListener(_onRouteAnimation);
+    widget.chat.removeListener(_refreshChatStatus);
     widget.providers.removeListener(_refresh);
     call.removeListener(_refresh);
     call.dispose();
@@ -81,40 +143,69 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     super.dispose();
   }
 
+  OxSpeechSettings? _speechSettings(OxProviderConfig? provider) =>
+      provider == null
+      ? null
+      : OxSpeechSettings(
+          provider,
+          sttModel: _stt.text.trim(),
+          ttsModel: _tts.text.trim(),
+          voice: _voice.text.trim(),
+        );
+
+  String? _speechDestination(OxSpeechSettings? config) {
+    try {
+      return config?.destination;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool _speechReady(OxSpeechSettings config, String? destination) =>
+      destination != null &&
+      config.sttModel.isNotEmpty &&
+      config.ttsModel.isNotEmpty &&
+      config.voice.isNotEmpty;
+
+  Future<void> _start() async {
+    final config = _speechSettings(
+      available.where((p) => p.id == _provider).firstOrNull,
+    );
+    if (_leaving ||
+        call.chatUnavailable != null ||
+        call.chatBusy != null ||
+        config == null ||
+        !_speechReady(config, _speechDestination(config))) {
+      return;
+    }
+    if (_edit) setState(() => _edit = false);
+    await call.start(config);
+  }
+
+  Future<void> _leaveAssistant({required bool returnToCaller}) async {
+    if (_leaving) return;
+    setState(() => _leaving = true);
+    await call.cancel();
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    Navigator.of(context).pop();
+    if (returnToCaller) await widget.onReturnToCaller?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
     final candidates = available;
     final provider = candidates.where((p) => p.id == _provider).firstOrNull;
-    final config = provider == null
-        ? null
-        : OxSpeechSettings(
-            provider,
-            sttModel: _stt.text.trim(),
-            ttsModel: _tts.text.trim(),
-            voice: _voice.text.trim(),
-          );
-    String? destination;
-    if (config != null) {
-      try {
-        destination = config.destination;
-      } on FormatException {
-        /* Shown as unavailable below. */
-      }
-    }
+    final config = _speechSettings(provider);
+    final destination = _speechDestination(config);
     final unavailable = call.chatUnavailable;
+    final busy = call.active ? null : call.chatBusy;
     final ready =
+        !_leaving &&
         unavailable == null &&
+        busy == null &&
         config != null &&
-        destination != null &&
-        _stt.text.trim().isNotEmpty &&
-        _tts.text.trim().isNotEmpty &&
-        _voice.text.trim().isNotEmpty;
-    Future<void> start() async {
-      if (!ready) return;
-      if (_edit) setState(() => _edit = false);
-      await call.start(config);
-    }
+        _speechReady(config, destination);
 
     final recording = !call.opening && call.phase == OxVoicePhase.recording;
     final assistant = widget.chat.agentLabelOf(call.agent);
@@ -132,23 +223,32 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final status = call.opening
         ? '正在打开麦克风'
         : switch (call.phase) {
-            OxVoicePhase.idle => ready ? '准备就绪' : '等待配置',
+            OxVoicePhase.idle =>
+              busy != null
+                  ? '会话忙碌'
+                  : ready
+                  ? '准备就绪'
+                  : '等待配置',
             OxVoicePhase.failed => '语音已停止',
             OxVoicePhase.interrupted => '已停止',
             _ => call.statusLabel,
           };
     final detail =
         unavailable ??
+        busy ??
         (config == null
             ? '请先选择支持语音的 OpenAI 兼容服务商。'
             : destination == null
             ? '请检查语音服务商的接口地址。'
             : null);
-    return Scaffold(
+    final canReturnToCaller = widget.onReturnToCaller != null;
+    final page = Scaffold(
       body: SafeArea(
         child: OxPageScaffold(
           title: '语音对话',
-          onBack: () => Navigator.maybePop(context),
+          onBack: canReturnToCaller
+              ? () => unawaited(_leaveAssistant(returnToCaller: true))
+              : () => Navigator.maybePop(context),
           children: [
             Center(
               child: ConstrainedBox(
@@ -253,7 +353,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                             OxButton(
                               label: '开始录音',
                               icon: Icons.mic_none_rounded,
-                              onPressed: ready ? start : null,
+                              onPressed: ready ? _start : null,
                             )
                           else ...[
                             if (recording)
@@ -269,7 +369,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                                 onPressed: ready
                                     ? () async {
                                         await call.cancel();
-                                        if (mounted) await start();
+                                        if (mounted) await _start();
                                       }
                                     : null,
                               ),
@@ -286,11 +386,36 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       Padding(
                         padding: EdgeInsets.only(top: space.sm),
                         child: Text(
-                          call.notice.isNotEmpty ? call.notice : detail!,
+                          busy ??
+                              (call.notice.isNotEmpty ? call.notice : detail!),
                           textAlign: TextAlign.center,
                           style: theme.typography.bodyMuted,
                         ),
                       ),
+                    if (canReturnToCaller) ...[
+                      SizedBox(height: space.md),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: space.sm,
+                        runSpacing: space.sm,
+                        children: [
+                          OxButton(
+                            label: '收起助手',
+                            tone: OxButtonTone.secondary,
+                            onPressed: _leaving
+                                ? null
+                                : () => _leaveAssistant(returnToCaller: true),
+                          ),
+                          OxButton(
+                            label: '继续聊天',
+                            tone: OxButtonTone.ghost,
+                            onPressed: _leaving
+                                ? null
+                                : () => _leaveAssistant(returnToCaller: false),
+                          ),
+                        ],
+                      ),
+                    ],
                     SizedBox(height: compact ? space.lg : space.xl),
                     if (call.heard.isNotEmpty || call.spoken.isNotEmpty) ...[
                       if (call.heard.isNotEmpty)
@@ -373,6 +498,14 @@ class _VoiceCallPageState extends State<VoiceCallPage>
           ],
         ),
       ),
+    );
+    if (!canReturnToCaller) return page;
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_leaveAssistant(returnToCaller: true));
+      },
+      child: page,
     );
   }
 }

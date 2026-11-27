@@ -610,4 +610,86 @@ void main() {
       room.dispose(callDisposed: true);
     },
   );
+
+  testWidgets('系统助手在语音页获焦后启动一次录音，系统返回收起', (tester) async {
+    final room = _Room('http://127.0.0.1:8020/v1');
+    var dismissed = 0;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => VoiceCallPage(
+                      chat: room.chat,
+                      providers: room.providers,
+                      conversation: room.conversation,
+                      startOnFocus: true,
+                      onReturnToCaller: () async => dismissed++,
+                    ),
+                  ),
+                ),
+                child: const Text('打开语音'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开语音'));
+    await tester.pump();
+    expect(room.audio.frames, isEmpty);
+    await tester.pumpAndSettle();
+    expect(room.audio.frames, hasLength(1));
+    expect(room.conversation.phase, OxVoicePhase.recording);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(room.audio.stopped, hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(room.audio.frames, hasLength(1));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceCallPage), findsNothing);
+    expect(dismissed, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose(callDisposed: true);
+  });
+
+  testWidgets('会话忙碌时语音入口展示当前状态，结束后等待用户手动录音', (tester) async {
+    final room = _Room('http://127.0.0.1:8020/v1');
+    room.chat.sendStreaming('进行中的回复');
+    room.chat.saveDraft('待补充草稿');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: VoiceCallPage(
+            chat: room.chat,
+            providers: room.providers,
+            conversation: room.conversation,
+            startOnFocus: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('有一轮回复正在进行。'), findsOneWidget);
+    expect(room.audio.frames, isEmpty);
+    room.chat.stopStream();
+    await tester.pumpAndSettle();
+    expect(room.audio.frames, isEmpty);
+    expect(find.text('有一轮回复正在进行。'), findsNothing);
+    expect(room.chat.currentDraft, '待补充草稿');
+    await tester.tap(find.text('开始录音'));
+    await tester.pumpAndSettle();
+    expect(room.audio.frames, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose(callDisposed: true);
+  });
 }

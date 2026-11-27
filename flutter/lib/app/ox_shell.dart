@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_assistant_activation_inbox.dart';
 import 'package:orionekox/app/ox_lifecycle.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
@@ -13,13 +14,13 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
-import 'package:orionekox/core/services/harness/harness_native_sessions.dart' show oxBrowsableNativeClis;
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
 import 'package:orionekox/core/services/settings/ox_device_discovery.dart';
 import 'package:orionekox/core/services/settings/ox_display_service.dart';
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -51,6 +52,7 @@ import 'package:orionekox/features/chat/message_detail_page.dart';
 import 'package:orionekox/features/chat/quote_forward_page.dart';
 import 'package:orionekox/features/chat/session_list_page.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
+import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/collection/collection_page.dart';
 import 'package:orionekox/features/context_governance/context_governance_page.dart';
 import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
@@ -89,6 +91,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
+import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/features/terminal/file_transfer_page.dart';
@@ -129,6 +132,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   late final OxChatRuntimeController _chatRuntime;
   late final OxChatTaskNotifications _replyNotifications;
   OxIncomingShareInbox? _incomingShares;
+  OxAssistantActivationInbox? _assistantActivations;
+  String? _assistantDisplayName;
+  String? _assistantInputTarget;
+  bool _assistantInputScheduled = false;
   OxWorkflowRuntime? _workflows;
   String? _workflowOpenError;
   OxChatTaskRef? _pendingReplyTask;
@@ -240,6 +247,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onRestoreSnapshot: widget.onRestoreSnapshot,
       onBackground: _chatRuntime.checkpointActiveReply,
     )..attach();
+    if (OxSystemAssistant.isAndroid) {
+      widget.providers.addListener(_syncAssistantDisplayName);
+      _syncAssistantDisplayName();
+      _assistantActivations = OxAssistantActivationInbox(onActivate: _openSystemAssistant)
+        ..attach();
+    }
   }
 
   void _syncTerminalSettings() {
@@ -252,6 +265,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _handleRouterChanged() {
     if (!mounted) return;
+    if (!_isChatRoot) _assistantInputTarget = null;
     if (widget.router.activeSubEntry?.subRoute != OxSubRouteId.crossPlatform) {
       _devicesInPairMode = false;
     }
@@ -353,6 +367,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     _chatAttachmentTrayOpen.dispose();
     _workflows?.dispose();
     _incomingShares?.dispose();
+    _assistantActivations?.dispose();
+    widget.providers.removeListener(_syncAssistantDisplayName);
     _popGuardCtrl.removeListener(_scheduleSystemShare);
     _replyNotifications.dispose();
     _popGuardCtrl.removeListener(_scheduleReplyNavigation);
@@ -390,6 +406,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _updateNavOverlayVisibility() {
     _navOverlayVisible.value = _isDrawerVisible || _isMoreMenuVisible;
+    _scheduleAssistantInputFocus();
   }
 
   void _openMoreMenu() {
@@ -750,6 +767,119 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _scheduleSystemShare() => _incomingShares?.schedule();
+
+  void _syncAssistantDisplayName() {
+    final binding = widget.providers.systemAssistantBinding;
+    final name = binding == null
+        ? ''
+        : widget.providers.activeAgentById(binding.agent)?.name ?? '';
+    if (name == _assistantDisplayName) return;
+    _assistantDisplayName = name;
+    unawaited(OxSystemAssistant.setDisplayName(name));
+  }
+
+  void _openSystemAssistantSettings() {
+    widget.router.pushSubRoute(
+      OxSubRouteId.systemAssistant,
+      onTab: OxMainTab.settings,
+    );
+  }
+
+  void _openSystemAssistant(OxAssistantActivation activation) {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false || _popGuardCtrl.hasGuards) {
+      OxToast.show(context, '请先完成当前操作，再打开 Android 助手。');
+      return;
+    }
+
+    final binding = widget.providers.systemAssistantBinding;
+    final active = _chatRuntime.activeSession;
+    final agent = binding?.agent ?? active.agentId;
+    final targetId = binding == null ? active.id : binding.session;
+    final allowed = _chatRuntime.sessions.where(
+      (session) => session.agentId == agent && !session.usesDesktopSettings,
+    );
+    final target = targetId == null
+        ? (allowed.contains(active) ? active : allowed.firstOrNull)
+        : allowed.where((session) => session.id == targetId).firstOrNull;
+    if (widget.providers.activeAgentById(agent) == null ||
+        (targetId != null && target == null)) {
+      _openSystemAssistantSettings();
+      OxToast.show(context, '助手的 Agent 或会话已不可用，请重新选择。');
+      return;
+    }
+    final draft = _chatPageKey.currentState?.visibleDraft(active.id);
+    if (target != active &&
+        (draft?.length ?? 0) > OxChatRuntimeController.maxDraftChars) {
+      OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
+      return;
+    }
+
+    final String sessionId;
+    try {
+      if (target == null) {
+        _chatRuntime.createSession('助手对话', agentId: agent);
+        sessionId = _chatRuntime.activeSessionId;
+      } else {
+        sessionId = target.id;
+      }
+      _selectChatSession(sessionId);
+      if (binding != null && targetId == null) {
+        _chatRuntime.flushDraftNow();
+        widget.providers.setSystemAssistantBinding((agent: agent, session: sessionId));
+      }
+    } on Exception {
+      OxToast.show(context, '无法打开助手会话，请检查应用存储后重试。', tone: OxToastTone.error);
+      return;
+    }
+    _chatAttachmentTrayOpen.value = false;
+    if (activation.mode == OxAssistantActivationMode.text) {
+      _assistantInputTarget = sessionId;
+      _scheduleAssistantInputFocus();
+    } else {
+      _assistantInputTarget = null;
+      final startOnFocus = const {'voiceInteraction', 'assistIntent', 'quickSettings'}
+          .contains(activation.source);
+      unawaited(Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => VoiceCallPage(
+          providers: widget.providers,
+          chat: _chatRuntime,
+          startOnFocus: startOnFocus,
+          onReturnToCaller: startOnFocus && activation.canReturnToCaller
+              ? () async {
+                  final returned = await OxSystemAssistant.returnToCaller(activation.id);
+                  if (!returned && mounted) OxToast.show(context, '无法切回之前的应用。');
+                }
+              : null,
+        ),
+      )));
+    }
+  }
+
+  void _scheduleAssistantInputFocus() {
+    if (_assistantInputTarget == null ||
+        _assistantInputScheduled ||
+        _navOverlayVisible.value) {
+      return;
+    }
+    _assistantInputScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _assistantInputScheduled = false;
+      final target = _assistantInputTarget;
+      _assistantInputTarget = null;
+      if (target == null ||
+          !mounted ||
+          !_isChatRoot ||
+          !OxAssistantActivationInbox.inForeground ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          _popGuardCtrl.hasGuards) {
+        return;
+      }
+      _chatPageKey.currentState?.focusAssistantInput(target);
+    });
+    binding.ensureVisualUpdate();
+  }
 
   Future<bool> _reviewSystemShare(OxIncomingShare share) async {
     if (_chatRuntime.hasAcceptedShare(share.id)) return true;
@@ -2936,6 +3066,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: [
+                      if (OxSystemAssistant.isAndroid)
+                        OxListTile(
+                          leading: _settingsIcon(t, Icons.assistant_outlined),
+                          title: OxSearchSetting.systemAssistant.title,
+                          showChevron: true,
+                          onTap: _openSystemAssistantSettings,
+                        ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.notifications_none_rounded),
                         title: OxSearchSetting.notifications.title,
@@ -3470,6 +3607,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           onOpenTask: _openReplyTask,
           canOpenTask: (task) => _chatRuntime.notificationMessage(task) != null,
         );
+      case OxSubRouteId.systemAssistant:
+        return SystemAssistantPage(providers: widget.providers, chat: _chatRuntime);
       case OxSubRouteId.search:
         return SearchPage(
           key: ValueKey((entry, widget.providers.currentAgentId)),

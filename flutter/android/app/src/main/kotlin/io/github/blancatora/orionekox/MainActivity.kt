@@ -31,6 +31,8 @@ import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
+import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
+import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -46,9 +48,11 @@ class MainActivity : FlutterActivity() {
     private var vaultRuntime: OxVaultRuntime? = null
     private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
+    private val systemAssistant = OxSystemAssistantBridge(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        systemAssistant.receive(intent)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -76,6 +80,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
+        systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
         terminalBackground = OxTerminalBackgroundBridge(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -326,6 +331,7 @@ class MainActivity : FlutterActivity() {
     /// 把选择器结果转给文件选择通道；其它请求码交回父类。
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (OxSystemAssistant.onActivityResult(this, requestCode, resultCode)) return
         val picker = filePicker
         if (picker != null && picker.onActivityResult(requestCode, resultCode, data)) {
             return
@@ -336,6 +342,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        systemAssistant.receive(intent)
         if (intent.action == OxIncomingShares.OPEN) incomingShares?.invokeMethod("available", null)
         OxWorkflowJob.receive(applicationContext, intent)
         replyNotifications?.receive(intent)
@@ -350,6 +357,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        systemAssistant.detach()
         incomingShares?.setMethodCallHandler(null)
         incomingShares = null
         OxWorkflowJob.detach(flutterEngine)
@@ -368,12 +376,29 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onStart() {
+        super.onStart()
+        systemAssistant.onStart()
+    }
+
     override fun onResume() {
         super.onResume()
+        systemAssistant.onResume()
         OxTerminalSessionService.refreshNotificationPermission()
     }
 
+    override fun onPause() {
+        systemAssistant.onPause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        systemAssistant.onWindowFocusChanged(hasFocus)
+    }
+
     override fun onStop() {
+        systemAssistant.onStop()
         voiceAudio?.stop()
         super.onStop()
     }

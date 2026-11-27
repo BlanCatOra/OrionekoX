@@ -2410,6 +2410,19 @@ class OxChatRuntimeController extends ChangeNotifier {
         (_pendingApprovals.containsKey(row.id) || identical(_harnessReply, row)),
   );
 
+  String? inputBusyReason(String session) {
+    if (hasPendingApproval(session)) return '此会话有待审批的工具调用。';
+    if (_desktopSaving) return '正在保存电脑消息。';
+    if (isCompacting) return '正在压缩上下文。';
+    if (_activeOperationToken != null ||
+        phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) {
+      return streamingSessionId != null && streamingSessionId != session
+          ? '其他会话有任务正在执行。'
+          : '有一轮回复正在进行。';
+    }
+    return null;
+  }
+
   bool cancelWorkflowTurn(OxChatTaskRef task) => _cancelBackgroundTurn(task, OxChatInputSource.workflow);
 
   bool _cancelBackgroundTurn(OxChatTaskRef task, OxChatInputSource source) {
