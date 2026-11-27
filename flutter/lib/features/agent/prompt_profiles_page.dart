@@ -12,6 +12,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/prompt_preview_sheet.dart';
 import 'package:orionekox/features/agent/prompt_profile_import_sheet.dart';
+import 'package:orionekox/features/agent/prompt_profile_blocks_sheet.dart';
 
 class OxPromptProfilesPage extends StatefulWidget {
   const OxPromptProfilesPage({
@@ -141,6 +142,15 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
     );
     if (mounted && created != null) {
       setState(() => draft = draft.importText(jsonEncode(created.toJson())));
+    }
+  }
+
+  Future<void> _editBlocks(OxPromptProfile profile) async {
+    final edited = await showOxProfileBlocks(context, profile);
+    if (mounted && edited != null) {
+      setState(
+        () => draft = draft.mergeBundle(OxPromptProfiles(profiles: [edited])),
+      );
     }
   }
 
@@ -614,7 +624,13 @@ class _OxPromptProfilesPageState extends State<OxPromptProfilesPage> {
                       onPressed: () => _rule(profile),
                     ),
                     OxButton(
-                      label: '编辑配置',
+                      label: '编辑提示词',
+                      tone: OxButtonTone.ghost,
+                      size: OxButtonSize.compact,
+                      onPressed: () => _editBlocks(profile),
+                    ),
+                    OxButton(
+                      label: '编辑 JSON',
                       tone: OxButtonTone.ghost,
                       size: OxButtonSize.compact,
                       onPressed: () => _editText(profile: profile),

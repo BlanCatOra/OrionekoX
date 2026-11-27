@@ -262,6 +262,107 @@ void main() {
     expect(reopened.resolveAgent('b').promptProfiles.toJson(), bundle.toJson());
   });
 
+  testWidgets('按块编辑、暂停和添加指令，取消保留原版、保存后应用同一组规则', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 820);
+    addTearDown(tester.view.reset);
+    final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+    final app = OxAppProviders(persistence: disk);
+    addTearDown(app.dispose);
+    const profile = OxPromptProfile(
+      id: 'catalog',
+      name: '馆藏',
+      version: 3,
+      contextBudget: 800,
+      blocks: [
+        OxProfileBlock(key: 'system', content: '使用旧目录'),
+        OxProfileBlock(
+          key: 'examples',
+          content: '优先旧版',
+          role: 'developer',
+          budget: 100,
+          position: 'before_user',
+        ),
+        OxProfileBlock(key: 'memory_core', content: '导入原文'),
+      ],
+    );
+    final bundle = const OxPromptProfiles(profiles: [profile])
+        .setFallback('catalog')
+        .change(enabled: true);
+    app.upsertAgent(
+      OxAgentSummary(id: 'a', name: '馆员', promptProfiles: bundle),
+    );
+    await _enter(tester, app, 'a');
+    Future<void> write(String value) async {
+      final field = find.byType(EditableText).last;
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, value);
+      await tester.pumpAndSettle();
+    }
+
+    await _tap(tester, '编辑提示词');
+    await write('取消的改动');
+    await _tap(tester, '取消');
+    await _tap(tester, '编辑提示词');
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).last)
+          .controller
+          .text,
+      '使用旧目录',
+    );
+    await write('按索书号排列');
+    await _tap(tester, '写作风格');
+    await write('每册一行');
+    await _tap(tester, '示例');
+    final toggle = find.byWidgetPredicate(
+      (w) => w is OxSwitch && w.semanticLabel == '启用此块',
+    );
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await _tap(tester, '系统');
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).last)
+          .controller
+          .text,
+      '按索书号排列',
+    );
+    await _tap(tester, '应用到草稿');
+    expect(app.resolveAgent('a').promptProfiles.profiles.single.version, 3);
+    await _tap(tester, '预览匹配与请求');
+    await _tap(tester, '生成预览');
+    final request = tester
+        .widget<SelectableText>(find.byType(SelectableText).last)
+        .data!;
+    expect(request, contains('按索书号排列'));
+    expect(request, contains('每册一行'));
+    expect(request, isNot(contains('优先旧版')));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, '保存');
+    final cold = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(cold.dispose);
+    final saved = cold.resolveAgent('a').promptProfiles;
+    expect(saved.rules.single.toJson(), bundle.rules.single.toJson());
+    expect(saved.enabled, isTrue);
+    final catalog = saved.profiles.single;
+    expect(catalog.id, profile.id);
+    expect(catalog.version, 4);
+    expect(catalog.contextBudget, 800);
+    final byKey = {for (final block in catalog.blocks) block.key: block};
+    expect(byKey['examples']!.toJson(), {
+      ...profile.blocks[1].toJson(),
+      'enabled': false,
+    });
+    expect(byKey['memory_core']!.toJson(), profile.blocks[2].toJson());
+    expect(byKey['system']!.content, '按索书号排列');
+    expect(byKey['style']!.content, '每册一行');
+  });
+
   testWidgets('文件取消、编码、大小与并发变更均保留原草稿', (tester) async {
     final disk = OxPersistenceService(filePath: '${dir.path}/app.json');
     final app = OxAppProviders(persistence: disk);
