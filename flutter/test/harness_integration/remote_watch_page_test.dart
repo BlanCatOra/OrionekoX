@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,6 +75,52 @@ void main() {
     expect(find.textContaining('请重新选择远端 Agent'), findsOneWidget);
     expect(calls, isNot(contains('Clipboard.getData')));
   });
+
+  testWidgets('结束后可将最终正文单独保存，取消后能重新选择文件', (tester) async {
+    final reader = _ReadingFixture();
+    addTearDown(reader.dispose);
+    final replies = <Completer<bool>>[];
+    final writes = <Map<Object?, Object?>>[];
+    const picker = MethodChannel('orionekox/file_picker');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      expect(call.method, 'saveWorkspaceText');
+      writes.add(call.arguments as Map<Object?, Object?>);
+      final reply = Completer<bool>();
+      replies.add(reply);
+      return reply.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await tester.pumpWidget(OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: MaterialApp(home: Scaffold(body: OxRemoteWatchReading(
+        reader: reader, owner: '主机', onExit: () {},
+      ))),
+    ));
+    expect(find.text('导出正文'), findsNothing);
+    const text = '# 笔记\n\n茶与 café 🍵\n';
+    reader.completed = true;
+    reader.replace(text);
+    await tester.pump();
+    expect(writes, isEmpty);
+    final button = find.widgetWithText(OxButton, '导出正文');
+    await tester.tap(button);
+    await tester.pump();
+    expect(tester.widget<OxButton>(button).onPressed, isNull);
+    expect(utf8.decode(writes.single['bytes'] as List<int>), text);
+    expect(writes.single['name'], endsWith('.md'));
+    replies.single.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.text('正文已导出'), findsNothing);
+    await tester.tap(button);
+    await tester.pump();
+    replies.last.complete(true);
+    await tester.pump();
+    expect(writes, hasLength(2));
+    expect(find.text('正文已导出'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('长回复在新事件到达时保留阅读位置和选区', (tester) async {
     tester.view.devicePixelRatio = 1;

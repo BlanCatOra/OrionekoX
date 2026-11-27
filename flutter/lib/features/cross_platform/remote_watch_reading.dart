@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_motion/ox_motion.dart';
@@ -25,6 +26,28 @@ class OxRemoteWatchReading extends StatefulWidget {
 
 class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
   _Detail? _expanded;
+  bool _exporting = false;
+
+  Future<void> _export() async {
+    final reader = widget.reader;
+    if (_exporting || !reader.completed || reader.answer.isEmpty) return;
+    setState(() => _exporting = true);
+    try {
+      final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
+      final saved = await OxWorkspaceDocuments.save(
+        '远程回复-$stamp.md',
+        reader.answer,
+        bom: false,
+      );
+      if (saved && mounted) OxToast.show(context, '正文已导出');
+    } on FormatException catch (error) {
+      if (mounted) OxToast.show(context, error.message);
+    } on Exception {
+      if (mounted) OxToast.show(context, '保存失败，请重新选择文件位置');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,6 +117,13 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
               spacing: t.spacing.sm,
               runSpacing: t.spacing.xs,
               children: [
+                if (reader.completed && answer.isNotEmpty && OxWorkspaceDocuments.supported)
+                  OxButton(
+                    label: '导出正文',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.secondary,
+                    onPressed: _exporting ? null : _export,
+                  ),
                 if (reader.canRetry)
                   OxButton(
                     label: '继续连接',

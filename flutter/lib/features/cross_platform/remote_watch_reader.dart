@@ -24,6 +24,7 @@ class OxRemoteWatchReader extends ChangeNotifier {
   int _attempts = 0;
   bool _closed = false;
   bool finished = false;
+  bool completed = false;
   bool canRetry = false;
   String status = '正在连接主机';
   String get answer => _answer.toString();
@@ -113,6 +114,7 @@ class OxRemoteWatchReader extends ChangeNotifier {
           _answer.write(event.text);
         }
         finished = true;
+        completed = true;
         status = '回复已结束';
       case OxWatchEventKind.error:
         finished = true;
