@@ -622,15 +622,6 @@ class OxChatMessage {
     final rules = replyRules;
     replyRules = null;
     if (rules == null || text.isEmpty) return;
-    final trimmed = text.trimLeft();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        final value = jsonDecode(trimmed);
-        if (value is Map || value is List) return;
-      } on FormatException {
-        // 普通 Markdown 链接和未构成 JSON 的段落按正文处理。
-      }
-    }
     replySegments = rules.schedule(text, DateTime.now().millisecondsSinceEpoch);
     awaitingSegmentCommit = replySegments.isNotEmpty;
   }

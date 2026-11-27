@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/chat_features/ox_protected_reply.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+part 'waifu_rules_preview.dart';
 
 class WaifuRulesPage extends StatefulWidget {
   const WaifuRulesPage({
@@ -19,6 +23,8 @@ class WaifuRulesPage extends StatefulWidget {
 
 class _WaifuRulesPageState extends State<WaifuRulesPage> {
   final _editor = TextEditingController();
+  final _editorFocus = FocusNode();
+  String _sample = '';
   String? _previous, _error;
   var _unreadable = false;
   var _closing = false;
@@ -48,6 +54,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
       e is FormatException ? e.message : '无法访问这个 Agent 的 waifu.md。';
   @override
   void dispose() {
+    _editorFocus.dispose();
     _editor.dispose();
     super.dispose();
   }
@@ -68,6 +75,26 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
     Navigator.of(context).pop();
   }
 
+  void _ruleError(Exception error) {
+    setState(() => _error = _message(error));
+    if (error case FormatException(offset: final int offset)
+        when offset >= 0 && offset <= _editor.text.length) {
+      _editorFocus.requestFocus();
+      _editor.selection = TextSelection.collapsed(offset: offset);
+    }
+  }
+
+  void _preview() {
+    try {
+      final rules = OxReplyRules.parse(
+        _editor.text,
+      ).resolve(widget.providers.replyMode);
+      _showWaifuPreview(context, rules, _sample, (text) => _sample = text);
+    } on FormatException catch (error) {
+      _ruleError(error);
+    }
+  }
+
   void _save() {
     try {
       widget.providers.waifuStore.save(
@@ -82,7 +109,7 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已保存，从下一轮回复生效')));
     } on Exception catch (error) {
-      setState(() => _error = _message(error));
+      _ruleError(error);
     }
   }
 
@@ -144,15 +171,18 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
             style: t.typography.bodyMuted,
           ),
           SizedBox(height: t.spacing.md),
-          if (!_unreadable)
-            OxTextField(
-              label: 'waifu.md',
-              controller: _editor,
-              minLines: 10,
-              maxLines: 28,
-              mono: true,
-              onChanged: (_) => setState(() => _error = null),
+          if (!_unreadable) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OxButton(
+                label: '预览当前草稿',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: _preview,
+              ),
             ),
+            SizedBox(height: t.spacing.sm),
+          ],
           if (_error != null)
             Padding(
               padding: EdgeInsets.symmetric(vertical: t.spacing.sm),
@@ -165,6 +195,16 @@ class _WaifuRulesPageState extends State<WaifuRulesPage> {
                   ),
                 ),
               ),
+            ),
+          if (!_unreadable)
+            OxTextField(
+              label: 'waifu.md',
+              controller: _editor,
+              focusNode: _editorFocus,
+              minLines: 10,
+              maxLines: 28,
+              mono: true,
+              onChanged: (_) => setState(() => _error = null),
             ),
           if (!_unreadable &&
               _previous != null &&

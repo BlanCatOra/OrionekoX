@@ -92,6 +92,18 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
   static Never _invalid(String message) =>
       throw FormatException('waifu.md：$message');
 
+  static Never _invalidAt(String markdown, int offset, String message) {
+    final prefix = markdown.substring(0, offset);
+    final line = '\n'.allMatches(prefix).length + 1;
+    final column =
+        prefix.substring(prefix.lastIndexOf('\n') + 1).runes.length + 1;
+    throw FormatException(
+      'waifu.md 第 $line 行，第 $column 列：$message',
+      null,
+      offset,
+    );
+  }
+
   static final _opening = RegExp(
     r'^ {0,3}(`{3,}|~{3,})[ \t]*ox-waifu[ \t]*\r?$',
     multiLine: true,
@@ -106,34 +118,56 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
       _invalid('包含不完整的 Unicode 字符');
     }
     final matches = _opening.allMatches(markdown).iterator;
-    if (!matches.moveNext()) _invalid('需要一个 ox-waifu 配置围栏');
+    if (!matches.moveNext()) _invalidAt(markdown, 0, '需要一个 ox-waifu 配置围栏');
     final first = matches.current;
-    if (matches.moveNext()) _invalid('只能有一个 ox-waifu 配置围栏');
+    if (matches.moveNext()) {
+      _invalidAt(markdown, matches.current.start, '只能有一个 ox-waifu 配置围栏');
+    }
     final marker = first[1]!;
     final end = RegExp(
       '^ {0,3}${marker[0]}{${marker.length},}[ \\t]*\\r?\$',
       multiLine: true,
     ).allMatches(markdown, first.end).firstOrNull;
-    if (end == null) _invalid('ox-waifu 围栏尚未闭合');
+    if (end == null) _invalidAt(markdown, first.start, 'ox-waifu 围栏尚未闭合');
     final body = markdown.substring(first.end, end.start);
     dynamic decoded;
     try {
       decoded = jsonDecode(body);
-    } on FormatException {
-      _invalid('围栏内容需要是有效的 JSON 对象');
+    } on FormatException catch (error) {
+      _invalidAt(
+        markdown,
+        first.end + (error.offset ?? 0),
+        '围栏内容需要是有效的 JSON 对象',
+      );
     }
-    if (decoded is! Map<String, dynamic>) _invalid('围栏内容需要是 JSON 对象');
+    final start = first.end + body.indexOf(RegExp(r'\S'));
+    if (decoded is! Map<String, dynamic>) {
+      _invalidAt(markdown, start, '围栏内容需要是 JSON 对象');
+    }
     // JSON 解码器保留同名键的最后一个值。按 JSON 字符串边界复核原文中的键。
-    final keys = <String>{};
+    final offsets = <String, int>{};
     for (final token in RegExp(r'"(?:\\.|[^"\\])*"').allMatches(body)) {
       if (_jsonKey.matchAsPrefix(body, token.start) == null) continue;
       final key = jsonDecode(token[0]!) as String;
-      if (!keys.add(key)) _invalid('字段重复：$key');
+      final offset = first.end + token.start;
+      if (offsets.containsKey(key)) _invalidAt(markdown, offset, '字段重复：$key');
+      offsets[key] = offset;
     }
-    return _fromFields(decoded);
+    return _fromFields(
+      decoded,
+      (key, message) => _invalidAt(markdown, offsets[key] ?? start, message),
+    );
   }
 
-  static OxReplyRules _fromFields(Map<String, dynamic> fields) {
+  static OxReplyRules _fromFields(
+    Map<String, dynamic> fields, [
+    Never Function(String key, String message)? locate,
+  ]) {
+    Never invalid(String key, String message) {
+      if (locate != null) locate(key, message);
+      _invalid(message);
+    }
+
     const names = {
       'version',
       'mode',
@@ -145,13 +179,13 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
       'max_segments',
     };
     for (final key in fields.keys) {
-      if (!names.contains(key)) _invalid('未知字段：$key');
+      if (!names.contains(key)) invalid(key, '未知字段：$key');
     }
     String choice(String key, List<String> choices) {
       if (!fields.containsKey(key)) return choices.first;
       final value = fields[key];
       if (value is! String || !choices.contains(value)) {
-        _invalid('$key 可选 ${choices.join(' / ')}');
+        invalid(key, '$key 可选 ${choices.join(' / ')}');
       }
       return value;
     }
@@ -159,15 +193,21 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
     int integer(String key, int fallback, int min, int max) {
       final value = fields.containsKey(key) ? fields[key] : fallback;
       if (value is! int || value < min || value > max) {
-        _invalid('$key 需为 $min–$max 的整数');
+        invalid(key, '$key 需为 $min–$max 的整数');
       }
       return value;
     }
 
+    if (!fields.containsKey('version')) invalid('version', '缺少必填字段 version');
     integer('version', -1, 1, 1);
     final min = integer('min_delay_ms', 250, 0, 30000);
     final max = integer('max_delay_ms', 3000, 0, 30000);
-    if (min > max) _invalid('min_delay_ms 不能大于 max_delay_ms');
+    if (min > max) {
+      invalid(
+        fields.containsKey('min_delay_ms') ? 'min_delay_ms' : 'max_delay_ms',
+        'min_delay_ms 不能大于 max_delay_ms',
+      );
+    }
     return OxReplyRules._(
       choice('mode', ['inherit', ...OxReplyMode.values.map((v) => v.name)]),
       choice('punctuation', ['preserve', 'legacy']) == 'preserve',
@@ -217,6 +257,15 @@ timing 选择 typing 按本段字数计算间隔，或 calibrated 使用校准�
   List<OxReplySegment> schedule(String body, int now, {Random? random}) {
     if (mode == 'off' || mode == 'inherit' || body.trim().isEmpty) {
       return const [];
+    }
+    final trimmed = body.trimLeft();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        final value = jsonDecode(trimmed);
+        if (value is Map || value is List) return const [];
+      } on FormatException {
+        // 普通 Markdown 链接和未构成 JSON 的段落按正文处理。
+      }
     }
     if (!preserve && _systemMarker.hasMatch(body.trim())) return const [];
     final short =
