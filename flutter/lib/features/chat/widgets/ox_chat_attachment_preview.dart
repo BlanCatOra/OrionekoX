@@ -11,9 +11,13 @@ Future<void> showChatAttachmentPreview(
   BuildContext context,
   OxChatAttachment attachment, {
   required OxChatRuntimeController runtime,
+  String? messageId,
+  String? Function(String)? editorDraft,
+  ValueChanged<String>? onDraftChanged,
 }) async {
   final revision = runtime.sessionSelectionRevision;
-  final agent = runtime.activeSession.agentId, providers = runtime.appProviders;
+  final session = runtime.activeSession;
+  final agent = session.agentId, providers = runtime.appProviders;
   final selectedAgent = providers?.currentAgentId;
   final current = ValueNotifier(true);
   void check() {
@@ -25,13 +29,34 @@ Future<void> showChatAttachmentPreview(
     }
   }
 
+  String? usePassage(String text) {
+    if (!current.value) return '已离开原会话。';
+    final error = runtime.useAttachmentPassage(
+      session: session,
+      source: attachment,
+      messageId: messageId,
+      text: text,
+      visibleDraft: editorDraft?.call(session.id),
+    );
+    if (error == null) onDraftChanged?.call(session.id);
+    return error;
+  }
+
   runtime.addListener(check);
   providers?.addListener(check);
   try {
     await OxSheet.show<void>(
       context,
       title: '附件预览 · ${attachment.name}',
-      child: _owned(current, _AttachmentPreview(attachment, current)),
+      child: _owned(
+        current,
+        _AttachmentPreview(
+          attachment,
+          current,
+          usePassage,
+          messageId == null ? '用选区替换待发附件' : '将选区加入草稿',
+        ),
+      ),
     );
   } finally {
     runtime.removeListener(check);
@@ -48,7 +73,14 @@ Widget _owned(ValueNotifier<bool> current, Widget child) =>
     );
 
 class _AttachmentPreview extends StatefulWidget {
-  const _AttachmentPreview(this.attachment, this.current);
+  const _AttachmentPreview(
+    this.attachment,
+    this.current,
+    this.usePassage,
+    this.label,
+  );
+  final String? Function(String) usePassage;
+  final String label;
   final OxChatAttachment attachment;
   final ValueNotifier<bool> current;
   @override
@@ -139,16 +171,26 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
                   OxButton(
                     label: '阅读全文',
                     icon: Icons.menu_book_outlined,
-                    onPressed: () {
-                      OxSheet.show<void>(
+                    onPressed: () async {
+                      final used = await OxSheet.show<bool>(
                         context,
                         title: attachment.name,
                         bodyHandlesScroll: true,
                         child: _owned(
                           widget.current,
-                          _AttachmentReader(preview, widget.current),
+                          _AttachmentReader(
+                            preview,
+                            widget.current,
+                            widget.usePassage,
+                            widget.label,
+                          ),
                         ),
                       );
+                      if (used == true &&
+                          context.mounted &&
+                          ModalRoute.of(context)?.isCurrent == true) {
+                        Navigator.of(context).pop();
+                      }
                     },
                   ),
                 if (text != null && text.isNotEmpty) ...[
@@ -172,7 +214,14 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
 }
 
 class _AttachmentReader extends StatefulWidget {
-  const _AttachmentReader(this.source, this.current);
+  const _AttachmentReader(
+    this.source,
+    this.current,
+    this.usePassage,
+    this.label,
+  );
+  final String? Function(String) usePassage;
+  final String label;
   final ValueNotifier<bool> current;
   final OxAttachmentText source;
   @override
@@ -181,6 +230,15 @@ class _AttachmentReader extends StatefulWidget {
 
 class _AttachmentReaderState extends State<_AttachmentReader> {
   Future<String>? _text;
+  final _selection = ValueNotifier<String?>(null);
+  String? _error;
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -198,11 +256,42 @@ class _AttachmentReaderState extends State<_AttachmentReader> {
         return const LinearProgressIndicator(semanticsLabel: '正在读取全文');
       }
       if (snapshot.hasError) return Text(_readError(snapshot.error));
-      return OxExcerptReader(
-        text: snapshot.requireData,
-        style: OxThemeScope.of(context).typography.body,
-        searchLabel: '查找附件正文',
-        searchShortText: true,
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: OxExcerptReader(
+              text: snapshot.requireData,
+              style: OxThemeScope.of(context).typography.body,
+              searchLabel: '查找附件正文',
+              searchShortText: true,
+              onSelection: (value) {
+                _selection.value = value;
+                if (_error != null) setState(() => _error = null);
+              },
+            ),
+          ),
+          ValueListenableBuilder<String?>(
+            valueListenable: _selection,
+            builder: (context, value, _) => OxButton(
+              label: widget.label,
+              icon: Icons.edit_note_rounded,
+              expanded: true,
+              onPressed: value == null || value.trim().isEmpty
+                  ? null
+                  : () {
+                      final error = widget.usePassage(value);
+                      if (error == null) {
+                        Navigator.of(context).pop(true);
+                      } else {
+                        setState(() => _error = error);
+                      }
+                    },
+            ),
+          ),
+          if (_error case final message?) Text(message),
+        ],
       );
     },
   );

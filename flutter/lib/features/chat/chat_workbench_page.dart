@@ -1579,7 +1579,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                       if (m.attachments.isNotEmpty) ...[
                         const SizedBox(height: 8),
-                        _buildAttachmentsWrap(t, m.attachments),
+                        _buildAttachmentsWrap(t, m),
                       ],
                     ],
                   ),
@@ -1786,7 +1786,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ),
             if (m.attachments.isNotEmpty) ...[
               const SizedBox(height: 8),
-              _buildAttachmentsWrap(t, m.attachments),
+              _buildAttachmentsWrap(t, m),
             ],
             if (approvalPending && approval != null && approval.tool == null) ...[
               const SizedBox(height: 10),
@@ -2105,8 +2105,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Widget _buildAttachmentsWrap(
     OxThemeTokens t,
-    List<OxChatAttachment> attachments,
+    OxChatMessage message,
   ) {
+    final attachments = message.attachments;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -2122,7 +2123,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => showChatAttachmentPreview(context, att, runtime: _runtime),
+          onTap: () => showChatAttachmentPreview(
+            context, att, runtime: _runtime,
+            messageId: message.id,
+            editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
+          ),
           child: OxBadge(
             label: '${att.kind.name.toUpperCase()}: ${att.name}',
             tone: OxBadgeTone.neutral,
@@ -2990,7 +2995,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       label: '预览附件 ${att.name}',
       child: InkWell(
         borderRadius: t.radius.controlBorderRadius,
-        onTap: () => showChatAttachmentPreview(context, att, runtime: _runtime),
+        onTap: () => showChatAttachmentPreview(
+          context, att, runtime: _runtime,
+          editorDraft: visibleDraft, onDraftChanged: refreshSharedDraft,
+        ),
         child: chip,
       ),
     );

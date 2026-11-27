@@ -43,6 +43,33 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     visibleDraft: visibleDraft,
   );
 
+  String? useAttachmentPassage({
+    required OxChatSessionMeta session,
+    required OxChatAttachment source,
+    required String text,
+    String? messageId,
+    String? visibleDraft,
+  }) {
+    if (_disposed ||
+        activeSessionId != session.id ||
+        !canReceiveShare(session)) {
+      return '原会话已更改。';
+    }
+    final inSource = messageId == null
+        ? (_pendingAttachments[session.id]?.contains(source) ?? false)
+        : messagesOf(session.id).any(
+            (row) => row.id == messageId && row.attachments.contains(source),
+          );
+    if (!inSource) return '原附件已移除或更换。';
+    return _appendShare(
+      session: session,
+      agent: session.agentId,
+      text: text,
+      visibleDraft: visibleDraft,
+      replacePending: messageId == null ? source : null,
+    );
+  }
+
   String? appendLocalAttachment({
     required OxChatSessionMeta session,
     required String agent,
@@ -63,6 +90,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     String? visibleDraft,
     String? deliveryId,
     OxChatAttachment? attachment,
+    OxChatAttachment? replacePending,
   }) {
     if (_disposed || !canReceiveShare(session) || session.agentId != agent) {
       return '目标会话已更改，请重新选择。';
@@ -94,6 +122,14 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     if (attachment != null) {
       _pendingAttachments[session.id] = [...?files, attachment];
     }
+    if (replacePending != null) {
+      final remaining = [...?files]..remove(replacePending);
+      if (remaining.isEmpty) {
+        _pendingAttachments.remove(session.id);
+      } else {
+        _pendingAttachments[session.id] = remaining;
+      }
+    }
     try {
       _persistNow();
       // 旧版明文凭据迁移时普通保存可能延迟。落盘后才可移除系统交付项。
@@ -111,6 +147,8 @@ extension OxSharedChatDraft on OxChatRuntimeController {
                           row['id'] == attachment.id &&
                           row['path'] == attachment.path,
                     ))) ||
+            (replacePending != null &&
+                (rows is List ? rows.length : 0) != files!.length - 1) ||
             (combined.isNotEmpty &&
                 (drafts is! Map || drafts[session.id] != combined))) {
           throw const FileSystemException('草稿等待写入');

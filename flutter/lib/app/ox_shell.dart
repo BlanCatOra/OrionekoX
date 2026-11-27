@@ -3147,6 +3147,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.chatAttachments:
         return AttachmentsPage(
           runtime: _chatRuntime,
+          editorDraft: (id) => _chatPageKey.currentState?.visibleDraft(id),
+          onDraftChanged: (id) => _chatPageKey.currentState?.refreshSharedDraft(id),
           sessionId: entry.targetId,
           agentId: entry.params['agent'],
           onBack: widget.router.pop,

@@ -120,6 +120,73 @@ void main() {
     );
   });
 
+  test('摘取待发文件核对原件与会话，保留其他附件、文件及历史，冷启动恢复草稿', () {
+    final disk = OxPersistenceService(filePath: '${dir.path}/draft.json');
+    final runtime = OxChatRuntimeController(
+      persistence: disk,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    final session = runtime.activeSession;
+    const excerpt = '  第一行🌊\r\n第二行\t';
+    file.writeAsStringSync(excerpt * 3100);
+    OxChatAttachment ref(String id, String path) => OxChatAttachment.local(
+      id: id,
+      path: path,
+      name: id,
+      bytes: file.lengthSync(),
+    );
+    final old = ref('old', file.path);
+    final updated = ref('current', file.path);
+    final other = ref('other', '${dir.path}/other.txt');
+    runtime.addPendingAttachments([old, other, updated], session: session);
+    final row = OxChatMessage(
+      id: 'sent',
+      isUser: true,
+      text: '上次的文件',
+      attachments: [updated],
+    );
+    runtime.messages.add(row);
+    runtime.saveDraft('已有正文');
+    String? use(OxChatAttachment source, {String? message, String? draft}) =>
+        runtime.useAttachmentPassage(
+          session: session,
+          source: source,
+          text: excerpt,
+          messageId: message,
+          visibleDraft: draft,
+        );
+    expect(use(old), contains('更换'));
+    expect(use(updated, message: 'another'), contains('移除'));
+    expect(use(updated, draft: '字' * 8000), contains('上限'));
+    runtime.createSession('另一会话');
+    expect(use(updated), contains('会话'));
+    runtime.switchSession(session.id);
+    expect(runtime.currentDraft, '已有正文');
+    expect(runtime.pendingAttachments, [updated, other]);
+    expect(use(updated, message: 'sent', draft: '刚刚输入'), isNull);
+    expect(runtime.pendingAttachments, [updated, other]);
+    expect(use(updated), isNull);
+    expect(use(updated), contains('移除'));
+    expect(row.attachments.single, same(updated));
+    final restored = OxChatRuntimeController(
+      persistence: disk,
+      seedInitialDemo: false,
+    );
+    addTearDown(restored.dispose);
+    expect(restored.currentDraft, '刚刚输入\n\n$excerpt\n\n$excerpt');
+    expect(restored.pendingAttachments.single.id, 'other');
+    expect(
+      restored.messages
+          .singleWhere((m) => m.id == 'sent')
+          .attachments
+          .single
+          .id,
+      'current',
+    );
+    expect(file.readAsStringSync(), excerpt * 3100);
+  });
+
   testWidgets('图片、音频和无法按文本阅读的附件使用各自的预览', (tester) async {
     final runtime = OxChatRuntimeController(seedInitialDemo: false);
     addTearDown(runtime.dispose);
@@ -294,6 +361,53 @@ void main() {
     expect(runtime.activeSessionId, owner);
     expect(runtime.currentDraft, '未发送的草稿');
     expect(runtime.pendingAttachments.single.id, 'log');
+    var expectedDraft = '未发送的草稿';
+    for (final pending in [false, true]) {
+      if (!pending) {
+        await press(find.bySemanticsLabel('添加附件'));
+        await press(find.text('会话附件'));
+        await press(find.text('syslog').last);
+      } else {
+        await press(find.bySemanticsLabel(RegExp('预览附件 syslog')));
+      }
+      await waitFor(find.text('阅读全文'));
+      await press(find.text('阅读全文'));
+      await waitFor(find.byType(OxExcerptReader));
+      final area = find.descendant(
+        of: find.byType(OxExcerptReader),
+        matching: find.byType(SelectionArea),
+      );
+      final original = tester
+          .widget<Text>(find.descendant(of: area, matching: find.byType(Text)))
+          .data!;
+      tester
+          .state<SelectableRegionState>(
+            find.descendant(of: area, matching: find.byType(SelectableRegion)),
+          )
+          .selectAll(SelectionChangedCause.keyboard);
+      await tester.pump();
+      await press(find.text(pending ? '用选区替换待发附件' : '将选区加入草稿'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OxExcerptReader), findsNothing);
+      expect(find.text('附件预览 · syslog'), findsNothing);
+      if (!pending) await back();
+      expectedDraft += '\n\n$original';
+      expect(runtime.currentDraft, expectedDraft);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        expectedDraft,
+      );
+      expect(runtime.pendingAttachments.length, pending ? 0 : 1);
+    }
+    expect(
+      runtime.messages
+          .singleWhere((m) => m.id == 'logged')
+          .attachments
+          .single
+          .id,
+      'log',
+    );
+    expect(file.readAsStringSync(), text);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

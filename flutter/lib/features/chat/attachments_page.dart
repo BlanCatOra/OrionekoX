@@ -12,6 +12,8 @@ class AttachmentsPage extends StatefulWidget {
     this.sessionId,
     this.agentId,
     this.onOpenMessage,
+    this.editorDraft,
+    this.onDraftChanged,
     this.onBack,
   });
 
@@ -20,6 +22,8 @@ class AttachmentsPage extends StatefulWidget {
   final void Function(String agent, String session, String message)?
   onOpenMessage;
   final VoidCallback? onBack;
+  final String? Function(String)? editorDraft;
+  final ValueChanged<String>? onDraftChanged;
 
   @override
   State<AttachmentsPage> createState() => _AttachmentsPageState();
@@ -95,7 +99,14 @@ class _AttachmentsPageState extends State<AttachmentsPage> {
             ? null
             : () {
                 if (owner == runtime.activeSessionId) {
-                  showChatAttachmentPreview(context, file, runtime: runtime);
+                  showChatAttachmentPreview(
+                    context,
+                    file,
+                    runtime: runtime,
+                    messageId: message,
+                    editorDraft: widget.editorDraft,
+                    onDraftChanged: widget.onDraftChanged,
+                  );
                 }
               },
         trailing: message != null
