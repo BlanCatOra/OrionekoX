@@ -26,7 +26,7 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 
 ## 本机 Linux
 
-在桌面用户的终端中确认 `python3` 和所需 CLI 可运行，并完成该 CLI 的登录。打开 Ox，按以下步骤连接。
+先在终端用自己的账号登录所需 CLI。Ox 通过启动它的桌面会话的 `PATH` 查找 `python3` 和 CLI。如果 CLI 仅在特定 shell 环境中可用，可从该终端启动 `./orionekox`。
 
 1. 首次配置选择「本机 Linux → 配置 Harness」。已有 Agent 可从「设置 → Agent」打开对应卡片的「Harness」，选择「本机 Linux」。
 2. 在「工作目录」旁点文件夹，选择已存在的项目目录。留空时，Ox 使用应用数据中的独立工作目录。

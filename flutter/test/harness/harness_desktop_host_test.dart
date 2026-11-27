@@ -10,6 +10,7 @@ void main() {
   OxDesktopHarnessHost createHost() => OxDesktopHarnessHost(
     dataDirectory: Directory('${root.path}/service'),
     bridgePath: File('../tools/ox-harness-bridge.py').absolute.path,
+    python: '/usr/bin/python3',
     environment: {'HOME': root.path, 'PATH': bin.path},
   );
 

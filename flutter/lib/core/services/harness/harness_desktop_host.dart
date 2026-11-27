@@ -12,7 +12,7 @@ class OxDesktopHarnessHost {
   OxDesktopHarnessHost({
     required this.dataDirectory,
     String? bridgePath,
-    this.python = '/usr/bin/python3',
+    this.python = 'python3',
     this.environment = const {},
     this.startTimeout = const Duration(seconds: 8),
   }) : script =
