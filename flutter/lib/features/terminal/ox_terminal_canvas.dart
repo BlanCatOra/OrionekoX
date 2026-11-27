@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -21,6 +22,7 @@ class OxTerminalCanvas extends StatefulWidget {
 }
 
 class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
+  final _hardwareFocus = FocusNode(debugLabel: 'terminal keyboard');
   late final FocusNode _focusNode;
   late final _TerminalImeEditingController _imeController;
   late final String _boundSessionId;
@@ -46,7 +48,9 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_isBindingCurrent) return;
-      _focusNode.requestFocus();
+      final touch = defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      (touch ? _hardwareFocus : _focusNode).requestFocus();
     });
   }
 
@@ -59,6 +63,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   void dispose() {
     _imeController.dispose();
     _focusNode.dispose();
+    _hardwareFocus.dispose();
     super.dispose();
   }
 
@@ -202,6 +207,13 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
         return KeyEventResult.handled;
       }
     }
+    final character = event.character;
+    if (_hardwareFocus.hasPrimaryFocus &&
+        !isCtrl && !isAlt && !HardwareKeyboard.instance.isMetaPressed &&
+        character != null && character.isNotEmpty) {
+      _handleImeCommit(character);
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -220,6 +232,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   void _focusAndShowIme() {
     if (!_focusNode.hasFocus) {
       _focusNode.requestFocus();
+      return;
     }
     SystemChannels.textInput.invokeMethod<void>('TextInput.show');
   }
@@ -262,6 +275,7 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
             });
 
             return Focus(
+              focusNode: _hardwareFocus,
               onKeyEvent: _handleHardwareKey,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,

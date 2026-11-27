@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -144,6 +145,32 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
 }
 
 void main() {
+  testWidgets('打开终端只接硬件按键，点画布后显示输入法', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    addTearDown(bridge.dispose);
+    final controller = OxTerminalController(bridge: bridge);
+    addTearDown(controller.dispose);
+    final theme = OxThemeController();
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(home: TerminalSessionPage(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    await tester.pump();
+    expect(bridge.writes.map((w) => w['text']), ['a']);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.bySemanticsLabel('终端屏幕'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.enterText(' 你好');
+    await tester.pump();
+    expect(bridge.writes.map((w) => w['text']), ['a', '你好']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('扩展快捷栏在键盘上方滚动，终端和返回按钮保持可用', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 500);
