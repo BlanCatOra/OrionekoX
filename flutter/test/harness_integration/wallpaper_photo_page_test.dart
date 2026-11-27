@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/wallpaper_page.dart';
+import 'package:orionekox/features/appearance/widgets/wallpaper_preview.dart';
 
 class _Picker extends OxFilePickerService {
   final requests = <Completer<OxFilePickResult>>[];
@@ -26,6 +27,38 @@ class _Picker extends OxFilePickerService {
 }
 
 void main() {
+  testWidgets('预览与窗口采用相同的居中裁切，旋转及窄卡片仍保持取景', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final bytes = File('test/fixtures/avatars/orientation-6.jpg')
+        .readAsBytesSync();
+    for (final (viewport, cardWidth) in [
+      (const Size(1000, 800), 852.0),
+      (const Size(360, 800), 310.0),
+      (const Size(900, 400), 140.0),
+    ]) {
+      tester.view.physicalSize = viewport;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: cardWidth,
+              child: WallpaperPreview(bytes: bytes),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final finder = find.byType(Image);
+      final size = tester.getSize(finder);
+      final image = tester.widget<Image>(finder);
+      expect(image.fit, BoxFit.cover);
+      expect(image.alignment, Alignment.center);
+      expect(size.width, lessThanOrEqualTo(cardWidth));
+      expect(size.aspectRatio, closeTo(viewport.aspectRatio, 0.0001));
+    }
+  });
+
   testWidgets('取消壁纸草稿后忽略迟到的选图，重新选择后可独立应用', (tester) async {
     final root = Directory.systemTemp.createTempSync('ox-wallpaper-page-');
     final state = '${root.path}/state.json';
