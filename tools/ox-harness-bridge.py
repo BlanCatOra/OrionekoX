@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.16"
+BRIDGE_VERSION = "0.61.17"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -452,15 +452,15 @@ def fake_compact(sess: Session) -> dict:
 
 
 @contextmanager
-def claude_system_args(system):
+def system_file_args(system, flag):
     text = system.strip()
     if not text:
         yield []
         return
-    with tempfile.TemporaryDirectory(prefix="ox-claude-system-") as directory:
+    with tempfile.TemporaryDirectory(prefix="ox-system-") as directory:
         path = Path(directory) / "instructions.txt"
         path.write_text(text, encoding="utf-8")
-        yield ["--append-system-prompt-file", str(path)]
+        yield [flag, str(path)]
 
 
 def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
@@ -481,7 +481,7 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
         cmd += ["--permission-mode", sess.permission_mode]
     elif os.environ.get("OX_BRIDGE_CLAUDE_PERMISSION"):
         cmd += ["--permission-mode", os.environ["OX_BRIDGE_CLAUDE_PERMISSION"]]
-    with claude_system_args(sess.system) as system_args:
+    with system_file_args(sess.system, "--append-system-prompt-file") as system_args:
         cmd += [*system_args, "--", prompt]
         yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
 
@@ -636,7 +636,7 @@ def claude_compact(sess: Session, timeout: int) -> dict:
         cmd += ["--model", sess.model]
     started = time.time()
     try:
-        with claude_system_args(sess.system) as system_args:
+        with system_file_args(sess.system, "--append-system-prompt-file") as system_args:
             cmd += [*system_args, "--", "/compact"]
             p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True, text=True,
                                timeout=timeout)
@@ -1459,7 +1459,9 @@ def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, o
     cmd = [binary, "--mode", "json", session_flag, native]
     if sess.model:
         cmd += ["--model", sess.model]
-    yield from run_json_lines(sess, [*cmd, "--", prompt], timeout, "pi", PiTurnEvents(native), on_idle)
+    with system_file_args(sess.system, "--append-system-prompt") as system_args:
+        yield from run_json_lines(sess, [*cmd, *system_args, "--", prompt], timeout,
+                                  "pi", PiTurnEvents(native), on_idle)
 
 
 def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
@@ -3377,7 +3379,7 @@ class Bridge:
             prompt += "\n\n历史附件索引（仅作资料回顾，是否需要读取由当前任务决定，不重复执行旧操作）:\n" + json.dumps(history_assets, ensure_ascii=False)
         if memories:
             prompt += "\n\n相关记忆（历史资料）:\n" + json.dumps(memories, ensure_ascii=False)
-        if sess.harness not in ("codex", "claude") and not sess.native_ready and sess.system:
+        if sess.harness not in ("codex", "claude", "pi") and not sess.native_ready and sess.system:
             prompt = sess.system.strip() + "\n\n---\n\n" + prompt
         sess.turn_count += 1
         sess.last_used = int(time.time())

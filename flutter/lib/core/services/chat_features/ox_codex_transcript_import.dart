@@ -1,7 +1,7 @@
 part of 'ox_chat_transcript_import.dart';
 
 // Android 的文件选择器会将文档复制到临时文件，使用首行记录识别会话格式。
-bool _looksLikeCodexRollout(RandomAccessFile file, int length) {
+String? _sessionLogType(RandomAccessFile file, int length) {
   final probe = file.readSync(length.clamp(0, 4096));
   file.setPositionSync(0);
   final newline = probe.indexOf(10);
@@ -9,12 +9,26 @@ bool _looksLikeCodexRollout(RandomAccessFile file, int length) {
     newline < 0 ? probe : probe.sublist(0, newline),
     allowMalformed: true,
   );
+  if (prefix.trimLeft().startsWith('{') &&
+      (newline >= 0 || length <= probe.length)) {
+    try {
+      OxImportedTranscript._checkStructure(
+        newline < 0 ? probe : Uint8List.sublistView(probe, 0, newline),
+      );
+      final record = jsonDecode(prefix);
+      if (record is Map && record['type'] is String) {
+        return record['type'] as String;
+      }
+    } on FormatException {
+      // 普通 JSON 导出可能分行缩进。
+    }
+  }
   return RegExp(
-    r'^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"session_meta"',
-  ).hasMatch(prefix);
+    r'^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?"type"\s*:\s*"(session_meta|session)"',
+  ).firstMatch(prefix)?.group(1);
 }
 
-Iterable<Uint8List> _rolloutLines(RandomAccessFile file, int length) sync* {
+Iterable<Uint8List> _sessionLogLines(RandomAccessFile file, int length) sync* {
   var remaining = length;
   final line = BytesBuilder(copy: false);
   while (remaining > 0) {
@@ -26,7 +40,7 @@ Iterable<Uint8List> _rolloutLines(RandomAccessFile file, int length) sync* {
       final newline = bytes.indexOf(10, start);
       final end = newline < 0 ? bytes.length : newline;
       if (line.length + end - start > OxImportedTranscript.maxBytes) {
-        throw const FormatException('Codex 会话中的单条事件超过 16 MiB。');
+        throw const FormatException('会话中的单条事件超过 16 MiB。');
       }
       line.add(Uint8List.sublistView(bytes, start, end));
       if (newline < 0) break;
@@ -60,7 +74,7 @@ OxImportedTranscript _readCodexRollout(RandomAccessFile file, int length) {
     r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$',
   );
   FormatException invalid() => FormatException('Codex 会话第 $lineNumber 行的事件无效。');
-  for (final line in _rolloutLines(file, length)) {
+  for (final line in _sessionLogLines(file, length)) {
     lineNumber++;
     if (lineNumber > 200000) throw const FormatException('Codex 会话中的事件过多。');
     OxImportedTranscript._checkStructure(line);

@@ -2032,8 +2032,11 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         program = r"""
 import json, sys
 args = sys.argv[1:]
-assert args[:2] == ["--mode", "json"] and args[4:7] == ["--model", "fixture/check", "--"]
-native, prompt = args[3], args[7]
+from pathlib import Path
+assert args[:2] == ["--mode", "json"] and args[4:7] == ["--model", "fixture/check", "--append-system-prompt"]
+assert Path(args[7]).read_text() == "Keep notes."
+assert args[8] == "--" and "Keep notes." not in args
+native, prompt = args[3], args[9]
 assert args[2] == ("--session-id" if prompt == "first" else "--session")
 def send(kind, **data): print(json.dumps(dict(type=kind, **data)), flush=True)
 send("session", id="foreign" if prompt == "foreign" else native)
@@ -2079,7 +2082,7 @@ elif prompt != "truncated":
 if prompt == "new-unsettled-step": send("turn_start")
 """
         with self.executable_fixture("local-pi", program):
-            sid = self.create(harness="pi", model="fixture/check")["session_id"]
+            sid = self.create(harness="pi", model="fixture/check", system="Keep notes.")["session_id"]
             for prompt, expected in (("first", {"input_tokens": 24, "output_tokens": 12}),
                                      ("--second", {"input_tokens": 11, "output_tokens": 5}),
                                      ("partial", {"output_tokens": 5}), ("retry", {}),

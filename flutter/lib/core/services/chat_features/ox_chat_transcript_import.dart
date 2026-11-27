@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 
 part 'ox_codex_transcript_import.dart';
+part 'ox_pi_transcript_import.dart';
 part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
 part 'ox_operit_chat_backup.dart';
@@ -103,7 +104,9 @@ class OxImportedTranscript {
       if (sqliteFile || zipFile) {
         return _readDatabaseBackup(file, length, zipFile);
       }
-      if (path.toLowerCase().endsWith('.jsonl') || _looksLikeCodexRollout(file, length)) {
+      final header = _sessionLogType(file, length);
+      if (header == 'session') return [_readPiSession(file, length)];
+      if (header == 'session_meta' || path.toLowerCase().endsWith('.jsonl')) {
         return [_readCodexRollout(file, length)];
       }
       if (length > maxBytes) {
