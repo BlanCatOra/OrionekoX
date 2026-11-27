@@ -193,6 +193,7 @@ class _BackupPageState extends State<BackupPage> {
         _exportMessage = [
           '已生成快照 ${document.size} 字节',
           if (missing > 0) '$missing 张头像的原图不可读取',
+          if (document.missingWallpaper) '缺少壁纸原图',
         ].join('，');
         _lastDocument = document;
         _lastScopeLabel = choice == ExportScope.selectedAgent ? agent!.name : scope.label;
@@ -358,7 +359,11 @@ class _BackupPageState extends State<BackupPage> {
       context,
       title: '确认执行导入',
       message: [
-        '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
+        if (preflight.settingsOnly)
+          '将更新 ${preflight.conflicts} 项设置。'
+        else
+          '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
+        if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
       ].join('\n'),
       confirmLabel: '开始导入',
@@ -378,8 +383,9 @@ class _BackupPageState extends State<BackupPage> {
       setState(() {
         _importing = false;
         _importDone = true;
-        _importSummary =
-            '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
+        _importSummary = preflight.settingsOnly
+            ? '已更新 ${preflight.conflicts} 项设置'
+            : '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
         _importWarning = importRes.warningMessage;
       });
     } catch (e) {
@@ -638,6 +644,10 @@ class _BackupPageState extends State<BackupPage> {
                               children: [
                                 if (_preflight!.workflowSummary.isNotEmpty)
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
+                                if (_preflight!.hasWallpaper)
+                                  const OxBadge(label: '自定义壁纸', tone: OxBadgeTone.success),
+                                if (_preflight!.missingWallpaper)
+                                  const OxBadge(label: '缺少原图，保留本机壁纸', tone: OxBadgeTone.warning),
                                 if (_preflight!.photoCount > 0)
                                   OxBadge(
                                     label: '照片头像 ${_preflight!.photoCount} 张',
@@ -653,21 +663,23 @@ class _BackupPageState extends State<BackupPage> {
                                   tone: OxBadgeTone.success,
                                 ),
                                 OxBadge(
-                                  label: '冲突 ${_preflight!.conflicts} 项',
+                                  label: _preflight!.settingsOnly
+                                      ? '更新 ${_preflight!.conflicts} 项设置'
+                                      : '冲突 ${_preflight!.conflicts} 项',
                                   tone: _preflight!.conflicts > 0
                                       ? OxBadgeTone.warning
                                       : OxBadgeTone.neutral,
                                 ),
-                                OxBadge(
-                                  label: '保留本地 ${_preflight!.preservedLocal} 项',
-                                  tone: OxBadgeTone.neutral,
-                                ),
-                                OxBadge(
-                                  label: '缺失 ${_preflight!.missingSources} 项',
-                                  tone: _preflight!.missingSources > 0
-                                      ? OxBadgeTone.danger
-                                      : OxBadgeTone.neutral,
-                                ),
+                                if (!_preflight!.settingsOnly)
+                                  OxBadge(
+                                    label: '保留本地 ${_preflight!.preservedLocal} 项',
+                                    tone: OxBadgeTone.neutral,
+                                  ),
+                                if (_preflight!.missingSources > 0)
+                                  OxBadge(
+                                    label: '缺失 ${_preflight!.missingSources} 项',
+                                    tone: OxBadgeTone.danger,
+                                  ),
                               ],
                             ),
                         ],

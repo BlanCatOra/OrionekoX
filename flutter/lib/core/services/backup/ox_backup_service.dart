@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show compute;
 
 import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
+import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
@@ -37,6 +38,9 @@ class OxBackupPreflight {
     this.entries = 0,
     this.photoCount = 0,
     this.missingPhotos = 0,
+    this.settingsOnly = false,
+    this.hasWallpaper = false,
+    this.missingWallpaper = false,
     this.workflowSummary = '',
   });
 
@@ -59,6 +63,9 @@ class OxBackupPreflight {
   final int entries;
   final int photoCount;
   final int missingPhotos;
+  final bool settingsOnly;
+  final bool hasWallpaper;
+  final bool missingWallpaper;
   final String workflowSummary;
 
   /// 是否需要在导入前提示用户。
@@ -73,15 +80,19 @@ class OxBackupPreflight {
         'entries': entries,
         if (photoCount > 0) 'photoCount': photoCount,
         if (missingPhotos > 0) 'missingPhotos': missingPhotos,
+        if (settingsOnly) 'settingsOnly': true,
+        if (hasWallpaper) 'hasWallpaper': true,
+        if (missingWallpaper) 'missingWallpaper': true,
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
       };
 }
 
-typedef OxBackupDocument = ({String json, int size, int missingPhotos});
+typedef OxBackupDocument = ({String json, int size, int missingPhotos, bool missingWallpaper});
 typedef OxBackupImportPlan = ({
   Map<String, dynamic> state,
   Map<String, dynamic>? incomingMemory,
   OxBackupAvatarPlan avatars,
+  OxBackupWallpaperPlan wallpaper,
   OxWorkflowBackup? workflows,
   bool restoresChatSessions,
 });
@@ -90,7 +101,7 @@ typedef _ArchiveInput = ({
   Map<String, dynamic> current,
   String? statePath,
 });
-typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars, OxWorkflowBackup? workflows});
+typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars, OxBackupWallpaperPlan wallpaper, OxWorkflowBackup? workflows});
 
 /// 备份服务：导出快照、预检导入、执行导入。
 ///
@@ -114,6 +125,7 @@ class OxBackupService {
     final snapshot = _scopedSnapshot(scope, agentId);
     _embedWorkflows(snapshot, _avatars.statePath);
     _embedPhotos(snapshot, _avatars);
+    OxBackupWallpaper(_avatars.statePath).embed(snapshot['data'] as Map);
     return snapshot;
   }
 
@@ -121,6 +133,7 @@ class OxBackupService {
     final snapshot = _scopedSnapshot(scope, agentId);
     final task = (snapshot: snapshot, statePath: _avatars.statePath);
     if (_avatars.hasPhotos(snapshot['data'] as Map) ||
+        OxBackupWallpaper.hasPhoto(snapshot['data'] as Map) ||
         (scope != OxBackupScope.settingsOnly && OxWorkflowBackup.exists(_avatars.statePath))) {
       return compute(_encodeDocument, task);
     }
@@ -132,8 +145,9 @@ class OxBackupService {
   ) {
     _embedWorkflows(task.snapshot, task.statePath);
     final missing = _embedPhotos(task.snapshot, OxBackupAvatars(task.statePath));
+    final missingWallpaper = OxBackupWallpaper(task.statePath).embed(task.snapshot['data'] as Map);
     final json = jsonEncode(task.snapshot);
-    return (json: json, size: utf8.encode(json).length, missingPhotos: missing);
+    return (json: json, size: utf8.encode(json).length, missingPhotos: missing, missingWallpaper: missingWallpaper);
   }
 
   static void _embedWorkflows(Map snapshot, String? path) {
@@ -205,16 +219,33 @@ class OxBackupService {
       (raw: raw, current: readState(), statePath: _avatars.statePath);
 
   Future<OxBackupPreflight> preflightDocument(String raw) async {
-    if (raw.length <= _inlineLimit) return preflight(raw);
-    return compute(_preflightDocument, _archiveInput(raw));
+    final input = _archiveInput(raw);
+    final inspected = raw.length <= _inlineLimit
+        ? _preflightDocument(input)
+        : await compute(_preflightDocument, input);
+    if (inspected.preview.ok && inspected.wallpaper != null) {
+      try {
+        await inspected.wallpaper!.validate();
+      } on FormatException catch (error) {
+        return OxBackupPreflight(ok: false, message: error.message);
+      }
+    }
+    return inspected.preview;
   }
 
-  static OxBackupPreflight _preflightDocument(_ArchiveInput input) =>
-      OxBackupService(readState: () => input.current, statePath: input.statePath)
-          .preflight(input.raw);
+  static ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper})
+      _preflightDocument(_ArchiveInput input) {
+    OxBackupWallpaperPlan? photo;
+    final service = OxBackupService(readState: () => input.current, statePath: input.statePath);
+    final preview = service._preflight(input.raw, onWallpaper: (plan) => photo = plan);
+    return (preview: preview, wallpaper: photo);
+  }
 
-  /// 预检导入：只读核对，不写入。
-  OxBackupPreflight preflight(String rawJson) {
+  OxBackupPreflight preflight(String rawJson) => _preflight(rawJson);
+
+  OxBackupPreflight _preflight(String rawJson, {
+    void Function(OxBackupWallpaperPlan)? onWallpaper,
+  }) {
     if (rawJson.trim().isEmpty) {
       return const OxBackupPreflight(ok: false, message: '备份内容为空');
     }
@@ -242,12 +273,15 @@ class OxBackupService {
 
     final current = readState();
     late OxBackupAvatarPlan avatars;
+    late OxBackupWallpaperPlan wallpaper;
     OxWorkflowBackup? workflow;
     OxWorkflowBackupCounts? workflowCounts;
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
       avatars = _avatars.inspect(data, current);
+      wallpaper = OxBackupWallpaper.inspect(data);
+      if (wallpaper.hasImage) onWallpaper?.call(wallpaper);
       workflow = _workflows(decoded, data);
       if (workflow != null) {
         final filtered = _ownedChatData(current, data);
@@ -262,10 +296,21 @@ class OxBackupService {
     } on Exception {
       return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
     }
-    var entries = avatars.count;
+    var entries = avatars.count + (wallpaper.hasImage ? 1 : 0);
     var conflicts = 0;
     var preserved = 0;
-    var missing = avatars.missing;
+    var missing = avatars.missing + (wallpaper.missing ? 1 : 0);
+
+    final settingsOnly = decoded['scope'] == OxBackupScope.settingsOnly.name;
+    for (final key in _settingKeys.where(data.containsKey)) {
+      entries++;
+      final next = _mergeValue(current[key], data[key], [key]);
+      if (!OxStateSecretCodec.deepEquals(current[key], next)) conflicts++;
+    }
+    if (wallpaper.hasImage &&
+        !OxBackupWallpaper(_avatars.statePath).containsCurrentImage(current, wallpaper)) {
+      conflicts++;
+    }
 
     // 逐类核对：Agent 与 Provider 按 id 比对，记忆按 Agent 计数。
     for (final key in <String>['agents', 'providers']) {
@@ -324,6 +369,8 @@ class OxBackupService {
       workflowSummary: workflowSummary,
       message: [
         '可导入 $entries 项',
+        if (wallpaper.hasImage) '含自定义壁纸',
+        if (wallpaper.missing) '缺少壁纸原图，将保留本机壁纸',
         if (avatars.count > 0) '含 ${avatars.count} 张照片头像',
         if (avatars.missing > 0) '${avatars.missing} 张头像缺少原图，将保留本机头像',
       ].join('，'),
@@ -332,6 +379,9 @@ class OxBackupService {
       missingSources: missing,
       entries: entries,
       photoCount: avatars.count,
+      settingsOnly: settingsOnly,
+      hasWallpaper: wallpaper.hasImage,
+      missingWallpaper: wallpaper.missing,
       missingPhotos: avatars.missing,
     );
   }
@@ -370,6 +420,7 @@ class OxBackupService {
     }
     _checkScope(parsed, data);
     return (data: data, avatars: OxBackupAvatars(input.statePath).inspect(data, input.current),
+      wallpaper: OxBackupWallpaper.inspect(data),
       workflows: _workflows(parsed, data));
   }
 
@@ -391,6 +442,7 @@ class OxBackupService {
     return (
       state: merged,
       avatars: archive.avatars,
+      wallpaper: archive.wallpaper,
       workflows: archive.workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
       incomingMemory: incomingMemory is Map<String, dynamic>
@@ -616,6 +668,12 @@ class OxBackupService {
     'fontScale',
     'highContrast',
     'backgroundIntensity',
+    'wallpaperPreset',
+    'wallpaperScope',
+    'wallpaperBlurRadius',
+    'pageBackgroundIntensities',
+    'customWallpaperPath',
+    OxBackupWallpaper.imageKey,
     'motion',
   ];
 

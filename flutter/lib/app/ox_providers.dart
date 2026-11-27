@@ -3027,6 +3027,7 @@ class OxAppProviders extends ChangeNotifier {
       var saved = false;
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
+        await plan.wallpaper.write(persistence?.filePath, merged);
         final svc = persistence;
         if (svc != null) {
           final current = svc.loadSync();

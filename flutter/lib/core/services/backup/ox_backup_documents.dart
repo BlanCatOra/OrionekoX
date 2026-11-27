@@ -7,19 +7,18 @@ abstract final class OxBackupDocuments {
   static const _channel = MethodChannel('orionekox/file_picker');
 
   static Future<String?> _desktopPath({required bool save}) async {
-    final result = await Process.run('zenity', [
-      '--file-selection',
-      if (save) ...[
-        '--save',
-        '--confirm-overwrite',
-        '--filename=orionekox.oxbak',
-      ],
-      '--file-filter=OrionekoX | *.oxbak *.json',
-      '--file-filter=所有文件 | *',
-    ]);
-    if (result.exitCode == 1) return null;
-    if (result.exitCode != 0) throw const FileSystemException('无法打开系统文件选择器');
-    return (result.stdout as String).replaceFirst(RegExp(r'\r?\n$'), '');
+    const extensions = ['oxbak', 'json'];
+    if (save) {
+      return _channel.invokeMethod<String>('saveFile', {
+        'extensions': extensions,
+        'suggestedName': 'orionekox.oxbak',
+      });
+    }
+    final paths = await _channel.invokeListMethod<String>('pickFiles', {
+      'extensions': extensions,
+      'allowMultiple': false,
+    });
+    return paths?.firstOrNull;
   }
 
   static Future<bool> save(String raw) async => (await saveNamed(raw)) != null;
