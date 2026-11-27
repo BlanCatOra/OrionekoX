@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ox_wake_listening">正在监听唤醒词</string>
+    <string name="ox_wake_local">在本机检测唤醒词。</string>
+    <string name="ox_wake_pause">暂停</string>
+    <string name="ox_wake_stop">停止</string>
+    <string name="ox_wake_detected">检测到唤醒词</string>
+    <string name="ox_wake_open_chat">打开语音助手</string>
+</resources>

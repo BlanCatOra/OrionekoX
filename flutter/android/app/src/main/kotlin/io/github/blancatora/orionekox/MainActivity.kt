@@ -31,6 +31,7 @@ import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
 import io.github.blancatora.orionekox.runtime.OxVoiceAudio
 import io.github.blancatora.orionekox.runtime.OxVaultRuntime
+import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
 
@@ -351,6 +352,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (systemAssistant.wakePermissionResult(requestCode)) return
         if (voiceAudio?.permissionResult(requestCode, grantResults) == true) return
         replyNotifications?.permissionReturned(requestCode)
         terminalBackground?.permissionReturned(requestCode)
@@ -384,6 +386,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         systemAssistant.onResume()
+        OxAssistantLauncherShortcut.publish(this)
         OxTerminalSessionService.refreshNotificationPermission()
     }
 

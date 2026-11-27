@@ -8,6 +8,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/voice_profile_sheet.dart';
+import 'package:orionekox/features/settings/assistant_wake_controls.dart';
 
 class SystemAssistantPage extends StatefulWidget {
   const SystemAssistantPage({
@@ -273,7 +274,11 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                       showDivider: false,
                       onTap: agent == null
                           ? null
-                          : () => showOxVoiceProfile(context, providers, agent.id),
+                          : () => showOxVoiceProfile(
+                              context,
+                              providers,
+                              agent.id,
+                            ),
                     ),
                   ],
                 ),
@@ -289,6 +294,7 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                   onTap: _actionPending ? null : _addTile,
                 ),
               ),
+              const OxAssistantWakeControls(),
             ],
           ],
         );

@@ -20,6 +20,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
+import io.github.blancatora.orionekox.runtime.wake.OxWakeMicrophone
+import io.github.blancatora.orionekox.runtime.wake.OxWakeRuntime
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -108,6 +110,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
             result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
             return
         }
+        OxWakeRuntime.pauseForChat(activity)
         val job = Job(ticket, recording, result)
         active = job
         val focus = AudioManager.OnAudioFocusChangeListener { change ->
@@ -152,6 +155,15 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     private fun capture(job: Job) {
+        check(OxWakeMicrophone.acquireChat())
+        try {
+            if (job.live) record(job)
+        } finally {
+            OxWakeMicrophone.release()
+        }
+    }
+
+    private fun record(job: Job) {
         if (OxSystemAssistant.isLocked(activity)) throw DeviceLockedException()
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("RECORD_AUDIO")

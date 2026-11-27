@@ -12,10 +12,14 @@ import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.WindowManager
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.wake.OxWakeNotifications
 
 class OxAssistantVoiceService : VoiceInteractionService() {
+    private var destroyed = false
+
     override fun onReady() {
         super.onReady()
+        if (!destroyed) OxWakeNotifications.bind(this)
         try {
             setDisabledShowContext(
                 VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
@@ -23,6 +27,22 @@ class OxAssistantVoiceService : VoiceInteractionService() {
         } catch (_: SecurityException) {
             // 服务可能在系统回调抵达前失去默认助手身份。
         }
+    }
+
+    override fun onShutdown() {
+        OxWakeNotifications.unbind(this)
+        super.onShutdown()
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        OxWakeNotifications.unbind(this)
+        super.onDestroy()
+    }
+
+    override fun onShowSessionFailed(args: Bundle) {
+        super.onShowSessionFailed(args)
+        OxWakeNotifications.fallback(this, args.getString(OxWakeNotifications.ARG_WAKE))
     }
 }
 
@@ -56,6 +76,7 @@ private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSess
         }
         window?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         panel?.prepare()
+        OxWakeNotifications.panelShown(context, args)
     }
 
     override fun onComputeInsets(outInsets: Insets) {

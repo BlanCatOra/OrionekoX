@@ -18,6 +18,7 @@ internal enum class OxAssistantSource(val wireName: String, val requiresDefault:
     AssistIntent("assistIntent", true),
     QuickSettings("quickSettings", false),
     ExternalShortcut("externalShortcut", false),
+    LocalWakeNotification("localWakeNotification", false),
 }
 
 internal object OxAssistantActivations {

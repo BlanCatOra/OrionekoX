@@ -16,6 +16,8 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.blancatora.orionekox.R
+import io.github.blancatora.orionekox.runtime.wake.OxWakePermissionRequest
+import io.github.blancatora.orionekox.runtime.wake.OxWakeRuntime
 
 internal object OxSystemAssistant {
     private const val PREFERENCES = "ox_system_assistant"
@@ -144,16 +146,20 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
     private var channel: MethodChannel? = null
     private var resumed = false
     private var returnActivationId: String? = null
+    private val wakePermission = OxWakePermissionRequest(activity, ::isForeground)
+    private val wakeChanged: () -> Unit = { channel?.invokeMethod("wakeStatusChanged", null) }
 
     fun attach(messenger: BinaryMessenger) {
         detach()
         channel = MethodChannel(messenger, "orionekox/system-assistant").also {
             it.setMethodCallHandler(::handle)
         }
+        OxWakeRuntime.observe(wakeChanged)
         notifyActivation()
     }
 
     fun detach() {
+        OxWakeRuntime.remove(wakeChanged)
         channel?.setMethodCallHandler(null)
         channel = null
     }
@@ -164,6 +170,10 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
             "requestDefault" -> result.success(OxSystemAssistant.requestDefault(activity))
             "openSettings" -> result.success(OxSystemAssistant.openSettings(activity))
             "requestAddTile" -> OxAssistantTileService.requestAdd(activity) { result.success(it) }
+            "getWakeStatus" -> result.success(OxWakeRuntime.status(activity))
+            "startWakeListening" -> result.success(wakePermission.start())
+            "pauseWakeListening" -> result.success(wakePermission.stop(true))
+            "stopWakeListening" -> result.success(wakePermission.stop(false))
             "setDisplayName" -> {
                 val name = call.arguments as? String
                 if (name == null) {
@@ -207,6 +217,7 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
 
     fun onResume() {
         resumed = true
+        wakePermission.onVisible()
         notifyActivation()
     }
 
@@ -216,6 +227,7 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
     }
 
     fun onStop() {
+        wakePermission.onStop()
         OxAssistantActivations.onMainActivityStopped()
         if (!activity.isChangingConfigurations) {
             OxAssistantActivations.clearPending()
@@ -224,8 +236,15 @@ internal class OxSystemAssistantBridge(private val activity: Activity) {
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (hasFocus) notifyActivation() else OxAssistantActivations.pending(activity)
+        if (hasFocus) {
+            wakePermission.onVisible()
+            notifyActivation()
+        } else {
+            OxAssistantActivations.pending(activity)
+        }
     }
+
+    fun wakePermissionResult(requestCode: Int): Boolean = wakePermission.result(requestCode)
 
     private fun isForeground(): Boolean = resumed && activity.hasWindowFocus()
 

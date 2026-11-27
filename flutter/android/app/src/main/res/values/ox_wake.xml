@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ox_wake_listening">Listening for the wake phrase</string>
+    <string name="ox_wake_local">Wake phrase detection runs on this device.</string>
+    <string name="ox_wake_pause">Pause</string>
+    <string name="ox_wake_stop">Stop</string>
+    <string name="ox_wake_detected">Wake phrase detected</string>
+    <string name="ox_wake_open_chat">Open the voice assistant</string>
+</resources>

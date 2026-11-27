@@ -20,6 +20,9 @@ class OxAssistantActivationInbox with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     OxSystemAssistant.channel.setMethodCallHandler((call) async {
       if (call.method == 'activationAvailable') _wake();
+      if (call.method == 'wakeStatusChanged') {
+        OxSystemAssistant.notifyWakeStatusChanged();
+      }
     });
     _wake();
   }

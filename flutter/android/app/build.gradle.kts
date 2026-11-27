@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -73,12 +74,65 @@ abstract class StageHarnessBridge : DefaultTask() {
     }
 }
 
+val wakeEngineAar = providers.gradleProperty("oxWakeEngineAar").orNull?.let(rootProject::file)
+val wakeModelDir = providers.gradleProperty("oxWakeModelDir").orNull?.let(rootProject::file)
+if ((wakeEngineAar == null) != (wakeModelDir == null)) {
+    throw GradleException("Set both oxWakeEngineAar and oxWakeModelDir for the local wake experiment.")
+}
+if (wakeEngineAar != null) {
+    val expected = setOf(
+        "jni/arm64-v8a/libsherpa-onnx-jni.so",
+        "jni/x86_64/libsherpa-onnx-jni.so",
+    )
+    val nativeEntries = ZipFile(wakeEngineAar).use { archive ->
+        archive.entries().asSequence().map { it.name }
+            .filter { it.startsWith("jni/") && it.endsWith(".so") }.toSet()
+    }
+    if (nativeEntries != expected) {
+        throw GradleException("oxWakeEngineAar must contain only the arm64-v8a and x86_64 Sherpa JNI libraries.")
+    }
+}
+
+abstract class StageWakeModel : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val modelDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val model = modelDir.get().asFile
+        val destination = outputDirectory.get().asFile.resolve("ox_wake")
+        destination.mkdirs()
+        for (part in listOf("encoder", "decoder", "joiner")) {
+            val source = model.resolve("$part-epoch-12-avg-2-chunk-16-left-64.int8.onnx")
+            source.copyTo(destination.resolve("$part.onnx"), overwrite = true)
+        }
+        val tokens = model.resolve("tokens.txt")
+        tokens.copyTo(destination.resolve("tokens.txt"), overwrite = true)
+        val keyword = model.resolve("test_wavs/test_keywords.txt").readLines()
+            .firstOrNull { it.trimEnd().endsWith("@文森特卡索") }
+            ?: throw GradleException("The official test keyword 文森特卡索 is missing.")
+        destination.resolve("keywords.txt").writeText(keyword + "\n")
+        model.resolve("test_wavs/3.wav").copyTo(destination.resolve("probe.wav"), overwrite = true)
+    }
+}
+
 androidComponents.onVariants { variant ->
     val stageBridge = tasks.register<StageHarnessBridge>("stage${variant.name.replaceFirstChar { it.uppercaseChar() }}HarnessBridge") {
         script.set(rootProject.file("../../tools/ox-harness-bridge.py"))
         outputDirectory.set(layout.buildDirectory.dir("generated/oxHarnessAssets/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(stageBridge, StageHarnessBridge::outputDirectory)
+    if (variant.buildType == "debug" && wakeModelDir != null) {
+        val stageWakeModel = tasks.register<StageWakeModel>("stageDebugWakeModel") {
+            modelDir.set(wakeModelDir)
+            outputDirectory.set(layout.buildDirectory.dir("generated/oxWakeAssets/debug"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(stageWakeModel, StageWakeModel::outputDirectory)
+    }
 }
 
 android {
@@ -95,6 +149,9 @@ android {
         applicationId = "io.github.blancatora.orionekox"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
+        if (wakeEngineAar != null) {
+            testInstrumentationRunner = "io.github.blancatora.orionekox.runtime.wake.OxWakeInstrumentation"
+        }
         // 基础版本号由 pubspec.yaml 提供，末位按构建目标 ABI 派生：双架构=9，arm64=8，x86_64=6。
         versionCode = flutter.versionCode * 10 + abiVersionSuffix
         versionName = flutter.versionName
@@ -111,6 +168,12 @@ android {
             jniLibs.srcDirs(
                 rootProject.file("../../TMessagesProj/src/main/jniLibs"),
             )
+        }
+        if (wakeEngineAar != null) {
+            getByName("debug") {
+                java.srcDir("src/wake/kotlin")
+                manifest.srcFile("src/wake/AndroidManifest.xml")
+            }
         }
     }
 
@@ -186,6 +249,7 @@ dependencies {
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
+    if (wakeEngineAar != null) debugImplementation(files(wakeEngineAar))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.mockito:mockito-core:5.20.0")
     testImplementation("org.json:json:20240303")

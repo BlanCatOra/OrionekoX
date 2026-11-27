@@ -24,8 +24,28 @@ enum OxAssistantTileResult {
   unavailable,
 }
 
+enum OxWakeState {
+  stopped,
+  requestingPermission,
+  starting,
+  listening,
+  paused,
+  detected,
+  error,
+}
+
+typedef OxWakeStatus = ({
+  OxWakeState state,
+  String? wakePhrase,
+  String? reason,
+});
+
 abstract final class OxSystemAssistant {
   static const channel = MethodChannel('orionekox/system-assistant');
+  static final _wakeChanges = ValueNotifier<int>(0);
+
+  static ValueListenable<int> get wakeStatusChanges => _wakeChanges;
+  static void notifyWakeStatusChanged() => _wakeChanges.value++;
 
   static bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -59,6 +79,31 @@ abstract final class OxSystemAssistant {
 
   static Future<bool> returnToCaller(String activationId) async =>
       await _invoke<bool>('returnToCaller', activationId) == true;
+
+  static Future<OxWakeStatus?> getWakeStatus() async {
+    final data = await _invoke<Map<Object?, Object?>>('getWakeStatus');
+    if (data == null || data['available'] != true) return null;
+    final state = OxWakeState.values
+        .where((value) => value.name == data['state'])
+        .firstOrNull;
+    if (state == null) return null;
+    return (
+      state: state,
+      wakePhrase: data['wakePhrase'] is String
+          ? data['wakePhrase'] as String
+          : null,
+      reason: data['reason'] is String ? data['reason'] as String : null,
+    );
+  }
+
+  static Future<bool> startWakeListening() async =>
+      await _invoke<bool>('startWakeListening') == true;
+
+  static Future<bool> pauseWakeListening() async =>
+      await _invoke<bool>('pauseWakeListening') == true;
+
+  static Future<bool> stopWakeListening() async =>
+      await _invoke<bool>('stopWakeListening') == true;
 
   static Future<OxAssistantActivation?> takePendingActivation() async {
     final data = await _invoke<Map<Object?, Object?>>('takePendingActivation');

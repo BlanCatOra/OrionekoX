@@ -85,6 +85,36 @@ void main() {
 
   Finder label(String text) => find.text(text, findRichText: true);
 
+  testWidgets('呼名唤醒随本机模型能力呈现，并响应系统暂停', (tester) async {
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    expect(label('呼名唤醒'), findsNothing);
+
+    native.wakeState = 'stopped';
+    await native.notifyWakeStatus();
+    await tester.pumpAndSettle();
+    expect(label('呼名唤醒'), findsOneWidget);
+    expect(native.wakeActions, isEmpty);
+    await tester.ensureVisible(label('开启监听'));
+    await tester.pumpAndSettle();
+    await tester.tap(label('开启监听'));
+    await tester.pumpAndSettle();
+    expect(label('暂停监听'), findsOneWidget);
+
+    native.wakeState = 'paused';
+    native.wakeReason = 'locked';
+    await native.notifyWakeStatus();
+    await tester.pumpAndSettle();
+    expect(label('「测试词」 · 已暂停 · 手机已锁屏'), findsOneWidget);
+    expect(label('继续监听'), findsOneWidget);
+    await tester.tap(label('关闭'));
+    await tester.pumpAndSettle();
+    expect(label('开启监听'), findsOneWidget);
+    expect(native.wakeActions, ['startWakeListening', 'stopWakeListening']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('从搜索打开助手设置，系统返回后刷新角色并保存明确绑定', (tester) async {
     await launch(tester);
     router.pushSubRoute(OxSubRouteId.search);
@@ -298,6 +328,9 @@ class _AssistantChannel {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final _pending = <Map<String, Object>>[];
   final returned = <String>[];
+  final wakeActions = <String>[];
+  String? wakeState;
+  String? wakeReason;
   bool isDefault = false;
   int requests = 0;
   String? displayName;
@@ -323,6 +356,21 @@ class _AssistantChannel {
           return _pending.isEmpty ? null : _pending.removeAt(0);
         case 'returnToCaller':
           returned.add(call.arguments as String);
+          return true;
+        case 'getWakeStatus':
+          return {
+            'available': wakeState != null,
+            'state': wakeState,
+            'wakePhrase': '测试词',
+            'reason': wakeReason,
+          };
+        case 'startWakeListening':
+        case 'stopWakeListening':
+          wakeActions.add(call.method);
+          wakeState = call.method == 'startWakeListening'
+              ? 'listening'
+              : 'stopped';
+          wakeReason = null;
           return true;
         default:
           return null;
@@ -351,6 +399,14 @@ class _AssistantChannel {
     OxSystemAssistant.channel.name,
     const StandardMethodCodec().encodeMethodCall(
       const MethodCall('activationAvailable'),
+    ),
+    (_) {},
+  );
+
+  Future<void> notifyWakeStatus() => _messenger.handlePlatformMessage(
+    OxSystemAssistant.channel.name,
+    const StandardMethodCodec().encodeMethodCall(
+      const MethodCall('wakeStatusChanged'),
     ),
     (_) {},
   );
