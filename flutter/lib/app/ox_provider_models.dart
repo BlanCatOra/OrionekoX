@@ -17,7 +17,7 @@ class OxModelCapabilities {
   final bool supportsThinking;
   final bool supportsLongContext;
 
-  /// 上游返回的该模型支持的英文思考档位（如 `['low', 'medium', 'high']`）。
+  /// 为该模型配置的思考档位（如 `['low', 'medium', 'high']`）。
   final List<String> supportedThinkingLevels;
 
   OxModelCapabilities copyWith({

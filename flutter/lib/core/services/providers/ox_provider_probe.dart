@@ -11,6 +11,7 @@ class OxProviderProbeResult {
     required this.detail,
     this.models = const <String>[],
     this.maxOutputTokens,
+    this.outputTokenLimits = const {},
     this.statusCode,
     this.latencyMs = 0,
   });
@@ -19,6 +20,7 @@ class OxProviderProbeResult {
   final String detail;
   final List<String> models;
   final int? maxOutputTokens;
+  final Map<String, int> outputTokenLimits;
   final int? statusCode;
   final int latencyMs;
 }
@@ -28,38 +30,57 @@ class OxProviderProbeResult {
   String rawBody, {
   String protocolId = 'openai',
 }) {
+  final catalog = _parseModelCatalog(rawBody, protocolId);
+  return (models: catalog.models, maxOutputTokens: catalog.maxOutputTokens);
+}
+
+typedef _ModelCatalog = ({
+  List<String> models,
+  int? maxOutputTokens,
+  Map<String, int> outputTokenLimits,
+});
+
+_ModelCatalog _parseModelCatalog(String rawBody, String protocolId) {
+  const empty = (models: <String>[], maxOutputTokens: null, outputTokenLimits: <String,int>{});
   if (rawBody.trim().isEmpty) {
-    return (models: const <String>[], maxOutputTokens: null);
+    return empty;
   }
   final Object? decoded;
   try {
     decoded = jsonDecode(rawBody);
   } on FormatException {
-    return (models: const <String>[], maxOutputTokens: null);
+    return empty;
   }
   if (decoded is! Map) {
-    return (models: const <String>[], maxOutputTokens: null);
+    return empty;
   }
 
   final found = <String>[];
   final seen = <String>{};
+  final limits = <String, int>{};
+  final ambiguous = <String>{};
   int? maxOut;
 
-  void recordMax(Object? raw) {
-    if (raw is num && raw > 0) {
-      final v = raw.toInt();
-      if (maxOut == null || v > maxOut!) maxOut = v;
-    }
-  }
-
-  void addId(String raw) {
+  void addId(String raw, [Iterable<Object?> candidates = const []]) {
     var id = raw.trim();
-    if (id.startsWith('models/')) {
-      id = id.substring('models/'.length);
+    if (id.startsWith('models/')) id = id.substring('models/'.length);
+    if (id.isEmpty) return;
+    if (seen.add(id)) found.add(id);
+    int? selected;
+    for (final value in candidates) {
+      if (value is! num || !value.isFinite || value <= 0 || value.toInt() != value) continue;
+      final count = value.toInt();
+      if (maxOut == null || count > maxOut!) maxOut = count;
+      selected ??= count;
     }
-    if (id.isEmpty || seen.contains(id)) return;
-    seen.add(id);
-    found.add(id);
+    if (selected == null || ambiguous.contains(id)) return;
+    final previous = limits[id];
+    if (previous != null && previous != selected) {
+      ambiguous.add(id);
+      limits.remove(id);
+    } else {
+      limits[id] = selected;
+    }
   }
 
   // OpenAI / DeepSeek / OpenRouter / SiliconFlow / Anthropic: { "data": [ { "id": ... } ] }
@@ -67,13 +88,11 @@ class OxProviderProbeResult {
   if (data is List) {
     for (final item in data) {
       if (item is Map) {
-        final id = item['id']?.toString() ?? '';
-        addId(id);
-        recordMax(item['max_output_tokens']);
-        recordMax(item['max_completion_tokens']);
-        final topProvider = item['top_provider'];
-        if (topProvider is Map) {
-          recordMax(topProvider['max_completion_tokens']);
+        final id = item['id'];
+        final provider = item['top_provider'];
+        if (id is String) {
+          addId(id, [if (provider is Map) provider['max_completion_tokens'],
+            item['max_output_tokens'], item['max_completion_tokens']]);
         }
       } else if (item is String) {
         addId(item);
@@ -93,18 +112,16 @@ class OxProviderProbeResult {
           );
           if (!supportsGen) continue;
         }
-        final name =
-            item['name']?.toString() ?? item['id']?.toString() ?? '';
-        addId(name);
-        recordMax(item['outputTokenLimit']);
-        recordMax(item['max_output_tokens']);
+        final name = item['name'] ?? item['id'];
+        if (name is String) addId(name, [item['outputTokenLimit'], item['max_output_tokens']]);
       } else if (item is String) {
         addId(item);
       }
     }
   }
 
-  return (models: List<String>.unmodifiable(found), maxOutputTokens: maxOut);
+  return (models: List<String>.unmodifiable(found), maxOutputTokens: maxOut,
+    outputTokenLimits: Map<String, int>.unmodifiable(limits));
 }
 
 Future<OxProviderProbeResult> probeOxProviderDetailed({
@@ -163,8 +180,8 @@ Future<OxProviderProbeResult> probeOxProviderDetailed({
 
     final ok = result.status >= 200 && result.status < 300;
     final parsed = ok
-        ? parseUpstreamModelsPayload(result.body, protocolId: protocol.id)
-        : (models: const <String>[], maxOutputTokens: null);
+        ? _parseModelCatalog(result.body, protocol.id)
+        : (models: const <String>[], maxOutputTokens: null, outputTokenLimits: const <String,int>{});
     final latency = sw.elapsedMilliseconds;
     final modelSuffix = parsed.models.isNotEmpty
         ? ' · 发现 ${parsed.models.length} 个模型'
@@ -176,6 +193,7 @@ Future<OxProviderProbeResult> probeOxProviderDetailed({
           : '端点返回异常状态码 HTTP ${result.status}',
       models: parsed.models,
       maxOutputTokens: parsed.maxOutputTokens,
+      outputTokenLimits: parsed.outputTokenLimits,
       statusCode: result.status,
       latencyMs: latency,
     );

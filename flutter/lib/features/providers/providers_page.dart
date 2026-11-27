@@ -45,7 +45,6 @@ class _ProvidersPageState extends State<ProvidersPage> {
   String? _testingProviderId;
   bool? _lastTestOk;
   String _lastTestDetail = '';
-  bool _fetchingThinking = false;
   String _thinkingLevel = 'auto';
   List<String> _supportedThinkingLevels = const <String>[
     'auto',
@@ -64,7 +63,17 @@ class _ProvidersPageState extends State<ProvidersPage> {
   int? _topK;
   double? _presencePenalty;
   double? _frequencyPenalty;
-  int? _detectedMaxOutput;
+  Map<String, int> _modelOutputLimits = const {};
+  int? get _detectedMaxOutput => _modelOutputLimits[_draftModel.trim()];
+  int _catalogRevision = 0;
+
+  void _clearCatalog() {
+    _catalogRevision++;
+    _fetchedModels = const [];
+    _modelOutputLimits = const {};
+    _lastTestOk = null;
+    _lastTestDetail = '';
+  }
   List<String> _fetchedModels = const <String>[];
   String _modelFilter = '';
   late int _timeoutSec;
@@ -281,8 +290,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     _topK = p.topK > 0 ? p.topK : null;
     _presencePenalty = p.presencePenalty != 0.0 ? p.presencePenalty : null;
     _frequencyPenalty = p.frequencyPenalty != 0.0 ? p.frequencyPenalty : null;
-    _detectedMaxOutput = null;
-    _fetchedModels = const <String>[];
+    _clearCatalog();
     _modelFilter = '';
     _modelFilterCtrl.clear();
     _timeoutSec = p.timeoutSec;
@@ -369,6 +377,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (_testingProviderId != null || _saving || _visibleProviders.isEmpty) {
       return;
     }
+    final revision = _catalogRevision;
     final target = _draftProvider();
     final trimmedEp = target.endpoint.trim();
     if (trimmedEp.isEmpty ||
@@ -398,64 +407,31 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (!mounted) return;
     setState(() {
       _testingProviderId = null;
-      if (_visibleProviders.isEmpty || _current.id != target.id) return;
+      if (revision != _catalogRevision || _visibleProviders.isEmpty || _current.id != target.id) return;
       _lastTestOk = result.ok;
       _lastTestDetail = result.detail;
-      if (result.ok && result.models.isNotEmpty) {
+      if (result.ok) {
+        _modelOutputLimits = result.outputTokenLimits;
         _fetchedModels = result.models;
-        if (_draftModel.trim().isEmpty) {
+        if (_draftModel.trim().isEmpty && result.models.isNotEmpty) {
           _draftModel = result.models.first;
           _modelCtrl.text = _draftModel;
           _syncModelCapabilitiesFor(_draftModel);
         }
       }
-      if (result.maxOutputTokens != null && result.maxOutputTokens! > 0) {
-        _detectedMaxOutput = result.maxOutputTokens;
-      }
     });
   }
 
-  Future<void> _fetchUpstreamThinkingLevels() async {
-    if (_fetchingThinking || _visibleProviders.isEmpty) return;
-    setState(() => _fetchingThinking = true);
-    final target = _draftProvider();
-    final probe = await probeOxProviderDetailed(
-      protocolId: target.protocol,
-      endpoint: target.endpoint,
-      apiKey: target.apiKey,
-      authType: target.authType,
-      authHeaderName: target.authHeaderName,
-      customHeaders: target.customHeaders,
-      timeout: Duration(seconds: target.timeoutSec.clamp(5, 20)),
-    );
-    if (!mounted) return;
-    final inferred = OxModelCapabilities.inferForModel(_draftModel);
-    final resolvedLevels = inferred.supportedThinkingLevels.isNotEmpty
-        ? inferred.supportedThinkingLevels
-        : _allThinkingLevels;
+  Future<void> _restoreThinkingPreset() async {
+    if (_saving || _visibleProviders.isEmpty || _draftModel.trim().isEmpty) return;
+    final defaults = OxModelCapabilities.inferForModel(_draftModel);
     setState(() {
-      _fetchingThinking = false;
-      _supportedThinkingLevels = resolvedLevels;
-      _modelCaps = _modelCaps.copyWith(
-        supportsThinking: resolvedLevels.length > 2,
-        supportedThinkingLevels: resolvedLevels,
-      );
-      if (!_supportedThinkingLevels.contains(_thinkingLevel)) {
-        _thinkingLevel = 'auto';
-      }
-      if (probe.maxOutputTokens != null && probe.maxOutputTokens! > 0) {
-        _detectedMaxOutput = probe.maxOutputTokens;
-      }
+      _supportedThinkingLevels = defaults.supportedThinkingLevels;
+      _modelCaps = _modelCaps.copyWith(supportsThinking: defaults.supportsThinking,
+          supportedThinkingLevels: _supportedThinkingLevels);
+      if (!_supportedThinkingLevels.contains(_thinkingLevel)) _thinkingLevel = 'auto';
     });
     await _saveCurrentProvider();
-    if (!mounted) return;
-    OxToast.show(
-      context,
-      probe.ok
-          ? '已按上游模型 $_draftModel 更新支持档位（${resolvedLevels.join(' / ')}）'
-          : '上游未返回独立思考档位，已按 $_draftModel 协议规范匹配（${resolvedLevels.join(' / ')}）',
-      tone: probe.ok ? OxToastTone.success : OxToastTone.info,
-    );
   }
 
   Future<void> _deleteCurrentProvider() async {
@@ -1092,6 +1068,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               errorText: _endpointErrorText,
               onChanged: (v) {
                 setState(() {
+                  if (_draftEndpoint.trim() != v.trim()) _clearCatalog();
                   _draftEndpoint = v;
                   if (_endpointErrorText != null) _endpointErrorText = null;
                 });
@@ -1107,7 +1084,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
             controller: _apiKeyCtrl,
             mono: true,
             obscureText: true,
-            onChanged: (v) => setState(() => _draftApiKey = v),
+            onChanged: (v) => setState(() {
+              if (_draftApiKey.trim() != v.trim()) _clearCatalog();
+              _draftApiKey = v;
+            }),
           ),
           SizedBox(height: sp.md),
           OxTextField(
@@ -1249,7 +1229,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final isDark = t.brightness == Brightness.dark;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _draftProtocol = protoId),
+      onTap: () => setState(() {
+        if (_draftProtocol != protoId) _clearCatalog();
+        _draftProtocol = protoId;
+      }),
       child: AnimatedContainer(
         duration: OxMotionScope.of(context).microDuration,
         constraints: const BoxConstraints(minHeight: 40),
@@ -1354,9 +1337,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final c = t.colors;
     final sp = t.spacing;
     final protoLabel = OxProviderRegistry.shortDisplayNameOf(_draftProtocol);
-    final maxTokensLabel = !_customMaxTokens || _maxTokens <= 0
+    final maxTokensLabel = !_customMaxTokens
         ? (_detectedMaxOutput != null ? '上游 ($_detectedMaxOutput)' : '上游')
-        : '$_maxTokens';
+        : (_maxTokens > 0 ? '$_maxTokens' : '待填写');
 
     return OxCard(
       padding: EdgeInsets.zero,
@@ -1425,11 +1408,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
                     _maxTokens = 0;
                     _maxTokensCtrl.clear();
                   } else if (_maxTokens <= 0) {
-                    _maxTokens = _detectedMaxOutput ?? 8192;
-                    _maxTokensCtrl.text = '$_maxTokens';
+                    _maxTokens = _detectedMaxOutput ?? 0;
+                    _maxTokensCtrl.text = _maxTokens > 0 ? '$_maxTokens' : '';
                   }
                 });
-                _saveCurrentProvider();
+                if (!custom || _maxTokens > 0) _saveCurrentProvider();
               },
             ),
             if (_customMaxTokens) ...[
@@ -1455,14 +1438,14 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ),
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _fetchingThinking ? null : _fetchUpstreamThinkingLevels,
+                  onTap: _saving || _draftModel.trim().isEmpty ? null : _restoreThinkingPreset,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 4,
                       vertical: 4,
                     ),
                     child: Text(
-                      _fetchingThinking ? '获取中…' : '获取上游档位',
+                      '恢复模型预设',
                       style: t.typography.topBarSubtitle.copyWith(
                         color: c.accentInk,
                         fontWeight: FontWeight.w600,
