@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -184,6 +188,44 @@ void main() {
       chat.removeListener(observe);
     }
   }
+
+  testWidgets('已接入的 CLI 会话可直接从设备打开，续聊后保留唯一入口', (tester) async {
+    final owner = await tester.runAsync(
+      () async => chat.acceptNativeConversation(
+        'desk',
+        await browse(),
+        call: OxHarnessCall(),
+      ),
+    );
+    expect(owner, isNotNull);
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(
+            body: OxRemoteConversations(
+              runtime: chat,
+              providers: providers,
+              onOpen: (_) {},
+              onOpenSession: chat.switchSession,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已接入'), findsOneWidget);
+    expect(find.text('暂无远程会话'), findsNothing);
+    await tester.tap(find.text('夜间书目'));
+    expect(chat.activeSessionId, owner);
+    await tester.runAsync(() async {
+      await chat.sendMessageWithActiveConfig('手机新问题');
+      await waitForTurn(owner!);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('夜间书目'), findsOneWidget);
+    expect(find.text('已完成'), findsOneWidget);
+  });
 
   test('从原 CLI 历史接入、冷启和续聊，保留顺序并只发新输入', () async {
     final original = chat.activeSessionId;

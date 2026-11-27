@@ -551,6 +551,7 @@ class OxChatSessionMeta {
   _ReplyFork? _fork;
   _TerminalLink? _terminalLink;
   bool get usesDesktopSettings => OxHarnessTerminalPreview.isTerminalOwner(id);
+  String get desktopHarness => _terminalLink?.harness ?? '';
   String get desktopModel => _terminalLink?.model ?? '';
   String get desktopDirectory => _terminalLink?.cwd ?? '';
   String _desktopSync = '';

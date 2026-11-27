@@ -63,7 +63,7 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     final tokens = OxThemeScope.of(context);
     final empty = Padding(
       padding: EdgeInsets.symmetric(vertical: tokens.spacing.lg),
-      child: Text('还没有通过远端主机发起的对话', style: tokens.typography.bodyMuted),
+      child: Text('暂无远程会话', style: tokens.typography.bodyMuted),
     );
     if (runtime == null) return empty;
     return ListenableBuilder(
@@ -77,6 +77,15 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           (key) => !shown.contains(key),
         );
         final providers = widget.providers;
+        final represented = {for (final entry in conversations) entry.session.id};
+        final sessions = <({OxChatSessionMeta session, OxChatMessage? reply})>[
+          ...conversations,
+          for (final session in runtime.sessions)
+            if (session.usesDesktopSettings && session.desktopHarness.isNotEmpty &&
+                !represented.contains(session.id) &&
+                (providers == null || providers.activeAgentById(session.agentId) != null))
+              (session: session, reply: null),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -97,7 +106,7 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
               ),
               SizedBox(height: tokens.spacing.md),
             ],
-            if (conversations.isEmpty) empty,
+            if (sessions.isEmpty) empty,
             for (final (session, reply) in olderCodes)
               OxListTile(
                 title:
@@ -106,11 +115,22 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
                 onTap: () =>
                     showTurnWatchCode(context, runtime, session, reply),
               ),
-            for (final entry in conversations.take(_limit)) ...[
-              _conversation(entry.session, entry.reply),
+            for (final entry in sessions.take(_limit)) ...[
+              if (entry.reply case final reply?)
+                _conversation(entry.session, reply)
+              else
+                OxListTile(
+                  key: ValueKey(entry.session.id),
+                  title: entry.session.title,
+                  subtitle: [oxHarnessLabel(entry.session.desktopHarness), entry.session.desktopDirectory]
+                      .where((label) => label.isNotEmpty).join(' · '),
+                  trailing: const OxBadge(label: '已接入', tone: OxBadgeTone.neutral),
+                  showChevron: widget.onOpenSession != null,
+                  onTap: widget.onOpenSession == null ? null : () => widget.onOpenSession!(entry.session.id),
+                ),
               SizedBox(height: tokens.spacing.sm),
             ],
-            if (conversations.length > _limit)
+            if (sessions.length > _limit)
               OxButton(
                 label: '显示更多',
                 tone: OxButtonTone.ghost,
