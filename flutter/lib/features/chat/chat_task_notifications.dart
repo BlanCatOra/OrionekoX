@@ -16,8 +16,14 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   final OxAppProviders providers;
   final void Function(OxChatTaskRef) open;
   static const channel = MethodChannel('orionekox/chat_notifications');
+  static bool get _desktop =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
   static bool get supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || _desktop);
+  static bool _isBackground(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.paused ||
+      (_desktop && state == AppLifecycleState.inactive);
   static Future<String> permission({bool request = false}) async {
     if (!supported) return 'unavailable';
     try {
@@ -35,9 +41,11 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
   OxChatTaskRef? _tracked;
   _Notice? _desired;
   bool _background = false;
+  bool? _desktopWindowActive;
   bool _dirty = false;
   bool _reported = false;
   bool _sawEndInForeground = false;
+  bool _desktopCompletionSuppressed = false;
   bool _updating = false;
   bool _handlingAction = false;
   bool _checkAgain = false;
@@ -49,23 +57,56 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     runtime.addListener(_refresh);
     providers.addListener(_refresh);
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'actionAvailable') await _consumeAction();
+      if (call.method == 'windowActivityChanged' &&
+          _desktop &&
+          call.arguments is bool) {
+        _setDesktopFocus(call.arguments as bool);
+      } else if (call.method == 'actionAvailable') {
+        await _consumeAction();
+      }
     });
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    _background =
-        lifecycle == AppLifecycleState.hidden ||
-        lifecycle == AppLifecycleState.paused;
+    _background = _isBackground(WidgetsBinding.instance.lifecycleState);
+    if (_desktop) unawaited(_readDesktopFocus());
     unawaited(_consumeAction());
     _refresh(force: true);
   }
 
+  Future<void> _readDesktopFocus() async {
+    try {
+      final active = await channel.invokeMethod<bool>('windowActive');
+      if (!_disposed && _desktopWindowActive == null && active != null) {
+        _setDesktopFocus(active);
+      }
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  void _setDesktopFocus(bool active) {
+    _desktopWindowActive = active;
+    _background = !active;
+    if (active) unawaited(_consumeAction());
+    _refresh();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_desktop && _desktopWindowActive != null) {
+      if (state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.paused) {
+        _background = true;
+        _refresh();
+      } else if (state == AppLifecycleState.resumed) {
+        _setDesktopFocus(_desktopWindowActive!);
+      }
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       _background = false;
       unawaited(_consumeAction());
-    } else if (state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused) {
+    } else if (_isBackground(state)) {
       _background = true;
     } else {
       return;
@@ -79,6 +120,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
       _tracked = active;
       _reported = false;
       _sawEndInForeground = false;
+      _desktopCompletionSuppressed = false;
     }
     final task = _tracked;
     _Notice? next;
@@ -86,15 +128,25 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
       providers.notificationSync.forgetChatTask(task);
       _reported = false;
     }
+    final message = task == null ? null : runtime.notificationMessage(task);
+    final status = active != null && active == task
+        ? 'running'
+        : message?.providerEndLabel != null
+        ? 'failed'
+        : message?.deliveryState;
+    final hour = DateTime.now().hour;
+    final quiet = providers.notifyQuietHours && (hour >= 23 || hour < 7);
+    if (_desktop &&
+        status == 'sent' &&
+        (!_background ||
+            !providers.notificationsEnabled ||
+            !providers.notifyTaskComplete ||
+            quiet)) {
+      _desktopCompletionSuppressed = true;
+    }
     if (task != null &&
         providers.notificationsEnabled &&
         (_background || _reported)) {
-      final message = runtime.notificationMessage(task);
-      final status = active == task
-          ? 'running'
-          : message?.providerEndLabel != null
-          ? 'failed'
-          : message?.deliveryState;
       if (status == null && _reported) {
         providers.notificationSync.forgetChatTask(task);
         _tracked = null;
@@ -104,23 +156,37 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
           const {'sent', 'failed', 'interrupted'}.contains(status)) {
         if (active == null && !_background) _sawEndInForeground = true;
         _reported = true;
-        final hour = DateTime.now().hour;
-        final quiet = providers.notifyQuietHours && (hour >= 23 || hour < 7);
         next = (
           task: task,
           status: status!,
           system:
               _background &&
               !quiet &&
-              (active == task ||
-                  (providers.notifyTaskComplete && !_sawEndInForeground)),
+              (_desktop
+                  ? status == 'sent' && !_desktopCompletionSuppressed
+                  : active == task ||
+                        (providers.notifyTaskComplete && !_sawEndInForeground)),
         );
       }
     }
     if (!force && _desired == next) return;
+    if (_desktop && _updating && _desired?.system == true) {
+      // 在桌面服务应答前已切回前台或关闭提醒，撤回这次异步发布。
+      unawaited(_clearDesktop());
+    }
     _desired = next;
     _dirty = true;
     if (!_updating) unawaited(_sync());
+  }
+
+  Future<void> _clearDesktop() async {
+    try {
+      await channel.invokeMethod<void>('clear');
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
   }
 
   Future<void> _sync() async {
@@ -143,7 +209,7 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
       } on PlatformException {
         // 系统未授权或不可用时保留应用内任务状态。
       } on MissingPluginException {
-        // 无 Android 通道的嵌入环境同样保留应用内状态。
+        // 未安装系统通道的嵌入环境仍保留应用内状态。
       }
       if (notice != null && !_disposed && _desired == notice) {
         final label = switch (notice.status) {
@@ -187,9 +253,14 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
           break;
         }
         final task = oxChatTaskRefFrom(event);
-        if (task != null && runtime.notificationMessage(task) != null) {
+        if (task != null &&
+            runtime.notificationMessage(task) != null &&
+            (!_desktop ||
+                (providers.notificationsEnabled &&
+                    providers.notifyTaskComplete))) {
           if (event['action'] == 'open' ||
-              (event['action'] == 'stop' &&
+              (!_desktop &&
+                  event['action'] == 'stop' &&
                   runtime.stopNotificationTask(task))) {
             open(task);
           }
@@ -212,5 +283,6 @@ class OxChatTaskNotifications with WidgetsBindingObserver {
     runtime.removeListener(_refresh);
     providers.removeListener(_refresh);
     channel.setMethodCallHandler(null);
+    if (_desktop) unawaited(_clearDesktop());
   }
 }

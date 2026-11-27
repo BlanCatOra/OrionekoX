@@ -11,6 +11,7 @@ import 'package:orionekox/features/chat/chat_task_notifications.dart';
 
 class _WaitingStream extends OxChatStreamService {
   Completer<void>? request;
+  late Future<void> Function() finish;
 
   @override
   Future<void> streamCompletion({
@@ -25,6 +26,11 @@ class _WaitingStream extends OxChatStreamService {
     void Function(String, OxStreamToolCallDelta)? onToolCall,
   }) {
     request = Completer<void>();
+    finish = () async {
+      onDelta(sessionId, '第七页已校对。');
+      await onDone(sessionId);
+      request!.complete();
+    };
     return request!.future;
   }
 
@@ -241,4 +247,173 @@ void main() {
     runtime.stopStream();
     await next;
   });
+
+  testWidgets('Linux 只发布后台完成，按原轮次打开，失焦和重新启用不补发', (tester) async {
+    final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'catalog', name: '编目'));
+    final stream = _WaitingStream();
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      streamService: stream,
+      seedInitialDemo: false,
+    );
+    final posts = <MethodCall>[];
+    final opened = <OxChatTaskRef>[];
+    Map<String, String>? event;
+    var systemAvailable = true;
+    Completer<bool>? desktopResponse;
+    var clears = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = OxChatTaskNotifications.channel;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'show':
+          posts.add(call);
+          return desktopResponse?.future ?? systemAvailable;
+        case 'clear':
+          clears++;
+          return null;
+        case 'pending':
+          return event;
+        case 'acknowledge':
+          event = null;
+      }
+      return null;
+    });
+    final notices = OxChatTaskNotifications(runtime, providers, opened.add)
+      ..attach();
+    addTearDown(() {
+      notices.dispose();
+      runtime.dispose();
+      providers.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    Future<void> drain() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 3));
+      }
+    }
+
+    var number = 0;
+    Future<void> send() {
+      runtime.createSession('校样 ${++number}', agentId: 'catalog');
+      return runtime.sendLiveSse(
+        endpoint: Uri.parse('http://localhost/chat'),
+        headers: {},
+        prompt: '请核对。',
+      );
+    }
+
+    Future<void> focus(bool active) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('windowActivityChanged', active),
+        ),
+        (_) {},
+      );
+      await drain();
+    }
+
+    Future<void> action(Map<String, String> ref) async {
+      event = {...ref, 'id': 'click', 'action': 'open'};
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('actionAvailable'),
+        ),
+        (_) {},
+      );
+      await drain();
+      expect(event, isNull);
+    }
+
+    await focus(true);
+    var turn = send();
+    await drain();
+    final original = runtime.runningNotificationTask!;
+    await focus(false);
+    await drain();
+    expect(posts, isEmpty);
+    await stream.finish();
+    await turn;
+    await drain();
+    expect(posts.single.arguments, {...original.toFields(), 'status': 'sent'});
+    expect(providers.notificationSync.inAppTasks.single.chatTask, original);
+    notices.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    await drain();
+    expect(posts, hasLength(1));
+    await action({...original.toFields(), 'turn': 'unrelated'});
+    await action(original.toFields());
+    expect(opened, [original]);
+    await focus(true);
+    await drain();
+    turn = send();
+    await drain();
+    await stream.finish();
+    await turn;
+    await focus(false);
+    await drain();
+    expect(posts, hasLength(1));
+
+    turn = send();
+    await drain();
+    providers.updateNotificationPrefs(taskComplete: false);
+    await stream.finish();
+    await turn;
+    providers.updateNotificationPrefs(taskComplete: true);
+    await drain();
+    expect(posts, hasLength(1));
+    turn = send();
+    await drain();
+    providers.updateNotificationPrefs(enabled: false);
+    await stream.finish();
+    await turn;
+    providers.updateNotificationPrefs(enabled: true);
+    await drain();
+    expect(posts, hasLength(1));
+
+    turn = send();
+    await drain();
+    runtime.stopStream();
+    await turn;
+    await drain();
+    expect(posts, hasLength(1));
+    systemAvailable = false;
+    turn = send();
+    await drain();
+    final last = runtime.runningNotificationTask!;
+    await stream.finish();
+    await turn;
+    await drain();
+    final local = providers.notificationSync.inAppTasks.firstWhere(
+      (item) => item.chatTask == last,
+    );
+    expect(local.summary, '回复已完成');
+    expect(local.permissionGranted, isFalse);
+    expect(posts, hasLength(2));
+
+    desktopResponse = Completer<bool>();
+    turn = send();
+    await drain();
+    final pending = runtime.runningNotificationTask!;
+    await stream.finish();
+    await turn;
+    await drain();
+    expect(posts, hasLength(3));
+    final previousClears = clears;
+    await focus(true);
+    expect(clears, greaterThan(previousClears));
+    desktopResponse.complete(true);
+    await drain();
+    expect(
+      providers.notificationSync.dispatchedNotifications.where(
+        (n) => n.chatTask == pending,
+      ),
+      isEmpty,
+    );
+    await focus(false);
+    expect(posts, hasLength(3));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

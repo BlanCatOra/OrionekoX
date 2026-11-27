@@ -2,6 +2,7 @@
 
 #include "ox_vault_channel.h"
 #include "ox_device_discovery.h"
+#include "ox_chat_notifications.h"
 #include "ox_file_picker_channel.h"
 
 #include <flutter_linux/flutter_linux.h>
@@ -76,6 +77,7 @@ static void my_application_activate(GApplication* application) {
   ox_register_vault_channel(messenger);
   ox_register_device_discovery(messenger);
   ox_register_file_picker_channel(messenger, window);
+  ox_register_chat_notifications(messenger, window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
