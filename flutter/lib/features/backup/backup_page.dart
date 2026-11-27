@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
+import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_history.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart' show formatBytes;
@@ -15,6 +17,8 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_chat/ox_chat.dart';
 import 'java_memory_import_page.dart';
+
+part 'workspace_backup_picker.dart';
 
 enum ExportScope { all, selectedAgent, settingsOnly }
 
@@ -36,6 +40,7 @@ class _BackupPageState extends State<BackupPage> {
   bool _exporting = false;
   String? _exportAgentId;
   int _exportRevision = 0;
+  List<OxWorkspaceFile> _workspaceFiles = const [];
   bool _preflighting = false;
   int _previewRevision = 0;
   bool _importDone = false;
@@ -71,7 +76,9 @@ class _BackupPageState extends State<BackupPage> {
     super.didUpdateWidget(oldWidget);
     if (widget.providers != oldWidget.providers) {
       _exportRevision++;
+      _workspaceFiles = const [];
       _lastDocument = null;
+      _exportMessage = null;
       _readHistory();
     }
   }
@@ -126,6 +133,7 @@ class _BackupPageState extends State<BackupPage> {
     setState(() {
       _scope = scope;
       _exportAgentId = agentId;
+      _workspaceFiles = const [];
       _exportRevision++;
       _exportMessage = null;
       _lastDocument = null;
@@ -157,6 +165,18 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  Future<void> _pickWorkspace(OxAppProviders app) async {
+    final revision = _exportRevision;
+    final result = await _chooseWorkspaceFiles(context, app.workspaceStore.files, _workspaceFiles);
+    if (!mounted || result == null || _exportRevision != revision || widget.providers != app) return;
+    setState(() {
+      _workspaceFiles = result;
+      _exportRevision++;
+      _lastDocument = null;
+      _exportMessage = null;
+    });
+  }
+
   /// 执行导出：有 providers 时生成真实快照。
   Future<void> _export() async {
     if (_exporting) return;
@@ -183,6 +203,7 @@ class _BackupPageState extends State<BackupPage> {
       final document = await providers.backupService.exportDocument(
         scope,
         agentId: agentId,
+        workspaceFiles: _workspaceFiles,
       );
       if (!mounted || revision != _exportRevision || widget.providers != providers ||
           (choice == ExportScope.selectedAgent && _exportAgent(providers)?.id != agentId)) {
@@ -192,6 +213,7 @@ class _BackupPageState extends State<BackupPage> {
       setState(() {
         _exportMessage = [
           '已生成快照 ${document.size} 字节',
+          if (_workspaceFiles.isNotEmpty) '含 ${_workspaceFiles.length} 份共享文本',
           if (missing > 0) '$missing 张头像的原图不可读取',
           if (document.missingWallpaper) '缺少壁纸原图',
         ].join('，');
@@ -365,6 +387,7 @@ class _BackupPageState extends State<BackupPage> {
           '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
         if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
+        if (preflight.workspace case final workspace?) workspace.summary,
       ].join('\n'),
       confirmLabel: '开始导入',
       destructive: true,
@@ -378,7 +401,7 @@ class _BackupPageState extends State<BackupPage> {
       _importWarning = null;
     });
     try {
-      final importRes = await providers.importBackupJson(raw);
+      final importRes = await providers.importBackupJson(raw, reviewedWorkspace: preflight.workspace);
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -388,6 +411,11 @@ class _BackupPageState extends State<BackupPage> {
             : '导入完成：已处理 ${preflight.entries} 项，覆盖 ${preflight.conflicts} 项';
         _importWarning = importRes.warningMessage;
       });
+    } on OxWorkspaceBackupChanged catch (error) {
+      if (!mounted) return;
+      setState(() => _importing = false);
+      await _runPreflight();
+      if (mounted) OxToast.show(context, error.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -492,6 +520,12 @@ class _BackupPageState extends State<BackupPage> {
                             _setExportTarget(scope, _exportAgentId ?? widget.providers?.currentAgentId);
                           },
                         ),
+                        if (_scope == ExportScope.all && app != null && (app.workspaceStore.files.any(OxBackupWorkspace.eligible) || _workspaceFiles.isNotEmpty))
+                          OxListTile(
+                            title: '共享工作区文本',
+                            subtitle: _workspaceFiles.isEmpty ? '未选择' : '已选 ${_workspaceFiles.length} 份',
+                            showChevron: true, onTap: _exporting ? null : () => _pickWorkspace(app),
+                          ),
                         if (_scope == ExportScope.selectedAgent && app != null)
                           OxListTile(
                             title: agent?.name ?? '选择 Agent',
@@ -642,6 +676,8 @@ class _BackupPageState extends State<BackupPage> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                if (_preflight!.workspace case final workspace?)
+                                  Text(workspace.summary, style: t.typography.body),
                                 if (_preflight!.workflowSummary.isNotEmpty)
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
                                 if (_preflight!.hasWallpaper)

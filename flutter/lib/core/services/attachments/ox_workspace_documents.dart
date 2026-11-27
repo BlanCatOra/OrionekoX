@@ -38,11 +38,7 @@ abstract final class OxWorkspaceDocuments {
     } on FormatException {
       throw const FormatException('请选择 UTF-8 编码的文本或代码文件');
     }
-    if (!kind.isText ||
-        text.startsWith('%PDF-') ||
-        text.contains(RegExp(r'[\x00-\x08\x0b\x0e-\x1f\x7f]'))) {
-      throw const FormatException('该文件包含二进制内容，请选择 UTF-8 文本或代码');
-    }
+    _validateText(kind, text);
     return OxWorkspaceFile(
       path: name,
       sourceName: name,
@@ -54,6 +50,23 @@ abstract final class OxWorkspaceDocuments {
           bytes[1] == 0xbb &&
           bytes[2] == 0xbf,
     );
+  }
+
+  static void validateVersion(String name, String text, {required bool bom}) {
+    filename(name);
+    _validateText(OxWorkspaceFileKind.fromPath(name), text);
+    if (RegExp(r'[\uD800-\uDFFF]', unicode: true).hasMatch(text)) {
+      throw const FormatException('工作区文本含有无法保存为 UTF-8 的字符');
+    }
+    encode(text, bom: bom);
+  }
+
+  static void _validateText(OxWorkspaceFileKind kind, String text) {
+    if (!kind.isText ||
+        text.startsWith('%PDF-') ||
+        text.contains(RegExp(r'[\x00-\x08\x0b\x0e-\x1f\x7f]'))) {
+      throw const FormatException('该文件包含二进制内容，请选择 UTF-8 文本或代码');
+    }
   }
 
   static Uint8List encode(String content, {required bool bom}) {

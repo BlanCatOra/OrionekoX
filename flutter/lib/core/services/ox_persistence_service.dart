@@ -690,7 +690,19 @@ class OxPersistenceService {
   /// - 旧版备份中的明文凭据先经 Keystore 加密后再原子落盘。
   Future<OxVaultImportResult> importMergedState(
     Map<String, dynamic> mergedState,
-  ) {
+  ) => _importMergedState(mergedState);
+
+  Future<OxVaultImportResult> importWithWorkspace(
+    Map<String, dynamic> mergedState, {
+    required Map<String, dynamic> Function(Object?) workspaceAtCommit,
+    required void Function(Map<String, dynamic>) publishWorkspace,
+  }) => _importMergedState(mergedState, workspaceAtCommit: workspaceAtCommit, publishWorkspace: publishWorkspace);
+
+  Future<OxVaultImportResult> _importMergedState(
+    Map<String, dynamic> mergedState, {
+    Map<String, dynamic> Function(Object?)? workspaceAtCommit,
+    void Function(Map<String, dynamic>)? publishWorkspace,
+  }) {
     _ensureDiskStateInitializedSync();
     final snapshot = OxStateSecretCodec.deepCopyMap(mergedState);
     final importRev = ++_revision;
@@ -757,6 +769,20 @@ class OxPersistenceService {
         }
       }
 
+      // Agent 工具可在凭据校验期间保存文件。按提交时的工作区合并，再一次写入整份归档。
+      const workspaceKey = 'workspaceStore';
+      final latestWorkspace = _committedLogicalBase[workspaceKey];
+      final workspace = workspaceAtCommit?.call(latestWorkspace);
+      if (workspace != null) {
+        snapshot[workspaceKey] = workspace;
+      } else if (!snapshot.containsKey(workspaceKey) || (_keyRevision[workspaceKey] ?? 0) > importRev) {
+        if (_committedLogicalBase.containsKey(workspaceKey)) {
+          snapshot[workspaceKey] = latestWorkspace;
+        } else {
+          snapshot.remove(workspaceKey);
+        }
+      }
+
       final nextCommitted = Map<String, String>.of(_committedWrapped)..removeWhere((key, _) => deletedSlots.contains(key));
       final nextUnlocked = Map<String, String>.of(_unlockedSecrets)..removeWhere((key, _) => deletedSlots.contains(key));
 
@@ -790,7 +816,7 @@ class OxPersistenceService {
         snapshot,
         resolveDiskValue: (slot, _) => nextCommitted[slot] ?? '',
       );
-      await _writeAtomicAsync(diskState);
+      _writeAtomicSync(diskState);
       for (final slot in deletedSlots) {
         _wrappedCache.remove(slot);
         _legacyUnmigratedOnDisk.remove(slot);
@@ -821,6 +847,7 @@ class OxPersistenceService {
       for (final key in hydratedLogical.keys) {
         _keyRevision[key] = importRev;
       }
+      if (workspace != null) publishWorkspace!(workspace);
       _lastQueueError = null;
 
       String? warning;

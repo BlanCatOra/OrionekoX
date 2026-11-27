@@ -29,6 +29,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/chat_features/ox_collection_store.dart';
@@ -2493,10 +2494,11 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   /// 异步恢复磁盘状态并完成 Keystore 密文解封与旧明文迁移。
-  Future<void> restoreFromDiskAsync({bool restoreWorkflows = true}) async {
+  Future<void> restoreFromDiskAsync({bool restoreWorkflows = true, bool restoreWorkspace = true}) async {
     final svc = persistence;
     if (svc == null) return;
     final data = await svc.load();
+    if (!restoreWorkspace) data.remove('workspaceStore');
     memoryStore.loadFromDisk(state: data);
     _restoreSettings(data);
     if (restoreWorkflows) _restoreWorkflowBackup(data);
@@ -3076,11 +3078,21 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
-  Future<OxVaultImportResult> importBackupJson(String rawJson) {
+  Future<OxVaultImportResult> importBackupJson(String rawJson, {OxWorkspaceBackupCounts? reviewedWorkspace}) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
       final plan = await backupService.prepareDocument(rawJson);
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
+      final workspace = plan.workspace;
+      final importsWorkspace = workspace != null && workspace.files.isNotEmpty;
+      if (!importsWorkspace) merged.remove(OxBackupWorkspace.localKey);
+      Map<String, dynamic> applyWorkspace(Object? local) {
+        final result = workspace!.merge(local);
+        if (reviewedWorkspace != null && !reviewedWorkspace.matches(result.counts)) {
+          throw const OxWorkspaceBackupChanged();
+        }
+        return result.state;
+      }
       var saved = false;
       try {
         if (plan.avatars.count > 0) await plan.avatars.write(merged);
@@ -3099,9 +3111,12 @@ class OxAppProviders extends ChangeNotifier {
             currentState: current,
             incomingMemory: plan.incomingMemory,
           );
-          final res = await svc.importMergedState(merged);
+          final res = importsWorkspace
+              ? await svc.importWithWorkspace(merged, workspaceAtCommit: applyWorkspace,
+                  publishWorkspace: workspaceStore.restore)
+              : await svc.importMergedState(merged);
           saved = true;
-          await restoreFromDiskAsync(restoreWorkflows: workflowId != null);
+          await restoreFromDiskAsync(restoreWorkflows: workflowId != null, restoreWorkspace: false);
           if (workflowId != null && workflowId != _appliedWorkflowImport) {
             throw FormatException(workflowRestoreError ?? '备份已保存，工作流待恢复。');
           }
@@ -3121,6 +3136,7 @@ class OxAppProviders extends ChangeNotifier {
           return res;
         }
         if (plan.workflows != null) throw const FormatException('请打开本机资料目录后恢复工作流。');
+        if (importsWorkspace) merged[OxBackupWorkspace.localKey] = applyWorkspace(workspaceStore.toJson());
         final hydrated = OxStateSecretCodec.hydrateLogicalState(
           merged,
           resolveMemoryValue: (_, rawVal) =>

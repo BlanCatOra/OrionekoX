@@ -221,8 +221,10 @@ class OxWorkspaceStore {
     }
   }
 
-  String availablePath(String name) {
-    if (byPath(name) == null) return name;
+  String availablePath(String name) => availableKey(name, (path) => byPath(path) != null);
+
+  static String availableKey(String name, bool Function(String) occupied) {
+    if (!occupied(name)) return name;
     final slash = name.lastIndexOf('/') + 1;
     final dot = name.lastIndexOf('.');
     final split = dot > slash ? dot : name.length;
@@ -230,7 +232,7 @@ class OxWorkspaceStore {
     final extension = name.substring(split);
     for (var suffix = 2;; suffix++) {
       final path = '$base ($suffix)$extension';
-      if (byPath(path) == null) return path;
+      if (!occupied(path)) return path;
     }
   }
 
