@@ -8,6 +8,8 @@ Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执�
 
 在 Agent 的 Harness 设置选择「本机 Ubuntu」，打开「Ubuntu 容器」。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
+安装软件或运行命令时，可以按返回去聊天或管理容器。再次打开「Ubuntu 终端」会回到原来的标签。Shell 自行退出后，标签会显示退出码。最近退出的四个 Ubuntu 会话还会保留最后一屏。「结束会话」会终止当前 shell 和它启动的任务，「关闭标签」可移除已退出的标签。终端通知里的「停止全部」会结束所有运行中的终端。Android 停止应用进程后，这些会话也会结束。
+
 App 退出后本机桥接会停止。重新打开 App 发消息或测试连接时，Ox 会启动内置桥接，并继续使用容器里已有的会话。
 
 ### 在 Ubuntu 终端安装 Codex

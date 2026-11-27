@@ -45,7 +45,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final OxTerminalController _controller;
   late final bool _ownsController;
   bool _v4ExtraKeysExpanded = false;
-  bool _popped = false;
 
   @override
   void initState() {
@@ -64,13 +63,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   void dispose() {
-    if (_ownsController) {
-      if (_popped) {
-        _controller.dispose();
-      } else {
-        _controller.detach();
-      }
-    }
+    if (_ownsController) _controller.detach();
     super.dispose();
   }
 
@@ -174,17 +167,6 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final page = _buildPage(context);
-    if (!_ownsController) return page;
-    return PopScope<void>(
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _popped = true;
-      },
-      child: page,
-    );
-  }
-
-  Widget _buildPage(BuildContext context) {
     if (widget.v4ShellMode) {
       return _buildV4FullBleedTerminal(context);
     }
@@ -853,7 +835,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             return Padding(
               padding: EdgeInsets.only(right: sp.xs),
               child: OxButton(
-                label: '${s.name}${s.alive ? '' : ' (已退出)'}',
+                label: '${s.name}${s.alive || s.starting ? '' : ' (已退出)'}',
                 tone: active ? OxButtonTone.primary : OxButtonTone.secondary,
                 onPressed: () => _controller.switchSession(i),
               ),
@@ -878,11 +860,22 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
         runSpacing: sp.xs,
         children: [
           OxBadge(
-            label: current.alive
-                ? 'PTY 运行中'
-                : '已退出 (${current.exitCode ?? '-'})',
+            label: switch ((current.starting, current.alive, current.exitCode)) {
+              (true, _, _) => '正在启动',
+              (_, true, _) => 'PTY 运行中',
+              (_, _, final int code) when code >= 0 => '已退出 ($code)',
+              _ => '已退出',
+            },
             tone: current.alive ? OxBadgeTone.success : OxBadgeTone.warning,
           ),
+          if (widget.ubuntu && !current.starting)
+            OxButton(
+              label: current.alive ? '结束会话' : '关闭标签',
+              tone: current.alive ? OxButtonTone.danger : OxButtonTone.ghost,
+              onPressed: current.alive
+                  ? _controller.stopActiveSession
+                  : () => _controller.closeSession(_controller.activeIndex),
+            ),
           if (current.occupiedByAgentName != null &&
               current.occupiedByAgentName!.isNotEmpty)
             OxBadge(
@@ -1008,18 +1001,19 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
                     tone: OxButtonTone.ghost,
                     onPressed: _controller.toggleDisplayPaused,
                   ),
-                  if (current.alive)
+                  if (!widget.ubuntu && current.alive)
                     OxButton(
                       label: '停止',
                       tone: OxButtonTone.danger,
                       onPressed: _controller.stopActiveSession,
                     ),
-                  OxButton(
-                    label: '关闭',
-                    tone: OxButtonTone.ghost,
-                    onPressed: () =>
-                        _controller.closeSession(_controller.activeIndex),
-                  ),
+                  if (!widget.ubuntu)
+                    OxButton(
+                      label: '关闭',
+                      tone: OxButtonTone.ghost,
+                      onPressed: () =>
+                          _controller.closeSession(_controller.activeIndex),
+                    ),
                 ],
               ),
             ),

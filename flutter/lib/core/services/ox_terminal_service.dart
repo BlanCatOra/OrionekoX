@@ -152,6 +152,8 @@ typedef OxRunningTerminal = ({
   String name,
   bool selected,
   String? agent,
+  bool alive,
+  int? exitCode,
 });
 
 class MethodChannelOxTerminalBridge implements OxTerminalBridge {
@@ -239,6 +241,8 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
           name: name,
           selected: selected,
           agent: agent,
+          alive: row['alive'] as bool? ?? true,
+          exitCode: row['exitCode'] as int?,
         );
       }
       throw PlatformException(code: 'INVALID_RESPONSE');

@@ -16,6 +16,8 @@ internal object OxInteractiveTerminals {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessions = ConcurrentHashMap<String, ManagedPty>()
     private val selected = mutableMapOf<String, String>()
+    private val finalUbuntuFrames = LinkedHashMap<String, TerminalPty.Frame>()
+    private const val MAX_FINAL_FRAMES = 4
     private var order = 0L
     private var connection: Any? = null
     @Volatile private var sink: EventChannel.EventSink? = null
@@ -23,6 +25,7 @@ internal object OxInteractiveTerminals {
     private class ManagedPty(
         val sessionId: String, val pty: TerminalPty, val owner: String, val order: Long,
         var name: String, val shell: String, val cwd: String, var agent: String? = null,
+        var exitStatus: Int? = null,
         @Volatile var frameDirty: Boolean = false,
         @Volatile var frameScheduled: Boolean = false,
     )
@@ -66,7 +69,8 @@ internal object OxInteractiveTerminals {
     }
 
     private fun releaseEnded(entry: ManagedPty) {
-        if (entry.pty.isAlive || !sessions.remove(entry.sessionId, entry)) return
+        // Ubuntu 的 waiter 在读完最后一帧后关掉 PTY，保留尚未关闭的标签和退出码。
+        if (entry.owner == "ubuntu" || entry.pty.isAlive || !sessions.remove(entry.sessionId, entry)) return
         entry.pty.close()
     }
 
@@ -115,6 +119,7 @@ internal object OxInteractiveTerminals {
                         return
                     }
                     sessions.remove(sessionId, old)
+                    finalUbuntuFrames.remove(sessionId)
                     OxTerminalSessionService.ended(applicationContext, sessionId, old.pty)
                 }
 
@@ -161,21 +166,7 @@ internal object OxInteractiveTerminals {
                                 null
                             }
                             if (frame != null) {
-                                emitEvent(
-                                    mapOf(
-                                        "type" to "frame",
-                                        "sessionId" to sessionId,
-                                        "rows" to frame.rows,
-                                        "columns" to frame.columns,
-                                        "cursorRow" to frame.cursorRow,
-                                        "cursorColumn" to frame.cursorColumn,
-                                        "cursorVisible" to frame.cursorVisible,
-                                        "history" to frame.history,
-                                        "scrollTotal" to frame.scrollTotal,
-                                        "alternate" to frame.alternate,
-                                        "cells" to frame.cells,
-                                    )
-                                )
+                                emitEvent(framePayload(current, frame))
                             }
                         }, 16L)
                     }
@@ -185,7 +176,17 @@ internal object OxInteractiveTerminals {
                             val current = holder ?: return@post
                             OxTerminalSessionService.ended(applicationContext, sessionId, current.pty)
                             if (sessions[sessionId] !== current) return@post
-                            if (connection == null) {
+                            if (current.owner == "ubuntu") {
+                                current.exitStatus = status
+                                current.pty.frame(0)?.let { frame ->
+                                    finalUbuntuFrames[sessionId] = frame
+                                    if (finalUbuntuFrames.size > MAX_FINAL_FRAMES) {
+                                        finalUbuntuFrames.remove(finalUbuntuFrames.keys.first())
+                                    }
+                                    if (sink != null) emitEvent(framePayload(current, frame))
+                                }
+                                current.pty.close()
+                            } else if (connection == null) {
                                 releaseEnded(current)
                                 return@post
                             }
@@ -250,11 +251,12 @@ internal object OxInteractiveTerminals {
 
             "runningSessions" -> {
                 val owner = owner(call)
-                val live = sessions.values.filter { it.owner == owner && it.pty.isAlive }.sortedBy { it.order }
-                val active = selected[owner]?.takeIf { id -> live.any { it.sessionId == id } } ?: live.lastOrNull()?.sessionId
-                result.success(live.map { entry ->
+                val tabs = sessions.values.filter { it.owner == owner && (owner == "ubuntu" || it.pty.isAlive) }.sortedBy { it.order }
+                val active = selected[owner]?.takeIf { id -> tabs.any { it.sessionId == id } } ?: tabs.lastOrNull()?.sessionId
+                result.success(tabs.map { entry ->
                     mapOf("sessionId" to entry.sessionId, "name" to entry.name, "shell" to entry.shell,
                         "cwd" to (if (entry.shell == "Ubuntu") entry.cwd else entry.pty.directory() ?: entry.cwd),
+                        "alive" to entry.pty.isAlive, "exitCode" to entry.exitStatus,
                         "pid" to entry.pty.pid, "selected" to (entry.sessionId == active), "agent" to entry.agent)
                 })
             }
@@ -301,25 +303,8 @@ internal object OxInteractiveTerminals {
             "getFrame" -> {
                 val session = requireSession(call, result) ?: return
                 val scroll = call.argument<Int>("scroll") ?: 0
-                val frame = session.pty.frame(scroll)
-                if (frame == null) {
-                    result.success(null)
-                } else {
-                    result.success(
-                        mapOf(
-                            "sessionId" to session.sessionId,
-                            "rows" to frame.rows,
-                            "columns" to frame.columns,
-                            "cursorRow" to frame.cursorRow,
-                            "cursorColumn" to frame.cursorColumn,
-                            "cursorVisible" to frame.cursorVisible,
-                            "history" to frame.history,
-                            "scrollTotal" to frame.scrollTotal,
-                            "alternate" to frame.alternate,
-                            "cells" to frame.cells,
-                        )
-                    )
-                }
+                val frame = finalUbuntuFrames[session.sessionId] ?: session.pty.frame(scroll)
+                result.success(frame?.let { framePayload(session, it) })
             }
 
             "stopSession" -> {
@@ -345,6 +330,7 @@ internal object OxInteractiveTerminals {
                 }
                 if (closed) {
                     sessions.remove(sessionId, target)
+                    finalUbuntuFrames.remove(sessionId)
                     OxTerminalSessionService.ended(applicationContext, sessionId, target.pty)
                 }
                 result.success(closed)
@@ -352,7 +338,7 @@ internal object OxInteractiveTerminals {
 
             "getCwd" -> {
                 val session = requireSession(call, result) ?: return
-                result.success(session.pty.directory())
+                result.success(if (session.pty.isAlive) session.pty.directory() else null)
             }
 
             "isAlive" -> {
@@ -378,6 +364,15 @@ internal object OxInteractiveTerminals {
         }
         return session
     }
+
+    private fun framePayload(entry: ManagedPty, frame: TerminalPty.Frame) = mapOf(
+        "type" to "frame", "sessionId" to entry.sessionId,
+        "rows" to frame.rows, "columns" to frame.columns,
+        "cursorRow" to frame.cursorRow, "cursorColumn" to frame.cursorColumn,
+        "cursorVisible" to (entry.exitStatus == null && frame.cursorVisible),
+        "history" to (if (entry.exitStatus == null) frame.history else 0),
+        "scrollTotal" to frame.scrollTotal, "alternate" to frame.alternate, "cells" to frame.cells,
+    )
 
     private fun emitEvent(payload: Map<String, Any?>) {
         sink?.success(payload)

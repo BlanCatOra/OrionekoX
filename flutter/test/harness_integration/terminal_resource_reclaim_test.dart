@@ -214,7 +214,7 @@ void main() {
   });
 
   group('用户取消与停止', () {
-    test('stopActiveSession 停止当前会话并标记退出码 130', () async {
+    test('停止当前会话后显示进程报告的退出码', () async {
       final bridge = _RecordingBridge();
       final ctrl = OxTerminalController(bridge: bridge, configuredSecret: '');
       addTearDown(bridge.dispose);
@@ -228,7 +228,10 @@ void main() {
 
       expect(bridge.stopped, [s.id]);
       expect(s.alive, isFalse);
-      expect(s.exitCode, 130);
+      expect(s.exitCode, isNull);
+      bridge._events.add(OxTerminalExitEvent(s.id, 143));
+      await Future<void>.delayed(Duration.zero);
+      expect(s.exitCode, 143);
     });
 
     test('已停止的会话再次 stop 不重复调用桥接', () async {

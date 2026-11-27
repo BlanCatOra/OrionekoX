@@ -3,8 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_terminal_service.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:orionekox/features/terminal/terminal_session_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -166,5 +169,98 @@ void main() {
     response.complete([row('old_1', '此前')]);
     expect(await open, isNull);
     expect(terminalCalls.map((c) => c.method), ['runningSessions']);
+  });
+
+  testWidgets('Ubuntu 返回保留任务，离开期间退出的标签再次打开可查看并关闭', (tester) async {
+    const id = 'pty_ubuntu_saved_1';
+    int? status;
+    var closed = false;
+    respond((call) async {
+      final args = call.arguments as Map;
+      expect(args['owner'], 'ubuntu');
+      return switch (call.method) {
+        'runningSessions' => [
+          if (!closed)
+            {
+              ...row(id, '安装', selected: true),
+              'alive': status == null,
+              'exitCode': status,
+            },
+        ],
+        'closeSession' when args['sessionId'] == id => closed = true,
+        _ => null,
+      };
+    });
+    final theme = OxThemeController();
+    addTearDown(theme.dispose);
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => TerminalSessionPage(
+                    ubuntu: true,
+                    bridge: MethodChannelOxTerminalBridge(
+                      owner: 'ubuntu',
+                      platformSupportedOverride: true,
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('打开 Ubuntu 终端'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开 Ubuntu 终端'));
+    await tester.pumpAndSettle();
+    expect(find.text('结束会话'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(closed, isFalse);
+    status = 23;
+    await tester.tap(find.text('打开 Ubuntu 终端'));
+    await tester.pumpAndSettle();
+    expect(find.text('已退出 (23)'), findsOneWidget);
+    expect(find.text('安装 (已退出)'), findsOneWidget);
+    expect(find.text('结束会话'), findsNothing);
+    expect(
+      terminalCalls.any(
+        (c) => c.method == 'createSession' || c.method == 'stopSession',
+      ),
+      isFalse,
+    );
+    await tester.tap(find.text('关闭标签'));
+    await tester.pumpAndSettle();
+    expect(closed, isTrue);
+    expect(find.text('安装 (已退出)'), findsNothing);
+  });
+
+  test('结束会话的迟到回执不改动随后接回的界面', () async {
+    final stopped = Completer<bool>();
+    const id = 'pty_ubuntu_saved_3';
+    respond(
+      (call) async => switch (call.method) {
+        'runningSessions' => [row(id, 'Ubuntu', selected: true)],
+        'stopSession' => await stopped.future,
+        _ => null,
+      },
+    );
+    final first = controller('ubuntu');
+    await first.openInitialSession();
+    final stop = first.stopActiveSession();
+    first.detach();
+    final next = controller('ubuntu');
+    await next.openInitialSession();
+    await event({'type': 'exit', 'sessionId': id, 'status': 137});
+    stopped.complete(true);
+    await stop;
+    expect(next.activeSession?.exitCode, 137);
+    expect(next.activeSession?.alive, isFalse);
+    next.detach();
   });
 }

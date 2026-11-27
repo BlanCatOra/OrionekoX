@@ -59,6 +59,7 @@ class OxPtySessionEntry {
   int frameEpoch = 0;
   String? occupiedByAgentName;
   bool directIme = false;
+  bool get starting => pid < 0 && exitCode == null && errorMessage == null;
 }
 
 class OxTerminalController extends ChangeNotifier {
@@ -170,8 +171,9 @@ class OxTerminalController extends ChangeNotifier {
           shell: process.shell,
           cwd: process.cwd,
           pid: process.pid,
-          alive: !_exitsDuringAttach.containsKey(process.sessionId),
-          exitCode: _exitsDuringAttach[process.sessionId],
+          alive:
+              item.alive && !_exitsDuringAttach.containsKey(process.sessionId),
+          exitCode: _exitsDuringAttach[process.sessionId] ?? item.exitCode,
           occupiedByAgentName: item.agent,
         );
         _sessions.add(entry);
@@ -357,7 +359,7 @@ class OxTerminalController extends ChangeNotifier {
       entry.pid = info.pid;
       entry.shell = info.shell;
       entry.cwd = info.cwd;
-      entry.alive = true;
+      entry.alive = entry.exitCode == null;
       entry.errorMessage = null;
       final initialFrame = await _bridge.getFrame(id);
       if (_disposed || !_sessions.any((s) => s.id == id)) {
@@ -407,8 +409,8 @@ class OxTerminalController extends ChangeNotifier {
     final current = activeSession;
     if (current != null && current.alive) {
       _bridge.resize(current.id, rows: _lastRows, columns: _lastColumns);
-      _refreshActiveFrame();
     }
+    _refreshActiveFrame();
   }
 
   Future<bool> closeSession(int index) async {
@@ -429,6 +431,8 @@ class OxTerminalController extends ChangeNotifier {
     } else {
       _activeIndex = currentIdx.clamp(0, _sessions.length - 1);
       _inputEpoch += 1;
+      unawaited(_remember(_sessions[_activeIndex]));
+      unawaited(_refreshActiveFrame());
     }
     notifyListeners();
     return true;
@@ -438,9 +442,8 @@ class OxTerminalController extends ChangeNotifier {
     final s = activeSession;
     if (s == null || !s.alive) return;
     final stopped = await _bridge.stopSession(s.id);
-    if (stopped) {
+    if (stopped && !_disposed && _sessions.contains(s) && s.alive) {
       s.alive = false;
-      s.exitCode = 130;
       notifyListeners();
     }
   }
