@@ -241,7 +241,7 @@ void main() {
 
       expect(evt.part, OxPetPart.head);
       expect(evt.agentId, 'agent-1');
-      expect(evt.deliveryStatus, OxPetDeliveryStatus.delivered);
+      expect(evt.deliveryStatus, OxPetDeliveryStatus.recorded);
     });
 
     test('拖动结束事件记录起止坐标', () {

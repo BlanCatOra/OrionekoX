@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 /// 应用桌面（Desk）：日期头、双列错落网格、编辑态拖拽换位、
 /// 精选组件、空白可自定义桌宠及真实 OX.md 能力清单。
@@ -28,6 +30,7 @@ class OxV4AppsDeskPage extends StatefulWidget {
     super.key,
     required this.providers,
     this.initialDate,
+    this.chat,
     this.onOpenTerminal,
     this.onOpenChat,
     this.onOpenMemory,
@@ -35,6 +38,7 @@ class OxV4AppsDeskPage extends StatefulWidget {
 
   final OxAppProviders providers;
   final DateTime? initialDate;
+  final OxChatRuntimeController? chat;
   final VoidCallback? onOpenTerminal;
   final VoidCallback? onOpenChat;
   final VoidCallback? onOpenMemory;
@@ -89,7 +93,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   late final Ticker _edgeScroll;
   Duration _lastScrollTick = Duration.zero;
   Timer? _collisionTimer;
-  Offset? _petDragStart;
+  final _petDragStarts = <String, Offset>{};
   String? _bouncingPetId;
 
   OxHomeAppsStore get _store => widget.providers.homeAppsStore;
@@ -1986,6 +1990,17 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     setState(() => _bouncingPetId = appId);
   }
 
+  void _petInteraction(BuildContext context, OxPetEvent event) {
+    _triggerPetBounce(context, event.appId);
+    final send = widget.chat?.sendDesktopPetEvent(event);
+    _persistAndRefresh();
+    if (send != null) {
+      unawaited(send.then((_) {
+        if (mounted) setState(() {});
+      }));
+    }
+  }
+
   Widget _buildCustomPetBody(
     BuildContext context,
     OxThemeTokens t,
@@ -1994,6 +2009,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
     final c = t.colors;
     final isDark = t.brightness == Brightness.dark;
     final bouncing = _bouncingPetId == app.id;
+    final latest = _store.eventsFor(app.id).firstOrNull;
+    final count = app.petInteractionCount ?? 0;
+    final session = widget.chat?.desktopPetSession(app.id, app.linkedAgentId);
     final rawContent = app.content.trim();
     final isSvg = rawContent.contains('<svg');
     final isImage = rawContent.startsWith('image:') &&
@@ -2088,12 +2106,12 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
           ),
         ),
         const SizedBox(height: 10),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final stageW = constraints.maxWidth;
+        Builder(
+          builder: (stageContext) {
             const stageH = 92.0;
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
               onTapUp: _store.isEditing
                   ? null
                   : (d) {
@@ -2101,28 +2119,26 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                         _configurePetSheet(context, app);
                         return;
                       }
-                      final part =
-                          _hitTestPetPart(d.localPosition, stageW, stageH);
-                      _store.recordPetEvent(
-                        appId: app.id,
-                        type: OxPetEventType.tap,
-                        part: part,
+                      final box = stageContext.findRenderObject() as RenderBox?;
+                      if (box == null || !box.hasSize) return;
+                      final part = _hitTestPetPart(d.localPosition, box.size.width, stageH);
+                      final event = _store.recordPetEvent(
+                        appId: app.id, type: OxPetEventType.tap, part: part,
                       );
-                      _triggerPetBounce(context, app.id);
-                      _persistAndRefresh();
+                      _petInteraction(context, event);
                     },
               onPanStart: _store.isEditing || !hasArtwork
                   ? null
-                  : (d) => _petDragStart = d.globalPosition,
+                  : (d) => _petDragStarts[app.id] = d.globalPosition,
+              onPanCancel: () => _petDragStarts.remove(app.id),
               onPanEnd: _store.isEditing || !hasArtwork
                   ? null
                   : (d) {
-                      final start = _petDragStart;
-                      _petDragStart = null;
+                      final start = _petDragStarts.remove(app.id);
                       if (start == null) return;
                       final end = d.globalPosition;
                       if ((end - start).distance <= 8) return;
-                      _store.recordPetEvent(
+                      final event = _store.recordPetEvent(
                         appId: app.id,
                         type: OxPetEventType.dragEnd,
                         part: OxPetPart.body,
@@ -2131,8 +2147,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                         toX: end.dx.round(),
                         toY: end.dy.round(),
                       );
-                      _triggerPetBounce(context, app.id);
-                      _persistAndRefresh();
+                      _petInteraction(context, event);
                     },
               child: Container(
                 width: double.infinity,
@@ -2163,31 +2178,37 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
             );
           },
         ),
-        if (hasArtwork && (app.mood.isNotEmpty || _store.petEvents.isNotEmpty)) ...[
+        if (hasArtwork && (latest != null || app.mood.isNotEmpty || session != null)) ...[
           const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  app.mood.isEmpty ? '点击互动' : app.mood,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.label.copyWith(
-                    fontSize: t.typography.sp(11.5, max: 15.9),
-                    color: c.inkSecondary,
+          if (app.mood.isNotEmpty && app.mood != latest?.action)
+            Text(app.mood, style: t.typography.label.copyWith(color: c.inkSecondary)),
+          if (latest != null)
+            Text(
+              [
+                latest.action, latest.deliveryStatus.label,
+                if (latest.deliveryNote.isNotEmpty) latest.deliveryNote,
+              ].join(' · '),
+              style: t.typography.label.copyWith(color: c.inkSecondary),
+            ),
+          if (!_store.isEditing && (count > 0 || session != null))
+            Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (count > 0)
+                  Text('${app.petCountPartial ? '至少 ' : ''}$count 次互动', style: t.typography.mono.copyWith(color: c.inkMuted)),
+                if (session != null && widget.onOpenChat != null)
+                  OxButton(
+                    label: '查看回复',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.ghost,
+                    onPressed: () {
+                      widget.chat?.switchSession(session.id);
+                      widget.onOpenChat?.call();
+                    },
                   ),
-                ),
-              ),
-              if (!_store.isEditing && _store.petEvents.isNotEmpty)
-                Text(
-                  '${_store.petEvents.length} 次互动',
-                  style: t.typography.mono.copyWith(
-                    fontSize: t.typography.sp(10.5, max: 14.5),
-                    color: c.inkMuted,
-                  ),
-                ),
-            ],
-          ),
+              ],
+            ),
         ],
       ],
     );
@@ -2765,9 +2786,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
   }
 
   Future<void> _configurePetSheet(BuildContext context, OxHomeApp app) async {
-    var selectedAgent = app.linkedAgentId.isEmpty
-        ? widget.providers.currentAgentId
-        : app.linkedAgentId;
+    var selectedAgent = app.linkedAgentId;
+    OxHomeApp? current() => _store.apps.where((a) => a.id == app.id).firstOrNull;
     var deliver = app.deliverToAgent;
 
     await OxSheet.show<void>(
@@ -2802,10 +2822,12 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                             final pick = await OxFilePickerService(
                               useDesktopPicker: false,
                             ).pickImages(allowMultiple: false);
-                            if (pick.outcome == OxPickOutcome.selected &&
+                            if (!mounted || !ctx.mounted) return;
+                            final live = current();
+                            if (live != null && pick.outcome == OxPickOutcome.selected &&
                                 pick.files.isNotEmpty) {
                               _store.updateApp(
-                                app.copyWith(
+                                live.copyWith(
                                   content: 'image:${pick.files.first.path}',
                                 ),
                               );
@@ -2822,7 +2844,8 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                         size: OxButtonSize.compact,
                         onPressed: () {
                           svgCtrl.clear();
-                          _store.updateApp(app.copyWith(content: ''));
+                          final live = current();
+                          if (live != null) _store.updateApp(live.copyWith(content: ''));
                           _persistAndRefresh();
                           Navigator.of(ctx).pop();
                         },
@@ -2908,6 +2931,7 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                   const SizedBox(height: 8),
                   OxListTile(
                     title: '将互动事件同步给 Agent',
+                    subtitle: '新手势会发给所选 API 服务商，回复保存在桌宠的互动会话中。',
                     showDivider: false,
                     trailing: OxSwitch(
                       value: deliver,
@@ -2921,8 +2945,9 @@ class _OxV4AppsDeskPageState extends State<OxV4AppsDeskPage>
                     expanded: true,
                     onPressed: () {
                       final svgText = svgCtrl.text.trim();
-                      if (svgText.isNotEmpty) {
-                        _store.updateApp(app.copyWith(content: svgText));
+                      final live = current();
+                      if (live != null && svgText.isNotEmpty && svgText != app.content) {
+                        _store.updateApp(live.copyWith(content: svgText));
                       }
                       _store.linkPetAgent(
                         appId: app.id,

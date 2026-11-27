@@ -1358,6 +1358,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                                           ),
                                                         ),
                                                         OxV4AppsDeskPage(
+                                                          chat: _chatRuntime,
                                                           providers:
                                                               widget.providers,
                                                           onOpenTerminal: () =>

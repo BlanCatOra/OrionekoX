@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
@@ -16,6 +17,8 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+
+part 'chat_desktop_pet.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -258,6 +261,7 @@ typedef _SseConversation = ({
   String Function(OxAgentSummary)? systemPrompt,
   OxTurnPromptBuilder? turnPrompt,
   OxChatInputSource inputSource,
+  OxPetBinding? pet,
 });
 
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
@@ -479,6 +483,7 @@ class OxChatSessionMeta {
     this.modelOverride = '',
     this.memoryScope = OxHarnessMemoryScope.off,
     this.memoryBinding = '',
+    this.desktopPetId = '',
   });
 
   final String id;
@@ -488,6 +493,7 @@ class OxChatSessionMeta {
   String modelOverride;
   OxHarnessMemoryScope memoryScope;
   String memoryBinding;
+  String desktopPetId;
   _ReplyFork? _fork;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -498,6 +504,7 @@ class OxChatSessionMeta {
     'modelOverride': modelOverride,
     if (memoryScope != OxHarnessMemoryScope.off) 'memoryScope': memoryScope.name,
     if (memoryBinding.isNotEmpty) 'memoryBinding': memoryBinding,
+    if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
     if (_fork != null) 'replyFork': _fork!.toJson(),
   };
 
@@ -508,6 +515,7 @@ class OxChatSessionMeta {
       agentId: json['agentId'] as String? ?? 'ox',
       updatedAt: json['updatedAt'] as String? ?? '刚刚',
       modelOverride: json['modelOverride'] as String? ?? '',
+      desktopPetId: json['desktopPetId'] is String ? json['desktopPetId'] as String : '',
       memoryScope: OxHarnessMemoryScope.fromKey(json['memoryScope']),
       memoryBinding: json['memoryBinding'] is String
           ? json['memoryBinding'] as String
@@ -516,7 +524,11 @@ class OxChatSessionMeta {
   }
 }
 
-enum OxChatInputSource { chat, voice, workflow }
+enum OxChatInputSource {
+  chat, voice, workflow, desktopPet;
+
+  bool get isBackground => this == workflow || this == desktopPet;
+}
 
 class OxChatMessage {
   OxChatMessage({
@@ -864,6 +876,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       activeSessionId = defaultId;
     }
     _syncSelectionToAppProviders(restoring: true);
+    _appProviders?.addListener(_checkPetAgents);
     if (resumeHarness) _resumeSavedHarnessTurn();
   }
 
@@ -1098,7 +1111,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     return messages
         .where((row) =>
             row.id == id &&
-            row.isUser &&
+            row.isUser && row.inputSource != OxChatInputSource.desktopPet &&
             row.attachments.isEmpty &&
             row.text.trim().isNotEmpty)
         .firstOrNull;
@@ -1633,6 +1646,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         _expirePendingApprovalsForSession(session.id);
         session.memoryScope = OxHarnessMemoryScope.off;
         session.memoryBinding = '';
+        session.desktopPetId = '';
         session.agentId = nextAgent;
         if (_harnessSessionId == session.id) {
           _interruptReboundHarnessTurn(session.id);
@@ -1910,7 +1924,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (session == null || messagesOf(task.session).any((row) => row.id == task.turn || row.id == task.message)) {
       return Future.value(false);
     }
-    return _sendConfiguredMessage(prompt, source: OxChatInputSource.workflow, target: session, workflow: task);
+    return _sendConfiguredMessage(prompt, source: OxChatInputSource.workflow, target: session, backgroundTask: task);
   }
 
   String? errorForSession(String session) => _sessionErrors[session]?.message;
@@ -1920,7 +1934,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         (_pendingApprovals.containsKey(row.id) || identical(_harnessReply, row)),
   );
 
-  bool cancelWorkflowTurn(OxChatTaskRef task) {
+  bool cancelWorkflowTurn(OxChatTaskRef task) => _cancelBackgroundTurn(task, OxChatInputSource.workflow);
+
+  bool _cancelBackgroundTurn(OxChatTaskRef task, OxChatInputSource source) {
     // 归档时仍须撤销原回执。以工作流问题和回复的实际归属定位本轮。
     if (!sessions.any((s) => s.id == task.session && s.agentId == task.agent)) {
       return false;
@@ -1930,7 +1946,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       (m) =>
           m.isUser &&
           m.id == task.turn &&
-          m.inputSource == OxChatInputSource.workflow,
+          m.inputSource == source,
     )) {
       return false;
     }
@@ -1963,12 +1979,18 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatInputSource source = OxChatInputSource.chat,
     OxChatMessage? retry,
     OxChatSessionMeta? target,
-    OxChatTaskRef? workflow,
+    OxChatTaskRef? backgroundTask,
+    OxPetBinding? pet,
+    String? petPayload,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
   }) async {
     final trimmed = prompt.trim();
     final session = target ?? activeSession;
     final inputSource = retry?.inputSource ?? source;
+    if (inputSource == OxChatInputSource.desktopPet &&
+        pet?._ownsSession(session) != true) {
+      return false;
+    }
     final pendingNow = List<OxChatAttachment>.of(
       retry?.attachments ?? (voiceBound == null && inputSource == OxChatInputSource.chat ? _pendingAttachments[session.id] : null) ?? const <OxChatAttachment>[],
     );
@@ -2016,6 +2038,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
+      if (inputSource == OxChatInputSource.desktopPet) {
+        _setSessionError(session.id, '桌宠互动需要使用 API 服务商的 Agent。');
+        _notifySafely();
+        return false;
+      }
       if (inputSource == OxChatInputSource.workflow) {
         _setSessionError(session.id, '此 Harness 宿主无法限制本轮工具权限。请为工作流选择使用 API 服务商的会话。');
         _notifySafely();
@@ -2073,7 +2100,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final history = <Map<String, Object?>>[];
 
-    for (final m in (_sessionMessages[session.id] ?? const <OxChatMessage>[])) {
+    final prior = inputSource == OxChatInputSource.desktopPet ? null : _sessionMessages[session.id];
+    for (final m in prior ?? const <OxChatMessage>[]) {
       if (identical(m, retry) || !m.isUser && m.deliveryState == 'failed') {
         continue;
       }
@@ -2099,7 +2127,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     history.add(<String, Object?>{
       'role': 'user',
-      'content': effectivePrompt,
+      'content': petPayload ?? effectivePrompt,
       if (pendingNow.isNotEmpty) '_attachments': pendingNow,
     });
     if (retry == null && pendingNow.isNotEmpty) {
@@ -2109,7 +2137,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     await sendLiveSse(
       inputSource: inputSource,
       target: session,
-      workflow: workflow,
+      workflow: backgroundTask,
+      pet: pet,
       endpoint: endpoint,
       headers: headers,
       prompt: effectivePrompt,
@@ -2124,6 +2153,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         model: model,
         recallQuery: trimmed,
         workflowTools: inputSource == OxChatInputSource.workflow,
+        desktopPet: inputSource == OxChatInputSource.desktopPet,
         sourceAvailable: memorySourceAvailable,
       ),
       protocol: protocol,
@@ -3433,6 +3463,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatInputSource inputSource = OxChatInputSource.chat,
     OxChatSessionMeta? target,
     OxChatTaskRef? workflow,
+    OxPetBinding? pet,
     void Function(OxChatMessage reply, Object operation)? voiceBound,
     OxReplyRules? rules,
     bool? suppliedCaption,
@@ -3450,6 +3481,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
     final originSession = target ?? activeSession;
+    if (inputSource == OxChatInputSource.desktopPet &&
+        pet?._ownsSession(originSession) != true) {
+      return;
+    }
     final trimmed = prompt.trim();
     if (trimmed.isEmpty && userAttachments.isEmpty) return;
     if (retryUser != null &&
@@ -3551,7 +3586,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return;
     }
-    if (retryUser == null && inputSource != OxChatInputSource.workflow) onHumanTurnAccepted?.call(originSession.agentId);
+    if (retryUser == null && !inputSource.isBackground) onHumanTurnAccepted?.call(originSession.agentId);
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
 
@@ -3609,6 +3644,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
+        pet: pet,
       ),
       toolContext: toolContext,
       operation: operation,
@@ -3772,7 +3808,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
         final providers = _appProviders;
         final workflow = conversation.inputSource == OxChatInputSource.workflow;
-        while (!workflow && providers != null &&
+        while (!conversation.inputSource.isBackground && providers != null &&
             (providers.operitChatTools?.hasLegacyPackages ?? false)) {
           final agent = providers.activeAgentById(toolContext.agentId);
           final preparation = agent == null || !agent.allowsAppToolCalls
@@ -3791,7 +3827,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             return;
           }
         }
-        final mcpPreparation = workflow ? null : providers?.prepareMcpTools(toolContext.agentId);
+        final mcpPreparation = conversation.inputSource.isBackground ? null : providers?.prepareMcpTools(toolContext.agentId);
         if (mcpPreparation != null) {
           await mcpPreparation;
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
@@ -3824,7 +3860,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final offeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
             for (final tool in providers!.toolsForAgent(agent))
-              if (!workflow || tool.availableToWorkflow) tool.name: tool,
+              if ((!workflow || tool.availableToWorkflow) && (conversation.pet == null || tool.availableToDesktopPet)) tool.name: tool,
         };
         var unsupportedToolCall = false;
         final originalMessages = prepared?.messages ?? [
@@ -3836,7 +3872,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
             sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId) &&
             providers?.activeAgentById(toolContext.agentId) != null;
-        final preprocessing = workflow || agent == null ? null : providers?.operitPromptPipeline?.prepare(
+        final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
         );
@@ -4051,6 +4087,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           context: toolContext,
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
+          pet: conversation.pet,
         );
 
         timer.stop();
@@ -4146,7 +4183,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _enrollDreamingTurn(String owner, OxChatMessage question) {
-    if (question.inputSource == OxChatInputSource.workflow) return;
+    if (question.inputSource.isBackground) return;
     final epoch = _appProviders?.memoryStore.dreamingRegistration(owner);
     if (epoch != null) question._dreamingRegistration = (owner, epoch);
   }
@@ -4286,6 +4323,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final key in keys) {
       final pending = _pendingApprovals.remove(key);
       if (pending == null) continue;
+      pending.conversation.pet?.onRevoked = null;
       final reply = pending.reply;
       if (reply.approvalStatus == OxApprovalStatus.pending) {
         reply.approvalStatus = OxApprovalStatus.timeout;
@@ -4609,6 +4647,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxToolContext context,
     bool confirmed = false,
     required bool workflow,
+    required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
     if (providers.activeAgentById(context.agentId) == null) {
@@ -4658,10 +4697,20 @@ class OxChatRuntimeController extends ChangeNotifier {
         error: parsed.error ?? '工具参数无效',
       );
     }
+    var arguments = parsed.args!;
+    if (pet != null) {
+      if (!pet.active || pet.agentId != context.agentId || !spec.availableToDesktopPet ||
+          (arguments.containsKey('id') && arguments['id'] != pet.appId)) {
+        const reason = '桌宠互动只能更新当前绑定的桌宠。';
+        return OxToolExecutionResult(callId: trace.callId, toolName: trace.toolName,
+            ok: false, error: reason, deniedReason: reason);
+      }
+      arguments = {...arguments, 'id': pet.appId};
+    }
     return providers.toolExecutor.execute(
       callId: trace.callId,
       toolName: trace.toolName,
-      arguments: parsed.args!,
+      arguments: arguments,
       confirmed: confirmed,
       context: context,
     );
@@ -4872,7 +4921,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     final hasNewerUserTurn = list.skip(idx + 1).any((m) => m.isUser);
-    if (pending.sessionId != activeSessionId ||
+    if (pending.conversation.pet?.active == false || pending.sessionId != activeSessionId ||
         pending.toolContext.agentId != activeSession.agentId ||
         _appProviders?.activeAgentById(pending.toolContext.agentId) == null ||
         hasNewerUserTurn) {
@@ -4971,6 +5020,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _persistSafely();
     _notifySafely();
 
+    final pet = pending.conversation.pet;
+    final revoke = pet?.onRevoked;
     await _runSseLoopWithLifecycle(
       reply: pending.reply,
       endpoint: pending.endpoint,
@@ -4992,6 +5043,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       resumedAssistantText: pending.roundAssistantText,
       resumedContentBlocks: pending.roundContentBlocks,
     );
+    if (pet != null && !_pendingApprovals.containsKey(pending.reply.id) && identical(pet.onRevoked, revoke)) {
+      pet.onRevoked = null;
+    }
   }
 
   void editMessage(String msgId, String newText) {
@@ -5100,6 +5154,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           (m) => m.isUser && (target.turnId.isEmpty || target.turnId == m.id),
         );
     if (questionIndex < 0) return reject('这条回复的原始提问已移除。');
+    if (messages[questionIndex].inputSource == OxChatInputSource.desktopPet) {
+      return reject('请回到应用桌面与这只桌宠重新互动。');
+    }
     if (messages[questionIndex].attachments.any(
       (a) => !a.hasLocalFile || !File(a.path).existsSync(),
     )) {
@@ -5293,6 +5350,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _appProviders?.removeListener(_checkPetAgents);
+    for (final pending in _pendingApprovals.values) {
+      pending.conversation.pet?.onRevoked = null;
+    }
     _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();

@@ -108,12 +108,13 @@ abstract final class OxBuiltinTools {
     ),
     OxToolSpec(
       name: 'desk_pet_set_svg',
-      description: '使用自定义 SVG 矢量代码绘制或更新应用桌面上的空白桌宠外观与心情状态。',
+      description: '用 SVG 更新桌宠外观与心情。多只桌宠时指定组件 id；桌宠互动会话自动定位到本只。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{
+          'id': <String, dynamic>{'type': 'string', 'description': '目标桌宠组件 id'},
           'svg': <String, dynamic>{
             'type': 'string',
             'description': '完整的 <svg ...>...</svg> 矢量图形代码',
@@ -356,15 +357,20 @@ abstract final class OxBuiltinTools {
     executor.registerHandler('desk_pet_set_svg', (args) async {
       final svg = (args['svg']?.toString() ?? '').trim();
       if (svg.isEmpty || !svg.toLowerCase().contains('<svg')) {
-        return '错误：请提供有效的 <svg ...>...</svg> 代码。';
+        throw const OxToolExecutionError('请提供有效的 SVG 代码。');
       }
       final name = (args['name']?.toString() ?? '').trim();
       final mood = (args['mood']?.toString() ?? '').trim();
-      final existingIdx = homeAppsStore.apps.indexWhere(
-        (a) => a.type == OxHomeAppType.desktopPet,
-      );
-      if (existingIdx >= 0) {
-        final existing = homeAppsStore.apps[existingIdx];
+      final id = args['id']?.toString().trim() ?? '';
+      final pets = homeAppsStore.apps.where((a) => a.type == OxHomeAppType.desktopPet);
+      if (id.isEmpty && pets.length > 1) {
+        throw const OxToolExecutionError('有多只桌宠，请提供目标桌宠的 id。');
+      }
+      final existing = id.isEmpty ? pets.firstOrNull : pets.where((a) => a.id == id).firstOrNull;
+      if (id.isNotEmpty && existing == null) {
+        throw const OxToolExecutionError('目标桌宠已不存在。');
+      }
+      if (existing != null) {
         homeAppsStore.updateApp(
           existing.copyWith(
             title: name.isNotEmpty ? name : existing.title,
@@ -468,8 +474,9 @@ abstract final class OxBuiltinTools {
     Set<String> disabledTools = const <String>{},
     int memoryCount = 0,
     int deskAppCount = 0,
+    Iterable<OxToolSpec>? offeredTools,
   }) {
-    final enabled = registry.availableTo(disabledTools);
+    final enabled = offeredTools ?? registry.availableTo(disabledTools);
     if (enabled.isEmpty) return '';
     final counts = [
       if (enabled.any((tool) => tool.name == 'memory_search')) '记忆库 $memoryCount 条',

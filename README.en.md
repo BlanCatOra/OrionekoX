@@ -15,7 +15,7 @@ OrionekoX is a local-first AI agent app for Android. Connect your own model serv
 - **Work with agents.** Configure a model, prompts, and a workspace for each agent. Inspect tool calls, quote messages, and export conversations as Markdown.
 - **Keep your records on-device.** Conversations, settings, and memories are stored locally. Memories use Markdown and can be searched in the app. Model requests go to your configured provider, and tools may contact services you connect.
 - **Use a terminal and tools.** Open multiple local PTY sessions, configure keyboard shortcuts, [connect MCP servers](docs/MCP.md), and pair devices over your local network.
-- **Make the workspace yours.** Adjust themes, wallpapers, and text size, and add a calendar, countdown, to-do list, or note to the apps desk.
+- **Make the workspace yours.** Adjust themes, wallpapers, and text size, and add a calendar, countdown, to-do list, or note to the apps desk. You can also bind a desktop pet to an API-backed agent. Turn on interaction sharing to see the agent’s replies in a dedicated conversation.
 
 ## Documentation
 

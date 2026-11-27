@@ -1393,15 +1393,21 @@ class OxAppProviders extends ChangeNotifier {
     };
   }
 
-  String buildAgentOxMdContext(OxAgentSummary agent) {
+  String buildAgentOxMdContext(
+    OxAgentSummary agent, {
+    Iterable<OxToolSpec>? offeredTools,
+  }) {
     if (!agent.allowsAppToolCalls || agentUsesHarness(agent)) {
       return '';
     }
+    final tools = offeredTools ?? toolsForAgent(agent);
     return OxBuiltinTools.buildOxMdContext(
       registry: toolRegistry,
       disabledTools: agent.disabledTools,
-      memoryCount: memoryStore.recordsOf(agent.id).length,
+      memoryCount: tools.any((tool) => tool.name == 'memory_search')
+          ? memoryStore.recordsOf(agent.id).length : 0,
       deskAppCount: homeAppsStore.apps.length,
+      offeredTools: tools,
     );
   }
 
@@ -1452,6 +1458,7 @@ class OxAppProviders extends ChangeNotifier {
     String? model,
     String? recallQuery,
     bool workflowTools = false,
+    bool desktopPet = false,
   }) {
     final startContext = promptProfileContext(agent, model: model);
     final activeProfiles = agent.promptProfiles;
@@ -1514,7 +1521,7 @@ class OxAppProviders extends ChangeNotifier {
     }
 
     final initialProvider = resolveProviderForAgent(agent);
-    final includeCore = memoryModuleEnabled() && canReadMemory(agent);
+    final includeCore = !desktopPet && memoryModuleEnabled() && canReadMemory(agent);
 
     bool sameDestination(OxAgentSummary current) {
       final destination = resolveProviderForAgent(current);
@@ -1542,7 +1549,9 @@ class OxAppProviders extends ChangeNotifier {
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
           ? toolsForAgent(current).where(
-                (tool) => (!workflowTools && source != 'workflow') || tool.availableToWorkflow,
+                (tool) => desktopPet
+                    ? tool.availableToDesktopPet
+                    : (!workflowTools && source != 'workflow') || tool.availableToWorkflow,
               )
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(
@@ -1566,7 +1575,7 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
       final visible = modules
-          .where((m) => !m.desktop || hasDesktopTools)
+          .where((m) => !m.desktop || (hasDesktopTools && !desktopPet))
           .toList();
       final base = [
         for (final module in visible)
@@ -1631,7 +1640,7 @@ class OxAppProviders extends ChangeNotifier {
             : 'harness',
         base: base,
         core: core,
-        toolText: tools.isEmpty ? '' : buildAgentOxMdContext(current),
+        toolText: tools.isEmpty ? '' : buildAgentOxMdContext(current, offeredTools: tools),
         toolsAvailable: tools.isNotEmpty,
         endpointSupportsTools: supportsTools,
         memoryTop: recall,
