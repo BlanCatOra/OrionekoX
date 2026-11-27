@@ -96,6 +96,7 @@ class OxDesktopHarnessHost {
           cwd,
           '--announce-stdio',
           '--stop-on-stdin-eof',
+          '--exclusive-state',
         ],
         environment: {...environment, 'OX_BRIDGE_TOKEN': ''},
       );

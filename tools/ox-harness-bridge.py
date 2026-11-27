@@ -64,11 +64,12 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
+from contextvars import ContextVar, copy_context
 from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.31"
+BRIDGE_VERSION = "0.61.32"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -795,7 +796,7 @@ def claude_compact(sess: Session, timeout: int) -> dict:
     try:
         with system_file_args(sess.system, "--append-system-prompt-file") as system_args:
             cmd += [*system_args, "--", "/compact"]
-            p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True, text=True,
+            p = cli_run(cmd, cwd=sess.cwd, capture_output=True, text=True,
                                timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": "claude", "error": "compact timed out"}
@@ -944,7 +945,7 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
     proc = None
     output = bytearray()
     try:
-        proc = subprocess.Popen(cmd, cwd=sess.cwd, stdin=slave, stdout=slave,
+        proc = cli_popen(cmd, cwd=sess.cwd, stdin=slave, stdout=slave,
                                 stderr=slave, close_fds=True, start_new_session=True,
                                 env={**os.environ, "TERM": "xterm-256color"})
         os.close(slave)
@@ -995,7 +996,7 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
     finally:
         if slave >= 0:
             os.close(slave)
-        if proc is not None and proc.poll() is None:
+        if proc is not None and not owned_cli_closed(proc) and proc.poll() is None:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
             except Exception:
@@ -1129,7 +1130,7 @@ class OpencodeServer:
             finally:
                 sock.close()
             try:
-                proc = subprocess.Popen(
+                proc = cli_popen(
                     [binary, "serve", "--hostname", "127.0.0.1", "--port", str(port)],
                     cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1, start_new_session=True)
@@ -1172,6 +1173,8 @@ class OpencodeServer:
 
     @staticmethod
     def _stop(proc: subprocess.Popen) -> None:
+        if owned_cli_closed(proc):
+            return
         if proc.poll() is not None:
             return
         try:
@@ -1191,6 +1194,11 @@ class OpencodeServer:
 
 
 OPENCODE_SERVER = OpencodeServer()
+
+
+def opencode_server():
+    host = _current_host.get()
+    return host.opencode_server if host is not None else OPENCODE_SERVER
 
 
 def merge_opencode_session_context(ctx: dict, payload: dict) -> dict:
@@ -1240,7 +1248,7 @@ def opencode_compact(sess: Session, timeout: int) -> dict:
         return {"ok": False, "harness": "opencode",
                 "error": "no native OpenCode session yet"}
     started = time.time()
-    target = OPENCODE_SERVER.get(sess.cwd)
+    target = opencode_server().get(sess.cwd)
     if not target:
         return {"ok": False, "harness": "opencode", "transport": "http-session-api",
                 "error": "could not start the private OpenCode server for compact"}
@@ -1299,7 +1307,7 @@ def openclaw_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
     started = time.time()
     yield {"type": "status", "state": "starting", "harness": "openclaw"}
     try:
-        p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True, text=True,
+        p = cli_run(cmd, cwd=sess.cwd, capture_output=True, text=True,
                            timeout=timeout + 15)
     except subprocess.TimeoutExpired:
         yield {"type": "error", "message": "openclaw turn timed out"}
@@ -1376,7 +1384,7 @@ def openclaw_compact(sess: Session, timeout: int) -> dict:
     cmd = [binary, "sessions", "compact", key, "--json"]
     started = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True,
+        p = cli_run(cmd, capture_output=True, text=True,
                            timeout=max(20, timeout))
     except subprocess.TimeoutExpired:
         return {"ok": False, "harness": "openclaw",
@@ -1405,6 +1413,118 @@ def strip_ansi(text: str) -> str:
     return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text)
 
 
+# Child process ownership follows the HTTP request or its replay worker.
+_current_host = ContextVar("ox_host", default=None)
+
+
+class HostChildren:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopping = False
+        self.processes = set()
+
+    def spawn(self, args, **options):
+        with self.lock:
+            if self.stopping:
+                raise OSError("Host is stopping")
+            options["start_new_session"] = True
+            proc = subprocess.Popen(args, **options)
+            proc.ox_owner = self
+            self.processes.add(proc)
+            return proc
+
+    @staticmethod
+    def signal_group(proc, signum):
+        # Once reaped, a new leader with the same PID belongs to another caller.
+        if proc.returncode is not None:
+            try:
+                os.getpgid(proc.pid)
+                return False
+            except ProcessLookupError:
+                pass
+        try:
+            os.killpg(proc.pid, signum)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def finish(self, proc):
+        with self.lock:
+            if proc not in self.processes:
+                return
+            self.signal_group(proc, signal.SIGTERM)
+        try:
+            proc.wait(timeout=.35)
+        except subprocess.TimeoutExpired:
+            pass
+        with self.lock:
+            if proc in self.processes:
+                self.signal_group(proc, signal.SIGKILL)
+                self.processes.remove(proc)
+        proc.wait()
+
+    def stop(self):
+        with self.lock:
+            self.stopping = True
+            children = list(self.processes)
+            for proc in children:
+                self.signal_group(proc, signal.SIGTERM)
+        # All groups share a grace period, including descendants of a finished CLI.
+        deadline = time.monotonic() + .35
+        while time.monotonic() < deadline:
+            with self.lock:
+                for proc in self.processes:
+                    proc.poll()
+                if not any(self.signal_group(proc, 0) for proc in self.processes):
+                    break
+            time.sleep(.02)
+        with self.lock:
+            for proc in self.processes:
+                self.signal_group(proc, signal.SIGKILL)
+            self.processes.clear()
+        deadline = time.monotonic() + .5
+        for proc in children:
+            try:
+                proc.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def cli_popen(args, **options):
+    host = _current_host.get()
+    if host is None or os.name != "posix":
+        return subprocess.Popen(args, **options)
+    return host.children.spawn(args, **options)
+
+
+def cli_run(args, *, input=None, capture_output=False, timeout=None, check=False, **options):
+    host = _current_host.get()
+    if host is None or os.name != "posix":
+        return subprocess.run(args, input=input, capture_output=capture_output,
+                              timeout=timeout, check=check, **options)
+    if input is not None:
+        options["stdin"] = subprocess.PIPE
+    if capture_output:
+        options.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with cli_popen(args, **options) as proc:
+        try:
+            stdout, stderr = proc.communicate(input, timeout)
+            result = subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+            if check:
+                result.check_returncode()
+            return result
+        finally:
+            host.children.finish(proc)
+
+
+def owned_cli_closed(proc):
+    owner = getattr(proc, "ox_owner", None)
+    if owner is None:
+        return False
+    owner.finish(proc)
+    return True
+
+
 def process_output(process, timeout, on_idle):
     deadline = time.monotonic() + timeout
     next_check = time.monotonic() + 0.5
@@ -1430,6 +1550,8 @@ def process_output(process, timeout, on_idle):
 
 def close_cli_process(process):
     try:
+        if owned_cli_closed(process):
+            return
         try:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=1)
@@ -1457,7 +1579,7 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
     try:
         # OpenCode run uses PWD to select the project, including on resume.
         env = {**os.environ, "PWD": sess.cwd} if harness == "opencode" else None
-        p = subprocess.Popen(cmd, cwd=sess.cwd, env=env, stdin=subprocess.DEVNULL,
+        p = cli_popen(cmd, cwd=sess.cwd, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
     except Exception as exc:
@@ -1697,7 +1819,7 @@ def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
         # 纯文本：一次性跑完，整段返回
         yield {"type": "status", "state": "starting", "harness": harness}
         try:
-            p = subprocess.run(cmd, cwd=sess.cwd, capture_output=True,
+            p = cli_run(cmd, cwd=sess.cwd, capture_output=True,
                                text=True, timeout=timeout + 15)
         except subprocess.TimeoutExpired:
             yield {"type": "error", "message": f"{harness} turn timed out"}
@@ -1806,7 +1928,7 @@ class StdioRpcConnection:
     frame_limit = MAX_BODY
 
     def __init__(self, command, cwd, timeout, *, jsonrpc, on_idle=None):
-        self.proc = subprocess.Popen(
+        self.proc = cli_popen(
             command, cwd=cwd, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
         )
@@ -1893,8 +2015,13 @@ class StdioRpcConnection:
                 return self.result(message)
 
     def close(self):
-        self.proc.stdin.close()
         try:
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            if owned_cli_closed(self.proc):
+                return
             os.killpg(self.proc.pid, signal.SIGTERM)
             self.proc.wait(timeout=1)
         except ProcessLookupError:
@@ -2638,7 +2765,7 @@ def claude_models(binary, cwd, timeout):
                "--verbose", "--safe-mode", "--no-session-persistence"]
     with tempfile.TemporaryFile() as output:
         try:
-            result = subprocess.run(command, cwd=cwd, input=(json.dumps(request) + "\n").encode(),
+            result = cli_run(command, cwd=cwd, input=(json.dumps(request) + "\n").encode(),
                                     stdout=output, stderr=subprocess.DEVNULL, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise TimeoutError("Claude model query timed out") from None
@@ -2698,7 +2825,7 @@ def opencode_models(binary, cwd, timeout):
     deadline = time.monotonic() + timeout
 
     def output(arguments):
-        proc = subprocess.Popen([binary, "models", *arguments], cwd=cwd,
+        proc = cli_popen([binary, "models", *arguments], cwd=cwd,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True,
                                 env={**os.environ, "NO_COLOR": "1"})
@@ -2751,7 +2878,7 @@ def pi_models(binary, cwd, timeout):
 def models_command_lines(command, cwd, timeout):
     with tempfile.TemporaryFile() as output:
         try:
-            result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
+            result = cli_run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
                                     stderr=subprocess.DEVNULL, timeout=timeout,
                                     env={**os.environ, "NO_COLOR": "1"})
         except subprocess.TimeoutExpired:
@@ -2822,7 +2949,7 @@ def probe_cli_startup(harness, binary):
     flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
     try:
         if os.name == "posix":
-            proc = subprocess.Popen([binary, *flags], stdin=subprocess.DEVNULL,
+            proc = cli_popen([binary, *flags], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             streams = [bytearray(), bytearray()]
             try:
@@ -2834,7 +2961,7 @@ def probe_cli_startup(harness, binary):
                 close_cli_process(proc)
         else:
             with tempfile.TemporaryFile() as output:
-                result = subprocess.run([binary, *flags], stdin=subprocess.DEVNULL, stdout=output,
+                result = cli_run([binary, *flags], stdin=subprocess.DEVNULL, stdout=output,
                                         stderr=subprocess.STDOUT, timeout=CLI_STARTUP_TIMEOUT)
                 code = result.returncode
                 output.seek(0)
@@ -2936,7 +3063,7 @@ def codex_workspace_schema(binary, identity):
     # Some older servers silently ignore an unknown list filter. Inspect the installed
     # executable's schema before allowing its first workspace history request.
     with tempfile.TemporaryDirectory(prefix="ox-codex-schema-") as directory:
-        result = subprocess.run([binary, "app-server", "generate-json-schema", "--out", directory],
+        result = cli_run([binary, "app-server", "generate-json-schema", "--out", directory],
                                 cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=12, check=False)
         if result.returncode:
@@ -2998,7 +3125,7 @@ def codex_read_source(connection, cwd, native, *, turns):
 
 
 def native_cli_read(command, cwd, timeout, limit, on_idle):
-    proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
+    proc = cli_popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     output = bytearray()
     try:
@@ -4304,6 +4431,9 @@ class TurnReplay:
 
 class Bridge:
     def __init__(self, args):
+        self.children = HostChildren()
+        self.opencode_server = OpencodeServer()
+        self.closing = threading.Event()
         self.catalog_slots = threading.BoundedSemaphore(2)
         self.native_handles = NativeWorkspaceHandles()
         self.args = args
@@ -4354,6 +4484,8 @@ class Bridge:
         try:
             self.verify_terminal_receiver(sess, body)
             with self.replay_lock:
+                if self.closing.is_set():
+                    raise SessionOperationError(503, "host_stopping", "Host is stopping")
                 now = time.monotonic()
                 for key, value in list(self.replays.items()):
                     if value.finished_at is not None and now - value.finished_at > value.retention:
@@ -4375,8 +4507,8 @@ class Bridge:
                     replay.link_live_view = body.get("live_view", False)
                 key = (sid, replay.id)
                 self.replays[key] = replay
-                worker = threading.Thread(target=self._run_replay,
-                                          args=(operation, sess, body, replay, sync is not None),
+                worker = threading.Thread(target=copy_context().run,
+                                          args=(self._run_replay, operation, sess, body, replay, sync is not None),
                                           daemon=True)
                 try:
                     worker.start()
@@ -4514,12 +4646,16 @@ class Bridge:
             return False
         decision = {"value": None, "event": threading.Event(), "deadline": deadline}
         with self.permission_lock:
+            if self.closing.is_set():
+                raise ClientDisconnected
             self.pending_permissions[key] = decision
         try:
             yield {"type": "permission_request", "approval_id": approval_id,
                    "title": clip(title, 240), "detail": detail}
             while (remaining := deadline - time.monotonic()) > 0:
                 if decision["event"].wait(timeout=min(0.5, remaining)):
+                    if self.closing.is_set():
+                        raise ClientDisconnected
                     yield {"type": "permission_answered", "approval_id": approval_id,
                            "allowed": decision["value"]}
                     return decision["value"]
@@ -5093,7 +5229,7 @@ class Bridge:
         if sess.harness == "opencode" and sess.native:
             if sess.native_adopted:
                 self.verify_native_turn(sess, {})
-            target = OPENCODE_SERVER.get(sess.cwd)
+            target = opencode_server().get(sess.cwd)
             if target:
                 port, password = target
                 auth = "Basic " + base64.b64encode(
@@ -6247,8 +6383,10 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
     def __init__(self, addr, bridge: Bridge):
-        super().__init__(addr, Handler)
         self.bridge = bridge
+        self.requests_changed = threading.Condition()
+        self.open_requests = set()
+        super().__init__(addr, Handler)
         try:
             bridge.device_pairing.register_host()
         except SessionOperationError:
@@ -6264,9 +6402,52 @@ class BridgeHTTPServer(ThreadingHTTPServer):
             except SessionOperationError:
                 log("terminal history cleanup unavailable")
 
+    def process_request_thread(self, request, client_address):
+        with self.requests_changed:
+            if self.bridge.closing.is_set():
+                self.shutdown_request(request)
+                return
+            self.open_requests.add(request)
+        token = _current_host.set(self.bridge)
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            _current_host.reset(token)
+            with self.requests_changed:
+                self.open_requests.discard(request)
+                self.requests_changed.notify_all()
+
     def server_close(self):
+        bridge = self.bridge
+        bridge.closing.set()
         super().server_close()
-        self.bridge.continuations.close()
+        with self.requests_changed:
+            requests = tuple(self.open_requests)
+        for request in requests:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        with bridge.replay_lock:
+            replays = tuple(bridge.replays.values())
+        for replay in replays:
+            with replay.changed:
+                replay.cancelled = True
+                replay.changed.notify_all()
+        with bridge.permission_lock:
+            for decision in bridge.pending_permissions.values():
+                decision["event"].set()
+        bridge.children.stop()
+        bridge.opencode_server.stop_all()
+        deadline = time.monotonic() + .6
+        for replay in replays:
+            with replay.changed:
+                replay.changed.wait_for(lambda: replay.finished_at is not None,
+                                        timeout=max(0, deadline - time.monotonic()))
+        with self.requests_changed:
+            self.requests_changed.wait_for(lambda: not self.open_requests,
+                                           timeout=max(0, deadline - time.monotonic()))
+        bridge.continuations.close()
 
 
 @contextmanager
@@ -6352,10 +6533,16 @@ def parse_args(argv=None):
                         help="follow a shared turn on the specified host; enter its viewing code on stdin")
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
+    parser.add_argument("--exclusive-state", action="store_true",
+                        help="hold an exclusive POSIX lock on the server state directory")
     parser.add_argument("--stop-on-stdin-eof", action="store_true",
                         help="stop when the launcher's stdin pipe closes")
     parser.add_argument("--version", action="version", version=BRIDGE_VERSION)
     args = parser.parse_args(argv)
+    if args.exclusive_state and (os.name != "posix" or args.print_token or args.pair_device or
+            args.list_devices or args.revoke_device is not None or args.chat or args.watch or
+            args.list_harnesses or args.list_models or args.tailscale_address or args.connection_code):
+        parser.error("--exclusive-state is available when starting a POSIX Host")
     args.workspace_choices = [args.workdir, *(args.allow_root or [])]
     args.sync = args.sync or args.live_sync
     if (args.pair_device or args.list_devices or args.revoke_device is not None) and (
@@ -6461,11 +6648,47 @@ def main(argv=None) -> int:
         except (OSError, ValueError):
             log("cannot create connection code: check the advertised address and token")
             return 2
+    if args.exclusive_state:
+        if not Path(args.workdir).is_dir():
+            log("selected working directory is no longer available")
+            return 2
+        try:
+            with lock_host_state(Path(args.state_dir)):
+                return serve_host(args)
+        except OSError as exc:
+            log(f"cannot open Host state: {exc}")
+            return 2
+    return serve_host(args)
+
+
+@contextmanager
+def lock_host_state(directory):
+    import fcntl
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A stable directory inode keeps the same lock across atomic registry rewrites.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        Path(args.workdir).mkdir(parents=True, exist_ok=True)
-    except Exception as exc:
-        log(f"cannot create workdir: {exc}")
-        return 2
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise OSError("Host state directory is already in use") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def serve_host(args):
+    directory = Path(args.workdir)
+    if args.exclusive_state:
+        if not directory.is_dir():
+            log("selected working directory is no longer available")
+            return 2
+    else:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            log(f"cannot create workdir: {exc}")
+            return 2
     bridge = Bridge(args)
     if args.print_token:
         print(bridge.token)
@@ -6484,7 +6707,7 @@ def main(argv=None) -> int:
             request_stop()
 
     try:
-        with ExitStack() as resources:
+        with ExitStack() as handlers, ExitStack() as resources:
             try:
                 server = resources.enter_context(BridgeHTTPServer((args.host, args.port), bridge))
             except OSError as exc:
@@ -6494,7 +6717,7 @@ def main(argv=None) -> int:
                 signum = getattr(signal, name, None)
                 if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
                     previous = signal.signal(signum, request_stop)
-                    resources.callback(signal.signal, signum, previous)
+                    handlers.callback(signal.signal, signum, previous)
             if args.stop_on_stdin_eof:
                 threading.Thread(target=watch_launcher, name="bridge-launcher", daemon=True).start()
             if args.advertise_lan:
@@ -6516,7 +6739,6 @@ def main(argv=None) -> int:
         log(f"bridge failed: {exc}")
         return 2
     finally:
-        OPENCODE_SERVER.stop_all()
         log("bridge stopped")
     return 0
 

@@ -3740,6 +3740,136 @@ class LanDiscoveryTest(unittest.TestCase):
 
 
 class ContainerBridgeLeaseTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux process groups")
+    def test_eof_reaps_turn_approval_and_catalog_groups_only(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as live:
+            root = Path(tmp)
+            command = [sys.executable, str(ROOT / "ox-harness-bridge.py"), "--port", "0",
+                       "--announce-stdio", "--stop-on-stdin-eof", "--state-dir", str(root / "state"),
+                       "--workdir", tmp, "--allow-root", tmp, "--token", "fixture-owner"]
+            fixture = """
+import os, signal, subprocess, sys, time
+from pathlib import Path
+if "--version" in sys.argv:
+    print("1.0")
+    sys.exit()
+name = Path(sys.argv[0]).name
+if "external" in sys.argv:
+    name = "external"
+if name != "external":
+    child = subprocess.Popen([sys.executable, "-c",
+        "import signal,sys,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "open(sys.argv[1], 'w').write(str(__import__('os').getpid())); time.sleep(30)",
+        str(Path.cwd() / (name + ".child"))], stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path(name + ".pid").write_text(str(os.getpid()))
+if name != "agy":
+    time.sleep(30)
+    sys.exit()
+"""
+            for name in ("claude", "pi", "agy"):
+                cli = root / name
+                cli.write_text(f"#!{sys.executable}\n" + fixture + ACP_FIXTURE)
+                cli.chmod(0o700)
+            def clear_fixtures():
+                for file in [*root.glob("*.pid"), *root.glob("*.child")]:
+                    pid = int(file.read_text())
+                    try:
+                        if os.readlink(f"/proc/{pid}/cwd") == str(root):
+                            os.kill(pid, signal.SIGKILL)
+                    except FileNotFoundError:
+                        pass
+            live.callback(clear_fixtures)
+            env = {**os.environ, "HOME": tmp, "PATH": tmp, "OX_BRIDGE_TOKEN": ""}
+            external = live.enter_context(subprocess.Popen([str(root / "pi"), "external"], cwd=tmp, env=env))
+            live.callback(external.kill)
+            host = live.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                       stderr=subprocess.DEVNULL, env=env))
+            live.callback(host.kill)
+            self.assertTrue(select.select([host.stdout], [], [], 5)[0])
+            port = json.loads(host.stdout.readline())["port"]
+            def post(path, body):
+                conn = live.enter_context(closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)))
+                conn.request("POST", path, json.dumps(body), {"Authorization": "Bearer fixture-owner",
+                             "Content-Type": "application/json"})
+                return conn
+            for harness in ("agy", "pi"):
+                with post("/v1/sessions", {"harness": harness, "model": "fixture-model"}).getresponse() as response:
+                    sid = json.load(response)["session"]["session_id"]
+                conn = post(f"/v1/sessions/{sid}/turns", {"text": "approve fixture", "resume_event_stream": True,
+                            "interactive_permissions": harness == "agy"})
+                response = live.enter_context(conn.getresponse())
+                self.assertEqual(response.status, 200)
+                if harness == "agy":
+                    self.assertTrue(any(json.loads(line)["type"] == "permission_request"
+                                        for line in response if line.strip()))
+            post("/v1/backends/claude/models", {"cwd": tmp})
+            deadline = time.monotonic() + 5
+            while len(list(root.glob("*.child"))) != 3 and time.monotonic() < deadline:
+                time.sleep(.03)
+            self.assertEqual(len(list(root.glob("*.child"))), 3)
+            host.stdin.close()
+            self.assertEqual(host.wait(timeout=4), 0)
+            def running(file):
+                try:
+                    return Path("/proc", file.read_text(), "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+                except FileNotFoundError:
+                    return False
+            files = [root / f"{name}.{kind}" for name in ("agy", "pi", "claude") for kind in ("pid", "child")]
+            deadline = time.monotonic() + .5
+            while any(running(f) for f in files) and time.monotonic() < deadline:
+                time.sleep(.03)
+            self.assertEqual([f.name for f in files if running(f)], [])
+            self.assertIsNone(external.poll())
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locking")
+    def test_exclusive_host_state_precedes_token_and_allows_restart(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            directory = Path(tmp)
+            tokenfile = directory / "token"
+            command = [sys.executable, str(ROOT / "ox-harness-bridge.py"), "--workdir", tmp,
+                       "--state-dir", str(directory / "data"), "--port", "0", "--announce-stdio",
+                       "--stop-on-stdin-eof", "--exclusive-state", "--enable-fake"]
+            env = {**os.environ, "HOME": tmp, "OX_BRIDGE_TOKEN": ""}
+            for index in range(2):
+                host = cleanup.enter_context(subprocess.Popen(command + ["--token-file", str(tokenfile)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env))
+                cleanup.callback(host.kill)
+                self.assertTrue(select.select([host.stdout], [], [], 4)[0])
+                self.assertGreater(json.loads(host.stdout.readline())["port"], 0)
+                if index == 0:
+                    first = tokenfile.read_bytes()
+                    other = directory / "second-token"
+                    result = subprocess.run(command + ["--token-file", str(other)], input=b"",
+                                            capture_output=True, env=env, timeout=3)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(b"already in use", result.stderr)
+                    self.assertFalse(result.stdout)
+                    self.assertFalse(other.exists())
+                    host.terminate()
+                else:
+                    self.assertEqual(tokenfile.read_bytes(), first)
+                    host.stdin.close()
+                self.assertEqual(host.wait(timeout=4), 0)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX locking")
+    def test_missing_managed_workspace_stays_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp, "removed project")
+            token = Path(tmp, "token")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "ox-harness-bridge.py"), "--exclusive-state",
+                 "--stop-on-stdin-eof", "--announce-stdio", "--port", "0",
+                 "--workdir", str(workspace), "--state-dir", str(workspace / "state"),
+                 "--token-file", str(token)],
+                env={**os.environ, "HOME": tmp, "OX_BRIDGE_TOKEN": ""}, input=b"",
+                capture_output=True, timeout=4)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"working directory", result.stderr)
+            self.assertFalse(workspace.exists())
+            self.assertFalse(token.exists())
+            self.assertFalse(result.stdout)
+
     def test_closing_launcher_pipe_stops_bridge_and_restart_keeps_session(self):
         with tempfile.TemporaryDirectory() as temp:
             command = [

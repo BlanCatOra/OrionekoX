@@ -138,6 +138,15 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     expect(await second.nativeSessionOf('chat', config), native);
   }, skip: !Platform.isLinux);
 
+  test('第二个桌面实例会等待项目释放后再打开原会话存储', () async {
+    await host.resolve(project.path);
+    final second = createHost();
+    addTearDown(second.close);
+    await expectLater(second.resolve(project.path), throwsA(isA<OxHarnessException>()));
+    await host.close();
+    expect(Uri.parse((await second.resolve(project.path)).endpoint).hasPort, isTrue);
+  }, skip: !Platform.isLinux);
+
   test('拒绝不存在的目录，修正后可继续启动', () async {
     final missing = Directory('${project.path}/next');
     await expectLater(
