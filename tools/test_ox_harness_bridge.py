@@ -1544,21 +1544,62 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
         self.assertTrue(obj["harnesses"]["fake"]["found"])
 
     def test_health_checks_only_the_requested_backend(self):
-        with mock.patch.object(bridge.shutil, "which", return_value="/bin/codex") as lookup, \
-             mock.patch.object(bridge.subprocess, "run") as version:
-            version.return_value.stdout = "test version\n"
-            _, health = self.request("GET", "/v1/health",
-                                     headers={"X-Ox-Health-Harness": "codex"})
-            _, unknown = self.request("GET", "/v1/health",
-                                      headers={"X-Ox-Health-Harness": "unknown"})
-        self.assertEqual(set(health["harnesses"]), {"codex"})
-        self.assertTrue(health["harnesses"]["codex"]["found"])
-        self.assertEqual(health["harnesses"]["codex"]["version"], "test version")
-        self.assertEqual(health["memory_context"], 1)
-        self.assertEqual(unknown["harnesses"], {})
-        lookup.assert_called_once_with("codex")
-        version.assert_called_once()
-        self.assertEqual(version.call_args.args[0], ["codex", "--version"])
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PATH": directory}):
+            root = Path(directory)
+            calls = root / "calls"
+            for name in ("codex", "claude"):
+                binary = root / name
+                binary.write_text(f"#!{sys.executable}\n"
+                                  f"open({str(calls)!r}, 'a').write({name!r} + '\\n')\n"
+                                  "import sys\nprint('v1.2.3', file=sys.stderr)\n")
+                binary.chmod(0o700)
+            _, listing = self.request("GET", "/v1/backends")
+            self.assertEqual(set(listing["backends"]), {"codex", "claude"})
+            _, general = self.request("GET", "/v1/health")
+            self.assertEqual(general["harnesses"]["codex"]["startup"]["state"], "found")
+            _, metadata = self.request("GET", "/v1/health", headers={
+                "X-Ox-Health-Harness": "codex", "X-Ox-Health-Probe": "capabilities",
+            })
+            self.assertEqual(metadata["harnesses"]["codex"]["startup"]["state"], "found")
+            _, unknown = self.request("GET", "/v1/health", headers={"X-Ox-Health-Harness": "unknown"})
+            self.assertEqual(unknown["harnesses"], {})
+            self.assertFalse(calls.exists())
+            _, health = self.request("GET", "/v1/health", headers={"X-Ox-Health-Harness": "codex"})
+            self.assertEqual(set(health["harnesses"]), {"codex"})
+            self.assertEqual(health["memory_context"], 1)
+            actual = health["harnesses"]["codex"]
+            self.assertTrue(actual["found"])
+            self.assertEqual((actual["version"], actual["startup"]), ("v1.2.3", {"state": "ready"}))
+            self.assertEqual(calls.read_text().splitlines(), ["codex"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable modes and signals")
+    def test_cli_startup_distinguishes_failures_and_optional_version(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PATH": directory}):
+            binary = Path(directory) / "opencode"
+
+            def probe(script=None, mode=0o700):
+                if script is not None:
+                    binary.write_text(script)
+                    binary.chmod(mode)
+                _, health = self.request("GET", "/v1/health", headers={"X-Ox-Health-Harness": "opencode"})
+                return health["harnesses"]["opencode"]
+
+            head = f"#!{sys.executable}\n"
+            self.assertEqual(probe()["startup"]["state"], "missing")
+            self.assertEqual(probe(head, 0o600)["startup"]["reason"], "not_executable")
+            self.assertEqual(probe("#!/missing/cli/interpreter\n")["startup"]["reason"], "cannot_start")
+            self.assertEqual(probe(head)["startup"]["state"], "ready")
+            unknown = probe(head + "import sys; print('unknown option', file=sys.stderr); sys.exit(2)")
+            self.assertEqual((unknown["version"], unknown["startup"]), ("", {"state": "unconfirmed", "exitCode": 2}))
+            crashed = probe(head + "print('private startup diagnostic'); raise SystemExit(134)")
+            self.assertTrue(crashed["found"])
+            self.assertEqual((crashed["version"], crashed["startup"]), ("", {"state": "failed", "reason": "exit", "exitCode": 134}))
+            self.assertNotIn("private startup diagnostic", json.dumps(crashed))
+            signalled = probe(head + "import os,signal; os.kill(os.getpid(),signal.SIGTERM)")
+            self.assertEqual(signalled["startup"], {"state": "failed", "reason": "signal", "signal": signal.SIGTERM})
+            with mock.patch.object(bridge, "CLI_STARTUP_TIMEOUT", .2):
+                waiting = probe(head + "import time; time.sleep(9)")
+            self.assertEqual(waiting["startup"]["reason"], "timeout")
 
     def test_fake_turn_events_and_done(self):
         sess = self.create()

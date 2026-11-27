@@ -32,6 +32,9 @@ enum OxHarnessCapabilityState {
   /// 填了地址但还没探测。
   unprobed,
 
+  /// Host 发现了 CLI，启动结果仍待确认。
+  discovered,
+
   /// 探测成功。
   ready,
 
@@ -50,6 +53,7 @@ class OxHarnessCapability {
     this.nonTextEvents = false,
     this.memoryContext = false,
     this.interactivePermissions = false,
+    this.discoveryNote = '',
     this.error = '',
   });
 
@@ -134,6 +138,9 @@ class OxHarnessCapability {
   /// 当前配置请求的工具审批可由 Ox 接收。
   final bool interactivePermissions;
 
+  /// Host 已发现 CLI，但尚未确认启动时的说明。
+  final String discoveryNote;
+
   /// 失败原因；成功为空串。
   final String error;
 
@@ -148,6 +155,8 @@ class OxHarnessCapability {
         return '$label：未配置';
       case OxHarnessCapabilityState.unprobed:
         return '$label：已配置，未探测';
+      case OxHarnessCapabilityState.discovered:
+        return discoveryNote;
       case OxHarnessCapabilityState.failed:
         return '$label：连接失败（$error）';
       case OxHarnessCapabilityState.ready:

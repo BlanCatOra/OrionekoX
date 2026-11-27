@@ -110,12 +110,14 @@ class OxDiagnosticsService {
               '就绪 · 协议 ${capability.protocolVersion}',
             OxHarnessCapabilityState.failed =>
               capability.error.isEmpty ? '探测失败' : capability.error,
+            OxHarnessCapabilityState.discovered => capability.discoveryNote,
             OxHarnessCapabilityState.unprobed => '尚未探测',
             OxHarnessCapabilityState.unconfigured => '未配置',
           },
           status: switch (capability.state) {
             OxHarnessCapabilityState.ready => OxDiagnosticStatus.ok,
             OxHarnessCapabilityState.failed => OxDiagnosticStatus.fail,
+            OxHarnessCapabilityState.discovered ||
             OxHarnessCapabilityState.unprobed => OxDiagnosticStatus.warn,
             OxHarnessCapabilityState.unconfigured => OxDiagnosticStatus.unknown,
           },

@@ -633,6 +633,11 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       badgeLabel = '未测试';
       statusDetail = '配置已填写，尚未探测当前端点连通性。';
       detailColor = c.inkSecondary;
+    } else if (capability.state == OxHarnessCapabilityState.discovered) {
+      badgeTone = OxBadgeTone.warning;
+      badgeLabel = '已发现';
+      statusDetail = capability.discoveryNote;
+      detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
       badgeLabel = '就绪';

@@ -72,6 +72,8 @@ class _FakeBridge {
 
   /// 是否返回 401。
   bool rejectAuth = false;
+  String cliVersion = '1.2.3';
+  Map<String, dynamic>? cliStartup;
 
   int backendListStatus = 404;
   List<Object> backendList = [];
@@ -140,7 +142,8 @@ class _FakeBridge {
           'claude': <String, dynamic>{
             'label': 'Claude Code',
             'found': true,
-            'version': '1.2.3',
+            'version': cliVersion,
+            if (cliStartup != null) 'startup': cliStartup,
             'transport': 'print-session',
             'protocolVersion': '1',
             'capabilities': <String, dynamic>{
@@ -537,6 +540,40 @@ void main() {
       expect(request.headers['authorization'], 'Bearer secret');
       expect(request.headers['accept'], contains('application/x-ndjson'));
       expect(request.headers['x-ox-health-harness'], 'claude');
+    });
+
+    test('版本检查区分 CLI 已启动、仅发现和确定的启动错误', () async {
+      final transport = OxHarnessTransport();
+      Future<OxHarnessHealthResult> probe(Map<String, dynamic>? report) {
+        bridge.cliStartup = report;
+        return transport.health(configFor());
+      }
+
+      bridge.cliVersion = '';
+      final ready = await probe({'state': 'ready'});
+      expect(ready.capability.usable, isTrue);
+      for (final report in [
+        null,
+        {'state': 'unconfirmed', 'exitCode': 2},
+        {'state': 'found'},
+      ]) {
+        final found = await probe(report);
+        expect(found.capability.state, OxHarnessCapabilityState.discovered);
+        expect(found.capability.usable, isFalse);
+        expect(found.message, contains('已发现'));
+      }
+      for (final (report, message) in [
+        ({'state': 'failed', 'reason': 'exit', 'exitCode': 134}, '退出码 134'),
+        ({'state': 'failed', 'reason': 'signal', 'signal': 6}, '信号 6'),
+        ({'state': 'failed', 'reason': 'timeout'}, '超时'),
+        ({'state': 'failed', 'reason': 'cannot_start'}, '无法启动'),
+        ({'state': 'failed', 'reason': 'not_executable'}, '无法执行'),
+      ]) {
+        final result = await probe(report);
+        expect(result.ok, isFalse);
+        expect(result.capability.state, OxHarnessCapabilityState.failed);
+        expect(result.capability.error, contains(message));
+      }
     });
 
     test('未配置地址时不发请求', () async {

@@ -2474,7 +2474,53 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
     return [{"id": model, "label": label} for model, label in models.items()]
 
 
-def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False) -> dict:
+CLI_STARTUP_TIMEOUT = 6
+
+
+def probe_cli_startup(harness, binary):
+    flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
+    try:
+        if os.name == "posix":
+            proc = subprocess.Popen([binary, *flags], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            streams = [bytearray(), bytearray()]
+            try:
+                for stdout, chunk in process_output(proc, CLI_STARTUP_TIMEOUT, None):
+                    captured = streams[0 if stdout else 1]
+                    captured.extend(chunk[:4096 - len(captured)])
+                code = proc.wait()
+            finally:
+                close_cli_process(proc)
+        else:
+            with tempfile.TemporaryFile() as output:
+                result = subprocess.run([binary, *flags], stdin=subprocess.DEVNULL, stdout=output,
+                                        stderr=subprocess.STDOUT, timeout=CLI_STARTUP_TIMEOUT)
+                code = result.returncode
+                output.seek(0)
+                streams = [output.read(4096)]
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return "", {"state": "failed", "reason": "timeout", "seconds": CLI_STARTUP_TIMEOUT}
+    except PermissionError:
+        return "", {"state": "failed", "reason": "not_executable"}
+    except OSError:
+        return "", {"state": "failed", "reason": "cannot_start"}
+    if code < 0 and os.name == "posix":
+        return "", {"state": "failed", "reason": "signal", "signal": -code}
+    if code in (126, 127) or 128 < code < 160 or not 0 <= code <= 255:
+        return "", {"state": "failed", "reason": "exit", "exitCode": code}
+    if code != 0:
+        # Some usable CLIs reject the version option.
+        return "", {"state": "unconfirmed", "exitCode": code}
+    for stream in streams:
+        text = strip_ansi(stream.decode("utf-8", "replace"))
+        match = re.search(r"(?<![\w./])v?\d+(?:\.\d+)+(?:[-+][\w.-]+)?\b", text)
+        if match:
+            return match[0][:120], {"state": "ready"}
+    return "", {"state": "ready"}
+
+
+def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_acp: bool = False,
+                   probe_startup: bool = True) -> dict:
     out = {}
     for harness in HARNESSES:
         if selected is not None and harness != selected:
@@ -2482,19 +2528,21 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         cap = dict(CAPABILITIES[harness])
         if harness == "opencode" and opencode_acp:
             cap.update(transport="acp", multimodal="path-handoff")
-        binary = {"fake": None}.get(harness, harness)
-        found = enable_fake if binary is None else shutil.which(binary) is not None
+        binary = None if harness == "fake" else shutil.which(harness)
+        found = enable_fake if harness == "fake" else binary is not None
         version = ""
-        if found and binary:
-            try:
-                flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
-                version = subprocess.run([binary, *flags], capture_output=True,
-                                         text=True, timeout=6).stdout.strip().splitlines()[0]
-            except Exception:
-                version = ""
+        startup = {"state": "found" if found else "missing"}
+        if harness == "fake" and found:
+            startup = {"state": "ready"}
+        elif selected and probe_startup and harness != "fake":
+            if binary:
+                version, startup = probe_cli_startup(harness, binary)
+            elif shutil.which(harness, mode=os.F_OK):
+                startup = {"state": "failed", "reason": "not_executable"}
         cap.update({
             "found": found,
             "version": version,
+            "startup": startup,
             "protocolVersion": str(PROTOCOL_VERSION),
             "capabilities": {
                 "compact": cap.get("compact") is True,
@@ -2837,14 +2885,15 @@ class Bridge:
                 continue
         raise ValueError(f"working directory is outside allowed roots: {path}")
 
-    def health(self, selected: str | None = None) -> dict:
+    def health(self, selected: str | None = None, *, probe_startup: bool = True) -> dict:
         return {
             "ok": True, "bridge": "orionekox-harness-bridge",
             "version": BRIDGE_VERSION, "protocol": PROTOCOL_VERSION,
             "memory_context": 1,
             "started": self.started, "uptime_seconds": int(time.time() - self.started),
             "sessions": self.registry.count(),
-            "harnesses": harness_status(self.args.enable_fake, selected, opencode_acp=self.args.opencode_acp),
+            "harnesses": harness_status(self.args.enable_fake, selected, opencode_acp=self.args.opencode_acp,
+                                        probe_startup=probe_startup),
             "uploads": {"version": 1, "max_image_bytes": MAX_UPLOAD_IMAGE,
                         "max_file_bytes": MAX_UPLOAD_FILE, "max_total_bytes": MAX_UPLOAD_TOTAL,
                         "scope": "session", "checksum": "sha256"},
@@ -3737,7 +3786,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            self.send_json(200, self.bridge.health(self.headers.get("X-Ox-Health-Harness")))
+            self.send_json(200, self.bridge.health(
+                self.headers.get("X-Ox-Health-Harness"),
+                probe_startup=self.headers.get("X-Ox-Health-Probe") != "capabilities"))
             return
         m = re.match(r"^/v1/sessions/([^/]+)/context$", self.path)
         if m:

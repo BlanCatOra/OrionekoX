@@ -84,6 +84,7 @@ void main() {
           ? <String, dynamic>{}
           : jsonDecode(raw) as Map<String, dynamic>;
       if (path == '/v1/health') {
+        expect(request.headers.value('X-Ox-Health-Probe'), 'capabilities');
         healthCount++;
         healthReached?.complete();
         await releaseHealth?.future;

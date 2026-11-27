@@ -225,6 +225,13 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config, {
     OxHarnessCall? call,
     void Function(String)? onConnection,
+  }) => _readHealth(config, probeStartup: true, call: call, onConnection: onConnection);
+
+  Future<OxHarnessHealthResult> _readHealth(
+    OxHarnessConnectionConfig config, {
+    required bool probeStartup,
+    OxHarnessCall? call,
+    void Function(String)? onConnection,
   }) async {
     if (!config.isConfigured) {
       return OxHarnessHealthResult(
@@ -241,7 +248,10 @@ class OxHarnessTransport {
         '/v1/health',
         'GET',
         healthReadTimeout,
-        headers: {'X-Ox-Health-Harness': Uri.encodeComponent(config.harness)},
+        headers: {
+          'X-Ox-Health-Harness': Uri.encodeComponent(config.harness),
+          if (!probeStartup) 'X-Ox-Health-Probe': 'capabilities',
+        },
         call: call,
         followRedirects: call == null,
         onConnection: onConnection,
@@ -291,6 +301,25 @@ class OxHarnessTransport {
       }
       final found = handshake['found'] == true;
       final binaryVersion = handshake['version']?.toString() ?? '';
+      final startup = handshake['startup'];
+      final startupState = startup is Map ? startup['state'] : null;
+      if (startup is Map && startupState == 'failed') {
+        final code = startup['exitCode'];
+        final detail = switch (startup['reason']) {
+          'timeout' => '版本检查超时，请在主机终端确认 CLI 能正常启动。',
+          'not_executable' => '当前文件无法执行，请检查执行权限。',
+          'cannot_start' => '无法启动，请检查安装包架构及所需的解释器或运行库。',
+          'signal' when startup['signal'] is int =>
+            '启动时被信号 ${startup['signal']} 终止，请在主机终端检查安装。',
+          'exit' when code is int => '启动时退出（退出码 $code），请在主机终端检查安装。',
+          _ => '启动失败，请在主机终端检查安装。',
+        };
+        final message = '$label $detail';
+        return OxHarnessHealthResult(
+          ok: false, message: message,
+          capability: OxHarnessCapability.failed(config.harness, message),
+        );
+      }
       if (!found) {
         return OxHarnessHealthResult(
           ok: false,
@@ -310,6 +339,25 @@ class OxHarnessTransport {
           capability: OxHarnessCapability.failed(config.harness, notice),
         );
       }
+      final memoryContext = body['memory_context'] is int && body['memory_context'] == 1;
+      final legacyReady = startup == null &&
+          (binaryVersion.isNotEmpty || config.harness == 'fake');
+      if (startupState != 'ready' && !legacyReady) {
+        final code = startup is Map ? startup['exitCode'] : null;
+        final note = code is int
+            ? '$label 已发现，版本检查返回 $code。可发送一条消息验证。'
+            : '$label 已发现，当前 Host 未报告 CLI 的启动结果。';
+        return OxHarnessHealthResult(
+          ok: false,
+          message: note,
+          capability: OxHarnessCapability(
+            harness: config.harness,
+            state: OxHarnessCapabilityState.discovered,
+            memoryContext: memoryContext,
+            discoveryNote: note,
+          ),
+        );
+      }
       final transport = requested ? 'acp' : handshake['transport']?.toString() ?? '';
       final suffix = <String>[
         if (binaryVersion.isNotEmpty) binaryVersion else '已安装',
@@ -322,8 +370,7 @@ class OxHarnessTransport {
           config.harness,
           handshake,
           sessionApprovals: requested,
-          memoryContext:
-              body['memory_context'] is int && body['memory_context'] == 1,
+          memoryContext: memoryContext,
         ),
       );
     } on OxHarnessCancelledException {
@@ -502,8 +549,9 @@ class OxHarnessTransport {
       var memorySupported = false;
       String? memoryConnection;
       if (initialMemory?.enabled ?? false) {
-        final capability = await health(
+        final capability = await _readHealth(
           config,
+          probeStartup: false,
           call: call,
           onConnection: (binding) => memoryConnection = binding,
         );
