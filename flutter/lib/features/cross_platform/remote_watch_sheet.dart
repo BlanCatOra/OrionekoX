@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'remote_harness_agents.dart';
 import 'remote_watch_reader.dart';
 import 'remote_watch_reading.dart';
 
@@ -172,13 +173,7 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
   String? _binding;
   String _notice = '';
   OxRemoteWatchReader? _reader;
-  List<OxAgentSummary> get _agents => widget.providers.agents.where((agent) {
-    final config = widget.providers.resolveHarnessConfig(agent);
-    return widget.providers.agentUsesHarness(agent) &&
-        agent.harness != 'fake' &&
-        !config.usesContainer &&
-        OxAppProviders.harnessEndpointOrigin(config.endpoint) != null;
-  }).toList();
+  List<OxAgentSummary> get _agents => remoteHarnessAgents(widget.providers);
 
   @override
   void initState() {
@@ -267,18 +262,9 @@ class _OxRemoteWatchSheetState extends State<OxRemoteWatchSheet> {
                   else ...[
                     Text('选择与源设备连接同一主机的 Agent', style: t.typography.body),
                     for (final agent in agents)
-                      OxListTile(
-                        title: agent.name,
-                        subtitle: OxAppProviders.harnessEndpointOrigin(
-                          widget.providers.resolveHarnessConfig(agent).endpoint,
-                        ),
-                        leading: Icon(
-                          agent.id == _agent
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_unchecked,
-                        ),
+                      OxRemoteHarnessAgentTile(
+                        agent: agent,
                         selected: agent.id == _agent,
-                        showChevron: false,
                         onTap: () => setState(() {
                           _agent = agent.id;
                           _binding = widget.providers

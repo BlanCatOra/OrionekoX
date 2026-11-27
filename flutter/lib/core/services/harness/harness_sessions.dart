@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 
 import 'harness_continuations.dart';
 import 'harness_digest.dart';
+import 'harness_terminal.dart';
 import 'harness_types.dart';
 
 /// 一条对话的桥接游标记录。
@@ -29,6 +30,13 @@ class OxHarnessConversation {
 
   /// 当前桥接与原生会话已经确认的电脑终端轮次序号。
   int continuationAfter = 0;
+
+  String terminalAgent = '', terminalConnection = '', terminalReceipt = '';
+
+  bool hasTerminalSettings(OxHarnessConnectionConfig config, String? agentId) =>
+      terminalReceipt.isNotEmpty && terminalAgent.isNotEmpty && terminalAgent == agentId &&
+      terminalConnection == config.memoryBinding && nativeSession.isNotEmpty && bridge.isNotEmpty &&
+      owner == OxHarnessTerminalPreview.ownerFor(config, bridge);
 
   /// 已发送 system 提示的摘要，用于判断是否需要补发上下文更新。
   String systemHash = '';
@@ -60,6 +68,8 @@ class OxHarnessConversation {
         'binding': binding,
         'bridge': bridge,
         'native': nativeSession,
+        if (terminalReceipt.isNotEmpty)
+          'terminal_settings': {'agent': terminalAgent, 'connection': terminalConnection, 'receipt': terminalReceipt},
         if (continuationAfter > 0)
           'continuation': {'bridge': bridge, 'native': nativeSession, 'after': continuationAfter},
         'system': systemHash,
@@ -90,6 +100,12 @@ class OxHarnessConversation {
     final conversation = OxHarnessConversation(owner: owner, binding: binding);
     conversation.bridge = (data['bridge'] as String?) ?? '';
     conversation.nativeSession = (data['native'] as String?) ?? '';
+    final terminal = data['terminal_settings'];
+    if (terminal is Map && terminal['agent'] is String && terminal['connection'] is String && terminal['receipt'] is String) {
+      conversation.terminalAgent = terminal['agent'] as String;
+      conversation.terminalConnection = terminal['connection'] as String;
+      conversation.terminalReceipt = terminal['receipt'] as String;
+    }
     final cursor = data['continuation'];
     if (cursor != null) {
       if (cursor is! Map) {
@@ -217,6 +233,21 @@ class OxHarnessConversation {
           }
         }
       }
+    }
+    if (OxHarnessTerminalPreview.isTerminalOwner(owner)) {
+      if (changed || (pending?['generated'] as String? ?? '').isNotEmpty ||
+          terminalReceipt.isEmpty || bridge.isEmpty || nativeSession.isEmpty) {
+        throw OxHarnessException('本地记录与原电脑会话不一致。请核对历史或另开对话。');
+      }
+      final previousRows = pending?['rows'];
+      if (acknowledged.containsKey(userId) || (previousRows is Map && previousRows.containsKey(userId)) ||
+          pendingUser == userId || userRow.continuationBridge.isNotEmpty) {
+        throw OxHarnessException('这条输入已经交给电脑会话。请发送新的消息。');
+      }
+      inputRows = [userId];
+      turnMemory = const [];
+      pending = {'attempt': _newAttemptId(), 'user': userId, 'rows': current, 'system': '', 'system_revision': ''};
+      return userRow.content;
     }
     final nextSystem = OxHarnessDigest.sha256Hex(system);
     final nextRevision = systemTemplate == null
@@ -346,6 +377,7 @@ class OxHarnessConversation {
 
 /// 会话记录的读写接口。
 abstract class OxHarnessConversationStore {
+  Stream<OxHarnessConversation> terminalCandidates(String owner, String bridge);
   /// 读取一条记录；不存在时返回空记录。
   Future<OxHarnessConversation> read(String owner, String binding);
 
@@ -364,6 +396,30 @@ class OxHarnessFileConversationStore implements OxHarnessConversationStore {
   final Directory rootDirectory;
 
   static const int _maxRecordBytes = 4 * 1024 * 1024;
+
+  @override
+  Stream<OxHarnessConversation> terminalCandidates(String owner, String bridge) async* {
+    if (!await rootDirectory.exists()) return;
+    final digest = RegExp(r'^[0-9a-f]{64}$');
+    await for (final dir in rootDirectory.list(followLinks: false)) {
+      if (dir is! Directory) continue;
+      final name = dir.uri.pathSegments.where((p) => p.isNotEmpty).last;
+      if (!digest.hasMatch(name)) continue;
+      await for (final file in dir.list(followLinks: false)) {
+        if (file is! File || !file.path.endsWith('.json')) continue;
+        final binding = file.uri.pathSegments.last.replaceFirst(RegExp(r'\.json$'), '');
+        if (!digest.hasMatch(binding)) continue;
+        if (await file.length() > _maxRecordBytes) throw OxHarnessException('本机会话记录过大，无法确认归属。');
+        final data = jsonDecode(await file.readAsString());
+        if (data is! Map || (data['owner'] != owner && data['bridge'] != bridge)) continue;
+        final id = data['owner'];
+        if (id is! String || OxHarnessDigest.sha256Hex(id) != name) {
+          throw OxHarnessException('本机会话记录归属无效。');
+        }
+        yield OxHarnessConversation.fromJson(Map<String, dynamic>.from(data), owner: id, binding: binding);
+      }
+    }
+  }
 
   @override
   Future<OxHarnessConversation> read(String owner, String binding) async {
@@ -463,6 +519,15 @@ class OxHarnessMemoryConversationStore implements OxHarnessConversationStore {
       <String, Map<String, dynamic>>{};
 
   @override
+  Stream<OxHarnessConversation> terminalCandidates(String owner, String bridge) async* {
+    for (final data in _records.values.toList()) {
+      if (data['owner'] == owner || data['bridge'] == bridge) {
+        yield await read(data['owner'] as String, data['binding'] as String);
+      }
+    }
+  }
+
+  @override
   Future<OxHarnessConversation> read(String owner, String binding) async {
     final raw = _records['$owner\u0000$binding'];
     if (raw == null) {
@@ -505,19 +570,22 @@ class OxHarnessSessions {
     final file = store is OxHarnessFileConversationStore
         ? store._fileFor(owner, config.binding)
         : null;
+    return _locked(file, '$owner\u0000${config.binding}', () async => action(await store.read(owner, config.binding)));
+  }
+
+  Future<T> _locked<T>(File? file, String key, Future<T> Function() action) {
+    final store = _store;
     final locks = file == null ? (_storeLocks[store] ??= {}) : _fileLocks;
-    final key = file?.absolute.path ?? '$owner\u0000${config.binding}';
+    key = file?.absolute.path ?? key;
     final previous = locks[key] ?? Future<void>.value();
     final completer = Completer<void>();
     locks[key] = completer.future;
     return previous.then((_) async {
       try {
-        Future<T> update() async =>
-            action(await store.read(owner, config.binding));
         if (store is OxHarnessFileConversationStore && file != null) {
-          return await store._lockRecord(file, update);
+          return await store._lockRecord(file, action);
         }
-        return await update();
+        return await action();
       } finally {
         completer.complete();
         if (identical(locks[key], completer.future)) {
@@ -525,6 +593,71 @@ class OxHarnessSessions {
         }
       }
     });
+  }
+
+  static final _activeTerminalFiles = <String, int>{};
+  static final _activeTerminalStores = Expando<Map<String, int>>();
+
+  (Map<String, int>, String) _terminalActivity(String owner) {
+    final store = _store;
+    if (store is OxHarnessFileConversationStore) {
+      return (_activeTerminalFiles, '${store.rootDirectory.absolute.path}\u0000$owner');
+    }
+    return (_activeTerminalStores[store] ??= {}, owner);
+  }
+
+  void trackTerminal(String owner, OxHarnessTurnHandle handle) {
+    if (!OxHarnessTerminalPreview.isTerminalOwner(owner)) return;
+    final (active, key) = _terminalActivity(owner);
+    active[key] = (active[key] ?? 0) + 1;
+    unawaited(handle.done.whenComplete(() {
+      if (active[key] == 1) {
+        active.remove(key);
+      } else {
+        active[key] = active[key]! - 1;
+      }
+    }));
+  }
+
+  Future<void> bindTerminal(OxHarnessConnectionConfig config, OxHarnessTerminalPreview preview, {
+    required bool Function() stillEmpty,
+  }) {
+    final owner = preview.suggestedOwner, store = _store;
+    final lock = store is OxHarnessFileConversationStore
+        ? File('${store._fileFor(owner, config.binding).parent.path}/terminal-owner')
+        : null;
+    return _locked(lock, 'terminal-owner:$owner', () => _withRecord(owner, config, (record) async {
+      await for (final candidate in store.terminalCandidates(owner, preview.bridge)) {
+        if (candidate.owner != owner && candidate.bridge == preview.bridge &&
+            candidate.nativeSession == preview.nativeSession) {
+          throw OxHarnessTerminalConflict(candidate.owner);
+        }
+        if (candidate.owner == owner && candidate.binding != config.binding) {
+          throw OxHarnessTerminalConflict(owner);
+        }
+      }
+      final (active, key) = _terminalActivity(owner);
+      if (!stillEmpty() || active.containsKey(key)) throw OxHarnessTerminalConflict(owner);
+      if (record.bridge.isNotEmpty || record.nativeSession.isNotEmpty || record.pending != null ||
+          record.previous.isNotEmpty || record.acknowledged.isNotEmpty || record.terminalReceipt.isNotEmpty) {
+        if (!record.hasTerminalSettings(config, preview.agentId) || record.bridge != preview.bridge ||
+            record.nativeSession != preview.nativeSession || record.terminalReceipt != preview.settings.receipt ||
+            (record.pending != null && preview.settings.info.terminalSettings?['busy'] != false)) {
+          throw OxHarnessTerminalConflict(owner);
+        }
+      }
+      final bound = OxHarnessConversation(owner: owner, binding: config.binding)
+        ..bridge = preview.bridge
+        ..nativeSession = preview.nativeSession
+        ..terminalAgent = preview.agentId
+        ..terminalConnection = config.memoryBinding
+        ..terminalReceipt = preview.settings.receipt;
+      await store.write(bound);
+      if (!stillEmpty()) {
+        await store.write(record);
+        throw OxHarnessException('目标对话已改变，请重新预览。');
+      }
+    }));
   }
 
   /// 读取游标。
@@ -733,6 +866,9 @@ class OxHarnessSessions {
       if (conversation.bridge != bridge ||
           conversation.nativeSession == nativeSession) {
         return null;
+      }
+      if (OxHarnessTerminalPreview.isTerminalOwner(owner)) {
+        throw OxHarnessException('原生会话已改变，请在电脑上核对。');
       }
       conversation.continuationAfter = 0;
       conversation.nativeSession = nativeSession;

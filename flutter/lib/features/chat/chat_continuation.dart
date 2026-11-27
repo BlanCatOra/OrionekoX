@@ -43,6 +43,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     if (_disposed || pv == null || sessions.isEmpty) return null;
     final session = activeSession;
     if (pv.currentAgentId != session.agentId) return null;
+    if (session.usesDesktopSettings) return _terminalTarget(session);
     final agent = pv.activeAgentById(session.agentId);
     if (agent == null ||
         !pv.agentUsesHarness(agent) ||
@@ -153,91 +154,101 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
     _desktopSaving = true;
     try {
-      final list = _sessionMessages[target.owner]!;
-      final previousKey = session._desktopReceipt;
-      final previousSeq = session._desktopThrough;
-      final seenThrough = previousKey == key ? previousSeq : 0;
-      if (seenThrough > page.nextAfter) return 0;
-      final ids = {for (final row in list) row.id};
-      final added = <OxChatMessage>[];
-      final digests = <String, String>{};
-      int count = 0;
-      for (final turn in page.turns) {
-        if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
-        final prefix =
-            'desktop_${OxHarnessDigest.sha256Hex(jsonEncode([key, turn.turnId]))}';
-        var addedTurn = false;
-        for (final user in [true, false]) {
-          final text = user ? turn.userText : turn.assistantText;
-          if (text.trim().isEmpty) continue;
-          final role = user ? 'user' : 'assistant';
-          final id = '${prefix}_$role';
-          final digest = OxHarnessHistoryRow(
-            id: id,
-            role: role,
-            content: text,
-          ).digest;
-          digests[id] = digest;
-          if (ids.contains(id) || turn.seq <= seenThrough) continue;
-          final at = user ? turn.createdAtMs : turn.finishedAtMs!;
-          final date = DateTime.fromMillisecondsSinceEpoch(at);
-          final label =
-              '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-          final message =
-              OxChatMessage(
-                  id: id,
-                  isUser: user,
-                  text: text,
-                  rawMarkdown: text,
-                  createdAtMs: at,
-                  timestampLabel: label,
-                  turnId: '${prefix}_user',
-                  backend: target.harness,
-                  nativeSession: target.native,
-                  remoteOrigin: OxAppProviders.harnessEndpointOrigin(
-                    target.endpoint,
-                  )!,
-                  fromTranscript: true,
-                  transcriptAuthor: user ? '电脑终端' : null,
-                )
-                .._desktopSource = (
-                  owner: target.owner,
-                  binding: target.binding,
-                  bridge: page.bridge,
-                  digest: digest,
-                );
-          added.add(message);
-          ids.add(id);
-          addedTurn = true;
-        }
-        if (addedTurn) count++;
-      }
-      for (final row in added) {
-        final later = list.indexWhere(
-          (old) => old.createdAtMs ~/ 1000 > row.createdAtMs ~/ 1000,
-        );
-        list.insert(later < 0 ? list.length : later, row);
-      }
-      session._desktopReceipt = key;
-      session._desktopThrough = page.nextAfter > seenThrough
-          ? page.nextAfter
-          : seenThrough;
-      if (!_persistSafely()) {
-        list.removeWhere(added.toSet().contains);
-        session._desktopReceipt = previousKey;
-        session._desktopThrough = previousSeq;
-        throw OxHarnessException('无法保存电脑消息，请重试。');
-      }
-      await _harnessService.acknowledgeContinuations(
-        config,
-        target.owner,
-        page: page,
-        rows: digests,
-      );
-      return count;
+      return await _writeDesktopPage(target, config, page, session);
     } finally {
       _desktopSaving = false;
       _notifySafely();
     }
+  }
+
+  Future<int> _writeDesktopPage(
+    OxDesktopTarget target,
+    OxHarnessConnectionConfig config,
+    OxHarnessContinuationPage page,
+    OxChatSessionMeta session,
+  ) async {
+    final key = '${_desktopKey(target)}/${page.bridge}';
+    final list = _sessionMessages[target.owner]!;
+    final previousKey = session._desktopReceipt;
+    final previousSeq = session._desktopThrough;
+    final seenThrough = previousKey == key ? previousSeq : 0;
+    if (seenThrough > page.nextAfter) return 0;
+    final ids = {for (final row in list) row.id};
+    final added = <OxChatMessage>[];
+    final digests = <String, String>{};
+    int count = 0;
+    for (final turn in page.turns) {
+      if (turn.status != 'completed' || turn.seq > page.nextAfter) continue;
+      final prefix =
+          'desktop_${OxHarnessDigest.sha256Hex(jsonEncode([key, turn.turnId]))}';
+      var addedTurn = false;
+      for (final user in [true, false]) {
+        final text = user ? turn.userText : turn.assistantText;
+        if (text.trim().isEmpty) continue;
+        final role = user ? 'user' : 'assistant';
+        final id = '${prefix}_$role';
+        final digest = OxHarnessHistoryRow(
+          id: id,
+          role: role,
+          content: text,
+        ).digest;
+        digests[id] = digest;
+        if (ids.contains(id) || turn.seq <= seenThrough) continue;
+        final at = user ? turn.createdAtMs : turn.finishedAtMs!;
+        final date = DateTime.fromMillisecondsSinceEpoch(at);
+        final label =
+            '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+        final message =
+            OxChatMessage(
+                id: id,
+                isUser: user,
+                text: text,
+                rawMarkdown: text,
+                createdAtMs: at,
+                timestampLabel: label,
+                turnId: '${prefix}_user',
+                backend: target.harness,
+                nativeSession: target.native,
+                remoteOrigin: OxAppProviders.harnessEndpointOrigin(
+                  target.endpoint,
+                )!,
+                fromTranscript: true,
+                transcriptAuthor: user ? '电脑终端' : null,
+              )
+              .._desktopSource = (
+                owner: target.owner,
+                binding: target.binding,
+                bridge: page.bridge,
+                digest: digest,
+              );
+        added.add(message);
+        ids.add(id);
+        addedTurn = true;
+      }
+      if (addedTurn) count++;
+    }
+    for (final row in added) {
+      final later = list.indexWhere(
+        (old) => old.createdAtMs ~/ 1000 > row.createdAtMs ~/ 1000,
+      );
+      list.insert(later < 0 ? list.length : later, row);
+    }
+    session._desktopReceipt = key;
+    session._desktopThrough = page.nextAfter > seenThrough
+        ? page.nextAfter
+        : seenThrough;
+    if (!_persistSafely()) {
+      list.removeWhere(added.toSet().contains);
+      session._desktopReceipt = previousKey;
+      session._desktopThrough = previousSeq;
+      throw OxHarnessException('无法保存电脑消息，请重试。');
+    }
+    await _harnessService.acknowledgeContinuations(
+      config,
+      target.owner,
+      page: page,
+      rows: digests,
+    );
+    return count;
   }
 }

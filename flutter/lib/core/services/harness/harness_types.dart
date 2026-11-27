@@ -557,6 +557,8 @@ class OxHarnessSessionInfo {
     this.model = '',
     this.agent = '',
     this.turnCount = 0,
+    this.terminalSync,
+    this.terminalSettings,
   });
 
   /// 桥接侧会话标识，形如 `oxs_<16位十六进制>`。
@@ -570,6 +572,8 @@ class OxHarnessSessionInfo {
   final String model;
   final String agent;
   final int turnCount;
+  final bool? terminalSync;
+  final Map<String, dynamic>? terminalSettings;
 
   factory OxHarnessSessionInfo.fromJson(Map<String, dynamic> json) {
     return OxHarnessSessionInfo(
@@ -580,6 +584,10 @@ class OxHarnessSessionInfo {
       model: (json['model'] as String?) ?? '',
       agent: (json['agent'] as String?) ?? '',
       turnCount: (json['turn_count'] as num?)?.toInt() ?? 0,
+      terminalSync: json['terminal_sync'] is bool ? json['terminal_sync'] as bool : null,
+      terminalSettings: json['terminal_settings'] is Map
+          ? Map<String, dynamic>.from(json['terminal_settings'] as Map)
+          : null,
     );
   }
 }
@@ -689,7 +697,11 @@ class OxHarnessTurnCallbacks {
     this.onToolCall,
     this.onToolResult,
     this.provideMemory,
+    this.terminalAgentId,
   });
+
+  /// 接入的电脑会话在发送时核对当前实际归属。
+  final String? Function()? terminalAgentId;
 
   /// 文本增量。
   final void Function(String piece)? onText;

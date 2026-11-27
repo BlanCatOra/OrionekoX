@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 
 import 'remote_watch_sheet.dart';
+import 'terminal_conversation_sheet.dart';
 
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -14,12 +15,14 @@ class OxRemoteConversations extends StatefulWidget {
     super.key,
     required this.runtime,
     required this.onOpen,
+    this.onOpenSession,
     this.providers,
   });
 
   final OxChatRuntimeController? runtime;
   final OxAppProviders? providers;
   final ValueChanged<OxChatTaskRef>? onOpen;
+  final ValueChanged<String>? onOpenSession;
 
   @override
   State<OxRemoteConversations> createState() => _OxRemoteConversationsState();
@@ -40,6 +43,18 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     if (oldWidget.runtime != widget.runtime) {
       widget.runtime?.recoverRemoteOrigins();
     }
+  }
+
+  Future<void> _connectTerminal(
+    OxAppProviders providers,
+    OxChatRuntimeController runtime,
+  ) async {
+    final id = await showTerminalConversation(context, providers, runtime);
+    if (!mounted || id == null || ModalRoute.isCurrentOf(context) == false ||
+        widget.runtime != runtime || !runtime.sessions.any((s) => s.id == id)) {
+      return;
+    }
+    widget.onOpenSession?.call(id);
   }
 
   @override
@@ -66,6 +81,14 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (providers != null) ...[
+              if (widget.onOpenSession != null) ...[
+                OxButton(
+                  label: '从电脑终端接入',
+                  icon: Icons.terminal_rounded,
+                  onPressed: () => _connectTerminal(providers, runtime),
+                ),
+                SizedBox(height: tokens.spacing.sm),
+              ],
               OxButton(
                 label: '输入观看码',
                 icon: Icons.visibility_outlined,

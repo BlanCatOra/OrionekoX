@@ -2937,7 +2937,14 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           return OxPageScaffold(
             title: '远程会话',
             onBack: widget.router.pop,
-            children: [OxRemoteConversations(runtime: _chatRuntime, providers: widget.providers, onOpen: _showReplyTask)],
+            children: [
+              OxRemoteConversations(
+                runtime: _chatRuntime,
+                providers: widget.providers,
+                onOpen: _showReplyTask,
+                onOpenSession: _selectChatSession,
+              ),
+            ],
           );
         }
         if (entry.params['v4'] == 'devices') {
@@ -2963,6 +2970,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
           providers: widget.providers,
           chatRuntime: _chatRuntime,
           onOpenConversation: _showReplyTask,
+          onOpenSession: _selectChatSession,
           discovery: OxDeviceDiscoveryService(),
         );
       case OxSubRouteId.diagnostics:

@@ -639,6 +639,29 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 self.assertTrue(cold.opencode_uses_acp(legacy))
                 self.assertTrue(cold.opencode_uses_acp(selected))
 
+    def test_opencode_uses_session_workdir_for_new_and_resumed_turns(self):
+        script = """
+import json, os, sys
+from pathlib import Path
+directory = Path.cwd()
+body = [str(directory), os.environ.get("PWD"), "--session" in sys.argv]
+print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
+                  "part": {"text": json.dumps(body)}}))
+"""
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as root, \
+                self.executable_fixture("opencode-workdir", script), \
+                mock.patch.dict(os.environ, {"PWD": root}):
+            projects = [Path(root, "project A"), Path(root, "project B")]
+            for path in projects:
+                path.mkdir()
+            sessions = [self.create("opencode", cwd=str(path)) for path in projects]
+            for i, resumed in [(0, False), (1, False), (0, True)]:
+                events = self.turn(sessions[i]["session_id"], "Working directory")
+                result = next(event for event in events if event["type"] == "done")
+                self.assertEqual(json.loads(result["text"]),
+                                 [str(projects[i]), str(projects[i]), resumed])
+            self.assertEqual(os.environ["PWD"], root)
+
     def test_opencode_health_reports_selected_transport_and_permissions(self):
         for enabled, transport in ((False, "run-session"), (True, "acp")):
             with mock.patch.object(self.bridge.args, "opencode_acp", enabled), \
@@ -683,6 +706,45 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
             self.assertIn("--harness", piped.stderr)
             inventory.assert_called_once_with()
         self.assertEqual(before, set(self.bridge.registry.sessions))
+
+    def test_terminal_receiver_requires_original_mark_native_and_settings(self):
+        ordinary = self.create()
+        self.assertIs(ordinary["terminal_sync"], False)
+        self.assertNotIn("terminal_settings", ordinary)
+        old = self.bridge.registry.get(ordinary["session_id"]).to_json()
+        old.pop("terminal_sync")
+        self.assertNotIn("terminal_sync", self.bridge.session_info(bridge.Session.from_json(old)))
+        created = self.create(terminal_sync=True)
+        sid = created["session_id"]
+        route = "/v1/sessions/" + sid
+        self.assertFalse(created["terminal_settings"]["ready"])
+        self.turn(sid, "initial message")
+        info = self.request("GET", route)[1]["session"]
+        settings = info["terminal_settings"]
+        self.assertTrue(settings["ready"] and settings["default_cwd"] and settings["system_empty"])
+        self.assertFalse(settings["interactive_permissions"])
+        self.assertNotIn("system", info)
+        recovered = bridge.Session.from_json(self.bridge.registry.get(sid).to_json())
+        self.assertEqual(self.bridge.session_info(recovered)["terminal_settings"]["receipt"], settings["receipt"])
+        common = {"text": "current message", "resume_event_stream": True, "terminal_receipt": settings["receipt"]}
+        for changes in ({"terminal_receipt": "0" * 64}, {"interactive_permissions": True},
+                        {"memory_context": {"records": ["private"]}}, {"history_attachments": ["old"]}):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.request("POST", route + "/turns", {**common, **changes}, raw=True)
+            self.assertEqual(error.exception.code, 409)
+            error.exception.close()
+        for method, suffix, body, headers in (
+                ("POST", "/compact", {"terminal_receipt": "different"}, {}),
+                ("PUT", "/attachments/" + "0" * 64, {}, {"X-Ox-Terminal-Receipt": "different"})):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.request(method, route + suffix, body, headers=headers)
+            self.assertEqual(error.exception.code, 409)
+            error.exception.close()
+        self.assertEqual(self.request("GET", route)[1]["session"]["turn_count"], 1)
+        code, raw = self.request("POST", route + "/turns", common, raw=True)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw.splitlines()[-1])["native_session"], info["native_session"])
+        self.assertEqual(self.request("GET", route)[1]["session"]["turn_count"], 2)
 
     def test_only_explicit_terminal_continuations_enter_history(self):
         sid = self.create()["session_id"]

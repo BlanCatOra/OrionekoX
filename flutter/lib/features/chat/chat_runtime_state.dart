@@ -27,6 +27,7 @@ export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' s
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_continuation.dart';
+part 'chat_terminal_adoption.dart';
 
 enum OxApprovalStatus { pending, approved, rejected, timeout }
 
@@ -504,6 +505,10 @@ class OxChatSessionMeta {
   String desktopPetId;
   final String transcriptDigest;
   _ReplyFork? _fork;
+  _TerminalLink? _terminalLink;
+  bool get usesDesktopSettings => OxHarnessTerminalPreview.isTerminalOwner(id);
+  String get desktopModel => _terminalLink?.model ?? '';
+  String get desktopDirectory => _terminalLink?.cwd ?? '';
   String _desktopSync = '';
   String _desktopReceipt = '';
   int _desktopThrough = 0;
@@ -519,6 +524,7 @@ class OxChatSessionMeta {
     if (desktopPetId.isNotEmpty) 'desktopPetId': desktopPetId,
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
     if (_fork != null) 'replyFork': _fork!.toJson(),
+    if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
     if (_desktopSync.isNotEmpty) 'desktopSync': _desktopSync,
     if (_desktopReceipt.isNotEmpty) 'desktopReceipt': [_desktopReceipt, _desktopThrough],
   };
@@ -537,6 +543,7 @@ class OxChatSessionMeta {
           ? json['memoryBinding'] as String
           : '',
     ).._fork = _ReplyFork.read(json['replyFork']);
+    if (meta.usesDesktopSettings) meta._terminalLink = _TerminalLink.read(json['terminalSession']);
     if (json['desktopSync'] case final String key) meta._desktopSync = key;
     if (json['desktopReceipt'] case [final String key, final int seq] when seq > 0) {
       meta._desktopReceipt = key;
@@ -1131,7 +1138,14 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   OxStreamPhase phase = OxStreamPhase.idle;
-  String activeSessionId = 's_main';
+  String _selectedSession = 's_main';
+  int _sessionSelectionRevision = 0;
+  String get activeSessionId => _selectedSession;
+  set activeSessionId(String value) {
+    if (value == _selectedSession) return;
+    _selectedSession = value;
+    _sessionSelectionRevision++;
+  }
   String? streamingSessionId;
   OxChatTaskRef? get runningNotificationTask {
     final reply = _harnessReply ?? _streamingTarget;
@@ -1704,6 +1718,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   ({String model, String harness}) get _activeExecutionIdentity {
     final providers = _appProviders;
     final session = activeSession;
+    if (session.usesDesktopSettings) {
+      return (model: session.desktopModel, harness: session._terminalLink?.harness ?? '');
+    }
     if (providers == null) return (model: session.modelOverride, harness: '');
     final agent = providers.resolveAgent(session.agentId);
     if (providers.agentUsesHarness(agent)) {
@@ -1929,6 +1946,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void updateActiveSessionBinding({String? agentId, String? modelOverride}) {
     final session = activeSession;
+    if (session.usesDesktopSettings) return;
     if (modelOverride != null) {
       session.modelOverride = modelOverride.trim();
     }
@@ -1956,7 +1974,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   bool updateSessionMemoryScope(String sessionId, OxHarnessMemoryScope scope) {
     final session = sessions.where((item) => item.id == sessionId).firstOrNull;
-    if (session == null) return false;
+    if (session == null || session.usesDesktopSettings) return false;
     String binding = '';
     if (scope != OxHarnessMemoryScope.off) {
       final providers = _appProviders;
@@ -1987,7 +2005,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   OxHarnessMemoryScope effectiveMemoryScope(OxChatSessionMeta session) {
     final providers = _appProviders;
-    if (providers == null || session.memoryBinding.isEmpty) {
+    if (session.usesDesktopSettings || providers == null || session.memoryBinding.isEmpty) {
       return OxHarnessMemoryScope.off;
     }
     final agent = providers.resolveAgent(session.agentId);
@@ -2080,7 +2098,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _pendingApprovals.clear();
     final removed = sessions.length;
-    final keepId = sessions.isEmpty ? '' : sessions.first.id;
+    final keepId = sessions.where((s) => !s.usesDesktopSettings).firstOrNull?.id ?? '';
     sessions.clear();
     _sessionMessages.clear();
     _drafts.clear();
@@ -2106,6 +2124,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void sendStreaming(String prompt) {
+    if (activeSession.usesDesktopSettings) return;
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
     final list = _sessionMessages.putIfAbsent(
@@ -2309,6 +2328,12 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
+    if (session.usesDesktopSettings && (_terminalTarget(session) == null ||
+        inputSource.isBackground || activeSessionId != session.id)) {
+      _setSessionError(session.id, '请通过接入时的 Agent 和 Host 在电脑会话中发送。');
+      _notifySafely();
+      return false;
+    }
     // 并发语义必须在后端分流之前统一校验：API 与 Harness 走同一套
     // 所有权规则，避免只保护其中一条分支。
     if (_activeOperationToken != null) {
@@ -2601,18 +2626,19 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originSessionId = originSession.id;
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
-    final bookConversation = _bookConversation(
+    final adopted = originSession.usesDesktopSettings;
+    final bookConversation = adopted ? const <String>[] : _bookConversation(
       agent,
       originSession,
       inputSource,
       suppliedCaption ? prompt : '',
       retry: retry,
     );
-    final renderPrompt = providersState.captureTurnPrompt(
+    final renderPrompt = adopted ? null : providersState.captureTurnPrompt(
       agent,
       characterBookConversation: bookConversation,
     );
-    final renderTemplate = providersState.captureTurnPrompt(
+    final renderTemplate = adopted ? null : providersState.captureTurnPrompt(
       agent,
       keepDateVariable: true,
       characterBookConversation: bookConversation,
@@ -2912,7 +2938,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     final current = providersState.activeAgentById(originAgentId);
-    if (current == null || originSession.agentId != current.id) {
+    if (current == null || originSession.agentId != current.id ||
+        (adopted && _terminalTarget(originSession)?.binding != config.memoryBinding)) {
       _abortOperation(
         operation: operation,
         reqToken: reqToken,
@@ -2923,19 +2950,19 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return false;
     }
-    final plan = renderPrompt(current, inputSource.name, const []);
-    reply.characterBookSources = plan.characterBookSources;
+    final plan = renderPrompt?.call(current, inputSource.name, const []);
+    reply.characterBookSources = plan?.characterBookSources ?? [];
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
       userId: userMessage.id,
       rows: rows,
-      system: plan.hostText,
-      systemTemplate: renderTemplate(
+      system: plan?.hostText ?? '',
+      systemTemplate: renderTemplate?.call(
         current,
         inputSource.name,
         const [],
-      ).hostText,
+      ).hostText ?? '',
       attachments: attachments,
       callbacks: _harnessCallbacks(
         originSessionId,
@@ -2943,7 +2970,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         config,
         reqToken,
         reply,
-        readMemory: readMemory,
+        readMemory: adopted ? null : readMemory,
       ),
     );
     _watchHarnessCall(handle);
@@ -3004,6 +3031,12 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     return OxHarnessTurnCallbacks(
       provideMemory: readMemory,
+      terminalAgentId: () {
+        if (!isCurrent()) return null;
+        final session = sessions.where((s) => s.id == originSessionId).firstOrNull;
+        if (session == null || _terminalTarget(session)?.binding != config.memoryBinding) return null;
+        return session.agentId;
+      },
       onReplayConfirmed: (bridge, turn, attempt, connection) {
         if (!isCurrent()) return;
         final replay = OxHarnessReplay(
@@ -3294,7 +3327,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     final config = providers.resolveHarnessConfig(agent);
-    return config.isConfigured &&
+    return (!session!.usesDesktopSettings ||
+            (_terminalTarget(session) != null && session._terminalLink?.bridge == replay.bridge)) &&
+        config.isConfigured &&
         !config.usesContainer &&
         config.memoryBinding == replay.connection;
   }
@@ -3579,6 +3614,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   ({bool ok, String message, int removedCount}) compactLocalSessionHistory({
     int? keepRecent,
   }) {
+    if (activeSession.usesDesktopSettings) {
+      return (ok: false, message: '请在电脑会话中使用 Harness 压缩。', removedCount: 0);
+    }
     final effectiveKeep =
         (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
     if (_activeOperationToken != null) {
@@ -3670,6 +3708,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   Future<String> runHarnessCompact() async {
     final providersState = _appProviders;
     if (providersState == null) return '全局状态容器未初始化';
+    if (activeSession.usesDesktopSettings && _terminalTarget(activeSession) == null) {
+      return '请恢复接入电脑会话时的 Agent 和 Host 配置。';
+    }
     // 发送进行中不允许压缩（含准备阶段）。
     if (_desktopSaving) return '正在保存电脑消息，请稍后压缩';
     if (_activeOperationToken != null) return '本轮仍在进行，请等待结束或先停止';
@@ -3909,6 +3950,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
     final originSession = target ?? activeSession;
+    if (originSession.usesDesktopSettings) {
+      _setSessionError(originSession.id, '电脑会话通过原 Harness 发送。');
+      _notifySafely();
+      return;
+    }
     if (inputSource == OxChatInputSource.desktopPet &&
         pet?._ownsSession(originSession) != true) {
       return;

@@ -61,10 +61,11 @@ class _RemoteTask {
 }
 
 class CrossPlatformPage extends StatefulWidget {
-  const CrossPlatformPage({super.key, this.providers, this.discovery, this.chatRuntime, this.onOpenConversation});
+  const CrossPlatformPage({super.key, this.providers, this.discovery, this.chatRuntime, this.onOpenConversation, this.onOpenSession});
 
   final OxChatRuntimeController? chatRuntime;
   final ValueChanged<OxChatTaskRef>? onOpenConversation;
+  final ValueChanged<String>? onOpenSession;
 
   /// 共享状态；传入后读真实配对记录。
   final OxAppProviders? providers;
@@ -331,7 +332,12 @@ class _CrossPlatformPageState extends State<CrossPlatformPage> {
         );
       case _CrossTab.remoteSessions:
         if (_demoMode) return _buildRemoteTab(t);
-        return OxRemoteConversations(runtime: widget.chatRuntime, providers: widget.providers, onOpen: widget.onOpenConversation);
+        return OxRemoteConversations(
+          runtime: widget.chatRuntime,
+          providers: widget.providers,
+          onOpen: widget.onOpenConversation,
+          onOpenSession: widget.onOpenSession,
+        );
       case _CrossTab.desktopLayout:
         return _buildDesktopShortcutsPanel(t);
     }

@@ -294,6 +294,25 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     }
   }
 
+  Widget _desktopSettings(OxChatSessionMeta session) {
+    final theme = OxThemeScope.of(context);
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('电脑会话', style: theme.typography.sectionTitle),
+          SizedBox(height: theme.spacing.sm),
+          Text(session.desktopModel.isEmpty ? 'CLI 默认模型' : session.desktopModel,
+              style: theme.typography.body),
+          if (session.desktopDirectory.isNotEmpty)
+            SelectableText(session.desktopDirectory, style: theme.typography.mono),
+          SizedBox(height: theme.spacing.sm),
+          Text('工具权限沿用电脑会话', style: theme.typography.bodyMuted),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -307,6 +326,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
     final memorySession = rt?.sessions
         .where((session) => session.id == _sessionId)
         .firstOrNull;
+    final terminal = memorySession?.usesDesktopSettings == true;
     final memoryAgent = memorySession == null
         ? null
         : pv?.resolveAgent(memorySession.agentId);
@@ -342,7 +362,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       final trimmed = _titleCtrl.text.trim();
                       if (trimmed.isEmpty) return;
                       FocusScope.of(context).unfocus();
-                      rt?.renameActiveSession(trimmed);
+                      if (_sessionId != null) rt?.renameSession(_sessionId!, trimmed);
                       OxToast.show(context, '已保存会话名称');
                     },
                   ),
@@ -352,6 +372,8 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
           ),
         ),
         SizedBox(height: sp.md),
+        if (terminal) _desktopSettings(memorySession!),
+        if (!terminal)
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -388,7 +410,8 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             ],
           ),
         ),
-        SizedBox(height: sp.md),
+        if (!terminal) SizedBox(height: sp.md),
+        if (!terminal)
         OxCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,7 +455,7 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
             ],
           ),
         ),
-        if (pv != null) ...[
+        if (!terminal && pv != null) ...[
           SizedBox(height: sp.md),
           OxCard(
             child: Column(
@@ -530,12 +553,12 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                   '当前会话 ${rt.messages.length} 条消息',
                   style: t.typography.sectionTitle,
                 ),
-                SizedBox(height: sp.xs),
-                Text(
+                if (!terminal) SizedBox(height: sp.xs),
+                if (!terminal) Text(
                   '一键导出或保留最近 $keepRecent 条压缩上下文',
                   style: t.typography.bodyMuted,
                 ),
-                if (pv != null) ...[
+                if (!terminal && pv != null) ...[
                   SizedBox(height: sp.sm),
                   Row(
                     children: [
@@ -601,7 +624,10 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       icon: Icons.compress_rounded,
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
-                      onPressed: () {
+                      onPressed: terminal ? () async {
+                        final message = await rt.runHarnessCompact();
+                        if (context.mounted) OxToast.show(context, message);
+                      } : () {
                         final res = rt.compactLocalSessionHistory(
                           keepRecent: keepRecent,
                         );

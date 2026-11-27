@@ -1,0 +1,350 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/cross_platform/remote_conversations.dart';
+
+import '../data_migration/synthetic_keyed_vault.dart';
+
+class _Binding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+void main() {
+  _Binding();
+  const bridge = 'oxs_073d000000000021';
+  const native = 'library-terminal';
+  late HttpServer host;
+  late Directory dir;
+  late OxAppProviders providers;
+  late OxChatRuntimeController chat;
+  late OxAgentSummary reader;
+  late List<String> requests, opened;
+  Completer<void>? waitForPage, pageReached;
+  bool available = true;
+  int completeTurns = 3;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('ox-terminal-picker-');
+    host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    requests = [];
+    opened = [];
+    available = true;
+    completeTurns = 3;
+    waitForPage = null;
+    pageReached = null;
+    final endpoint = 'http://127.0.0.1:${host.port}/library';
+    providers = OxAppProviders(
+      persistence: OxPersistenceService(
+        filePath: '${dir.path}/settings.json',
+        vaultClient: SyntheticKeyedVault(),
+      ),
+      harnessService: OxHarnessService.withRoot(dir),
+    );
+    await providers.restoreFromDiskAsync();
+    chat = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    chat.saveDraft('本机未发送的书目。');
+    chat.flushDraftNow();
+    reader = OxAgentSummary(
+      id: 'reader',
+      name: '书目校对',
+      harness: 'pi',
+      harnessEndpoint: endpoint,
+      harnessToken: 'local-bridge-fixture',
+      harnessCwd: '/catalog',
+      harnessModel: 'local-library',
+    );
+    host.listen((request) async {
+      requests.add('${request.method} ${request.uri}');
+      final res = request.response..headers.contentType = ContentType.json;
+      final path = request.uri.path;
+      if (available &&
+          request.method == 'GET' &&
+          path == '/library/v1/sessions/$bridge') {
+        res.write(
+          jsonEncode({
+            'ok': true,
+            'session': {
+              'session_id': bridge,
+              'native_session': native,
+              'harness': 'pi',
+              'cwd': '/catalog',
+              'model': 'local-library',
+              'agent': '',
+              'turn_count': 4,
+              'terminal_sync': true,
+              'terminal_settings': {
+                'ready': true,
+                'system_empty': true,
+                'default_cwd': true,
+                'transport': 'pi-json',
+                'interactive_permissions': false,
+                'busy': false,
+                'receipt': 'b' * 64,
+              },
+            },
+          }),
+        );
+      } else if (available &&
+          request.method == 'GET' &&
+          path == '/library/v1/sessions/$bridge/continuations') {
+        final reached = pageReached;
+        if (reached != null && !reached.isCompleted) reached.complete();
+        await waitForPage?.future;
+        final after = int.parse(request.uri.queryParameters['after']!);
+        final exchanges = [
+          ('查看附录的书名。', '书名是《城市地图》。'),
+          ('中间轮问题', '中间轮回答'),
+          ('核对 [书名](https://example.test/books)。', '书' * 100),
+          ('已停止的问题', ''),
+        ];
+        res.write(
+          jsonEncode({
+            'ok': true,
+            'session_id': bridge,
+            'harness': 'pi',
+            'retained_after': 0,
+            'next_after': 4,
+            'has_more': false,
+            'continuations': [
+              for (var index = after; index < exchanges.length; index++)
+                {
+                  'seq': index + 1,
+                  'turn_id': '${index + 1}' * 32,
+                  'status': index < completeTurns ? 'completed' : 'stopped',
+                  'created_at': 1700000000 + 2 * index,
+                  'finished_at': 1700000001 + 2 * index,
+                  'user_text': exchanges[index].$1,
+                  'assistant_text': index < completeTurns
+                      ? exchanges[index].$2
+                      : '',
+                },
+            ],
+          }),
+        );
+      } else {
+        res.statusCode = HttpStatus.notFound;
+        res.write('{"ok":false}');
+      }
+      try {
+        await res.close();
+      } on IOException {
+        // 撤回预览时客户端会关闭读取连接。
+      }
+    });
+  });
+
+  tearDown(() async {
+    final gate = waitForPage;
+    if (gate != null && !gate.isCompleted) gate.complete();
+    chat.dispose();
+    providers.dispose();
+    await host.close(force: true);
+    await dir.delete(recursive: true);
+  });
+
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.pump();
+    final text = find.text(label).last;
+    await tester.ensureVisible(text);
+    await tester.tap(text);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> show(WidgetTester tester) async {
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: OxRemoteConversations(
+                runtime: chat,
+                providers: providers,
+                onOpen: null,
+                onOpenSession: (id) {
+                  opened.add(id);
+                  chat.switchSession(id);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, '从电脑终端接入');
+  }
+
+  Future<void> input(WidgetTester tester) async {
+    await tap(tester, reader.name);
+    await tester.enterText(find.byType(EditableText), bridge);
+    await tester.pump();
+  }
+
+  Future<void> networkAction(WidgetTester tester, String label) async {
+    final target = find.widgetWithText(OxButton, label);
+    await tester.ensureVisible(target);
+    final action =
+        tester.widget<OxButton>(target).onPressed! as Future<void> Function();
+    await tester.runAsync(action);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('预览保留现有草稿，接入后打开对应对话，再次接入可打开原对话', (tester) async {
+    tester.view.physicalSize = const Size(360, 650);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    providers.upsertAgent(reader);
+    final local = chat.activeSessionId;
+    final before = chat.sessions.length;
+    await show(tester);
+    await input(tester);
+    expect(requests, isEmpty);
+    await networkAction(tester, '预览会话');
+    expect(find.text('沿用电脑会话设置'), findsOneWidget);
+    expect(find.textContaining('local-library'), findsOneWidget);
+    expect(find.textContaining('/catalog'), findsOneWidget);
+    expect(find.textContaining('电脑 CLI 的权限设置'), findsOneWidget);
+    expect(find.text('本次可接收 3 轮对话'), findsOneWidget);
+    expect(find.text('提问　查看附录的书名。'), findsOneWidget);
+    expect(find.text('回复　书名是《城市地图》。'), findsOneWidget);
+    expect(find.textContaining('中间轮'), findsNothing);
+    expect(
+      find.textContaining('[书名](https://example.test/books)'),
+      findsOneWidget,
+    );
+    expect(find.text('回复　${'书' * 80}…'), findsOneWidget);
+    expect(find.textContaining('另有 1 轮'), findsOneWidget);
+    expect(find.textContaining('自动接收后续记录'), findsOneWidget);
+    expect(chat.sessions.length, before);
+    expect(chat.activeSessionId, local);
+    expect(chat.currentDraft, '本机未发送的书目。');
+    expect(opened, isEmpty);
+
+    await networkAction(tester, '接入并打开');
+    expect(opened, hasLength(1));
+    final received = opened.single;
+    expect(chat.activeSessionId, received);
+    expect(chat.activeSession.agentId, reader.id);
+    expect(
+      chat.messagesOf(received).map((m) => m.text),
+      contains('书名是《城市地图》。'),
+    );
+    expect(
+      chat.messagesOf(received).map((m) => m.text),
+      isNot(contains('已停止的问题')),
+    );
+    chat.switchSession(local);
+    expect(chat.currentDraft, '本机未发送的书目。');
+    await tap(tester, '从电脑终端接入');
+    await input(tester);
+    await networkAction(tester, '预览会话');
+    expect(find.text('打开原对话'), findsOneWidget);
+    expect(chat.activeSessionId, local);
+    await tap(tester, '打开原对话');
+    expect(opened, [received, received]);
+    expect(chat.sessions.length, before + 1);
+    expect(requests, isNotEmpty);
+    expect(
+      requests.every((r) => r.startsWith('GET /library/v1/sessions/$bridge')),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('排除本机容器，输入无效和主机会话不可用时留在原会话', (tester) async {
+    providers.upsertAgent(
+      const OxAgentSummary(
+        id: 'device',
+        name: '手机容器',
+        harness: 'pi',
+        harnessEndpoint: oxContainerHarnessEndpoint,
+      ),
+    );
+    final local = chat.activeSessionId;
+    await show(tester);
+    expect(find.textContaining('先在 Agent'), findsOneWidget);
+    expect(find.text('手机容器'), findsNothing);
+    providers.upsertAgent(reader);
+    await tester.pumpAndSettle();
+    await tap(tester, reader.name);
+    await tester.enterText(find.byType(EditableText), 'invalid');
+    await tap(tester, '预览会话');
+    expect(find.textContaining('16 位小写'), findsOneWidget);
+    expect(requests, isEmpty);
+    available = false;
+    await tester.enterText(find.byType(EditableText), bridge);
+    await tester.pump();
+    await networkAction(tester, '预览会话');
+    expect(find.text('接入并打开'), findsNothing);
+    expect(requests, hasLength(1));
+    expect(chat.activeSessionId, local);
+    expect(opened, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(chat.currentDraft, '本机未发送的书目。');
+  });
+
+  testWidgets('没有可接收正文时可刷新，只有一轮时只预览一次', (tester) async {
+    providers.upsertAgent(reader);
+    completeTurns = 0;
+    await show(tester);
+    await input(tester);
+    await networkAction(tester, '预览会话');
+    expect(find.text('本次可接收 0 轮对话'), findsOneWidget);
+    expect(find.text('接入并打开'), findsNothing);
+    completeTurns = 1;
+    await networkAction(tester, '刷新预览');
+    expect(find.text('本次可接收 1 轮对话'), findsOneWidget);
+    expect(find.text('提问　查看附录的书名。'), findsOneWidget);
+    expect(find.text('回复　书名是《城市地图》。'), findsOneWidget);
+    expect(opened, isEmpty);
+    expect(chat.currentDraft, '本机未发送的书目。');
+  });
+
+  testWidgets('连接变更取消在途预览，迟到的旧结果不会给另一连接提供接入', (tester) async {
+    providers.upsertAgent(reader);
+    await show(tester);
+    await input(tester);
+    final button = tester.widget<OxButton>(
+      find.widgetWithText(OxButton, '预览会话'),
+    );
+    final action = button.onPressed! as Future<void> Function();
+    await tester.runAsync(() async {
+      waitForPage = Completer<void>();
+      pageReached = Completer<void>();
+      final pending = action();
+      await pageReached!.future.timeout(const Duration(seconds: 3));
+      providers.upsertAgent(
+        reader.copyWith(harnessEndpoint: '${reader.harnessEndpoint}/other'),
+      );
+      waitForPage!.complete();
+      await pending;
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请重新选择远端 Agent'), findsOneWidget);
+    expect(find.text('接入并打开'), findsNothing);
+    expect(opened, isEmpty);
+    expect(chat.currentDraft, '本机未发送的书目。');
+  });
+}

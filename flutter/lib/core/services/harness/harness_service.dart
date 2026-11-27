@@ -4,6 +4,7 @@ import 'dart:io';
 import 'harness_attachment.dart';
 import 'harness_continuations.dart';
 import 'harness_sessions.dart';
+import 'harness_terminal.dart';
 import 'harness_transport.dart';
 import 'harness_types.dart';
 
@@ -198,6 +199,12 @@ class OxHarnessService {
           !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
         throw OxHarnessException('当前对话没有匹配的电脑会话。');
       }
+      OxHarnessTerminalSettings? terminal;
+      if (OxHarnessTerminalPreview.isTerminalOwner(owner)) {
+        if (!record.hasTerminalSettings(config, record.terminalAgent)) throw OxHarnessException('电脑会话绑定已改变。');
+        terminal = await _transport.readTerminalSettings(config, bridge, call: call);
+        if (record.terminalReceipt != terminal.receipt) throw OxHarnessException('电脑会话设置已改变。');
+      }
       final page = await _transport.readContinuationPage(
         config,
         owner,
@@ -205,6 +212,7 @@ class OxHarnessService {
         nativeSession: expectedNative,
         after: after,
         call: call,
+        terminal: terminal,
       );
       final current = await _sessions.read(owner, config);
       call?.throwIfCancelled();
@@ -233,6 +241,68 @@ class OxHarnessService {
   }) =>
       _sessions.acknowledgeContinuations(config, owner, page: page, rows: rows);
 
+  Future<OxHarnessTerminalPreview> previewTerminalSession(
+    OxHarnessConnectionConfig config,
+    String bridge, {
+    required String agentId,
+    OxHarnessCall? call,
+  }) async {
+    bridge = bridge.trim();
+    final owner = OxHarnessTerminalPreview.ownerFor(config, bridge);
+    if (agentId.trim().isEmpty) throw OxHarnessException('请选择已配置远端 Host 的 Agent。');
+    try {
+      final settings = await _transport.readTerminalSettings(config, bridge, call: call);
+      final page = await _transport.readContinuationPage(config, owner, bridge: bridge,
+        nativeSession: settings.info.nativeSession, after: 0, call: call, terminal: settings);
+      call?.throwIfCancelled();
+      if (!page.supportsSync) throw OxHarnessException('主机不支持接收终端记录，请更新 Host。');
+      if (page.turns.isEmpty) {
+        throw OxHarnessException(page.hasGap ? '电脑已交回的轮次均已过期。' : '电脑尚无可接收的 --sync 轮次。');
+      }
+      return OxHarnessTerminalPreview(settings, page, agentId, config);
+    } on FormatException {
+      throw OxHarnessException('主机返回的电脑会话格式无效。');
+    } on TypeError {
+      throw OxHarnessException('主机返回的电脑会话字段无效。');
+    } on TimeoutException {
+      throw OxHarnessException('读取电脑会话超时，请重试。');
+    } on IOException {
+      throw OxHarnessException('无法读取电脑会话，请检查主机连接。');
+    }
+  }
+
+  Future<OxHarnessContinuationPage> bindTerminalSession(
+    OxHarnessConnectionConfig config, {
+    required String owner,
+    required String agentId,
+    required OxHarnessTerminalPreview preview,
+    required bool Function() isTargetEmptyAndCurrent,
+    OxHarnessCall? call,
+  }) async {
+    bool current() => !(call?.isCancelled ?? false) && isTargetEmptyAndCurrent();
+    call?.throwIfCancelled();
+    if (!preview.belongsTo(agentId, config) || preview.suggestedOwner != owner || !current()) {
+      throw OxHarnessException('目标对话或所选 Agent 已改变，请重新预览。');
+    }
+    final fresh = await previewTerminalSession(config, preview.bridge, agentId: agentId, call: call);
+    if (fresh.settings.receipt != preview.settings.receipt || fresh.nativeSession != preview.nativeSession) {
+      throw OxHarnessException('原生会话或电脑设置已改变，请重新预览。');
+    }
+    final before = preview.page, now = fresh.page;
+    if (before.retainedAfter != now.retainedAfter || now.turns.length < before.turns.length ||
+        before.turns.asMap().entries.any((entry) {
+          final old = entry.value, next = now.turns[entry.key];
+          return old.seq != next.seq || old.turnId != next.turnId || old.createdAtMs != next.createdAtMs ||
+              old.userText != next.userText || (old.isTerminal && (old.status != next.status ||
+              old.assistantText != next.assistantText || old.finishedAtMs != next.finishedAtMs));
+        })) {
+      throw OxHarnessException('预览中的电脑记录已变更或过期，请重新预览。');
+    }
+    await _sessions.bindTerminal(config, fresh, stillEmpty: current);
+    call?.throwIfCancelled();
+    return fresh.page;
+  }
+
   /// 发起一轮请求。
   OxHarnessTurnHandle turn({
     required OxHarnessConnectionConfig config,
@@ -245,7 +315,7 @@ class OxHarnessService {
     Map<String, OxHarnessAttachmentsForRow> attachments =
         const <String, OxHarnessAttachmentsForRow>{},
   }) {
-    return _transport.turn(
+    final handle = _transport.turn(
       config: config,
       sessions: _sessions,
       owner: owner,
@@ -257,6 +327,8 @@ class OxHarnessService {
       attachments: attachments,
       staging: stagingDirectory,
     );
+    _sessions.trackTerminal(owner, handle);
+    return handle;
   }
 
   OxHarnessTurnHandle resume({
@@ -264,13 +336,17 @@ class OxHarnessService {
     required OxHarnessReplay replay,
     required OxHarnessTurnCallbacks callbacks,
     required bool Function() stillOwned,
-  }) => _transport.resume(
+  }) {
+    final handle = _transport.resume(
     config: config,
     sessions: _sessions,
     replay: replay,
     callbacks: callbacks,
     stillOwned: stillOwned,
-  );
+    );
+    _sessions.trackTerminal(replay.owner, handle);
+    return handle;
+  }
 
   /// 查询上下文。
   ///
@@ -288,6 +364,14 @@ class OxHarnessService {
     OxHarnessConnectionConfig config,
     String owner,
   ) async {
+    if (OxHarnessTerminalPreview.isTerminalOwner(owner)) {
+      final record = await _sessions.read(owner, config);
+      if (!record.hasTerminalSettings(config, record.terminalAgent) ||
+          (await _transport.readTerminalSettings(config, record.bridge)).receipt != record.terminalReceipt) {
+        throw OxHarnessException('电脑会话绑定已改变，无法压缩。');
+      }
+      return _transport.compact(config, record.bridge, terminalReceipt: record.terminalReceipt);
+    }
     final bridge = await bridgeOf(owner, config);
     return _transport.compact(config, bridge);
   }

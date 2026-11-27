@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.17"
+BRIDGE_VERSION = "0.61.18"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -146,7 +146,7 @@ def sanitize_name(name: str, fallback: str) -> str:
 
 class Session:
     def __init__(self, sid: str, harness: str, cwd: str, model: str = "",
-                 agent: str = "", system: str = "", permission_mode: str = ""):
+                 agent: str = "", system: str = "", permission_mode: str = "", terminal_sync=None):
         self.id = sid
         self.harness = harness
         self.cwd = cwd
@@ -154,6 +154,7 @@ class Session:
         self.agent = agent
         self.system = system
         self.permission_mode = permission_mode
+        self.terminal_sync = terminal_sync
         self.native = ""
         self.native_ready = False
         self.openclaw_key = ""
@@ -173,7 +174,7 @@ class Session:
             "id": self.id, "harness": self.harness, "cwd": self.cwd,
             "model": self.model, "agent": self.agent, "system": self.system,
             "permission_mode": self.permission_mode, "native": self.native,
-            "native_ready": self.native_ready,
+            "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "openclaw_key": self.openclaw_key,
             "binary_override": self.binary_override,
             "last_context": self.last_context, "created": self.created,
@@ -188,6 +189,8 @@ class Session:
                 obj.get("system", ""), obj.get("permission_mode", ""))
         s.native = obj.get("native", "")
         s.native_ready = bool(obj.get("native_ready", False))
+        if type(obj.get("terminal_sync")) is bool:
+            s.terminal_sync = obj["terminal_sync"]
         s.openclaw_key = obj.get("openclaw_key", "")
         s.binary_override = obj.get("binary_override", "")
         previous_context = obj.get("last_context")
@@ -302,9 +305,9 @@ class Registry:
             tmp.unlink(missing_ok=True)
 
     def create(self, harness: str, cwd: str, model: str, agent: str,
-               system: str, permission_mode: str) -> Session:
+               system: str, permission_mode: str, terminal_sync=False) -> Session:
         sid = "oxs_" + uuid.uuid4().hex[:16]
-        s = Session(sid, harness, cwd, model, agent, system, permission_mode)
+        s = Session(sid, harness, cwd, model, agent, system, permission_mode, terminal_sync)
         if harness == "claude":
             s.native = str(uuid.uuid4())
         elif harness == "openclaw":
@@ -1269,7 +1272,9 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         state["opencode_session"] = sess.native
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
-        p = subprocess.Popen(cmd, cwd=sess.cwd, stdin=subprocess.DEVNULL,
+        # OpenCode run uses PWD to select the project, including on resume.
+        env = {**os.environ, "PWD": sess.cwd} if harness == "opencode" else None
+        p = subprocess.Popen(cmd, cwd=sess.cwd, env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True)
     except Exception as exc:
@@ -2915,6 +2920,7 @@ class Bridge:
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
+            self.verify_terminal_receiver(sess, body)
             with self.replay_lock:
                 now = time.monotonic()
                 for key, value in list(self.replays.items()):
@@ -3142,7 +3148,43 @@ class Bridge:
         info = sess.public()
         if sess.harness == "opencode":
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
+        if sess.terminal_sync is not None:
+            info["terminal_sync"] = sess.terminal_sync
+        if sess.terminal_sync is True:
+            capability = CAPABILITIES.get(sess.harness, {})
+            transport = info.get("transport") or capability.get("transport", "")
+            interactive = sess.harness in ("agy", "grok", "codex") or self.opencode_uses_acp(sess)
+            try:
+                default_cwd = sess.cwd == self.check_cwd("")
+            except ValueError:
+                default_cwd = False
+            try:
+                allowed_cwd = self.check_cwd(sess.cwd) == sess.cwd
+            except ValueError:
+                allowed_cwd = False
+            ready = bool(allowed_cwd and capability.get("resume") and sess.native_ready and NATIVE_ID_RE.fullmatch(sess.native))
+            settings = [sess.id, sess.native, sess.harness, sess.cwd, sess.model, sess.agent,
+                        sess.permission_mode, not sess.system, default_cwd, transport, interactive, ready]
+            receipt = hashlib.sha256(json.dumps(settings, separators=(",", ":")).encode()).hexdigest()
+            info["terminal_settings"] = {"ready": ready, "system_empty": not sess.system,
+                                         "busy": sess.lock.locked(),
+                                         "default_cwd": default_cwd, "transport": transport,
+                                         "interactive_permissions": interactive, "receipt": receipt}
         return info
+
+    def check_terminal_receipt(self, sess, receipt):
+        settings = self.session_info(sess).get("terminal_settings", {})
+        if not settings.get("ready") or not settings["system_empty"] or receipt != settings["receipt"]:
+            raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
+        return settings
+
+    def verify_terminal_receiver(self, sess, body):
+        if "terminal_receipt" not in body:
+            return
+        settings = self.check_terminal_receipt(sess, body["terminal_receipt"])
+        if ((body.get("interactive_permissions") is True) != settings["interactive_permissions"]
+                or body.get("memory_context") or body.get("history_attachments")):
+            raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
 
     def create_session(self, body: dict) -> Session:
         harness = str(body.get("harness") or "").strip()
@@ -3155,7 +3197,10 @@ class Bridge:
         agent = clip(body.get("agent"), 120)
         system = clip(body.get("system"), MAX_SYSTEM)
         permission = clip(body.get("permission_mode"), 40)
-        return self.registry.create(harness, cwd, model, agent, system, permission)
+        synced_terminal = body.get("terminal_sync") is True
+        if synced_terminal and (system or permission):
+            raise ValueError("terminal sync uses the original CLI settings")
+        return self.registry.create(harness, cwd, model, agent, system, permission, synced_terminal)
 
     @staticmethod
     def upload_id(digest: str, mime: str, kind: str, name: str, source: str) -> str:
@@ -3347,6 +3392,7 @@ class Bridge:
         return out
 
     def run_turn(self, sess: Session, body: dict, on_idle=None):
+        adopted_native = sess.native if "terminal_receipt" in body else None
         text = clip(body.get("text"), MAX_TEXT)
         if not text.strip():
             raise ValueError("text is required")
@@ -3395,6 +3441,11 @@ class Bridge:
         started_ns = time.monotonic_ns()
         with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
             for event in stream:
+                if adopted_native and (sess.native != adopted_native or
+                        event.get("native_session") not in (None, "", adopted_native)):
+                    sess.native = adopted_native
+                    self.registry.save()
+                    raise ValueError("the CLI returned a different native session")
                 event.setdefault("session_id", sess.id)
                 if event.get("type") == "session" and event.get("native_session"):
                     sess.native = event["native_session"]
@@ -4112,6 +4163,7 @@ def chat_from_terminal(args, token, input_stream, output, status):
                 if sid is None:
                     data = terminal_json(uri, token, "POST", "/v1/sessions", {
                         "harness": harness, "cwd": args.workdir or "", "model": args.model or "",
+                        **({"terminal_sync": True} if args.sync else {}),
                     }, expected=201)
                     session = data.get("session")
                     sid = session.get("session_id") if isinstance(session, dict) else None
@@ -4306,17 +4358,25 @@ class Handler(BaseHTTPRequestHandler):
             if match is None:
                 self.send_json(404, {"ok": False, "error": "not found"})
                 return
-            sess = self.bridge.registry.get(match[1])
-            if sess is None:
-                self.send_json(404, {"ok": False, "error": "session not found"})
-                return
-            size = int(self.headers.get("Content-Length", "0"))
-            self.connection.settimeout(120)
-            attachment = self.bridge.upload(sess, match[2], self.rfile, size,
-                    self.headers.get("X-Ox-SHA256", ""),
-                    urllib.parse.unquote(self.headers.get("X-Ox-Name", ""), errors="strict"),
-                    self.headers.get("X-Ox-Mime", ""), self.headers.get("X-Ox-Kind", ""), self.headers.get("X-Ox-Source", ""))
+            with ExitStack() as guard:
+                stamp = self.headers.get("X-Ox-Terminal-Receipt")
+                if stamp is not None:
+                    sess = guard.enter_context(self.bridge.session_operation(match[1]))
+                    self.bridge.check_terminal_receipt(sess, stamp)
+                else:
+                    sess = self.bridge.registry.get(match[1])
+                if sess is None:
+                    self.send_json(404, {"ok": False, "error": "session not found"})
+                    return
+                size = int(self.headers.get("Content-Length", "0"))
+                self.connection.settimeout(120)
+                attachment = self.bridge.upload(sess, match[2], self.rfile, size,
+                        self.headers.get("X-Ox-SHA256", ""),
+                        urllib.parse.unquote(self.headers.get("X-Ox-Name", ""), errors="strict"),
+                        self.headers.get("X-Ox-Mime", ""), self.headers.get("X-Ox-Kind", ""), self.headers.get("X-Ox-Source", ""))
             self.send_json(201, {"ok": True, "attachment": attachment})
+        except SessionOperationError as exc:
+            self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
         except (ValueError, UnicodeError) as exc:
             self.send_json(400, {"ok": False, "error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
@@ -4404,12 +4464,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with self.bridge.session_operation(sid) as sess:
                 if action == "compact":
+                    if "terminal_receipt" in body:
+                        self.bridge.check_terminal_receipt(sess, body["terminal_receipt"])
                     result = self.bridge.compact(sess)
                     result["session"] = self.bridge.session_info(sess)
                     self.send_json(200, result)
                 elif body.get("text") is None or not str(body.get("text")).strip():
                     self.send_json(400, {"ok": False, "error": "text is required"})
                 else:
+                    self.bridge.verify_terminal_receiver(sess, body)
                     self.stream_turn(sess, body)
             return
         except SessionOperationError as exc:

@@ -22,8 +22,9 @@ String _claudeMessageText(Map record, Map msg) {
   if (record['isMeta'] == true ||
       record['isCompactSummary'] == true ||
       record['isApiErrorMessage'] == true ||
-      msg['model'] == '<synthetic>')
+      msg['model'] == '<synthetic>') {
     return '';
+  }
   final content = msg['content'];
   if (content is String) return content;
   if (content is! List) throw const FormatException('Claude Code 消息缺少有效正文。');
@@ -33,8 +34,9 @@ String _claudeMessageText(Map record, Map msg) {
     if (block['type'] == 'tool_result') return '';
     if (block['type'] == 'text') {
       final value = block['text'];
-      if (value is! String)
+      if (value is! String) {
         throw const FormatException('Claude Code 消息的文字块无效。');
+      }
       text.add(value);
     }
   }
@@ -52,8 +54,9 @@ OxImportedTranscript _readClaudeSession(RandomAccessFile file, int length) {
   FormatException invalid() =>
       FormatException('Claude Code 会话第 $lineNumber 行的消息链无效。');
   for (final bytes in _sessionLogLines(file, length)) {
-    if (++lineNumber > 200000)
+    if (++lineNumber > 200000) {
       throw const FormatException('Claude Code 会话中的事件过多。');
+    }
     OxImportedTranscript._checkStructure(bytes);
     final Object? record;
     try {
@@ -71,8 +74,9 @@ OxImportedTranscript _readClaudeSession(RandomAccessFile file, int length) {
     if (type == 'custom-title' && sid is String && customTitle is String) {
       titles[sid] = customTitle;
     }
-    if (!record.containsKey('parentUuid') || record['isSidechain'] == true)
+    if (!record.containsKey('parentUuid') || record['isSidechain'] == true) {
       continue;
+    }
     final id = record['uuid'], parent = record['parentUuid'];
     if (sid is! String ||
         !_claudeUuid.hasMatch(sid) ||
@@ -81,8 +85,9 @@ OxImportedTranscript _readClaudeSession(RandomAccessFile file, int length) {
         (session != null && session != sid) ||
         (parent != null &&
             (parent is! String || !_claudeUuid.hasMatch(parent))) ||
-        nodes.containsKey(id))
+        nodes.containsKey(id)) {
       throw invalid();
+    }
     session = sid;
     OxImportedTranscriptRow? row;
     if (type == 'user' || type == 'assistant') {
@@ -117,8 +122,9 @@ OxImportedTranscript _readClaudeSession(RandomAccessFile file, int length) {
       throw const FormatException('Claude Code 当前分支的父消息缺失或循环。');
     }
     if (node.row case final row?) {
-      if (rows.length == OxImportedTranscript.maxRows)
+      if (rows.length == OxImportedTranscript.maxRows) {
         throw const FormatException('单次最多导入 10000 条消息。');
+      }
       rows.add(row);
       identity.add(
         jsonEncode([
