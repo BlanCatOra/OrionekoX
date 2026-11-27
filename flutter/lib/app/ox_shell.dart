@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
@@ -765,6 +766,26 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
       }
     }
     return result?.keepFile == true;
+  }
+
+  Future<void> _shareTerminalScreen(OxTerminalHistoryEntry entry) async {
+    final target = await chooseOxDraftDestination(context, _chatRuntime);
+    if (!mounted || target == null) return;
+    if (!widget.providers.terminalHistory.entries.any((record) => record.id == entry.id && record.output == entry.output && record.isScreen)) {
+      OxToast.show(context, '这份画面已更改或移除');
+      return;
+    }
+    final id = target.session.id;
+    final error = _chatRuntime.appendLocalText(
+      session: target.session, agent: target.agent, text: entry.output,
+      visibleDraft: _chatPageKey.currentState?.visibleDraft(id),
+    );
+    if (error != null) {
+      OxToast.show(context, error, tone: OxToastTone.error);
+      return;
+    }
+    _selectChatSession(id);
+    _chatPageKey.currentState?.refreshSharedDraft(id);
   }
 
   void _openReplyTask(OxChatTaskRef task) {
@@ -3115,9 +3136,10 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return TerminalSettingsPage(
           providers: widget.providers,
           controller: _terminalController,
+          onOpenHistory: () => widget.router.pushSubRoute(OxSubRouteId.terminalHistory, returnToResults: true),
         );
       case OxSubRouteId.terminalHistory:
-        return TerminalHistoryPage(providers: widget.providers);
+        return TerminalHistoryPage(providers: widget.providers, onShareScreen: _shareTerminalScreen);
       case OxSubRouteId.fileTransfer:
         return FileTransferPage(providers: widget.providers);
       case OxSubRouteId.accessibility:

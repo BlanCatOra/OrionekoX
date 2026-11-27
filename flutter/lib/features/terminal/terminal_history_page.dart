@@ -7,7 +7,9 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class TerminalHistoryPage extends StatefulWidget {
-  const TerminalHistoryPage({super.key, this.providers});
+  const TerminalHistoryPage({super.key, this.providers, this.onShareScreen});
+
+  final ValueChanged<OxTerminalHistoryEntry>? onShareScreen;
 
   /// 全局状态容器；传入后显示真实终端历史。
   final OxAppProviders? providers;
@@ -55,9 +57,9 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
     }
   }
 
-  Future<void> _openEntry(OxTerminalHistoryEntry entry) {
+  Future<void> _openEntry(OxTerminalHistoryEntry entry) async {
     final t = OxThemeScope.of(context);
-    return OxSheet.show<void>(
+    final share = await OxSheet.show<bool>(
       context,
       title: entry.isScreen ? '终端画面' : '输出回放',
       child: Builder(
@@ -81,6 +83,15 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
               ),
             ),
             SizedBox(height: t.spacing.md),
+            if (entry.isScreen && widget.onShareScreen != null) ...[
+              OxButton(
+                label: '加入聊天草稿',
+                icon: Icons.chat_bubble_outline_rounded,
+                expanded: true,
+                onPressed: () => Navigator.of(sheet).pop(true),
+              ),
+              SizedBox(height: t.spacing.xs),
+            ],
             OxButton(
               label: entry.isScreen ? '复制画面' : '复制命令',
               icon: Icons.copy_rounded,
@@ -106,6 +117,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
         ),
       ),
     );
+    if (mounted && share == true) widget.onShareScreen?.call(entry);
   }
 
   Widget _entryRow(OxTerminalHistoryEntry entry, bool divider) {

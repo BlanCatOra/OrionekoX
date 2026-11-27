@@ -20,13 +20,41 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     String? visibleDraft,
     OxChatAttachment? attachment,
   }) {
-    if (_disposed ||
-        id.isEmpty ||
-        !canReceiveShare(session) ||
-        session.agentId != agent) {
+    if (id.isEmpty) return '系统分享已失效。';
+    return _appendShare(
+      session: session,
+      agent: agent,
+      text: text,
+      visibleDraft: visibleDraft,
+      attachment: attachment,
+      deliveryId: id,
+    );
+  }
+
+  String? appendLocalText({
+    required OxChatSessionMeta session,
+    required String agent,
+    required String text,
+    String? visibleDraft,
+  }) => _appendShare(
+    session: session,
+    agent: agent,
+    text: text,
+    visibleDraft: visibleDraft,
+  );
+
+  String? _appendShare({
+    required OxChatSessionMeta session,
+    required String agent,
+    required String text,
+    String? visibleDraft,
+    String? deliveryId,
+    OxChatAttachment? attachment,
+  }) {
+    if (_disposed || !canReceiveShare(session) || session.agentId != agent) {
       return '目标会话已更改，请重新选择。';
     }
-    if (hasAcceptedShare(id)) return null;
+    if (deliveryId != null && hasAcceptedShare(deliveryId)) return null;
     if (text.trim().isEmpty && attachment == null) return '没有可加入草稿的内容。';
     final previous = _drafts[session.id];
     final original = visibleDraft ?? previous ?? '';
@@ -46,7 +74,7 @@ extension OxSharedChatDraft on OxChatRuntimeController {
       return '这条消息最多可带 ${OxHarnessAttachment.countLimit} 个附件。';
     }
     final previousReceipt = _acceptedShare;
-    _acceptedShare = id;
+    if (deliveryId != null) _acceptedShare = deliveryId;
     if (combined.isNotEmpty) _drafts[session.id] = combined;
     if (attachment != null) {
       _pendingAttachments[session.id] = [...?files, attachment];
@@ -54,9 +82,14 @@ extension OxSharedChatDraft on OxChatRuntimeController {
     try {
       _persistNow();
       // 旧版明文凭据迁移时普通保存可能延迟。落盘后才可移除系统交付项。
-      if (_persistence != null &&
-          _persistence.loadSync()['chatAcceptedShare'] != id) {
-        throw const FileSystemException('草稿等待写入');
+      final stored = _persistence?.loadSync();
+      if (stored != null) {
+        final drafts = stored['chatDrafts'];
+        if ((deliveryId != null && stored['chatAcceptedShare'] != deliveryId) ||
+            (combined.isNotEmpty &&
+                (drafts is! Map || drafts[session.id] != combined))) {
+          throw const FileSystemException('草稿等待写入');
+        }
       }
     } catch (_) {
       _acceptedShare = previousReceipt;

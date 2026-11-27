@@ -14,7 +14,9 @@ import 'package:ox_glass/ox_glass.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 class TerminalSettingsPage extends StatefulWidget {
-  const TerminalSettingsPage({super.key, this.providers, this.controller});
+  const TerminalSettingsPage({super.key, this.providers, this.controller, this.onOpenHistory});
+
+  final VoidCallback? onOpenHistory;
 
   final OxAppProviders? providers;
   final OxTerminalController? controller;
@@ -290,7 +292,7 @@ class _TerminalSettingsPageState extends State<TerminalSettingsPage> {
                 ),
                 title: '终端历史',
                 showChevron: true,
-                onTap: () => Navigator.of(context).push(
+                onTap: widget.onOpenHistory ?? () => Navigator.of(context).push(
                   OxPageRoute<void>(
                     builder: (_) =>
                         TerminalHistoryPage(providers: widget.providers),

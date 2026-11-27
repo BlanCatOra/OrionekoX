@@ -96,6 +96,85 @@ void main() {
     runtime.dispose();
   });
 
+  test('终端画面加入目标草稿后保留系统分享回执', () {
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    final field = runtime.sessions.firstWhere((s) => s.id == 'field');
+    final desk = runtime.sessions.firstWhere((s) => s.id == 'desk');
+    String? deliver(String text) => runtime.appendSystemShare(
+      id: 'incoming-note',
+      session: field,
+      agent: 'map',
+      text: text,
+    );
+    expect(deliver('山径'), isNull);
+    const screen = '  终端笔记\n    保留缩进';
+    expect(
+      runtime.appendLocalText(session: desk, agent: 'map', text: screen),
+      isNotNull,
+    );
+    expect(
+      runtime.appendLocalText(session: desk, agent: 'notebook', text: screen),
+      isNull,
+    );
+    expect(deliver('重复交付'), isNull);
+    expect(storage.loadSync()['chatAcceptedShare'], 'incoming-note');
+    expect(runtime.savedDraftOf('field'), '山野旧稿\n\n山径');
+    expect(runtime.savedDraftOf('desk'), '书桌旧稿\n\n$screen');
+    expect(runtime.messagesOf('desk'), isEmpty);
+  });
+
+  testWidgets('从终端设置打开历史，选择会话后在输入框继续编辑', (tester) async {
+    const screen = '  青岚目录\n    notes.txt';
+    await providers.saveTerminalScreen(
+      sessionId: 'west',
+      title: '西廊终端',
+      text: screen,
+    );
+    final router = OxRouter();
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+    router.pushSubRoute(OxSubRouteId.terminalSettings);
+    await tester.pumpAndSettle();
+    final history = find.text('终端历史').last;
+    await tester.ensureVisible(history);
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminalHistory);
+    Future<void> pickScreen() async {
+      await tester.tap(find.text('西廊终端').last);
+      await tester.pumpAndSettle();
+      final share = find.text('加入聊天草稿');
+      await tester.ensureVisible(share);
+      await tester.tap(share);
+      await tester.pumpAndSettle();
+      expect(find.text('选择目标会话'), findsOneWidget);
+    }
+
+    await pickScreen();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(storage.loadSync()['chatDrafts']['desk'], '书桌旧稿');
+    await pickScreen();
+    await tester.tap(find.text('书桌笔记').last);
+    await tester.pumpAndSettle();
+    expect(find.text('书桌旧稿\n\n$screen'), findsOneWidget);
+    expect(providers.currentAgentId, 'notebook');
+    final runtime = tester
+        .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
+        .runtime!;
+    expect(runtime.activeSessionId, 'desk');
+    expect(runtime.savedDraftOf('field'), '山野旧稿');
+    expect(storage.loadSync()['chatMessages']['desk'], isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    router.dispose();
+  });
+
   test('暂缓落盘时保留原草稿、附件和可重试的交付', () {
     final deferred = _DeferredPersistence(storage.filePath);
     final runtime = OxChatRuntimeController(

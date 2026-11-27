@@ -127,6 +127,38 @@ typedef OxShareReview = ({
 
 typedef OxShareDestination = ({OxChatSessionMeta session, String agent});
 
+Future<OxShareDestination?> chooseOxDraftDestination(
+  BuildContext context,
+  OxChatRuntimeController runtime, {
+  OxShareDestination? selected,
+}) => OxSheet.show<OxShareDestination>(
+  context,
+  title: '选择目标会话',
+  bodyHandlesScroll: true,
+  child: AnimatedBuilder(
+    animation: runtime,
+    builder: (context, _) {
+      final sessions = runtime.sessions.where(runtime.canReceiveShare).toList();
+      if (sessions.isEmpty) return const Text('没有可用的聊天会话。');
+      return ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: sessions.length,
+        itemBuilder: (context, index) {
+          final session = sessions[index];
+          return OxListTile(
+            title: session.title,
+            subtitle: runtime.agentLabelOf(session.agentId),
+            selected: selected == (session: session, agent: session.agentId),
+            onTap: () =>
+                Navigator.of(context)
+                    .pop((session: session, agent: session.agentId)),
+          );
+        },
+      );
+    },
+  ),
+);
+
 class OxIncomingShareSheet extends StatefulWidget {
   const OxIncomingShareSheet({
     super.key,
@@ -161,34 +193,10 @@ class _OxIncomingShareSheetState extends State<OxIncomingShareSheet> {
 
   Future<void> _choose() async {
     final runtime = widget.runtime;
-    final result = await OxSheet.show<OxShareDestination>(
+    final result = await chooseOxDraftDestination(
       context,
-      title: '选择目标会话',
-      bodyHandlesScroll: true,
-      child: AnimatedBuilder(
-        animation: runtime,
-        builder: (context, _) {
-          final sessions = runtime.sessions
-              .where(runtime.canReceiveShare)
-              .toList();
-          if (sessions.isEmpty) return const Text('没有可用的聊天会话。');
-          return ListView.builder(
-            padding: EdgeInsets.zero,
-            itemCount: sessions.length,
-            itemBuilder: (context, index) {
-              final session = sessions[index];
-              return OxListTile(
-                title: session.title,
-                subtitle: runtime.agentLabelOf(session.agentId),
-                selected: _target == (session: session, agent: session.agentId),
-                onTap: () =>
-                    Navigator.of(context)
-                        .pop((session: session, agent: session.agentId)),
-              );
-            },
-          );
-        },
-      ),
+      runtime,
+      selected: _target,
     );
     if (mounted && result != null) {
       setState(() {
