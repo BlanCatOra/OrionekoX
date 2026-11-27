@@ -57,7 +57,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
     final config = pv.resolveHarnessConfig(agent);
     final origin = OxAppProviders.harnessEndpointOrigin(config.endpoint);
-    if (config.usesContainer || origin == null) return null;
+    if (config.usesManagedHost || origin == null) return null;
     final reply = messagesOf(session.id).reversed
         .where(
           (m) =>

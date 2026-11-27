@@ -9,7 +9,7 @@ List<OxAgentSummary> remoteHarnessAgents(
   final config = providers.resolveHarnessConfig(agent);
   return providers.agentUsesHarness(agent) &&
       agent.harness != 'fake' &&
-      !config.usesContainer &&
+      !config.usesManagedHost &&
       (!requireAuth ||
           config.authHeaders().values.any((v) => v.trim().isNotEmpty)) &&
       OxAppProviders.harnessEndpointOrigin(config.endpoint) != null;

@@ -30,6 +30,7 @@ class OxHarnessTransport {
     this.contextReadTimeout = const Duration(seconds: 20),
     this.stagingDirectory,
     this.resolveContainer,
+    this.resolveDesktop,
   });
 
   final Duration connectTimeout;
@@ -84,16 +85,23 @@ class OxHarnessTransport {
 
   final Future<({String endpoint, String token})> Function()? resolveContainer;
 
+  final Future<({String endpoint, String token})> Function(String cwd)? resolveDesktop;
+
   Future<OxHarnessConnectionConfig> _networkConfig(
     OxHarnessConnectionConfig config,
     HttpClient client,
   ) async {
-    if (!config.usesContainer) return config;
-    final resolver = resolveContainer;
-    if (resolver == null) {
-      throw OxHarnessException('当前平台没有 Ubuntu 容器');
+    if (!config.usesManagedHost) return config;
+    final ({String endpoint, String token}) connection;
+    if (config.usesDesktop) {
+      final resolver = resolveDesktop;
+      if (resolver == null) throw OxHarnessException('此连接需要 Linux 桌面端。');
+      connection = await resolver(config.cwd);
+    } else {
+      final resolver = resolveContainer;
+      if (resolver == null) throw OxHarnessException('当前平台没有 Ubuntu 容器');
+      connection = await resolver();
     }
-    final connection = await resolver();
     final uri = Uri.tryParse(connection.endpoint);
     if (uri == null ||
         uri.scheme != 'http' ||
@@ -104,7 +112,7 @@ class OxHarnessTransport {
         uri.hasQuery ||
         uri.hasFragment ||
         connection.token.isEmpty) {
-      throw OxHarnessException('Ubuntu 容器返回了无效的桥接地址');
+      throw OxHarnessException('本机 Host 返回了无效的桥接地址');
     }
     client.findProxy = (_) => 'DIRECT';
     return config.copyWith(
@@ -356,7 +364,7 @@ class OxHarnessTransport {
       final requested = config.requestsOpenCodeApproval;
       if (requested &&
           (modes is! List || !modes.contains(oxOpenCodeApprovalMode))) {
-        const notice = '当前 Host 未确认支持按会话审批工具，请更新本机 Ubuntu 桥接。';
+        const notice = '当前 Host 未确认支持按会话审批工具，请更新本机桥接。';
         return OxHarnessHealthResult(
           ok: false,
           message: notice,
@@ -791,7 +799,7 @@ class OxHarnessTransport {
           'terminal_receipt': ?terminal?.wireReceipt,
           'timeout': 600,
           if (interactive) 'interactive_permissions': true,
-          if (!config.usesContainer) 'resume_event_stream': true,
+          if (!config.usesManagedHost) 'resume_event_stream': true,
         };
         final current = <OxHarnessAttachment>[];
         final history = <String, OxHarnessAttachment>{};
@@ -909,7 +917,7 @@ class OxHarnessTransport {
           }
 
           if (replayId != null &&
-              !config.usesContainer &&
+              !config.usesManagedHost &&
               callbacks.onReplayConfirmed != null) {
             await sessions.confirmReplay(
               owner: owner,
@@ -974,7 +982,7 @@ class OxHarnessTransport {
       final client = HttpClient()..connectionTimeout = connectTimeout;
       var verified = false;
       try {
-        if (config.usesContainer || config.memoryBinding != replay.connection) {
+        if (config.usesManagedHost || config.memoryBinding != replay.connection) {
           throw OxHarnessException('桥接连接已更改，无法续接原远端轮次。');
         }
         final record = await sessions.read(replay.owner, config);
@@ -1526,7 +1534,7 @@ class OxHarnessTransport {
         Uri.parse('${network.normalizedEndpoint}$path'),
       );
       verifyOwner();
-      if (config.usesContainer || terminal != null) request.followRedirects = false;
+      if (config.usesManagedHost || terminal != null) request.followRedirects = false;
       if (terminal?.wireReceipt case final stamp?) request.headers.set('X-Ox-Terminal-Receipt', stamp);
       request.headers.set(
         HttpHeaders.contentTypeHeader,
@@ -1594,7 +1602,7 @@ class OxHarnessTransport {
       onConnection?.call(network.memoryBinding);
       final uri = Uri.parse('${network.normalizedEndpoint}$path');
       final request = await client.openUrl(method, uri);
-      if (config.usesContainer || !followRedirects) request.followRedirects = false;
+      if (config.usesManagedHost || !followRedirects) request.followRedirects = false;
       request.headers.set(
         HttpHeaders.acceptHeader,
         'application/x-ndjson, application/json',

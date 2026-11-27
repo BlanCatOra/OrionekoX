@@ -1,0 +1,153 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
+
+void main() {
+  late Directory root, project, bin;
+  late OxDesktopHarnessHost host;
+  OxDesktopHarnessHost createHost() => OxDesktopHarnessHost(
+    dataDirectory: Directory('${root.path}/service'),
+    bridgePath: File('../tools/ox-harness-bridge.py').absolute.path,
+    environment: {'HOME': root.path, 'PATH': bin.path},
+  );
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('ox-desktop-host-');
+    project = await Directory('${root.path}/本机 项目').create();
+    bin = await Directory('${root.path}/bin').create();
+    final cli = File('${bin.path}/claude');
+    await cli.writeAsString('''#!/usr/bin/python3
+import json, os, sys
+if '--version' in sys.argv:
+    print('1.2.3')
+    sys.exit()
+mode = '--resume' if '--resume' in sys.argv else '--session-id'
+sid = sys.argv[sys.argv.index(mode) + 1]
+text = os.path.basename(os.getcwd()) + ' ' + mode
+print(json.dumps({'type':'system','subtype':'init','session_id':sid}))
+print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','delta':{'type':'text_delta','text':text}}}))
+print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':False}))
+''');
+    await Process.run('chmod', ['700', cli.path]);
+    host = createHost();
+  });
+  tearDown(() async {
+    await host.close();
+    await root.delete(recursive: true);
+  });
+
+  test('工作目录并发冷启动、回环鉴权与目录隔离', () async {
+    final alias = await Link('${root.path}/alias').create(project.path);
+    final connections = await Future.wait([
+      host.resolve(project.path),
+      host.resolve(alias.path),
+      host.resolve(project.path),
+    ]);
+    expect(connections.toSet(), hasLength(1));
+    final address = connections.first;
+    final endpoint = Uri.parse(address.endpoint);
+    expect(endpoint.host, '127.0.0.1');
+    final other = await host.resolve('');
+    expect(other.endpoint, isNot(address.endpoint));
+    expect(other.token == address.token, isFalse);
+    final http = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => http.close(force: true));
+    Future<int> status(String token) async {
+      final req = await http.getUrl(endpoint.resolve('/v1/backends'));
+      if (token.isNotEmpty)
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final response = await req.close();
+      await response.drain<void>();
+      return response.statusCode;
+    }
+
+    expect(await status(''), 401);
+    expect(await status(other.token), 401);
+    expect(await status(address.token), 200);
+    final config = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: project.path,
+    );
+    final transport = OxHarnessTransport(resolveDesktop: host.resolve);
+    expect(await transport.installedBackends(config), ['claude']);
+    expect(await transport.workspaces(config, call: OxHarnessCall()), [
+      await project.resolveSymbolicLinks(),
+    ]);
+    await host.close();
+    await expectLater(status(address.token), throwsA(isA<SocketException>()));
+    await expectLater(
+      host.resolve(project.path),
+      throwsA(isA<OxHarnessException>()),
+    );
+  }, skip: !Platform.isLinux);
+
+  test('重开本机 Host 后按原生会话续聊，保留工作目录和流式文本', () async {
+    final config = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxDesktopHarnessEndpoint,
+      cwd: project.path,
+    );
+    final rows = <OxHarnessHistoryRow>[];
+    OxHarnessService service() => OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(resolveDesktop: host.resolve),
+    );
+    Future<String> turn(OxHarnessService service, String question) async {
+      final id = 'u-${rows.length}';
+      rows.add(OxHarnessHistoryRow(id: id, role: 'user', content: question));
+      final pieces = <String>[], done = <String>[], errors = <String>[];
+      await service
+          .turn(
+            config: config,
+            userId: id,
+            owner: 'chat',
+            rows: List.of(rows),
+            callbacks: OxHarnessTurnCallbacks(
+              onText: pieces.add,
+              onDone: (text, native) => done.add(text),
+              onError: errors.add,
+            ),
+          )
+          .done;
+      expect(errors, isEmpty);
+      expect(done.single, pieces.join());
+      rows.add(
+        OxHarnessHistoryRow(
+          id: 'a-$id',
+          role: 'assistant',
+          turn: id,
+          content: done.single,
+          finalRow: true,
+        ),
+      );
+      return done.single;
+    }
+
+    final first = service();
+    expect(await turn(first, '开始'), '本机 项目 --session-id');
+    final native = await first.nativeSessionOf('chat', config);
+    expect(native, isNotEmpty);
+    await host.close();
+    host = createHost();
+    final second = service();
+    expect(await turn(second, '继续'), '本机 项目 --resume');
+    expect(await second.nativeSessionOf('chat', config), native);
+  }, skip: !Platform.isLinux);
+
+  test('拒绝不存在的目录，修正后可继续启动', () async {
+    final missing = Directory('${project.path}/next');
+    await expectLater(
+      host.resolve(missing.path),
+      throwsA(isA<OxHarnessException>()),
+    );
+    expect(await missing.exists(), isFalse);
+    await missing.create();
+    expect(
+      Uri.parse((await host.resolve(missing.path)).endpoint).hasPort,
+      isTrue,
+    );
+  }, skip: !Platform.isLinux);
+}

@@ -92,7 +92,7 @@ extension OxWatchTransport on OxHarnessTransport {
   void _checkWatchConfig(OxHarnessConnectionConfig config) {
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
-        config.usesContainer ||
+        config.usesManagedHost ||
         uri == null ||
         !{'http', 'https'}.contains(uri.scheme) ||
         uri.host.isEmpty ||

@@ -196,6 +196,7 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 };
 
 const String oxContainerHarnessEndpoint = 'ox-container://local';
+const String oxDesktopHarnessEndpoint = 'ox-desktop://local';
 
 const oxReadOnlyNativeClis = {'pi', 'claude', 'grok'};
 
@@ -305,12 +306,14 @@ class OxHarnessConnectionConfig {
   final String openCodeApprovalOwner;
 
   bool get requestsOpenCodeApproval =>
-      usesContainer && harness == 'opencode' && openCodeApprovalOwner.isNotEmpty;
+      usesManagedHost && harness == 'opencode' && openCodeApprovalOwner.isNotEmpty;
 
   /// 是否已经填写桥接地址。
   bool get isConfigured => endpoint.trim().isNotEmpty;
 
   bool get usesContainer => endpoint == oxContainerHarnessEndpoint;
+  bool get usesDesktop => endpoint == oxDesktopHarnessEndpoint;
+  bool get usesManagedHost => usesContainer || usesDesktop;
 
   /// 复制并替换指定字段。
   OxHarnessConnectionConfig copyWith({

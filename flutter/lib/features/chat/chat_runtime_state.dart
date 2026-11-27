@@ -3133,7 +3133,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     final startedContent = <String>{};
     void saveContainerProgress(String kind, String piece) {
-      if (!config.usesContainer || _persistence == null || piece.isEmpty) return;
+      if (!config.usesManagedHost || _persistence == null || piece.isEmpty) return;
       if (!startedContent.contains(kind)) {
         if (piece.trim().isEmpty) return;
         startedContent.add(kind);
@@ -3461,7 +3461,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     return (!session!.usesDesktopSettings ||
             (_terminalTarget(session) != null && session._terminalLink?.bridge == replay.bridge)) &&
         config.isConfigured &&
-        !config.usesContainer &&
+        !config.usesManagedHost &&
         config.memoryBinding == replay.connection;
   }
 

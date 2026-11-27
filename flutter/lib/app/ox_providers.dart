@@ -25,6 +25,7 @@ export 'package:orionekox/app/ox_provider_models.dart';
 export 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
@@ -1032,6 +1033,7 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 外部注入的 Harness 服务。为空时按持久化路径惰性建立。
   OxHarnessService? _harnessService;
+  OxDesktopHarnessHost? _desktopHost;
 
   /// 本实例是否拥有 Harness 服务（决定 dispose 时是否清理）。
   bool _ownsHarnessService = false;
@@ -1504,9 +1506,14 @@ class OxAppProviders extends ChangeNotifier {
   OxHarnessService get harnessService {
     final existing = _harnessService;
     if (existing != null) return existing;
+    final statePath = persistence?.filePath ?? '';
+    if (defaultTargetPlatform == TargetPlatform.linux && statePath.isNotEmpty) {
+      _desktopHost = OxDesktopHarnessHost.fromStatePath(statePath);
+    }
     final created = OxHarnessService.fromStatePath(
-      persistence?.filePath ?? '',
+      statePath,
       transport: OxHarnessTransport(
+        resolveDesktop: _desktopHost?.resolve,
         resolveContainer: defaultTargetPlatform == TargetPlatform.android
             ? OxPlatformContainerChannel().ensureHarnessBridge
             : null,
@@ -2576,7 +2583,8 @@ class OxAppProviders extends ChangeNotifier {
   /// 会话、Agent 与后端三者的继承关系只有一处定义。未配置桥接地址时
   /// 返回的配置 [OxHarnessConnectionConfig.isConfigured] 为 false。
   OxHarnessConnectionConfig resolveHarnessConfig(OxAgentSummary agent) {
-    final local = agent.harnessEndpoint == oxContainerHarnessEndpoint;
+    final local = agent.harnessEndpoint == oxContainerHarnessEndpoint ||
+        agent.harnessEndpoint == oxDesktopHarnessEndpoint;
     return OxHarnessConnectionConfig(
       harness: agent.harness.trim().isEmpty
           ? oxHarnessApiBackend
@@ -4478,8 +4486,7 @@ class OxAppProviders extends ChangeNotifier {
     themeController.dispose();
     memoryStore.dispose();
     workspaceStore.dispose();
-    // Harness 服务没有常驻连接，只有按需请求；外部注入的实例由注入方
-    // 管理生命周期，这里不替换也不关闭。
+    if (_desktopHost case final host?) unawaited(host.close());
     if (_ownsHarnessService) {
       _harnessService = null;
       _ownsHarnessService = false;

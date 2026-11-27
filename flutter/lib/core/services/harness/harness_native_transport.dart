@@ -7,7 +7,7 @@ extension OxNativeSessionTransport on OxHarnessTransport {
     Map<String, String> fields, {
     required OxHarnessCall call,
   }) async {
-    if (config.usesContainer ||
+    if (config.usesManagedHost ||
         !config.isConfigured ||
         !oxBrowsableNativeClis.containsKey(config.harness) ||
         config.authHeaders().values.every((value) => value.trim().isEmpty)) {

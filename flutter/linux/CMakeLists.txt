@@ -103,6 +103,9 @@ install(FILES desktop/orionekox.svg
   RENAME "${APPLICATION_ID}.svg" COMPONENT Runtime)
 install(PROGRAMS desktop/install-desktop.sh DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/ox-harness-bridge.py"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec" COMPONENT Runtime)
+
 install(TARGETS ox-operit-worker RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/libexec"
   COMPONENT Runtime)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../android/app/src/main/assets/licenses/quickjs.txt"

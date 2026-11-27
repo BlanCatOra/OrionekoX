@@ -115,7 +115,7 @@ class OxHarnessTerminalPreview {
   static String ownerFor(OxHarnessConnectionConfig config, String bridge) {
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
-        config.usesContainer ||
+        config.usesManagedHost ||
         uri == null ||
         !uri.hasAuthority ||
         uri.host.isEmpty ||

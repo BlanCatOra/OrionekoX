@@ -70,7 +70,7 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     }
     final config = providers.resolveHarnessConfig(agent);
     if (!config.isConfigured ||
-        config.usesContainer ||
+        config.usesManagedHost ||
         OxAppProviders.harnessEndpointOrigin(config.endpoint) == null) {
       return null;
     }
