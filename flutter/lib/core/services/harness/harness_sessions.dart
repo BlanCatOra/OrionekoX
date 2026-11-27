@@ -295,6 +295,12 @@ class OxHarnessConversation {
   /// 本轮尝试标识；绑定与回执都以它为准，避免旧轮结果落到新轮上。
   String get pendingAttempt => pending?['attempt']?.toString() ?? '';
 
+  bool matchesTurn(String sessionId, String userId, String attempt) =>
+      bridge == sessionId &&
+      pending != null &&
+      pendingUser == userId &&
+      pendingAttempt == attempt;
+
   /// 本轮用户行标识。
   String get pendingUser => pending?['user']?.toString() ?? '';
 
@@ -533,6 +539,32 @@ class OxHarnessSessions {
     });
   }
 
+  Future<void> confirmReplay({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+    required String bridge,
+    required String turn,
+  }) => _withRecord(owner, config, (record) async {
+    if (!record.matchesTurn(bridge, userId, attempt)) {
+      throw OxHarnessException('Harness 任务归属已改变');
+    }
+    record.pending!['replayTurn'] = turn;
+    await _store.write(record);
+  });
+
+  Future<void> forgetReplay(
+    OxHarnessConnectionConfig config,
+    OxHarnessReplay replay,
+  ) => _withRecord(replay.owner, config, (record) async {
+    if (record.matchesTurn(replay.bridge, replay.user, replay.attempt) &&
+        record.pending?['replayTurn'] == replay.turn) {
+      record.pending!.remove('replayTurn');
+      await _store.write(record);
+    }
+  });
+
   /// 记录本轮回执摘要，用于下一轮判断这一轮是否真的完成。
   Future<void> generated({
     required String owner,
@@ -543,10 +575,7 @@ class OxHarnessSessions {
     required String text,
   }) async {
     await _withRecord(owner, config, (conversation) async {
-      if (conversation.bridge != bridge ||
-          conversation.pending == null ||
-          conversation.pendingUser != userId ||
-          conversation.pendingAttempt != attempt) {
+      if (!conversation.matchesTurn(bridge, userId, attempt)) {
         throw OxHarnessException('Harness 结果对应的任务已改变');
       }
       conversation.pending!['generated'] =
@@ -584,9 +613,16 @@ class OxHarnessSessions {
     required OxHarnessConnectionConfig config,
     required String bridge,
     required String nativeSession,
+    String? userId,
+    String? attempt,
   }) async {
     if (nativeSession.isEmpty) return;
     await _withRecord(owner, config, (conversation) async {
+      if (userId != null &&
+          attempt != null &&
+          !conversation.matchesTurn(bridge, userId, attempt)) {
+        throw OxHarnessException('Harness 结果对应的任务已改变');
+      }
       if (conversation.bridge != bridge ||
           conversation.nativeSession == nativeSession) {
         return null;

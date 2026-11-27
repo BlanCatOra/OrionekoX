@@ -130,6 +130,7 @@ class OxHarnessEventStream {
 
   OxNdjsonLineDecoder _decoder = OxNdjsonLineDecoder();
   int _lastEvent = 0;
+  int get lastSequence => _lastEvent;
 
   /// 补收从最后一条完整事件之后开始，丢弃断线时留下的半行。
   int resetInputForReconnect() {
@@ -182,7 +183,10 @@ class OxHarnessEventStream {
   }
 
   void _handleLine(String line) {
-    if (line.trim().isEmpty) return;
+    if (line.trim().isEmpty) {
+      if (sequenced) callbacks.onHeartbeat?.call();
+      return;
+    }
     final Map<String, dynamic> decoded;
     try {
       final value = jsonDecode(line);
@@ -219,6 +223,11 @@ class OxHarnessEventStream {
       _lastEvent++;
     }
 
+    _dispatch(event);
+    if (sequenced) callbacks.onSequence?.call(_lastEvent);
+  }
+
+  void _dispatch(OxHarnessEvent event) {
     switch (event.type) {
       case 'session':
         if (event.nativeSession.isNotEmpty) {

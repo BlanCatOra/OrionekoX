@@ -363,7 +363,6 @@ class OxHarnessTransport {
     required Directory? staging,
   }) async {
     var retried = false;
-    String? pendingNative;
     try {
       if (!config.isConfigured) {
         throw OxHarnessException('Harness 桥接地址未配置');
@@ -541,98 +540,46 @@ class OxHarnessTransport {
             replayId = advertised;
           }
 
-          // done 与 error 都先记下来，等流结束、持久化完成后再上报终态：
-          // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
-          String? doneText;
-          String doneNative = '';
-          String? streamError;
-          var sawDone = false;
-
-          final stream = OxHarnessEventStream(
-            sessionId: bridge,
-            sequenced: replayId != null,
-            callbacks: OxHarnessTurnCallbacks(
-              onText: callbacks.onText,
-              onEvent: callbacks.onEvent,
-              onToolCall: callbacks.onToolCall,
-              onToolResult: callbacks.onToolResult,
-              onStatus: callbacks.onStatus,
-              onAttachment: callbacks.onAttachment,
-              onContext: (ctx) {
-                rememberContext(config, ctx, owner: owner);
-                callbacks.onContext?.call(ctx);
-              },
-              onSession: callbacks.onSession,
-              onError: (message) {
-                streamError ??= message;
-              },
-              onDone: (text, native) {
-                sawDone = true;
-                doneText = text;
-                doneNative = native;
-              },
-            ),
-            // 原生会话标识的持久化纳入本轮：写失败按一次错误终态处理，
-            // 不再用 unawaited 把异常漏到轮次之外。
-            onNativeSession: (native) {
-              pendingNative = native;
-            },
-          );
-
-          await _readTurnEvents(
-            client,
-            config,
-            response,
-            bridge: bridge,
-            replayId: replayId,
-            binding: turnConnection,
-            stream: stream,
-            call: call,
-            onReconnectingChanged: callbacks.onReconnectingChanged,
-          );
-          // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
-          call.throwIfCancelled();
-          if (!stream.isFinished) stream.close();
-          call.throwIfCancelled();
-
-          // 先把本轮应等待的持久化做完，再向上层发终态。
-          final nativeToSave = pendingNative;
-          if (nativeToSave != null && nativeToSave.isNotEmpty) {
-            await sessions.nativeId(
-              owner: owner,
-              config: config,
-              bridge: bridge,
-              nativeSession: nativeToSave,
-            );
-            pendingNative = null;
-          }
-          call.throwIfCancelled();
-
-          if (stream.outcome == OxHarnessStreamOutcome.done) {
-            await sessions.generated(
+          if (replayId != null &&
+              !config.usesContainer &&
+              callbacks.onReplayConfirmed != null) {
+            await sessions.confirmReplay(
               owner: owner,
               config: config,
               userId: userId,
               attempt: prepared.attempt,
               bridge: bridge,
-              text: doneText ?? '',
+              turn: replayId,
             );
             call.throwIfCancelled();
-            callbacks.onDone(doneText ?? '', doneNative);
-            return;
+            callbacks.onReplayConfirmed!(
+              bridge,
+              replayId,
+              prepared.attempt,
+              turnConnection!,
+            );
           }
-          if (sawDone) {
-            // 流在 done 之后被中断，但 done 已经到达：按完成处理。
-            callbacks.onDone(doneText ?? '', doneNative);
-            return;
-          }
-          final failure = streamError ?? 'Harness 事件流在 done 之前结束';
-          callbacks.onError(failure);
+          await _consumeTurn(
+            client,
+            config,
+            response,
+            bridge: bridge,
+            replayId: replayId,
+            connection: turnConnection,
+            sessions: sessions,
+            owner: owner,
+            userId: userId,
+            attempt: prepared.attempt,
+            call: call,
+            callbacks: callbacks,
+          );
           return;
         } finally {
           client.close(force: true);
-          if (call.isCancelled && replayId != null) {
-            unawaited(_stopRemoteTurn(config, bridge, replayId, turnConnection));
+          if (call.shouldStopRemote && replayId != null) {
+            unawaited(
+              _stopRemoteTurn(config, bridge, replayId, turnConnection),
+            );
           }
         }
       }
@@ -646,10 +593,191 @@ class OxHarnessTransport {
     }
   }
 
+  OxHarnessTurnHandle resume({
+    required OxHarnessConnectionConfig config,
+    required OxHarnessSessions sessions,
+    required OxHarnessReplay replay,
+    required OxHarnessTurnCallbacks callbacks,
+    required bool Function() stillOwned,
+  }) {
+    final call = OxHarnessCall();
+    Future<void> read() async {
+      final client = HttpClient()..connectionTimeout = connectTimeout;
+      var verified = false;
+      try {
+        if (config.usesContainer || config.memoryBinding != replay.connection) {
+          throw OxHarnessException('桥接连接已更改，无法续接原远端轮次。');
+        }
+        final record = await sessions.read(replay.owner, config);
+        call.throwIfCancelled();
+        if (!stillOwned() ||
+            !record.matchesTurn(replay.bridge, replay.user, replay.attempt) ||
+            record.pending?['replayTurn'] != replay.turn) {
+          throw OxHarnessException('远端轮次与当前会话的记录不匹配。');
+        }
+        verified = true;
+        await _consumeTurn(
+          client,
+          config,
+          null,
+          bridge: replay.bridge,
+          replayId: replay.turn,
+          checkpoint: replay.seen,
+          connection: replay.connection,
+          sessions: sessions,
+          owner: replay.owner,
+          userId: replay.user,
+          attempt: replay.attempt,
+          call: call,
+          callbacks: callbacks,
+        );
+      } catch (error) {
+        if (!call.isCancelled) callbacks.onError(_describe(error));
+      } finally {
+        client.close(force: true);
+        if (verified && call.shouldStopRemote) {
+          unawaited(
+            _stopRemoteTurn(
+              config,
+              replay.bridge,
+              replay.turn,
+              replay.connection,
+            ),
+          );
+        }
+      }
+    }
+
+    return OxHarnessTurnHandle(call, read());
+  }
+
+  Future<void> _consumeTurn(
+    HttpClient client,
+    OxHarnessConnectionConfig config,
+    HttpClientResponse? response, {
+    required String bridge,
+    required String? replayId,
+    int checkpoint = 0,
+    required String? connection,
+    required OxHarnessSessions sessions,
+    required String owner,
+    required String userId,
+    required String attempt,
+    required OxHarnessCall call,
+    required OxHarnessTurnCallbacks callbacks,
+  }) async {
+    // done 与 error 都先记下来，等流结束、持久化完成后再上报终态：
+    // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
+    String? pendingNative;
+    final received = replayId == null ? null : StringBuffer();
+    String? doneText;
+    String doneNative = '';
+    String? streamError;
+    var sawDone = false;
+
+    final stream = OxHarnessEventStream(
+      sessionId: bridge,
+      sequenced: replayId != null,
+      callbacks: OxHarnessTurnCallbacks(
+        onText: received == null
+            ? callbacks.onText
+            : (piece) {
+                received.write(piece);
+                callbacks.onText?.call(piece);
+              },
+        onHeartbeat: callbacks.onHeartbeat,
+        onSequence: callbacks.onSequence,
+        onEvent: callbacks.onEvent,
+        onToolCall: callbacks.onToolCall,
+        onToolResult: callbacks.onToolResult,
+        onStatus: callbacks.onStatus,
+        onAttachment: callbacks.onAttachment,
+        onContext: (ctx) {
+          rememberContext(config, ctx, owner: owner);
+          callbacks.onContext?.call(ctx);
+        },
+        onSession: callbacks.onSession,
+        onError: (message) {
+          streamError ??= message;
+        },
+        onDone: (text, native) {
+          sawDone = true;
+          doneText = text;
+          doneNative = native;
+        },
+      ),
+      // 原生会话标识的持久化纳入本轮：写失败按一次错误终态处理，
+      // 不再用 unawaited 把异常漏到轮次之外。
+      onNativeSession: (native) {
+        pendingNative = native;
+      },
+    );
+
+    await _readTurnEvents(
+      client,
+      config,
+      response,
+      bridge: bridge,
+      replayId: replayId,
+      binding: connection,
+      stream: stream,
+      call: call,
+      onReconnectingChanged: callbacks.onReconnectingChanged,
+    );
+    // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
+    call.throwIfCancelled();
+    if (!stream.isFinished) stream.close();
+    call.throwIfCancelled();
+
+    if (stream.outcome == OxHarnessStreamOutcome.done &&
+        stream.lastSequence < checkpoint) {
+      callbacks.onError('远端事件未包含本地已收到的内容。');
+      return;
+    }
+
+    // 先把本轮应等待的持久化做完，再向上层发终态。
+    final nativeToSave = pendingNative;
+    if (nativeToSave != null && nativeToSave.isNotEmpty) {
+      await sessions.nativeId(
+        owner: owner,
+        config: config,
+        bridge: bridge,
+        nativeSession: nativeToSave,
+        userId: userId,
+        attempt: attempt,
+      );
+    }
+    call.throwIfCancelled();
+
+    if (stream.outcome == OxHarnessStreamOutcome.done) {
+      await sessions.generated(
+        owner: owner,
+        config: config,
+        userId: userId,
+        attempt: attempt,
+        bridge: bridge,
+        text: (doneText?.isNotEmpty ?? false)
+            ? doneText!
+            : received?.toString() ?? '',
+      );
+      call.throwIfCancelled();
+      callbacks.onDone(doneText ?? '', doneNative);
+      return;
+    }
+    if (sawDone) {
+      // 流在 done 之后被中断，但 done 已经到达：按完成处理。
+      callbacks.onDone(doneText ?? '', doneNative);
+      return;
+    }
+    final failure = streamError ?? 'Harness 事件流在 done 之前结束';
+    callbacks.onError(failure);
+    return;
+  }
+
   Future<void> _readTurnEvents(
     HttpClient client,
     OxHarnessConnectionConfig config,
-    HttpClientResponse initial, {
+    HttpClientResponse? initial, {
     required String bridge,
     required String? replayId,
     required String? binding,
@@ -691,7 +819,11 @@ class OxHarnessTransport {
           );
           if (resumed.statusCode != 200 ||
               resumed.headers.value('x-ox-turn-id') != replayId) {
-            throw OxHarnessException('无法续接原远端轮次。');
+            throw OxHarnessException(
+              resumed.statusCode == 404 || resumed.statusCode == 409
+                  ? '远端轮次或早期事件已过期，无法续接。'
+                  : '无法续接原远端轮次（HTTP ${resumed.statusCode}）。',
+            );
           }
           response = resumed;
           reconnecting = false;

@@ -465,6 +465,7 @@ class OxChatMessage {
   String rawMarkdown;
   String thinkingText;
   String harnessMemoryNotice = '';
+  String harnessError = '';
   final List<OxToolCallTrace> toolChain;
   final List<OxChatAttachment> attachments;
   OxApprovalStatus? approvalStatus;
@@ -542,6 +543,7 @@ class OxChatMessage {
     if (backend.isNotEmpty) 'backend': backend,
     if (model.isNotEmpty) 'model': model,
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
+    if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (replayContentBlocks.isNotEmpty)
       'replayContentBlocks': replayContentBlocks,
   };
@@ -609,7 +611,12 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
-    if (oxHarnessSupports(backend)) message._closePendingToolResults();
+    if (oxHarnessSupports(backend)) {
+      message._closePendingToolResults();
+      if (json['harnessError'] case final String error) {
+        message.harnessError = error;
+      }
+    }
     return message;
   }
 }
@@ -645,6 +652,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       activeSessionId = defaultId;
     }
     _syncSelectionToAppProviders();
+    _resumeSavedHarnessTurn();
   }
 
   static const int _maxDraftChars = 8000;
@@ -763,6 +771,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 当前 Harness 轮次对应的回复消息。
   OxChatMessage? _harnessReply;
   _HarnessPendingApproval? _harnessApproval;
+  OxHarnessReplay? _harnessReplay;
+  OxHarnessConnectionConfig? _replayConfig;
+  bool _dirtyHarnessTerminal = false;
 
   ({String title, String detail, bool submitting, String? error})?
   harnessApprovalFor(String messageId) {
@@ -872,6 +883,18 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    final savedReplay = OxHarnessReplay.fromJson(data['chatHarnessReplay']);
+    if (savedReplay != null && rawMessages is Map) {
+      final rows = rawMessages[savedReplay.owner];
+      if (rows is List &&
+          rows.isNotEmpty &&
+          rows.last is Map &&
+          rows.last['id'] == savedReplay.reply &&
+          rows.last['deliveryState'] == 'streaming') {
+        _harnessReplay = savedReplay;
+      }
+    }
+
     final rawDrafts = data['chatDrafts'];
     _drafts.clear();
     if (rawDrafts is Map<String, dynamic>) {
@@ -913,6 +936,24 @@ class OxChatRuntimeController extends ChangeNotifier {
     } else if (sessions.isNotEmpty) {
       activeSessionId = sessions.first.id;
     }
+    if (sessions.isNotEmpty &&
+        data['chatHarnessReplay'] != null &&
+        _harnessReplay == null) {
+      _persistSafely();
+    }
+    for (final entry in _sessionMessages.entries) {
+      final last = entry.value.lastOrNull;
+      if (last != null &&
+          last.harnessError.isNotEmpty &&
+          (last.deliveryState == 'failed' ||
+              last.deliveryState == 'interrupted')) {
+        _setSessionError(
+          entry.key,
+          last.harnessError,
+          userMessageId: last.turnId,
+        );
+      }
+    }
     return sessions.isNotEmpty;
   }
 
@@ -937,6 +978,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         (k, v) => MapEntry(k, v.map((m) => m.toJson()).toList()),
       ),
       'chatDrafts': nonEmptyDrafts,
+      if (_harnessReplay != null || existing.containsKey('chatHarnessReplay'))
+        'chatHarnessReplay': _harnessReplay?.toJson(),
       'chatPendingAttachments': _pendingAttachments.map(
         (k, v) => MapEntry(k, v.map((a) => a.toJson()).toList()),
       ),
@@ -947,8 +990,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 应用退到后台时保存已经收到的回复。恢复后按中断的消息显示。
   void checkpointActiveReply() {
     if (phase == OxStreamPhase.streaming ||
-        phase == OxStreamPhase.reconnecting) {
-      _persistSafely();
+        phase == OxStreamPhase.reconnecting ||
+        _dirtyHarnessTerminal) {
+      if (_persistSafely()) _dirtyHarnessTerminal = false;
     }
   }
 
@@ -1190,6 +1234,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         activeSession.memoryScope = OxHarnessMemoryScope.off;
         activeSession.memoryBinding = '';
         activeSession.agentId = agentId.trim();
+        _checkReplayOwnership();
       }
       _appProviders?.setAgent(activeSession.agentId);
     }
@@ -1905,193 +1950,441 @@ class OxChatRuntimeController extends ChangeNotifier {
       system: systemPrompt,
       systemTemplate: systemRevision,
       attachments: attachments,
-      callbacks: OxHarnessTurnCallbacks(
-        provideMemory: readMemory,
-        onReconnectingChanged: (reconnecting) {
-          if (!isCurrent()) return;
-          phase = reconnecting
-              ? OxStreamPhase.reconnecting
-              : OxStreamPhase.streaming;
-          notifyListeners();
-        },
-        onText: (piece) {
-          if (!isCurrent()) return;
-          if (reply.deliveryState != 'streaming') return;
-          reply.text += piece;
-          reply.rawMarkdown = reply.text;
-          reply.branches = <String>[reply.text];
-          notifyListeners();
-        },
-        onEvent: (event) {
-          if (!isCurrent()) return;
-          if (event.type == 'permission_request') {
-            final id = event.raw['approval_id'];
-            final title = event.raw['title'];
-            final detail = event.raw['detail'];
-            final session = event.sessionId;
-            if (id is String && title is String && detail is String &&
-                session != null && session.isNotEmpty) {
-              _harnessApproval = _HarnessPendingApproval(
+      callbacks: _harnessCallbacks(
+        originSessionId,
+        originAgentId,
+        config,
+        reqToken,
+        reply,
+        readMemory: readMemory,
+      ),
+    );
+    _watchHarnessCall(handle);
+    return true;
+  }
+
+  OxHarnessTurnCallbacks _harnessCallbacks(
+    String originSessionId,
+    String agentId,
+    OxHarnessConnectionConfig config,
+    int reqToken,
+    OxChatMessage reply, {
+    OxHarnessMemorySnapshot Function()? readMemory,
+    OxChatMessage? prior,
+  }) {
+    var visible = prior == null;
+    var approvalsLive = prior == null;
+    final catchUp = _harnessReplay?.seen ?? 0;
+    _HarnessPendingApproval? previewApproval;
+    bool isCurrent() =>
+        !_disposed &&
+        _activeStreamToken == reqToken &&
+        _harnessSessionId == originSessionId &&
+        identical(_harnessReply, visible ? reply : prior);
+    String traceId() {
+      final turn = _harnessReplay?.turn;
+      final sequence = reply.harnessEvents.lastOrNull?['event_seq'];
+      if (turn != null && sequence is int) return 'tc_${turn}_$sequence';
+      return 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}';
+    }
+
+    void changed() {
+      if (visible) notifyListeners();
+    }
+
+    _HarnessPendingApproval? approval() =>
+        visible && approvalsLive ? _harnessApproval : previewApproval;
+    void setApproval(_HarnessPendingApproval? value) {
+      previewApproval = value;
+      if (visible) _harnessApproval = approvalsLive ? value : null;
+    }
+
+    return OxHarnessTurnCallbacks(
+      provideMemory: readMemory,
+      onReplayConfirmed: (bridge, turn, attempt, connection) {
+        if (!isCurrent()) return;
+        final replay = OxHarnessReplay(
+          owner: originSessionId,
+          agent: agentId,
+          user: reply.turnId,
+          reply: reply.id,
+          bridge: bridge,
+          turn: turn,
+          attempt: attempt,
+          connection: connection,
+        );
+        if (!_matchesReplayOwner(replay)) return;
+        _trackReplay(replay, config);
+        _persistSafely();
+      },
+      onSequence: (sequence) {
+        if (!isCurrent()) return;
+        if (!visible && sequence >= catchUp) {
+          final rows = _sessionMessages[originSessionId]!;
+          final index = rows.indexOf(prior!);
+          if (index < 0) return;
+          rows[index] = reply;
+          _harnessReply = reply;
+          _harnessApproval = approvalsLive ? previewApproval : null;
+          visible = true;
+          changed();
+        }
+        if (visible) _harnessReplay?.seen = sequence;
+      },
+      onHeartbeat: () {
+        if (!isCurrent() || approvalsLive) return;
+        approvalsLive = true;
+        if (previewApproval != null) {
+          reply.approvalStatus = OxApprovalStatus.pending;
+          if (visible) _harnessApproval = previewApproval;
+          changed();
+        }
+      },
+      onReconnectingChanged: (reconnecting) {
+        if (!isCurrent()) return;
+        if (prior != null && reconnecting && visible && approvalsLive) {
+          previewApproval = _harnessApproval;
+          _harnessApproval = null;
+          approvalsLive = false;
+          if (previewApproval != null) reply.approvalStatus = null;
+        }
+        phase = reconnecting
+            ? OxStreamPhase.reconnecting
+            : OxStreamPhase.streaming;
+        changed();
+      },
+      onText: (piece) {
+        if (!isCurrent()) return;
+        if (reply.deliveryState != 'streaming') return;
+        reply.text += piece;
+        reply.rawMarkdown = reply.text;
+        reply.branches = <String>[reply.text];
+        changed();
+      },
+      onEvent: (event) {
+        if (!isCurrent()) return;
+        if (event.type == 'permission_request') {
+          final id = event.raw['approval_id'];
+          final title = event.raw['title'];
+          final detail = event.raw['detail'];
+          final session = event.sessionId;
+          if (id is String &&
+              title is String &&
+              detail is String &&
+              session != null &&
+              session.isNotEmpty) {
+            setApproval(
+              _HarnessPendingApproval(
                 id: id,
                 messageId: reply.id,
                 title: title,
                 detail: detail,
                 submit: (allow) => _harnessService.decidePermission(
-                  config, sessionId: session, approvalId: id, allow: allow,
+                  config,
+                  sessionId: session,
+                  approvalId: id,
+                  allow: allow,
                 ),
-              );
-              reply.approvalStatus = OxApprovalStatus.pending;
-              notifyListeners();
-            }
-            return;
-          }
-          if (event.type == 'permission_expired') {
-            if (_harnessApproval?.id == event.raw['approval_id']) {
-              _closeHarnessApproval(reply, OxApprovalStatus.timeout);
-              notifyListeners();
-            }
-            return;
-          }
-          if (event.type == 'permission_answered') {
-            if (_harnessApproval?.id == event.raw['approval_id']) {
-              _closeHarnessApproval(
-                reply,
-                event.raw['allowed'] == true
-                    ? OxApprovalStatus.approved
-                    : OxApprovalStatus.rejected,
-              );
-              _persistSafely();
-              notifyListeners();
-            }
-            return;
-          }
-          if (event.type == 'thinking') {
-            reply.thinkingText += event.text;
-            notifyListeners();
-            return;
-          }
-          // 原始事件原样保留，只追加不裁剪。
-          reply.harnessEvents.add(Map<String, dynamic>.from(event.raw));
-          notifyListeners();
-        },
-        onToolCall: (name, arguments) {
-          if (!isCurrent()) return;
-          // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
-          // 因此最后一条 tool_call 就是本次调用。绝不从历史结果反推，
-          // 否则连续同名调用会拿到上一次的标识。
-          reply.toolChain.add(
-            OxToolCallTrace(
-              id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
-              toolName: name,
-              argsSummary: arguments,
-              outputSummary: '',
-              durationMs: 0,
-              success: false,
-              callId: _currentToolCallId(reply, name),
-              outcome: OxToolCallOutcome.pending,
-            ),
-          );
-          notifyListeners();
-        },
-        onToolResult: (name, content, isError, {String? outcome}) {
-          if (!isCurrent()) return;
-          // 后端能给出明确终态时用它；否则按 isError 推导。
-          final resolved = outcome == null
-              ? (isError ? OxToolCallOutcome.failed : OxToolCallOutcome.success)
-              : OxToolCallOutcome.fromKey(outcome);
-          // 结果只按它自己的调用标识配对。带明确标识的未知或重复结果
-          // 不退回同名配对，避免污染其他调用。
-          final callId = _currentToolResultId(reply, name);
-          var index = callId.isEmpty
-              ? -1
-              : reply.toolChain.lastIndexWhere(
-                  (trace) =>
-                      trace.callId == callId &&
-                      trace.resolvedOutcome == OxToolCallOutcome.pending,
-                );
-          if (index < 0 && callId.isEmpty) {
-            // 只有结果本身没有标识时才退回「同名且尚无结果」。
-            index = reply.toolChain.lastIndexWhere(
-              (trace) =>
-                  trace.toolName == name &&
-                  trace.resolvedOutcome == OxToolCallOutcome.pending,
-            );
-          }
-          if (index >= 0) {
-            reply.toolChain[index] = reply.toolChain[index].copyWith(
-              outputSummary: content,
-              success: resolved == OxToolCallOutcome.success,
-              isError: resolved.isFailure,
-              outcome: resolved,
-            );
-          } else {
-            // 没有对应调用的结果单独成条：带标识的孤立结果保留自己的
-            // 标识，便于追溯，也不会被错配到别的调用上。
-            reply.toolChain.add(
-              OxToolCallTrace(
-                id: 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}',
-                toolName: name,
-                argsSummary: '',
-                outputSummary: content,
-                durationMs: 0,
-                success: resolved == OxToolCallOutcome.success,
-                isError: resolved.isFailure,
-                callId: callId,
-                // 孤立结果（没有对应调用）按晚回归档：它来晚了，
-                // 不覆盖已结束的轮次。
-                outcome: OxToolCallOutcome.late,
               ),
             );
+            reply.approvalStatus = approvalsLive
+                ? OxApprovalStatus.pending
+                : null;
+            changed();
           }
-          notifyListeners();
-        },
-        onStatus: (state, message) {
-          if (!isCurrent()) return;
-          if (state == 'memory_unavailable') {
-            reply.harnessMemoryNotice = message;
-            notifyListeners();
-            return;
+          return;
+        }
+        if (event.type == 'permission_expired') {
+          if (approval()?.id == event.raw['approval_id']) {
+            setApproval(null);
+            reply.approvalStatus = OxApprovalStatus.timeout;
+            changed();
           }
-          _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
-          notifyListeners();
-        },
-        onContext: (context) {
-          if (!isCurrent()) return;
-          // done 携带的上下文写回发起它的会话与连接，切走或换配置后
-          // 都不会覆盖别的会话或别的连接。
-          _harnessContexts[_contextKeyFor(originSessionId, config.binding)] =
-              context;
-          notifyListeners();
-        },
-        onSession: (native) {
-          if (!isCurrent()) return;
-          reply.nativeSession = native;
-          notifyListeners();
-        },
-        onError: (message) {
-          if (!isCurrent()) return;
-          _failHarnessTurn(originSessionId, reply, message, reqToken);
-        },
-        onDone: (text, native) {
-          if (!isCurrent()) return;
-          if (reply.deliveryState != 'streaming') return;
-          // done 携带的最终文本优先：增量可能因分片丢失而不完整。
-          if (text.isNotEmpty) {
-            reply.text = text;
-            reply.rawMarkdown = text;
-            reply.branches = <String>[text];
+          return;
+        }
+        if (event.type == 'permission_answered') {
+          if (approval()?.id == event.raw['approval_id']) {
+            setApproval(null);
+            reply.approvalStatus = event.raw['allowed'] == true
+                ? OxApprovalStatus.approved
+                : OxApprovalStatus.rejected;
+            if (visible) _persistSafely();
+            changed();
           }
-          reply.nativeSession = native;
-          reply.deliveryState = 'sent';
-          reply._closePendingToolResults();
-          _lastHarnessStatus = null;
-          _clearHarnessTurn(reqToken);
-          _persistSafely();
-          notifyListeners();
-        },
+          return;
+        }
+        if (event.type == 'thinking') {
+          reply.thinkingText += event.text;
+          changed();
+          return;
+        }
+        // 原始事件原样保留，只追加不裁剪。
+        reply.harnessEvents.add(Map<String, dynamic>.from(event.raw));
+        changed();
+      },
+      onToolCall: (name, arguments) {
+        if (!isCurrent()) return;
+        // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
+        // 因此最后一条 tool_call 就是本次调用。绝不从历史结果反推，
+        // 否则连续同名调用会拿到上一次的标识。
+        reply.toolChain.add(
+          OxToolCallTrace(
+            id: traceId(),
+            toolName: name,
+            argsSummary: arguments,
+            outputSummary: '',
+            durationMs: 0,
+            success: false,
+            callId: _currentToolCallId(reply, name),
+            outcome: OxToolCallOutcome.pending,
+          ),
+        );
+        changed();
+      },
+      onToolResult: (name, content, isError, {String? outcome}) {
+        if (!isCurrent()) return;
+        // 后端能给出明确终态时用它；否则按 isError 推导。
+        final resolved = outcome == null
+            ? (isError ? OxToolCallOutcome.failed : OxToolCallOutcome.success)
+            : OxToolCallOutcome.fromKey(outcome);
+        // 结果只按它自己的调用标识配对。带明确标识的未知或重复结果
+        // 不退回同名配对，避免污染其他调用。
+        final callId = _currentToolResultId(reply, name);
+        var index = callId.isEmpty
+            ? -1
+            : reply.toolChain.lastIndexWhere(
+                (trace) =>
+                    trace.callId == callId &&
+                    trace.resolvedOutcome == OxToolCallOutcome.pending,
+              );
+        if (index < 0 && callId.isEmpty) {
+          // 只有结果本身没有标识时才退回「同名且尚无结果」。
+          index = reply.toolChain.lastIndexWhere(
+            (trace) =>
+                trace.toolName == name &&
+                trace.resolvedOutcome == OxToolCallOutcome.pending,
+          );
+        }
+        if (index >= 0) {
+          reply.toolChain[index] = reply.toolChain[index].copyWith(
+            outputSummary: content,
+            success: resolved == OxToolCallOutcome.success,
+            isError: resolved.isFailure,
+            outcome: resolved,
+          );
+        } else {
+          // 没有对应调用的结果单独成条：带标识的孤立结果保留自己的
+          // 标识，便于追溯，也不会被错配到别的调用上。
+          reply.toolChain.add(
+            OxToolCallTrace(
+              id: traceId(),
+              toolName: name,
+              argsSummary: '',
+              outputSummary: content,
+              durationMs: 0,
+              success: resolved == OxToolCallOutcome.success,
+              isError: resolved.isFailure,
+              callId: callId,
+              // 孤立结果（没有对应调用）按晚回归档：它来晚了，
+              // 不覆盖已结束的轮次。
+              outcome: OxToolCallOutcome.late,
+            ),
+          );
+        }
+        changed();
+      },
+      onStatus: (state, message) {
+        if (!isCurrent()) return;
+        if (state == 'memory_unavailable') {
+          reply.harnessMemoryNotice = message;
+          changed();
+          return;
+        }
+        _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
+        changed();
+      },
+      onContext: (context) {
+        if (!isCurrent()) return;
+        // done 携带的上下文写回发起它的会话与连接，切走或换配置后
+        // 都不会覆盖别的会话或别的连接。
+        _harnessContexts[_contextKeyFor(originSessionId, config.binding)] =
+            context;
+        changed();
+      },
+      onSession: (native) {
+        if (!isCurrent()) return;
+        reply.nativeSession = native;
+        changed();
+      },
+      onError: (message) {
+        if (!isCurrent()) return;
+        _failHarnessTurn(
+          originSessionId,
+          visible ? reply : prior!,
+          message,
+          reqToken,
+        );
+      },
+      onDone: (text, native) {
+        if (!isCurrent()) return;
+        if (reply.deliveryState != 'streaming') return;
+        if (!visible) {
+          _failHarnessTurn(
+            originSessionId,
+            prior!,
+            '远端事件未包含本地已收到的内容。',
+            reqToken,
+          );
+          return;
+        }
+        // done 携带的最终文本优先：增量可能因分片丢失而不完整。
+        if (text.isNotEmpty) {
+          reply.text = text;
+          reply.rawMarkdown = text;
+          reply.branches = <String>[text];
+        }
+        reply.nativeSession = native;
+        reply.deliveryState = 'sent';
+        reply._closePendingToolResults();
+        _lastHarnessStatus = null;
+        _clearHarnessTurn(reqToken);
+        _dirtyHarnessTerminal = !_persistSafely();
+        changed();
+      },
+    );
+  }
+
+  bool _matchesReplayOwner(OxHarnessReplay replay) {
+    final session = sessions.where((s) => s.id == replay.owner).firstOrNull;
+    final providers = _appProviders;
+    final agent = providers?.activeAgentById(replay.agent);
+    if (session?.agentId != replay.agent ||
+        providers == null ||
+        agent == null ||
+        !providers.agentUsesHarness(agent)) {
+      return false;
+    }
+    final config = providers.resolveHarnessConfig(agent);
+    return config.isConfigured &&
+        !config.usesContainer &&
+        config.memoryBinding == replay.connection;
+  }
+
+  void _trackReplay(OxHarnessReplay replay, OxHarnessConnectionConfig config) {
+    _replayConfig = config;
+    _appProviders?.removeListener(_checkReplayOwnership);
+    _harnessReplay = replay;
+    _appProviders?.addListener(_checkReplayOwnership);
+  }
+
+  void _checkReplayOwnership() {
+    final replay = _harnessReplay;
+    if (replay == null || _matchesReplayOwner(replay)) return;
+    _activeHarnessCall?.detach();
+    final reply = _harnessReply;
+    final token = _activeStreamToken;
+    if (reply == null || token == null) {
+      _forgetReplay();
+      return;
+    }
+    const reason = '会话的 Agent 或桥接连接已更改，原远端轮次的结果未确认。';
+    reply.deliveryState = 'interrupted';
+    reply.harnessError = reason;
+    reply._closePendingToolResults();
+    _setSessionError(replay.owner, reason);
+    _forgetReplay(invalidate: true);
+    _clearHarnessTurn(token);
+    _dirtyHarnessTerminal = !_persistSafely();
+    _notifySafely();
+  }
+
+  void _forgetReplay({bool invalidate = false}) {
+    final replay = _harnessReplay;
+    final config = _replayConfig;
+    if (invalidate && replay != null && config != null) {
+      unawaited(_invalidateReplay(config, replay));
+    }
+    _appProviders?.removeListener(_checkReplayOwnership);
+    _harnessReplay = null;
+    _replayConfig = null;
+  }
+
+  Future<void> _invalidateReplay(
+    OxHarnessConnectionConfig config,
+    OxHarnessReplay replay,
+  ) async {
+    try {
+      await _harnessService.sessions.forgetReplay(config, replay);
+    } on Exception {
+      if (!_disposed && _dirtyHarnessTerminal) checkpointActiveReply();
+    }
+  }
+
+  void _resumeSavedHarnessTurn() {
+    final replay = _harnessReplay;
+    if (replay == null) return;
+    final rows = _sessionMessages[replay.owner];
+    if (!_matchesReplayOwner(replay) ||
+        rows == null ||
+        rows.length < 2 ||
+        rows.last.isUser ||
+        rows.last.id != replay.reply ||
+        rows.last.turnId != replay.user ||
+        !rows[rows.length - 2].isUser ||
+        rows[rows.length - 2].id != replay.user) {
+      _forgetReplay();
+      _persistSafely();
+      return;
+    }
+    final prior = rows.last;
+    final providers = _appProviders!;
+    final agent = providers.activeAgentById(replay.agent)!;
+    final config = providers.resolveHarnessConfig(agent);
+    if (prior.backend != config.harness) {
+      _forgetReplay();
+      _persistSafely();
+      return;
+    }
+    final projection = OxChatMessage(
+      id: prior.id,
+      isUser: false,
+      text: '',
+      turnId: prior.turnId,
+      backend: prior.backend,
+      model: prior.model,
+      timestampLabel: prior.timestampLabel,
+      createdAtMs: prior.createdAtMs,
+      deliveryState: 'streaming',
+    );
+    prior.deliveryState = 'streaming';
+    _trackReplay(replay, config);
+    final token = ++_streamTokenCounter;
+    _activeOperationToken = Object();
+    _activeStreamToken = token;
+    streamingSessionId = _harnessSessionId = replay.owner;
+    _harnessReply = prior;
+    phase = OxStreamPhase.reconnecting;
+    final handle = _harnessService.resume(
+      config: config,
+      replay: replay,
+      stillOwned: () =>
+          !_disposed &&
+          identical(_harnessReplay, replay) &&
+          _activeStreamToken == token &&
+          _matchesReplayOwner(replay),
+      callbacks: _harnessCallbacks(
+        replay.owner,
+        replay.agent,
+        config,
+        token,
+        projection,
+        prior: prior,
       ),
     );
+    _watchHarnessCall(handle);
+  }
 
+  void _watchHarnessCall(OxHarnessTurnHandle handle) {
     _activeHarnessCall = handle;
     // 句柄可能已经结束（例如配置错误），结束后清掉引用。
     unawaited(
@@ -2101,7 +2394,6 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
       }),
     );
-    return true;
   }
 
   /// 按「会话归属 + 连接指纹」保存的 Harness 上下文。
@@ -2450,6 +2742,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (reply.deliveryState != 'streaming') return;
     reply.deliveryState = 'failed';
+    if (_harnessReplay != null) reply.harnessError = message;
     reply._closePendingToolResults();
     if (reply.text.isEmpty) reply.text = message;
     _setSessionError(sessionId, message, userMessageId: reply.turnId);
@@ -2458,7 +2751,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     } else {
       _clearHarnessTurn(reqToken);
     }
-    _persistSafely();
+    _dirtyHarnessTerminal = !_persistSafely();
     notifyListeners();
   }
 
@@ -2535,6 +2828,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 清掉当前 Harness 轮次的运行时引用。
   void _clearHarnessTurn(int reqToken) {
+    _forgetReplay();
     if (_activeStreamToken == reqToken) {
       _activeStreamToken = null;
       streamingSessionId = null;
@@ -3678,6 +3972,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() {
+    final wasReplay = _harnessReplay != null;
+    _forgetReplay(invalidate: true);
     _streamTimer?.cancel();
     final harnessCall = _activeHarnessCall;
     // Harness 轮次：取消句柄会断开当前阶段的连接。
@@ -3720,7 +4016,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _streamService.stop();
     harnessCall?.cancel();
     // 停止时存储可能也不可写：写盘失败不应让停止本身抛出。
-    _persistSafely();
+    final saved = _persistSafely();
+    if (wasReplay) _dirtyHarnessTerminal = !saved;
     _notifySafely();
   }
 
@@ -3978,7 +4275,17 @@ class OxChatRuntimeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _stopDeletedHarnessTurn(Set<String> ids) {
+    final replay = _harnessReplay;
+    if (replay != null &&
+        replay.owner == activeSessionId &&
+        (ids.contains(replay.user) || ids.contains(replay.reply))) {
+      stopStream();
+    }
+  }
+
   void deleteMessage(String msgId) {
+    _stopDeletedHarnessTurn({msgId});
     messages.removeWhere((m) => m.id == msgId);
     selectedIds.remove(msgId);
     _persistNow();
@@ -4008,6 +4315,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void deleteSelected() {
+    _stopDeletedHarnessTurn(selectedIds);
     messages.removeWhere((m) => selectedIds.contains(m.id));
     clearMultiSelect();
     _persistNow();
@@ -4051,7 +4359,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();
-    _activeHarnessCall?.cancel();
+    if (_harnessReplay != null || _dirtyHarnessTerminal) {
+      checkpointActiveReply();
+    }
+    if (_harnessReplay != null) {
+      _activeHarnessCall?.detach();
+    } else {
+      _activeHarnessCall?.cancel();
+    }
+    _forgetReplay();
     _activeHarnessCall = null;
     _harnessApproval = null;
     _pendingApprovals.clear();

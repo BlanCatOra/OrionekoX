@@ -543,6 +543,70 @@ class OxHarnessContextResult {
   final Map<String, dynamic> context;
 }
 
+/// 可重读的远端轮次。连接只保存鉴权配置的指纹。
+class OxHarnessReplay {
+  OxHarnessReplay({
+    required this.owner,
+    required this.agent,
+    required this.user,
+    required this.reply,
+    required this.bridge,
+    required this.turn,
+    required this.attempt,
+    required this.connection,
+    this.seen = 0,
+  });
+  final String owner, agent, user, reply, bridge, turn, attempt, connection;
+  int seen;
+
+  Map<String, dynamic> toJson() => {
+    'owner': owner,
+    'agent': agent,
+    'user': user,
+    'reply': reply,
+    'bridge': bridge,
+    'turn': turn,
+    'attempt': attempt,
+    'connection': connection,
+    'seen': seen,
+  };
+
+  static OxHarnessReplay? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    for (final field in [
+      'owner',
+      'agent',
+      'user',
+      'reply',
+      'bridge',
+      'turn',
+      'attempt',
+      'connection',
+    ]) {
+      if (raw[field] is! String || (raw[field] as String).isEmpty) return null;
+    }
+    final seen = raw['seen'];
+    if (seen is! int ||
+        seen < 0 ||
+        !RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(raw['bridge'] as String) ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(raw['turn'] as String) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(raw['connection'] as String)) {
+      return null;
+    }
+    return OxHarnessReplay(
+      owner: raw['owner'],
+      agent: raw['agent'],
+      user: raw['user'],
+      reply: raw['reply'],
+      bridge: raw['bridge'],
+      turn: raw['turn'],
+      attempt: raw['attempt'],
+      connection: raw['connection'],
+      seen: seen,
+    );
+  }
+}
+
 /// 一轮 Harness 请求的回调。
 ///
 /// 回调按事件到达顺序同步触发；[onDone] 与 [onError] 至多触发一个。
@@ -554,6 +618,9 @@ class OxHarnessTurnCallbacks {
     this.onEvent,
     this.onStatus,
     this.onReconnectingChanged,
+    this.onReplayConfirmed,
+    this.onSequence,
+    this.onHeartbeat,
     this.onAttachment,
     this.onContext,
     this.onSession,
@@ -588,6 +655,21 @@ class OxHarnessTurnCallbacks {
   /// 远端事件流断开或成功续接。
   final void Function(bool reconnecting)? onReconnectingChanged;
 
+  /// 宿主已为本轮提供可重读的事件流。
+  final void Function(
+    String bridge,
+    String turn,
+    String attempt,
+    String connection,
+  )?
+  onReplayConfirmed;
+
+  /// 一条带序号的事件已完成投影。
+  final void Function(int sequence)? onSequence;
+
+  /// 主机已发送缓存中的全部事件并正在等待下一条。
+  final void Function()? onHeartbeat;
+
   /// 临近发送时读取发起会话仍获准共享的记录。
   final OxHarnessMemorySnapshot Function()? provideMemory;
 
@@ -616,6 +698,14 @@ class OxHarnessTurnCallbacks {
 /// 阶段收尾不会清掉后一阶段刚登记的 hook。
 class OxHarnessCall {
   bool _cancelled = false;
+  bool _detached = false;
+  bool get shouldStopRemote => _cancelled && !_detached;
+
+  void detach() {
+    if (_cancelled) return;
+    _detached = true;
+    cancel();
+  }
 
   void Function()? _onCancel;
 
@@ -668,6 +758,8 @@ class OxHarnessTurnHandle {
   final Future<void> done;
 
   bool get isCancelled => _call.isCancelled;
+
+  void detach() => _call.detach();
 
   void cancel() => _call.cancel();
 }

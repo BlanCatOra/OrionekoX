@@ -176,6 +176,19 @@ class OxHarnessService {
     );
   }
 
+  OxHarnessTurnHandle resume({
+    required OxHarnessConnectionConfig config,
+    required OxHarnessReplay replay,
+    required OxHarnessTurnCallbacks callbacks,
+    required bool Function() stillOwned,
+  }) => _transport.resume(
+    config: config,
+    sessions: _sessions,
+    replay: replay,
+    callbacks: callbacks,
+    stillOwned: stillOwned,
+  );
+
   /// 查询上下文。
   ///
   /// 上下文缓存按对话归属区分：同一连接下的两个对话不会互相覆盖。

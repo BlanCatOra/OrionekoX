@@ -36,6 +36,9 @@ class _FaultBridge {
   bool truncate = false;
   bool resumeEvents = false;
   bool holdResume = false;
+  bool holdReplayedPrefix = false;
+  final prefixStarted = Completer<void>();
+  final finishPrefix = Completer<void>();
   int turnPosts = 0;
   final turnPrompts = <String>[];
   int? resumedAfter;
@@ -113,6 +116,15 @@ class _FaultBridge {
         }));
       }
 
+      if (resumedAfter == 0) {
+        send(1, {'type': 'text', 'text': '首段'});
+        if (holdReplayedPrefix) {
+          await request.response.flush();
+          prefixStarted.complete();
+          await finishPrefix.future;
+        }
+        send(2, {'type': 'tool_call', 'id': 'call1', 'name': 'read'});
+      }
       send(3, {'type': 'text', 'text': '续接正文'});
       send(4, {
         'type': 'tool_result',
@@ -232,17 +244,47 @@ class _FaultBridge {
   }
 }
 
+class _FailTerminalOnce extends OxPersistenceService {
+  _FailTerminalOnce(String path) : super(filePath: path);
+
+  bool failed = false;
+  @override
+  void saveSync(Map<String, dynamic> state) {
+    final messages = state['chatMessages'];
+    if (!failed &&
+        state['chatHarnessReplay'] == null &&
+        messages is Map &&
+        messages.values
+            .whereType<List>()
+            .expand((rows) => rows)
+            .whereType<Map>()
+            .any(
+              (row) =>
+                  row['isUser'] == false &&
+                  row['backend'] == 'claude' &&
+                  row['deliveryState'] == 'sent',
+            )) {
+      failed = true;
+      throw const FileSystemException('terminal write unavailable');
+    }
+    super.saveSync(state);
+  }
+}
+
 void main() {
   late Directory tempDir;
   late OxAppProviders providers;
   late OxChatRuntimeController runtime;
 
-  Future<_FaultBridge> setUpBridge() async {
+  Future<_FaultBridge> setUpBridge({
+    OxPersistenceService Function(String)? storage,
+  }) async {
     final bridge = await _FaultBridge.start();
     tempDir = await Directory.systemTemp.createTemp('harness_fault_');
     final statePath = '${tempDir.path}${Platform.pathSeparator}state.json';
     providers = OxAppProviders(
-      persistence: OxPersistenceService(filePath: statePath),
+      persistence:
+          storage?.call(statePath) ?? OxPersistenceService(filePath: statePath),
       harnessService: OxHarnessService.fromStatePath(statePath),
     );
     providers.upsertAgent(
@@ -506,6 +548,107 @@ void main() {
       );
       expect(reply.harnessEvents.single['id'], 'call1');
       await bridge.close();
+    });
+
+    test('重建运行时后从远端恢复原会话，不追加消息或重复工具', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      bridge.holdResume = true;
+      final owner = runtime.activeSessionId;
+      expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
+      await bridge.resumeRequested.future.timeout(const Duration(seconds: 4));
+      runtime.createSession('后台会话', agentId: 'h');
+      final other = runtime.activeSessionId;
+      runtime.checkpointActiveReply();
+      runtime.dispose();
+      expect(bridge.remoteStopped.isCompleted, isFalse);
+      bridge.holdResume = false;
+      bridge.holdReplayedPrefix = true;
+      final persistence = OxPersistenceService(
+        filePath: providers.persistence!.filePath,
+      );
+      providers = OxAppProviders(persistence: persistence)..restoreFromDisk();
+      runtime = OxChatRuntimeController(
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
+      final restored = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messagesOf(owner).last.deliveryState == 'sent' &&
+            !restored.isCompleted) {
+          restored.complete();
+        }
+      });
+      await bridge.prefixStarted.future.timeout(const Duration(seconds: 4));
+      expect(runtime.messagesOf(owner).last.text, '首段');
+      expect(runtime.messagesOf(owner).last.toolChain.single.callId, 'call1');
+      bridge.finishPrefix.complete();
+      await restored.future.timeout(const Duration(seconds: 4));
+      expect(runtime.activeSessionId, other);
+      expect(runtime.messages, isEmpty);
+      final rows = runtime.messagesOf(owner);
+      expect(rows.map((r) => r.isUser), [true, false]);
+      expect(rows.last.text, '首段续接正文');
+      expect(rows.last.toolChain.single.callId, 'call1');
+      expect(
+        rows.last.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.success,
+      );
+      expect(bridge.resumedAfter, 0);
+      expect(bridge.turnPosts, 1);
+      expect(persistence.loadSync()['chatHarnessReplay'], isNull);
+    });
+
+    test('等待远端补收期间修改连接，仅中断原会话并保留未确认工具', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      bridge.holdResume = true;
+      final owner = runtime.activeSessionId;
+      await runtime.sendMessageWithActiveConfig('原始问题');
+      await bridge.resumeRequested.future.timeout(const Duration(seconds: 4));
+      runtime.createSession('另一个会话', agentId: 'h');
+      providers.upsertAgent(
+        providers.activeAgentById('h')!.copyWith(harnessModel: 'changed'),
+      );
+      final old = runtime.messagesOf(owner).last;
+      expect(runtime.messages, isEmpty);
+      expect(runtime.phase, OxStreamPhase.idle);
+      expect(old.deliveryState, 'interrupted');
+      expect(
+        old.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.unconfirmed,
+      );
+      expect(old.harnessError, contains('连接已更改'));
+      expect(providers.persistence!.loadSync()['chatHarnessReplay'], isNull);
+      expect(bridge.turnPosts, 1);
+      expect(bridge.remoteStopped.isCompleted, isFalse);
+    });
+
+    test('终态写入失败后，后台检查点同时更新回复和重放标记', () async {
+      final bridge = await setUpBridge(storage: _FailTerminalOnce.new);
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      final storage = providers.persistence! as _FailTerminalOnce;
+      final complete = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messages.lastOrNull?.deliveryState == 'sent' &&
+            !complete.isCompleted) {
+          complete.complete();
+        }
+      });
+      expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
+      await complete.future.timeout(const Duration(seconds: 4));
+      expect(storage.failed, isTrue);
+      expect(storage.loadSync()['chatHarnessReplay'], isNotNull);
+      runtime.checkpointActiveReply();
+      final disk = storage.loadSync();
+      expect(disk['chatHarnessReplay'], isNull);
+      expect(
+        disk['chatMessages'][runtime.activeSessionId].last['deliveryState'],
+        'sent',
+      );
     });
 
     test('重启时恢复正文和未收到结果的工具状态', () async {
