@@ -149,6 +149,7 @@ class MemoryRecallPanel extends StatelessWidget {
                       title: hits[i].snippet,
                       matchQuery: query,
                       subtitle: [
+                        if (hits[i].recallPaused) memoryRecallPausedLabel,
                         if (hits[i].sourceSession.isNotEmpty)
                           memorySourceLabel(hits[i].sourceSession, titles),
                         hits[i].layer,

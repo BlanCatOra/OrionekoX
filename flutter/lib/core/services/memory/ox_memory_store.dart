@@ -70,6 +70,7 @@ class OxMemoryStore {
     'sourceTurnId',
     'agentId',
     'updatedAt',
+    'recallPaused',
     'history',
     'javaSource',
   };
@@ -169,12 +170,17 @@ class OxMemoryStore {
     );
   }
 
-  /// 外发时重新核对事实源，避免沿用已删除的记录。
-  List<OxMemoryRecord> recordsForSharing(String agentId) {
+  /// 从事实源刷新给当前 Agent 的手动查看记录。
+  List<OxMemoryRecord> readCurrentRecords(String agentId) {
     _ensureLoaded();
     _refreshMarkdown();
     return recordsOf(agentId);
   }
+
+  /// 模型可使用的记录须保持当前 Agent 的归属与召回状态。
+  List<OxMemoryRecord> recordsForSharing(String agentId) => List.unmodifiable(
+    readCurrentRecords(agentId).where((record) => !record.recallPaused),
+  );
 
   List<OxMemoryRecord> get allRecords {
     _ensureLoaded();
@@ -214,6 +220,7 @@ class OxMemoryStore {
           (previous.isLongTerm || record.isLongTerm);
       record = record.copyWith(
         javaSource: previous.javaSource,
+        recallPaused: previous.recallPaused,
         history: [
           ...previous.history,
           if (keepEditedBody) previous.currentVersion,
@@ -231,6 +238,30 @@ class OxMemoryStore {
           ? () => _fts.replaceAgentRecords(record.agentId, records)
           : () => _indexRecord(record),
     );
+  }
+
+  OxMemoryRecord setRecallPaused(
+    OxMemoryRecord opened, {
+    required bool paused,
+  }) {
+    _beforeWrite();
+    final records = List<OxMemoryRecord>.of(
+      _byAgent[opened.agentId] ?? const [],
+    );
+    final index = records.indexWhere(
+      (r) => r.id == opened.id && r.layer == opened.layer,
+    );
+    _verifyOpenedRecord(index < 0 ? null : records[index], opened);
+    if (opened.recallPaused == paused) return records[index];
+    final next = records[index].copyWith(recallPaused: paused);
+    records[index] = next;
+    _setAgentRecords(
+      opened.agentId,
+      records,
+      opened: opened,
+      updateIndex: () => _indexRecord(next),
+    );
+    return next;
   }
 
   /// 恢复所选旧正文，并以新版本保留刚被替换的正文和当前来源。
@@ -309,6 +340,7 @@ class OxMemoryStore {
       layer: record.layer.key,
       content: record.content,
       sourceSession: record.sourceSession,
+      recallPaused: record.recallPaused,
     );
   }
 
@@ -388,6 +420,7 @@ class OxMemoryStore {
       first.sourceSession == second.sourceSession &&
       first.sourceTurnId == second.sourceTurnId &&
       first.updatedAt == second.updatedAt &&
+      first.recallPaused == second.recallPaused &&
       first.version == second.version &&
       (first.javaSource == null
           ? second.javaSource == null
@@ -613,13 +646,19 @@ class OxMemoryStore {
     String agentId,
     String keyword, {
     int limit = 20,
+    bool includePaused = true,
   }) {
     _ensureLoaded();
     _refreshMarkdown();
     if (!_byAgent.containsKey(agentId)) return const [];
     if (_indexDirty) _repairIndex();
     try {
-      return _fts.query(keyword, agentId: agentId, limit: limit);
+      return _fts.query(
+        keyword,
+        agentId: agentId,
+        limit: limit,
+        includePaused: includePaused,
+      );
     } on SqliteException {
       _indexDirty = true;
       throw const OxMemoryStorageException('读取记忆索引失败。请重试。');
@@ -665,7 +704,7 @@ class OxMemoryStore {
   }
 
   OxMemoryRecord? resolveRecallHit(String agentId, OxMemoryFtsHit hit) =>
-      recordsForSharing(agentId)
+      readCurrentRecords(agentId)
           .where((record) => record.id == hit.id && record.layer.key == hit.layer)
           .singleOrNull;
 
@@ -894,9 +933,11 @@ class OxMemoryStore {
               (field) =>
                   field.key != 'history' &&
                   field.key != 'javaSource' &&
+                  field.key != 'recallPaused' &&
                   field.value != null &&
                   field.value is! String,
             ) ||
+            (item['recallPaused'] != null && item['recallPaused'] is! bool) ||
             (item['layer'] != null && item['layer'] != record.layer.key)) {
           complete = false;
         }

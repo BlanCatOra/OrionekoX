@@ -400,6 +400,37 @@ void main() {
     expect(turns.last.body['text'], isNot(contains('other conversation')));
   });
 
+  test('暂停记忆后发送的新 Harness 轮次撤回旧授权正文，恢复后再次共享', () async {
+    final owner = runtime.activeSessionId;
+    put('hold', 'orchard private checklist', sessionId: owner);
+    put('keep', 'orchard calendar', sessionId: owner);
+    put('hold', 'orchard separate agent', agentId: 'b');
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+
+    await send('orchard');
+    expect(memoryIds(turns.last.body).toSet(), {'hold', 'keep'});
+    final previousBridge = turns.last.bridge;
+    final store = providers.memoryStore;
+    final selected = store
+        .recordsOf('a')
+        .singleWhere((record) => record.id == 'hold');
+    final paused = store.setRecallPaused(selected, paused: true);
+
+    await send('orchard');
+    expect(turns.last.bridge, isNot(previousBridge));
+    expect(memoryIds(turns.last.body), ['keep']);
+    expect(jsonEncode(turns.last.body), isNot(contains(selected.content)));
+    expect(store.recordsOf('b').single.recallPaused, isFalse);
+
+    store.setRecallPaused(paused, paused: false);
+    await send('orchard');
+    expect(memoryIds(turns.last.body), contains('hold'));
+    expect(jsonEncode(turns.last.body), contains(selected.content));
+  });
+
   test('撤回同一轮次的关联记忆后，Harness 换桥续聊并保留原始消息', () async {
     final owner = runtime.activeSessionId;
     final original = OxChatMessage(

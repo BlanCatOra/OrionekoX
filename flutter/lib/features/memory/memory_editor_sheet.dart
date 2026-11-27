@@ -4,6 +4,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'memory_labels.dart';
+
 typedef OxMemoryMessageSource = ({
   String sessionId,
   String messageId,
@@ -195,6 +197,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           content: content,
           sourceSession: session,
           sourceTurnId: turn,
+          recallPaused: opened?.recallPaused ?? false,
           updatedAt: unchanged
               ? opened.updatedAt
               : now.toIso8601String().substring(0, 16).replaceFirst('T', ' '),
@@ -203,6 +206,22 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         createOnly: copy || opened == null,
       );
       _finish(true);
+    });
+  }
+
+  void _toggleRecall(OxMemoryRecord opened) {
+    final providers = widget.providers;
+    if (providers == null || opened.agentId != widget.agentId) return;
+    _guard(() {
+      final current = providers.memoryStore.setRecallPaused(
+        opened,
+        paused: !opened.recallPaused,
+      );
+      setState(() {
+        _opened = current;
+        _error = null;
+      });
+      providers.notifyMemoryChanged();
     });
   }
 
@@ -358,6 +377,11 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           ),
         if (latest.sourceTurnId != _opened!.sourceTurnId)
           Text('来源消息链接已更改。', style: t.typography.bodyMuted),
+        if (latest.recallPaused != _opened!.recallPaused)
+          Text(
+            latest.recallPaused ? memoryRecallPausedLabel : '召回已恢复',
+            style: t.typography.bodyMuted,
+          ),
       ],
       if (_detachCopySource)
         Text('副本独立记录来源，可在上方填写新的来源标注。', style: t.typography.bodyMuted),
@@ -437,7 +461,23 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         ),
         SizedBox(height: sp.sm),
         if (source == null)
-          OxTextField(label: '来源标注', controller: _source)
+          Row(
+            children: [
+              Expanded(
+                child: OxTextField(label: '来源标注', controller: _source),
+              ),
+              if (opened != null &&
+                  widget.providers != null &&
+                  _conflict == null) ...[
+                SizedBox(width: sp.sm),
+                OxButton(
+                  label: opened.recallPaused ? '恢复召回' : '暂停召回',
+                  size: OxButtonSize.compact,
+                  onPressed: () => _toggleRecall(opened),
+                ),
+              ],
+            ],
+          )
         else
           Text('来源会话 · ${source.title}', style: t.typography.bodyMuted),
         if (_error != null) ...[

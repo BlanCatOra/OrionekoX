@@ -1966,7 +1966,12 @@ class OxAppProviders extends ChangeNotifier {
             history.where((m) => m['role'] == 'user').lastOrNull?['content'];
         if (query is! String || query.trim().isEmpty) return '';
         try {
-          final hits = memoryStore.search(current.id, query, limit: 8);
+          final hits = memoryStore.search(
+            current.id,
+            query,
+            limit: 8,
+            includePaused: false,
+          );
           final records = {
             for (final r in memoryStore.recordsForSharing(current.id))
               (r.layer.key, r.id): r,

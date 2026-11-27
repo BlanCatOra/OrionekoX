@@ -179,6 +179,49 @@ void main() {
     final lexical = await turn('全文检索');
     expect(lexical['n2']?['snippet'], 'station [metro]');
     expect(lexical.containsKey('n4'), isFalse);
+
+    const core = OxMemoryRecord(
+      id: 'core-rail',
+      agentId: 'rail',
+      layer: OxMemoryLayer.l3,
+      content: 'Use a distinct planning notebook.',
+    );
+    final store = app.memoryStore;
+    store.upsert(core);
+    final metro = store.recordsOf('rail').singleWhere((r) => r.id == 'n2');
+    var at = requests.length;
+    await turn('暂停前核对常驻记忆');
+    expect(jsonEncode(requests[at]['messages']), contains(core.content));
+    final pausedCore = store.setRecallPaused(core, paused: true);
+    final pausedMetro = store.setRecallPaused(metro, paused: true);
+    at = requests.length;
+    final paused = await turn('暂停后核对请求与检索');
+    expect(jsonEncode(requests[at]['messages']), isNot(contains(core.content)));
+    expect(paused.keys, contains('n3'));
+    expect(paused.keys, isNot(contains('n2')));
+    final page = await app.toolExecutor.execute(
+      callId: 'paused-page',
+      toolName: 'memory_search',
+      arguments: const {'record_id': 'n2', 'layer': 'l2'},
+      context: const (agentId: 'rail', sessionId: 'page-check'),
+    );
+    expect(page.ok, isFalse);
+    final recent = await app.toolExecutor.execute(
+      callId: 'paused-recent',
+      toolName: 'memory_search',
+      arguments: const {'limit': 50},
+      context: const (agentId: 'rail', sessionId: 'recent-check'),
+    );
+    expect(recent.ok, isTrue);
+    expect(recent.output, isNot(contains('station metro')));
+    expect(recent.output, isNot(contains(core.content)));
+    store.setRecallPaused(pausedCore, paused: false);
+    store.setRecallPaused(pausedMetro, paused: false);
+    at = requests.length;
+    final resumed = await turn('恢复召回后核对请求');
+    expect(jsonEncode(requests[at]['messages']), contains(core.content));
+    expect(resumed.keys, contains('n2'));
+
     query = 'route42';
     for (final (id, content) in [
       ('full', "route42 ${'z' * 2400}"),

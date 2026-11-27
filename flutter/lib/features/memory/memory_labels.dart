@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 typedef OxMemoryChatTitles = Map<String, String> Function(String agentId);
 
+const memoryRecallPausedLabel = '已暂停召回';
+
 String memorySourceLabel(String source, Map<String, String> titles) {
   final title = titles[source]?.trim();
   if (title != null && title.isNotEmpty) return title;

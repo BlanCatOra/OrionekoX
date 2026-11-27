@@ -11,6 +11,7 @@ import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+import 'memory_labels.dart';
 import 'memory_passage.dart';
 
 /// 记忆来源追溯。
@@ -113,6 +114,21 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
   }
 
   void _onChanged() => setState(() {});
+
+  void _toggleRecall(OxMemoryRecord opened) {
+    final providers = widget.providers;
+    if (providers == null || providers.currentAgentId != opened.agentId) return;
+    try {
+      providers.memoryStore.setRecallPaused(
+        opened,
+        paused: !opened.recallPaused,
+      );
+      providers.notifyMemoryChanged();
+    } on OxMemoryStorageException catch (error) {
+      providers.notifyMemoryChanged();
+      OxToast.show(context, error.message);
+    }
+  }
 
   OxChatReadingSource? _findMessage(
     OxMemoryRecord record,
@@ -245,6 +261,15 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             ),
           )
         else if (record != null) ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: record.recallPaused ? '恢复召回' : '暂停召回',
+              subtitle: record.recallPaused ? memoryRecallPausedLabel : null,
+              onTap: () => _toggleRecall(record),
+              showDivider: false,
+            ),
+          ),
           if (record.javaSource case final source?)
             OxCard(
               child: Text(

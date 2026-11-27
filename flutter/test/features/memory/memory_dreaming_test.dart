@@ -90,6 +90,27 @@ void main() {
     expect(store.dreamingReview('b').phase, OxDreamingPhase.ready);
   });
 
+  test('暂停的记忆不进入按需整理，已经扫描的建议也不能再使用它', () async {
+    repeat('a', '每周核对档案。');
+    final review = await scan('a');
+    expect(review.pending, hasLength(1));
+    final selected = store.recordsOf('a').last;
+    final paused = store.setRecallPaused(selected, paused: true);
+    expect(
+      () => store.decideDreaming(
+        'a',
+        review,
+        review.pending.single.digest,
+        accept: true,
+      ),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    store.cancelDreaming('a', store.dreamingReview('a'));
+    expect((await scan('a')).pending, isEmpty);
+    store.setRecallPaused(paused, paused: false);
+    expect((await scan('a')).pending, hasLength(1));
+  });
+
   test('查找被中止不写候选，按已保存阶段恢复、暂停、继续；确认和撤销随 Markdown 原子落盘', () async {
     repeat('a', '分行记录结果');
     repeat('b', '分行记录结果');

@@ -1846,7 +1846,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final Map<String, OxMemoryRecord> records;
     try {
       records = {
-        for (final r in providers.memoryStore.recordsForSharing(receipt.owner))
+        for (final r in providers.memoryStore.readCurrentRecords(receipt.owner))
           if (r.layer == OxMemoryLayer.l3 && r.agentId == receipt.owner) r.id: r,
       };
     } on OxMemoryStorageException {
@@ -1856,9 +1856,21 @@ class OxChatRuntimeController extends ChangeNotifier {
       for (final source in receipt.sources)
         switch (records[source.id]) {
           null => (source: source, state: '已删除或移出 L3', current: null),
-          final r when !OxCoreMemory.hasSource(r, memorySourceAvailable)
-              => (source: source, state: '来源不可用', current: null),
-          final r => (source: source, state: source.matches(r) ? '发送时版本' : '已编辑', current: r),
+          final r when r.recallPaused => (
+            source: source,
+            state: '已暂停召回',
+            current: r,
+          ),
+          final r when !OxCoreMemory.hasSource(r, memorySourceAvailable) => (
+            source: source,
+            state: '来源不可用',
+            current: null,
+          ),
+          final r => (
+            source: source,
+            state: source.matches(r) ? '发送时版本' : '已编辑',
+            current: r,
+          ),
         },
     ];
   }

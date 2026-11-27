@@ -194,6 +194,60 @@ void main() {
     expect(third.memoryStore.search('a', 'workshop').single.id, 'imported');
   });
 
+  test('暂停召回通过 Markdown、索引重建和实际备份往返，旧记录默认为开启', () async {
+    writeLegacy([_orchard, _mountain]);
+    final original = open();
+    final store = original.memoryStore;
+    final opened = store.recordsOf('a').single;
+    expect(opened.recallPaused, isFalse);
+    store.upsert(
+      opened.copyWith(content: '${opened.content}后续页'),
+      replacing: opened,
+    );
+    final edited = store.recordsOf('a').single;
+    final paused = store.setRecallPaused(edited, paused: true);
+    expect(paused.toJson(), {...edited.toJson(), 'recallPaused': true});
+    expect(
+      File(store.markdownPath!).readAsStringSync(),
+      contains('- Recall: paused'),
+    );
+    expect(
+      () => store.upsert(
+        edited.copyWith(content: 'stale edit'),
+        replacing: edited,
+      ),
+      throwsA(isA<OxMemoryEditConflict>()),
+    );
+
+    final reopened = open();
+    final canonical = reopened.memoryStore;
+    canonical.rebuildIndex('a');
+    expect(canonical.recordsOf('a').single.toJson(), paused.toJson());
+    expect(canonical.recordsOf('b').single.recallPaused, isFalse);
+    expect(canonical.search('a', 'trail marker').single.recallPaused, isTrue);
+    expect(
+      canonical.search('a', 'trail marker', includePaused: false),
+      isEmpty,
+    );
+    final snapshot = reopened.backupService.exportSnapshot(OxBackupScope.all);
+    final imported = OxAppProviders(
+      persistence: OxPersistenceService(
+        filePath: '${root.path}/restored/state.json',
+      ),
+    );
+    providers.add(imported);
+    await imported.importBackupJson(jsonEncode(snapshot));
+    final restored = imported.memoryStore;
+    final current = restored.recordsOf('a').single;
+    expect(current.toJson(), paused.toJson());
+    final enabled = restored.setRecallPaused(current, paused: false);
+    expect(enabled.toJson(), edited.toJson());
+    expect(
+      restored.search('a', 'trail marker', includePaused: false).single.id,
+      current.id,
+    );
+  });
+
   test('中文短语命中连续正文，并在搜索时同步原文修改和删除', () {
     final writer = open();
     writer.memoryStore.upsert(
@@ -395,6 +449,7 @@ class _FailOnceFts extends OxMemoryFtsService {
     required String layer,
     required String content,
     required String sourceSession,
+    bool recallPaused = false,
   }) {
     if (failNextWrite) {
       failNextWrite = false;
@@ -409,6 +464,7 @@ class _FailOnceFts extends OxMemoryFtsService {
       layer: layer,
       content: content,
       sourceSession: sourceSession,
+      recallPaused: recallPaused,
     );
   }
 }

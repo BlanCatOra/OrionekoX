@@ -66,9 +66,11 @@ extension OxDreamingStore on OxMemoryStore {
     );
     if (suggestions == null || !active()) return;
     _checkReview(agent, saved);
+    final evidence = OxDreamingEvidence(recordsOf(agent), chatSource);
     final pending = suggestions
         .where(
           (item) =>
+              evidence.verifiedText(item, owner: agent) != null &&
               !item.dismissedBy(saved.dismissed) &&
               !saved.background.drafts.any(
                 (entry) => entry.digest == item.digest,
@@ -136,7 +138,7 @@ extension OxDreamingStore on OxMemoryStore {
         chatSource,
       ).verifiedText(item, owner: agent);
       if (original == null) {
-        throw const OxMemoryStorageException('来源已更改或删除。请重新查找。');
+        throw const OxMemoryStorageException('来源已更改、删除或暂停召回。请重新查找。');
       }
       final content = item.editedText ?? original;
       if (records.any(

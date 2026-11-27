@@ -107,6 +107,7 @@ class OxMemoryRecord {
     this.sourceTurnId = '',
     this.agentId = '',
     this.updatedAt = '',
+    this.recallPaused = false,
     this.history = const [],
     this.javaSource,
   });
@@ -149,6 +150,9 @@ class OxMemoryRecord {
   /// 最近更新时间，展示用。
   final String updatedAt;
 
+  /// 暂停后仍可手动读取、编辑和导出。
+  final bool recallPaused;
+
   final List<OxMemoryVersion> history;
 
   final OxJavaMemorySource? javaSource;
@@ -177,6 +181,7 @@ class OxMemoryRecord {
     String? sourceTurnId,
     String? agentId,
     String? updatedAt,
+    bool? recallPaused,
     List<OxMemoryVersion>? history,
     OxJavaMemorySource? javaSource,
   }) {
@@ -188,6 +193,7 @@ class OxMemoryRecord {
       sourceTurnId: sourceTurnId ?? this.sourceTurnId,
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
+      recallPaused: recallPaused ?? this.recallPaused,
       history: history == null ? this.history : List.unmodifiable(history),
       javaSource: javaSource ?? this.javaSource,
     );
@@ -201,6 +207,7 @@ class OxMemoryRecord {
     if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
     'agentId': agentId,
     'updatedAt': updatedAt,
+    if (recallPaused) 'recallPaused': true,
     if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
     if (javaSource != null) 'javaSource': javaSource!.toJson(),
   };
@@ -248,6 +255,7 @@ class OxMemoryRecord {
       sourceTurnId: json['sourceTurnId']?.toString() ?? '',
       agentId: json['agentId']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString() ?? '',
+      recallPaused: json['recallPaused'] == true,
       history: decodeHistory(json['history']),
       javaSource: OxJavaMemorySource.decode(json['javaSource']),
     );

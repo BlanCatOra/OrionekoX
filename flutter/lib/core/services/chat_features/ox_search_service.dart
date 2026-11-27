@@ -132,7 +132,10 @@ class OxSearchService {
             scope: OxSearchScope.memory,
             memory: record,
             title: '${record.layer.label} · ${record.id}',
-            locationPath: '记忆 > ${record.layer.key}',
+            locationPath: [
+              '记忆 > ${record.layer.key}',
+              if (record.recallPaused) '已暂停召回',
+            ].join(' · '),
             snippet: OxSearchText.snippet(record.content, match),
             score: 0.8,
           ),

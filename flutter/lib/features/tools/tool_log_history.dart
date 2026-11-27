@@ -184,7 +184,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
 
     bool refresh() {
       try {
-        providers.memoryStore.recordsForSharing(sources.agent);
+        providers.memoryStore.readCurrentRecords(sources.agent);
         return true;
       } on OxMemoryStorageException {
         ScaffoldMessenger.of(context)

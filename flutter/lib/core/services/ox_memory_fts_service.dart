@@ -13,6 +13,7 @@ class OxMemoryFtsHit {
     required this.rank,
     this.similarity,
     this.isLiteral = false,
+    this.recallPaused = false,
   });
 
   final String id;
@@ -22,6 +23,7 @@ class OxMemoryFtsHit {
   final double rank;
   final double? similarity;
   final bool isLiteral;
+  final bool recallPaused;
 
   String get matchKind {
     if (isLiteral) return 'substring';
@@ -65,6 +67,7 @@ class OxMemoryFtsService {
     required String layer,
     required String content,
     required String sourceSession,
+    bool recallPaused = false,
   }) {
     final table = _tableName(agentId);
     _transaction(() {
@@ -76,6 +79,7 @@ class OxMemoryFtsService {
         content,
         sourceSession,
         _indexedTerms(content),
+        recallPaused ? 1 : 0,
       ]);
     });
   }
@@ -128,6 +132,7 @@ class OxMemoryFtsService {
     String keyword, {
     String agentId = '',
     int limit = 20,
+    bool includePaused = true,
   }) {
     final sanitized = keyword
         .trim()
@@ -143,7 +148,7 @@ class OxMemoryFtsService {
         .map((match) => match[0]!)
         .toList();
     final useTerms = hanRuns.isNotEmpty;
-    if (useTerms && !_hasTermsColumn(table)) {
+    if (!_currentColumns(_columns(table))) {
       _transaction(() => _ensureTable(table));
     }
     final column = useTerms ? 'han_terms' : 'content';
@@ -162,9 +167,11 @@ class OxMemoryFtsService {
         layer,
         $excerpt,
         source_session,
+        recall_paused,
         bm25($table) AS rank
       FROM $table
       WHERE $table MATCH ?
+      ${includePaused ? '' : 'AND recall_paused = 0'}
       ${literal == null ? '' : 'AND instr(content, ?) > 0'}
       ORDER BY rank, id, layer
       LIMIT ?;
@@ -181,6 +188,7 @@ class OxMemoryFtsService {
               : _rankedSnippet(row['snippet'] as String, sanitized),
           sourceSession: row['source_session'] as String,
           rank: (row['rank'] as num).toDouble(),
+          recallPaused: row['recall_paused'] == 1,
         ),
     ];
   }
@@ -232,10 +240,14 @@ class OxMemoryFtsService {
       _createTable(table);
       return;
     }
-    if (_hasTermsColumn(table)) return;
+    final columns = _columns(table);
+    if (_currentColumns(columns)) return;
 
+    final recall = columns.contains('recall_paused')
+        ? 'recall_paused'
+        : '0 AS recall_paused';
     final previous = _db.select(
-      'SELECT id, layer, content, source_session FROM $table;',
+      'SELECT id, layer, content, source_session, $recall FROM $table;',
     );
     _db.execute('DROP TABLE $table;');
     _createTable(table);
@@ -249,6 +261,7 @@ class OxMemoryFtsService {
           content,
           row['source_session'],
           _indexedTerms(content),
+          row['recall_paused'],
         ]);
       }
     } finally {
@@ -256,9 +269,13 @@ class OxMemoryFtsService {
     }
   }
 
-  bool _hasTermsColumn(String table) => _db
-      .select('PRAGMA table_info($table);')
-      .any((row) => row['name'] == 'han_terms');
+  Set<String> _columns(String table) => {
+    for (final row in _db.select('PRAGMA table_info($table);'))
+      row['name'] as String,
+  };
+
+  bool _currentColumns(Set<String> columns) =>
+      columns.containsAll(const ['han_terms', 'recall_paused']);
 
   void _createTable(String table) {
     _db.execute('''
@@ -267,7 +284,8 @@ class OxMemoryFtsService {
         layer UNINDEXED,
         content,
         source_session UNINDEXED,
-        han_terms
+        han_terms,
+        recall_paused UNINDEXED
       );
     ''');
   }
@@ -278,7 +296,7 @@ class OxMemoryFtsService {
   ).isNotEmpty;
 
   String _insertSql(String table) =>
-      'INSERT INTO $table (id, layer, content, source_session, han_terms) VALUES (?, ?, ?, ?, ?);';
+      'INSERT INTO $table (id, layer, content, source_session, han_terms, recall_paused) VALUES (?, ?, ?, ?, ?, ?);';
 
   void _deleteRecord(String table, String id, String layer) {
     _db.execute('DELETE FROM $table WHERE id = ? AND layer = ?;', [id, layer]);
@@ -300,6 +318,7 @@ class OxMemoryFtsService {
           record.content,
           record.sourceSession,
           _indexedTerms(record.content),
+          record.recallPaused ? 1 : 0,
         ]);
       }
     } finally {

@@ -38,9 +38,15 @@ typedef _Row = ({
   OxMemoryLayer layer,
   String content,
   String source,
+  bool recallPaused,
 });
-_Row _row(OxMemoryRecord r) =>
-    (id: r.id, layer: r.layer, content: r.content, source: r.sourceSession);
+_Row _row(OxMemoryRecord r) => (
+  id: r.id,
+  layer: r.layer,
+  content: r.content,
+  source: r.sourceSession,
+  recallPaused: r.recallPaused,
+);
 
 class _Request {
   const _Request(
@@ -262,7 +268,11 @@ class _RecallIndex {
   }
 
   Future<OxMemoryRecallResult> run(_Request r, bool Function() cancelled, void Function(int, int) progress) async {
-    final rows = _source(r);
+    final allRows = _source(r);
+    final forModel = r.purpose == OxMemoryRecallPurpose.modelTool;
+    final rows = forModel
+        ? allRows.where((row) => !row.recallPaused).toList()
+        : allRows;
     if (r.rebuild || _agent != r.agent || !_same(_rows, rows)) {
       final next = OxMemoryFtsService();
       try {
@@ -274,6 +284,7 @@ class _RecallIndex {
               layer: row.layer,
               content: row.content,
               sourceSession: row.source,
+              recallPaused: row.recallPaused,
             ),
         ]);
       } catch (_) {
@@ -310,6 +321,7 @@ class _RecallIndex {
           snippet: OxSearchText.snippet(row.content, match),
           rank: 0,
           isLiteral: true,
+          recallPaused: row.recallPaused,
         );
       }
     }
@@ -330,12 +342,22 @@ class _RecallIndex {
     if (usingBge) {
       final directory = File(r.path!).parent.path;
       try {
-        final matches = await _neural.search(
-          package: OxBgePackage('$directory/recall'), agent: r.agent,
-          rows: [for (final row in rows) (id: row.id, layer: row.layer.key, content: row.content)],
-          query: r.limit > 0 ? r.query : '', rebuild: r.rebuild, cancelled: cancelled,
-          sourceIsCurrent: () => _same(rows, _source(r)), progress: progress,
+        final ranked = await _neural.search(
+          package: OxBgePackage('$directory/recall'),
+          agent: r.agent,
+          rows: [
+            for (final row in allRows)
+              (id: row.id, layer: row.layer.key, content: row.content),
+          ],
+          query: r.limit > 0 ? r.query : '',
+          rebuild: r.rebuild,
+          cancelled: cancelled,
+          sourceIsCurrent: () => _same(allRows, _source(r)),
+          progress: progress,
         );
+        final matches = forModel
+            ? ranked.where((match) => !allRows[match.row].recallPaused).toList()
+            : ranked;
         final hits = <OxMemoryFtsHit>[];
         final keys = <(String, String)>{};
         void add(OxMemoryFtsHit hit) {
@@ -346,7 +368,7 @@ class _RecallIndex {
           if (hits.length >= r.limit) break;
         }
         Iterable<({int row, double similarity})> candidates = matches;
-        if (r.purpose == OxMemoryRecallPurpose.modelTool) {
+        if (forModel) {
           for (final hit in lexical) { add(hit); }
           final confident = hits.isEmpty && matches.isNotEmpty &&
               matches.first.similarity >= OxBgePackage.toolMinSimilarity &&
@@ -356,10 +378,18 @@ class _RecallIndex {
         }
         for (final match in candidates) {
           if (hits.length >= r.limit || match.similarity < OxBgePackage.minSimilarity) break;
-          final row = rows[match.row];
-          add(OxMemoryFtsHit(id: row.id, layer: row.layer.key, sourceSession: row.source,
-              snippet: String.fromCharCodes(row.content.runes.take(160)), rank: -match.similarity,
-              similarity: match.similarity));
+          final row = allRows[match.row];
+          add(
+            OxMemoryFtsHit(
+              id: row.id,
+              layer: row.layer.key,
+              sourceSession: row.source,
+              snippet: String.fromCharCodes(row.content.runes.take(160)),
+              rank: -match.similarity,
+              similarity: match.similarity,
+              recallPaused: row.recallPaused,
+            ),
+          );
         }
         for (final hit in lexical) { add(hit); }
         return finish(hits, 'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维');
@@ -408,6 +438,7 @@ class _RecallIndex {
           sourceSession: row.source,
           rank: -match.similarity,
           similarity: match.similarity,
+          recallPaused: row.recallPaused,
         ),
       );
     }

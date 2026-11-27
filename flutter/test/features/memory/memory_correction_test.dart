@@ -62,6 +62,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('编辑页可暂停召回，库内搜索能找到并从来源页恢复', (tester) async {
+    const record = OxMemoryRecord(
+      id: 'shelf',
+      agentId: 'ox',
+      layer: OxMemoryLayer.l2,
+      content: '北廊标签保存在第三册。',
+      sourceSession: '样本目录',
+    );
+    store.upsert(record);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => MemoryWorkbenchPage(
+            providers: app,
+            onOpenSource: (opened) => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => MemorySourcePage(
+                  providers: app,
+                  agentId: opened.agentId,
+                  memoryId: opened.id,
+                  layer: opened.layer.key,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, record.content);
+    await tap(tester, '暂停召回');
+    expect(store.recordsOf('ox').single.recallPaused, isTrue);
+    await tap(tester, '保存');
+    final search = find.byType(EditableText).first;
+    await tester.ensureVisible(search);
+    await tester.enterText(search, '北廊标签');
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已暂停召回'), findsOneWidget);
+    final source = find.byTooltip('查看来源');
+    await tester.ensureVisible(source);
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    expect(find.text('记忆来源追溯'), findsOneWidget);
+    expect(find.text('已暂停召回'), findsOneWidget);
+    expect(find.textContaining('样本目录'), findsOneWidget);
+    await tap(tester, '恢复召回');
+    expect(find.text('暂停召回'), findsOneWidget);
+    expect(store.recordsOf('ox').single.toJson(), record.toJson());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('L0 在记忆库纠正后，来源显示聊天原话，定位仍指向原消息', (tester) async {
     final chat = OxChatRuntimeController(
       appProviders: app,
