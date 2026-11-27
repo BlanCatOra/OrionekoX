@@ -2014,6 +2014,9 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         _popoverMenuItem(t, '上下文压缩', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.contextGovernance);
         }, icon: Icons.compress_rounded),
+        _popoverMenuItem(t, '查找聊天记录', '', itemFg, () {
+          _chatPageKey.currentState?.findInConversation();
+        }, icon: Icons.search_rounded),
         _popoverMenuItem(t, '会话历史', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessions);
         }, icon: Icons.history_rounded),

@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_search_highlight.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
@@ -175,13 +176,14 @@ class _SearchPageState extends State<SearchPage> {
           _scope == SearchScope.session ||
           _scope == SearchScope.memory ||
           _scope == SearchScope.tool) {
+        final now = DateTime.now().millisecondsSinceEpoch;
         final service = OxSearchService(
           sessions: () =>
               runtime?.sessions.map((s) => (id: s.id, title: s.title)).toList() ??
               const [],
           messagesOf: (sessionId) =>
               runtime?.messagesOf(sessionId)
-                  .map((m) => (id: m.id, isUser: m.isUser, text: m.text))
+                  .map((m) => (id: m.id, isUser: m.isUser, text: m.visibleTextAt(now)))
                   .toList() ??
               const [],
           memoryStore: providers.memoryStore,
@@ -291,47 +293,6 @@ class _SearchPageState extends State<SearchPage> {
 
     hits.sort((a, b) => b.score.compareTo(a.score));
     return hits;
-  }
-
-  Widget _buildHighlightedText(
-    OxThemeTokens t,
-    String text, {
-    required TextStyle baseStyle,
-    int maxLines = 2,
-  }) {
-    final q = _query.trim();
-    if (q.isEmpty) {
-      return Text(
-        text,
-        maxLines: maxLines,
-        overflow: TextOverflow.ellipsis,
-        style: baseStyle,
-      );
-    }
-    final spans = <TextSpan>[];
-    var start = 0;
-    for (final match in OxSearchText.literal(q).allMatches(text)) {
-      if (match.start > start) {
-        spans.add(TextSpan(text: text.substring(start, match.start)));
-      }
-      spans.add(
-        TextSpan(
-          text: text.substring(match.start, match.end),
-          style: baseStyle.copyWith(
-            color: t.colors.accentInk,
-            fontWeight: FontWeight.w700,
-            backgroundColor: t.colors.accentSoft,
-          ),
-        ),
-      );
-      start = match.end;
-    }
-    if (start < text.length) spans.add(TextSpan(text: text.substring(start)));
-    return Text.rich(
-      TextSpan(style: baseStyle, children: spans),
-      maxLines: maxLines,
-      overflow: TextOverflow.ellipsis,
-    );
   }
 
   String? _agentRestriction(OxToolSpec tool) {
@@ -488,9 +449,9 @@ class _SearchPageState extends State<SearchPage> {
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
                                     Expanded(
-                                      child: _buildHighlightedText(
-                                        t,
+                                      child: OxSearchHighlight(
                                         hits[i].title,
+                                        query: _query,
                                         baseStyle: t.typography.body.copyWith(
                                           fontWeight: FontWeight.w600,
                                           color: c.contentPrimary,
@@ -531,9 +492,9 @@ class _SearchPageState extends State<SearchPage> {
                                     hits[i].snippet.trim() !=
                                         hits[i].title.trim()) ...[
                                   const SizedBox(height: 4),
-                                  _buildHighlightedText(
-                                    t,
+                                  OxSearchHighlight(
                                     hits[i].snippet.trim(),
+                                    query: _query,
                                     baseStyle: t.typography.bodyMuted,
                                     maxLines: 2,
                                   ),

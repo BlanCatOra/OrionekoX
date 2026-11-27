@@ -17,6 +17,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_card_greetings_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
+import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
@@ -87,7 +88,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   final Set<String> _expandedThinking = <String>{};
   final Set<String> _expandedToolCards = <String>{};
   final Set<String> _initialMessageIds = <String>{};
-  bool _showSearch = false;
   String _searchQuery = '';
   bool _composerFocused = false;
   bool _pickingAttachment = false;
@@ -506,6 +506,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   void _syncDraftInputOnSessionChange() {
     if (_boundSessionId == _runtime.activeSessionId) return;
     _boundSessionId = _runtime.activeSessionId;
+    _searchQuery = '';
     _pendingQuote = null;
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
     _scrolledAwayFromBottom = _searchAnchor != null;
@@ -529,17 +530,25 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  List<OxChatMessage> get _searchHits {
-    final q = _searchQuery.trim().toLowerCase();
-    if (q.isEmpty) return const <OxChatMessage>[];
-    return _runtime.messages
-        .where((m) => m.text.toLowerCase().contains(q))
-        .toList();
-  }
-
-  void _jumpToMessage(String msgId) {
-    _runtime.revealMessage(msgId);
-    setState(() => _showSearch = false);
+  Future<void> findInConversation() async {
+    final session = _runtime.activeSessionId;
+    final id = await OxSheet.show<String>(
+      context,
+      title: '查找聊天记录',
+      bodyHandlesScroll: true,
+      child: ChatFindSheet(
+        runtime: _runtime,
+        session: session,
+        initialQuery: _searchQuery,
+        onQuery: (query) {
+          if (mounted && _runtime.activeSessionId == session) _searchQuery = query;
+        },
+        authorOf: (message) => message.isUser
+            ? message.sourceAuthorLabel ?? widget.providers.userNickname
+            : _messageAgent(message).name,
+      ),
+    );
+    if (mounted && id != null && _runtime.activeSessionId == session) _runtime.revealMessage(id);
   }
 
   OxAgentSummary _messageAgent(OxChatMessage message) {
@@ -672,7 +681,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         final body = Column(
           children: [
             if (widget.showTopBar) _buildTopBar(t),
-            if (_showSearch) _buildSearchPanel(t),
             if (_runtime.multiSelect) _buildBatchBar(t),
             OxAnimatedSize(
               duration: OxMotionSpec.microDuration,
@@ -1141,10 +1149,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             onPressed: widget.onOpenContextGov,
           ),
           OxButton(
-            label: _showSearch ? '关闭' : '搜索',
+            label: '搜索',
             tone: OxButtonTone.ghost,
             size: OxButtonSize.compact,
-            onPressed: () => setState(() => _showSearch = !_showSearch),
+            onPressed: findInConversation,
           ),
         ],
       ),
@@ -1269,40 +1277,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             size: OxButtonSize.compact,
             onPressed: _runtime.reconnectStream,
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchPanel(OxThemeTokens t) {
-    final sp = t.spacing;
-    final hits = _searchHits;
-    return Container(
-      padding: EdgeInsets.all(sp.sm),
-      decoration: BoxDecoration(
-        color: t.colors.surfaceSubtle,
-        border: Border(bottom: BorderSide(color: t.colors.border)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OxTextField(
-            hint: '输入关键词搜索会话消息…',
-            onChanged: (v) => setState(() => _searchQuery = v),
-          ),
-          if (_searchQuery.isNotEmpty) ...[
-            SizedBox(height: sp.xs),
-            if (hits.isEmpty)
-              Text('未命中相关消息', style: t.typography.topBarSubtitle)
-            else
-              ...hits.take(3).map(
-                    (h) => OxListTile(
-                      title: h.text,
-                      subtitle: '${h.timestampLabel} · 点击跳转定位',
-                      onTap: () => _jumpToMessage(h.id),
-                    ),
-                  ),
-          ],
         ],
       ),
     );

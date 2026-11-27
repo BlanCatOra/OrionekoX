@@ -680,6 +680,15 @@ class OxChatMessage {
   bool get holdsStreamingText =>
       replyRules != null && deliveryState == 'streaming';
 
+  /// 只检索此刻已经在会话正文中展示的内容。
+  String visibleTextAt(int epochMs) {
+    if (isUser) return text;
+    if (holdsStreamingText || awaitingSegmentCommit) return '';
+    if (replySegments.isEmpty || replySegments.last.availableAt <= epochMs) return text;
+    return replySegments.takeWhile((segment) => segment.availableAt <= epochMs)
+        .map((segment) => segment.text).join('\n');
+  }
+
   /// 只有协议确认结束的普通正文才建立展示队列。工具、思考和签名块各自保留。
   void _finishReplySegments() {
     final rules = replyRules;

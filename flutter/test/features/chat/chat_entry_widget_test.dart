@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/session_settings_page.dart';
 import 'package:orionekox/main.dart';
 
@@ -94,6 +97,65 @@ void main() {
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(position.pixels, closeTo(offset, 2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('从聊天顶栏查找本次对话的所有可见消息并回到原文', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 820);
+      addTearDown(tester.view.reset);
+      final persistence = OxPersistenceService(filePath: stateFilePath);
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      const current = 'reading';
+      const other = 'another';
+      final owner = providers.currentAgentId;
+      final future = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch;
+      persistence.saveSync({
+        'sessionId': current,
+        'chatSessions': [
+          for (final id in [current, other])
+            OxChatSessionMeta(id: id, title: id, agentId: owner, updatedAt: '').toJson(),
+        ],
+        'chatMessages': {
+          current: [
+            for (var i = 0; i < 12; i++)
+              OxChatMessage(id: 'archive-$i', isUser: true,
+                text: '正文第 ${i + 1} 段 · 岸线').toJson(),
+            OxChatMessage(id: 'scheduled', isUser: false, text: '已到达。下一段岸线。',
+              replySegments: [OxReplySegment('已到达。', 1), OxReplySegment('下一段岸线。', future)]).toJson(),
+          ],
+          other: [OxChatMessage(id: 'other-message', isUser: true, text: '别处的岸线').toJson()],
+        },
+        'chatDrafts': {current: '尚未发送的草稿'},
+      });
+      await tester.pumpWidget(OxApp(persistence: persistence, providers: providers));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('更多操作'));
+      await tester.pumpAndSettle();
+      final action = find.text('查找聊天记录');
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      final sheet = find.byType(ChatFindSheet);
+      final input = find.descendant(of: sheet, matching: find.byType(TextField));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.enterText(input, '岸线');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(find.text('12 条消息'), findsOneWidget);
+      final result = find.descendant(of: sheet, matching: find.text('正文第 2 段 · 岸线', findRichText: true));
+      await tester.scrollUntilVisible(result, 120,
+          scrollable: find.descendant(of: sheet, matching: find.byType(Scrollable)).last);
+      await tester.pumpAndSettle();
+      await tester.tap(result);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      final runtime = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+      expect(runtime.highlightedMessageId, 'archive-1');
+      expect(runtime.currentDraft, '尚未发送的草稿');
+      expect(runtime.activeSessionId, current);
+      expect(find.text('正文第 2 段 · 岸线').hitTestable(), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
