@@ -101,7 +101,7 @@ class _ApiAttachments {
               throw const FormatException('每张图片最多 12 MiB。');
             }
             if (!image && size > textLimit) {
-              throw const FormatException('每份 UTF-8 文本最多 64 KiB，可选取节选。');
+              throw const FormatException('每份 UTF-8 文本最多 64 KiB。打开附件预览可将选区加入草稿。');
             }
             if (size > remaining) {
               throw const FormatException('本轮附件合计最多 16 MiB，请分次发送。');
@@ -115,14 +115,14 @@ class _ApiAttachments {
         final bytes = content.takeBytes();
         var mime = file.mime;
         if (image) {
-          final type = OxSkinAssetAuditor.wallpaperMime(bytes);
+          final type = oxImageMime(bytes);
           if (!const {
             'image/png',
             'image/jpeg',
             'image/webp',
             'image/gif',
           }.contains(type)) {
-            throw const FormatException('无法识别图片格式，请使用 PNG、JPEG 或 WebP。');
+            throw const FormatException('无法识别图片格式，请使用 PNG、JPEG、GIF 或 WebP。');
           }
           if (protocol == 'gemini' && type == 'image/gif') {
             throw const FormatException('此接口的图片输入支持 PNG、JPEG 或 WebP。');

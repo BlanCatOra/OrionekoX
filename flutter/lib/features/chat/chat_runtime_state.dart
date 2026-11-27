@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data' show BytesBuilder;
 
-import 'package:orionekox/core/design_tokens/ox_skin_importer.dart' show OxSkinAssetAuditor;
+import 'package:orionekox/core/services/attachments/ox_image_mime.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
