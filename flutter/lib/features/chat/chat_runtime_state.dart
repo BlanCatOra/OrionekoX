@@ -9,6 +9,8 @@ import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
@@ -732,6 +734,8 @@ class OxChatMessage {
       (_receivingThought ?? (thinkingText.isNotEmpty && text.isEmpty && toolChain.isEmpty));
 
   List<String> characterBookSources;
+  OxCoreMemoryReceipt? _firstCoreMemory;
+  OxCoreMemoryReceipt? get firstCoreMemory => _firstCoreMemory;
   OxRequestParameters? _firstRequest;
   OxRequestParameters? get firstRequest => _firstRequest;
 
@@ -876,6 +880,7 @@ class OxChatMessage {
     if (backend.isNotEmpty) 'backend': backend,
     if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
     if (model.isNotEmpty) 'model': model,
+    if (_firstCoreMemory case final receipt?) 'firstCoreMemory': receipt.toJson(),
     if (_firstRequest case final params?) 'firstRequest': params.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
@@ -971,6 +976,9 @@ class OxChatMessage {
     if (!message.isUser && !message.isCardGreeting && !message.fromTranscript &&
         backend.isEmpty && message.nativeSession.isEmpty && message.remoteOrigin.isEmpty) {
       message._firstRequest = OxRequestParameters.read(json['firstRequest']);
+      if (!message.inputSource.isBackground) {
+        message._firstCoreMemory = OxCoreMemoryReceipt.read(json['firstCoreMemory']);
+      }
     }
     message._providerEnd = OxStreamCompletion.values
         .where((end) => end.name == json['providerEnd'])
@@ -1793,6 +1801,36 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final session in sessions)
       if (session.agentId == agentId && agentId.isNotEmpty) session.id: session.title,
   };
+
+  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
+  inspectFirstCoreMemory(OxChatMessage reply) {
+    final receipt = reply.firstCoreMemory;
+    final providers = _appProviders;
+    if (receipt == null || providers == null || !messages.contains(reply) ||
+        activeSession.agentId != receipt.owner) {
+      return null;
+    }
+    final agent = providers.activeAgentById(receipt.owner);
+    if (agent == null || !providers.canReadCoreMemory(agent)) return null;
+    final Map<String, OxMemoryRecord> records;
+    try {
+      records = {
+        for (final r in providers.memoryStore.recordsForSharing(receipt.owner))
+          if (r.layer == OxMemoryLayer.l3 && r.agentId == receipt.owner) r.id: r,
+      };
+    } on OxMemoryStorageException {
+      return [for (final source in receipt.sources) (source: source, state: '记忆库暂不可读', current: null)];
+    }
+    return [
+      for (final source in receipt.sources)
+        switch (records[source.id]) {
+          null => (source: source, state: '已删除或移出 L3', current: null),
+          final r when !OxCoreMemory.hasSource(r, memorySourceAvailable)
+              => (source: source, state: '来源不可用', current: null),
+          final r => (source: source, state: source.matches(r) ? '发送时版本' : '已编辑', current: r),
+        },
+    ];
+  }
 
   bool memorySourceAvailable(OxMemoryRecord record) {
     if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
@@ -4459,6 +4497,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
+          onTextReplaced: prepared?.corePlacement?.textReplaced,
         );
         final adjusted = preprocessing == null ? null : await preprocessing;
         if (adjusted != null) {
@@ -4481,9 +4520,29 @@ class OxChatRuntimeController extends ChangeNotifier {
             throw const FormatException('角色书设置已更改，请重新发送。');
           }
         }
+        final outgoing = adjusted?.messages ?? originalMessages;
+        final placement = prepared?.corePlacement;
+        final coreReceipt = depth == 0 && !conversation.inputSource.isBackground && prepared != null
+            ? placement?.receipt(toolContext.agentId, originalMessages, outgoing) ??
+                OxCoreMemoryReceipt(toolContext.agentId, const [])
+            : null;
+        if (adjusted != null && placement != null) {
+          final current = providers!.activeAgentById(toolContext.agentId);
+          if (current == null || !providers.canReadCoreMemory(current)) {
+            throw const FormatException('常驻记忆授权已更改，请重新发送。');
+          }
+          final records = providers.memoryStore.recordsForSharing(current.id);
+          for (final selected in placement.selection.records) {
+            if (!records.any((r) => r.agentId == current.id && r.layer == OxMemoryLayer.l3 &&
+                r.id == selected.id && r.version == selected.version && r.content == selected.content &&
+                OxCoreMemory.hasSource(r, memorySourceAvailable))) {
+              throw const FormatException('常驻记忆来源已更改，请重新发送。');
+            }
+          }
+        }
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: adjusted?.messages ?? originalMessages,
+          messages: outgoing,
           tools: declarations,
           stream: true,
           options: requestOptions,
@@ -4518,6 +4577,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           onRequestSent: depth != 0 ? null : (parameters) {
             if (!accepts(sessionId)) return;
             reply._firstRequest = parameters;
+            reply._firstCoreMemory = coreReceipt;
             _persistSafely();
             _notifySafely();
           },

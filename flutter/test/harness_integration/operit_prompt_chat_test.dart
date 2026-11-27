@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
@@ -199,6 +200,48 @@ exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('首个 HTTP 请求按预处理后实际保留的完整 L3 来源记账', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open();
+      f.app.ensureBuiltinTools();
+      const keep = '使用小开本', trim = '装订采用软封';
+      final rows = {'keep': keep, 'trim': trim};
+      for (final entry in rows.entries) {
+        f.app.memoryStore.upsert(OxMemoryRecord(id: entry.key, agentId: 'a', layer: OxMemoryLayer.l3, content: entry.value));
+      }
+      f.enable();
+      f.onHook = (event) {
+        final body = event['eventPayload'] as _Json;
+        final system = body['systemPrompt'] as String;
+        return {'systemPrompt': system.replaceAll('- $trim', '- 装订')};
+      };
+      await f.send('对照原文\n- $trim');
+      final reply = f.chat.messages.last;
+      final messages = _rows(f.bodies.single, 'messages');
+      expect(messages.first['content'], contains('- $keep'));
+      expect(messages.first['content'], isNot(contains(trim)));
+      expect(messages.last['content'], contains(trim));
+      expect(reply.firstCoreMemory!.sources.map((s) => s.id), ['keep']);
+      expect(reply.firstCoreMemory!.uncertain, isFalse);
+      f.onHook = (event) {
+        final body = event['eventPayload'] as _Json;
+        return {'preparedHistory': _rows(body, 'preparedHistory').where((r) => r['kind'] != 'SYSTEM').toList()};
+      };
+      await f.send('原文包含\n- $keep');
+      expect(f.chat.messages.last.firstCoreMemory!.sources, isEmpty);
+      expect(f.chat.messages.last.firstCoreMemory!.uncertain, isFalse);
+      final sent = f.bodies.length;
+      f.onHook = (event) {
+        f.app.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
+        return null;
+      };
+      await f.send('下一册');
+      expect(f.bodies.length, sent);
+      expect(f.chat.messages.last.deliveryState, 'failed');
+      expect(f.chat.messages.last.firstCoreMemory, isNull);
+    }, _Loopback());
+  });
 
   testWidgets('八轮对话经两次预处理后只发送最近两轮，聊天界面与冷恢复保留原文', (tester) async {
     final sample = await tester.runAsync(

@@ -21,10 +21,19 @@ class OxOperitPromptPipeline {
     required List<Map<String, dynamic>> messages,
     required List<Map<String, dynamic>> tools,
     required bool Function() ownsTurn,
+    OxPromptTextReplacement? onTextReplaced,
   }) {
     final enabled = grants.forAgent(agentId);
     if (enabled.isEmpty) return null;
-    return _prepare(enabled, sessionId, model, messages, tools, ownsTurn);
+    return _prepare(
+      enabled,
+      sessionId,
+      model,
+      messages,
+      tools,
+      ownsTurn,
+      onTextReplaced,
+    );
   }
 
   Future<OxOperitPreparedMessages> _prepare(
@@ -34,6 +43,7 @@ class OxOperitPromptPipeline {
     List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>> tools,
     bool Function() ownsTurn,
+    OxPromptTextReplacement? onTextReplaced,
   ) async {
     final modules = <String, OxOperitPromptModule>{};
     void checkCurrent() {
@@ -67,7 +77,10 @@ class OxOperitPromptPipeline {
         );
         return ids != 0 ? ids : a.hookId.compareTo(b.hookId);
       });
-    var history = OxOperitPromptHistory(messages);
+    var history = OxOperitPromptHistory(
+      messages,
+      onTextReplaced: onTextReplaced,
+    );
     for (final stage in ['before_finalize_prompt', 'before_send_to_model']) {
       for (final grant in ordered) {
         final module = modules[grant.packageKey]!;

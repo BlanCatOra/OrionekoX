@@ -88,7 +88,7 @@ void main() {
                   'type': 'function',
                   'function': {
                     'name': 'memory_search',
-                    'arguments': '{"query":"","limit":1}',
+                    'arguments': '{"query":"馆藏铅印本","limit":1}',
                   },
                 },
               ],
@@ -123,6 +123,7 @@ void main() {
             'name': source,
             'blocks': [
               {'key': 'persona', 'content': '来源指令-$source'},
+              if (source != 'tool') {'key': 'memory_core', 'enabled': false},
             ],
           },
       ],
@@ -147,6 +148,9 @@ void main() {
         content: '馆藏铅印本',
       ),
     );
+    app.memoryStore.upsert(const OxMemoryRecord(
+      id: 'binding', agentId: 'a', layer: OxMemoryLayer.l3, content: '目录采用皮面装订',
+    ));
     final chat = OxChatRuntimeController(
       appProviders: app,
       seedInitialDemo: false,
@@ -158,6 +162,9 @@ void main() {
     final first = _wire('openai', requests.first).map((r) => r.text).join();
     final second = _wire('openai', requests.last).map((r) => r.text).join();
     expect(first, contains('来源指令-$origin'));
+    expect(first, isNot(contains('目录采用皮面装订')));
+    expect(second, contains('目录采用皮面装订'));
+    expect(chat.messages.last.firstCoreMemory!.sources, isEmpty);
     final otherOrigin = origin == 'chat' ? 'voice' : 'chat';
     expect(first, isNot(contains('来源指令-$otherOrigin')));
     final saved = chat.messages.first.toJson();
@@ -360,6 +367,10 @@ void main() {
       addTearDown(chat.dispose);
       chat.createSession('馆藏', agentId: id);
       await _send(chat, 'atlas');
+      final receipt = chat.messages.last.firstCoreMemory!;
+      expect(receipt.owner, id);
+      expect(receipt.sources.single.id, 'core');
+      expect(receipt.uncertain, isFalse);
       var frames = _wire(protocol, posted.single);
       final first = frames.map((r) => r.text).join('\n');
       final tokens = [

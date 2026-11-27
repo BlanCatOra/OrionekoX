@@ -1753,6 +1753,14 @@ class OxAppProviders extends ChangeNotifier {
     model: model,
   )(agent, source, history).preview;
 
+  bool canReadCoreMemory(OxAgentSummary owner) {
+    final tool = toolRegistry.byName('memory_search');
+    return _promptModules.any((m) => m.id == 'mod_memory' && m.builtIn && m.enabled) &&
+        _builtinToolsEnabled && !agentUsesHarness(owner) && owner.allowsAppToolCalls &&
+        tool != null && tool.source == OxToolSource.builtin && tool.enabled &&
+        tool.policy == OxToolPolicy.auto && !tool.disabledFor(owner.disabledTools);
+  }
+
   OxTurnPromptBuilder captureTurnPrompt(
     OxAgentSummary agent, {
     bool keepDateVariable = false,
@@ -1818,23 +1826,8 @@ class OxAppProviders extends ChangeNotifier {
           : OxPromptSyntax.persona,
     );
     final usesLocalTools = !agentUsesHarness(agent);
-    bool memoryModuleEnabled() => _promptModules.any(
-      (module) => module.id == 'mod_memory' && module.builtIn && module.enabled,
-    );
-    bool canReadMemory(OxAgentSummary owner) {
-      final tool = toolRegistry.byName('memory_search');
-      return _builtinToolsEnabled &&
-          !agentUsesHarness(owner) &&
-          owner.allowsAppToolCalls &&
-          tool != null &&
-          tool.source == OxToolSource.builtin &&
-          tool.enabled &&
-          tool.policy == OxToolPolicy.auto &&
-          !tool.disabledFor(owner.disabledTools);
-    }
-
     final initialProvider = resolveProviderForAgent(agent);
-    final includeCore = !desktopPet && memoryModuleEnabled() && canReadMemory(agent);
+    final includeCore = !desktopPet && canReadCoreMemory(agent);
 
     bool sameDestination(OxAgentSummary current) {
       final destination = resolveProviderForAgent(current);
@@ -1872,17 +1865,16 @@ class OxAppProviders extends ChangeNotifier {
             tool.source == OxToolSource.builtin &&
             tool.name.startsWith('desk_'),
       );
-      var core = '';
+      OxCoreMemory? core;
       if (includeCore &&
-          memoryModuleEnabled() &&
-          canReadMemory(current) &&
+          canReadCoreMemory(current) &&
           sameDestination(current)) {
         try {
           core = OxCoreMemory.select(
             current.id,
             memoryStore.recordsForSharing(current.id),
             sourceAvailable: sourceAvailable,
-          ).prompt;
+          );
         } on OxMemoryStorageException {
           // 事实源尚不可读时，本轮仍可使用人设与普通对话。
         }
@@ -1931,8 +1923,7 @@ class OxAppProviders extends ChangeNotifier {
             !current.promptProfiles.enabled ||
             match?.profile.memoryBinding != 'query' ||
             !includeCore ||
-            !memoryModuleEnabled() ||
-            !canReadMemory(current) ||
+            !canReadCoreMemory(current) ||
             !sameDestination(current)) {
           return '';
         }
@@ -1981,7 +1972,7 @@ class OxAppProviders extends ChangeNotifier {
             ? initialProvider?.protocol ?? 'openai'
             : 'harness',
         base: base,
-        core: core,
+        coreSelection: core,
         toolText: tools.isEmpty ? '' : buildAgentOxMdContext(current, offeredTools: tools),
         toolsAvailable: tools.isNotEmpty,
         endpointSupportsTools: supportsTools,

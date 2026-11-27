@@ -1,13 +1,22 @@
+typedef OxPromptTextReplacement = void Function(
+  List<Map<String, dynamic>> originals,
+  Map<String, dynamic> updated,
+  String previousText,
+);
+
 /// Operit 使用文本轮次。索引指向本次请求的原消息，使保留的附件、工具标识和签名块按原样发送。
 class OxOperitPromptHistory {
-  OxOperitPromptHistory(List<Map<String, dynamic>> messages)
-    : this._(
-        messages,
-        messages,
-        _lastUser(messages),
-        const {},
-        _MessageReferences(),
-      );
+  OxOperitPromptHistory(
+    List<Map<String, dynamic>> messages, {
+    OxPromptTextReplacement? onTextReplaced,
+  }) : this._(
+         messages,
+         messages,
+         _lastUser(messages),
+         const {},
+         _MessageReferences(),
+         onTextReplaced,
+       );
 
   OxOperitPromptHistory._(
     this.messages,
@@ -15,12 +24,14 @@ class OxOperitPromptHistory {
     this.rawInput,
     this.metadata,
     this._references,
+    this._onTextReplaced,
   );
   final List<Map<String, dynamic>> messages, chatMessages;
   final String rawInput;
   String get processedInput => _lastUser(messages);
   final Map<String, dynamic> metadata;
   final _MessageReferences _references;
+  final OxPromptTextReplacement? _onTextReplaced;
 
   static String _lastUser(List<Map<String, dynamic>> messages) =>
       _text(messages.where((m) => m['role'] == 'user').lastOrNull?['content']);
@@ -130,8 +141,14 @@ class OxOperitPromptHistory {
           if (_kind(m) == 'SYSTEM') _text(m['content']),
       ].join('\n\n');
       if (oldSystem != system) {
+        final updated = <String, dynamic>{'role': 'system', 'content': system};
+        _onTextReplaced?.call(
+          next.where((m) => _kind(m) == 'SYSTEM').toList(),
+          updated,
+          oldSystem,
+        );
         next.removeWhere((m) => _kind(m) == 'SYSTEM');
-        next.insert(0, {'role': 'system', 'content': system});
+        next.insert(0, updated);
       }
     }
     final processed = mutation['processedInput'];
@@ -153,6 +170,7 @@ class OxOperitPromptHistory {
       raw is String && raw.isNotEmpty ? raw : rawInput,
       {...metadata, if (extra is Map<String, dynamic>) ...extra},
       _references,
+      _onTextReplaced,
     );
   }
 
@@ -190,16 +208,17 @@ class OxOperitPromptHistory {
     return {'role': role, 'content': content};
   }
 
-  static Map<String, dynamic> _withText(
-    Map<String, dynamic> message,
-    String text,
-  ) {
+  Map<String, dynamic> _withText(Map<String, dynamic> message, String text) {
     final content = message['content'];
     if (_text(content) == text) return message;
     if (message.containsKey('content_blocks')) {
       throw const FormatException('带有签名区块的消息需要保留原文');
     }
-    if (content is! List) return {...message, 'content': text};
+    if (content is! List) {
+      final updated = {...message, 'content': text};
+      _onTextReplaced?.call([message], updated, _text(content));
+      return updated;
+    }
     final parts = <Object?>[];
     var replaced = false;
     for (final part in content) {

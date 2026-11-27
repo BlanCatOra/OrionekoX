@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
+import 'package:orionekox/features/chat/widgets/first_request_memory.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -3861,6 +3862,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     null => const SizedBox.shrink(),
                   },
                 ),
+              if (!m.isUser) FirstRequestMemory(_runtime, m),
               if (m.characterBookSources.isNotEmpty)
                 CharacterBookSourcesTile(m.characterBookSources),
               const SizedBox(height: 14),

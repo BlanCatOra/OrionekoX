@@ -228,7 +228,7 @@ class OxChatStreamService {
   _CompletionReceipt? _nextReceipt;
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
-  void Function(OxRequestParameters)? _nextOnSent;
+  void Function(OxRequestParameters?)? _nextOnSent;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
 
@@ -347,7 +347,7 @@ class OxChatStreamService {
     required OxProviderProtocol protocol,
     int? timeoutSec,
     void Function(OxStreamCompletion result)? onProtocolEnd,
-    void Function(OxRequestParameters)? onRequestSent,
+    void Function(OxRequestParameters?)? onRequestSent,
     required Uri endpoint,
     required Map<String, String> headers,
     required Map<String, dynamic> body,
@@ -435,10 +435,10 @@ class OxChatStreamService {
           ? null
           : OxRequestParameters.capture(protocol.id, body, endpoint);
       req.add(payloadBytes);
-      if (parameters != null) {
+      if (onSent != null) {
         await req.flush();
         if (handle.cancelled) return;
-        onSent!(parameters);
+        onSent(parameters);
       }
 
       final resp = await req.close();

@@ -172,21 +172,30 @@ void main() {
     await sendAndWait('早上好');
     expect(system(), contains('纸张选象牙白'));
     expect(system(), contains('装订采用线装'));
+    final firstReply = runtime.messages.last;
+    expect(firstReply.firstCoreMemory!.sources.map((s) => s.id), unorderedEquals(['manual', 'linked']));
+    expect(runtime.inspectFirstCoreMemory(firstReply)!.map((r) => r.state), everyElement('发送时版本'));
     for (final excluded in ['已移除书签', '稿纸背景图', '另一人的印章']) {
       expect(system(), isNot(contains(excluded)));
     }
     runtime.switchSession(source);
+    expect(runtime.inspectFirstCoreMemory(firstReply), isNull);
     runtime.deleteMessage(turn);
     runtime.switchSession(chat);
     await sendAndWait('今天的任务');
     expect(system(), contains('纸张选象牙白'));
     expect(system(), isNot(contains('装订采用线装')));
+    expect(runtime.messages.last.firstCoreMemory!.sources.single.id, 'manual');
+    expect(runtime.inspectFirstCoreMemory(firstReply)!.singleWhere((r) => r.source.id == 'linked').current, isNull);
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.ask);
+    expect(runtime.inspectFirstCoreMemory(firstReply), isNull);
     await sendAndWait('再来一本');
+    expect(runtime.messages.last.firstCoreMemory!.sources, isEmpty);
     expect(system(), isNot(contains('纸张选象牙白')));
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
     expect(await providers.setPromptModuleEnabled('mod_memory', false), isTrue);
     await sendAndWait('收尾');
+    expect(runtime.messages.last.firstCoreMemory!.sources, isEmpty);
     expect(system(), isNot(contains('纸张选象牙白')));
     expect(providers.memoryStore.recordsOf(agent.id), hasLength(4));
   });

@@ -125,6 +125,7 @@ class _ToolsPageState extends State<ToolsPage> {
     if (enabled != null) providers.toolRegistry.setEnabled(tool.name, enabled);
     if (policy != null) providers.toolRegistry.setPolicy(tool.name, policy);
     providers.persistNow();
+    if (tool.name == 'memory_search') providers.notifyMemoryChanged();
     setState(() {});
   }
 

@@ -1,3 +1,5 @@
+import '../memory/ox_core_memory.dart';
+import '../memory/ox_core_memory_receipt.dart';
 import 'ox_prompt_block.dart';
 import 'ox_prompt_profiles.dart';
 
@@ -16,12 +18,14 @@ class OxProfileDelivery {
     this.frames, {
     this.supportsToolCalls = true,
     this.characterBookSources = const [],
+    this.corePlacement,
   });
   final List<Map<String, dynamic>> messages;
   final String hostText;
   final List<String> notes;
   final List<OxPromptFrame> frames;
   final bool supportsToolCalls;
+  final OxCoreMemoryPlacement? corePlacement;
   final List<String> characterBookSources;
 
   static String _messageText(Object? content) {
@@ -42,7 +46,8 @@ class OxProfileDelivery {
     required OxProfileMatch? match,
     required String protocol,
     required String base,
-    required String core,
+    String core = '',
+    OxCoreMemory? coreSelection,
     required String toolText,
     required bool toolsAvailable,
     bool endpointSupportsTools = true,
@@ -53,21 +58,32 @@ class OxProfileDelivery {
     required List<String> notes,
     List<String> characterBookSources = const [],
   }) {
+    final coreText = coreSelection?.prompt ?? core;
+    OxCoreMemoryPlacement? placement(Map<String, dynamic>? message) {
+      if (message == null ||
+          coreSelection == null ||
+          coreSelection.records.isEmpty) {
+        return null;
+      }
+      return OxCoreMemoryPlacement(coreSelection, message);
+    }
+
     if (match == null) {
       final text = [
         base,
-        core,
+        coreText,
         toolText,
       ].where((s) => s.isNotEmpty).join('\n\n');
+      final system = text.isEmpty
+          ? null
+          : <String, dynamic>{'role': 'system', 'content': text};
       return OxProfileDelivery(
-        [
-          if (text.isNotEmpty) {'role': 'system', 'content': text},
-          ...history,
-        ],
+        [?system, ...history],
         text,
         notes,
         const [],
         characterBookSources: characterBookSources,
+        corePlacement: placement(system),
       );
     }
     final profile = match.profile;
@@ -85,7 +101,7 @@ class OxProfileDelivery {
     final byKey = {for (final b in profile.blocks) b.key: b};
     final ordinary = [
       base,
-      if (!byKey.containsKey('memory_core')) core,
+      if (!byKey.containsKey('memory_core')) coreText,
       if (includeTools && !byKey.containsKey('tools')) toolText,
     ].where((s) => s.isNotEmpty).join('\n\n');
     final frames = <OxPromptFrame>[];
@@ -109,7 +125,7 @@ class OxProfileDelivery {
       if (!block.enabled || block.key == 'user') continue;
       final name = oxProfileBlockNames[block.key]!;
       final source = switch (block.key) {
-        'memory_core' => core,
+        'memory_core' => coreText,
         'memory_top' => recall(),
         'tools' =>
           includeTools
@@ -287,10 +303,14 @@ class OxProfileDelivery {
       }
     }
     final last = at('before_user');
-    Map<String, dynamic> wire(OxPromptFrame f) => {
-      'role': f.role,
-      'content': f.text,
-    };
+    Map<String, dynamic>? coreMessage;
+    final coreKey = byKey.containsKey('memory_core') ? 'memory_core' : 'base';
+    Map<String, dynamic> wire(OxPromptFrame f) {
+      final message = <String, dynamic>{'role': f.role, 'content': f.text};
+      if (f.key == coreKey && coreText.isNotEmpty) coreMessage = message;
+      return message;
+    }
+
     final insertion = lastUser < 0 ? history.length : lastUser;
     final trace = [
       ...first,
@@ -323,6 +343,7 @@ class OxProfileDelivery {
       localNotes,
       trace,
       supportsToolCalls: supportsToolCalls,
+      corePlacement: placement(coreMessage),
       characterBookSources: characterBookSources,
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -106,6 +107,7 @@ void main() {
     );
     expect(runtime.messages.last.deliveryState, 'failed');
     expect(runtime.messages.last.firstRequest, isNull);
+    expect(runtime.messages.last.firstCoreMemory, isNull);
   });
 
   testWidgets('正式聊天发送并冷启后在消息详情展开本轮实际参数', (tester) async {
@@ -165,6 +167,9 @@ void main() {
         model: config.selectedModel,
       ),
     );
+    const preference = OxMemoryRecord(id: 'paper', layer: OxMemoryLayer.l3, agentId: 'reader', content: '纸张选择雾白');
+    app.ensureBuiltinTools();
+    app.memoryStore.upsert(preference);
     runtime.updateActiveSessionBinding(agentId: 'reader');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '核对本次发送参数');
@@ -186,6 +191,17 @@ void main() {
     final reply = runtime.messages.last;
     expect(reply.text, '已确认本轮设置。');
     expect(reply.firstRequest?.fields['temperature'], 0.25);
+    final memory = reply.firstCoreMemory!;
+    expect(memory.owner, 'reader');
+    expect(memory.sources.single.id, preference.id);
+    expect(jsonEncode(wire!['messages']), contains(preference.content));
+    expect(jsonEncode(memory.toJson()), isNot(contains(preference.content)));
+    expect(reply.toJson()['firstCoreMemory'], memory.toJson());
+    for (final extra in [{'backend': 'codex'}, {'isUser': true}, {'fromTranscript': true}]) {
+      expect(OxChatMessage.fromJson({...reply.toJson(), ...extra}).firstCoreMemory, isNull);
+    }
+    final historical = reply.toJson()..remove('firstCoreMemory');
+    expect(OxChatMessage.fromJson(historical).firstCoreMemory, isNull);
     final saved = reply.firstRequest!.toJson();
     for (final private in [
       '核对本次发送参数',
@@ -217,6 +233,23 @@ void main() {
     expect(find.text('temperature  0.25'), findsOneWidget);
     expect(find.text('max_tokens  1234'), findsOneWidget);
     expect(find.text('reasoning_effort  high'), findsOneWidget);
+    final entry = find.text('首次请求常驻记忆');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('L3 · paper · v1 · 发送时版本'), findsOneWidget);
+    expect(find.text(preference.content), findsOneWidget);
+    cold.memoryStore.upsert(preference.copyWith(content: '纸张选择象牙色'));
+    cold.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('L3 · paper · v1 · 已编辑 · 当前 v2'), findsOneWidget);
+    expect(find.text('纸张选择象牙色'), findsOneWidget);
+    expect(find.text(preference.content), findsNothing);
+    cold.memoryStore.remove('reader', 'paper', OxMemoryLayer.l3);
+    cold.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('L3 · paper · v1 · 已删除或移出 L3'), findsOneWidget);
+    expect(find.text('纸张选择象牙色'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
