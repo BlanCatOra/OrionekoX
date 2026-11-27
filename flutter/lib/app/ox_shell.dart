@@ -3017,7 +3017,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 if (setting == OxSearchSetting.startup) {
                   unawaited(_openStartupRootSheet(context));
                 } else if (setting?.route case final route?) {
-                  widget.router.pushSubRoute(route);
+                  widget.router.pushSubRoute(route, returnToSearch: true);
                 }
               case SearchScope.all:
                 widget.router.pop();

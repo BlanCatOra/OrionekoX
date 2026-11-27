@@ -31,18 +31,19 @@ void main() {
       addTearDown(providers.dispose);
       await tester.pumpWidget(OxApp(router: router, providers: providers));
       await tester.pumpAndSettle();
+      router.pushSubRoute(OxSubRouteId.about);
       router.pushSubRoute(OxSubRouteId.search);
       await tester.pumpAndSettle();
 
       final field = find.byType(EditableText).first;
-      await tester.enterText(field, 'font');
+      await tester.enterText(field, 'FONT');
       await tester.pumpAndSettle();
       await tester.tap(find.text('字体设置', findRichText: true).first);
       await tester.pumpAndSettle();
       expect(router.activeSubEntry?.subRoute, OxSubRouteId.appearanceFont);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(tester.widget<EditableText>(field).controller.text, 'font');
+      expect(tester.widget<EditableText>(field).controller.text, 'FONT');
 
       await tester.enterText(field, '启动页');
       await tester.pumpAndSettle();
@@ -53,6 +54,9 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(field).controller.text, '启动页');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(router.activeSubEntry?.subRoute, OxSubRouteId.about);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
