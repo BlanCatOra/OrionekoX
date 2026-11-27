@@ -165,7 +165,8 @@ void main() {
     final cold = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
     addTearDown(cold.dispose);
     expect(cold.recordsOf('library').single.content, '已核准的新版');
-    expect(find.textContaining('请重新打开'), findsOneWidget);
+    expect(find.textContaining('这条记忆已在别处更新'), findsOneWidget);
+    expect(find.text('加载最新'), findsOneWidget);
   });
 
   testWidgets('用户确认的正文和来源在重新读取后保留，重复保存复用同条记忆', (tester) async {

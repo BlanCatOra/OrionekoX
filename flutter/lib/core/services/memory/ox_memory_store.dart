@@ -26,6 +26,13 @@ typedef _MemoryRecords = Map<String, List<OxMemoryRecord>>;
 typedef _Reviews = Map<String, OxDreamingReview>;
 typedef _PendingImport = ({String id, _MemoryRecords records, _Reviews reviews});
 
+/// 编辑时打开的记录已改变。原 Agent 和层级中已找不到时，[current] 为空。
+class OxMemoryEditConflict extends OxMemoryStorageException {
+  const OxMemoryEditConflict(this.current) : super('原记忆已更改或删除。请重新打开记忆。');
+
+  final OxMemoryRecord? current;
+}
+
 /// 应用私有 Markdown 存放正文，SQLite 索引可从正文重建。
 class OxMemoryStore {
   OxMemoryStore({OxMemoryFtsService? fts}) : this._(fts);
@@ -211,6 +218,7 @@ class OxMemoryStore {
     _setAgentRecords(
       record.agentId,
       records,
+      opened: replacing,
       updateIndex: moving
           ? () => _fts.replaceAgentRecords(record.agentId, records)
           : () => _indexRecord(record),
@@ -337,6 +345,18 @@ class OxMemoryStore {
     return match;
   }
 
+  /// 接纳另一处的版本前，再按原 Agent、标识和层级核对这份快照。
+  void verifyEditSnapshot(OxMemoryRecord opened) {
+    _ensureLoaded();
+    _refreshMarkdown();
+    final current = recordsForLink(
+      opened.agentId,
+      id: opened.id,
+      layer: opened.layer.key,
+    ).singleOrNull;
+    _verifyOpenedRecord(current, opened);
+  }
+
   static void _verifyOpenedRecord(
     OxMemoryRecord? saved,
     OxMemoryRecord opened,
@@ -344,8 +364,10 @@ class OxMemoryStore {
     if (saved == null ||
         saved.agentId != opened.agentId ||
         saved.id != opened.id ||
-        saved.layer != opened.layer ||
-        saved.content != opened.content ||
+        saved.layer != opened.layer) {
+      throw const OxMemoryEditConflict(null);
+    }
+    if (saved.content != opened.content ||
         saved.sourceSession != opened.sourceSession ||
         saved.sourceTurnId != opened.sourceTurnId ||
         saved.updatedAt != opened.updatedAt ||
@@ -354,7 +376,7 @@ class OxMemoryStore {
             ? opened.javaSource != null
             : !saved.javaSource!.sameSource(opened.javaSource)) ||
         !_sameHistory(saved.history, opened.history)) {
-      throw const OxMemoryStorageException('原记忆已更改或删除。请重新打开记忆。');
+      throw OxMemoryEditConflict(saved);
     }
   }
 
@@ -387,6 +409,7 @@ class OxMemoryStore {
     _setAgentRecords(
       agentId,
       next,
+      opened: opened,
       updateIndex: () => _fts.removeRecord(agentId, id, layer.key),
     );
   }
@@ -414,6 +437,7 @@ class OxMemoryStore {
   void _setAgentRecords(
     String agentId,
     List<OxMemoryRecord> records, {
+    OxMemoryRecord? opened,
     required void Function() updateIndex,
   }) {
     final next = Map.of(_byAgent);
@@ -422,7 +446,12 @@ class OxMemoryStore {
     } else {
       next[agentId] = records;
     }
-    _commit(next, updateIndex: updateIndex);
+    try {
+      _commit(next, updateIndex: updateIndex);
+    } on OxMemoryFileChanged {
+      if (opened != null) verifyEditSnapshot(opened);
+      rethrow;
+    }
   }
 
   void _commit(

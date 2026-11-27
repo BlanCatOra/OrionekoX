@@ -40,221 +40,344 @@ Future<bool> showMemoryEditor(
       }
     }
   }
-  final savedRecord = existing;
-  final ownerName = providers?.activeAgentById(agentId)?.name ?? agentId;
-  var layer = savedRecord?.layer ?? OxMemoryLayer.l2;
-  var missingContent = false;
-  String? writeError;
   return await OxSheet.show<bool>(
         context,
-        title: savedRecord != null
-            ? '编辑记忆'
-            : (source == null ? '新增记忆' : '存为记忆'),
-        child: OxModalControllers(
-          create: () => <TextEditingController>[
-            TextEditingController(
-              text: savedRecord?.content ?? source?.content ?? '',
-            ),
-            TextEditingController(text: savedRecord?.sourceSession ?? '手动录入'),
-          ],
-          builder: (_, ctrls) {
-            final contentCtrl = ctrls[0];
-            final sourceCtrl = ctrls[1];
-            return StatefulBuilder(
-              builder: (ctx, setSheetState) {
-                final t = OxThemeScope.of(ctx);
-                final sp = t.spacing;
-                void submit(VoidCallback write, {bool saved = false}) {
-                  if (!context.mounted) return;
-                  final issue = validate?.call();
-                  if (issue != null) {
-                    setSheetState(() => writeError = issue);
-                    return;
-                  }
-                  try {
-                    write();
-                  } on OxMemoryStorageException catch (error) {
-                    setSheetState(() => writeError = error.message);
-                    return;
-                  }
-                  providers?.notifyMemoryChanged();
-                  Navigator.of(ctx).pop(saved);
-                }
-
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      source == null || savedRecord?.layer == OxMemoryLayer.l0
-                          ? '记忆层级（L0–L3）'
-                          : '记忆层级（L1–L3）',
-                      style: t.typography.label,
-                    ),
-                    SizedBox(height: sp.xs),
-                    OxSegmentedControl<OxMemoryLayer>(
-                      items: <OxSegmentItem<OxMemoryLayer>>[
-                        if (source == null ||
-                            savedRecord?.layer == OxMemoryLayer.l0)
-                          const OxSegmentItem(
-                            value: OxMemoryLayer.l0,
-                            label: 'L0',
-                          ),
-                        const OxSegmentItem(
-                          value: OxMemoryLayer.l1,
-                          label: 'L1',
-                        ),
-                        const OxSegmentItem(
-                          value: OxMemoryLayer.l2,
-                          label: 'L2',
-                        ),
-                        const OxSegmentItem(
-                          value: OxMemoryLayer.l3,
-                          label: 'L3',
-                        ),
-                      ],
-                      selectedValue: layer,
-                      onChanged: (next) => setSheetState(() {
-                        layer = next;
-                        writeError = null;
-                      }),
-                    ),
-                    if (layer == OxMemoryLayer.l3) ...[
-                      SizedBox(height: sp.sm),
-                      Text(
-                        '可随此 Agent 的 API 对话发送。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    ],
-                    SizedBox(height: sp.md),
-                    OxTextField(
-                      label: '记忆内容',
-                      hint: '输入要长期保存的事实、偏好或要点',
-                      controller: contentCtrl,
-                      maxLines: 4,
-                      errorText: missingContent ? '请输入记忆内容。' : null,
-                      onChanged: (text) {
-                        if (missingContent && text.trim().isNotEmpty) {
-                          setSheetState(() => missingContent = false);
-                        }
-                      },
-                    ),
-                    SizedBox(height: sp.sm),
-                    if (source == null)
-                      OxTextField(label: '来源标注', controller: sourceCtrl)
-                    else
-                      Text(
-                        '来源会话 · ${source.title}',
-                        style: t.typography.bodyMuted,
-                      ),
-                    if (writeError != null) ...[
-                      SizedBox(height: sp.sm),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          writeError!,
-                          style: t.typography.body.copyWith(
-                            color: t.colors.statusError,
-                          ),
-                        ),
-                      ),
-                    ],
-                    SizedBox(height: sp.md),
-                    Row(
-                      children: [
-                        if (savedRecord != null && source == null)
-                          OxButton(
-                            label: '删除',
-                            tone: OxButtonTone.danger,
-                            size: OxButtonSize.compact,
-                            onPressed: () => submit(() {
-                              providers?.memoryStore.remove(
-                                savedRecord.agentId,
-                                savedRecord.id,
-                                savedRecord.layer,
-                                opened: savedRecord,
-                              );
-                            }),
-                          ),
-                        Expanded(
-                          child: providers == null
-                              ? const SizedBox()
-                              : ListenableBuilder(
-                                  listenable: providers,
-                                  builder: (_, _) =>
-                                      providers.currentAgentId == agentId
-                                      ? const SizedBox()
-                                      : Text(
-                                          '保存到「$ownerName」',
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: t.typography.bodyMuted,
-                                        ),
-                                ),
-                        ),
-                        OxButton(
-                          label: '保存',
-                          tone: OxButtonTone.primary,
-                          size: OxButtonSize.compact,
-                          onPressed: () {
-                            final content = contentCtrl.text.trim();
-                            if (content.isEmpty) {
-                              setSheetState(() => missingContent = true);
-                              return;
-                            }
-                            final label = sourceCtrl.text.trim();
-                            final sourceSession =
-                                source?.sessionId ??
-                                (label.isEmpty &&
-                                        savedRecord?.javaSource == null
-                                    ? '手动录入'
-                                    : label);
-                            final turn =
-                                source?.messageId ??
-                                (savedRecord?.sourceSession == sourceSession
-                                    ? savedRecord!.sourceTurnId
-                                    : '');
-                            final unchanged =
-                                savedRecord != null &&
-                                savedRecord.layer == layer &&
-                                savedRecord.content == content &&
-                                savedRecord.sourceSession == sourceSession &&
-                                savedRecord.sourceTurnId == turn;
-                            submit(() {
-                              providers?.memoryStore.upsert(
-                                OxMemoryRecord(
-                                  id:
-                                      savedRecord?.id ??
-                                      newId ??
-                                      'mem_${DateTime.now().microsecondsSinceEpoch}',
-                                  agentId: agentId,
-                                  layer: layer,
-                                  content: content,
-                                  sourceSession: sourceSession,
-                                  sourceTurnId: turn,
-                                  updatedAt: unchanged
-                                      ? savedRecord.updatedAt
-                                      : DateTime.now()
-                                            .toIso8601String()
-                                            .substring(0, 16)
-                                            .replaceFirst('T', ' '),
-                                ),
-                                replacing: savedRecord,
-                                createOnly:
-                                    source != null && savedRecord == null,
-                              );
-                            }, saved: true);
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            );
-          },
+        title: existing != null ? '编辑记忆' : (source == null ? '新增记忆' : '存为记忆'),
+        child: _MemoryEditor(
+          providers: providers,
+          agentId: agentId,
+          ownerName: providers?.activeAgentById(agentId)?.name ?? agentId,
+          existing: existing,
+          newId: newId,
+          source: source,
+          validate: () =>
+              context.mounted ? validate?.call() : '记忆库已切换，请重新打开记忆。',
         ),
       ) ??
       false;
+}
+
+class _MemoryEditor extends StatefulWidget {
+  const _MemoryEditor({
+    required this.providers,
+    required this.agentId,
+    required this.ownerName,
+    required this.existing,
+    required this.newId,
+    required this.source,
+    required this.validate,
+  });
+
+  final OxAppProviders? providers;
+  final String agentId;
+  final String ownerName;
+  final OxMemoryRecord? existing;
+  final String? newId;
+  final OxMemoryMessageSource? source;
+  final String? Function() validate;
+
+  @override
+  State<_MemoryEditor> createState() => _MemoryEditorState();
+}
+
+class _MemoryEditorState extends State<_MemoryEditor> {
+  late OxMemoryRecord? _opened = widget.existing;
+  late OxMemoryLayer _layer = _opened?.layer ?? OxMemoryLayer.l2;
+  late final _body = TextEditingController(
+    text: _opened?.content ?? widget.source?.content ?? '',
+  );
+  late final _source = TextEditingController(
+    text: _opened?.sourceSession ?? '手动录入',
+  );
+  bool _finished = false;
+  bool _missingContent = false;
+  String? _error;
+  OxMemoryEditConflict? _conflict;
+
+  @override
+  void dispose() {
+    _body.dispose();
+    _source.dispose();
+    super.dispose();
+  }
+
+  void _guard(VoidCallback action) {
+    if (_finished) return;
+    final issue = widget.validate();
+    if (issue != null) {
+      setState(() => _error = issue);
+      return;
+    }
+    try {
+      action();
+    } on OxMemoryEditConflict catch (error) {
+      setState(() {
+        if (widget.source == null) {
+          _conflict = error;
+          _error = null;
+        } else {
+          _error = error.message;
+        }
+      });
+      widget.providers?.notifyMemoryChanged();
+    } on OxMemoryStorageException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  void _finish(bool saved) {
+    if (_finished) return;
+    _finished = true;
+    widget.providers?.notifyMemoryChanged();
+    Navigator.of(context).pop(saved);
+  }
+
+  void _loadLatest(OxMemoryRecord latest) {
+    _guard(() {
+      widget.providers?.memoryStore.verifyEditSnapshot(latest);
+      setState(() {
+        _opened = latest;
+        _layer = latest.layer;
+        _body.text = latest.content;
+        _source.text = latest.sourceSession;
+        _missingContent = false;
+        _error = null;
+        _conflict = null;
+      });
+    });
+  }
+
+  bool get _detachCopySource =>
+      _layer == OxMemoryLayer.l0 || _opened?.javaSource != null;
+
+  ({String session, String turn}) _draftSource({required bool copy}) {
+    final message = widget.source;
+    if (message != null) {
+      return (session: message.sessionId, turn: message.messageId);
+    }
+    final opened = _opened;
+    if (opened != null && _source.text == opened.sourceSession) {
+      if (copy && _detachCopySource) return (session: '手动录入', turn: '');
+      return (session: opened.sourceSession, turn: opened.sourceTurnId);
+    }
+    final label = _source.text.trim();
+    return (session: label.isEmpty ? '手动录入' : label, turn: '');
+  }
+
+  void _save({bool copy = false}) {
+    final opened = _opened;
+    final text = _body.text;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _missingContent = true);
+      return;
+    }
+    final content = text == opened?.content ? text : trimmed;
+    _guard(() {
+      final (:session, :turn) = _draftSource(copy: copy);
+      final unchanged =
+          !copy &&
+          opened != null &&
+          opened.layer == _layer &&
+          opened.content == content &&
+          opened.sourceSession == session &&
+          opened.sourceTurnId == turn;
+      final now = DateTime.now();
+      final existingId = copy ? null : opened?.id ?? widget.newId;
+      widget.providers?.memoryStore.upsert(
+        OxMemoryRecord(
+          id: existingId ?? 'mem_${now.microsecondsSinceEpoch}',
+          agentId: widget.agentId,
+          layer: _layer,
+          content: content,
+          sourceSession: session,
+          sourceTurnId: turn,
+          updatedAt: unchanged
+              ? opened.updatedAt
+              : now.toIso8601String().substring(0, 16).replaceFirst('T', ' '),
+        ),
+        replacing: copy ? null : opened,
+        createOnly: copy || opened == null,
+      );
+      _finish(true);
+    });
+  }
+
+  void _delete(OxMemoryRecord opened) {
+    _guard(() {
+      widget.providers?.memoryStore.remove(
+        opened.agentId,
+        opened.id,
+        opened.layer,
+        opened: opened,
+      );
+      _finish(false);
+    });
+  }
+
+  Widget _ownerHint() {
+    final providers = widget.providers;
+    if (providers == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: providers,
+      builder: (ctx, _) => providers.currentAgentId == widget.agentId
+          ? const SizedBox.shrink()
+          : Text(
+              '保存到「${widget.ownerName}」',
+              textAlign: TextAlign.center,
+              style: OxThemeScope.of(ctx).typography.bodyMuted,
+            ),
+    );
+  }
+
+  List<Widget> _conflictActions(OxMemoryEditConflict conflict) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final latest = conflict.current;
+    return [
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          latest == null
+              ? '这条记忆已从 ${_opened!.layer.key} 移除。上方草稿仍可另存。'
+              : '这条记忆已在别处更新。加载最新会替换上方草稿。',
+          style: t.typography.label,
+        ),
+      ),
+      if (latest != null) ...[
+        SizedBox(height: sp.xs),
+        Text(
+          latest.isLongTerm ? '已保存的正文 · 第 ${latest.version} 版' : '已保存的正文',
+          style: t.typography.bodyMuted,
+        ),
+        Text(
+          latest.content,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.body,
+        ),
+        if (latest.sourceSession != _opened!.sourceSession)
+          Text(
+            '来源标注 · ${latest.sourceSession.isEmpty ? "未填写" : latest.sourceSession}',
+            style: t.typography.bodyMuted,
+          ),
+        if (latest.sourceTurnId != _opened!.sourceTurnId)
+          Text('来源消息链接已更改。', style: t.typography.bodyMuted),
+      ],
+      if (_detachCopySource)
+        Text('副本独立记录来源，可在上方填写新的来源标注。', style: t.typography.bodyMuted),
+      SizedBox(height: sp.sm),
+      _ownerHint(),
+      Wrap(
+        spacing: sp.sm,
+        runSpacing: sp.xs,
+        alignment: WrapAlignment.end,
+        children: [
+          OxButton(
+            label: '取消编辑',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.ghost,
+            onPressed: () => _finish(false),
+          ),
+          if (latest != null)
+            OxButton(
+              label: '加载最新',
+              size: OxButtonSize.compact,
+              onPressed: () => _loadLatest(latest),
+            ),
+          OxButton(
+            label: '另存副本',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.primary,
+            onPressed: () => _save(copy: true),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    final opened = _opened;
+    final source = widget.source;
+    final showL0 = source == null || opened?.layer == OxMemoryLayer.l0;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(showL0 ? '记忆层级（L0–L3）' : '记忆层级（L1–L3）', style: t.typography.label),
+        SizedBox(height: sp.xs),
+        OxSegmentedControl<OxMemoryLayer>(
+          items: [
+            if (showL0)
+              const OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
+            const OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
+            const OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
+            const OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
+          ],
+          selectedValue: _layer,
+          onChanged: (next) => setState(() {
+            _layer = next;
+            _error = null;
+          }),
+        ),
+        if (_layer == OxMemoryLayer.l3) ...[
+          SizedBox(height: sp.sm),
+          Text('可随此 Agent 的 API 对话发送。', style: t.typography.bodyMuted),
+        ],
+        SizedBox(height: sp.md),
+        OxTextField(
+          label: '记忆内容',
+          hint: '输入要长期保存的事实、偏好或要点',
+          controller: _body,
+          maxLines: 4,
+          errorText: _missingContent ? '请输入记忆内容。' : null,
+          onChanged: (text) {
+            if (_missingContent && text.trim().isNotEmpty) {
+              setState(() => _missingContent = false);
+            }
+          },
+        ),
+        SizedBox(height: sp.sm),
+        if (source == null)
+          OxTextField(label: '来源标注', controller: _source)
+        else
+          Text('来源会话 · ${source.title}', style: t.typography.bodyMuted),
+        if (_error != null) ...[
+          SizedBox(height: sp.sm),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _error!,
+              style: t.typography.body.copyWith(color: t.colors.statusError),
+            ),
+          ),
+        ],
+        SizedBox(height: sp.md),
+        if (_conflict case final conflict?)
+          ..._conflictActions(conflict)
+        else
+          Row(
+            children: [
+              if (opened != null && source == null)
+                OxButton(
+                  label: '删除',
+                  tone: OxButtonTone.danger,
+                  size: OxButtonSize.compact,
+                  onPressed: () => _delete(opened),
+                ),
+              Expanded(child: _ownerHint()),
+              OxButton(
+                label: '保存',
+                tone: OxButtonTone.primary,
+                size: OxButtonSize.compact,
+                onPressed: _save,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
 }

@@ -11,6 +11,11 @@ class OxMemoryStorageException implements Exception {
   String toString() => message;
 }
 
+/// 准备写入后有另一份 Markdown 先完成了提交。
+class OxMemoryFileChanged extends OxMemoryStorageException {
+  const OxMemoryFileChanged() : super('记忆文件已在别处更新。请重试。');
+}
+
 /// 存放在应用状态文件旁的 Markdown 快照。
 class OxMemoryMarkdownFile {
   OxMemoryMarkdownFile(String statePath)
@@ -60,7 +65,7 @@ class OxMemoryMarkdownFile {
         throw const OxMemoryStorageException('另一处正在保存记忆，请稍后重试。');
       }
       if (read() != expected) {
-        throw const OxMemoryStorageException('记忆文件已更新，请重新打开记忆。');
+        throw const OxMemoryFileChanged();
       }
       temp.renameSync(_file.path);
     } on FileSystemException {
