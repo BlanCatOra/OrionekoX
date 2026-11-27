@@ -278,6 +278,8 @@ class OxHarnessEventStream {
         }
         final context = event.context;
         if (context != null) callbacks.onContext?.call(context);
+        final metrics = event.turnMetrics;
+        if (metrics != null) callbacks.onTurnMetrics?.call(metrics);
         _finished = true;
         _outcome = OxHarnessStreamOutcome.done;
         callbacks.onDone(event.text, _nativeSession);

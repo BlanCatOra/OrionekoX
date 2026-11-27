@@ -1500,10 +1500,8 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
     final versions = _runtime.versionsForReply(m);
     final metaTokens = <String>[
-      if (widget.providers.showChatTokenStats && m.latencyMs > 0)
-        m.latencyMs >= 1000
-            ? '${(m.latencyMs / 1000.0).toStringAsFixed(1)}s'
-            : '${m.latencyMs}ms',
+      if (widget.providers.showChatTokenStats && m.hasLatency)
+        m.formatLatency(fractionDigits: 1),
       if (widget.providers.showChatTokenStats && m.hasOutputUsage)
         '${m.outputTokens} tok',
     ].join(' · ');
@@ -3706,11 +3704,7 @@ class _ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final avatarSpec = m.isUser
         ? widget.providers.userAvatar
         : activeAgent.avatar;
-    final latencyLabel = m.latencyMs <= 0
-        ? ''
-        : (m.latencyMs >= 1000
-            ? '${(m.latencyMs / 1000.0).toStringAsFixed(2)}s'
-            : '${m.latencyMs}ms');
+    final latencyLabel = m.formatLatency();
     final sourceText = m.rawMarkdown.isEmpty ? m.text : m.rawMarkdown;
     await OxSheet.show<void>(
       context,

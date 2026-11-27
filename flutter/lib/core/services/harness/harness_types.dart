@@ -456,6 +456,20 @@ class OxHarnessEvent {
 
   String get kind => _string('kind');
 
+  OxHarnessTurnMetrics? get turnMetrics {
+    final metrics = raw['turn_metrics'];
+    if (metrics is! Map) return null;
+    int? count(String key) {
+      final value = metrics[key];
+      return value is int && value >= 0 ? value : null;
+    }
+    final input = count('input_tokens');
+    final output = count('output_tokens');
+    final elapsed = count('elapsed_ms');
+    if (input == null && output == null && elapsed == null) return null;
+    return (inputTokens: input, outputTokens: output, elapsedMs: elapsed);
+  }
+
   Map<String, dynamic>? get context {
     final value = raw['context'];
     return value is Map ? Map<String, dynamic>.from(value) : null;
@@ -607,6 +621,13 @@ class OxHarnessReplay {
   }
 }
 
+/// Host 在同一轮完成时确认的用量与执行时间。各字段可独立缺省。
+typedef OxHarnessTurnMetrics = ({
+  int? inputTokens,
+  int? outputTokens,
+  int? elapsedMs,
+});
+
 /// 一轮 Harness 请求的回调。
 ///
 /// 回调按事件到达顺序同步触发；[onDone] 与 [onError] 至多触发一个。
@@ -623,6 +644,7 @@ class OxHarnessTurnCallbacks {
     this.onHeartbeat,
     this.onAttachment,
     this.onContext,
+    this.onTurnMetrics,
     this.onSession,
     this.onToolCall,
     this.onToolResult,
@@ -678,6 +700,8 @@ class OxHarnessTurnCallbacks {
 
   /// done 携带的上下文。
   final void Function(Map<String, dynamic> context)? onContext;
+
+  final void Function(OxHarnessTurnMetrics metrics)? onTurnMetrics;
 
   /// 原生会话标识变化。
   final void Function(String nativeSession)? onSession;

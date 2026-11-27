@@ -64,18 +64,12 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     return raw;
   }
 
-  String _formatLatency(int ms) {
-    if (ms <= 0) return '';
-    if (ms >= 1000) return '${(ms / 1000.0).toStringAsFixed(2)}s';
-    return '${ms}ms';
-  }
-
   /// 副标题：有真实消息时显示真实后端与状态。
   String get _subtitle {
     final msg = _message;
     if (msg == null) return '未指定消息 · 可从任意对话卡片点击「详情」进入';
     final backend = msg.backend.isEmpty ? '本地' : msg.backend;
-    final latency = _formatLatency(msg.latencyMs);
+    final latency = msg.formatLatency();
     final state = _localizedDeliveryState(msg.deliveryState);
     return latency.isEmpty ? '$backend · $state' : '$backend · $latency · $state';
   }
@@ -106,7 +100,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
     final c = t.colors;
     final sp = t.spacing;
     final msg = _message;
-    final latencyLabel = msg == null ? '' : _formatLatency(msg.latencyMs);
+    final latencyLabel = msg?.formatLatency() ?? '';
     final senderLabel = msg == null
         ? '消息检查器'
         : (msg.isUser ? '用户消息' : (msg.backend.isEmpty ? '助手回复' : msg.backend));

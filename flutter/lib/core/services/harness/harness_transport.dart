@@ -674,6 +674,7 @@ class OxHarnessTransport {
     String doneNative = '';
     String? streamError;
     var sawDone = false;
+    OxHarnessTurnMetrics? terminalMetrics;
 
     final stream = OxHarnessEventStream(
       sessionId: bridge,
@@ -692,6 +693,7 @@ class OxHarnessTransport {
         onToolResult: callbacks.onToolResult,
         onStatus: callbacks.onStatus,
         onAttachment: callbacks.onAttachment,
+        onTurnMetrics: (metrics) => terminalMetrics = metrics,
         onContext: (ctx) {
           rememberContext(config, ctx, owner: owner);
           callbacks.onContext?.call(ctx);
@@ -761,11 +763,10 @@ class OxHarnessTransport {
             : received?.toString() ?? '',
       );
       call.throwIfCancelled();
-      callbacks.onDone(doneText ?? '', doneNative);
-      return;
     }
     if (sawDone) {
-      // 流在 done 之后被中断，但 done 已经到达：按完成处理。
+      final metrics = terminalMetrics;
+      if (metrics != null) callbacks.onTurnMetrics?.call(metrics);
       callbacks.onDone(doneText ?? '', doneNative);
       return;
     }

@@ -563,6 +563,15 @@ class OxChatMessage {
   int latencyMs;
   bool _reportedInput = false;
   bool _reportedOutput = false;
+  bool _reportedLatency = false;
+  bool get hasLatency => _reportedLatency || latencyMs > 0;
+
+  String formatLatency({int fractionDigits = 2}) {
+    if (!hasLatency) return '';
+    if (latencyMs < 1000) return '${latencyMs}ms';
+    return '${(latencyMs / 1000).toStringAsFixed(fractionDigits)}s';
+  }
+
   bool get hasInputUsage => _reportedInput || inputTokens > 0;
   bool get hasOutputUsage => _reportedOutput || outputTokens > 0;
 
@@ -576,6 +585,7 @@ class OxChatMessage {
     final timer = _requestTimer;
     if (timer == null) return;
     timer.stop();
+    _reportedLatency = true;
     latencyMs += timer.elapsedMilliseconds;
     _requestTimer = null;
   }
@@ -641,8 +651,9 @@ class OxChatMessage {
     'branchIndex': branchIndex,
     'inputTokens': inputTokens,
     'outputTokens': outputTokens,
-    if (_reportedInput && inputTokens == 0) 'reportedInput':true,
-    if (_reportedOutput && outputTokens == 0) 'reportedOutput':true,
+    if (_reportedInput && inputTokens == 0) 'reportedInput': true,
+    if (_reportedOutput && outputTokens == 0) 'reportedOutput': true,
+    if (_reportedLatency && latencyMs == 0) 'reportedLatency': true,
     'latencyMs': latencyMs,
     'timestampLabel': timestampLabel,
     if (createdAtMs > 0) 'createdAtMs': createdAtMs,
@@ -727,6 +738,7 @@ class OxChatMessage {
     );
     message._reportedInput = json['reportedInput'] == true;
     message._reportedOutput = json['reportedOutput'] == true;
+    message._reportedLatency = json['reportedLatency'] == true;
     if (json['activitySource'] case [String owner, String row]
         when owner.isNotEmpty && row.isNotEmpty) {
       message._activitySource = (owner, row);
@@ -2412,6 +2424,21 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         _lastHarnessStatus = message.isEmpty ? state : '$state · $message';
         changed();
+      },
+      onTurnMetrics: (metrics) {
+        if (!isCurrent() || reply.deliveryState != 'streaming') return;
+        if (metrics.inputTokens case final input?) {
+          reply.inputTokens = input;
+          reply._reportedInput = true;
+        }
+        if (metrics.outputTokens case final output?) {
+          reply.outputTokens = output;
+          reply._reportedOutput = true;
+        }
+        if (metrics.elapsedMs case final elapsed?) {
+          reply.latencyMs = elapsed;
+          reply._reportedLatency = true;
+        }
       },
       onContext: (context) {
         if (!isCurrent()) return;

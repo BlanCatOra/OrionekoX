@@ -32,6 +32,7 @@ class _Bridge {
 
   /// 是否返回 error 事件。
   bool failTurn = false;
+  Map<String, Object?> doneFields = {};
 
   int _counter = 0;
 
@@ -132,6 +133,7 @@ class _Bridge {
           'session_id': sessionId,
           'text': '首段完成',
           'native_session': 'native-$sessionId',
+          ...doneFields,
         })}\n',
       );
       await request.response.close();
@@ -224,6 +226,53 @@ void main() {
       );
       expect(messages.last.text, '首段完成');
     });
+
+    for (final sample in [
+      (
+        metrics: <String, Object?>{'input_tokens': 31, 'output_tokens': 7, 'elapsed_ms': 1260},
+        input: 31, output: 7, elapsed: '1.26s',
+      ),
+      (
+        metrics: <String, Object?>{'input_tokens': 0, 'output_tokens': 0, 'elapsed_ms': 0},
+        input: 0, output: 0, elapsed: '0ms',
+      ),
+      (
+        metrics: <String, Object?>{'input_tokens': -1, 'output_tokens': 4, 'elapsed_ms': '200'},
+        input: null, output: 4, elapsed: '',
+      ),
+      (metrics: null, input: null, output: null, elapsed: ''),
+    ]) {
+      test('Host 轮次用量与耗时保存在原回复 ${sample.metrics}', () async {
+        bridge.doneFields = {
+          'context': {
+            'prompt_tokens': 9000,
+            'usage': {'input_tokens': 9000, 'output_tokens': 600},
+          },
+          if (sample.metrics != null) 'turn_metrics': sample.metrics,
+        };
+        final done = Completer<void>();
+        runtime.addListener(() {
+          final reply = runtime.messages.lastOrNull;
+          if (reply != null && !reply.isUser &&
+              reply.deliveryState == 'sent' && !done.isCompleted) {
+            done.complete();
+          }
+        });
+        expect(await runtime.sendMessageWithActiveConfig('用量'), isTrue);
+        await done.future.timeout(const Duration(seconds: 5));
+        final reopened = OxChatRuntimeController(
+          appProviders: providers,
+          persistence: providers.persistence,
+          seedInitialDemo: false,
+        );
+        addTearDown(reopened.dispose);
+        for (final reply in [runtime.messages.last, reopened.messages.last]) {
+          expect(reply.hasInputUsage ? reply.inputTokens : null, sample.input);
+          expect(reply.hasOutputUsage ? reply.outputTokens : null, sample.output);
+          expect(reply.formatLatency(), sample.elapsed);
+        }
+      });
+    }
 
     test('未配置桥接地址时保留输入并给出可操作提示', () async {
       providers.upsertAgent(
