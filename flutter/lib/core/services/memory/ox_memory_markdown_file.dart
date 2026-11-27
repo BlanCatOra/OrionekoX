@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 /// Markdown 文件或记忆索引的操作失败。
 class OxMemoryStorageException implements Exception {
@@ -31,6 +32,16 @@ class OxMemoryMarkdownFile {
     } on FormatException {
       throw const OxMemoryStorageException('记忆文件包含无法读取的文本。');
     }
+  }
+
+  Future<List<String>> readHeader() async {
+    if (!await _file.exists()) return const [];
+    return _file
+        .openRead()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .takeWhile((line) => line.isNotEmpty)
+        .toList();
   }
 
   void write(String source, {required String? expected}) {

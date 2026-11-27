@@ -11,10 +11,17 @@ import 'app/ox_shell.dart';
 import 'core/design_tokens/ox_theme_scope.dart';
 import 'core/design_tokens/ox_themes.dart';
 import 'core/services/ox_persistence_service.dart';
+import 'core/services/memory/ox_dreaming_scheduler.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/widgets/ox_motion.dart';
 import 'features/home_shell/variant_switcher.dart';
 import 'features/onboarding/first_setup_page.dart';
+
+@pragma('vm:entry-point')
+Future<void> dreamingWorker() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await oxRunDreamingWorker();
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,6 +83,7 @@ class _OxAppState extends State<OxApp> {
         !_providers.hasConfiguredProvider) {
       _providers.beginFirstSetup();
     }
+    unawaited(OxDreamingScheduler.restore(_providers.memoryStore));
     _applyStartupRoot();
     // 启动清理上次运行遗留的附件暂存副本。失败不阻断启动。
     unawaited(_providers.cleanHarnessStaging());

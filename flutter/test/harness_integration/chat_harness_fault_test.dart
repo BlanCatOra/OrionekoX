@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -405,6 +406,27 @@ void main() {
   });
 
   group('畸形流与断流', () {
+    test('只有真实远端 done 才登记本 Agent 的整理轮次', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      final memory = providers.memoryStore;
+      memory.configureBackgroundDreaming('h', memory.dreamingReview('h'), enabled: true);
+      final epoch = memory.dreamingRegistration('h')!;
+      Future<void> send(String text) async {
+        await runtime.sendMessageWithActiveConfig(text);
+        for (var i = 0; i < 125 && runtime.messages.last.deliveryState == 'streaming'; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      bridge.truncate = true;
+      await send('只接到部分事件');
+      bridge.truncate = false;
+      await send('接到真实 done');
+      final snapshot = OxDreamingChatSnapshot(providers.persistence!.loadSync(), 'h', epoch);
+      expect(snapshot.raw.values.map((r) => r.text), ['接到真实 done']);
+      expect(bridge.turnPosts, 2);
+    });
+
     test('后台会话失败只显示在原对话，重新发送使用原输入', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);

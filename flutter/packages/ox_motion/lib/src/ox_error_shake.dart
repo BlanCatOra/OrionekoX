@@ -73,9 +73,11 @@ class _OxErrorShakeState extends State<OxErrorShake>
           animation: _ctrl,
           builder: (context, child) {
             final t = _ctrl.value;
-            if (t <= 0.0 || t >= 1.0) return child!;
-            final decay = math.exp(-3.4 * t);
-            final dx = math.sin(t * 3.0 * 2.0 * math.pi) * decay * widget.amplitude;
+            final dx = t <= 0.0 || t >= 1.0
+                ? 0.0
+                : math.sin(t * 6.0 * math.pi) *
+                      math.exp(-3.4 * t) *
+                      widget.amplitude;
             return Transform.translate(offset: Offset(dx, 0), child: child);
           },
           child: widget.child,

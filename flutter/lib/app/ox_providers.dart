@@ -34,6 +34,7 @@ import 'package:orionekox/core/services/container/ox_platform_container_channel.
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
+import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -2704,6 +2705,9 @@ class OxAppProviders extends ChangeNotifier {
             '备份已保存，记忆待恢复。'
             '${memoryStore.storageError ?? '请重新打开应用后重试。'}',
           );
+        }
+        if (importId != null) {
+          await OxDreamingScheduler.restore(memoryStore);
         }
         if (res.warningMessage != null) {
           _lastCredentialError = res.warningMessage;

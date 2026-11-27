@@ -22,6 +22,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import io.github.blancatora.orionekox.runtime.OxContainerRuntime
+import io.github.blancatora.orionekox.runtime.OxDreamingJob
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
 import io.github.blancatora.orionekox.runtime.OxOperitScriptRuntime
@@ -95,6 +96,17 @@ class MainActivity : FlutterActivity() {
                         result.success(opened)
                     }
                     else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/dreaming")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "schedule" || call.arguments !is Boolean) {
+                    result.notImplemented()
+                } else if (OxDreamingJob.configure(applicationContext, call.arguments as Boolean)) {
+                    result.success(null)
+                } else {
+                    result.error("schedule", "系统没有接受后台整理任务，请重试。", null)
                 }
             }
 

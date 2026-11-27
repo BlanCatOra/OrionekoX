@@ -25,12 +25,14 @@ class MemoryWorkbenchPage extends StatefulWidget {
     this.onOpenTimeline,
     this.sourceAvailable,
     this.dreamingChatSource,
+    this.onOpenChat,
   });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final VoidCallback? onOpenTimeline;
   final bool Function(OxMemoryRecord)? sourceAvailable;
-  final OxDreamingChatSource Function(String)? dreamingChatSource;
+  final OxDreamingChatSource Function(String, {String? epoch})? dreamingChatSource;
+  final void Function(String agent, String session, String turn)? onOpenChat;
 
   final void Function(String sessionId)? onJumpToSession;
   final OxAppProviders? providers;
@@ -285,6 +287,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       providers: widget.providers!,
                       agent: _agentId,
                       chatSource: widget.dreamingChatSource,
+                      onOpenChat: widget.onOpenChat,
                       onOpenSource: widget.onOpenSource,
                     ),
           },

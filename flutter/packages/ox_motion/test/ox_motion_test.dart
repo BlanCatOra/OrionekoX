@@ -4,6 +4,41 @@ import 'package:ox_motion/ox_motion.dart';
 
 void main() {
   group('ox_motion 八大物理动效原语与微交互组件', () {
+    testWidgets('输入校验轻晃保留焦点、选区和输入法组合文本', (tester) async {
+      final epoch = ValueNotifier(0);
+      addTearDown(epoch.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<int>(
+              valueListenable: epoch,
+              builder: (_, value, child) =>
+                  OxErrorShake(shakeEpoch: value, child: child!),
+              child: const TextField(),
+            ),
+          ),
+        ),
+      );
+      final field = find.byType(EditableText);
+      await tester.showKeyboard(field);
+      const draft = TextEditingValue(
+        text: '当前草稿',
+        selection: TextSelection(baseOffset: 2, extentOffset: 3),
+        composing: TextRange(start: 1, end: 3),
+      );
+      tester.testTextInput.updateEditingValue(draft);
+      await tester.pump();
+      final editor = tester.state<EditableTextState>(field);
+      epoch.value++;
+      await tester.pump();
+      for (final wait in [80, 110, 210]) {
+        await tester.pump(Duration(milliseconds: wait));
+        expect(tester.state<EditableTextState>(field), same(editor));
+        expect(tester.widget<EditableText>(field).controller.value, draft);
+        expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      }
+    });
+
     testWidgets('磁吸、速度形变与分层视差零异常渲染与交互', (tester) async {
       int? snappedIndex;
       await tester.pumpWidget(

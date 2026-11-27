@@ -69,7 +69,10 @@ extension OxDreamingStore on OxMemoryStore {
     final pending = suggestions
         .where(
           (item) =>
-              !saved.dismissed.contains(item.evidenceKey) &&
+              !item.dismissedBy(saved.dismissed) &&
+              !saved.background.drafts.any(
+                (entry) => entry.digest == item.digest,
+              ) &&
               !saved.confirmed.any((entry) => entry.digest == item.digest),
         )
         .toList();
@@ -110,29 +113,32 @@ extension OxDreamingStore on OxMemoryStore {
     OxDreamingReview opened,
     String digest, {
     required bool accept,
+    bool background = false,
     OxDreamingChatSource? chatSource,
   }) {
     final saved = _checkReview(agent, opened);
-    final item = saved.pending.where((i) => i.digest == digest).singleOrNull;
-    if (saved.phase != OxDreamingPhase.reviewing ||
-        saved.paused ||
+    final candidates = background ? saved.background.drafts : saved.pending;
+    final item = candidates.where((i) => i.digest == digest).singleOrNull;
+    if ((!background &&
+            (saved.phase != OxDreamingPhase.reviewing || saved.paused)) ||
         item == null) {
       throw const OxMemoryStorageException('这条建议已处理或整理已暂停。');
     }
-    final pending = saved.pending
+    final pending = candidates
         .where((entry) => entry.digest != digest)
         .toList();
     final confirmed = [...saved.confirmed];
     List<OxMemoryRecord>? next;
     if (accept) {
       final records = recordsOf(agent);
-      final content = OxDreamingEvidence(
+      final original = OxDreamingEvidence(
         records,
         chatSource,
-      ).verifiedText(item);
-      if (content == null) {
+      ).verifiedText(item, owner: agent);
+      if (original == null) {
         throw const OxMemoryStorageException('来源已更改或删除。请重新查找。');
       }
+      final content = item.editedText ?? original;
       if (records.any(
         (r) => r.id == item.recordId || (r.isLongTerm && r.content == content),
       )) {
@@ -153,16 +159,24 @@ extension OxDreamingStore on OxMemoryStore {
         ),
       ];
       confirmed.add(
-        OxDreamingSuggestion(digest, item.sources, confirmedAt: at),
+        OxDreamingSuggestion(
+          digest,
+          item.sources,
+          confirmedAt: at,
+          editedText: item.editedText,
+        ),
       );
     }
     _saveReview(
       agent,
       saved.next(
-        pending: pending,
+        background: background ? saved.background.next(drafts: pending) : null,
+        pending: background ? null : pending,
         confirmed: confirmed,
-        dismissed: accept ? null : {...saved.dismissed, item.evidenceKey},
-        phase: pending.isEmpty
+        dismissed: accept ? null : {...saved.dismissed, item.evidenceKey, item.originKey},
+        phase: background
+            ? saved.phase
+            : pending.isEmpty
             ? OxDreamingPhase.finished
             : OxDreamingPhase.reviewing,
       ),
@@ -182,7 +196,9 @@ extension OxDreamingStore on OxMemoryStore {
         record.history.isNotEmpty ||
         record.sourceSession != item.sources.first.session ||
         record.sourceTurnId != item.sources.first.turn ||
-        oxDreamingDigest(record.content) != digest) {
+        (item.editedText == null
+            ? oxDreamingDigest(record.content) != digest
+            : record.content != item.editedText)) {
       throw const OxMemoryStorageException('这条记忆已修改、移动或删除，无法撤销原整理。');
     }
     _saveReview(

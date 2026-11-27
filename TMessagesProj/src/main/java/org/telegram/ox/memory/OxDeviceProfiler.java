@@ -3,6 +3,8 @@ package org.telegram.ox.memory;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import io.github.blancatora.orionekox.runtime.OxDeviceTier;
+
 import org.json.JSONObject;
 
 /**
@@ -52,16 +54,16 @@ public final class OxDeviceProfiler {
     // ---------- 三档阈值（集中配置）----------
 
     /** 低端 RAM 上限（GB，含）。 */
-    public static final int LOW_RAM_MAX_GB = 3;
+    public static final int LOW_RAM_MAX_GB = OxDeviceTier.LOW_RAM_MAX_GB;
     /** 中端 RAM 上限（GB，含）。 */
-    public static final int MID_RAM_MAX_GB = 7;
+    public static final int MID_RAM_MAX_GB = OxDeviceTier.HIGH_RAM_MIN_GB - 1;
     /** 高端 RAM 下限（GB，含）。 */
-    public static final int HIGH_RAM_MIN_GB = 8;
+    public static final int HIGH_RAM_MIN_GB = OxDeviceTier.HIGH_RAM_MIN_GB;
 
     /** 低端可用存储上限（GB，含）。 */
-    public static final int LOW_STORAGE_MAX_GB = 4;
+    public static final int LOW_STORAGE_MAX_GB = OxDeviceTier.LOW_STORAGE_MAX_GB;
     /** 中端可用存储上限（GB，含）。 */
-    public static final int MID_STORAGE_MAX_GB = 16;
+    public static final int MID_STORAGE_MAX_GB = OxDeviceTier.MID_STORAGE_MAX_GB;
 
     // ---------- 每档的配置 ----------
 
@@ -70,24 +72,24 @@ public final class OxDeviceProfiler {
     public static final int LOW_EMBEDDING_DIM = 48;
     public static final String LOW_INDEX_TYPE = "memory-table";
     public static final int LOW_L3_TOKEN_BUDGET = 800;
-    public static final int LOW_DREAMING_MAX_MINUTES = 5;
-    public static final String LOW_DREAMING_TIER = "minimal";
+    public static final int LOW_DREAMING_MAX_MINUTES = OxDeviceTier.LOW.dreamingMaxMinutes;
+    public static final String LOW_DREAMING_TIER = OxDeviceTier.LOW.dreamingTier;
 
     /** 中端：384 维 ONNX + 内存表索引。 */
     public static final String MID_EMBEDDING_MODEL = "bge-small-zh";
     public static final int MID_EMBEDDING_DIM = 384;
     public static final String MID_INDEX_TYPE = "memory-table";
     public static final int MID_L3_TOKEN_BUDGET = 2000;
-    public static final int MID_DREAMING_MAX_MINUTES = 15;
-    public static final String MID_DREAMING_TIER = "standard";
+    public static final int MID_DREAMING_MAX_MINUTES = OxDeviceTier.MID.dreamingMaxMinutes;
+    public static final String MID_DREAMING_TIER = OxDeviceTier.MID.dreamingTier;
 
     /** 高端：384 维 ONNX + sqlite-vec。 */
     public static final String HIGH_EMBEDDING_MODEL = "bge-small-zh";
     public static final int HIGH_EMBEDDING_DIM = 384;
     public static final String HIGH_INDEX_TYPE = "sqlite-vec";
     public static final int HIGH_L3_TOKEN_BUDGET = 4000;
-    public static final int HIGH_DREAMING_MAX_MINUTES = 30;
-    public static final String HIGH_DREAMING_TIER = "full";
+    public static final int HIGH_DREAMING_MAX_MINUTES = OxDeviceTier.HIGH.dreamingMaxMinutes;
+    public static final String HIGH_DREAMING_TIER = OxDeviceTier.HIGH.dreamingTier;
 
     // ---------- 输入 ----------
 
@@ -230,15 +232,7 @@ public final class OxDeviceProfiler {
      */
     @NonNull
     public static Tier classify(@NonNull Hardware hw) {
-        if (hw.ramGb <= LOW_RAM_MAX_GB || hw.storageFreeGb <= LOW_STORAGE_MAX_GB) {
-            return Tier.LOW;
-        }
-        if (hw.ramGb >= HIGH_RAM_MIN_GB
-                && hw.storageFreeGb > MID_STORAGE_MAX_GB
-                && hw.hardwareAccel) {
-            return Tier.HIGH;
-        }
-        return Tier.MID;
+        return Tier.valueOf(OxDeviceTier.classify(hw.ramGb, hw.storageFreeGb, hw.hardwareAccel).name());
     }
 
     /**

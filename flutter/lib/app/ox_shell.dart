@@ -2582,6 +2582,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
     providers: widget.providers,
     sourceAvailable: _chatRuntime.memorySourceAvailable,
     dreamingChatSource: _chatRuntime.dreamingChatSource,
+    onOpenChat: _revealMemoryMessage,
     onOpenSource: _openMemorySource,
     onOpenTimeline: () => widget.router.pushSubRoute(OxSubRouteId.memoryTimeline),
   );

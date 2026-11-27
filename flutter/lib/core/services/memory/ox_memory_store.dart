@@ -7,6 +7,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../backup/ox_java_memory_import.dart';
 import 'ox_memory_dreaming.dart';
+import 'ox_dreaming_background.dart';
+import 'ox_dreaming_stages.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
@@ -15,8 +17,10 @@ import 'ox_memory_recall.dart';
 export 'ox_memory_markdown_file.dart' show OxMemoryStorageException;
 export 'ox_memory_record.dart';
 export 'ox_memory_dreaming.dart';
+export 'ox_dreaming_background.dart';
 
 part 'ox_dreaming_store.dart';
+part 'ox_background_dreaming_store.dart';
 
 typedef _MemoryRecords = Map<String, List<OxMemoryRecord>>;
 typedef _Reviews = Map<String, OxDreamingReview>;

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../harness/harness_digest.dart';
 import 'ox_memory_record.dart';
+import 'ox_dreaming_background.dart';
 
 /// 可独立回查的原始会话和轮次。对话分支共享同一份原始发言。
 typedef OxDreamingTurn = ({String session, String turn, String text});
@@ -17,11 +18,20 @@ class OxDreamingSource {
   final String session;
   final String turn;
 
+  bool get fromChat => id.isEmpty && layer == OxMemoryLayer.l0;
+  OxMemoryRecord chatRecord(String owner) => OxMemoryRecord(
+    id: turn,
+    layer: layer,
+    content: '',
+    agentId: owner,
+    sourceSession: session,
+    sourceTurnId: turn,
+  );
   List<String> toJson() => [id, layer.key, session, turn];
 
   static OxDreamingSource decode(Object? value) {
     if (value case [String id, String layer, String session, String turn]
-        when id.isNotEmpty &&
+        when (id.isNotEmpty || layer == 'L0') &&
             (layer == 'L0' || layer == 'L1') &&
             session.isNotEmpty &&
             turn.isNotEmpty) {
@@ -33,31 +43,53 @@ class OxDreamingSource {
 
 /// 待核对和已确认记录共用来源列表。正文始终取自记忆原文。
 class OxDreamingSuggestion {
-  const OxDreamingSuggestion(this.digest, this.sources, {this.confirmedAt});
+  const OxDreamingSuggestion(
+    this.digest,
+    this.sources, {
+    this.confirmedAt,
+    this.editedText,
+  });
 
   final String digest;
   final List<OxDreamingSource> sources;
   final String? confirmedAt;
+  final String? editedText;
   String get recordId => 'dreaming-$digest';
   String get evidenceKey {
     final refs = sources.map((s) => jsonEncode(s.toJson())).toList()..sort();
     return oxDreamingDigest(jsonEncode([digest, refs]));
   }
 
+  String get originKey {
+    final turns =
+        sources.map((s) => jsonEncode([s.session, s.turn])).toSet().toList()
+          ..sort();
+    return oxDreamingDigest(jsonEncode([digest, turns]));
+  }
+
+  bool dismissedBy(Set<String> ignored) =>
+      ignored.contains(evidenceKey) || ignored.contains(originKey);
+
   Map<String, Object?> toJson() => {
     'digest': digest,
     'sources': sources.map((s) => s.toJson()).toList(),
     if (confirmedAt != null) 'confirmedAt': confirmedAt,
+    if (editedText != null) 'editedText': editedText,
   };
 
   OxDreamingSuggestion withOtherSources(OxDreamingSuggestion? other) {
     if (other == null) return this;
     final seen = {for (final source in sources) (source.session, source.turn)};
-    return OxDreamingSuggestion(digest, [
-      ...sources,
-      for (final source in other.sources)
-        if (seen.add((source.session, source.turn))) source,
-    ], confirmedAt: confirmedAt);
+    return OxDreamingSuggestion(
+      digest,
+      [
+        ...sources,
+        for (final source in other.sources)
+          if (seen.add((source.session, source.turn))) source,
+      ],
+      confirmedAt: confirmedAt,
+      editedText: editedText,
+    );
   }
 
   static OxDreamingSuggestion decode(Object? value) {
@@ -66,11 +98,14 @@ class OxDreamingSuggestion {
       final sources = raw.map(OxDreamingSource.decode).toList();
       if (sources.map((s) => (s.session, s.turn)).toSet().length >= 3) {
         final confirmed = (value as Map)['confirmedAt'];
-        if (confirmed == null || confirmed is String) {
+        final edit = value['editedText'];
+        if ((confirmed == null || confirmed is String) &&
+            (edit == null || edit is String)) {
           return OxDreamingSuggestion(
             digest,
             sources,
             confirmedAt: confirmed as String?,
+            editedText: edit as String?,
           );
         }
       }
@@ -88,9 +123,11 @@ class OxDreamingReview {
     this.pending = const [],
     this.confirmed = const [],
     this.dismissed = const {},
+    this.background = const OxBackgroundDreaming(),
   });
 
   final String owner;
+  final OxBackgroundDreaming background;
   final Set<String> dismissed;
   final int revision;
   final OxDreamingPhase phase;
@@ -104,8 +141,10 @@ class OxDreamingReview {
     List<OxDreamingSuggestion>? pending,
     List<OxDreamingSuggestion>? confirmed,
     Set<String>? dismissed,
+    OxBackgroundDreaming? background,
   }) => OxDreamingReview(
     owner: owner,
+    background: background ?? this.background,
     dismissed: dismissed ?? this.dismissed,
     revision: revision + 1,
     phase: phase ?? this.phase,
@@ -116,6 +155,7 @@ class OxDreamingReview {
 
   Map<String, Object?> toJson() => {
     'dismissed': dismissed.toList(),
+    if (background.epoch.isNotEmpty) 'background': background.toJson(),
     'revision': revision,
     'phase': phase.name,
     'paused': paused,
@@ -129,7 +169,7 @@ class OxDreamingReview {
     final ignored = {...local.dismissed, ...dismissed};
     final pendingByText = <String, OxDreamingSuggestion>{};
     for (final item in [...local.pending, ...pending]) {
-      if (!ignored.contains(item.evidenceKey)) {
+      if (!item.dismissedBy(ignored)) {
         pendingByText[item.digest] = item.withOtherSources(
           pendingByText[item.digest],
         );
@@ -150,6 +190,12 @@ class OxDreamingReview {
     final merged = OxDreamingReview(
       owner: owner,
       revision: local.revision,
+      background: local.background.mergeBackup(
+        background,
+        reviewed: {...pendingByText.keys, ...confirmedByText.keys},
+        dismissed: ignored,
+        incomingIsNewer: revision > local.revision,
+      ),
       phase: mergedPhase,
       paused:
           (paused || (local.paused && local.phase == mergedPhase)) &&
@@ -181,6 +227,7 @@ class OxDreamingReview {
         return OxDreamingReview(
           owner: owner,
           revision: revision,
+          background: OxBackgroundDreaming.decode((data as Map)['background']),
           phase: stage,
           paused: paused,
           dismissed: Set<String>.from(dismissed),
@@ -232,12 +279,15 @@ class OxDreamingEvidence {
   }
 
   /// 确认时再次核对显示过的每个来源，保护被编辑、移走或重绑的原文。
-  String? verifiedText(OxDreamingSuggestion suggestion) {
+  String? verifiedText(OxDreamingSuggestion suggestion, {String owner = ''}) {
     String? text;
     for (final ref in suggestion.sources) {
       final record = byKey[(ref.id, ref.layer)];
-      if (record == null) return null;
-      final actual = sourceOf(record);
+      final actual = ref.fromChat
+          ? chatSource?.call(ref.chatRecord(owner))
+          : record == null
+          ? null
+          : sourceOf(record);
       if (actual == null ||
           actual.session != ref.session ||
           actual.turn != ref.turn ||
@@ -299,7 +349,11 @@ String oxEncodeDreaming(Map<String, OxDreamingReview> reviews) =>
 Map<String, OxDreamingReview> oxDecodeDreaming(String data) {
   final value = jsonDecode(utf8.decode(base64Url.decode(data)));
   if (value is! Map<String, dynamic>) throw const FormatException('整理进度无效。');
-  return value.map(
-    (agent, job) => MapEntry(agent, OxDreamingReview.decode(agent, job)),
-  );
+  try {
+    return value.map(
+      (agent, job) => MapEntry(agent, OxDreamingReview.decode(agent, job)),
+    );
+  } on TypeError {
+    throw const FormatException('整理进度含有无效字段。');
+  }
 }

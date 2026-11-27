@@ -90,6 +90,18 @@ abstract final class OxMemoryMarkdownCodec {
       throw const FormatException('记忆文件缺少完整的记录边界');
     }
     final lines = normalized.split('\n');
+    return (
+      reviews: dreamingFromHeader(lines, include: includeDreaming),
+      records: _decodeLines(lines, versioned: true),
+      appliedImportId: _importHeader.firstMatch(lines[1])?.group(1),
+    );
+  }
+
+  /// 读取带缩进正文的记录及旧版单行条目。
+  static Map<String, OxDreamingReview> dreamingFromHeader(
+    Iterable<String> lines, {
+    bool include = true,
+  }) {
     final reviewLines = lines
         .skip(1)
         .takeWhile((line) => line.isNotEmpty)
@@ -100,21 +112,16 @@ abstract final class OxMemoryMarkdownCodec {
         (reviewLine != null && !reviewLine.endsWith(' -->'))) {
       throw const FormatException('整理进度缺少完整边界。');
     }
-    return (
-      reviews: !includeDreaming || reviewLine == null
-          ? {}
-          : oxDecodeDreaming(
-              reviewLine.substring(
-                '<!-- Dreaming: '.length,
-                reviewLine.length - 4,
-              ),
+    return !include || reviewLine == null
+        ? {}
+        : oxDecodeDreaming(
+            reviewLine.substring(
+              '<!-- Dreaming: '.length,
+              reviewLine.length - 4,
             ),
-      records: _decodeLines(lines, versioned: true),
-      appliedImportId: _importHeader.firstMatch(lines[1])?.group(1),
-    );
+          );
   }
 
-  /// 读取带缩进正文的记录及旧版单行条目。
   static List<OxMemoryRecord> decode(
     String agentId,
     String source, {

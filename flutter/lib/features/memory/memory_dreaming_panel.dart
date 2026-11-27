@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'memory_background_panel.dart';
+
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -11,17 +14,20 @@ class MemoryDreamingPanel extends StatefulWidget {
     required this.agent,
     this.chatSource,
     this.onOpenSource,
+    this.onOpenChat,
   });
   final OxAppProviders providers;
   final String agent;
-  final OxDreamingChatSource Function(String agent)? chatSource;
+  final OxDreamingChatSource Function(String agent, {String? epoch})? chatSource;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final void Function(String agent, String session, String turn)? onOpenChat;
 
   @override
   State<MemoryDreamingPanel> createState() => _MemoryDreamingPanelState();
 }
 
-class _MemoryDreamingPanelState extends State<MemoryDreamingPanel> {
+class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
+    with WidgetsBindingObserver {
   OxMemoryStore get _store => widget.providers.memoryStore;
   late OxDreamingReview _review;
   late bool _hadProfile;
@@ -41,9 +47,21 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _hadProfile = widget.providers.activeAgentById(widget.agent) != null;
     _review = OxDreamingReview(owner: widget.agent);
     _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _active) setState(_load);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   @override
@@ -159,7 +177,32 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel> {
             Builder(
               builder: (context) {
                 final ref = item.sources[i];
-                final r = records[(ref.id, ref.layer)];
+                final r = ref.fromChat
+                    ? ref.chatRecord(widget.agent)
+                    : records[(ref.id, ref.layer)];
+                final chat = ref.fromChat && r != null
+                    ? widget.chatSource?.call(widget.agent)(r)
+                    : null;
+                if (ref.fromChat) {
+                  return OxListTile(
+                    title: chat == null
+                        ? '来源 ${i + 1} 已移除'
+                        : '来源 ${i + 1} · 对话',
+                    subtitle: chat?.text ?? ref.session,
+                    showChevron: chat != null && widget.onOpenChat != null,
+                    onTap: chat == null || widget.onOpenChat == null
+                        ? null
+                        : () {
+                            if (_active) {
+                              widget.onOpenChat!(
+                                widget.agent,
+                                chat.session,
+                                chat.turn,
+                              );
+                            }
+                          },
+                  );
+                }
                 return OxListTile(
                   title: r == null
                       ? '来源 ${i + 1} 已移除'
@@ -299,6 +342,17 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel> {
             ),
           ],
         ],
+        MemoryBackgroundPanel(
+          key: ValueKey(widget.agent),
+          providers: widget.providers,
+          review: _review,
+          active: () => _active,
+          refresh: () {
+            if (_active) setState(_load);
+          },
+          chatSource: widget.chatSource?.call(widget.agent, epoch: _review.background.epoch),
+          onOpenChat: widget.onOpenChat,
+        ),
       ],
     );
   }

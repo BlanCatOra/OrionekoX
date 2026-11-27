@@ -6,12 +6,19 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+
     <application
         android:label="OrionekoX"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:extractNativeLibs="true">
+        <service
+            android:name=".runtime.OxDreamingJob"
+            android:exported="true"
+            android:process=":dreaming"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".runtime.OxOperitScriptService"
             android:exported="false"

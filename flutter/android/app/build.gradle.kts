@@ -107,6 +107,7 @@ android {
     // 容器后端二进制：从产品仓库既有 jniLibs 打包进 APK。
     sourceSets {
         getByName("main") {
+            java.srcDir(rootProject.file("../../shared/android/src/main/java"))
             jniLibs.srcDirs(
                 rootProject.file("../../TMessagesProj/src/main/jniLibs"),
             )

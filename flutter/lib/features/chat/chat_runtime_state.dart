@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
+import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -524,6 +525,9 @@ class OxChatMessage {
 
   final String id;
   (String, String)? _activitySource;
+  (String, String)? _dreamingCompletion;
+  (String, String)? _dreamingRegistration;
+  bool? _suppliedAttachmentCaption;
   final bool isUser;
   String text;
   String rawMarkdown;
@@ -649,6 +653,10 @@ class OxChatMessage {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'id': id,
     if (_activitySource case (final owner, final row)) 'activitySource': [owner, row],
+    'attachmentCaption': ?_suppliedAttachmentCaption,
+    if (_dreamingCompletion case (final agent, final epoch)) 'dreamingCompletion': [agent, epoch],
+    if (_dreamingRegistration case (final agent, final epoch) when _dreamingCompletion == null)
+      'dreamingRegistration': [agent, epoch],
     'isUser': isUser,
     'text': text,
     'rawMarkdown': rawMarkdown,
@@ -761,6 +769,13 @@ class OxChatMessage {
       if (json['harnessError'] case final String error) {
         message.harnessError = error;
       }
+    }
+    if (json['attachmentCaption'] case bool caption) message._suppliedAttachmentCaption = caption;
+    if (json['dreamingRegistration'] case [String agent, String epoch]) {
+      message._dreamingRegistration = (agent, epoch);
+    }
+    if (json['dreamingCompletion'] case [String agent, String epoch]) {
+      message._dreamingCompletion = (agent, epoch);
     }
     return message;
   }
@@ -1309,7 +1324,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   /// 为一次手动整理按需核对本 Agent 的原消息。分支引用原消息，只计一次。
-  OxDreamingChatSource dreamingChatSource(String agentId) {
+  OxDreamingChatSource dreamingChatSource(String agentId, {String? epoch}) {
+    final imported = epoch == null
+        ? const <String>{}
+        : _appProviders?.memoryStore.dreamingReview(agentId).background.restoredEpochs ?? const <String>{};
     final owned = {for (final session in sessions) if (session.agentId == agentId) session.id};
     final cache = <String, Map<String, OxChatMessage>>{};
     OxChatMessage? message(String session, String id) {
@@ -1323,6 +1341,17 @@ class OxChatRuntimeController extends ChangeNotifier {
       final (session, turn) = row._activitySource ?? (record.sourceSession, row.id);
       final original = message(session, turn);
       if (original == null || original.text != row.text) return null;
+      if (epoch != null) {
+        final receipt = original._dreamingCompletion;
+        if (receipt == null || receipt.$1 != agentId ||
+            (receipt.$2 != epoch && !imported.contains(receipt.$2))) {
+          return null;
+        }
+      }
+      if (epoch != null && !oxHasAuthoredPrompt(original.text, hasAttachments: original.attachments.isNotEmpty,
+          suppliedCaption: original._suppliedAttachmentCaption)) {
+        return null;
+      }
       return (session: session, turn: turn, text: original.text);
     };
   }
@@ -1749,7 +1778,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       retry?.attachments ?? _pendingAttachments[session.id] ?? const <OxChatAttachment>[],
     );
     if (trimmed.isEmpty && pendingNow.isEmpty) return false;
-    final effectivePrompt = trimmed.isNotEmpty ? trimmed : '请查看我发送的附件。';
+    final effectivePrompt = trimmed.isNotEmpty ? trimmed : oxAttachmentOnlyPrompt;
 
     final providersState = _appProviders;
     if (providersState == null) {
@@ -1794,6 +1823,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (providersState.agentUsesHarness(agent)) {
       return _sendHarnessTurn(
         prompt: effectivePrompt,
+        suppliedCaption: trimmed.isNotEmpty,
         rules: rules,
         retry: retry,
         agent: agent,
@@ -1878,6 +1908,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       endpoint: endpoint,
       headers: headers,
       prompt: effectivePrompt,
+      suppliedCaption: trimmed.isNotEmpty,
       rules: rules,
       retryUser: retry,
       model: model,
@@ -1958,6 +1989,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 发起时的会话归档，切走再切回不会串到别的对话。
   Future<bool> _sendHarnessTurn({
     required OxReplyRules rules,
+    required bool suppliedCaption,
     OxChatMessage? retry,
     required String prompt,
     required OxAgentSummary agent,
@@ -2031,7 +2063,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           model: config.model.trim(),
           attachments: pending,
         );
-    if (retry == null) list.add(userMessage);
+    if (retry == null) {
+      if (pending.isNotEmpty) userMessage._suppliedAttachmentCaption = suppliedCaption;
+      _enrollDreamingTurn(originSession.agentId, userMessage);
+      list.add(userMessage);
+    }
     // 附件已绑定到消息，待发送列表清空。
     if (retry == null && pending.isNotEmpty) _pendingAttachments.remove(originSessionId);
 
@@ -2541,6 +2577,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           reply.branches = <String>[text];
         }
         reply.nativeSession = native;
+        _recordDreamingCompletion(originSessionId, agentId, reply);
         _completeReplyBody(reply);
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
@@ -3154,6 +3191,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<void> sendLiveSse({
     OxReplyRules? rules,
+    bool? suppliedCaption,
     OxChatMessage? retryUser,
     required Uri endpoint,
     required Map<String, String> headers,
@@ -3223,7 +3261,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           model: model?.trim() ?? '',
           attachments: userAttachments,
         );
-    if (retryUser == null) list.add(userMsg);
+    if (retryUser == null) {
+      if (userAttachments.isNotEmpty) userMsg._suppliedAttachmentCaption = suppliedCaption ?? trimmed.isNotEmpty;
+      _enrollDreamingTurn(originSession.agentId, userMsg);
+      list.add(userMsg);
+    }
     final reply = OxChatMessage(
       id: 'a_${now + 1}',
       isUser: false,
@@ -3654,6 +3696,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             sessionId: sessionId,
             reply: reply,
             finalBody: true,
+            owner: protocolEnd == OxStreamCompletion.completed ? toolContext.agentId : null,
           );
           return;
         }
@@ -3784,15 +3827,42 @@ class OxChatRuntimeController extends ChangeNotifier {
     return true;
   }
 
+  void _enrollDreamingTurn(String owner, OxChatMessage question) {
+    final epoch = _appProviders?.memoryStore.dreamingRegistration(owner);
+    if (epoch != null) question._dreamingRegistration = (owner, epoch);
+  }
+
+  void _recordDreamingCompletion(String sessionId, String owner, OxChatMessage reply) {
+    final epoch = _appProviders?.memoryStore.dreamingRegistration(owner);
+    if (epoch == null || (reply.rawMarkdown.isEmpty && reply.text.isEmpty)) return;
+    final question = messagesOf(sessionId).where((row) => row.isUser && row.id == reply.turnId).firstOrNull;
+    if (question == null || (question.text.trim().isEmpty && question.attachments.isEmpty)) return;
+    final (origin, id) = question._activitySource ?? (sessionId, question.id);
+    if (!sessions.any((s) => s.id == origin && s.agentId == owner) ||
+        !sessions.any((s) => s.id == sessionId && s.agentId == owner)) {
+      return;
+    }
+    final original = messagesOf(origin).where((r) => r.isUser && r.id == id).firstOrNull;
+    if (original == null || original.text != question.text ||
+        original._dreamingRegistration != (owner, epoch)) {
+      return;
+    }
+    original._dreamingCompletion ??= (owner, epoch);
+  }
+
   void _finishSseSuccess({
     bool finalBody = false,
+    String? owner,
     required Object operation,
     required int reqToken,
     required String sessionId,
     required OxChatMessage reply,
   }) {
     if (reply.deliveryState == 'streaming') {
-      if (finalBody) _completeReplyBody(reply);
+      if (finalBody) {
+        if (owner != null) _recordDreamingCompletion(sessionId, owner, reply);
+        _completeReplyBody(reply);
+      }
       reply.deliveryState = 'sent';
     }
     _clearSseTokens(operation: operation, reqToken: reqToken);
