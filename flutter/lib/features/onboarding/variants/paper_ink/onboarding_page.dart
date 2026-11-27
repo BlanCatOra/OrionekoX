@@ -1,6 +1,15 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart'
+    show oxContainerHarnessEndpoint;
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/agent_workspace_page.dart';
+import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -13,12 +22,18 @@ class PaperInkOnboardingPage extends StatefulWidget {
     this.onPersist,
     this.onComplete,
     this.onSkip,
+    this.providers,
+    this.saveError,
+    this.onReturnToWelcome,
   });
 
   final Map<String, dynamic>? initialSnapshot;
   final void Function(Map<String, dynamic> snapshot)? onPersist;
   final FutureOr<void> Function(OnboardingDraft draft)? onComplete;
   final VoidCallback? onSkip;
+  final OxAppProviders? providers;
+  final String? saveError;
+  final VoidCallback? onReturnToWelcome;
 
   @override
   State<PaperInkOnboardingPage> createState() => _PaperInkOnboardingPageState();
@@ -27,6 +42,7 @@ class PaperInkOnboardingPage extends StatefulWidget {
 class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   late final OnboardingController _controller;
   bool _submitting = false;
+  bool _opening = false;
 
   @override
   void initState() {
@@ -43,20 +59,30 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     super.dispose();
   }
 
-  String _stepSubtitle(OnboardingStep step) {
-    switch (step) {
-      case OnboardingStep.openSourceNotice:
-        return '第 1 项 · 开源与 AI 声明';
-      case OnboardingStep.legalDisclaimer:
-        return '第 2 项 · 法律与免责';
-      case OnboardingStep.connectionMode:
-        return '第 3 项 · 接入方式';
-      case OnboardingStep.credentials:
-        return '第 4 项 · 填写凭据';
-      case OnboardingStep.firstAgent:
-        return '第 5 项 · 创建首个 Agent';
-      case OnboardingStep.ready:
-        return '第 6 项 · 准备就绪';
+  TextStyle _heading(OxThemeTokens t) => widget.providers == null
+      ? t.typography.display
+      : t.typography.display.copyWith(
+          fontFamily: 'Cormorant Garamond',
+          fontFamilyFallback: serifCjkFallback,
+        );
+
+  void _back() {
+    if (_controller.canGoBack) {
+      _controller.back();
+    } else {
+      widget.onReturnToWelcome?.call();
+    }
+  }
+
+  Future<void> _openSettings(Widget page) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await Navigator.of(context)
+          .push(OxSwipeBackRoute<Object?>(builder: (_) => page));
+    } finally {
+      _opening = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -70,40 +96,56 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       animation: _controller,
       builder: (context, _) {
         final draft = _controller.draft;
-        return Scaffold(
-          backgroundColor: c.canvas,
-          body: SafeArea(
-            child: Column(
-              children: [
-                _buildTopBar(t, draft),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    sp.pageHorizontal,
-                    10,
-                    sp.pageHorizontal,
-                    2,
+        return PopScope(
+          canPop: widget.providers == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _back();
+          },
+          child: Scaffold(
+            backgroundColor: c.canvas,
+            body: SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(t, draft),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      sp.pageHorizontal,
+                      10,
+                      sp.pageHorizontal,
+                      2,
+                    ),
+                    child: OxSpringProgressBar(
+                      value:
+                          (draft.currentStep.index + 1) /
+                          OnboardingStep.values.length,
+                      height: 3.5,
+                      segments: OnboardingStep.values.length,
+                      trackColor: c.surfaceMuted,
+                      fillColor: c.accent,
+                    ),
                   ),
-                  child: OxSpringProgressBar(
-                    value: (draft.currentStep.index + 1) /
-                        OnboardingStep.values.length,
-                    height: 3.5,
-                    segments: OnboardingStep.values.length,
-                    trackColor: c.surfaceMuted,
-                    fillColor: c.accent,
+                  if (draft.resumedFromDisk) _buildResumeBanner(t),
+                  Expanded(
+                    child: ListView(
+                      key: ValueKey(draft.currentStep),
+                      padding: EdgeInsets.all(sp.pageHorizontal),
+                      children: [
+                        _buildStepBody(t, draft),
+                        if (widget.saveError != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              widget.saveError!,
+                              style: t.typography.body,
+                            ),
+                          ),
+                        SizedBox(height: sp.xl),
+                      ],
+                    ),
                   ),
-                ),
-                if (draft.resumedFromDisk) _buildResumeBanner(t),
-                Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.all(sp.pageHorizontal),
-                    children: [
-                      _buildStepBody(t, draft),
-                      SizedBox(height: sp.xl),
-                    ],
-                  ),
-                ),
-                _buildBottomBar(t, draft),
-              ],
+                  _buildBottomBar(t, draft),
+                ],
+              ),
             ),
           ),
         );
@@ -117,7 +159,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final ty = t.typography;
 
     return Container(
-      height: sp.topBarHeight,
+      constraints: BoxConstraints(minHeight: sp.topBarHeight),
       padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
       decoration: BoxDecoration(
         color: c.surface,
@@ -125,46 +167,28 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       ),
       child: Row(
         children: [
-          if (_controller.canGoBack)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _controller.back,
-              child: Padding(
-                padding: EdgeInsets.only(right: sp.sm, top: sp.xs, bottom: sp.xs),
-                child: Icon(Icons.arrow_back, size: 20, color: c.inkPrimary),
-              ),
-            ),
+          if (_controller.canGoBack || widget.onReturnToWelcome != null)
+            OxTopBarBackAction(onBack: _back),
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '首次配置引导',
-                  style: ty.topBarTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  _stepSubtitle(draft.currentStep),
-                  style: ty.topBarSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+            child: Text(
+              widget.providers == null ? '首次配置引导' : '首次配置',
+              style: ty.topBarTitle.copyWith(
+                fontFamily: 'Cormorant Garamond',
+                fontFamilyFallback: serifCjkFallback,
+              ),
+              maxLines: 2,
             ),
           ),
-          SizedBox(width: sp.sm),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onSkip,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: sp.xs, vertical: sp.xs),
-              child: Text(
-                '跳过',
-                style: ty.label.copyWith(color: c.inkMuted),
-              ),
-            ),
+          SizedBox(width: sp.xs),
+          Text(
+            '${draft.currentStep.index + 1} / ${OnboardingStep.values.length}',
+            style: ty.label,
+            semanticsLabel:
+                '第 ${draft.currentStep.index + 1} 步，共 ${OnboardingStep.values.length} 步',
+          ),
+          TextButton(
+            onPressed: _submitting ? null : widget.onSkip,
+            child: Text(widget.providers == null ? '跳过' : '稍后'),
           ),
         ],
       ),
@@ -211,10 +235,58 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
       case OnboardingStep.connectionMode:
         return _buildConnectionStep(t, draft);
       case OnboardingStep.credentials:
-        return _buildCredentialsStep(t, draft);
+        return widget.providers == null
+            ? _buildCredentialsStep(t, draft)
+            : _buildConnectionSettings(t, draft);
       case OnboardingStep.firstAgent:
+        if (widget.providers case final providers?) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Agent', style: _heading(t)),
+              SizedBox(height: t.spacing.md),
+              OxCard(
+                padding: EdgeInsets.zero,
+                child: OxListTile(
+                  title: providers.currentAgent.name,
+                  showChevron: true,
+                  showDivider: false,
+                  onTap: () =>
+                      _openSettings(AgentWorkspacePage(providers: providers)),
+                ),
+              ),
+            ],
+          );
+        }
         return _buildFirstAgentStep(t, draft);
       case OnboardingStep.ready:
+        if (widget.providers case final providers?) {
+          final agent = providers.currentAgent;
+          final model = providers.resolveEffectiveModel(agentId: agent.id);
+          final harness = providers.agentUsesHarness(agent);
+          final deferred =
+              draft.connectionMode == ConnectionMode.localContainer &&
+              !_connectionReady(providers, ConnectionMode.localContainer);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(deferred ? '稍后配置 Ubuntu' : '准备就绪', style: _heading(t)),
+              SizedBox(height: t.spacing.md),
+              Text(
+                deferred
+                    ? '可从设置继续安装 Ubuntu 和连接 Harness。'
+                    : [
+                        agent.name,
+                        if (harness)
+                          agent.harness
+                        else if (model.isNotEmpty)
+                          model,
+                      ].join(' · '),
+                style: t.typography.body,
+              ),
+            ],
+          );
+        }
         return _buildReadyStep(t, draft);
     }
   }
@@ -226,7 +298,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('开源协议与 AI 编码说明', style: t.typography.display),
+        Text('开源协议与 AI 编码说明', style: _heading(t)),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -271,7 +343,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('数据留存与执行边界', style: t.typography.display),
+        Text('数据留存与执行边界', style: _heading(t)),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -299,7 +371,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         SizedBox(height: sp.md),
         _buildCheckCard(
           t,
-          title: '我了解本地留存机制并自行承担工具调用风险',
+          title: widget.providers == null ? '我了解本地留存机制并自行承担工具调用风险' : '我已阅读并同意',
           checked: draft.acceptedLegal,
           onToggle: () => _controller.update(
             (d) => d.copyWith(acceptedLegal: !d.acceptedLegal),
@@ -315,15 +387,17 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('选择模型接入方式', style: t.typography.display),
-        SizedBox(height: sp.xs),
-        Text('后续可在设置中随时切换或补充。', style: t.typography.bodyMuted),
+        Text('选择模型接入方式', style: _heading(t)),
+        if (widget.providers == null) ...[
+          SizedBox(height: sp.xs),
+          Text('后续可在设置中随时切换或补充。', style: t.typography.bodyMuted),
+        ],
         SizedBox(height: sp.md),
         _buildModeOption(
           t,
           mode: ConnectionMode.apiKeyDirect,
-          title: 'API Key 直连',
-          subtitle: '直接填写模型服务商密钥，零中间转发。',
+          title: widget.providers == null ? 'API Key 直连' : '模型 API',
+          subtitle: '连接本机或在线模型服务。',
           selected: draft.connectionMode == ConnectionMode.apiKeyDirect,
         ),
         SizedBox(height: sp.sm),
@@ -331,7 +405,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           t,
           mode: ConnectionMode.localContainer,
           title: '本地容器运行时',
-          subtitle: '通过本机 Docker / Podman 套接字托管沙箱与模型网关。',
+          subtitle: '在设备的 Ubuntu 环境中运行命令行工具。',
           selected: draft.connectionMode == ConnectionMode.localContainer,
         ),
         SizedBox(height: sp.sm),
@@ -339,9 +413,95 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           t,
           mode: ConnectionMode.lanService,
           title: '局域网服务',
-          subtitle: '连接同一内网中的自建推理节点或家庭服务器。',
+          subtitle: widget.providers == null
+              ? '连接同一内网中的自建推理节点或家庭服务器。'
+              : '连接局域网中的 Harness Host。',
           selected: draft.connectionMode == ConnectionMode.lanService,
         ),
+      ],
+    );
+  }
+
+  Widget _buildConnectionSettings(OxThemeTokens t, OnboardingDraft draft) {
+    final providers = widget.providers!;
+    final sp = t.spacing;
+    final current = providers.activeProvider;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        switch (draft.connectionMode) {
+          ConnectionMode.apiKeyDirect => Text('配置模型', style: _heading(t)),
+          ConnectionMode.localContainer => Text(
+            '本机 Ubuntu',
+            style: _heading(t),
+          ),
+          ConnectionMode.lanService => Text('远端 Host', style: _heading(t)),
+        },
+        SizedBox(height: sp.md),
+        if (draft.connectionMode == ConnectionMode.apiKeyDirect) ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: 'Provider',
+              subtitle: providers.hasConfiguredProvider && current != null
+                  ? '${current.name} · ${current.selectedModel}'
+                  : '添加服务地址并选择模型',
+              showChevron: true,
+              showDivider: false,
+              onTap: () =>
+                  _openSettings(ProvidersPage(providersState: providers)),
+            ),
+          ),
+          if (providers.agentUsesHarness(providers.currentAgent)) ...[
+            SizedBox(height: sp.sm),
+            OxButton(
+              label: '更改 Agent 的接入方式',
+              tone: OxButtonTone.secondary,
+              onPressed: () => _openSettings(
+                HarnessConnectionPage(
+                  providers: providers,
+                  agentId: providers.currentAgentId,
+                ),
+              ),
+            ),
+          ],
+        ] else if (draft.connectionMode == ConnectionMode.localContainer) ...[
+          OxButton(
+            label: providers.containerService.state.usable
+                ? '管理 Ubuntu'
+                : '现在安装',
+            onPressed: () => _openSettings(
+              ContainerManagePage(providers: providers, installIfMissing: true),
+            ),
+          ),
+          SizedBox(height: sp.sm),
+          OxButton(
+            label: '配置 Harness',
+            tone: OxButtonTone.secondary,
+            onPressed: () => _openSettings(
+              HarnessConnectionPage(
+                providers: providers,
+                agentId: providers.currentAgentId,
+              ),
+            ),
+          ),
+          SizedBox(height: sp.sm),
+          OxButton(
+            label: providers.containerService.state.usable ? '稍后连接' : '稍后到设置安装',
+            tone: OxButtonTone.secondary,
+            onPressed: () => _controller.jumpTo(OnboardingStep.firstAgent),
+          ),
+        ] else
+          OxButton(
+            label: '配置 Host 连接',
+            onPressed: () => _openSettings(
+              HarnessConnectionPage(
+                providers: providers,
+                agentId: providers.currentAgentId,
+                remoteEndpointDraft: '',
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -352,81 +512,82 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('填写连接凭据', style: t.typography.display),
+        Text('填写连接凭据', style: _heading(t)),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
           child: switch (draft.connectionMode) {
             ConnectionMode.apiKeyDirect => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildTextInput(
-                    t,
-                    label: '服务商 (Provider)',
-                    initialValue: draft.apiProvider,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(apiProvider: v)),
-                  ),
-                  SizedBox(height: sp.md),
-                  _buildTextInput(
-                    t,
-                    label: 'API Key',
-                    initialValue: draft.apiKey,
-                    obscureText: true,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(apiKey: v)),
-                  ),
-                  SizedBox(height: sp.md),
-                  _buildTextInput(
-                    t,
-                    label: '自定义 Base URL（可选）',
-                    initialValue: draft.apiBaseUrl,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(apiBaseUrl: v)),
-                  ),
-                ],
-              ),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTextInput(
+                  t,
+                  label: '服务商 (Provider)',
+                  initialValue: draft.apiProvider,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(apiProvider: v)),
+                ),
+                SizedBox(height: sp.md),
+                _buildTextInput(
+                  t,
+                  label: 'API Key',
+                  initialValue: draft.apiKey,
+                  obscureText: true,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(apiKey: v)),
+                ),
+                SizedBox(height: sp.md),
+                _buildTextInput(
+                  t,
+                  label: '自定义 Base URL（可选）',
+                  initialValue: draft.apiBaseUrl,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(apiBaseUrl: v)),
+                ),
+              ],
+            ),
             ConnectionMode.localContainer => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildTextInput(
-                    t,
-                    label: '容器套接字 / Endpoint',
-                    initialValue: draft.containerEndpoint,
-                    onChanged: (v) => _controller
-                        .update((d) => d.copyWith(containerEndpoint: v)),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTextInput(
+                  t,
+                  label: '容器套接字 / Endpoint',
+                  initialValue: draft.containerEndpoint,
+                  onChanged: (v) => _controller.update(
+                    (d) => d.copyWith(containerEndpoint: v),
                   ),
-                  SizedBox(height: sp.md),
-                  _buildTextInput(
-                    t,
-                    label: '运行时镜像',
-                    initialValue: draft.containerImage,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(containerImage: v)),
-                  ),
-                ],
-              ),
+                ),
+                SizedBox(height: sp.md),
+                _buildTextInput(
+                  t,
+                  label: '运行时镜像',
+                  initialValue: draft.containerImage,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(containerImage: v)),
+                ),
+              ],
+            ),
             ConnectionMode.lanService => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildTextInput(
-                    t,
-                    label: '局域网服务地址',
-                    initialValue: draft.lanHost,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(lanHost: v)),
-                  ),
-                  SizedBox(height: sp.md),
-                  _buildTextInput(
-                    t,
-                    label: '访问令牌（可选）',
-                    initialValue: draft.lanToken,
-                    obscureText: true,
-                    onChanged: (v) =>
-                        _controller.update((d) => d.copyWith(lanToken: v)),
-                  ),
-                ],
-              ),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTextInput(
+                  t,
+                  label: '局域网服务地址',
+                  initialValue: draft.lanHost,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(lanHost: v)),
+                ),
+                SizedBox(height: sp.md),
+                _buildTextInput(
+                  t,
+                  label: '访问令牌（可选）',
+                  initialValue: draft.lanToken,
+                  obscureText: true,
+                  onChanged: (v) =>
+                      _controller.update((d) => d.copyWith(lanToken: v)),
+                ),
+              ],
+            ),
           },
         ),
       ],
@@ -439,7 +600,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('创建第一个 Agent', style: t.typography.display),
+        Text('创建第一个 Agent', style: _heading(t)),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -476,7 +637,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('已就绪', style: t.typography.display),
+        Text('已就绪', style: _heading(t)),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -499,10 +660,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          width: 88,
-          child: Text(label, style: t.typography.label),
-        ),
+        SizedBox(width: 88, child: Text(label, style: t.typography.label)),
         SizedBox(width: t.spacing.sm),
         Expanded(
           child: Text(
@@ -539,31 +697,33 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final c = t.colors;
     final sp = t.spacing;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: title,
+      checked: checked,
       onTap: onToggle,
-      child: Container(
-        padding: EdgeInsets.all(sp.cardPadding),
-        decoration: BoxDecoration(
-          color: checked ? c.accentSoft : c.surfaceElevated,
-          borderRadius: t.radius.cardBorderRadius,
-          border: Border.all(color: checked ? c.accent : c.border),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              checked ? Icons.check_box : Icons.check_box_outline_blank,
-              size: 20,
-              color: checked ? c.accent : c.inkMuted,
-            ),
-            SizedBox(width: sp.sm),
-            Expanded(
-              child: Text(
-                title,
-                style: t.typography.body,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onToggle,
+        child: Container(
+          padding: EdgeInsets.all(sp.cardPadding),
+          decoration: BoxDecoration(
+            color: checked ? c.accentSoft : c.surfaceElevated,
+            borderRadius: t.radius.cardBorderRadius,
+            border: Border.all(color: checked ? c.accent : c.border),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                checked ? Icons.check_box : Icons.check_box_outline_blank,
+                size: 20,
+                color: checked ? c.accent : c.inkMuted,
               ),
-            ),
-          ],
+              SizedBox(width: sp.sm),
+              Expanded(child: Text(title, style: t.typography.body)),
+            ],
+          ),
         ),
       ),
     );
@@ -579,45 +739,54 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final c = t.colors;
     final sp = t.spacing;
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: t.radius.cardBorderRadius,
-        onTap: () => _controller.update((d) => d.copyWith(connectionMode: mode)),
-        child: Container(
-          padding: EdgeInsets.all(sp.cardPadding),
-          decoration: BoxDecoration(
-            color: selected ? c.accentSoft : c.surface,
-            borderRadius: t.radius.cardBorderRadius,
-            border: Border.all(color: selected ? c.accent : c.border),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                size: 20,
-                color: selected ? c.accent : c.inkMuted,
-              ),
-              SizedBox(width: sp.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: t.typography.cardTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    SizedBox(height: sp.xs),
-                    Text(
-                      subtitle,
-                      style: t.typography.bodyMuted,
-                    ),
-                  ],
+    void select() =>
+        _controller.update((d) => d.copyWith(connectionMode: mode));
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: '$title，$subtitle',
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      onTap: select,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: t.radius.cardBorderRadius,
+          onTap: select,
+          child: Container(
+            padding: EdgeInsets.all(sp.cardPadding),
+            decoration: BoxDecoration(
+              color: selected ? c.accentSoft : c.surface,
+              borderRadius: t.radius.cardBorderRadius,
+              border: Border.all(color: selected ? c.accent : c.border),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  size: 20,
+                  color: selected ? c.accent : c.inkMuted,
                 ),
-              ),
-            ],
+                SizedBox(width: sp.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: t.typography.cardTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      SizedBox(height: sp.xs),
+                      Text(subtitle, style: t.typography.bodyMuted),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -641,7 +810,9 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         Text(label, style: t.typography.label),
         SizedBox(height: sp.xs),
         TextFormField(
-          key: ValueKey<String>('${label}_${_controller.draft.connectionMode.name}'),
+          key: ValueKey<String>(
+            '${label}_${_controller.draft.connectionMode.name}',
+          ),
           initialValue: initialValue,
           obscureText: obscureText,
           maxLines: obscureText ? 1 : maxLines,
@@ -666,11 +837,63 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     );
   }
 
+  bool _connectionReady(OxAppProviders providers, ConnectionMode mode) {
+    final agent = providers.currentAgent;
+    final harness = providers.agentUsesHarness(agent);
+    if (mode == ConnectionMode.apiKeyDirect) {
+      return !harness &&
+          providers.hasConfiguredProvider &&
+          providers.resolveProviderForAgent(agent)?.isConfigured == true &&
+          providers.resolveEffectiveModel(agentId: agent.id).isNotEmpty;
+    }
+    final config = providers.resolveHarnessConfig(agent);
+    return harness &&
+        config.isConfigured &&
+        (config.endpoint == oxContainerHarnessEndpoint) ==
+            (mode == ConnectionMode.localContainer);
+  }
+
   Widget _buildBottomBar(OxThemeTokens t, OnboardingDraft draft) {
     final c = t.colors;
     final sp = t.spacing;
     final isLast = draft.currentStep == OnboardingStep.ready;
-    final enabled = _controller.canProceed;
+    final providers = widget.providers;
+    final sharedConnection =
+        providers != null && draft.currentStep == OnboardingStep.credentials;
+    final enabled = sharedConnection
+        ? _connectionReady(providers, draft.connectionMode)
+        : _controller.canProceed;
+    if (providers != null) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          sp.pageHorizontal,
+          sp.sm,
+          sp.pageHorizontal,
+          sp.md,
+        ),
+        child: OxButton(
+          label: isLast ? '完成并进入首页' : '继续',
+          expanded: true,
+          busy: _submitting,
+          onPressed: !enabled || _submitting
+              ? null
+              : () async {
+                  if (isLast) {
+                    setState(() => _submitting = true);
+                    try {
+                      await widget.onComplete?.call(draft);
+                    } finally {
+                      if (mounted) setState(() => _submitting = false);
+                    }
+                  } else if (sharedConnection) {
+                    _controller.jumpTo(OnboardingStep.firstAgent);
+                  } else {
+                    _controller.next();
+                  }
+                },
+        ),
+      );
+    }
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -688,7 +911,10 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
               behavior: HitTestBehavior.opaque,
               onTap: _controller.back,
               child: Container(
-                padding: EdgeInsets.symmetric(horizontal: sp.lg, vertical: sp.md),
+                padding: EdgeInsets.symmetric(
+                  horizontal: sp.lg,
+                  vertical: sp.md,
+                ),
                 decoration: BoxDecoration(
                   color: c.surfaceSubtle,
                   borderRadius: t.radius.controlBorderRadius,

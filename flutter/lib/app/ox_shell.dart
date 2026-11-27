@@ -1491,15 +1491,22 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
             constraints: const BoxConstraints(minHeight: 44),
             padding: const EdgeInsets.only(right: 12),
             alignment: Alignment.centerLeft,
-            child: Text(
-              'OrionekoX',
-              style: t.typography.topBarTitle.copyWith(
-                fontFamily: uiFontFamily,
-                fontFamilyFallback: cjkFontFallback,
-                fontSize: t.typography.sp(18.0, max: 21.5),
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.35,
-                color: brandColor,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'OrionekoX',
+                maxLines: 1,
+                style: t.typography.topBarTitle.copyWith(
+                  fontFamily:
+                      t.id == 'paper_ink' ? 'Cormorant Garamond' : uiFontFamily,
+                  fontFamilyFallback:
+                      t.id == 'paper_ink' ? serifCjkFallback : cjkFontFallback,
+                  fontSize: t.typography.sp(18.0, max: 21.5),
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.35,
+                  color: brandColor,
+                ),
               ),
             ),
           ),
@@ -1556,7 +1563,15 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         children: [
           Row(
             children: [
-              leftControl,
+              if (isDarkTerminal)
+                leftControl
+              else
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: leftControl,
+                  ),
+                ),
               if (isDarkTerminal)
                 Expanded(
                   child: Center(
@@ -1633,9 +1648,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       },
                     ),
                   ),
-                )
-              else
-                const Spacer(),
+                ),
               if (_activeDestination == OxV4NavDestination.settings ||
                   _activeDestination == OxV4NavDestination.chat)
                 Semantics(

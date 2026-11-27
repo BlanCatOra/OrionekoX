@@ -14,6 +14,7 @@ import 'core/services/ox_persistence_service.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/widgets/ox_motion.dart';
 import 'features/home_shell/variant_switcher.dart';
+import 'features/onboarding/first_setup_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +30,7 @@ Future<void> main() async {
 
 /// 应用根节点。
 ///
-/// 默认进入 OxShell：五个主标签、二级路由栈、深链解析与宽屏侧栏。
+/// 新安装可选择配置模型或直接进入 OxShell。已有用户按启动页设置进入。
 /// 传入 `--dart-define=OX_START=variants` 直接进入首页四版本画廊，
 /// 用于视觉比对，不参与正常启动路径。
 class OxApp extends StatefulWidget {
@@ -68,7 +69,13 @@ class _OxAppState extends State<OxApp> {
     _persistence = widget.persistence ??
         (OxPersistenceService()..discardInterruptedWriteSync());
     _providers = widget.providers ?? OxAppProviders(persistence: _persistence);
+    final fresh = _providers.persistence?.hasInstallationData == false;
     _providers.restoreFromDisk();
+    if (fresh &&
+        !_providers.onboardingCompleted &&
+        !_providers.hasConfiguredProvider) {
+      _providers.beginFirstSetup();
+    }
     _applyStartupRoot();
     // 启动清理上次运行遗留的附件暂存副本。失败不阻断启动。
     unawaited(_providers.cleanHarnessStaging());
@@ -123,6 +130,7 @@ class _OxAppState extends State<OxApp> {
       listenable: Listenable.merge(<Listenable>[
         _providers,
         _providers.themeController,
+        if (_providers.firstSetupPending) _router,
       ]),
       builder: (context, _) {
         final tokens = _providers.themeController.resolveTokens(
@@ -148,9 +156,11 @@ class _OxAppState extends State<OxApp> {
             // 各变体页面用 InkWell 做点击反馈，需要 Material 祖先。
             home: Material(
               type: MaterialType.transparency,
-              child: startInShell
-                  ? OxShell(router: _router, providers: _providers)
-                  : const HomeVariantSwitcher(),
+              child: !startInShell
+                  ? const HomeVariantSwitcher()
+                  : _providers.firstSetupPending && _router.lastDeepLink == null
+                  ? FirstSetupPage(providers: _providers)
+                  : OxShell(router: _router, providers: _providers),
             ),
           ),
         );

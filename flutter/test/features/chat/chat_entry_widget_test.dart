@@ -106,6 +106,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
       // 1) 首装空态正确渲染
       expect(find.text('当前会话暂无消息'), findsOneWidget);
 

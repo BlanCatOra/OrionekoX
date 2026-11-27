@@ -7,10 +7,15 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'terminal_session_page.dart';
 
 class ContainerManagePage extends StatefulWidget {
-  const ContainerManagePage({super.key, this.providers});
+  const ContainerManagePage({
+    super.key,
+    this.providers,
+    this.installIfMissing = false,
+  });
 
   /// 全局状态容器；传入后显示真实容器状态。
   final OxAppProviders? providers;
+  final bool installIfMissing;
 
   @override
   State<ContainerManagePage> createState() => _ContainerManagePageState();
@@ -27,7 +32,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _refresh(installIfMissing: widget.installIfMissing);
   }
 
   @override
@@ -37,11 +42,16 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   }
 
   /// 读取真实容器状态。
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool installIfMissing = false}) async {
     final service = widget.providers?.containerService;
     if (service == null) return;
     await service.refresh(scope: _refreshScope);
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (installIfMissing && service.state == OxContainerState.none) {
+      await _install();
+    } else {
+      setState(() {});
+    }
   }
 
   /// 安装容器。

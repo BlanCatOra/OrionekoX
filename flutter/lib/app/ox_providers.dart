@@ -1475,6 +1475,12 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 首用引导是否已完成。
   bool _onboardingCompleted = false;
+  bool _firstSetupPending = false;
+
+  bool get firstSetupPending => _firstSetupPending && !_onboardingCompleted;
+
+  /// 仅在普通启动确认数据目录为空后开启，随后和用户的配置一起保存。
+  void beginFirstSetup() => _firstSetupPending = true;
 
   final List<OxMcpServerConfig> _mcpServers = <OxMcpServerConfig>[];
 
@@ -2234,6 +2240,7 @@ class OxAppProviders extends ChangeNotifier {
     }
 
     _onboardingCompleted = data['onboardingCompleted'] == true;
+    _firstSetupPending = data['firstSetupPending'] == true;
 
     // 技能随其他状态一起恢复。
     final rawSkills = data['skillStore'];
@@ -2592,6 +2599,9 @@ class OxAppProviders extends ChangeNotifier {
       'backgroundIntensity': _backgroundIntensity,
       'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
       'toolRegistry': toolRegistry.toJson(),
+      if (_firstSetupPending)
+        'firstSetupPending':
+            !(onboardingCompletedOverride ?? _onboardingCompleted),
       'onboardingCompleted':
           onboardingCompletedOverride ?? _onboardingCompleted,
       'skillStore': skillStore.toJson(),

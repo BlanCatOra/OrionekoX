@@ -1,0 +1,289 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/app/ox_shell.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/agent/agent_workspace_page.dart';
+import 'package:orionekox/features/onboarding/first_setup_page.dart';
+import 'package:orionekox/features/providers/providers_page.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
+import 'package:orionekox/main.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late File file;
+  late OxPersistenceService storage;
+  late OxAppProviders providers;
+  late OxRouter router;
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('ox-first-setup-');
+    file = File('${dir.path}/orionekox_state.json');
+    storage = OxPersistenceService(filePath: file.path);
+    providers = OxAppProviders(persistence: storage);
+    router = OxRouter();
+  });
+  tearDown(() {
+    providers.dispose();
+    router.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  Future<void> launch(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      OxApp(persistence: storage, providers: providers, router: router),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapText(WidgetTester tester, String text) async {
+    final target = find.text(text);
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> toConnection(WidgetTester tester) async {
+    await tapText(tester, '现在配置');
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1050));
+    await tester.pumpAndSettle();
+    await tapText(tester, '我已阅读并理解开源协议与 AI 编码说明');
+    await tapText(tester, '继续');
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1050));
+    await tester.pumpAndSettle();
+    final consent = find.bySemanticsLabel('我已阅读并同意');
+    expect(consent, findsOneWidget);
+    expect(tester.getSemantics(consent).label, '我已阅读并同意');
+    await tapText(tester, '我已阅读并同意');
+    await tapText(tester, '继续');
+  }
+
+  testWidgets('首装可稍后，进入默认聊天，重新启动不会重新要求配置', (tester) async {
+    await launch(tester);
+    expect(find.byType(FirstSetupPage), findsOneWidget);
+    expect(find.byType(OxShell), findsNothing);
+    await tapText(tester, '稍后');
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(router.tab, OxMainTab.chat);
+    expect(
+      (jsonDecode(file.readAsStringSync()) as Map)['onboardingCompleted'],
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      OxApp(persistence: OxPersistenceService(filePath: file.path)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(FirstSetupPage), findsNothing);
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final old in [
+    {'defaultStartupRoot': 'life'},
+    {'defaultStartupRoot': 'life', 'onboardingCompleted': false},
+    {'defaultStartupRoot': 'life', 'onboardingCompleted': true},
+  ]) {
+    testWidgets('已有安装保留启动页与配置 ${old['onboardingCompleted']}', (tester) async {
+      file.writeAsStringSync(jsonEncode(old));
+      await launch(tester);
+      expect(find.byType(FirstSetupPage), findsNothing);
+      expect(router.tab, OxMainTab.life);
+      expect(providers.defaultStartupRoot, 'life');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('缺失总设置且保留记忆的旧安装进入原有主页', (tester) async {
+    File('${file.path}.memory/memory.md')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('# Memory\n');
+    await launch(tester);
+    expect(find.byType(FirstSetupPage), findsNothing);
+    expect(find.byType(OxShell), findsOneWidget);
+  });
+
+  testWidgets('仅保留 Harness 会话目录的旧安装进入原有主页', (tester) async {
+    Directory('${dir.path}/oxharness').createSync();
+    await launch(tester);
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(find.byType(FirstSetupPage), findsNothing);
+  });
+
+  testWidgets('同包旧 Android 安装仅有原生偏好时直接进入主页', (tester) async {
+    final files = Directory('${dir.path}/files')..createSync();
+    File('${dir.path}/shared_prefs/orioneko_config.xml')
+      ..parent.createSync()
+      ..writeAsStringSync('<map />');
+    await tester.pumpWidget(
+      OxApp(
+        persistence: OxPersistenceService(
+          filePath: '${files.path}/orionekox_state.json',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(find.byType(FirstSetupPage), findsNothing);
+  });
+
+  testWidgets('新安装配置中断后保留已保存的 Provider 与稍后选项', (tester) async {
+    await launch(tester);
+    providers.upsertProvider(
+      const OxProviderConfig(
+        id: 'loopback',
+        name: '本机模型',
+        endpoint: 'http://127.0.0.1:1234/v1',
+        models: ['local-paper'],
+        selectedModel: 'local-paper',
+        userAdded: true,
+      ),
+    );
+    await tester.pumpWidget(const SizedBox());
+    final resumed = OxAppProviders(
+      persistence: OxPersistenceService(filePath: file.path),
+    );
+    addTearDown(resumed.dispose);
+    await tester.pumpWidget(OxApp(providers: resumed));
+    await tester.pumpAndSettle();
+    expect(find.byType(FirstSetupPage), findsOneWidget);
+    expect(resumed.visibleProviders.single.selectedModel, 'local-paper');
+    await tapText(tester, '稍后');
+    expect(find.byType(OxShell), findsOneWidget);
+  });
+
+  testWidgets('暂时不可写时仍可重试首次配置', (tester) async {
+    await launch(tester);
+    final target = Directory(file.path)..createSync();
+    await tapText(tester, '稍后');
+    expect(find.text('无法保存首次配置，请重试。'), findsOneWidget);
+    expect(providers.onboardingCompleted, isFalse);
+    target.deleteSync();
+    await tapText(tester, '稍后');
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(providers.onboardingCompleted, isTrue);
+  });
+
+  testWidgets('已有深链优先于新安装配置入口', (tester) async {
+    router.openDeepLink('ox://settings/providers');
+    await launch(tester);
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    expect(find.byType(FirstSetupPage), findsNothing);
+  });
+
+  testWidgets('普通首次引导进入正式模型与 Agent 设置，拖回取消和提交，配置只保留同一 Agent', (tester) async {
+    await launch(tester);
+    await toConnection(tester);
+    await tapText(tester, '继续');
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '继续')).onPressed,
+      isNull,
+    );
+    await tapText(tester, 'Provider');
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    await tester.timedDragFrom(
+      const Offset(4, 301),
+      const Offset(52, 0),
+      const Duration(milliseconds: 520),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    await tapText(tester, '添加 Provider');
+    await tapText(tester, '自定义');
+    Finder field(String label) =>
+        find.byWidgetPredicate((w) => w is OxTextField && w.label == label);
+    for (final (label, value) in [
+      ('名称', '本机模型'),
+      ('Base URL', 'http://127.0.0.1:1234/v1'),
+      ('默认模型 (model)', 'local-paper'),
+    ]) {
+      final input = find.descendant(
+        of: field(label),
+        matching: find.byType(EditableText),
+      );
+      await tester.ensureVisible(input);
+      await tester.enterText(input, value);
+      await tester.pumpAndSettle();
+    }
+    await tapText(tester, '添加并启用');
+    expect(providers.activeProvider!.selectedModel, 'local-paper');
+    await tester.timedDragFrom(
+      const Offset(4, 300),
+      const Offset(292, 0),
+      const Duration(milliseconds: 450),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProvidersPage), findsNothing);
+    await tapText(tester, '继续');
+    await tapText(tester, providers.currentAgent.name);
+    expect(find.byType(AgentWorkspacePage), findsOneWidget);
+    await tester.timedDragFrom(
+      const Offset(4, 301),
+      const Offset(272, 0),
+      const Duration(milliseconds: 378),
+    );
+    await tester.pumpAndSettle();
+    await tapText(tester, '继续');
+    await tapText(tester, '完成并进入首页');
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(providers.onboardingCompleted, isTrue);
+    expect(providers.agents, hasLength(1));
+    expect(
+      providers.resolveProviderForAgent(providers.currentAgent)!.selectedModel,
+      'local-paper',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('容器选择复用安装页，返回后稍后安装不重复触发平台安装', (tester) async {
+    const channel = MethodChannel('orionekox/container');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    int installs = 0;
+    var ready = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'state':
+          return ready ? 'ready' : 'none';
+        case 'install':
+          installs++;
+          ready = true;
+          return true;
+        case 'errorText':
+          return '';
+        case 'isRunning':
+          return false;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await launch(tester);
+    await toConnection(tester);
+    await tapText(tester, '本地容器运行时');
+    await tapText(tester, '继续');
+    expect(installs, 0);
+    await tapText(tester, '稍后到设置安装');
+    expect(installs, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapText(tester, '现在安装');
+    expect(find.byType(ContainerManagePage), findsOneWidget);
+    expect(installs, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(installs, 1);
+    expect(tester.takeException(), isNull);
+  });
+}

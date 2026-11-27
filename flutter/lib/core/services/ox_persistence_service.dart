@@ -40,6 +40,23 @@ class OxPersistenceService {
 
   String get filePath => _filePath;
 
+  /// 识别已有的设置或独立保存的用户数据，包括旧版未记录引导状态的安装。
+  bool get hasInstallationData {
+    final file = File(_filePath);
+    if (FileSystemEntity.typeSync(file.path) != FileSystemEntityType.notFound) {
+      return true;
+    }
+    final root = file.parent.path;
+    return File('$_filePath.memory/memory.md').existsSync() ||
+        Directory('$root/operit-packages').existsSync() ||
+        Directory('$root/oxharness').existsSync() ||
+        File('$root/ubuntu-rootfs/etc/os-release').existsSync() ||
+        (root.endsWith('${Platform.pathSeparator}files') &&
+            (Directory('$root/oxagents').existsSync() ||
+                File('${file.parent.parent.path}/shared_prefs/orioneko_config.xml')
+                    .existsSync()));
+  }
+
   /// 已落盘确认的槽位密文（`slotKey -> ox1:...`）。
   final Map<String, String> _committedWrapped = <String, String>{};
 

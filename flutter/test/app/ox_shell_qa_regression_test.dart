@@ -46,6 +46,8 @@ void main() {
       addTearDown(providers.dispose);
       await tester.pumpWidget(OxApp(router: router, providers: providers));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
       final runtime = tester
           .widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage))
           .runtime!;

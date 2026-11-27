@@ -1047,13 +1047,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
                         color: item.active ? c.accentInk : c.contentSecondary,
                       ),
                       const SizedBox(width: 5),
-                      Text(
-                        item.label,
-                        style: t.typography.label.copyWith(
-                          fontSize: t.typography.sp(11.5, max: 15.5),
-                          fontWeight:
-                              item.active ? FontWeight.w600 : FontWeight.w500,
-                          color: item.active ? c.accentInk : c.contentSecondary,
+                      Flexible(
+                        child: Text(
+                          item.label,
+                          style: t.typography.label.copyWith(
+                            fontSize: t.typography.sp(11.5, max: 15.5),
+                            fontWeight:
+                                item.active ? FontWeight.w600 : FontWeight.w500,
+                            color: item.active ? c.accentInk : c.contentSecondary,
+                          ),
                         ),
                       ),
                     ],
