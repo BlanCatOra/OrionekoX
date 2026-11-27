@@ -109,6 +109,7 @@ class _WidgetFakeTerminalBridge implements OxTerminalBridge {
 class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
   _CtrlCTestBridge(this.recordedKeys);
   final List<Map<String, Object?>> recordedKeys;
+  Completer<void>? keyReply;
 
   @override
   Future<void> sendKey(
@@ -123,6 +124,7 @@ class _CtrlCTestBridge extends _WidgetFakeTerminalBridge {
       'modifiers': modifiers,
       'unicode': unicode,
     });
+    if (keyReply case final pending?) await pending.future;
   }
 
   @override
@@ -269,6 +271,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.semantics.byLabel('收起扩展快捷键'), findsOne);
   });
+
+  testWidgets('单次 Ctrl 只修饰下一次输入，切换终端后按键独立', (tester) async {
+    final keys = <Map<String, Object?>>[];
+    final bridge = _CtrlCTestBridge(keys);
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    final first = (await controller.createNewSession(name: '书目'))!;
+    final second = (await controller.createNewSession(name: '笔记'))!;
+    await tester.pumpWidget(
+      OxThemeHost(
+        controller: theme,
+        child: MaterialApp(
+          home: TerminalSessionPage(controller: controller, v4ShellMode: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tapControl() async {
+      await tester.tap(find.text('Ctrl'));
+      await tester.pump();
+    }
+
+    Future<void> openIme() async {
+      await tester.tap(find.bySemanticsLabel('终端屏幕'));
+      await tester.pumpAndSettle();
+    }
+
+    void append(String text) {
+      final input = tester.testTextInput;
+      final value = "${input.editingState!['text']}$text";
+      input.updateEditingValue(
+        TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length),
+        ),
+      );
+    }
+
+    await openIme();
+    await tapControl();
+    final pending = bridge.keyReply = Completer<void>();
+    append('c');
+    await tester.pump();
+    append('x');
+    await tester.pump();
+    expect(keys.map((k) => (k['sessionId'], k['key'], k['modifiers'])), [
+      (second.id, 99, OxPtyKeyCode.modCtrl),
+    ]);
+    expect(bridge.writes.map((w) => w['text']), ['x']);
+
+    await tapControl();
+    pending.complete();
+    await tester.pump();
+    expect(controller.ctrlState, OxModifierState.oneshot);
+    await tester.tap(find.text('书目'));
+    await tester.pumpAndSettle();
+    expect(controller.activeSession!.id, first.id);
+    expect(controller.ctrlState, OxModifierState.off);
+    await openIme();
+    await tapControl();
+    append('正文');
+    await tester.pump();
+    append('d');
+    await tester.pump();
+    expect(
+      bridge.writes
+          .where((w) => w['sessionId'] == first.id)
+          .map((w) => w['text']),
+      ['正文', 'd'],
+    );
+    expect(keys.length, 1);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Android 连续提交、候选词和退格使用本次编辑的范围', (tester) async {
     final keys = <Map<String, Object?>>[];

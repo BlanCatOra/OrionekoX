@@ -271,6 +271,38 @@ void main() {
       expect(tabCall.args['unicode'], isFalse);
     });
 
+    test('离开历史屏幕时保留连续输入顺序，锁定修饰键可立即解除', () async {
+      final bridge = _FakeTerminalBridge();
+      final ctrl = OxTerminalController(bridge: bridge);
+      addTearDown(bridge.dispose);
+      addTearDown(ctrl.dispose);
+      await ctrl.createNewSession(name: '稿纸');
+      await ctrl.scrollByLines(4);
+      final gate = Completer<OxTerminalFrame?>();
+      bridge.getFrameGate = gate;
+      ctrl.tapModifier('Ctrl');
+      final first = ctrl.commitTextInput('a');
+      final second = ctrl.sendSpecialKey(OxPtyKeyCode.arrowRight);
+      await Future<void>.delayed(Duration.zero);
+      expect(bridge.calls.where((c) => c.method == 'sendKey'), isEmpty);
+      gate.complete(null);
+      await Future.wait([first, second]);
+      expect(
+        bridge.calls
+            .where((c) => c.method == 'sendKey')
+            .map((c) => (c.args['key'], c.args['modifiers'])),
+        [(97, OxPtyKeyCode.modCtrl), (OxPtyKeyCode.arrowRight, 0)],
+      );
+      ctrl.tapModifier('Alt');
+      ctrl.tapModifier('Alt');
+      expect(ctrl.altState, OxModifierState.locked);
+      await ctrl.sendSpecialKey(OxPtyKeyCode.arrowLeft);
+      await ctrl.sendSpecialKey(OxPtyKeyCode.arrowRight);
+      expect(bridge.calls.last.args['modifiers'], OxPtyKeyCode.modAlt);
+      ctrl.tapModifier('Alt');
+      expect(ctrl.altState, OxModifierState.off);
+    });
+
     test('旧 epoch 不写入，await scrollToBottom/getFrame 期间切会话不发送旧输入', () async {
       final bridge = _FakeTerminalBridge();
       addTearDown(bridge.dispose);

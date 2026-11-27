@@ -83,6 +83,7 @@ class OxTerminalController extends ChangeNotifier {
   final List<OxPtySessionEntry> _sessions = <OxPtySessionEntry>[];
   int _activeIndex = -1;
   int _inputEpoch = 0;
+  Future<void>? _bottomFrame;
   int? _imeRequestedEpoch;
   int _sessionSeq = 0;
   bool _disposed = false;
@@ -185,7 +186,7 @@ class OxTerminalController extends ChangeNotifier {
       _attachError = null;
       if (entries.isNotEmpty) {
         if (_activeIndex < 0) _activeIndex = _sessions.length - 1;
-        _inputEpoch++;
+        _renewInputBinding();
         notifyListeners();
         try {
           await _refreshActiveFrame();
@@ -340,7 +341,7 @@ class OxTerminalController extends ChangeNotifier {
     );
     _sessions.add(entry);
     _activeIndex = _sessions.length - 1;
-    _inputEpoch += 1;
+    _renewInputBinding();
     notifyListeners();
 
     try {
@@ -381,6 +382,15 @@ class OxTerminalController extends ChangeNotifier {
     }
   }
 
+  void _renewInputBinding() {
+    _inputEpoch++;
+    _bottomFrame = null;
+    _ctrlState = OxModifierState.off;
+    _altState = OxModifierState.off;
+    _lastCtrlTap = null;
+    _lastAltTap = null;
+  }
+
   bool takeImeRequest(int epoch) {
     if (_imeRequestedEpoch != epoch) return false;
     _imeRequestedEpoch = null;
@@ -391,7 +401,8 @@ class OxTerminalController extends ChangeNotifier {
     final session = activeSession;
     if (_disposed || session == null || !session.alive) return;
     session.directIme = !session.directIme;
-    _imeRequestedEpoch = ++_inputEpoch;
+    _renewInputBinding();
+    _imeRequestedEpoch = _inputEpoch;
     notifyListeners();
   }
 
@@ -404,7 +415,7 @@ class OxTerminalController extends ChangeNotifier {
     }
     _activeIndex = index;
     unawaited(_remember(_sessions[index]));
-    _inputEpoch += 1;
+    _renewInputBinding();
     notifyListeners();
     final current = activeSession;
     if (current != null && current.alive) {
@@ -424,13 +435,13 @@ class OxTerminalController extends ChangeNotifier {
     _sessions.removeAt(currentIdx);
     if (_sessions.isEmpty) {
       _activeIndex = -1;
-      _inputEpoch += 1;
+      _renewInputBinding();
     } else if (prevActiveId != null && prevActiveId != target.id) {
       final keptIdx = _sessions.indexWhere((s) => s.id == prevActiveId);
       _activeIndex = keptIdx >= 0 ? keptIdx : 0;
     } else {
       _activeIndex = currentIdx.clamp(0, _sessions.length - 1);
-      _inputEpoch += 1;
+      _renewInputBinding();
       unawaited(_remember(_sessions[_activeIndex]));
       unawaited(_refreshActiveFrame());
     }
@@ -470,11 +481,19 @@ class OxTerminalController extends ChangeNotifier {
     await _refreshActiveFrame();
   }
 
-  Future<void> scrollToBottom() async {
+  Future<void> scrollToBottom() {
     final s = activeSession;
-    if (s == null || s.scrollOffset == 0) return;
+    if (s == null || s.scrollOffset == 0) {
+      return _bottomFrame ?? Future<void>.value();
+    }
     s.scrollOffset = 0;
-    await _refreshActiveFrame();
+    // 连续输入一起等待同一帧，按键仍按输入顺序送入 PTY。
+    late final Future<void> pending;
+    pending = _refreshActiveFrame().whenComplete(() {
+      if (identical(_bottomFrame, pending)) _bottomFrame = null;
+    });
+    _bottomFrame = pending;
+    return pending;
   }
 
   Future<void> _refreshActiveFrame() async {
@@ -504,48 +523,45 @@ class OxTerminalController extends ChangeNotifier {
     }
   }
 
-  int _currentModifierMask() {
+  int _takeModifiers() {
     var mask = 0;
     if (_altState != OxModifierState.off) mask |= OxPtyKeyCode.modAlt;
     if (_ctrlState != OxModifierState.off) mask |= OxPtyKeyCode.modCtrl;
-    return mask;
-  }
-
-  void _consumeOneShotModifiers() {
-    var changed = false;
+    final oneShot =
+        _ctrlState == OxModifierState.oneshot ||
+        _altState == OxModifierState.oneshot;
     if (_ctrlState == OxModifierState.oneshot) {
       _ctrlState = OxModifierState.off;
-      changed = true;
+      _lastCtrlTap = null;
     }
     if (_altState == OxModifierState.oneshot) {
       _altState = OxModifierState.off;
-      changed = true;
+      _lastAltTap = null;
     }
-    if (changed) notifyListeners();
+    if (oneShot) notifyListeners();
+    return mask;
   }
 
   void tapModifier(String mod) {
     final now = DateTime.now();
+    OxModifierState next(OxModifierState current, DateTime? previous) {
+      if (current == OxModifierState.off) return OxModifierState.oneshot;
+      if (current == OxModifierState.oneshot &&
+          previous != null &&
+          now.difference(previous).inMilliseconds < 360) {
+        return OxModifierState.locked;
+      }
+      return OxModifierState.off;
+    }
+
     if (mod == 'Ctrl') {
-      final isDouble =
-          _lastCtrlTap != null &&
-          now.difference(_lastCtrlTap!).inMilliseconds < 360;
-      _ctrlState = isDouble
-          ? OxModifierState.locked
-          : (_ctrlState == OxModifierState.off
-                ? OxModifierState.oneshot
-                : OxModifierState.off);
-      _lastCtrlTap = now;
+      _ctrlState = next(_ctrlState, _lastCtrlTap);
+      _lastCtrlTap = _ctrlState == OxModifierState.oneshot ? now : null;
     } else if (mod == 'Alt') {
-      final isDouble =
-          _lastAltTap != null &&
-          now.difference(_lastAltTap!).inMilliseconds < 360;
-      _altState = isDouble
-          ? OxModifierState.locked
-          : (_altState == OxModifierState.off
-                ? OxModifierState.oneshot
-                : OxModifierState.off);
-      _lastAltTap = now;
+      _altState = next(_altState, _lastAltTap);
+      _lastAltTap = _altState == OxModifierState.oneshot ? now : null;
+    } else {
+      return;
     }
     notifyListeners();
   }
@@ -575,6 +591,7 @@ class OxTerminalController extends ChangeNotifier {
     }
     final targetId = activeSession!.id;
     final targetEpoch = _inputEpoch;
+    final modMask = _takeModifiers();
     await scrollToBottom();
     if (!_matchesActiveBinding(
       expectedSessionId: targetId,
@@ -583,7 +600,6 @@ class OxTerminalController extends ChangeNotifier {
       return;
     }
 
-    final modMask = _currentModifierMask();
     if (modMask != 0 && text.runes.length == 1) {
       final codePoint = text.runes.first;
       await _bridge.sendKey(
@@ -592,7 +608,6 @@ class OxTerminalController extends ChangeNotifier {
         modifiers: modMask,
         unicode: true,
       );
-      _consumeOneShotModifiers();
       return;
     }
 
@@ -614,6 +629,7 @@ class OxTerminalController extends ChangeNotifier {
     }
     final targetId = activeSession!.id;
     final targetEpoch = _inputEpoch;
+    final modMask = _takeModifiers() | extraModifiers;
     await scrollToBottom();
     if (!_matchesActiveBinding(
       expectedSessionId: targetId,
@@ -621,14 +637,12 @@ class OxTerminalController extends ChangeNotifier {
     )) {
       return;
     }
-    final modMask = _currentModifierMask() | extraModifiers;
     await _bridge.sendKey(
       targetId,
       key: keyCode,
       modifiers: modMask,
       unicode: unicode,
     );
-    _consumeOneShotModifiers();
   }
 
   Future<void> pasteFromClipboard() async {
@@ -800,7 +814,7 @@ class OxTerminalController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _activeIndex = -1;
-    _inputEpoch += 1;
+    _renewInputBinding();
     _eventSub?.cancel();
     final toClose = _closeAfterDispose
         ? _sessions.toList()
