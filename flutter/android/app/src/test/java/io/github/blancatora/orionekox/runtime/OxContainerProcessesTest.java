@@ -285,7 +285,9 @@ public class OxContainerProcessesTest {
                 Files.createLink(Path.of(call.<String>getArgument(1)), Path.of(call.<String>getArgument(0)));
                 return null;
             });
-            assertEquals("/tmp", runtime.runCommand("printf '%s' \"$TMPDIR\"", 3000).get("output"));
+            var tempDirectory = runtime.runCommand("printf '%s' \"$TMPDIR\"", 3000);
+            assertEquals(tempDirectory.toString(), true, tempDirectory.get("ok"));
+            assertEquals("/tmp", tempDirectory.get("output"));
             var normal = runtime.runCommand("printf 'complete'; exit 9", 3000);
             assertEquals(9, normal.get("exit"));
             assertEquals("complete", normal.get("output"));

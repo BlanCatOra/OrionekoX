@@ -248,8 +248,7 @@ class OxContainerRuntime internal constructor(
 
     /** 当前进程实际跑的 ABI 目录名（x86_64 / arm64-v8a）。 */
     private fun primaryAbi(): String {
-        val abis = android.os.Build.SUPPORTED_ABIS
-        return if (abis.isNotEmpty()) abis[0] else "arm64-v8a"
+        return android.os.Build.SUPPORTED_ABIS?.firstOrNull() ?: "arm64-v8a"
     }
 
     private fun tarFile(): File = File(filesDir(), "ubuntu-base.tar.gz")
