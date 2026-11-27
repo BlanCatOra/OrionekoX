@@ -666,9 +666,12 @@ class OxHarnessReplay {
     required this.turn,
     required this.attempt,
     required this.connection,
+    this.watchSourceBinding = '',
     this.seen = 0,
   });
   final String owner, agent, user, reply, bridge, turn, attempt, connection;
+  // 本机观看只在当前进程内核对 Agent 配置与实际 Host 两份连接指纹。
+  final String watchSourceBinding;
   int seen;
 
   Map<String, dynamic> toJson() => {

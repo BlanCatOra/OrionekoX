@@ -2,6 +2,8 @@ part of 'chat_runtime_state.dart';
 
 /// 分享只使用 Host 已确认且仍归属本机 Agent 的轮次。观看码仅保存在此次进程中。
 extension OxChatTurnWatch on OxChatRuntimeController {
+  OxHarnessReplay? get _liveWatchReplay => _harnessReplay ?? _desktopWatchReplay;
+
   bool _ownsWatchReply(OxHarnessReplay replay) {
     if (_disposed || !_matchesReplayOwner(replay)) return false;
     return messagesOf(replay.owner).any(
@@ -9,7 +11,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
           !row.isUser &&
           row.id == replay.reply &&
           row.turnId == replay.user &&
-          row.remoteOrigin.isNotEmpty &&
+          (row.remoteOrigin.isNotEmpty || replay.watchSourceBinding.isNotEmpty) &&
           row.backend != 'fake' &&
           row._activitySource == null &&
           !row.fromTranscript,
@@ -18,7 +20,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
 
   // 轮次完成后，Host 的回放还可观看 60 秒。只保留本进程收到的完成回执。
   void _retainCompletedWatch() {
-    final replay = _harnessReplay;
+    final replay = _liveWatchReplay;
     if (replay == null || !_ownsWatchReply(replay)) return;
     final key = (replay.owner, replay.reply);
     _finishedWatches.remove(key)?.timer.cancel();
@@ -40,6 +42,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
       _watchCodes[key] = (
         replay: replay,
         code: (code: issued.code.code, expiresAt: until),
+        endpoint: issued.endpoint,
       );
     }
   }
@@ -50,7 +53,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   }
 
   OxHarnessReplay? _watchable(String session, String reply) {
-    final live = _harnessReplay;
+    final live = _liveWatchReplay;
     if (live != null &&
         live.owner == session &&
         live.reply == reply &&
@@ -80,7 +83,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   }
 
   String? get currentWatchReply {
-    final replay = _harnessReplay;
+    final replay = _liveWatchReplay;
     if (replay != null &&
         replay.owner == activeSessionId &&
         _ownsWatchReply(replay)) {
@@ -100,6 +103,9 @@ extension OxChatTurnWatch on OxChatRuntimeController {
     return _watchCodes[(session, reply)]?.code;
   }
 
+  Uri? issuedWatchEndpoint(String session, String reply) =>
+      _watchCodes[(session, reply)]?.endpoint;
+
   bool canIssueWatch(String session, String reply) =>
       _watchable(session, reply) != null;
   bool hasWatchRequest(String session, String reply) =>
@@ -112,11 +118,20 @@ extension OxChatTurnWatch on OxChatRuntimeController {
     if (!_watchRequests.add(key)) return;
     _notifySafely();
     try {
-      final agent = _appProviders!.activeAgentById(replay.agent)!;
-      final code = await _harnessService.issueWatch(
-        _appProviders.resolveHarnessConfig(agent),
-        replay,
-      );
+      final providers = _appProviders!;
+      final config = providers.resolveHarnessConfig(providers.activeAgentById(replay.agent)!);
+      Uri? endpoint;
+      if (config.usesDesktop) {
+        final status = await providers.desktopHarnessHost?.shareStatus(config.cwd);
+        endpoint = status?.endpoint;
+        if (endpoint == null) {
+          throw const OxWatchException('请在「设备 → 从手机连接」开启此项目的共享。');
+        }
+        if (!identical(_watchable(session, reply), replay)) {
+          throw const OxWatchException('本轮的归属或连接已变更。');
+        }
+      }
+      final code = await _harnessService.issueWatch(config, replay);
       if (!identical(_watchable(session, reply), replay)) {
         throw const OxWatchException('本轮的归属或连接已变更。');
       }
@@ -127,6 +142,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
         code: until != null && until.isBefore(code.expiresAt)
             ? (code: code.code, expiresAt: until)
             : code,
+        endpoint: endpoint,
       );
     } on OxWatchException catch (error) {
       if (error.expired) _forgetFinishedWatch(key);

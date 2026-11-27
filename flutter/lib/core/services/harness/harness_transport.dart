@@ -800,7 +800,7 @@ class OxHarnessTransport {
           'terminal_receipt': ?terminal?.wireReceipt,
           'timeout': 600,
           if (interactive) 'interactive_permissions': true,
-          if (!config.usesManagedHost) 'resume_event_stream': true,
+          if (!config.usesContainer) 'resume_event_stream': true,
         };
         final current = <OxHarnessAttachment>[];
         final history = <String, OxHarnessAttachment>{};
@@ -917,19 +917,20 @@ class OxHarnessTransport {
             replayId = advertised;
           }
 
-          if (replayId != null &&
-              !config.usesManagedHost &&
-              callbacks.onReplayConfirmed != null) {
-            await sessions.confirmReplay(
-              owner: owner,
-              config: config,
-              userId: userId,
-              attempt: prepared.attempt,
-              bridge: bridge,
-              turn: replayId,
-            );
-            call.throwIfCancelled();
-            callbacks.onReplayConfirmed!(
+          final onReplay = callbacks.onReplayConfirmed;
+          if (replayId != null && onReplay != null && !config.usesContainer) {
+            if (!config.usesManagedHost) {
+              await sessions.confirmReplay(
+                owner: owner,
+                config: config,
+                userId: userId,
+                attempt: prepared.attempt,
+                bridge: bridge,
+                turn: replayId,
+              );
+              call.throwIfCancelled();
+            }
+            onReplay(
               bridge,
               replayId,
               prepared.attempt,

@@ -14,6 +14,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/harness/harness_desktop_host.dart'
+    show OxDesktopHarnessSharing;
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
@@ -1193,7 +1195,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatMessage? _harnessReply;
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
-  final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code})>{};
+  OxHarnessReplay? _desktopWatchReplay;
+  final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code, Uri? endpoint})>{};
   final _finishedWatches = <(String, String), ({OxHarnessReplay replay, DateTime until, Timer timer})>{};
   final _watchRequests = <(String, String)>{};
   OxHarnessConnectionConfig? _replayConfig;
@@ -3178,10 +3181,15 @@ class OxChatRuntimeController extends ChangeNotifier {
           turn: turn,
           attempt: attempt,
           connection: connection,
+          watchSourceBinding: config.usesDesktop ? config.memoryBinding : '',
         );
         if (!_matchesReplayOwner(replay)) return;
-        _trackReplay(replay, config);
-        _persistSafely();
+        if (config.usesDesktop) {
+          _desktopWatchReplay = replay;
+        } else {
+          _trackReplay(replay, config);
+          _persistSafely();
+        }
         _notifySafely();
       },
       onSequence: (sequence) {
@@ -3466,8 +3474,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     return (!session!.usesDesktopSettings ||
             (_terminalTarget(session) != null && session._terminalLink?.bridge == replay.bridge)) &&
         config.isConfigured &&
-        !config.usesManagedHost &&
-        config.memoryBinding == replay.connection;
+        (config.usesDesktop
+            ? config.memoryBinding == replay.watchSourceBinding
+            : !config.usesManagedHost && config.memoryBinding == replay.connection);
   }
 
   void _trackReplay(OxHarnessReplay replay, OxHarnessConnectionConfig config) {
@@ -3505,12 +3514,16 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _forgetReplay({bool invalidate = false}) {
     final replay = _harnessReplay;
     final config = _replayConfig;
+    if (_desktopWatchReplay case final desktop? when invalidate) {
+      _forgetFinishedWatch((desktop.owner, desktop.reply));
+    }
     if (invalidate && replay != null && config != null) {
       _forgetFinishedWatch((replay.owner, replay.reply));
       unawaited(_invalidateReplay(config, replay));
     }
     _appProviders?.removeListener(_checkReplayOwnership);
     _harnessReplay = null;
+    _desktopWatchReplay = null;
     _replayConfig = null;
   }
 
@@ -5979,7 +5992,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _stopDeletedHarnessTurn(Set<String> ids) {
-    final replay = _harnessReplay;
+    final replay = _liveWatchReplay;
     if (replay != null &&
         replay.owner == activeSessionId &&
         (ids.contains(replay.user) || ids.contains(replay.reply))) {

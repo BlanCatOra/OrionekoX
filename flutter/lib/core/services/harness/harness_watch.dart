@@ -89,7 +89,8 @@ class OxWatchException implements Exception {
 }
 
 extension OxWatchTransport on OxHarnessTransport {
-  void _checkWatchConfig(OxHarnessConnectionConfig config) {
+  void _checkWatchConfig(OxHarnessConnectionConfig config, {bool source = false}) {
+    if (source && config.usesDesktop && config.isConfigured) return;
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
         config.usesManagedHost ||
@@ -155,7 +156,10 @@ extension OxWatchTransport on OxHarnessTransport {
     OxHarnessReplay replay,
     String method,
   ) async {
-    _checkWatchConfig(config);
+    _checkWatchConfig(config, source: true);
+    if (config.usesDesktop && config.memoryBinding != replay.watchSourceBinding) {
+      throw const OxWatchException('本轮所属的 Agent 连接已变更。');
+    }
     if (!RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(replay.bridge) ||
         !RegExp(r'^[a-f0-9]{32}$').hasMatch(replay.turn)) {
       throw const OxWatchException('本轮缺少有效的主机标识。');
@@ -170,6 +174,13 @@ extension OxWatchTransport on OxHarnessTransport {
         requestReadTimeout,
         body: method == 'POST' ? {} : null,
         followRedirects: false,
+        onConnection: config.usesDesktop
+            ? (binding) {
+                if (binding != replay.connection) {
+                  throw const OxWatchException('本轮所属的本机 Host 已变更。');
+                }
+              }
+            : null,
       );
       await _checkWatchStatus(response, source: true);
       final body = BytesBuilder(copy: false);

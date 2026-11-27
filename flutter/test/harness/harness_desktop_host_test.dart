@@ -2,8 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+class _DesktopProviders extends OxAppProviders {
+  _DesktopProviders(this.desktopHarnessHost);
+
+  @override
+  final OxDesktopHarnessHost desktopHarnessHost;
+}
 
 void main() {
   late Directory root, project, bin;
@@ -58,8 +68,9 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     addTearDown(() => http.close(force: true));
     Future<int> status(String token) async {
       final req = await http.getUrl(endpoint.resolve('/v1/backends'));
-      if (token.isNotEmpty)
+      if (token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
       final response = await req.close();
       await response.drain<void>();
       return response.statusCode;
@@ -187,6 +198,81 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     await host.revokePairedDevice(project.path, device.id);
     expect(await status(endpoint, device.token), 401);
     expect(await host.pairedDevices(project.path), isEmpty);
+  }, skip: !Platform.isLinux);
+
+  test('桌面聊天通过配对地址分享和撤回本轮观看码', () async {
+    final store = OxPersistenceService(filePath: '${root.path}/chat.json');
+    store.saveSync({
+      'activeChatSessionId': 'paper',
+      'chatSessions': [{'id': 'paper', 'agentId': 'local', 'title': '工作台'}],
+    });
+    final providers = _DesktopProviders(host);
+    providers.upsertAgent(
+      OxAgentSummary(
+        id: 'local',
+        name: '整理',
+        harness: 'claude',
+        harnessEndpoint: oxDesktopHarnessEndpoint,
+        harnessCwd: project.path,
+      ),
+    );
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      persistence: store,
+      seedInitialDemo: false,
+    );
+    addTearDown(providers.dispose);
+    addTearDown(chat.dispose);
+    expect(await chat.sendMessageWithActiveConfig('整理项目'), isTrue);
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (chat.messages.last.deliveryState == 'streaming' &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(chat.messages.last.deliveryState, 'sent');
+    final reply = chat.currentWatchReply!;
+    await expectLater(
+      chat.issueWatchCode('paper', reply),
+      throwsA(isA<OxWatchException>()),
+    );
+    final localService = OxHarnessService();
+    final endpoint = await host.startSharing(project.path, '127.0.0.2');
+    final pair = await host.issuePairingCode(project.path);
+    final device = await localService.redeemPairing(
+      endpoint.toString(),
+      code: pair.code,
+      name: '接收端',
+      call: OxHarnessCall(),
+    );
+    await chat.issueWatchCode('paper', reply);
+    expect(chat.issuedWatchEndpoint('paper', reply), endpoint);
+    final code = chat.issuedWatchCode('paper', reply)!.code;
+    final remote = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: endpoint.toString(),
+      token: device.token,
+    );
+    final received = <OxWatchEvent>[];
+    Future<void> watch() => localService.readWatch(
+      remote,
+      code: code,
+      after: 0,
+      call: OxHarnessCall(),
+      onConnected: () {},
+      onEvent: received.add,
+    );
+    await watch();
+    expect(
+      received.where((event) => event.kind == OxWatchEventKind.text).single.text,
+      '本机 项目 --session-id',
+    );
+    expect(received.last.kind, OxWatchEventKind.done);
+    expect(store.loadSync()['chatHarnessReplay'], isNull);
+    await chat.revokeWatchCode('paper', reply);
+    await expectLater(
+      watch(),
+      throwsA(isA<OxWatchException>().having((error) => error.expired, 'expired', isTrue)),
+    );
   }, skip: !Platform.isLinux);
 
   test('第二个桌面实例会等待项目释放后再打开原会话存储', () async {

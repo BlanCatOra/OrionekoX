@@ -86,9 +86,11 @@ class _ShareState extends State<_Share> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('另一台连接同一主机的设备可凭码观看本轮公开回复。', style: t.typography.body),
+            Text('在另一台设备选中同一主机，输入观看码。', style: t.typography.body),
             SizedBox(height: t.spacing.md),
             if (code != null) ...[
+              if (chat.issuedWatchEndpoint(widget.session, widget.reply) case final endpoint?)
+                Text(endpoint.authority, style: t.typography.bodyMuted),
               SelectableText(
                 code.code,
                 style: t.typography.mono.copyWith(fontSize: 23),
