@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -48,6 +50,7 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     if (providers == null || agent == null) return;
 
     final name = (draft['name'] as String?)?.trim() ?? '';
+    final editedTemperature = draft['temperatureChanged'] == true;
     final temperature = draft['temperature'];
 
     final saved = await providers.saveAgentProfile(
@@ -56,7 +59,10 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
         name: name.isEmpty ? null : name,
         systemPrompt: draft['prompt'] as String?,
         model: (draft['model'] as String?)?.trim(),
-        temperature: temperature is num ? temperature.toDouble() : null,
+        temperature: editedTemperature && temperature is num
+            ? temperature.toDouble()
+            : null,
+        inheritTemperature: editedTemperature && temperature == null,
       ),
     );
     if (!editorContext.mounted ||
@@ -75,6 +81,21 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final agent = _agent;
+    final provider =
+        agent == null ? null : _providers?.resolveProviderForAgent(agent);
+    final AgentEditorSamplingBuilder? samplingBuilder = agent == null
+        ? null
+        : (model, temperature, change) => _providers!.agentUsesHarness(agent)
+            ? Text('采样由 ${oxHarnessLabel(agent.harness)} 管理')
+            : AgentSamplingFields(
+                agent: agent.copyWith(
+                  temperature: temperature,
+                  inheritTemperature: temperature == null,
+                ),
+                provider: provider,
+                model: model.trim().isEmpty ? provider?.selectedModel ?? '' : model,
+                onTemperature: change,
+              );
     final name = agent?.name ?? '文献与综述助手';
     final role = agent?.model.isNotEmpty == true ? agent!.model : '深度检索 · 结构化摘要';
     final prompt = agent?.systemPrompt ?? '请优先核验一手来源，输出结构化结论并保留出处链接。';
@@ -136,7 +157,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               initialRole: role,
               initialPrompt: prompt,
               initialModel: agent?.model,
-              initialTemperature: agent?.temperature,
+              initialTemperature: agent?.temperatureOverride,
+              samplingBuilder: samplingBuilder,
               availableModels: availableModels,
               onSave: (draft) => _save(ctx, agent, draft),
               onCancel: () => Navigator.of(context).pop(),
@@ -156,7 +178,8 @@ class _AgentEditVariantsPageState extends State<AgentEditVariantsPage> {
               initialRole: role,
               initialPrompt: prompt,
               initialModel: agent?.model,
-              initialTemperature: agent?.temperature,
+              initialTemperature: agent?.temperatureOverride,
+              samplingBuilder: samplingBuilder,
               availableModels: availableModels,
               onSave: (draft) => _save(ctx, agent, draft),
               onCancel: () => Navigator.of(context).pop(),

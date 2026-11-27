@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
@@ -14,6 +15,7 @@ class ObsidianGlassAgentEditPage extends StatefulWidget {
     this.initialPrompt = '请优先核验一手来源，输出结构化结论并保留出处链接。',
     this.initialModel,
     this.initialTemperature,
+    this.samplingBuilder,
     this.availableModels,
     this.onSave,
     this.onCancel,
@@ -24,6 +26,7 @@ class ObsidianGlassAgentEditPage extends StatefulWidget {
   final String initialPrompt;
   final String? initialModel;
   final double? initialTemperature;
+  final AgentEditorSamplingBuilder? samplingBuilder;
   final List<String>? availableModels;
   final FutureOr<void> Function(Map<String, dynamic> draft)? onSave;
   final VoidCallback? onCancel;
@@ -40,7 +43,8 @@ class _ObsidianGlassAgentEditPageState
   late final TextEditingController _promptController;
 
   late String _selectedModel;
-  late double _temperature;
+  double? _temperature;
+  bool _editedTemperature = false;
   bool _saving = false;
   bool _allowWebSearch = true;
   bool _allowWorkspace = true;
@@ -58,7 +62,16 @@ class _ObsidianGlassAgentEditPageState
     _roleController = TextEditingController(text: widget.initialRole);
     _promptController = TextEditingController(text: widget.initialPrompt);
     _selectedModel = widget.initialModel ?? 'Gemini 2.5 Pro';
-    _temperature = widget.initialTemperature ?? 0.3;
+    _temperature = widget.samplingBuilder != null
+        ? widget.initialTemperature
+        : widget.initialTemperature ?? 0.3;
+  }
+
+  void _changeTemperature(double? value) {
+    setState(() {
+      _temperature = value;
+      _editedTemperature = true;
+    });
   }
 
   @override
@@ -79,6 +92,7 @@ class _ObsidianGlassAgentEditPageState
         'prompt': _promptController.text,
         'model': _selectedModel,
         'temperature': _temperature,
+        'temperatureChanged': _editedTemperature,
         'allowWebSearch': _allowWebSearch,
         'allowWorkspace': _allowWorkspace,
       });
@@ -176,31 +190,35 @@ class _ObsidianGlassAgentEditPageState
                               }).toList(),
                             ),
                             SizedBox(height: sp.md),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    'Temperature',
-                                    style: t.typography.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                            if (widget.samplingBuilder case final sampling?)
+                              sampling(_selectedModel, _temperature, _changeTemperature)
+                            else ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Temperature',
+                                      style: t.typography.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  _temperature.toStringAsFixed(2),
-                                  style: t.typography.mono,
-                                ),
-                              ],
-                            ),
-                            Slider(
-                              value: _temperature.clamp(0.0, 2.0),
-                              min: 0.0,
-                              max: 2.0,
-                              divisions: 40,
-                              activeColor: c.accent,
-                              inactiveColor: c.border,
-                              onChanged: (v) => setState(() => _temperature = v),
-                            ),
+                                  Text(
+                                    _temperature!.toStringAsFixed(2),
+                                    style: t.typography.mono,
+                                  ),
+                                ],
+                              ),
+                              Slider(
+                                value: _temperature!.clamp(0.0, 2.0),
+                                min: 0.0,
+                                max: 2.0,
+                                divisions: 40,
+                                activeColor: c.accent,
+                                inactiveColor: c.border,
+                                onChanged: _changeTemperature,
+                              ),
+                            ],
                           ],
                         ),
                       ),

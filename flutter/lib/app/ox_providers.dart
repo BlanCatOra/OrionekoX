@@ -233,23 +233,27 @@ class OxProviderConfig {
   }
 
   /// 将当前配置映射为协议层请求参数。
-  OxProviderRequestOptions toRequestOptions({String agentToolPolicy = 'auto'}) {
+  OxProviderRequestOptions toRequestOptions({
+    String agentToolPolicy = 'auto',
+    OxAgentSummary? agent,
+  }) {
     final stopList = <String>[
       for (final part in stop.split(','))
         if (part.trim().isNotEmpty) part.trim(),
     ];
     final explicitChoice = toolChoice.trim().toLowerCase();
-    final resolvedToolChoice = switch (agentToolPolicy) {
+    final resolvedToolChoice = switch (agent?.toolPolicy ?? agentToolPolicy) {
       'never' => 'none',
       _ when explicitChoice.isNotEmpty && explicitChoice != 'auto' => explicitChoice,
       'always' => 'required',
       _ => 'auto',
     };
     return OxProviderRequestOptions(
-      temperature: temperature,
+      temperature: agent?.temperatureOverride?.clamp(0.0, agentTemperatureMax) ??
+          temperature,
       topP: topP,
       topK: topK > 0 ? topK : null,
-      maxTokens: maxTokens > 0 ? maxTokens : null,
+      maxTokens: agent?.maxTokensOverride ?? (maxTokens > 0 ? maxTokens : null),
       presencePenalty: presencePenalty != 0 ? presencePenalty : null,
       frequencyPenalty: frequencyPenalty != 0 ? frequencyPenalty : null,
       seed: seed >= 0 ? seed : null,
@@ -261,6 +265,8 @@ class OxProviderConfig {
       extraBody: extraBody,
     );
   }
+
+  double get agentTemperatureMax => protocol == 'anthropic' ? 1.0 : 2.0;
 
   OxProviderConfig copyWith({
     String? name,
@@ -514,10 +520,11 @@ class OxAgentSummary {
     this.harnessModel = '',
     this.harnessAgent = '',
     this.harnessCompactCommand = '',
-    this.temperature = 0.7,
-    this.maxTokens = 4096,
+    double? temperature,
+    int? maxTokens,
     this.toolPolicy = 'auto',
-  });
+  }) : temperatureOverride = temperature,
+       maxTokensOverride = maxTokens != null && maxTokens > 0 ? maxTokens : null;
 
   final String id;
   final String name;
@@ -607,11 +614,12 @@ class OxAgentSummary {
   /// 自定义 compact 命令模板。
   final String harnessCompactCommand;
 
-  /// 采样温度，默认 0.7，与原生编辑器一致。
-  final double temperature;
+  /// 为空时按当前服务商和协议生成请求。
+  final double? temperatureOverride;
+  final int? maxTokensOverride;
 
-  /// 单轮最大 token，默认 4096，与原生编辑器一致。
-  final int maxTokens;
+  double get temperature => temperatureOverride ?? 0.7;
+  int get maxTokens => maxTokensOverride ?? 4096;
 
   /// 工具策略：auto / always / never，与原生编辑器一致。
   final String toolPolicy;
@@ -652,6 +660,8 @@ class OxAgentSummary {
     String? harnessCompactCommand,
     double? temperature,
     int? maxTokens,
+    bool inheritTemperature = false,
+    bool inheritMaxTokens = false,
     String? toolPolicy,
   }) {
     return OxAgentSummary(
@@ -686,8 +696,8 @@ class OxAgentSummary {
       harnessAgent: harnessAgent ?? this.harnessAgent,
       harnessCompactCommand:
           harnessCompactCommand ?? this.harnessCompactCommand,
-      temperature: temperature ?? this.temperature,
-      maxTokens: maxTokens ?? this.maxTokens,
+      temperature: inheritTemperature ? null : temperature ?? temperatureOverride,
+      maxTokens: inheritMaxTokens ? null : maxTokens ?? maxTokensOverride,
       toolPolicy: toolPolicy ?? this.toolPolicy,
     );
   }
@@ -725,8 +735,10 @@ class OxAgentSummary {
     'harnessModel': harnessModel,
     'harnessAgent': harnessAgent,
     'harnessCompactCommand': harnessCompactCommand,
-    'temperature': temperature,
-    'maxTokens': maxTokens,
+    if (temperatureOverride != null || maxTokensOverride != null)
+      'explicitSampling': true,
+    if (temperatureOverride != null) 'temperature': temperatureOverride,
+    if (maxTokensOverride != null) 'maxTokens': maxTokensOverride,
     'toolPolicy': toolPolicy,
   };
 
@@ -740,6 +752,10 @@ class OxAgentSummary {
     final modules = json['promptModules'];
     final disabledTools = json['disabledTools'];
     final paused = json['pausedCharacterBookEntries'];
+    // 旧格式会为每个 Agent 都写入编辑器初始值。
+    final explicit = json['explicitSampling'] == true;
+    final temp = json['temperature'];
+    final limit = json['maxTokens'];
     return OxAgentSummary(
       id: _readString(json, 'id', fallback: 'ox'),
       name: _readString(json, 'name', fallback: 'Ox 助手'),
@@ -780,12 +796,13 @@ class OxAgentSummary {
       harnessModel: _readString(json, 'harnessModel'),
       harnessAgent: _readString(json, 'harnessAgent'),
       harnessCompactCommand: _readString(json, 'harnessCompactCommand'),
-      temperature: _readDouble(
-        json,
-        'temperature',
-        fallback: 0.7,
-      ).clamp(0.0, 2.0),
-      maxTokens: _readInt(json, 'maxTokens', fallback: 4096).clamp(1, 200000),
+      temperature: temp is num && temp.isFinite && (explicit || temp != 0.7)
+          ? temp.toDouble().clamp(0.0, 2.0)
+          : null,
+      maxTokens: limit is num && limit.isFinite && limit > 0 &&
+              (explicit || limit != 4096)
+          ? limit.toInt().clamp(1, 200000)
+          : null,
       toolPolicy: _normalizeToolPolicy(_readString(json, 'toolPolicy')),
     );
   }
@@ -798,26 +815,6 @@ class OxAgentSummary {
   }) {
     final value = json[key];
     return value is String ? value : fallback;
-  }
-
-  /// 读取浮点字段；类型不符或缺失时用默认值。
-  static double _readDouble(
-    Map<String, dynamic> json,
-    String key, {
-    required double fallback,
-  }) {
-    final value = json[key];
-    return value is num ? value.toDouble() : fallback;
-  }
-
-  /// 读取整数字段；类型不符或缺失时用默认值。
-  static int _readInt(
-    Map<String, dynamic> json,
-    String key, {
-    required int fallback,
-  }) {
-    final value = json[key];
-    return value is num ? value.toInt() : fallback;
   }
 
   /// 工具策略归一：空或未知按 auto，与原生实现一致。
@@ -3709,9 +3706,11 @@ class OxAppProviders extends ChangeNotifier {
           name: edited.name == original.name ? null : edited.name,
           avatar: edited.avatar == original.avatar ? null : edited.avatar,
           model: edited.model == original.model ? null : edited.model,
-          temperature: edited.temperature == original.temperature
+          temperature: edited.temperatureOverride == original.temperatureOverride
               ? null
-              : edited.temperature,
+              : edited.temperatureOverride,
+          inheritTemperature: original.temperatureOverride != null &&
+              edited.temperatureOverride == null,
           systemPrompt: edited.systemPrompt == original.systemPrompt
               ? null
               : edited.systemPrompt,

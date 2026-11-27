@@ -37,6 +37,37 @@ void main() {
   }
 
   group('采样参数模型', () {
+    test('旧版初始值恢复为继承，新版显式初始值与逐项清除可往返', () {
+      final old = OxAgentSummary.fromJson({
+        'id': 'old',
+        'name': '校对',
+        'temperature': 0.7,
+        'maxTokens': 4096,
+      });
+      expect(old.temperatureOverride, isNull);
+      expect(old.maxTokensOverride, isNull);
+      expect(
+        OxAgentSummary.fromJson({'maxTokens': 0}).maxTokensOverride,
+        isNull,
+      );
+      final oldChanged = OxAgentSummary.fromJson({
+        ...old.toJson(),
+        'maxTokens': 8192,
+      });
+      expect(oldChanged.maxTokensOverride, 8192);
+      final saved = OxAgentSummary.fromJson(
+        old.copyWith(temperature: 0.7, maxTokens: 4096).toJson(),
+      );
+      expect(saved.temperatureOverride, 0.7);
+      expect(saved.maxTokensOverride, 4096);
+      final inherited = OxAgentSummary.fromJson(
+        saved.copyWith(inheritTemperature: true).toJson(),
+      );
+      expect(inherited.temperatureOverride, isNull);
+      expect(inherited.maxTokensOverride, 4096);
+      expect(saved.copyWith(inheritMaxTokens: true).temperatureOverride, 0.7);
+    });
+
     test('默认值与原生编辑器一致', () {
       const a = OxAgentSummary(id: 'a1', name: 'A');
       expect(a.temperature, 0.7);
@@ -109,6 +140,20 @@ void main() {
   });
 
   group('详情页采样参数', () {
+    setUp(() {
+      providers.upsertProvider(
+        const OxProviderConfig(
+          id: 'studio',
+          name: '本地模型',
+          endpoint: 'http://127.0.0.1/v1',
+          selectedModel: 'studio-text',
+          models: ['studio-text'],
+          temperature: .9,
+          maxTokens: 2048,
+        ),
+      );
+      providers.setActiveProvider('studio');
+    });
     testWidgets('显示当前 Agent 的真实参数', (tester) async {
       providers.upsertAgent(
         const OxAgentSummary(
@@ -121,10 +166,41 @@ void main() {
       );
       providers.setAgent('a1');
       await pump(tester, AgentDetailPage(providers: providers));
-      expect(
-        find.text('温度 1.25 · 最大 8192 token · 工具 从不调用'),
-        findsOneWidget,
+      expect(find.text('采样温度 · 本 Agent 1.25'), findsOneWidget);
+      expect(find.text('最大输出 Token · 本 Agent 8192'), findsOneWidget);
+      expect(find.text('从不调用'), findsOneWidget);
+    });
+
+    testWidgets('两个继承选项独立，切换模型后展示实际请求来源', (tester) async {
+      providers.upsertAgent(const OxAgentSummary(id: 'a1', name: '校对'));
+      providers.setAgent('a1');
+      await pump(tester, AgentDetailPage(providers: providers));
+      Future<void> tap(Finder item) async {
+        await Scrollable.ensureVisible(tester.element(item), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Finder inherit(String key) => find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.text('继承'),
       );
+      expect(find.text('采样温度 · 继承服务商 0.90'), findsOneWidget);
+      await tap(find.text('均衡'));
+      await tap(find.text('4096'));
+      await tap(inherit('agent-temperature'));
+      expect(find.text('采样温度 · 继承服务商 0.90'), findsOneWidget);
+      expect(find.text('最大输出 Token · 本 Agent 4096'), findsOneWidget);
+      await tap(inherit('agent-output-limit'));
+      expect(find.text('最大输出 Token · 继承服务商 2048'), findsOneWidget);
+      await tap(find.text('精准严谨'));
+      providers.upsertAgent(providers.currentAgent.copyWith(model: 'o3-mini'));
+      await tester.pumpAndSettle();
+      expect(find.text('采样温度 · 当前模型请求省略温度'), findsOneWidget);
+      expect(find.text('精准严谨'), findsNothing);
+      await tap(inherit('agent-temperature'));
+      expect(providers.currentAgent.temperatureOverride, isNull);
     });
 
     testWidgets('点击工具策略写回并持久化', (tester) async {

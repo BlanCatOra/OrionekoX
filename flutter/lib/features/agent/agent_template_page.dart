@@ -84,8 +84,8 @@ class _AgentTemplatePageState extends State<AgentTemplatePage> {
               harnessCwd: source.harnessCwd,
               harnessModel: source.harnessModel,
               harnessAgent: source.harnessAgent,
-              temperature: source.temperature,
-              maxTokens: source.maxTokens,
+              temperature: source.temperatureOverride,
+              maxTokens: source.maxTokensOverride,
               toolPolicy: source.toolPolicy,
             )
           : OxAgentSummary(

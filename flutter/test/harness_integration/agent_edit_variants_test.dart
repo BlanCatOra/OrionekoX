@@ -143,6 +143,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final entry in {'深色玻璃': '保存', '深色终端': 'COMMIT'}.entries) {
+    testWidgets('${entry.key}采样草稿保留继承，显式选择与撤销按字段保存', (tester) async {
+      providers.upsertProvider(
+        const OxProviderConfig(
+          id: 'paper',
+          name: '校对服务',
+          endpoint: 'http://127.0.0.1/v1',
+          models: ['paper-text'],
+          selectedModel: 'paper-text',
+          temperature: .9,
+        ),
+      );
+      providers.upsertAgent(
+        const OxAgentSummary(
+          id: 'editor',
+          name: '校对',
+          providerId: 'paper',
+          maxTokens: 8192,
+        ),
+      );
+      providers.setAgent('editor');
+      await pump(
+        tester,
+        AgentEditVariantsPage(providers: providers, agentId: 'editor'),
+      );
+      Future<void> tap(String label) async {
+        final item = find.text(label);
+        await Scrollable.ensureVisible(tester.element(item), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(entry.key);
+      expect(find.text('采样温度 · 继承服务商 0.90'), findsOneWidget);
+      await tap(entry.value);
+      expect(providers.currentAgent.temperatureOverride, isNull);
+      await tap(entry.key);
+      await tap('均衡');
+      expect(providers.currentAgent.temperatureOverride, isNull);
+      await tap(entry.value);
+      expect(providers.currentAgent.temperatureOverride, 0.7);
+      await tap(entry.key);
+      await tap('继承');
+      expect(providers.currentAgent.temperatureOverride, 0.7);
+      await tap(entry.value);
+      expect(providers.currentAgent.temperatureOverride, isNull);
+      expect(providers.currentAgent.maxTokensOverride, 8192);
+    });
+  }
+
   testWidgets('未传 providers 时不崩溃', (tester) async {
     await pump(tester, const AgentEditVariantsPage());
     expect(find.text('三种视觉变体'), findsOneWidget);

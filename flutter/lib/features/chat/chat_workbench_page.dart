@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
+import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -2946,26 +2947,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           final boundProvider =
               widget.providers.resolveProviderForAgent(activeAgent);
           final effectiveModel = _runtime.activeEffectiveModel;
-          final effectiveTemp =
-              boundProvider?.temperature ?? activeAgent.temperature;
-
-          void applyQuickTemp(double temp, String presetName) {
-            widget.providers.upsertAgent(
-              activeAgent.copyWith(temperature: temp),
-            );
-            if (boundProvider != null) {
-              widget.providers.upsertProvider(
-                boundProvider.copyWith(temperature: temp),
-              );
-            }
-            setSheetState(() {});
-            OxToast.show(
-              context,
-              '采样风格已切换：$presetName（温度 ${temp.toStringAsFixed(2)}）',
-              tone: OxToastTone.info,
-            );
-          }
-
           return ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 540),
             child: SingleChildScrollView(
@@ -3031,45 +3012,23 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ),
                   if (boundProvider != null) ...[
                     SizedBox(height: sp.md),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text('采样风格', style: t.typography.label),
-                        ),
-                        Text(
-                          '温度 ${effectiveTemp.toStringAsFixed(2)}',
-                          style: t.typography.mono.copyWith(
-                            color: c.inkMuted,
-                            fontFeatures: const <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: sp.xs + 2),
-                    OxChoiceChipGroup<String>(
-                      scrollable: false,
-                      compact: true,
-                      items: const <OxSegmentItem<String>>[
-                        OxSegmentItem(value: 'precise', label: '精准严谨'),
-                        OxSegmentItem(value: 'balanced', label: '均衡自然'),
-                        OxSegmentItem(value: 'creative', label: '创意发散'),
-                      ],
-                      selectedValue: effectiveTemp <= 0.35
-                          ? 'precise'
-                          : (effectiveTemp <= 0.90 ? 'balanced' : 'creative'),
-                      onChanged: (preset) {
-                        switch (preset) {
-                          case 'precise':
-                            applyQuickTemp(0.25, '精准严谨');
-                          case 'creative':
-                            applyQuickTemp(1.15, '创意发散');
-                          default:
-                            applyQuickTemp(0.70, '均衡自然');
-                        }
-                      },
-                    ),
+                    if (!widget.providers.agentUsesHarness(activeAgent))
+                      AgentSamplingFields(
+                        agent: activeAgent,
+                        provider: boundProvider,
+                        model: effectiveModel,
+                        showSlider: false,
+                        onTemperature: (value) {
+                          final current = widget.providers.activeAgentById(activeAgent.id);
+                          if (current == null || _runtime.activeSession.agentId != current.id) {
+                            return;
+                          }
+                          widget.providers.upsertAgent(
+                            current.copyWith(temperature: value, inheritTemperature: value == null),
+                          );
+                          setSheetState(() {});
+                        },
+                      ),
                     if (boundProvider.supportsThinking) ...[
                       SizedBox(height: sp.md),
                       Text('思考强度', style: t.typography.label),

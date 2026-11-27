@@ -46,6 +46,7 @@ void main() {
 
       final providers = OxAppProviders();
       addTearDown(providers.dispose);
+      providers.upsertAgent(providers.currentAgent.copyWith(model: 'studio-text'));
       final runtime = OxChatRuntimeController();
       addTearDown(runtime.dispose);
 

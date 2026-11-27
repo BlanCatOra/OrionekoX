@@ -8,6 +8,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
+import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/agent/standalone_book_sheet.dart';
@@ -110,6 +111,8 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
   void _updateSampling({
     double? temperature,
     int? maxTokens,
+    bool inheritTemperature = false,
+    bool inheritMaxTokens = false,
     String? toolPolicy,
   }) {
     final p = providers;
@@ -119,6 +122,8 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
       agent.copyWith(
         temperature: temperature,
         maxTokens: maxTokens,
+        inheritTemperature: inheritTemperature,
+        inheritMaxTokens: inheritMaxTokens,
         toolPolicy: toolPolicy,
       ),
     );
@@ -161,6 +166,11 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
       );
     }
 
+    final session = widget.runtime?.activeSession;
+    final model = providers?.resolveEffectiveModel(
+      agentId: targetAgentId,
+      modelOverride: session?.agentId == targetAgentId ? session!.modelOverride : '',
+    ) ?? '';
     final isDark = t.brightness == Brightness.dark;
     return OxPageScaffold(
       title: 'Agent 详情',
@@ -279,79 +289,28 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('采样参数', style: t.typography.cardTitle),
+                Text('采样参数', style: t.typography.cardTitle),
+                SizedBox(height: sp.sm),
+                if (providers!.agentUsesHarness(targetAgent))
+                  Text(
+                    '采样由 ${oxHarnessLabel(targetAgent.harness)} 管理',
+                    style: t.typography.bodyMuted,
+                  )
+                else
+                  AgentSamplingFields(
+                    agent: targetAgent,
+                    provider: providers!.resolveProviderForAgent(targetAgent),
+                    model: model,
+                    onTemperature: (v) => _updateSampling(
+                      temperature: v,
+                      inheritTemperature: v == null,
                     ),
-                    Wrap(
-                      spacing: 4,
-                      children: [
-                        for (final preset in const <({String label, double temp, bool Function(double) active})>[
-                          (label: '精准严谨', temp: 0.25, active: _isPreciseTemp),
-                          (label: '均衡', temp: 0.70, active: _isBalancedTemp),
-                          (label: '创意', temp: 1.15, active: _isCreativeTemp),
-                        ])
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _updateSampling(temperature: preset.temp),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: preset.active(targetAgent.temperature)
-                                    ? t.colors.accentSoft
-                                    : t.colors.surfaceSubtle,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: preset.active(targetAgent.temperature)
-                                      ? t.colors.accent.withValues(alpha: 0.45)
-                                      : t.colors.borderDefault,
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Text(
-                                preset.label,
-                                style: t.typography.label.copyWith(
-                                  color: preset.active(targetAgent.temperature)
-                                      ? t.colors.accentInk
-                                      : t.colors.contentSecondary,
-                                  fontWeight: preset.active(targetAgent.temperature)
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                    onMaxTokens: (v) => _updateSampling(
+                      maxTokens: v,
+                      inheritMaxTokens: v == null,
                     ),
-                  ],
-                ),
-                SizedBox(height: sp.xxs),
-                Text(
-                  '温度 ${targetAgent.temperature.toStringAsFixed(2)} · '
-                  '最大 ${targetAgent.maxTokens} token · '
-                  '工具 ${_toolPolicyLabel(targetAgent.toolPolicy)}',
-                  style: t.typography.bodyMuted,
-                ),
-                SizedBox(height: sp.xs),
-                OxParameterSlider(
-                  label: '采样温度（Temperature）',
-                  description: targetAgent.temperature <= 0.3
-                      ? '更保守准确，适合代码分析与事实核对'
-                      : targetAgent.temperature <= 0.9
-                          ? '兼顾准确度与表达自然度（日常推荐）'
-                          : '更有发散性与创意，适合写作与头脑风暴',
-                  value: targetAgent.temperature.clamp(0.0, 2.0),
-                  min: 0,
-                  max: 2,
-                  divisions: 40,
-                  defaultValue: 0.7,
-                  formatValue: (v) => v.toStringAsFixed(2),
-                  onChanged: (v) => _updateSampling(temperature: v),
-                ),
+                  ),
+                SizedBox(height: sp.md),
                 Text('工具调用策略', style: t.typography.label),
                 SizedBox(height: sp.xs),
                 OxSegmentedControl<String>(
@@ -365,21 +324,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                       .toList(),
                   selectedValue: targetAgent.toolPolicy,
                   onChanged: (policy) => _updateSampling(toolPolicy: policy),
-                ),
-                SizedBox(height: sp.md),
-                Text('最大输出 Token', style: t.typography.label),
-                SizedBox(height: sp.xs),
-                OxSegmentedControl<int>(
-                  items: <int>[1024, 4096, 8192, 16384]
-                      .map(
-                        (tokens) => OxSegmentItem<int>(
-                          value: tokens,
-                          label: '$tokens',
-                        ),
-                      )
-                      .toList(),
-                  selectedValue: targetAgent.maxTokens,
-                  onChanged: (tokens) => _updateSampling(maxTokens: tokens),
                 ),
               ],
             ),
@@ -512,10 +456,6 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
 }
 
 /// 工具策略的可读名；未知值按自动处理。
-bool _isPreciseTemp(double t) => t <= 0.35;
-bool _isBalancedTemp(double t) => t > 0.35 && t <= 0.90;
-bool _isCreativeTemp(double t) => t > 0.90;
-
 String _toolPolicyLabel(String policy) {
   switch (policy) {
     case 'always':

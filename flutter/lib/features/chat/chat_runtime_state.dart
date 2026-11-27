@@ -2494,9 +2494,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       authTypeOverride: provider.authType,
       customHeaders: provider.customHeaders,
     );
-    final requestOptions = provider.toRequestOptions(
-      agentToolPolicy: agent.toolPolicy,
-    );
+    final requestOptions = provider.toRequestOptions(agent: agent);
 
     final history = <Map<String, Object?>>[];
 
