@@ -11,6 +11,8 @@ typedef OxMemoryMessageSource = ({
   String content,
 });
 
+enum _MemoryDeletion { selected, withRelated }
+
 /// 从记忆库或一条聊天消息打开编辑器。确认保存后更新原文与索引。
 Future<bool> showMemoryEditor(
   BuildContext context, {
@@ -90,6 +92,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     text: _opened?.sourceSession ?? '手动录入',
   );
   bool _finished = false;
+  bool _reviewingDeletion = false;
   bool _missingContent = false;
   String? _error;
   OxMemoryEditConflict? _conflict;
@@ -203,16 +206,108 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     });
   }
 
-  void _delete(OxMemoryRecord opened) {
+  Future<void> _delete(OxMemoryRecord opened) async {
+    final store = widget.providers?.memoryStore;
+    if (_reviewingDeletion || store == null) return;
+    OxMemoryDeletionPlan? reviewed;
+    _guard(() => reviewed = store.previewDeletion(opened));
+    final plan = reviewed;
+    if (plan == null) return;
+
+    _reviewingDeletion = true;
+    FocusScope.of(context).unfocus();
+    final choice = await OxSheet.show<_MemoryDeletion>(
+      context,
+      title: '确认删除记忆',
+      child: Builder(builder: (context) => _deletionReview(context, plan)),
+    );
+    _reviewingDeletion = false;
+    if (!mounted ||
+        choice == null ||
+        !identical(_opened, opened) ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
     _guard(() {
-      widget.providers?.memoryStore.remove(
-        opened.agentId,
-        opened.id,
-        opened.layer,
-        opened: opened,
+      store.deleteReviewed(
+        plan,
+        includeRelated: choice == _MemoryDeletion.withRelated,
       );
       _finish(false);
     });
+  }
+
+  Widget _deletionReview(BuildContext context, OxMemoryDeletionPlan plan) {
+    final t = OxThemeScope.of(context);
+    final layer = plan.target.layer;
+    final isL0 = layer == OxMemoryLayer.l0;
+    final related = plan.related;
+    final counts = <OxMemoryLayer, int>{};
+    for (final record in related) {
+      counts.update(record.layer, (count) => count + 1, ifAbsent: () => 1);
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Focus(
+          autofocus: true,
+          skipTraversal: true,
+          child: Text(
+            '「${widget.ownerName}」的 ${layer.key} · ${layer.label}',
+            style: t.typography.label,
+          ),
+        ),
+        SizedBox(height: t.spacing.xs),
+        Text(
+          plan.target.content,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.body,
+        ),
+        if (isL0) ...[
+          SizedBox(height: t.spacing.md),
+          Text('同一轮次的关联记忆 ${related.length} 条', style: t.typography.label),
+          if (related.isNotEmpty)
+            Text(
+              [
+                for (final layer in OxMemoryLayer.values)
+                  if (counts[layer] case final count?) '${layer.key} $count 条',
+              ].join(' · '),
+              style: t.typography.bodyMuted,
+            ),
+          Text('已有的聊天原文保存在对应会话中。', style: t.typography.bodyMuted),
+          if (related.isNotEmpty)
+            Text('保留的关联记忆按现有权限和来源参与召回。', style: t.typography.bodyMuted),
+        ],
+        SizedBox(height: t.spacing.md),
+        Wrap(
+          spacing: t.spacing.sm,
+          runSpacing: t.spacing.sm,
+          alignment: WrapAlignment.end,
+          children: [
+            OxButton(
+              label: '取消',
+              tone: OxButtonTone.secondary,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            OxButton(
+              label: isL0 ? '仅删除 L0' : '确认删除',
+              tone: OxButtonTone.danger,
+              onPressed: () =>
+                  Navigator.of(context).pop(_MemoryDeletion.selected),
+            ),
+            if (related.isNotEmpty)
+              OxButton(
+                label: '一并删除关联记忆',
+                tone: OxButtonTone.danger,
+                onPressed: () =>
+                    Navigator.of(context).pop(_MemoryDeletion.withRelated),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 
   Widget _ownerHint() {

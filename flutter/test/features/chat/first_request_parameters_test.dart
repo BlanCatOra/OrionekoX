@@ -167,10 +167,29 @@ void main() {
         model: config.selectedModel,
       ),
     );
-    const preference = OxMemoryRecord(id: 'paper', layer: OxMemoryLayer.l3, agentId: 'reader', content: '纸张选择雾白');
+    runtime.updateActiveSessionBinding(agentId: 'reader');
+    final sourceSession = runtime.activeSessionId;
+    const sourceId = 'paper-origin';
+    const sourceText = '项目纸张方案仍需核对。';
+    runtime.messages.add(
+      OxChatMessage(id: sourceId, isUser: true, text: sourceText),
+    );
+    final l0 = app.memoryStore.appendL0(
+      agentId: 'reader',
+      turnId: sourceId,
+      sourceSession: sourceSession,
+      content: sourceText,
+    );
+    final preference = OxMemoryRecord(
+      id: 'paper',
+      layer: OxMemoryLayer.l3,
+      agentId: 'reader',
+      content: '纸张选择雾白',
+      sourceSession: sourceSession,
+      sourceTurnId: sourceId,
+    );
     app.ensureBuiltinTools();
     app.memoryStore.upsert(preference);
-    runtime.updateActiveSessionBinding(agentId: 'reader');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '核对本次发送参数');
     await tester.pump();
@@ -245,11 +264,29 @@ void main() {
     expect(find.text('L3 · paper · v1 · 已编辑 · 当前 v2'), findsOneWidget);
     expect(find.text('纸张选择象牙色'), findsOneWidget);
     expect(find.text(preference.content), findsNothing);
-    cold.memoryStore.remove('reader', 'paper', OxMemoryLayer.l3);
+    final reviewed = cold.memoryStore.previewDeletion(l0);
+    expect(reviewed.related.single.id, preference.id);
+    cold.memoryStore.deleteReviewed(reviewed, includeRelated: true);
     cold.notifyMemoryChanged();
     await tester.pumpAndSettle();
     expect(find.text('L3 · paper · v1 · 已删除或移出 L3'), findsOneWidget);
     expect(find.text('纸张选择象牙色'), findsNothing);
+    final coldRuntime = tester
+        .widget<ChatWorkbenchPage>(
+          find.byType(ChatWorkbenchPage, skipOffstage: false),
+        )
+        .runtime!;
+    expect(
+      await tester.runAsync(
+        () => coldRuntime.sendMessageWithActiveConfig('请再次核对纸张方案'),
+      ),
+      isTrue,
+    );
+    final nextWire = jsonEncode(wire!['messages']);
+    expect(nextWire, contains(sourceText));
+    expect(nextWire, isNot(contains(preference.content)));
+    expect(nextWire, isNot(contains('纸张选择象牙色')));
+    expect(coldRuntime.messages.last.firstCoreMemory!.sources, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

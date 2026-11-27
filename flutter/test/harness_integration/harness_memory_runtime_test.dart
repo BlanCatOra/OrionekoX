@@ -360,6 +360,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
     expect(reopened.search(agent.id, 'harbor'), isEmpty);
     expect(reopened.recordsOf(agent.id).single.content, 'lighthouse schedule');
   });
@@ -396,6 +398,57 @@ void main() {
     expect(turns.last.body, isNot(contains('memory_context')));
     expect(turns.last.body['text'], isNot(contains('orchard location')));
     expect(turns.last.body['text'], isNot(contains('other conversation')));
+  });
+
+  test('撤回同一轮次的关联记忆后，Harness 换桥续聊并保留原始消息', () async {
+    final owner = runtime.activeSessionId;
+    final original = OxChatMessage(
+      id: 'origin',
+      isUser: true,
+      text: 'Original conversation text',
+    );
+    runtime.messages.add(original);
+    final store = providers.memoryStore;
+    final l0 = store.appendL0(
+      agentId: agent.id,
+      sourceSession: owner,
+      turnId: original.id,
+      content: original.text,
+    );
+    put(
+      'linked',
+      'orchard cabinet red label',
+      sessionId: owner,
+      turnId: original.id,
+    );
+    put('session-only', 'orchard map green label', sessionId: owner);
+    put(
+      'another-agent',
+      'orchard notes outside the owner',
+      agentId: 'b',
+      sessionId: owner,
+      turnId: original.id,
+    );
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+
+    await send('orchard');
+    final first = turns.last;
+    expect(memoryIds(first.body).toSet(), {'linked', 'session-only'});
+    final reviewed = store.previewDeletion(l0);
+    expect(reviewed.related.single.id, 'linked');
+    store.deleteReviewed(reviewed, includeRelated: true);
+
+    await send('orchard again');
+    final next = turns.last;
+    expect(next.bridge, isNot(first.bridge));
+    expect(memoryIds(next.body), ['session-only']);
+    expect(jsonEncode(next.body), isNot(contains('orchard cabinet red label')));
+    expect(next.body['text'], contains(original.text));
+    expect(runtime.messagesOf(owner).first, same(original));
+    expect(store.recordsOf('b').single.id, 'another-agent');
   });
 
   test('桥接未确认能力时只发聊天并提示，停用读取工具时不探测或外发', () async {

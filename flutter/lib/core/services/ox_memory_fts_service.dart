@@ -85,6 +85,19 @@ class OxMemoryFtsService {
     if (_tableExists(table)) _deleteRecord(table, id, layer);
   }
 
+  void removeRecords(
+    String agentId,
+    Iterable<({String id, String layer})> records,
+  ) {
+    final table = _tableName(agentId);
+    if (!_tableExists(table)) return;
+    _transaction(() {
+      for (final record in records) {
+        _deleteRecord(table, record.id, record.layer);
+      }
+    });
+  }
+
   void replaceAgentRecords(String agentId, List<OxMemoryRecord> records) {
     _transaction(() => _replaceTable(_tableName(agentId), records));
   }

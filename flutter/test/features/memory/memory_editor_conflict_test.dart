@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -16,6 +17,15 @@ void main() {
     content: '书架初稿',
     sourceSession: '目录',
   );
+  const origin = OxMemoryRecord(
+    id: 'origin',
+    agentId: 'ox',
+    layer: OxMemoryLayer.l0,
+    content: '月台原始记录',
+    sourceSession: 's_platform',
+    sourceTurnId: 'turn',
+  );
+
   late Directory dir;
   late OxPersistenceService disk;
   late OxAppProviders app;
@@ -166,6 +176,114 @@ void main() {
     expect(file.readAsBytesSync(), before);
     expect(find.text('别处的最新正文'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('L0 删除前逐层核对关联，取消保留草稿，确认只移除所示范围', (tester) async {
+    final store = app.memoryStore;
+    store.upsert(origin);
+    final related = [
+      for (final layer in [
+        OxMemoryLayer.l1,
+        OxMemoryLayer.l2,
+        OxMemoryLayer.l3,
+      ])
+        origin.copyWith(
+          id: layer.key,
+          layer: layer,
+          content: '检索关联 ${layer.key}',
+        ),
+    ];
+    final others = [
+      related[0].copyWith(
+        id: 'session-only',
+        sourceTurnId: '',
+        content: '检索保留会话标注',
+      ),
+      related[1].copyWith(
+        id: 'turn-only',
+        sourceSession: '',
+        content: '检索保留旧轮次标注',
+      ),
+      related[1].copyWith(
+        id: 'other-session',
+        sourceSession: 's_elsewhere',
+        content: '检索保留其他会话',
+      ),
+      related[2].copyWith(agentId: 'orchard', content: '检索保留其他 Agent'),
+      related[2].copyWith(
+        id: 'imported',
+        content: '检索保留导入记录',
+        javaSource: OxJavaMemorySource('old', 'core.md', {'id': 'old'}),
+      ),
+    ];
+    for (final row in [...related, ...others]) {
+      store.upsert(row);
+    }
+    final file = File(store.markdownPath!);
+    final before = file.readAsBytesSync();
+    final revision = store.revision;
+    await open(tester, origin.content, layer: 'L0 (1)');
+    await tester.enterText(memoryEditorBody, '用户正在编辑的草稿');
+    await tap(tester, '删除');
+    expect(find.text('同一轮次的关联记忆 3 条'), findsOneWidget);
+    expect(find.text('L1 1 条 · L2 1 条 · L3 1 条'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('确认删除记忆'), findsOneWidget);
+    await tap(tester, '取消');
+    expect(body(tester), '用户正在编辑的草稿');
+    expect(file.readAsBytesSync(), before);
+    expect(store.revision, revision);
+    expect(store.search('ox', '检索关联'), hasLength(3));
+
+    await tap(tester, '删除');
+    await tap(tester, '一并删除关联记忆');
+    final cold = reopen();
+    addTearDown(cold.dispose);
+    cold.rebuildIndex('ox');
+    expect(cold.recordsOf('ox').map((r) => r.id).toSet(), {
+      'session-only',
+      'turn-only',
+      'other-session',
+      'imported',
+    });
+    expect(cold.search('ox', '检索关联'), isEmpty);
+    expect(store.search('ox', '检索保留'), hasLength(4));
+    expect(cold.recordsOf('orchard').single.toJson(), others[3].toJson());
+    expect(store.revision, revision + 1);
+  });
+
+  testWidgets('关联正文在确认窗口内变化时保留草稿，重新核对可仅删除 L0', (tester) async {
+    final store = app.memoryStore;
+    final related = origin.copyWith(
+      id: 'linked',
+      layer: OxMemoryLayer.l2,
+      content: '原来的关联正文',
+    );
+    store.upsert(origin);
+    store.upsert(related);
+    await open(tester, origin.content, layer: 'L0 (1)');
+    await tester.enterText(memoryEditorBody, '尚未保存的草稿');
+    await tap(tester, '删除');
+    expect(find.text('同一轮次的关联记忆 1 条'), findsOneWidget);
+    final updated = related.copyWith(content: '海港关联正文新版');
+    other.upsert(updated, replacing: related);
+    final file = File(store.markdownPath!);
+    final before = file.readAsBytesSync();
+    await tap(tester, '一并删除关联记忆');
+    expect(file.readAsBytesSync(), before);
+    expect(body(tester), '尚未保存的草稿');
+    expect(find.text('关联记忆已更改。请重新核对删除范围。'), findsOneWidget);
+    expect(store.search('ox', '海港关联').single.id, related.id);
+    expect(store.search('ox', '月台原始').single.id, origin.id);
+
+    await tap(tester, '删除');
+    await tap(tester, '仅删除 L0');
+    final cold = reopen();
+    addTearDown(cold.dispose);
+    expect(cold.recordsOf('ox').single.content, updated.content);
+    expect(cold.search('ox', '海港关联').single.id, related.id);
+    expect(cold.search('ox', '月台原始'), isEmpty);
   });
 
   for (final legacy in [false, true]) {

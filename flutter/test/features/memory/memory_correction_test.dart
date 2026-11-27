@@ -56,6 +56,7 @@ void main() {
     expect(store.recordsOf('ox').single.history.single.content, record.content);
     await tap(tester, '现在去东馆还书。');
     await tap(tester, '删除');
+    await tap(tester, '确认删除');
     expect(find.text('当前分类暂无记忆条目'), findsOneWidget);
     expect(store.recordsOf('ox'), isEmpty);
     expect(tester.takeException(), isNull);
@@ -189,6 +190,7 @@ void main() {
     await tap(tester, '记忆库');
     await tap(tester, corrected);
     await tap(tester, '删除');
+    await tap(tester, '确认删除');
     await tap(tester, '整理');
     expect(find.text('原记忆已移动或删除'), findsOneWidget);
     expect(find.text('撤销此次保存'), findsNothing);

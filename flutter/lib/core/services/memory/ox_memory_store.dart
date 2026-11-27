@@ -33,6 +33,14 @@ class OxMemoryEditConflict extends OxMemoryStorageException {
   final OxMemoryRecord? current;
 }
 
+class OxMemoryDeletionPlan {
+  OxMemoryDeletionPlan._(this.target, Iterable<OxMemoryRecord> related)
+    : related = List.unmodifiable(related);
+
+  final OxMemoryRecord target;
+  final List<OxMemoryRecord> related;
+}
+
 /// 应用私有 Markdown 存放正文，SQLite 索引可从正文重建。
 class OxMemoryStore {
   OxMemoryStore({OxMemoryFtsService? fts}) : this._(fts);
@@ -367,18 +375,24 @@ class OxMemoryStore {
         saved.layer != opened.layer) {
       throw const OxMemoryEditConflict(null);
     }
-    if (saved.content != opened.content ||
-        saved.sourceSession != opened.sourceSession ||
-        saved.sourceTurnId != opened.sourceTurnId ||
-        saved.updatedAt != opened.updatedAt ||
-        saved.version != opened.version ||
-        (saved.javaSource == null
-            ? opened.javaSource != null
-            : !saved.javaSource!.sameSource(opened.javaSource)) ||
-        !_sameHistory(saved.history, opened.history)) {
+    if (!_sameRecord(saved, opened)) {
       throw OxMemoryEditConflict(saved);
     }
   }
+
+  static bool _sameRecord(OxMemoryRecord first, OxMemoryRecord second) =>
+      first.agentId == second.agentId &&
+      first.id == second.id &&
+      first.layer == second.layer &&
+      first.content == second.content &&
+      first.sourceSession == second.sourceSession &&
+      first.sourceTurnId == second.sourceTurnId &&
+      first.updatedAt == second.updatedAt &&
+      first.version == second.version &&
+      (first.javaSource == null
+          ? second.javaSource == null
+          : first.javaSource!.sameSource(second.javaSource)) &&
+      _sameHistory(first.history, second.history);
 
   static bool _sameHistory(
     List<OxMemoryVersion> first,
@@ -390,6 +404,74 @@ class OxMemoryStore {
       if (first[i] != second[i]) return false;
     }
     return true;
+  }
+
+  OxMemoryDeletionPlan previewDeletion(OxMemoryRecord opened) {
+    _ensureLoaded();
+    _refreshMarkdown();
+    return _deletionPlan(opened);
+  }
+
+  OxMemoryDeletionPlan _deletionPlan(OxMemoryRecord opened) {
+    final records = _byAgent[opened.agentId] ?? const <OxMemoryRecord>[];
+    final target = records
+        .where((r) => r.id == opened.id && r.layer == opened.layer)
+        .singleOrNull;
+    _verifyOpenedRecord(target, opened);
+    if (target!.layer != OxMemoryLayer.l0 ||
+        target.javaSource != null ||
+        target.agentId.isEmpty ||
+        target.sourceSession.isEmpty ||
+        target.sourceTurnId.isEmpty) {
+      return OxMemoryDeletionPlan._(target, const []);
+    }
+
+    // 删除范围只依据明确的来源地址。会话唯一回退仅用于阅读来源。
+    final sameTurn = records.where(
+      (r) =>
+          r.agentId == target.agentId &&
+          r.sourceSession == target.sourceSession &&
+          r.sourceTurnId == target.sourceTurnId,
+    );
+    if (sameTurn.where((r) => r.layer == OxMemoryLayer.l0).singleOrNull !=
+        target) {
+      return OxMemoryDeletionPlan._(target, const []);
+    }
+    return OxMemoryDeletionPlan._(
+      target,
+      sameTurn.where(
+        (r) => r.layer != OxMemoryLayer.l0 && r.javaSource == null,
+      ),
+    );
+  }
+
+  /// 依据已核对的范围写入一份正文快照，索引随该 Agent 的记录更新。
+  void deleteReviewed(
+    OxMemoryDeletionPlan reviewed, {
+    required bool includeRelated,
+  }) {
+    _beforeWrite();
+    final current = _deletionPlan(reviewed.target);
+    if (current.related.length != reviewed.related.length ||
+        current.related.indexed.any(
+          (entry) => !_sameRecord(entry.$2, reviewed.related[entry.$1]),
+        )) {
+      throw const OxMemoryStorageException('关联记忆已更改。请重新核对删除范围。');
+    }
+    final removed = {current.target, if (includeRelated) ...current.related};
+    final agent = current.target.agentId;
+    final next = _byAgent[agent]!
+        .where((record) => !removed.contains(record))
+        .toList();
+    _setAgentRecords(
+      agent,
+      next,
+      opened: reviewed.target,
+      updateIndex: () => _fts.removeRecords(
+        agent,
+        removed.map((record) => (id: record.id, layer: record.layer.key)),
+      ),
+    );
   }
 
   void remove(

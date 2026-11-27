@@ -286,6 +286,33 @@ void main() {
       expect(store.recordsOf('a1'), isEmpty);
     });
 
+    test('存在重复 L0 来源时不会把旁边的记忆算入删除范围', () {
+      final store = OxMemoryStore();
+      addTearDown(store.dispose);
+      final first = store.appendL0(
+        agentId: 'a',
+        sourceSession: 's_room',
+        turnId: 'turn',
+        content: 'First source',
+      );
+      final duplicate = first.copyWith(
+        id: 'duplicate',
+        content: 'Imported source',
+      );
+      final note = first.copyWith(
+        id: 'note',
+        layer: OxMemoryLayer.l2,
+        content: 'Independent recall',
+      );
+      store.upsert(duplicate);
+      store.upsert(note);
+      final reviewed = store.previewDeletion(first);
+      expect(reviewed.related, isEmpty);
+      store.deleteReviewed(reviewed, includeRelated: true);
+      expect(store.recordsOf('a').map((r) => r.id), ['duplicate', 'note']);
+      expect(store.search('a', 'Independent').single.id, note.id);
+    });
+
     test('从 Markdown 重建', () {
       final store = OxMemoryStore();
       addTearDown(store.dispose);
