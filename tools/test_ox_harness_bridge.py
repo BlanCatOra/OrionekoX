@@ -396,6 +396,106 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 conn.close()
                 release.touch()
 
+    def test_viewing_code_streams_one_turn_without_granting_actions(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        finish = threading.Event()
+        auth = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
+
+        def events(session, body, on_idle=None):
+            yield {"type": "session", "session_id": sid, "native_session": "private-session"}
+            yield {"type": "thinking", "text": "核对题目"}
+            finish.wait(5)
+            yield {"type": "permission_request", "approval_id": "private-approval", "detail": "private-command"}
+            yield {"type": "tool_call", "name": "catalogue", "arguments": "private-arguments"}
+            yield {"type": "tool_result", "name": "catalogue", "content": "private-output", "is_error": True}
+            yield {"type": "text", "text": "答"}
+            yield {"type": "done", "text": "答复", "native_session": "private-session"}
+
+        def denied(status, method, route, body=None, token=None):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.request(method, route, body, token=token)
+            self.assertEqual(error.exception.code, status)
+            error.exception.close()
+
+        def connect():
+            client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            self.addCleanup(client.close)
+            return client
+
+        with mock.patch.object(self.bridge, "run_turn", side_effect=events):
+            owner = connect()
+            owner.request("POST", path, json.dumps({"text": "开始", "resume_event_stream": True}), auth)
+            with owner.getresponse() as source:
+                turn = source.getheader("X-Ox-Turn-Id")
+                self.assertEqual(source.status, 200)
+                source.readline()
+                route = f"{path}/{turn}/watch"
+                _, grant = self.request("POST", route, {})
+                code = grant["code"]
+                self.assertRegex(code, r"^[A-Z2-7]{12}$")
+                self.assertEqual(grant["expires_in"], 600)
+                self.assertEqual(self.request("POST", route, {})[1]["code"], code)
+                denied(401, "POST", "/v1/watch", {"code": code}, token="other")
+                other = self.create()["session_id"]
+                denied(404, "POST", route.replace(sid, other), {})
+                denied(400, "POST", "/v1/watch", {"code": code, "after": True})
+                denied(409, "POST", "/v1/watch", {"code": code, "after": 900})
+                viewer = connect()
+                viewer.request("POST", "/v1/watch", json.dumps({"code": code, "after": 0}), auth)
+                with viewer.getresponse() as stream:
+                    self.assertEqual(stream.status, 200)
+                    self.assertIsNone(stream.getheader("X-Ox-Turn-Id"))
+                    self.assertEqual(json.loads(stream.readline()), {"seq": 1, "type": "update"})
+                    self.assertEqual(json.loads(stream.readline()), {"seq": 2, "type": "thinking", "text": "核对题目"})
+                    self.assertEqual(self.bridge.replay(sid, turn).listeners, 1)
+                    self.request("DELETE", route)
+                    self.assertFalse(stream.read().strip())
+                denied(404, "POST", "/v1/watch", {"code": code})
+                new_code = self.request("POST", route, {})[1]["code"]
+                self.assertNotEqual(new_code, code)
+                finish.set()
+                status, raw = self.request("POST", "/v1/watch", {"code": new_code, "after": 2}, raw=True)
+                self.assertEqual(status, 200)
+                rows = [json.loads(line) for line in raw.splitlines() if line]
+                self.assertEqual([row["seq"] for row in rows], list(range(3, 8)))
+                self.assertEqual(rows[0], {"seq": 3, "type": "permission"})
+                self.assertEqual(rows[1], {"seq": 4, "type": "tool_call", "name": "catalogue"})
+                self.assertEqual(rows[2], {"seq": 5, "type": "tool_result", "name": "catalogue", "failed": True})
+                self.assertEqual(rows[-1], {"seq": 7, "type": "done", "text": "答复"})
+                self.assertNotIn(b"private-", raw)
+                self.assertIn(b"private-output", source.read())
+                cli = subprocess.run([sys.executable, str(ROOT / "ox-harness-bridge.py"),
+                                      "--watch", f"http://127.0.0.1:{self.port}"],
+                                     input=new_code + "\n", text=True, capture_output=True, timeout=8,
+                                     env={**os.environ, "OX_BRIDGE_TOKEN": self.token})
+                self.assertEqual((cli.returncode, cli.stdout), (0, "答复\n"), cli.stderr)
+                self.assertIn("核对题目", cli.stderr)
+                self.assertIn("[工具失败] catalogue", cli.stderr)
+                self.assertNotIn("private-", cli.stderr)
+                self.request("DELETE", f"/v1/sessions/{sid}")
+                denied(404, "POST", "/v1/watch", {"code": new_code})
+
+    def test_observer_expiry_and_replay_bounds_do_not_keep_owner_running(self):
+        replay = bridge.TurnReplay()
+        replay.watch_code = "A" * 12
+        replay.watch_expires = time.monotonic() + 600
+        replay.byte_limit = 110
+        for index in range(4):
+            replay.publish({"type": "text", "text": str(index) * 45})
+        with self.assertRaises(bridge.SessionOperationError) as missed:
+            with replay.watch(replay.watch_code, 0):
+                self.fail("an incomplete prefix was presented as a replay")
+        self.assertEqual(missed.exception.status, 409)
+        with replay.watch(replay.watch_code, replay.sequence) as observer:
+            replay.detached_at = time.monotonic() - replay.disconnect_grace - 1
+            with self.assertRaises(bridge.ClientDisconnected):
+                replay.check_running()
+            replay.watch_expires = time.monotonic() - 1
+            self.assertEqual(list(observer), [])
+        self.assertEqual(replay.watchers, 0)
+        self.assertEqual(replay.listeners, 0)
+
     def test_turn_replay_can_stop_a_silent_process(self):
         marker = Path(self.tmp.name) / "agy-waiting.pid"
         marker.unlink(missing_ok=True)

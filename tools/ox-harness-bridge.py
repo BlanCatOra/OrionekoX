@@ -13,6 +13,8 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     POST   /v1/sessions/<id>/turns      {text, attachments, memory_context}  -> NDJSON
     GET    /v1/sessions/<id>/turns/<turn>?after=<sequence>
     DELETE /v1/sessions/<id>/turns/<turn>
+    POST / DELETE /v1/sessions/<id>/turns/<turn>/watch   create or revoke a viewing code
+    POST   /v1/watch                       {code, after}  -> public turn events
     POST   /v1/sessions/<id>/compact
     DELETE /v1/sessions/<id>
 
@@ -30,9 +32,11 @@ from __future__ import annotations
 import argparse
 import base64
 import hmac
+import http.client
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import re
 import select
@@ -54,7 +58,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.12"
+BRIDGE_VERSION = "0.61.13"
 PROTOCOL_VERSION = 1
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
@@ -108,6 +112,7 @@ MAX_ATTACHMENTS_TOTAL = 32 * 1024 * 1024
 MAX_SYSTEM = 64_000
 MAX_BODY = 64 * 1024 * 1024
 SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
+WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
 STATE_DIR = Path(os.environ.get(
@@ -2387,6 +2392,28 @@ class SessionOperationError(Exception):
         self.code = code
 
 
+def watch_event(line: bytes) -> bytes:
+    event = json.loads(line)
+    kind = event.get("type")
+    public = {"seq": event["event_seq"], "type": "update"}
+    if kind in ("text", "delta", "thinking", "done"):
+        public["type"] = "text" if kind == "delta" else kind
+        if isinstance(event.get("text"), str):
+            public["text"] = event["text"]
+    elif kind in ("tool_call", "tool_result"):
+        public["type"] = kind
+        name = event.get("name")
+        if isinstance(name, str) and re.fullmatch(r"[\w][\w.:-]{0,95}", name):
+            public["name"] = name
+        if kind == "tool_result":
+            public["failed"] = event.get("is_error") is True
+    elif kind == "permission_request":
+        public["type"] = "permission"
+    elif kind == "error":
+        public["type"] = "error"
+    return (json.dumps(public, ensure_ascii=False) + "\n").encode()
+
+
 class TurnReplay:
     retention = 60
     disconnect_grace = 30
@@ -2399,9 +2426,39 @@ class TurnReplay:
         self.sequence = 0
         self.size = 0
         self.listeners = 0
+        self.watch_code = ""
+        self.watch_expires = 0.0
+        self.watchers = 0
         self.detached_at = time.monotonic()
         self.finished_at = None
         self.cancelled = False
+
+    def can_watch(self, code):
+        now = time.monotonic()
+        return (self.watch_code == code and now < self.watch_expires and
+                (self.finished_at is None or now - self.finished_at < self.retention))
+
+    def revoke_watch(self):
+        with self.changed:
+            self.watch_code = ""
+            self.watch_expires = 0
+            self.changed.notify_all()
+
+    @contextmanager
+    def watch(self, code, after):
+        with self.changed:
+            if not self.can_watch(code):
+                raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
+            if not self.sequence - len(self.lines) <= after <= self.sequence:
+                raise SessionOperationError(409, "replay_unavailable", "turn events unavailable at this position")
+            if self.watchers >= 8:
+                raise SessionOperationError(429, "watch_busy", "too many viewers")
+            self.watchers += 1
+        try:
+            yield (watch_event(line) if line.strip() else line for line in self._read(after, code))
+        finally:
+            with self.changed:
+                self.watchers -= 1
 
     def check_running(self):
         with self.changed:
@@ -2438,9 +2495,11 @@ class TurnReplay:
                 if not self.listeners:
                     self.detached_at = time.monotonic()
 
-    def _read(self, after):
+    def _read(self, after, watch_code=None):
         while True:
             with self.changed:
+                if watch_code is not None and not self.can_watch(watch_code):
+                    return
                 idx = after - (self.sequence - len(self.lines))
                 if idx < 0:
                     return
@@ -2477,14 +2536,14 @@ class Bridge:
                 now = time.monotonic()
                 for key, value in list(self.replays.items()):
                     if value.finished_at is not None and now - value.finished_at > value.retention:
-                        del self.replays[key]
+                        self.replays.pop(key).revoke_watch()
                 if len(self.replays) >= 24:
                     finished = [key for key, turn in self.replays.items()
                                 if turn.finished_at is not None]
                     if not finished:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
-                    del self.replays[finished[0]]
+                    self.replays.pop(finished[0]).revoke_watch()
                 replay = TurnReplay()
                 key = (sid, replay.id)
                 self.replays[key] = replay
@@ -2508,9 +2567,37 @@ class Bridge:
                     self.registry.get(sid) is None or
                     (result.finished_at is not None and
                      time.monotonic() - result.finished_at > result.retention)):
-                del self.replays[(sid, turn_id)]
+                self.replays.pop((sid, turn_id)).revoke_watch()
                 return None
             return result
+
+    def issue_watch(self, sid, turn_id):
+        replay = self.replay(sid, turn_id)
+        if replay is None:
+            raise SessionOperationError(404, "turn_not_found", "turn is no longer available")
+        with self.replay_lock, replay.changed:
+            if self.replays.get((sid, turn_id)) is not replay or self.registry.get(sid) is None:
+                raise SessionOperationError(404, "turn_not_found", "turn is no longer available")
+            now = time.monotonic()
+            if not replay.watch_code or now >= replay.watch_expires:
+                used = {value.watch_code for value in self.replays.values()}
+                while True:
+                    code = base64.b32encode(os.urandom(8)).decode("ascii")[:12]
+                    if code not in used:
+                        break
+                replay.watch_code = code
+                replay.watch_expires = now + 600
+            expiry = replay.watch_expires
+            if replay.finished_at is not None:
+                expiry = min(expiry, replay.finished_at + replay.retention)
+            return {"code": replay.watch_code, "expires_in": max(0, math.ceil(expiry - now))}
+
+    def find_watch(self, code):
+        with self.replay_lock:
+            for (sid, _), replay in self.replays.items():
+                if replay.watch_code == code and self.registry.get(sid) is not None:
+                    return replay
+        raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
 
     def _run_replay(self, operation, sess, body, replay):
         terminal = {"type": "error", "session_id": sess.id,
@@ -2958,7 +3045,7 @@ class Bridge:
         return result
 
 
-def load_token(args) -> str:
+def load_token(args, *, create=True) -> str:
     explicit_token = (args.token or "").strip()
     if explicit_token:
         return explicit_token
@@ -2972,6 +3059,8 @@ def load_token(args) -> str:
             return token
     except FileNotFoundError:
         pass
+    if not create:
+        raise ValueError("请指定已连接主机的令牌文件或设置 OX_BRIDGE_TOKEN")
     token = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
     token_file.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -2981,7 +3070,7 @@ def load_token(args) -> str:
     return token
 
 
-def connection_code(endpoint: str, token: str) -> str:
+def validated_endpoint(endpoint: str, token: str):
     uri = urllib.parse.urlsplit(endpoint)
     if (uri.scheme not in ("http", "https") or not uri.hostname
             or "@" in uri.netloc or "?" in endpoint or "#" in endpoint
@@ -2989,8 +3078,99 @@ def connection_code(endpoint: str, token: str) -> str:
             or not re.fullmatch(r"[!-~]{1,2048}", endpoint)
             or not re.fullmatch(r"[!-~]{1,2048}", token)):
         raise ValueError("connection code requires an HTTP(S) address and a Bearer token")
+    return uri
+
+
+def connection_code(endpoint: str, token: str) -> str:
+    validated_endpoint(endpoint, token)
     data = json.dumps({"endpoint": endpoint, "token": token}, separators=(",", ":"))
     return "oxh1:" + base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
+
+
+def terminal_text(value):
+    return "".join(char for char in value if char in "\n\t" or char.isprintable())
+
+
+def watch_from_terminal(endpoint, token, code, output, status):
+    uri = validated_endpoint(endpoint, token)
+    code = code.strip().upper().replace("-", "")
+    if not re.fullmatch(r"[A-Z2-7]{12}", code):
+        raise ValueError("请输入 12 位观看码")
+    cursor = 0
+    rendered = hashlib.sha256()
+    rendered_chars = 0
+    showing_thought = False
+    retries = 0
+    while True:
+        connect = http.client.HTTPSConnection if uri.scheme == "https" else http.client.HTTPConnection
+        connection = connect(uri.hostname, uri.port, timeout=15)
+        try:
+            connection.request("POST", uri.path.rstrip("/") + "/v1/watch",
+                               json.dumps({"code": code, "after": cursor}),
+                               {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
+                           409: "较早的回复已移出主机回放", 429: "本轮的观看人数已满"}
+                raise ValueError(message.get(response.status, f"主机返回 HTTP {response.status}"))
+            if response.getheader("Content-Type", "").split(";")[0].strip() != "application/x-ndjson":
+                raise ValueError("响应缺少主机事件流")
+            while True:
+                line = response.readline(16 * 1024 * 1024 + 1)
+                if not line:
+                    break
+                if len(line) > 16 * 1024 * 1024:
+                    raise ValueError("单条事件超过读取上限")
+                if not line.endswith(b"\n"):
+                    break
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if not isinstance(event, dict) or type(event.get("seq")) is not int or event["seq"] != cursor + 1:
+                    raise ValueError("主机事件序号不连续")
+                cursor += 1
+                retries = 0
+                kind = event.get("type")
+                text = event.get("text", "")
+                if not isinstance(text, str):
+                    raise ValueError("主机事件文本无效")
+                if showing_thought and kind not in ("thinking", "update"):
+                    print(file=status, flush=True)
+                    showing_thought = False
+                if kind == "text":
+                    rendered.update(text.encode())
+                    rendered_chars += len(text)
+                    print(terminal_text(text), file=output, end="", flush=True)
+                elif kind == "thinking":
+                    if not showing_thought:
+                        print("[思考] ", file=status, end="")
+                        showing_thought = True
+                    print(terminal_text(text), file=status, end="", flush=True)
+                elif kind in ("tool_call", "tool_result"):
+                    label = "工具调用"
+                    if kind == "tool_result":
+                        label = "工具失败" if event.get("failed") else "工具完成"
+                    print(f"\n[{label}] {terminal_text(str(event.get('name', '')))}", file=status, flush=True)
+                elif kind == "permission":
+                    print("\n[等待审批]", file=status, flush=True)
+                elif kind == "error":
+                    raise ValueError("源端本轮回复失败")
+                elif kind == "done":
+                    if text:
+                        if hashlib.sha256(text[:rendered_chars].encode()).digest() == rendered.digest():
+                            output.write(terminal_text(text[rendered_chars:]))
+                        else:
+                            output.write("\n[最终回复]\n" + terminal_text(text))
+                    print(file=output, flush=True)
+                    return
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            connection.close()
+        retries += 1
+        if retries > 3:
+            raise ValueError("连接已中断，请确认主机在线后重新观看")
+        time.sleep(0.25 * retries)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3018,14 +3198,15 @@ class Handler(BaseHTTPRequestHandler):
         expected = "Bearer " + self.bridge.token
         return hmac.compare_digest(header, expected)
 
-    def read_body(self) -> dict:
+    def read_body(self, limit=MAX_BODY) -> dict:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise ValueError("invalid Content-Length")
         if length <= 0:
             return {}
-        if length > MAX_BODY:
+        if length > limit:
+            self.close_connection = True
             raise ValueError("request body too large")
         raw = self.rfile.read(length)
         try:
@@ -3152,6 +3333,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
         try:
+            watch = WATCH_PATH.fullmatch(self.path)
+            if watch:
+                self.read_body(1024)
+                self.send_json(200, self.bridge.issue_watch(*watch.groups()))
+                return
+            if self.path == "/v1/watch":
+                body = self.read_body(1024)
+                code = body.get("code")
+                after = body.get("after", 0)
+                if not isinstance(code, str) or not re.fullmatch(r"[A-Z2-7]{12}", code):
+                    raise ValueError("invalid viewing code")
+                if type(after) is not int or not 0 <= after < 10**12:
+                    raise ValueError("invalid event position")
+                replay = self.bridge.find_watch(code)
+                with replay.watch(code, after) as lines:
+                    self.send_event_stream(lines)
+                return
             permission = re.fullmatch(r"/v1/sessions/([^/]+)/permissions/([a-f0-9]{32})", self.path)
             if permission:
                 sess = self.bridge.registry.get(permission[1])
@@ -3207,21 +3405,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream_replay(self, replay, after):
         with replay.listen(after) as lines:
-            try:
-                self.connection.settimeout(5)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Accel-Buffering", "no")
-                self.send_header("Connection", "close")
-                self.send_header("X-Ox-Turn-Id", replay.id)
-                self.end_headers()
-                self.close_connection = True
-                for line in lines:
-                    self.wfile.write(line)
-                    self.wfile.flush()
-            except (ConnectionError, TimeoutError):
-                self.close_connection = True
+            self.send_event_stream(lines, turn_id=replay.id)
+
+    def send_event_stream(self, lines, turn_id=None):
+        try:
+            self.connection.settimeout(5)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            if turn_id is not None:
+                self.send_header("X-Ox-Turn-Id", turn_id)
+            self.end_headers()
+            self.close_connection = True
+            for line in lines:
+                self.wfile.write(line)
+                self.wfile.flush()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
 
     def stream_turn(self, sess: Session, body: dict) -> None:
         self.send_response(200)
@@ -3266,6 +3468,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self.send_json(401, {"ok": False, "error": "unauthorized"})
             return
+        watch = WATCH_PATH.fullmatch(self.path)
+        if watch:
+            replay = self.bridge.replay(*watch.groups())
+            if replay is None:
+                self.send_json(404, {"ok": False, "error": "turn not found"})
+            else:
+                replay.revoke_watch()
+                self.send_json(200, {"ok": True})
+            return
         turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", self.path)
         if turn:
             replay = self.bridge.replay(*turn.groups())
@@ -3283,6 +3494,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with self.bridge.session_operation(sid):
                 self.bridge.registry.delete(sid)
+            with self.bridge.replay_lock:
+                for (owner, _), replay in self.bridge.replays.items():
+                    if owner == sid:
+                        replay.revoke_watch()
             self.send_json(200, {"ok": True, "deleted": sid})
         except SessionOperationError as exc:
             self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
@@ -3356,6 +3571,8 @@ def parse_args(argv=None):
                         help="print the resolved token to stdout and exit")
     parser.add_argument("--connection-code", metavar="URL",
                         help="print a connection code for the phone and exit")
+    parser.add_argument("--watch", metavar="URL",
+                        help="follow a shared turn on the specified host; enter its viewing code on stdin")
     parser.add_argument("--announce-stdio", action="store_true",
                         help="write the bound port as JSON to stdout after startup")
     parser.add_argument("--stop-on-stdin-eof", action="store_true",
@@ -3378,6 +3595,21 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.watch:
+        try:
+            token = load_token(args, create=False)
+            if sys.stdin.isatty():
+                import getpass
+                code = getpass.getpass("观看码：")
+            else:
+                code = sys.stdin.readline(64)
+            watch_from_terminal(args.watch, token, code, sys.stdout, sys.stderr)
+            return 0
+        except KeyboardInterrupt:
+            return 130
+        except (ValueError, OSError, EOFError) as exc:
+            log(str(exc))
+            return 2
     if args.connection_code:
         try:
             print(connection_code(args.connection_code, load_token(args)))
