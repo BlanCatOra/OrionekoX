@@ -62,7 +62,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.21"
+BRIDGE_VERSION = "0.61.22"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -1920,8 +1920,14 @@ def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
         if sess.model:
             option = next((o for o in (opened.get("configOptions") or [])
                            if o.get("category") == "model"), None)
-            if option is None:
-                models = opened.get("models") or {}
+            models = opened.get("models") or {}
+            # Antigravity publishes effort-specific IDs in availableModels. Its
+            # configOptions model picker accepts the family ID separately from effort.
+            combined_choice = sess.harness == "agy" and any(
+                isinstance(row, dict) and row.get("modelId") == sess.model
+                for row in models.get("availableModels") or []
+            )
+            if option is None or combined_choice:
                 if not models:
                     raise ValueError("This ACP agent does not expose model selection")
                 if models.get("currentModelId") != sess.model:
@@ -2608,8 +2614,55 @@ def pi_models(binary, cwd, timeout):
         connection.close()
 
 
+def models_command_lines(command, cwd, timeout):
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
+                                    stderr=subprocess.DEVNULL, timeout=timeout,
+                                    env={**os.environ, "NO_COLOR": "1"})
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("CLI model query timed out") from None
+        if result.returncode:
+            raise ValueError("CLI could not list models")
+        if output.tell() > 1024 * 1024:
+            raise ValueError("CLI model catalog is too large")
+        output.seek(0)
+        return strip_ansi(output.read().decode("utf-8")).splitlines()
+
+
+def agy_models(binary, cwd, timeout):
+    for line in models_command_lines([binary, "models"], cwd, timeout):
+        if not line.strip():
+            continue
+        model, separator, label = line.partition("\t")
+        if not separator or not model or any(c.isspace() for c in model):
+            raise ValueError("invalid Antigravity model row")
+        yield model, label.strip() or model
+
+
+def grok_models(binary, cwd, timeout):
+    lines = models_command_lines([binary, "--no-auto-update", "models"], cwd, timeout)
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == "Available models:")
+    except StopIteration:
+        raise ValueError("Grok did not return a model catalog") from None
+    for line in lines[start + 1:]:
+        if not line.strip():
+            continue
+        row = re.fullmatch(r"\s*[*-]\s+(\S+)(?:\s+\(default\))?\s*", line)
+        if row is None:
+            raise ValueError("invalid Grok model row")
+        yield row[1], row[1]
+
+
+MODEL_CATALOGS = {
+    "agy": agy_models, "claude": claude_models, "codex": codex_models,
+    "grok": grok_models, "opencode": opencode_models, "pi": pi_models,
+}
+
+
 def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
-    reader = {"claude": claude_models, "codex": codex_models, "opencode": opencode_models, "pi": pi_models}.get(harness)
+    reader = MODEL_CATALOGS.get(harness)
     if reader is None:
         raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
     binary = shutil.which(harness)
@@ -4881,8 +4934,8 @@ def parse_args(argv=None):
         if args.resume and (args.workdir or args.model):
             parser.error("--resume uses the original working directory and model")
     elif args.list_models:
-        if args.harness not in ("claude", "codex", "opencode", "pi"):
-            parser.error("--list-models requires --harness claude, codex, opencode or pi")
+        if args.harness not in MODEL_CATALOGS:
+            parser.error("--list-models requires --harness " + ", ".join(MODEL_CATALOGS))
         if args.resume or args.model or args.share or args.sync or args.attach:
             parser.error("--list-models accepts a backend and an optional working directory")
     elif args.harness or args.resume or args.model or args.share or args.sync or args.attach:

@@ -169,6 +169,24 @@ void main() {
     expect(providers.agents.firstWhere((a) => a.id == _agent.id).harnessModel, 'second');
   });
 
+  for (final (backend, model, label) in [
+    ('agy', 'sample-medium', 'Sample (Medium)'),
+    ('grok', 'sample-fast', 'sample-fast'),
+  ]) {
+    testWidgets('$backend 从主机选择模型后保存 CLI 返回的 ID', (tester) async {
+      providers.upsertAgent(_agent.copyWith(harness: backend));
+      await pump(tester, HarnessConnectionPage(providers: providers));
+      await tap(tester, '从主机选择模型');
+      final request = transport.catalogs.single;
+      expect(request.config.harness, backend);
+      request.reply.complete({model: label});
+      await tester.pumpAndSettle();
+      await tap(tester, label);
+      await tap(tester, '保存');
+      expect(providers.currentAgent.harnessModel, model);
+    });
+  }
+
   testWidgets('旧主机与空清单保留已填模型并可重试', (tester) async {
     await pump(tester, HarnessConnectionPage(providers: providers));
     await tap(tester, '从主机选择模型');

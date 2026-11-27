@@ -81,13 +81,23 @@ for line in sys.stdin:
         result = {"sessionId": session, "configOptions": [
             {"id": "model", "category": "model", "currentValue": "default"},
         ]}
+        if Path("effort-catalog").exists():
+            result["models"] = {
+                "currentModelId": "sample-high",
+                "availableModels": [{"modelId": "sample-medium"}, {"modelId": "sample-high"}],
+            }
+            result["configOptions"][0]["currentValue"] = "sample"
+    elif method == "session/set_model":
+        assert params == {"sessionId": session, "modelId": "sample-medium"}
+        selected = "sample-medium"
+        result = {}
     elif method == "session/set_config_option":
         assert params == {"sessionId": session, "configId": "model", "value": "fixture-model"}
         selected = params["value"]
         result = {}
     elif method == "session/prompt":
         assert params["sessionId"] == session
-        assert selected == "fixture-model"
+        assert selected == ("sample-medium" if Path("effort-catalog").exists() else "fixture-model")
         prompt = params["prompt"][0]["text"]
         if prompt == "wait silently":
             Path("agy-waiting.pid").write_text(str(os.getpid()))
@@ -1791,6 +1801,35 @@ print(json.dumps(reply))
         self.assertEqual(result["models"], [{"id": "default", "label": "Recommended by CLI"},
                                             {"id": "custom-alias", "label": "Workshop model"}])
         self.assertEqual(self.bridge.registry.count(), count)
+
+    def test_acp_models_preserve_effort_ids_and_ignore_login_text(self):
+        agy = "import sys\nassert sys.argv[1:] == ['models']\nprint('sample-medium\\tSample (Medium)')"
+        grok = """import sys
+assert sys.argv[1:] == ['--no-auto-update', 'models']
+print('Account status: offline')
+print('Default model: sample')
+print('Available models:')
+print('  * sample (default)')
+print('  - sample-fast')"""
+        count = self.bridge.registry.count()
+        for harness, script, rows in [
+            ("agy", agy, [{"id": "sample-medium", "label": "Sample (Medium)"}]),
+            ("grok", grok, [{"id": "sample", "label": "sample"}, {"id": "sample-fast", "label": "sample-fast"}]),
+        ]:
+            with self.subTest(harness=harness), self.executable_fixture("model-reader", script):
+                _, result = self.request("POST", f"/v1/backends/{harness}/models", {"cwd": self.tmp.name})
+                self.assertEqual(result["models"], rows)
+        self.assertEqual(self.bridge.registry.count(), count)
+
+    def test_agy_turn_selects_combined_model_and_effort_on_new_and_resume(self):
+        marker = Path(self.tmp.name) / "effort-catalog"
+        marker.touch()
+        self.addCleanup(marker.unlink)
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="sample-medium")["session_id"]
+            for text in ("begin", "continue"):
+                events = self.turn(sid, text)
+                self.assertEqual(events[-1]["type"], "done", events)
 
     def test_codex_catalog_uses_model_id_and_paginates_without_opening_threads(self):
         with mock.patch.object(bridge.shutil, "which", return_value="/cli"), \
