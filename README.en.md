@@ -27,7 +27,7 @@ In an API chat, open context compression from the chat menu to summarize earlier
 | --- | --- |
 | A remote chat in Ox | Copy the terminal command from the chat menu. After working on your computer, refresh the chat in Ox to receive those turns. |
 | Codex, AGY, or OpenCode on your computer | Open remote conversations under Devices, select the paired agent, and browse sessions in its working directory. Open a session to continue with its original CLI and model. |
-| Pi on your computer | Browse the saved branch under Devices. Read it there or import a copy into the agent you choose. To share one live Pi session across both devices, start it with Ox Host and `--sync`. |
+| Pi, Claude Code, or Grok Build on your computer | Browse the conversation under Devices and import a copy into the agent you choose. Pi opens the saved branch. Claude Code requires `claude-agent-sdk` on the host. To start a conversation you can continue on both devices, use Ox Host with `--sync`. |
 
 A viewing code lets another device connected to the same host follow a live reply, reasoning summaries, and tool activity. [Terminal handoff](docs/HARNESS.md#把桌面回复接回手机) · [Native sessions](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [Viewing codes](docs/HARNESS.md#在另一台设备观看当前回复)
 

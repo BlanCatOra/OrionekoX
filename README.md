@@ -27,7 +27,7 @@ OrionekoX 是一款本地优先的 Android AI Agent 客户端。在同一个聊�
 | --- | --- |
 | 手机里的远端聊天 | 在「更多操作 → 在电脑上继续」复制终端命令。回到手机后刷新，接收电脑上的新问答。 |
 | 电脑上的 Codex、AGY 或 OpenCode | 打开「设备 → 远程会话 → 从电脑终端接入」，选中已配对的 Agent、工作目录里的原对话，再点「接入并打开」。 |
-| 电脑上的 Pi | 在同一入口选择「浏览 Pi 会话」。可阅读已保存的分支，或将副本导入所选 Agent。需要两端共用一个 Pi 会话时，用 Ox Host 的 `--sync` 在电脑开始。 |
+| 电脑上的 Pi、Claude Code 或 Grok Build | 在同一入口浏览原对话，点「导入聊天副本」选定 Agent。Pi 读取已保存的分支，Claude Code 需要 Host 安装 `claude-agent-sdk`。要从电脑开始一段两端共用的对话，可用 Ox Host 的 `--sync`。 |
 
 用观看码可以在连接同一台 Host 的另一台设备上实时查看回复和工具进度。[终端续聊](docs/HARNESS.md#把桌面回复接回手机) · [接续原生会话](docs/HARNESS.md#接续在电脑终端直接创建的原生会话) · [使用观看码](docs/HARNESS.md#在另一台设备观看当前回复)
 

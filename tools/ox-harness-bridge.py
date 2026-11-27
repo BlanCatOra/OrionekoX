@@ -67,7 +67,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.28"
+BRIDGE_VERSION = "0.61.29"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -2995,22 +2995,26 @@ def codex_read_source(connection, cwd, native, *, turns):
     return verified_codex_thread(reply, cwd, native)
 
 
-def opencode_api_read(binary, cwd, path, timeout, *, limit=2 * 1024 * 1024, on_idle=None):
-    """Let the installed CLI authenticate its own read-only session API."""
-    proc = subprocess.Popen([binary, "api", "GET", path], cwd=cwd, stdin=subprocess.DEVNULL,
+def native_cli_read(command, cwd, timeout, limit, on_idle):
+    proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     output = bytearray()
     try:
         for stdout, chunk in process_output(proc, timeout, on_idle):
             if stdout:
                 if len(output) + len(chunk) > limit:
-                    raise RpcFrameLimit("OpenCode response exceeds the history limit")
+                    raise RpcFrameLimit("CLI response exceeds the history limit")
                 output.extend(chunk)
         if proc.wait():
-            raise ValueError("OpenCode could not read the requested session resource")
+            raise ValueError("the CLI could not read the requested session resource")
     finally:
         close_cli_process(proc)
-    reply = json.loads(output)
+    return output
+
+
+def opencode_api_read(binary, cwd, path, timeout, *, limit=2 * 1024 * 1024, on_idle=None):
+    """Let the installed CLI authenticate its own read-only session API."""
+    reply = json.loads(native_cli_read([binary, "api", "GET", path], cwd, timeout, limit, on_idle))
     if not isinstance(reply, dict):
         raise ValueError("invalid OpenCode response")
     return reply
@@ -3031,6 +3035,12 @@ def opencode_workspace_schema(binary, cwd, identity):
 
 def scoped_acp_capabilities(connection, backend, cwd, hello):
     capability = native_capabilities(backend, hello)
+    if backend == "grok":
+        identity = hello.get("_meta") or {}
+        if (capability["state"] == "unverified_scope" and identity.get("grokShell") is True
+                and identity.get("currentWorkingDirectory") == cwd):
+            capability["state"] = "available"
+        return {**capability, "adopt": False}
     if backend == "opencode" and capability["state"] == "unverified_scope":
         info = os.stat(connection.binary)
         identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, int(time.monotonic() // 600))
@@ -3303,8 +3313,8 @@ def pi_catalog_label(cwd, native, path, info, mtime_ns):
     return ""
 
 
-CLAUDE_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-NATIVE_READ_ONLY = {"pi", "claude"}
+NATIVE_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+NATIVE_READ_ONLY = {"pi", "claude", "grok"}
 
 
 def claude_history_sdk():
@@ -3367,7 +3377,7 @@ def claude_scoped_snapshot(cwd, native, path, stamp):
             continue
         uid = entry.get("uuid")
         if (entry.get("cwd") != cwd or entry.get("sessionId") != native or not isinstance(uid, str)
-                or not CLAUDE_UUID.fullmatch(uid) or uid in ids):
+                or not NATIVE_UUID.fullmatch(uid) or uid in ids):
             raise changed
         parent = entry["parentUuid"]
         if parent is not None and (not isinstance(parent, str) or parent not in ids):
@@ -3409,7 +3419,7 @@ class ClaudeWorkspaceHistory:
                     if index >= 4096:
                         raise SessionOperationError(422, "native_list_limit", "too many Claude session files")
                     native = item.name.removesuffix(".jsonl")
-                    if not item.name.endswith(".jsonl") or not CLAUDE_UUID.fullmatch(native) or not item.is_file(follow_symlinks=False):
+                    if not item.name.endswith(".jsonl") or not NATIVE_UUID.fullmatch(native) or not item.is_file(follow_symlinks=False):
                         continue
                     try:
                         st = item.stat(follow_symlinks=False)
@@ -3466,6 +3476,109 @@ def claude_file_preview(cwd, project, read_messages, native, path, stamp, *, tit
     return native_preview("claude", cwd, {"native_session": native, "title": title or native_catalog_title(first)}, "", messages)
 
 
+def grok_build_in_workspace(item, cwd):
+    meta = item.get("_meta")
+    session = meta.get("x.ai/session") if isinstance(meta, dict) else None
+    if not isinstance(session, dict) or session.get("kind") != "build":
+        return False
+    facets = session.get("facets")
+    return (isinstance(facets, dict) and facets.get("kind") == "build" and facets.get("cwd") == cwd
+            and NATIVE_UUID.fullmatch(item["sessionId"]) is not None)
+
+
+def grok_export_sections(saved, native, mismatch):
+    chunks = []
+    tool_ids = set()
+    total = 0
+    for line in io.BytesIO(saved):
+        event = json.loads(line)
+        if event.get("method") != "session/update":
+            continue
+        params = event["params"]
+        if params.get("sessionId") != native:
+            raise mismatch
+        update = params["update"]
+        if update.get("sessionUpdate") == "tool_call":
+            tool_id = update.get("toolCallId")
+            if not isinstance(tool_id, str) or not tool_id:
+                raise mismatch
+            if tool_id in tool_ids:
+                continue
+            tool_ids.add(tool_id)
+            tool = (update.get("_meta") or {}).get("x.ai/tool") or {}
+            name = tool.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,256}", name):
+                raise mismatch
+            if not chunks or chunks[-1][0] != "tools":
+                chunks.append(("tools", []))
+            chunks[-1][1].append("- Tool: " + name)
+            continue
+        role = {"user_message_chunk": "user", "agent_message_chunk": "assistant"}.get(update.get("sessionUpdate"))
+        content = update.get("content")
+        if not role or not isinstance(content, dict) or content.get("type") != "text":
+            continue
+        text = content.get("text")
+        if not isinstance(text, str):
+            raise mismatch
+        annotations = content.get("annotations", {})
+        if not isinstance(annotations, dict):
+            raise mismatch
+        audience = annotations.get("audience")
+        if audience is not None and (not isinstance(audience, list) or "user" not in audience):
+            continue
+        if not text:
+            continue
+        if not chunks or chunks[-1][0] != role:
+            chunks.append((role, []))
+        chunks[-1][1].append(text)
+        total += len(text.encode("utf-8"))
+        if total > 1024 * 1024 or len(chunks) > 512:
+            raise RpcFrameLimit("Grok conversation exceeds the preview limit")
+    messages = [{"role": role, "text": "".join(parts)} for role, parts in chunks if role != "tools"]
+    sections = []
+    for role, parts in chunks:
+        body = "\n".join(parts) if role == "tools" else "".join(parts).strip()
+        sections.append(f"## {role.title()}\n\n{body}")
+    return messages, "\n\n".join(sections)
+
+
+def grok_history(connection, cwd, row):
+    # ACP session/load opens the project, initializes its MCP servers and updates the source.
+    # Compare the CLI's read-only export with typed, workspace-owned events to preserve roles
+    # even when a message contains literal Markdown headings such as "## Assistant".
+    native = row["native_session"]
+    if not NATIVE_UUID.fullmatch(native):
+        raise SessionOperationError(409, "native_selection_changed", "invalid Grok session identity")
+    home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok").expanduser().resolve()
+    directory = home / "sessions" / urllib.parse.quote(cwd, safe="") / native
+    mismatch = SessionOperationError(409, "native_history_unverified", "the exported transcript and its message records differ")
+    try:
+        with native_transcript_file(directory / "summary.json") as (source, info):
+            if info.st_size > 1024 * 1024:
+                raise mismatch
+            summary = json.loads(source.read(1024 * 1024 + 1))
+            identity = summary.get("info")
+            if not isinstance(identity, dict) or identity.get("cwd") != cwd or identity.get("id") != native:
+                raise SessionOperationError(409, "native_selection_changed", "Grok returned a different workspace or session")
+        with native_transcript_file(directory / "updates.jsonl") as (source, info):
+            limit = 16 * 1024 * 1024
+            if info.st_size > limit:
+                raise RpcFrameLimit("Grok session exceeds the preview limit")
+            saved = source.read(limit + 1)
+            if len(saved) > limit:
+                raise RpcFrameLimit("Grok session exceeds the preview limit")
+    except FileNotFoundError:
+        raise mismatch
+    messages, expected = grok_export_sections(saved, native, mismatch)
+    exported = native_cli_read([connection.binary, "--no-auto-update", "export", native], cwd,
+                               connection.deadline - time.monotonic(), 2 * 1024 * 1024, connection.on_idle)
+    if exported.decode().strip() != expected.strip():
+        raise mismatch
+    if not row["title"]:
+        row = {**row, "title": native_catalog_title(next((m["text"] for m in messages if m["role"] == "user"), ""))}
+    return native_preview("grok", cwd, row, qualified_native_model_id(summary.get("current_model_id")), messages)
+
+
 def native_list_page(connection, backend, cwd, cursor):
     if backend == "claude":
         return connection.page(cursor)
@@ -3482,6 +3595,10 @@ def native_list_page(connection, backend, cwd, cursor):
         records = reply.get("data")
     else:
         reply = connection.call("session/list", params)
+        if backend == "grok":
+            facets = (reply.get("_meta") or {}).get("x.ai/facets")
+            if not isinstance(facets, dict) or facets.get("scope") != "window":
+                raise SessionOperationError(409, "native_unverified_scope", "Grok did not identify the scope of this session list")
         records = reply.get("sessions")
     following = reply.get("nextCursor")
     if (not isinstance(records, list) or len(records) > 16_384
@@ -3496,7 +3613,8 @@ def native_list_page(connection, backend, cwd, cursor):
         if not isinstance(native, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}", native):
             continue
         # AGY can return other workspaces alongside the requested one.
-        if item.get("cwd") != cwd or (backend == "codex" and not codex_source_in_workspace(item, cwd)):
+        if (item.get("cwd") != cwd or (backend == "codex" and not codex_source_in_workspace(item, cwd))
+                or (backend == "grok" and not grok_build_in_workspace(item, cwd))):
             foreign.add(native)
             continue
         title = (item.get("name") or item.get("preview")) if backend == "codex" else item.get("title")
@@ -4546,7 +4664,8 @@ class Bridge:
                 if row is None:
                     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
                 if backend in NATIVE_READ_ONLY:
-                    return {"ok": True, **connection.preview(row), "adopt": False}
+                    preview = grok_history(connection, cwd, row) if backend == "grok" else connection.preview(row)
+                    return {"ok": True, **preview, "adopt": False}
                 existing = self.registry.native_binding(backend, cwd, native)
                 with self.native_preview_operation(existing):
                     if backend == "codex":
@@ -4559,6 +4678,10 @@ class Bridge:
                         raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
                     session = self.registry.adopt_native(backend, cwd, native, preview["model"])
                     return {"ok": True, "session": self.session_info(session)}
+        except SessionOperationError as exc:
+            if action == "capabilities" and exc.code == "native_unverified_scope":
+                return {**public, **capabilities, "state": "unverified_scope"}
+            raise
         except AcpLoginRequired:
             if action == "capabilities":
                 return {**public, **capabilities, "state": "login_required"}

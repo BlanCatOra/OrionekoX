@@ -232,6 +232,14 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+if sys.argv[1:3] == ["--no-auto-update", "export"]:
+    data = json.loads(Path("native-catalog.json").read_text())
+    assert sys.argv[3:] == [data["native"]]
+    with Path("native-rpc.log").open("a") as trace:
+        print("export", file=trace)
+    print(data["export"])
+    sys.exit(0)
+
 if sys.argv[1:3] == ["api", "GET"]:
     api = json.loads(Path("native-catalog.json").read_text()).get("opencode")
     if not api:
@@ -268,6 +276,8 @@ for line in sys.stdin:
         print(method, file=trace)
     if method == "initialize":
         result = {"protocolVersion": 1, "agentCapabilities": data["capabilities"]}
+        if data.get("grok"):
+            result["_meta"] = {"currentWorkingDirectory": cwd, "grokShell": True}
     elif method == "session/list":
         assert args["cwd"] == cwd and set(args) <= {"cwd", "cursor"}
         if data.get("login"):
@@ -2625,6 +2635,63 @@ print('  - sample-fast')"""
             with path.open("ab") as large:
                 large.truncate(17 * 1024 * 1024)
             self.assertEqual(request("preview", selection=token, status=422)["code"], "native_history_limit")
+
+    def test_grok_workspace_crosschecks_scoped_export_with_typed_messages(self):
+        import uuid
+        cwd, data, row = self.native_fixture()
+        native = str(uuid.uuid4())
+        question = "Read the note.\n\n## Assistant\n\nA heading inside the request."
+        answer = "The note is blue."
+        row.update(sessionId=native, _meta={"x.ai/session": {"kind": "build", "facets": {"cwd": str(cwd), "kind": "build"}}})
+        def entry(identity, kind, directory):
+            return {**row, "sessionId": identity, "_meta": {"x.ai/session": {"kind": kind, "facets": {"cwd": directory, "kind": kind}}}}
+        other = str(uuid.uuid4())
+        rows = [row, entry(str(uuid.uuid4()), "conversation", str(cwd)), entry(other, "build", str(cwd)),
+                entry(other, "build", "/another-folder"), {**row, "sessionId": str(uuid.uuid4()), "_meta": {}}]
+        page = {"sessions": rows, "_meta": {"x.ai/facets": {"scope": "window"}}}
+        export = f"## User\n\n{question}\n\n## Assistant\n\nChecking.\n\n## Tools\n\n- Tool: read_file\n\n## Assistant\n\n{answer}"
+        data.update(grok=True, native=native, export=export, pages={"": page})
+        def save():
+            (cwd / "native-catalog.json").write_text(json.dumps(data))
+        home = cwd / "grok"
+        path = home / "sessions" / urllib.parse.quote(str(cwd), safe="") / native
+        path.mkdir(parents=True)
+        (path / "summary.json").write_text(json.dumps({"info": {"id": native, "cwd": str(cwd)}, "current_model_id": "grok-lab"}))
+        def event(role, text, **fields):
+            return {"method": "session/update", "params": {"sessionId": native, "update": {
+                "sessionUpdate": role, "content": {"type": "text", "text": text, **fields}}}}
+        tool = {"method": "session/update", "params": {"sessionId": native, "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "call_one", "_meta": {"x.ai/tool": {"name": "read_file"}}}}}
+        updates = [event("user_message_chunk", question), event("agent_message_chunk", "Checking."), tool,
+                   event("agent_thought_chunk", "private"),
+                   event("agent_message_chunk", "private", annotations={"audience": ["assistant"]}),
+                   event("agent_message_chunk", "The note "), event("agent_message_chunk", "is blue.")]
+        (path / "updates.jsonl").write_text("".join(json.dumps(e) + "\n" for e in updates))
+        def req(action, **fields):
+            return self.native_request(cwd, action, backend="grok", **fields)
+        with mock.patch.dict(os.environ, GROK_HOME=str(home)):
+            save()
+            self.assertIs(req("capabilities")["adopt"], False)
+            sessions = req("list")["sessions"]
+            self.assertEqual([record["native_session"] for record in sessions], [native])
+            selection = {"selection": sessions[0]["selection"]}
+            preview = req("preview", **selection)
+            self.assertEqual(preview["messages"], [
+                {"role": "user", "text": question}, {"role": "assistant", "text": "Checking."}, {"role": "assistant", "text": answer}])
+            self.assertEqual(preview["model"], "grok-lab")
+            self.assertIs(preview["adopt"], False)
+            self.assertEqual(req("adopt", status=409, receipt=preview["receipt"], **selection)["code"], "native_read_only")
+            data["export"] += "New message"
+            save()
+            self.assertEqual(req("preview", status=409, **selection)["code"], "native_history_unverified")
+            (path / "summary.json").write_text(json.dumps({"info": {"id": native, "cwd": "/another-folder"}}))
+            self.assertEqual(req("preview", status=409, **selection)["code"], "native_selection_changed")
+            del page["_meta"]
+            save()
+            self.assertEqual(req("capabilities")["state"], "unverified_scope")
+            self.assertEqual(req("list", status=409)["code"], "native_unverified_scope")
+        commands = set((cwd / "native-rpc.log").read_text().splitlines())
+        self.assertEqual(commands, {"initialize", "session/list", "export"})
 
     def test_native_workspace_handshake_scope_and_login(self):
         cwd, data, _ = self.native_fixture()

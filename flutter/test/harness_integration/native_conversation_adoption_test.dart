@@ -344,7 +344,7 @@ void main() {
     expect(chat.sessions, hasLength(1));
   });
 
-  for (final backend in ['pi', 'claude']) {
+  for (final backend in ['pi', 'claude', 'grok']) {
     testWidgets('从设备导入 $backend 的独立副本，取消、重复打开和冷启动保持原文及归属', (tester) async {
       final owner = chat.activeSessionId;
       providers.upsertAgent(const OxAgentSummary(id: 'shelf', name: '保管员'));
