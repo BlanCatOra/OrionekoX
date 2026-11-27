@@ -24,10 +24,10 @@ internal object OxSystemAssistant {
     private const val DISPLAY_NAME = "display_name"
     private const val ROLE_REQUEST = 0x4f55
 
-    private val settingsActions = listOf(
-        Settings.ACTION_VOICE_INPUT_SETTINGS,
-        Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
-    )
+    private enum class SettingsEntry(val action: String, val key: String) {
+        Assistant(Settings.ACTION_VOICE_INPUT_SETTINGS, "assistant"),
+        DefaultApps(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, "defaultApps"),
+    }
 
     private fun roleManager(context: Context): RoleManager? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
@@ -60,62 +60,57 @@ internal object OxSystemAssistant {
     fun canOpen(context: Context, source: OxAssistantSource): Boolean =
         !isLocked(context) && (!source.requiresDefault || isDefault(context))
 
-    private fun settingsIntent(context: Context, action: String): Intent? {
-        val intent = Intent(action)
+    private fun systemActivityIntent(context: Context, intent: Intent): Intent? {
         val activity = context.packageManager.resolveActivity(
             intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY,
         )?.activityInfo ?: return null
+        if (!activity.exported || !activity.enabled || !activity.applicationInfo.enabled) return null
+        val permission = activity.permission
+        if (permission != null && context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
         return intent.setComponent(ComponentName(activity.packageName, activity.name))
     }
 
-    fun status(context: Context): Map<String, Boolean> {
-        val canRequestRole = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            roleManager(context) != null
-        } else {
-            false
-        }
+    private fun settingsIntent(context: Context, entry: SettingsEntry): Intent? =
+        systemActivityIntent(context, Intent(entry.action))
+
+    private fun roleRequestIntent(context: Context, roles: RoleManager): Intent? =
+        systemActivityIntent(context, roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+
+    fun status(context: Context): Map<String, Any?> {
+        val roles = roleManager(context)
+        val settingsEntry = SettingsEntry.entries.firstOrNull { settingsIntent(context, it) != null }
         val selected = isDefault(context)
         return mapOf(
-            "available" to (
-                selected || canRequestRole || settingsActions.any { settingsIntent(context, it) != null }
-            ),
+            "available" to (selected || roles != null || settingsEntry != null),
             "isDefault" to selected,
-            "canRequestRole" to canRequestRole,
+            "canRequestRole" to (roles != null),
+            "settingsEntry" to settingsEntry?.key,
+            "roleRequestAvailable" to (roles != null && roleRequestIntent(context, roles) != null),
         )
     }
 
     fun openSettings(activity: Activity): Boolean {
-        for (action in settingsActions) {
-            val intent = settingsIntent(activity, action) ?: continue
+        for (entry in SettingsEntry.entries) {
+            val intent = settingsIntent(activity, entry) ?: continue
             if (tryStart { activity.startActivity(intent) }) return true
         }
         return false
     }
 
     fun requestDefault(activity: Activity): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roles = roleManager(activity)
-            if (roles != null && !roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                val started = tryStart {
-                    @Suppress("DEPRECATION")
-                    activity.startActivityForResult(
-                        roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), ROLE_REQUEST,
-                    )
-                }
-                if (started) return true
-            }
+        if (openSettings(activity)) return true
+        val roles = roleManager(activity) ?: return false
+        if (roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) return false
+        val intent = roleRequestIntent(activity, roles) ?: return false
+        return tryStart {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, ROLE_REQUEST)
         }
-        return openSettings(activity)
     }
 
-    fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int): Boolean {
-        if (requestCode != ROLE_REQUEST) return false
-        // AOSP 对不可请求的助手角色直接返回 RESULT_CANCELED。
-        if (resultCode != Activity.RESULT_OK && !isDefault(activity) && !isLocked(activity)) {
-            openSettings(activity)
-        }
-        return true
-    }
+    fun isRoleRequestResult(requestCode: Int): Boolean = requestCode == ROLE_REQUEST
 
     fun displayName(context: Context): String =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)

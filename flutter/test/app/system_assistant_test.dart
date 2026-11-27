@@ -243,6 +243,8 @@ void main() {
   });
 
   testWidgets('从搜索打开助手设置，系统返回后刷新角色并保存明确绑定', (tester) async {
+    native.settingsEntry = 'assistant';
+    native.roleRequestAvailable = true;
     await launch(tester);
     router.pushSubRoute(OxSubRouteId.search);
     await tester.pumpAndSettle();
@@ -251,9 +253,11 @@ void main() {
     await tester.tap(label('Android 助手'));
     await tester.pumpAndSettle();
     expect(label('尚未设为默认助手'), findsOneWidget);
-    await tester.tap(label('设为默认助手'));
+    expect(label('申请默认助手角色'), findsNothing);
+    await tester.tap(label('打开语音与助理设置'));
     await tester.pumpAndSettle();
-    expect(native.requests, 1);
+    expect(native.settingsOpens, 1);
+    expect(native.requests, 0);
     expect(label('尚未设为默认助手'), findsOneWidget);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -276,6 +280,41 @@ void main() {
     });
     expect(storage.loadSync()['activeChatSessionId'], 'notes');
     expect(native.displayName, '研究 Agent');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('按当前设备展示默认应用入口并兼容旧的角色状态', (tester) async {
+    native.settingsEntry = 'defaultApps';
+    native.roleRequestAvailable = false;
+    await launch(tester);
+    router.pushSubRoute(OxSubRouteId.systemAssistant);
+    await tester.pumpAndSettle();
+    expect(label('打开语音与助理设置'), findsNothing);
+    expect(label('在列表中查找「数字助理」'), findsOneWidget);
+    await tester.tap(label('打开默认应用设置'));
+    await tester.pumpAndSettle();
+    expect(native.settingsOpens, 1);
+    expect(native.requests, 0);
+
+    Future<void> refresh() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+
+    native.settingsEntry = null;
+    await refresh();
+    expect(label('当前无法打开系统助手设置'), findsOneWidget);
+    expect(label('打开默认应用设置'), findsNothing);
+    expect(label('申请默认助手角色'), findsNothing);
+
+    native.roleRequestAvailable = null;
+    await refresh();
+    await tester.tap(label('申请默认助手角色'));
+    await tester.pumpAndSettle();
+    expect(native.requests, 1);
+    expect(native.settingsOpens, 1);
+    expect(label('尚未设为默认助手'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -464,7 +503,10 @@ class _AssistantChannel {
   String wakePhrase = '测试词';
   String wakePronunciation = 'cè shì cí';
   bool isDefault = false;
+  String? settingsEntry;
+  bool? roleRequestAvailable;
   int requests = 0;
+  int settingsOpens = 0;
   String? displayName;
 
   void attach() {
@@ -477,7 +519,13 @@ class _AssistantChannel {
             'available': true,
             'isDefault': isDefault,
             'canRequestRole': true,
+            if (settingsEntry != null) 'settingsEntry': settingsEntry,
+            if (roleRequestAvailable != null)
+              'roleRequestAvailable': roleRequestAvailable,
           };
+        case 'openSettings':
+          settingsOpens++;
+          return true;
         case 'requestDefault':
           requests++;
           return true;

@@ -179,13 +179,25 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
     final chat = widget.chat;
     final providers = widget.providers;
     final status = _status;
+    final settingsEntry = status?.settingsEntry;
+    final requestRole =
+        settingsEntry == null &&
+        status?.isDefault == false &&
+        status?.canRequestRole == true &&
+        status?.roleRequestAvailable != false;
+    final entryLabel = switch (settingsEntry) {
+      OxAssistantSettingsEntry.assistant => '打开语音与助理设置',
+      OxAssistantSettingsEntry.defaultApps => '打开默认应用设置',
+      null when requestRole => '申请默认助手角色',
+      _ => null,
+    };
     final statusText = switch (status) {
       null when _loading => '正在读取系统状态',
       null when !OxSystemAssistant.isAndroid => 'Android 设备可使用此功能',
       null => '无法读取系统状态，下拉重试',
-      (isDefault: true, available: _, canRequestRole: _) => '已设为默认助手',
-      (available: true, isDefault: _, canRequestRole: _) => '尚未设为默认助手',
-      _ => '此设备没有可用的系统助手入口',
+      final current when current.isDefault => '已设为默认助手',
+      _ when entryLabel != null => '尚未设为默认助手',
+      _ => '当前无法打开系统助手设置',
     };
     return ListenableBuilder(
       listenable: Listenable.merge([chat, providers]),
@@ -222,25 +234,20 @@ class _SystemAssistantPageState extends State<SystemAssistantPage>
                   OxListTile(
                     title: '默认数字助理',
                     subtitle: statusText,
-                    showDivider: status?.available == true,
+                    showDivider: entryLabel != null,
                   ),
-                  if (status?.canRequestRole == true &&
-                      status?.isDefault == false)
+                  if (entryLabel != null)
                     OxListTile(
-                      title: '设为默认助手',
-                      showChevron: true,
-                      onTap: _actionPending
-                          ? null
-                          : () => _openSystemSettings(requestRole: true),
-                    ),
-                  if (status?.available == true)
-                    OxListTile(
-                      title: '打开系统助手设置',
+                      title: entryLabel,
+                      subtitle:
+                          settingsEntry == OxAssistantSettingsEntry.defaultApps
+                          ? '在列表中查找「数字助理」'
+                          : null,
                       showChevron: true,
                       showDivider: false,
                       onTap: _actionPending
                           ? null
-                          : () => _openSystemSettings(requestRole: false),
+                          : () => _openSystemSettings(requestRole: requestRole),
                     ),
                 ],
               ),

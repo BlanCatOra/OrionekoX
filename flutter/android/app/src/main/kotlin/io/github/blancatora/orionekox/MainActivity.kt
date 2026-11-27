@@ -332,7 +332,7 @@ class MainActivity : FlutterActivity() {
     /// 把选择器结果转给文件选择通道；其它请求码交回父类。
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (OxSystemAssistant.onActivityResult(this, requestCode, resultCode)) return
+        if (OxSystemAssistant.isRoleRequestResult(requestCode)) return
         val picker = filePicker
         if (picker != null && picker.onActivityResult(requestCode, resultCode, data)) {
             return

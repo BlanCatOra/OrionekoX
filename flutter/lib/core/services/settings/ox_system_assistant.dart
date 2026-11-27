@@ -5,7 +5,11 @@ typedef OxSystemAssistantStatus = ({
   bool available,
   bool isDefault,
   bool canRequestRole,
+  OxAssistantSettingsEntry? settingsEntry,
+  bool? roleRequestAvailable,
 });
+
+enum OxAssistantSettingsEntry { assistant, defaultApps }
 
 enum OxAssistantActivationMode { text, voice }
 
@@ -61,6 +65,15 @@ abstract final class OxSystemAssistant {
       available: data['available'] == true,
       isDefault: data['isDefault'] == true,
       canRequestRole: data['canRequestRole'] == true,
+      settingsEntry: switch (data['settingsEntry']) {
+        'assistant' => OxAssistantSettingsEntry.assistant,
+        'defaultApps' => OxAssistantSettingsEntry.defaultApps,
+        _ => null,
+      },
+      roleRequestAvailable: switch (data['roleRequestAvailable']) {
+        final bool available => available,
+        _ => null,
+      },
     );
   }
 
