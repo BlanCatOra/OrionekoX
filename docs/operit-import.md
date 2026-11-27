@@ -18,7 +18,15 @@ Operit2 中间开发版的 `characters-relational-v2.sqlite` 可从完整数据�
 
 在 Operit 的「Data Backup & Restore → Chat History → Export」选择 JSON。在 OrionekoX 的「会话历史」点「导入对话」，选择文件和本机归属 Agent。文件中有多段对话时，可以逐一选择、调整标题并打开。同一 Agent 再次导入同一来源会话会打开已有记录，保留本地修订。
 
-支持 Operit 的原生第 2 版聊天归档和旧版聊天 JSON 列表。每个文件限 16 MiB、最多 10000 条消息。导入保留文字、作者署名以及来源提供的消息时间。存在多版回复时取 Operit 当时显示的版本。会话摘要可在历史中阅读，继续聊天时只向模型提供对话正文。附件引用保留为文字，归档中的外部文件、工具调用、服务配置和用量不会写入本机聊天。导入后可从 OrionekoX 再次导出 JSON 保存署名与时间。
+可选文件包括：
+
+- Operit 和 Operit2 的原生聊天 JSON，第 2 版、第 5 版及 Operit 旧版列表。
+- Operit 的 Markdown 导出 ZIP，也可选择解出的单份 `.md`。包内每个根目录 Markdown 文件对应一段会话。此格式记录用户或助手以及毫秒时间。角色姓名和摘要类别请从聊天 JSON 导入。若正文与完整消息标记重叠，预览会提示改用 JSON。
+- Operit 的 Room 第 21 版备份 ZIP，以及 Operit2 的每日 `operit-chats-….sqlite` 和原生全量快照 ZIP。支持 Operit2 聊天数据库第 27 至 30 版。ZIP 中与聊天库配套的 WAL 会随库读取；全量快照按清单核验聊天库和 WAL 的 SHA-256。
+
+单份 JSON、Markdown 或从备份读取的会话文字上限为 16 MiB，每份导入最多 10000 条消息。ZIP 或 SQLite 文件以及 ZIP 中展开的数据库与 WAL 合计各限 64 MiB。Markdown ZIP 最多包含 100 份会话文件。
+
+原文、可用署名和来源消息时间随会话保存。多版回复取来源当时选中的版本。Operit2 的分段回复按原次序保留可见正文与状态文字。来源摘要可在历史中阅读，继续聊天时只向模型提供对话正文。附件引用保留为文字，原有文件、工具执行、服务配置和用量不会写入本机聊天。导入后可从 OrionekoX 再次导出 JSON 保存署名与时间。
 
 ## 旧版 Android 界面
 

@@ -195,10 +195,6 @@ class _SessionListPageState extends State<SessionListPage> {
                   if (doc.previewNote.isNotEmpty)
                     Text(doc.previewNote, style: theme.typography.bodyMuted),
                   if (doc.operit) ...[
-                    Text(
-                      '从 Operit 导入文字和署名。附件引用保留在正文中，附件文件与工具执行记录不随对话导入。',
-                      style: theme.typography.bodyMuted,
-                    ),
                     if (doc.alternatives > 0)
                       Text(
                         '仅导入当时显示的回复，另有 ${doc.alternatives} 个备选版本。',
@@ -206,7 +202,7 @@ class _SessionListPageState extends State<SessionListPage> {
                       ),
                     if (doc.emptyMessages > 0)
                       Text(
-                        '已略过 ${doc.emptyMessages} 条无正文消息。',
+                        '已略过 ${doc.emptyMessages} 条无可见正文的消息。',
                         style: theme.typography.bodyMuted,
                       ),
                   ],
@@ -267,7 +263,7 @@ class _SessionListPageState extends State<SessionListPage> {
         OxToast.show(
           context,
           error.code == 'TRANSCRIPT_DOCUMENT'
-              ? '无法读取对话文件，请选择不超过 16 MiB 的 JSON 文件。'
+              ? '无法读取对话文件。JSON 和 Markdown 限 16 MiB，ZIP 或 SQLite 备份限 64 MiB。'
               : '无法打开文件选择器，请重试。',
           tone: OxToastTone.error,
         );
@@ -467,20 +463,23 @@ Future<int?> _chooseTranscriptItem(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(context).height * .44,
               ),
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: EdgeInsets.zero,
-                itemCount: shown.length,
-                itemBuilder: (context, pos) {
-                  final i = shown[pos];
-                  return ListTile(
-                    title: Text(label(i)),
-                    subtitle: detail == null ? null : Text(detail(i)),
-                    selected: i == selected,
-                    trailing: i == selected ? const Icon(Icons.check) : null,
-                    onTap: () => Navigator.pop(context, i),
-                  );
-                },
+              child: Material(
+                type: MaterialType.transparency,
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  itemCount: shown.length,
+                  itemBuilder: (context, pos) {
+                    final i = shown[pos];
+                    return ListTile(
+                      title: Text(label(i)),
+                      subtitle: detail == null ? null : Text(detail(i)),
+                      selected: i == selected,
+                      trailing: i == selected ? const Icon(Icons.check) : null,
+                      onTap: () => Navigator.pop(context, i),
+                    );
+                  },
+                ),
               ),
             ),
         ],

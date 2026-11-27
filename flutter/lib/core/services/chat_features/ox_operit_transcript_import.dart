@@ -2,18 +2,18 @@ part of 'ox_chat_transcript_import.dart';
 
 List<OxImportedTranscript> _readOperit(Object? data, Uint8List bytes) {
   final List chats;
-  var versioned = false;
+  var version = 0;
   if (data is Map &&
       (data.containsKey('archiveType') || data.containsKey('formatVersion'))) {
     if (data['archiveType'] != 'operit_chat_archive') {
       throw const FormatException('文件不是 Operit 聊天归档。');
     }
     if (data['formatVersion'] is! int ||
-        data['formatVersion'] != 2 ||
+        (data['formatVersion'] != 2 && data['formatVersion'] != 5) ||
         data['chats'] is! List) {
-      throw const FormatException('无法读取此版本的 Operit 聊天归档。支持 formatVersion 2。');
+      throw const FormatException('无法读取此版本的 Operit 聊天归档。支持第 2 版和第 5 版。');
     }
-    versioned = true;
+    version = data['formatVersion'] as int;
     chats = data['chats'] as List;
   } else if (data is List || data is Map && data['chats'] is List) {
     chats = data is List ? data : (data as Map)['chats'] as List;
@@ -41,15 +41,18 @@ List<OxImportedTranscript> _readOperit(Object? data, Uint8List bytes) {
   String? fileDigest;
   return [
     for (final (index, chat) in chats.indexed)
-      _readOperitChat(chat, index, versioned, (String id) {
+      _readOperitChat(chat, index, version, (String id) {
         // 同源再次导出时，导出时刻与会话次序都可能改变。
-        final key = id.isNotEmpty && counts[id] == 1
-            ? 'id:$id'
-            : 'file:${fileDigest ??= sha256.convert(bytes).toString()}:$index';
+        if (id.isNotEmpty && counts[id] == 1) return _operitChatDigest(id);
+        final key =
+            'file:${fileDigest ??= sha256.convert(bytes).toString()}:$index';
         return sha256.convert(utf8.encode('operit-chat\u0000$key')).toString();
       }),
   ];
 }
+
+String _operitChatDigest(String id) =>
+    sha256.convert(utf8.encode('operit-chat\u0000id:$id')).toString();
 
 bool _looksLikeLegacyOperit(Object? value) {
   if (value case {'messages': List messages}) {
@@ -72,9 +75,11 @@ bool _looksLikeLegacyOperit(Object? value) {
 OxImportedTranscript _readOperitChat(
   Object? chat,
   int index,
-  bool versioned,
-  String Function(String) digestFor,
-) {
+  int version,
+  String Function(String) digestFor, {
+  int omittedAlternatives = 0,
+  String previewNote = '从 Operit 导入可见正文、署名与消息时间。附件引用以文字保留。',
+}) {
   final title =
       chat is Map &&
           chat['title'] is String &&
@@ -89,14 +94,14 @@ OxImportedTranscript _readOperitChat(
       throw const FormatException('此会话缺少消息列表。');
     }
     final rows = <OxImportedTranscriptRow>[];
-    var alternatives = 0;
+    var alternatives = omittedAlternatives;
     var empty = 0;
     for (final (offset, message) in (chat['messages'] as List).indexed) {
       FormatException invalid(String reason) =>
           FormatException('第 ${offset + 1} 条消息$reason。');
       if (message is! Map) throw invalid('结构无效');
       final wrapped = message.containsKey('baseMessage');
-      if (versioned && !wrapped) throw invalid('缺少 baseMessage');
+      if (version != 0 && !wrapped) throw invalid('缺少 baseMessage');
       final base = wrapped ? message['baseMessage'] : message;
       if (base is! Map || base['sender'] is! String) throw invalid('缺少作者角色');
       final sender = (base['sender'] as String).toLowerCase();
@@ -108,7 +113,12 @@ OxImportedTranscript _readOperitChat(
         final role = String.fromCharCodes(sender.runes.take(32));
         throw invalid('的作者角色「$role」暂不支持');
       }
-      Object? content = base.containsKey('content') ? base['content'] : '';
+      // 隐藏占位符属于来源应用内部消息。
+      if (sender == 'user' && base['displayMode'] == 'HIDDEN_PLACEHOLDER') {
+        empty++;
+        continue;
+      }
+      Map selectedMessage = base;
       Object? author = base['roleName'];
       if (wrapped) {
         final variants = message['variants'] ?? const [];
@@ -123,13 +133,18 @@ OxImportedTranscript _readOperitChat(
           );
           if (matches.length != 1) throw invalid('缺少唯一的已选回复版本');
           final variant = matches.first;
-          content = variant['content'];
+          selectedMessage = variant;
           if (variant['roleName'] case final String name
               when name.trim().isNotEmpty) {
             author = name;
           }
         }
       }
+      final content = version == 5
+          ? _visibleOperitParts(selectedMessage['parts'], invalid)
+          : (selectedMessage.containsKey('content')
+                ? selectedMessage['content']
+                : '');
       if (content is! String || (author != null && author is! String)) {
         throw invalid('的正文或署名无效');
       }
@@ -152,6 +167,7 @@ OxImportedTranscript _readOperitChat(
       List.unmodifiable(rows),
       digest,
       operit: true,
+      previewNote: previewNote,
       alternatives: alternatives,
       emptyMessages: empty,
     );
@@ -164,4 +180,28 @@ OxImportedTranscript _readOperitChat(
       unavailable: error.message,
     );
   }
+}
+
+String _visibleOperitParts(
+  Object? raw,
+  FormatException Function(String) invalid,
+) {
+  if (raw is! List) throw invalid('缺少可识别的消息分段');
+  final ordered = <int, String>{};
+  for (final part in raw) {
+    if (part case {'sequence': int sequence, 'kind': String kind}) {
+      if (kind == 'thinking' || kind == 'tool_call' || kind == 'tool_result') {
+        continue;
+      }
+      if (kind != 'markdown' && kind != 'status') throw invalid('含未支持的消息分段');
+      if (part['content'] is! String || ordered.containsKey(sequence)) {
+        throw invalid('的可见分段或次序无效');
+      }
+      ordered[sequence] = part['content'] as String;
+    } else {
+      throw invalid('的分段无效');
+    }
+  }
+  final keys = ordered.keys.toList()..sort();
+  return keys.map((k) => ordered[k]!).join();
 }

@@ -3,13 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:archive/archive_io.dart' as zip;
 import 'package:crypto/crypto.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 part 'ox_opencode_transcript_import.dart';
 part 'ox_operit_transcript_import.dart';
+part 'ox_operit_chat_backup.dart';
+part 'ox_operit_chat_markdown.dart';
+part 'ox_operit_chat_database.dart';
 
 typedef OxImportedTranscriptRow = ({
   bool user,
@@ -44,6 +49,7 @@ class OxImportedTranscript {
 
   static const maxBytes = 16 * 1024 * 1024;
   static const maxRows = 10000;
+  static const maxBackupBytes = 64 * 1024 * 1024;
   static const _channel = MethodChannel('orionekox/file_picker');
 
   static Future<List<OxImportedTranscript>?> open() async {
@@ -54,7 +60,7 @@ class OxImportedTranscript {
     } else {
       final paths = await _channel.invokeListMethod<String>('pickFiles', {
         'allowMultiple': false,
-        'extensions': ['json'],
+        'extensions': ['json', 'zip', 'sqlite', 'md'],
       });
       path = paths?.firstOrNull;
     }
@@ -82,6 +88,19 @@ class OxImportedTranscript {
     final Uint8List bytes;
     try {
       final length = file.lengthSync();
+      final signature = file.readSync(16);
+      file.setPositionSync(0);
+      final sqliteFile =
+          ascii.decode(signature, allowInvalid: true) == 'SQLite format 3\x00';
+      final zipFile =
+          signature.length >= 4 &&
+          signature[0] == 0x50 &&
+          signature[1] == 0x4b &&
+          ((signature[2] == 3 && signature[3] == 4) ||
+              (signature[2] == 5 && signature[3] == 6));
+      if (sqliteFile || zipFile) {
+        return _readDatabaseBackup(file, length, zipFile);
+      }
       if (length > maxBytes) {
         throw const FormatException('对话文件超过 16 MiB。');
       }
@@ -93,12 +112,17 @@ class OxImportedTranscript {
       file.closeSync();
     }
 
+    if (_hasMarkdownHeader(bytes)) {
+      return _markdownConversations([
+        _readOperitMarkdown(bytes),
+      ], sha256.convert(bytes).toString());
+    }
     final fields = _checkStructure(bytes);
     final Object? data;
     try {
       data = utf8.decoder.fuse(json.decoder).convert(bytes);
     } on FormatException {
-      throw const FormatException('无法读取 JSON，请选择导出的 UTF-8 对话文件。');
+      throw const FormatException('无法识别对话文件，请选择聊天 JSON、Operit Markdown 或聊天备份。');
     }
     if (data is Map && data.containsKey('archiveType')) {
       return _readOperit(data, bytes);

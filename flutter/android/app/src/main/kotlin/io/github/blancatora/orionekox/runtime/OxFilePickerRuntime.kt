@@ -274,7 +274,16 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openThemeJson", "openTranscript" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+                val types = if (method == "openTranscript") {
+                    arrayOf(
+                        "application/json", "text/plain", "text/markdown", "application/zip",
+                        "application/x-zip-compressed", "application/vnd.sqlite3",
+                        "application/x-sqlite3", "application/octet-stream"
+                    )
+                } else {
+                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                }
+                putExtra(Intent.EXTRA_MIME_TYPES, types)
             }
             "saveTranscript" -> {
                 val contents = call.argument<String>("contents")
@@ -421,7 +430,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                             mapOf("uri" to uri.toString(), "name" to name.orEmpty().ifBlank { release.filename },
                                 "release" to release.label)
                         }
-                        "openTranscript" -> OxJavaMemoryFiles.copyBackup(activity, uri, 16L * 1024 * 1024)
+                        "openTranscript" -> OxJavaMemoryFiles.copyBackup(activity, uri, 64L * 1024 * 1024)
                         "openThemeJson" -> OxJavaMemoryFiles.copyBackup(activity, uri, MAX_THEME_BYTES.toLong())
                         "saveThemeJson", "saveTranscript" -> {
                             val output = activity.contentResolver.openOutputStream(uri, "wt")
@@ -473,7 +482,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
-                                document == "openTranscript" -> "无法读取对话文件，请选择不超过 16 MiB 的 JSON 文件"
+                                document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、Markdown 或 ZIP、SQLite 备份"
                                 document == "saveTranscript" -> "对话文件未保存，请重新选择位置"
                                 archive -> "无法完成备份文件操作"
                                 document == "pickUbuntuArchive" -> error.message ?: "无法读取 Ubuntu 归档，请重新选择"
