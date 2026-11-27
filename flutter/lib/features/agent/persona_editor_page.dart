@@ -389,44 +389,17 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final empty = agent == null
         ? '尚未选择 Agent'
         : (harness ? '此会话的工具由 Harness 提供' : '此 Agent 当前没有可用的本机工具');
-    await OxSheet.show<void>(
+    await showOxPromptDocument(
       context,
       title: 'OX.md',
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 440),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: t.colors.surfaceSubtle,
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(color: t.colors.borderDefault),
-                ),
-                child: SelectableText(
-                  oxMd.isEmpty ? empty : oxMd,
-                  style: t.typography.mono.copyWith(
-                    fontSize: t.typography.sp(11.8, max: 16.0),
-                    height: 1.5,
-                  ),
-                ),
-              ),
-              if (oxMd.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                OxButton(
-                  label: '复制 OX.md',
-                  icon: Icons.copy_rounded,
-                  tone: OxButtonTone.secondary,
-                  expanded: true,
-                  onPressed: () => copyOxPromptText(context, oxMd, '已复制 OX.md'),
-                ),
-              ],
-            ],
-          ),
-        ),
+      text: oxMd,
+      empty: empty,
+      searchLabel: '查找 OX.md',
+      copyLabel: '复制 OX.md',
+      copied: '已复制 OX.md',
+      style: t.typography.mono.copyWith(
+        fontSize: t.typography.sp(11.8, max: 16.0),
+        height: 1.5,
       ),
     );
   }

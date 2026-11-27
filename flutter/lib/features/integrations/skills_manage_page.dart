@@ -9,6 +9,8 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+enum _SkillAction { install, export, remove }
+
 class SkillsManagePage extends StatefulWidget {
   const SkillsManagePage({super.key, this.providers});
 
@@ -35,7 +37,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
       if (!mounted || !_here(app)) return;
       final message = switch (error) {
         FormatException e => e.message,
-        PlatformException e => e.message ?? '系统无法读取所选文件，请重新选择',
+        PlatformException e => e.message ?? '文件操作失败，请检查所选位置',
         _ => '技能资料操作失败，请检查文件和存储空间后重试',
       };
       OxToast.show(context, message, tone: OxToastTone.error);
@@ -53,7 +55,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
     if (!mounted || !_here(app)) return;
     final previous = app.skillStore.byName(skill.name);
     final enabled = previous?.enabled ?? true;
-    final accepted = await OxSheet.show<bool>(
+    final accepted = await OxSheet.show<_SkillAction>(
       context,
       title: '导入技能',
       bodyHandlesScroll: true,
@@ -65,7 +67,7 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
             : '更新同名技能，保留当前${enabled ? '启用' : '停用'}状态。',
       ),
     );
-    if (accepted != true || !mounted || !_here(app)) return;
+    if (accepted != _SkillAction.install || !mounted || !_here(app)) return;
     await app.replaceSkill(previous, skill.copyWith(enabled: enabled));
     if (mounted && _here(app)) {
       OxToast.show(context, previous == null ? '已添加技能' : '已更新技能');
@@ -73,13 +75,31 @@ class _SkillsManagePageState extends State<SkillsManagePage> {
   }
 
   Future<void> _details(OxAppProviders app, OxSkillEntry skill) async {
-    final remove = await OxSheet.show<bool>(
+    final action = await OxSheet.show<_SkillAction>(
       context,
       title: '技能详情',
       bodyHandlesScroll: true,
       child: _SkillPreview(skill: skill, action: '删除技能', deleting: true),
     );
-    if (remove != true || !mounted || !_here(app)) return;
+    if (action == null || !mounted || !_here(app)) return;
+    if (action == _SkillAction.export) {
+      if (!identical(app.skillStore.byName(skill.name), skill)) {
+        throw const FormatException('技能已更新，请重新打开详情');
+      }
+      final saved = await OxWorkspaceDocuments.save(
+        'SKILL.md',
+        OxSkillDocument.exportText(skill),
+        bom: skill.utf8Bom,
+      );
+      if (saved && mounted && _here(app)) {
+        OxToast.show(
+          context,
+          skill.frontmatter.isEmpty ? '已用现存字段和正文导出 SKILL.md' : '已导出 SKILL.md',
+        );
+      }
+      return;
+    }
+    if (action != _SkillAction.remove) return;
     final confirmed = await OxDialog.confirm(
       context,
       title: '删除技能',
@@ -318,10 +338,20 @@ class _SkillPreview extends StatelessWidget {
                 tone: OxButtonTone.ghost,
                 onPressed: () => Navigator.pop(context),
               ),
+            if (deleting && skill.hasBody && OxWorkspaceDocuments.supported)
+              OxButton(
+                label: '导出 SKILL.md',
+                icon: Icons.file_download_outlined,
+                tone: OxButtonTone.secondary,
+                onPressed: () => Navigator.pop(context, _SkillAction.export),
+              ),
             OxButton(
               label: action,
               tone: deleting ? OxButtonTone.danger : OxButtonTone.primary,
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(
+                context,
+                deleting ? _SkillAction.remove : _SkillAction.install,
+              ),
             ),
           ],
         ),

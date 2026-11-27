@@ -9,6 +9,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_writing_style.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 
 class _StylePersistence extends OxPersistenceService {
   _StylePersistence({required super.filePath});
@@ -185,6 +186,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('此会话的工具由 Harness 提供'), findsOneWidget);
       expect(find.text('复制 OX.md'), findsNothing);
+    });
+
+    testWidgets('分段查找长提示词时复制整份原文，并保留当前 Agent', (tester) async {
+      final long = '卷首藏书签。\n${'逐页阅读。\n' * 750}卷末藏书签。';
+      final agent = OxAgentSummary(id: 'library', name: '书房', systemPrompt: long);
+      providers.upsertAgent(agent);
+      final expected = providers.composeModularSystemPrompt(agent);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await pump(tester, PersonaEditorPage(providers: providers, agentId: agent.id));
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+      final reader = find.byType(OxExcerptReader);
+      await tester.enterText(
+        find.descendant(of: reader, matching: find.byType(TextField)),
+        '藏书签',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.textContaining('卷末', findRichText: true), findsNothing);
+      await tester.tap(find.byTooltip('下一处匹配'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.textContaining('卷末', findRichText: true), findsWidgets);
+      final copy = find.text('复制合成提示词');
+      expect(copy.hitTestable(), findsOneWidget);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, expected);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('系统完成剪贴板写入后才显示结果', (tester) async {

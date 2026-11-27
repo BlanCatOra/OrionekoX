@@ -15,13 +15,16 @@ class OxTextPassage extends StatefulWidget {
     required this.query,
     required this.style,
     this.finding = false,
+    this.scrollBody = false,
+    this.footer,
     this.onSelectedText,
   });
   static const pageLength = 1600;
 
   final String text, query;
   final TextStyle style;
-  final bool finding;
+  final bool finding, scrollBody;
+  final Widget? footer;
   final ValueChanged<String?>? onSelectedText;
 
   @override
@@ -163,7 +166,29 @@ class _OxTextPassageState extends State<OxTextPassage> {
     final showCount =
         count > 1 || (widget.finding && widget.query.trim().isNotEmpty);
     if (!paged && !showCount) return body;
+    Widget passage = SelectionArea(
+      key: widget.onSelectedText == null
+          ? null
+          : ValueKey((_revision, _start, end)),
+      onSelectionChanged: widget.onSelectedText == null
+          ? null
+          : (content) => widget.onSelectedText!(content?.plainText),
+      child: body,
+    );
+    if (widget.scrollBody) {
+      passage = Flexible(
+        child: SingleChildScrollView(
+          primary: false,
+          key: ValueKey((_revision, _start, _selected)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [passage, ?widget.footer],
+          ),
+        ),
+      );
+    }
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
@@ -175,7 +200,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
                 count: count,
                 loading: _loading,
                 onSelected: (index) =>
-                    _navigate(() => _select(index, keepVisible: true)),
+                    _navigate(() => _select(index, keepVisible: !widget.scrollBody)),
               ),
             if (paged) ...[
               IconButton(
@@ -198,15 +223,7 @@ class _OxTextPassageState extends State<OxTextPassage> {
               ),
           ],
         ),
-        SelectionArea(
-          key: widget.onSelectedText == null
-              ? null
-              : ValueKey((_revision, _start, end)),
-          onSelectionChanged: widget.onSelectedText == null
-              ? null
-              : (content) => widget.onSelectedText!(content?.plainText),
-          child: body,
-        ),
+        passage,
       ],
     );
   }
@@ -218,13 +235,15 @@ class OxExcerptReader extends StatefulWidget {
     super.key,
     required this.text,
     required this.style,
-    required this.onSelection,
+    this.onSelection,
+    this.footer,
     required this.searchLabel,
   });
 
   final String text, searchLabel;
   final TextStyle style;
-  final ValueChanged<String?> onSelection;
+  final ValueChanged<String?>? onSelection;
+  final Widget? footer;
 
   @override
   State<OxExcerptReader> createState() => _OxExcerptReaderState();
@@ -246,30 +265,41 @@ class _OxExcerptReaderState extends State<OxExcerptReader> {
             semanticLabel: widget.searchLabel,
             showClearButton: true,
             onChanged: (value) {
-              widget.onSelection(null);
+              widget.onSelection?.call(null);
               setState(() => _query = value.trim());
             },
           ),
         Flexible(
-          child: SingleChildScrollView(
-            child: long
-                ? OxTextPassage(
-                    text: widget.text,
-                    query: _query,
-                    finding: _query.isNotEmpty,
-                    style: widget.style,
-                    onSelectedText: widget.onSelection,
-                  )
-                : SelectableText(
-                    widget.text,
-                    style: widget.style,
-                    onSelectionChanged: (range, _) => widget.onSelection(
-                      range.isValid && !range.isCollapsed
-                          ? range.textInside(widget.text)
-                          : null,
-                    ),
+          child: long
+              ? OxTextPassage(
+                  text: widget.text,
+                  query: _query,
+                  finding: _query.isNotEmpty,
+                  style: widget.style,
+                  onSelectedText: widget.onSelection,
+                  scrollBody: true,
+                  footer: widget.footer,
+                )
+              : SingleChildScrollView(
+                  primary: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SelectableText(
+                        widget.text,
+                        style: widget.style,
+                        onSelectionChanged: widget.onSelection == null
+                            ? null
+                            : (range, _) => widget.onSelection!(
+                                range.isValid && !range.isCollapsed
+                                    ? range.textInside(widget.text)
+                                    : null,
+                              ),
+                      ),
+                      ?widget.footer,
+                    ],
                   ),
-          ),
+                ),
         ),
       ],
     );

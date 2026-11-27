@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/main.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -159,6 +160,17 @@ void main() {
       expect(entry.version, '1.00');
       expect(entry.source, OxSkillSource.user);
       expect(entry.body, body);
+      final restored = OxSkillEntry.fromJson(
+        entry.copyWith(enabled: false).toJson(),
+      );
+      expect(restored.utf8Bom, isTrue);
+      expect(
+        OxWorkspaceDocuments.encode(
+          OxSkillDocument.exportText(restored),
+          bom: restored.utf8Bom,
+        ),
+        OxWorkspaceDocuments.encode(file, bom: true),
+      );
       expect(
         entry.toJson().keys,
         unorderedEquals([
@@ -167,9 +179,28 @@ void main() {
           'description',
           'version',
           'body',
+          'frontmatter',
+          'utf8Bom',
           'enabled',
         ]),
       );
+    });
+
+    test('只有解析字段的旧记录按原名、说明、版本及完整正文重新生成文件', () {
+      final saved = OxSkillEntry.fromJson({
+        'name': '007',
+        'source': 'user',
+        'description': '甲: "乙"\n第三行',
+        'version': '1.00',
+        'body': '\r\n# 正文\r\n最后一行',
+        'enabled': false,
+      });
+      final recovered = parse(OxSkillDocument.exportText(saved));
+      expect(recovered.name, saved.name);
+      expect(recovered.description, saved.description);
+      expect(recovered.version, saved.version);
+      expect(recovered.body, saved.body);
+      expect(recovered.utf8Bom, isFalse);
     });
 
     test('纯数字技能名沿用文件头拼写', () {
@@ -399,6 +430,74 @@ void main() {
       cold.restoreFromDisk();
       expect(cold.skillStore.skills, isEmpty);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('从技能详情导出冷启动后的停用技能，保留原始 UTF-8 文件', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('orionekox/file_picker');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const original =
+          '---\r\n# 自定义技能\r\nname: field-notes\r\n'
+          'description: >-\r\n  记录\r\n  野外观测\r\n'
+          'metadata:\r\n  version: "01.00"\r\n  tags: [snow, coast]\r\n'
+          'x-extra: {colors: [白, 黑]}\r\n---\r\n\r\n# 观测 🌊\r\n末行';
+      final originalBytes = OxWorkspaceDocuments.encode(original, bom: true);
+      final saves = <List<int>>[];
+      var confirm = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'openWorkspaceText') {
+          return {'name': 'SKILL.md', 'bytes': originalBytes};
+        }
+        expect(call.method, 'saveWorkspaceText');
+        final args = call.arguments as Map;
+        expect(args['name'], 'SKILL.md');
+        saves.add((args['bytes'] as List<int>).toList());
+        return confirm;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text));
+        await tester.pumpAndSettle();
+      }
+
+      await pump(tester, SkillsManagePage(providers: providers));
+      await tap('导入 SKILL.md');
+      expect(find.text('导出 SKILL.md'), findsNothing);
+      await tap('确认添加');
+      await tester.tap(find.byType(OxSwitch));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+      disk.saveSync({
+        ...disk.loadSync(),
+        'onboardingCompleted': true,
+        'defaultStartupRoot': 'settings',
+      });
+      final cold = OxAppProviders(persistence: disk);
+      addTearDown(cold.dispose);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(540, 1100);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(OxApp(persistence: disk, providers: cold));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('工具与 MCP'));
+      await tester.pumpAndSettle();
+      await tap('工具与 MCP');
+      await tap('MCP 与技能');
+      await tap('Skills 技能包');
+      final before = cold.skillStore.skills.single;
+      expect(before.enabled, isFalse);
+      await tap('field-notes');
+      await tap('导出 SKILL.md');
+      expect(saves, [originalBytes]);
+      expect(find.text('已导出 SKILL.md'), findsNothing);
+      confirm = true;
+      await tap('field-notes');
+      await tap('导出 SKILL.md');
+      expect(saves, [originalBytes, originalBytes]);
+      expect(find.text('已导出 SKILL.md'), findsOneWidget);
+      expect(cold.skillStore.skills.single, same(before));
     });
 
     testWidgets('窄屏与 2 倍字号不溢出', (tester) async {

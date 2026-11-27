@@ -78,9 +78,28 @@ abstract final class OxSkillDocument {
       version: OxWorkspaceDocuments.isTextContent(versionText)
           ? versionText
           : '',
+      frontmatter: text.substring(0, fences.current.end),
+      utf8Bom: file.utf8Bom,
       body: text.substring(fences.current.end),
     );
     if (!entry.hasBody) throw const FormatException('请在 YAML 文件头之后填写技能正文');
     return entry;
+  }
+
+  static String exportText(OxSkillEntry skill) {
+    if (!skill.hasBody) throw const FormatException('此技能记录没有可导出的正文');
+    if (skill.frontmatter.isNotEmpty) return skill.frontmatter + skill.body;
+    // 早期版本只保存了解析后的字段。JSON 字符串也是合法的 YAML 双引号标量。
+    return [
+      '---',
+      'name: ${jsonEncode(skill.name)}',
+      'description: ${jsonEncode(skill.description)}',
+      if (skill.version.isNotEmpty) ...[
+        'metadata:',
+        '  version: ${jsonEncode(skill.version)}',
+      ],
+      '---',
+      skill.body,
+    ].join('\n');
   }
 }

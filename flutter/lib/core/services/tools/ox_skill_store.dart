@@ -24,6 +24,8 @@ class OxSkillEntry {
     this.version = '',
     this.description = '',
     this.body = '',
+    this.frontmatter = '',
+    this.utf8Bom = false,
     this.enabled = true,
   });
 
@@ -40,6 +42,10 @@ class OxSkillEntry {
 
   /// SKILL.md 中 YAML 文件头之后的 Markdown 正文。
   final String body;
+
+  /// 原文件头，包括两个分隔行、注释和自定义字段。
+  final String frontmatter;
+  final bool utf8Bom;
 
   static final _text = RegExp(r'\S');
   bool get hasBody => _text.hasMatch(body);
@@ -70,6 +76,13 @@ class OxSkillEntry {
       version: version ?? this.version,
       description: description ?? this.description,
       body: body ?? this.body,
+      frontmatter:
+          (name == null || name == this.name) &&
+              (version == null || version == this.version) &&
+              (description == null || description == this.description)
+          ? frontmatter
+          : '',
+      utf8Bom: utf8Bom,
       enabled: enabled ?? this.enabled,
     );
   }
@@ -80,6 +93,8 @@ class OxSkillEntry {
     'version': version,
     'description': description,
     if (body.isNotEmpty) 'body': body,
+    if (frontmatter.isNotEmpty) 'frontmatter': frontmatter,
+    if (utf8Bom) 'utf8Bom': true,
     'enabled': enabled,
   };
 
@@ -90,6 +105,10 @@ class OxSkillEntry {
       version: json['version']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       body: json['body'] is String ? json['body'] as String : '',
+      frontmatter: json['frontmatter'] is String
+          ? json['frontmatter'] as String
+          : '',
+      utf8Bom: json['utf8Bom'] == true,
       enabled: json['enabled'] != false,
     );
   }
