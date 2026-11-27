@@ -2,14 +2,15 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'workflow_policy_sheet.dart';
-
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
+
+import 'workflow_policy_sheet.dart';
 
 class AutomationRulesPage extends StatelessWidget {
   const AutomationRulesPage({super.key, required this.runtime, this.openChat});
@@ -51,7 +52,7 @@ class AutomationRulesPage extends StatelessWidget {
     var session = original == null ? chat.activeSessionId : original.session;
     if (!choices.any((s) => s.id == session)) session = null;
     var trigger = original?.trigger ?? OxWorkflowTrigger.manual;
-    var minutes = original?.minutes ?? 0;
+    final initialMinutes = original?.minutes ?? 0;
     var enabled = original?.enabled ?? true;
     String? error;
     await OxSheet.show<void>(
@@ -61,25 +62,20 @@ class AutomationRulesPage extends StatelessWidget {
         create: () => [
           TextEditingController(text: original?.name),
           TextEditingController(text: original?.prompt),
+          TextEditingController(
+            text: trigger == OxWorkflowTrigger.daily
+                ? '${(initialMinutes ~/ 60).toString().padLeft(2, '0')}:${(initialMinutes % 60).toString().padLeft(2, '0')}'
+                : '09:00',
+          ),
+          TextEditingController(
+            text: trigger == OxWorkflowTrigger.interval
+                ? initialMinutes.toString()
+                : '30',
+          ),
         ],
         builder: (_, ctrls) => StatefulBuilder(
           builder: (ctx, update) {
             final sp = OxThemeScope.of(ctx).spacing;
-            final times = <(OxWorkflowTrigger, int), String>{
-              (OxWorkflowTrigger.manual, 0): '手动触发',
-              (OxWorkflowTrigger.startup, 0): '启动应用时',
-              (OxWorkflowTrigger.daily, 540): '每日 09:00',
-              (OxWorkflowTrigger.daily, 1260): '每日 21:00',
-              (OxWorkflowTrigger.interval, 30): '每 30 分钟',
-              (OxWorkflowTrigger.interval, 60): '每小时',
-              (OxWorkflowTrigger.interval, 360): '每 6 小时',
-            };
-            if (original != null) {
-              times.putIfAbsent((
-                original.trigger,
-                original.minutes,
-              ), () => original.schedule);
-            }
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -109,19 +105,46 @@ class AutomationRulesPage extends StatelessWidget {
                 ),
                 SizedBox(height: sp.md),
                 Text('触发时机', style: OxThemeScope.of(ctx).typography.label),
-                OxChoiceChipGroup<(OxWorkflowTrigger, int)>(
+                OxChoiceChipGroup<OxWorkflowTrigger>(
                   compact: true,
                   scrollable: false,
-                  items: [
-                    for (final entry in times.entries)
-                      OxSegmentItem(value: entry.key, label: entry.value),
+                  items: const [
+                    OxSegmentItem(value: OxWorkflowTrigger.manual, label: '手动'),
+                    OxSegmentItem(
+                      value: OxWorkflowTrigger.startup,
+                      label: '启动时',
+                    ),
+                    OxSegmentItem(value: OxWorkflowTrigger.daily, label: '每天'),
+                    OxSegmentItem(
+                      value: OxWorkflowTrigger.interval,
+                      label: '间隔',
+                    ),
                   ],
-                  selectedValue: (trigger, minutes),
-                  onChanged: (v) => update(() {
-                    trigger = v.$1;
-                    minutes = v.$2;
+                  selectedValue: trigger,
+                  onChanged: (value) => update(() {
+                    trigger = value;
+                    error = null;
                   }),
                 ),
+                if (trigger == OxWorkflowTrigger.daily ||
+                    trigger == OxWorkflowTrigger.interval) ...[
+                  SizedBox(height: sp.sm),
+                  if (trigger == OxWorkflowTrigger.daily)
+                    OxTextField(
+                      label: '本地时间',
+                      hint: '09:00',
+                      key: const ValueKey('daily-time'),
+                      controller: ctrls[2],
+                      keyboardType: TextInputType.datetime,
+                    )
+                  else
+                    OxTextField(
+                      label: '间隔分钟数',
+                      key: const ValueKey('interval-minutes'),
+                      controller: ctrls[3],
+                      keyboardType: TextInputType.number,
+                    ),
+                ],
                 if (trigger != OxWorkflowTrigger.manual)
                   OxListTile(
                     title: '启用自动触发',
@@ -159,6 +182,25 @@ class AutomationRulesPage extends StatelessWidget {
                       return;
                     }
                     try {
+                      var minutes = 0;
+                      if (trigger == OxWorkflowTrigger.daily) {
+                        final clock = RegExp(r'^([01]?\d|2[0-3])[:：]([0-5]\d)$')
+                            .firstMatch(ctrls[2].text.trim());
+                        if (clock == null) {
+                          update(() => error = '请输入 00:00 至 23:59 的时间。');
+                          return;
+                        }
+                        minutes =
+                            int.parse(clock.group(1)!) * 60 +
+                            int.parse(clock.group(2)!);
+                      } else if (trigger == OxWorkflowTrigger.interval) {
+                        final value = int.tryParse(ctrls[3].text.trim());
+                        if (value == null || value < 1) {
+                          update(() => error = '请输入至少 1 分钟的整数。');
+                          return;
+                        }
+                        minutes = value;
+                      }
                       runtime.save(
                         original: original,
                         name: ctrls[0].text,
@@ -277,6 +319,175 @@ class AutomationRulesPage extends StatelessWidget {
     );
   }
 
+  Future<void> _ruleActions(BuildContext context, OxWorkflowRule rule) async {
+    final action = await OxSheet.show<String>(
+      context,
+      title: rule.name.isEmpty ? '规则操作' : rule.name,
+      trigger: context,
+      child: Builder(
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OxListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: '编辑规则',
+              onTap: () => Navigator.pop(sheet, 'edit'),
+            ),
+            OxListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: '删除规则',
+              destructive: true,
+              showDivider: false,
+              onTap: () => Navigator.pop(sheet, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || action == null) return;
+    if (action == 'edit') {
+      await _edit(context, rule);
+      return;
+    }
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '删除规则',
+      message: '删除「${rule.name}」？',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (confirmed && context.mounted) {
+      _action(context, () => runtime.remove(rule));
+    }
+  }
+
+  Widget _ruleCard(
+    BuildContext context,
+    OxWorkflowRule rule,
+    OxWorkflowRun? active,
+    OxWorkflowStatus? last,
+  ) {
+    final theme = OxThemeScope.of(context);
+    final sp = theme.spacing;
+    final schedule = rule.enabled || rule.trigger == OxWorkflowTrigger.manual
+        ? rule.schedule
+        : '${rule.schedule} · 已暂停';
+    final status = active?.status ?? last;
+    final statusLabel = status == null
+        ? ''
+        : (active != null ? status.label : '上次运行 · ${status.label}');
+    final statusTone = switch (status) {
+      OxWorkflowStatus.succeeded => OxBadgeTone.success,
+      OxWorkflowStatus.failed => OxBadgeTone.danger,
+      OxWorkflowStatus.approval ||
+      OxWorkflowStatus.interrupted => OxBadgeTone.warning,
+      OxWorkflowStatus.running || OxWorkflowStatus.queued => OxBadgeTone.accent,
+      _ => OxBadgeTone.neutral,
+    };
+    return OxCard(
+      key: ValueKey(rule.id),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      rule.name.isEmpty ? '旧版规则' : rule.name,
+                      style: theme.typography.cardTitle,
+                    ),
+                    SizedBox(height: sp.xs),
+                    Text(
+                      _owner(rule.agent, rule.session),
+                      style: theme.typography.bodyMuted,
+                    ),
+                  ],
+                ),
+              ),
+              Builder(
+                builder: (anchor) => OxIconButton(
+                  icon: Icons.more_horiz,
+                  semanticLabel: '规则操作',
+                  tooltip: '规则操作',
+                  onPressed: () => _ruleActions(anchor, rule),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: sp.md),
+          Text(
+            rule.prompt,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: theme.typography.body,
+          ),
+          SizedBox(height: sp.md),
+          Wrap(
+            spacing: sp.sm,
+            runSpacing: sp.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(schedule, style: theme.typography.bodyMuted),
+              Semantics(
+                liveRegion: true,
+                child: AnimatedSwitcher(
+                  duration: OxMotionScope.of(context)
+                      .scale(OxMotionSpec.microDuration),
+                  child: status == null
+                      ? const SizedBox.shrink()
+                      : OxBadge(
+                          key: ValueKey(statusLabel),
+                          label: statusLabel,
+                          tone: statusTone,
+                        ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: sp.sm),
+          Wrap(
+            spacing: sp.sm,
+            runSpacing: sp.xs,
+            children: [
+              if (active != null)
+                OxButton(
+                  label: '取消运行',
+                  icon: Icons.stop_rounded,
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: () =>
+                      _action(context, () => runtime.cancel(active.id)),
+                )
+              else
+                OxButton(
+                  label: rule.session == null ? '绑定会话' : '立即运行',
+                  icon: rule.session == null
+                      ? Icons.link_rounded
+                      : Icons.play_arrow_rounded,
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: () => rule.session == null
+                      ? _edit(context, rule)
+                      : _action(context, () => runtime.start(rule.id)),
+                ),
+              OxButton(
+                label: '运行记录',
+                icon: Icons.history_rounded,
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () => _history(context, rule),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   String _time(int? ms) => ms == null
       ? '时间未记录'
       : DateTime.fromMillisecondsSinceEpoch(ms)
@@ -291,12 +502,13 @@ class AutomationRulesPage extends StatelessWidget {
     builder: (ctx, _) {
       final rules = runtime.store.rules();
       final open = {for (final run in runtime.store.openRuns()) run.rule: run};
-      final sp = OxThemeScope.of(ctx).spacing;
+      final latest = runtime.store.latestStatuses();
       return OxPageScaffold(
         title: '自动化规则',
         trailing: OxButton(
           label: '新建',
           icon: Icons.add_rounded,
+          tone: OxButtonTone.ghost,
           size: OxButtonSize.compact,
           onPressed: () => _edit(ctx),
         ),
@@ -312,7 +524,7 @@ class AutomationRulesPage extends StatelessWidget {
                   ? (Platform.isAndroid
                         ? '已启用 · Android 在到期后按系统调度运行'
                         : '已启用 · 应用运行期间按时执行')
-                  : '自动运行已关闭，可手动运行规则。',
+                  : '已关闭',
               showDivider: false,
               showChevron: true,
               onTap: () => showWorkflowPolicy(ctx, runtime),
@@ -335,85 +547,7 @@ class AutomationRulesPage extends StatelessWidget {
             ),
           if (rules.isEmpty) const OxCard(child: Text('暂无自动化规则')),
           for (final rule in rules)
-            OxCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    rule.name.isEmpty ? '旧版规则' : rule.name,
-                    style: OxThemeScope.of(ctx).typography.label,
-                  ),
-                  Text(_owner(rule.agent, rule.session)),
-                  Text(
-                    '${rule.schedule}${!rule.enabled && rule.trigger != OxWorkflowTrigger.manual ? ' · 已暂停' : ''}',
-                  ),
-                  if (rule.nextMs != null &&
-                      rule.enabled &&
-                      runtime.automation.policy.enabled &&
-                      runtime.automation.policy.allowChat &&
-                      rule.session != null)
-                    Text('下次 ${_time(rule.nextMs)}'),
-                  SizedBox(height: sp.sm),
-                  Text(
-                    rule.prompt,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (open[rule.id] case final run?) Text(run.status.label),
-                  SizedBox(height: sp.sm),
-                  Wrap(
-                    spacing: sp.xs,
-                    runSpacing: sp.xs,
-                    children: [
-                      if (open[rule.id] case final run?)
-                        OxButton(
-                          label: '取消运行',
-                          size: OxButtonSize.compact,
-                          onPressed: () =>
-                              _action(ctx, () => runtime.cancel(run.id)),
-                        )
-                      else
-                        OxButton(
-                          label: rule.session == null ? '绑定会话' : '立即运行',
-                          size: OxButtonSize.compact,
-                          onPressed: () => rule.session == null
-                              ? _edit(ctx, rule)
-                              : _action(ctx, () => runtime.start(rule.id)),
-                        ),
-                      OxButton(
-                        label: '运行记录',
-                        tone: OxButtonTone.secondary,
-                        size: OxButtonSize.compact,
-                        onPressed: () => _history(ctx, rule),
-                      ),
-                      OxButton(
-                        label: '编辑',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () => _edit(ctx, rule),
-                      ),
-                      OxButton(
-                        label: '删除',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () async {
-                          final ok = await OxDialog.confirm(
-                            ctx,
-                            title: '删除规则',
-                            message: '删除「${rule.name}」并移出规则列表？',
-                            confirmLabel: '删除',
-                            destructive: true,
-                          );
-                          if (ok && ctx.mounted) {
-                            _action(ctx, () => runtime.remove(rule));
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+            _ruleCard(ctx, rule, open[rule.id], latest[rule.id]),
         ],
       );
     },

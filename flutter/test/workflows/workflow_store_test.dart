@@ -5,6 +5,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 void main() {
+  test('间隔超出可表示的日期时保留原规则', () {
+    final db = OxWorkflowStore.open(null);
+    addTearDown(db.close);
+    final initial = db.save(
+      name: '章节',
+      agent: 'a',
+      session: 's',
+      prompt: '列出章节',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: 75,
+    );
+    expect(
+      () => db.save(
+        original: initial,
+        name: '章节',
+        agent: 'a',
+        session: 's',
+        prompt: '列出章节',
+        trigger: OxWorkflowTrigger.interval,
+        minutes: 9000000000000000000,
+      ),
+      throwsFormatException,
+    );
+    expect(db.rules().single.minutes, 75);
+  });
   test('两次连接共享同一运行，迟到的结果或过期表单不能修改终态', () {
     final dir = Directory.systemTemp.createTempSync('ox_workflow_');
     addTearDown(() => dir.deleteSync(recursive: true));

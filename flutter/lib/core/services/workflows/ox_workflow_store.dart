@@ -212,6 +212,21 @@ class OxWorkflowStore {
       .map(OxWorkflowRun._)
       .toList();
 
+  /// 列表仅取每条规则最近一次的终态，正文在用户打开历史时读取。
+  Map<String, OxWorkflowStatus> latestStatuses() => {
+    for (final row in _db.select('''
+      SELECT r.rule, r.status FROM workflow_run r
+      JOIN (
+        SELECT rule, MAX(rowid) AS last_row FROM workflow_run
+        WHERE status NOT IN $_open GROUP BY rule
+      ) last ON r.rowid = last.last_row
+      JOIN workflow_rule w ON w.id = r.rule AND w.deleted = 0
+    '''))
+      row['rule'] as String: OxWorkflowStatus.values.byName(
+        row['status'] as String,
+      ),
+  };
+
   List<OxWorkflowRun> openRuns() => _db
       .select(
         'SELECT * FROM workflow_run WHERE status IN $_open ORDER BY rowid',
@@ -221,6 +236,11 @@ class OxWorkflowStore {
 
   static int? nextTime(OxWorkflowTrigger trigger, int minutes, DateTime from) {
     if (trigger == OxWorkflowTrigger.interval) {
+      // DateTime 支持的最大毫秒时间戳；先检查可表示范围再构造 Duration。
+      const maxTimestamp = 8640000000000000;
+      if (minutes > (maxTimestamp - from.millisecondsSinceEpoch) ~/ 60000) {
+        throw const FormatException('下次运行超出支持的日期范围。');
+      }
       return from.add(Duration(minutes: minutes)).millisecondsSinceEpoch;
     }
     if (trigger != OxWorkflowTrigger.daily) return null;
