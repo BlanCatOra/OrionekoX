@@ -820,6 +820,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxChatStreamService? streamService,
     OxHarnessService? harnessService,
     bool seedInitialDemo = true,
+    bool resumeHarness = true,
   }) : _appProviders = appProviders,
        _persistence = persistence ?? appProviders?.persistence,
        _streamService = streamService ?? OxChatStreamService(),
@@ -844,9 +845,14 @@ class OxChatRuntimeController extends ChangeNotifier {
       activeSessionId = defaultId;
     }
     _syncSelectionToAppProviders(restoring: true);
-    _resumeSavedHarnessTurn();
+    if (resumeHarness) _resumeSavedHarnessTurn();
   }
 
+  void Function(String agent)? onHumanTurnAccepted;
+  bool get hasSavedHarnessTurn => _harnessReplay != null;
+  void resumeRetainedHarnessTurn() {
+    if (_activeOperationToken == null && hasSavedHarnessTurn) _resumeSavedHarnessTurn();
+  }
   static const int _maxDraftChars = 8000;
 
   /// 单轮对话中允许连续执行工具调用的最大轮次（与原生 OxAgentRuntime 对齐）。
@@ -2231,6 +2237,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return false;
     }
+    if (retry == null) onHumanTurnAccepted?.call(originAgentId);
     notifyListeners();
 
     // 输入快照：后续所有异步步骤只读这份副本。准备期间用户继续编辑、
@@ -3433,6 +3440,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       return;
     }
+    if (retryUser == null && inputSource != OxChatInputSource.workflow) onHumanTurnAccepted?.call(originSession.agentId);
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
 

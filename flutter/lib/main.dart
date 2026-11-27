@@ -15,12 +15,47 @@ import 'core/services/memory/ox_dreaming_scheduler.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/widgets/ox_motion.dart';
 import 'features/home_shell/variant_switcher.dart';
+import 'features/chat/chat_runtime_state.dart';
+import 'features/integrations/workflow_runtime.dart';
+import 'core/services/workflows/ox_workflow_store.dart';
 import 'features/onboarding/first_setup_page.dart';
 
 @pragma('vm:entry-point')
 Future<void> dreamingWorker() async {
   WidgetsFlutterBinding.ensureInitialized();
   await oxRunDreamingWorker();
+}
+
+@pragma('vm:entry-point')
+Future<void> workflowWorker() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('orionekox/workflows');
+  final path = await channel.invokeMethod<String>('files');
+  if (path == null) throw StateError('无法定位工作流存储。');
+  final persistence = await OxPersistenceService.create(overrideFilePath: path);
+  final providers = OxAppProviders(persistence: persistence)
+    ..restoreFromDisk()
+    ..ensureBuiltinTools();
+  final chat = OxChatRuntimeController(
+    appProviders: providers,
+    seedInitialDemo: false,
+    resumeHarness: false,
+  );
+  final workflows = OxWorkflowRuntime(OxWorkflowStore.open(path), chat);
+  await workflows.initialize(headless: true, readLegacy: () async => null);
+  var visible = false;
+  await workflows.automation.attach(
+    foreground: false,
+    display: () {
+      if (visible) return;
+      visible = true;
+      runApp(OxApp(
+        persistence: persistence,
+        providers: providers,
+        workflows: workflows,
+      ));
+    },
+  );
 }
 
 Future<void> main() async {
@@ -46,6 +81,7 @@ class OxApp extends StatefulWidget {
     this.persistence,
     this.providers,
     this.router,
+    this.workflows,
   });
 
   static const String startMode =
@@ -54,6 +90,7 @@ class OxApp extends StatefulWidget {
   final OxPersistenceService? persistence;
   final OxAppProviders? providers;
   final OxRouter? router;
+  final OxWorkflowRuntime? workflows;
 
   @override
   State<OxApp> createState() => _OxAppState();
@@ -77,7 +114,7 @@ class _OxAppState extends State<OxApp> {
         (OxPersistenceService()..discardInterruptedWriteSync());
     _providers = widget.providers ?? OxAppProviders(persistence: _persistence);
     final fresh = _providers.persistence?.hasInstallationData == false;
-    _providers.restoreFromDisk();
+    if (widget.workflows == null) _providers.restoreFromDisk();
     if (fresh &&
         !_providers.onboardingCompleted &&
         !_providers.hasConfiguredProvider) {
@@ -168,7 +205,11 @@ class _OxAppState extends State<OxApp> {
                   ? const HomeVariantSwitcher()
                   : _providers.firstSetupPending && _router.lastDeepLink == null
                   ? FirstSetupPage(providers: _providers)
-                  : OxShell(router: _router, providers: _providers),
+                  : OxShell(
+                      router: _router,
+                      providers: _providers,
+                      workflows: widget.workflows,
+                    ),
             ),
           ),
         );

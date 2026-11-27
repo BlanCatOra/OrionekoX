@@ -1,4 +1,9 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+
+import 'workflow_policy_sheet.dart';
+
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
@@ -181,19 +186,22 @@ class AutomationRulesPage extends StatelessWidget {
     );
   }
 
-  Future<void> _history(BuildContext context, OxWorkflowRule rule) =>
-      OxSheet.show<void>(
-        context,
-        title: '运行记录 · ${rule.name}',
-        child: ListenableBuilder(
+  Future<void> _history(BuildContext context, [OxWorkflowRule? rule]) {
+    var limit = 20;
+    return OxSheet.show<void>(
+      context,
+      title: rule == null ? '全部运行记录' : '运行记录 · ${rule.name}',
+      child: StatefulBuilder(
+        builder: (ctx, update) => ListenableBuilder(
           listenable: runtime,
           builder: (ctx, _) {
-            final runs = runtime.store.history(rule.id);
+            final page = runtime.store.history(rule?.id, limit: limit + 1);
+            final runs = page.take(limit).toList();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (runs.isEmpty) const Text('尚无运行记录。'),
-                if (rule.legacyPreview.isNotEmpty)
+                if (rule != null && rule.legacyPreview.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: SelectableText('旧版最近一次结果预览\n${rule.legacyPreview}'),
@@ -204,7 +212,11 @@ class AutomationRulesPage extends StatelessWidget {
                     child: ExpansionTile(
                       key: PageStorageKey(run.id),
                       initiallyExpanded: run.id == runs.first.id,
-                      title: Text(run.status.label),
+                      title: Text(
+                        rule == null
+                            ? '${run.name} · ${run.status.label}'
+                            : run.status.label,
+                      ),
                       subtitle: Text(
                         _time(run.endedMs ?? run.startedMs ?? run.createdMs),
                       ),
@@ -217,8 +229,16 @@ class AutomationRulesPage extends StatelessWidget {
                               ? '旧版会话未记录'
                               : _owner(run.agent, run.session),
                         ),
+                        Text(switch (run.trigger) {
+                          'manual' => '手动运行',
+                          'startup' => '启动触发',
+                          'daily' => '每日定时',
+                          'interval' => '间隔定时',
+                          _ => '旧版记录',
+                        }),
                         if (run.prompt != null) SelectableText(run.prompt!),
                         if (run.detail.isNotEmpty) SelectableText(run.detail),
+                        if (run.notice.isNotEmpty) Text(run.notice),
                         if (run.result != null && run.result!.isNotEmpty)
                           SelectableText(run.result!),
                         if (run.status == OxWorkflowStatus.approval)
@@ -243,11 +263,19 @@ class AutomationRulesPage extends StatelessWidget {
                       ],
                     ),
                   ),
+                if (page.length > limit)
+                  OxButton(
+                    label: '更早的运行记录',
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => update(() => limit += 20),
+                  ),
               ],
             );
           },
         ),
-      );
+      ),
+    );
+  }
 
   String _time(int? ms) => ms == null
       ? '时间未记录'
@@ -274,6 +302,37 @@ class AutomationRulesPage extends StatelessWidget {
         ),
         children: [
           if (runtime.storageError case final String error) Text(error),
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '自动运行设置',
+              subtitle:
+                  runtime.automation.policy.enabled &&
+                      runtime.automation.policy.allowChat
+                  ? (Platform.isAndroid
+                        ? '已启用 · Android 在到期后按系统调度运行'
+                        : '已启用 · 应用运行期间按时执行')
+                  : '自动运行已关闭，可手动运行规则。',
+              showDivider: false,
+              showChevron: true,
+              onTap: () => showWorkflowPolicy(ctx, runtime),
+            ),
+          ),
+          if (runtime.automation.scheduleError case final String error)
+            OxListTile(
+              title: error,
+              trailing: OxButton(
+                label: '重试调度',
+                onPressed: () => runtime.automation.rearm(force: true),
+              ),
+            ),
+
+          if (runtime.store.hasHistory)
+            OxListTile(
+              title: '全部运行记录',
+              showChevron: true,
+              onTap: () => _history(ctx),
+            ),
           if (rules.isEmpty) const OxCard(child: Text('暂无自动化规则')),
           for (final rule in rules)
             OxCard(
@@ -288,6 +347,12 @@ class AutomationRulesPage extends StatelessWidget {
                   Text(
                     '${rule.schedule}${!rule.enabled && rule.trigger != OxWorkflowTrigger.manual ? ' · 已暂停' : ''}',
                   ),
+                  if (rule.nextMs != null &&
+                      rule.enabled &&
+                      runtime.automation.policy.enabled &&
+                      runtime.automation.policy.allowChat &&
+                      rule.session != null)
+                    Text('下次 ${_time(rule.nextMs)}'),
                   SizedBox(height: sp.sm),
                   Text(
                     rule.prompt,

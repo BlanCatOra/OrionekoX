@@ -1,0 +1,307 @@
+package io.github.blancatora.orionekox.runtime
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import android.util.Log
+import io.flutter.FlutterInjector
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodChannel
+import io.github.blancatora.orionekox.MainActivity
+import io.github.blancatora.orionekox.R
+import java.io.File
+import java.util.UUID
+
+/** 单次作业执行最近到期的规则。用户打开应用时接管同一 Dart 引擎与会话运行器。 */
+class OxWorkflowJob : JobService() {
+    companion object {
+        private const val JOB = 41602
+        private const val PORT = "orionekox/workflows"
+        private const val NOTICE = "ox_workflow_results"
+        private const val OPEN = "io.github.blancatora.orionekox.OPEN_WORKFLOW"
+        private val main = Handler(Looper.getMainLooper())
+        private var owner: EnginePort? = null
+        private var service: OxWorkflowJob? = null
+
+        fun adoptEngine(): FlutterEngine? = owner?.takeIf { it.cold }?.engine
+
+        fun attach(context: Context, engine: FlutterEngine, intent: Intent?) {
+            val port = owner?.takeIf { it.engine === engine }
+                ?: EnginePort(context.applicationContext, engine, false)
+            owner = port
+            port.attached = true
+            receive(context, intent)
+            if (port.ready && port.cold) port.channel.invokeMethod("showUi", null)
+        }
+
+        fun detach(engine: FlutterEngine) {
+            val port = owner?.takeIf { it.engine === engine } ?: return
+            port.attached = false
+            // 真正销毁 Activity 时由 FlutterActivity 销毁引擎，持久回执在下次唤醒时核对。
+            service?.finish(true)
+            port.release(destroy = false)
+            owner = null
+        }
+
+        fun receive(context: Context, intent: Intent?) {
+            if (intent?.action != OPEN) return
+            val run = intent.getStringExtra("run") ?: return
+            val nonce = intent.getStringExtra("nonce") ?: return
+            val prefs = context.getSharedPreferences(NOTICE, Context.MODE_PRIVATE)
+            if (prefs.getString("notice.$run", null) != nonce) return
+            prefs.edit().remove("notice.$run").putString("open", run).apply()
+            owner?.deliverOpen()
+        }
+
+        private fun schedule(context: Context, due: Long?) {
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            val pending = scheduler.getPendingJob(JOB)
+            if (due == null) {
+                scheduler.cancel(JOB)
+                return
+            }
+            if (pending?.extras?.getLong("due", -1L) == due) return
+            val wait = (due - System.currentTimeMillis()).coerceAtLeast(0L)
+            val extras = PersistableBundle().apply {
+                putLong("due", due)
+                putString("alarm", UUID.randomUUID().toString())
+            }
+            val job = JobInfo.Builder(JOB, ComponentName(context, OxWorkflowJob::class.java))
+                .setPersisted(true).setMinimumLatency(wait).setOverrideDeadline(wait + 60_000L)
+                .setExtras(extras).build()
+            if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) {
+                throw IllegalStateException("系统没有接受工作流调度。")
+            }
+        }
+
+        private class EnginePort(val context: Context, val engine: FlutterEngine, val cold: Boolean) {
+            val channel = MethodChannel(engine.dartExecutor.binaryMessenger, PORT)
+            var attached = false
+            var ready = false
+            private val vault = if (cold) OxVaultRuntime() else null
+            private val prefs = context.getSharedPreferences(NOTICE, Context.MODE_PRIVATE)
+
+            init {
+                if (vault != null) {
+                    MethodChannel(engine.dartExecutor.binaryMessenger, OxVaultRuntime.CHANNEL)
+                        .setMethodCallHandler(vault::handle)
+                }
+                channel.setMethodCallHandler { call, result ->
+                    try {
+                        when (call.method) {
+                            "files" -> result.success(File(context.filesDir, "orionekox_state.json").absolutePath)
+                            "legacyPolicy" -> result.success(legacyPolicy())
+                            "ready" -> {
+                                ready = true
+                                result.success(null)
+                                main.post {
+                                    if (owner !== this) return@post
+                                    if (cold && attached) channel.invokeMethod("showUi", null)
+                                    deliverOpen()
+                                    service?.dispatch()
+                                }
+                            }
+                            "schedule" -> {
+                                val due = (call.arguments as? Number)?.toLong()
+                                val edit = prefs.edit()
+                                if (due == null) edit.remove("next_due") else edit.putLong("next_due", due)
+                                edit.apply()
+                                val job = service
+                                if (job == null) schedule(context, due) else job.receivedNext = true
+                                result.success(null)
+                            }
+                            "notice" -> result.success(
+                                notifyRun(call.argument<String>("run").orEmpty(), call.argument<String>("status").orEmpty())
+                            )
+                            else -> result.notImplemented()
+                        }
+                    } catch (e: RuntimeException) {
+                        result.error("workflow", e.message ?: "系统工作流服务不可用。", null)
+                    }
+                }
+            }
+
+            private fun legacyPolicy(): Map<String, *> {
+                val values = context.getSharedPreferences("orioneko_config", Context.MODE_PRIVATE).all
+                return values.filterKeys { it.startsWith("ox.autowake.") }
+                    .mapKeys { it.key.removePrefix("ox.autowake.") }
+                    .filter { (key, value) ->
+                        when (key) {
+                            "enabled", "allow_chat" -> value is Boolean
+                            "quiet_start", "quiet_end", "daily_cap", "min_interval_h", "unanswered_limit" -> value is Int
+                            else -> (key.startsWith("sent.") && value is String) ||
+                                (key.startsWith("unanswered.") && value is Int)
+                        }
+                    }
+            }
+
+            fun deliverOpen() {
+                if (!attached || !ready) return
+                val run = prefs.getString("open", null) ?: return
+                channel.invokeMethod("openRun", run, object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        if (result == true && prefs.getString("open", null) == run) {
+                            prefs.edit().remove("open").apply()
+                        }
+                    }
+                    override fun error(code: String, message: String?, details: Any?) = Unit
+                    override fun notImplemented() = Unit
+                })
+            }
+
+            private fun notifyRun(run: String, status: String): String {
+                if (!run.matches(Regex("[0-9a-f]{32}"))) return "无有效运行记录"
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) return "未获系统通知权限"
+                if (!manager.areNotificationsEnabled()) return "系统通知已关闭"
+                val builder = if (Build.VERSION.SDK_INT >= 26) {
+                    manager.createNotificationChannel(NotificationChannel(NOTICE, "工作流", NotificationManager.IMPORTANCE_LOW))
+                    if (manager.getNotificationChannel(NOTICE).importance == NotificationManager.IMPORTANCE_NONE) return "工作流通知渠道已关闭"
+                    Notification.Builder(context, NOTICE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+                val nonce = UUID.randomUUID().toString()
+                val intent = Intent(context, MainActivity::class.java).setAction(OPEN)
+                    .setData(android.net.Uri.fromParts("ox-workflow", run, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("run", run).putExtra("nonce", nonce)
+                val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                prefs.edit().putString("notice.$run", nonce).apply()
+                manager.notify(run, 1, builder.setSmallIcon(R.drawable.ic_notification).setAutoCancel(true)
+                    .setContentTitle("工作流 · $status").setContentText("查看所属会话").setContentIntent(target).build())
+                return "已发送系统通知"
+            }
+
+            fun release(destroy: Boolean) {
+                channel.setMethodCallHandler(null)
+                vault?.release()
+                if (destroy) engine.destroy()
+            }
+        }
+    }
+
+    private var params: JobParameters? = null
+    private var tag = ""
+    private var dispatched = false
+    private var receivedNext = false
+    private val startupTimeout = Runnable { if (params != null && !dispatched) finish(true) }
+
+    override fun onStartJob(parameters: JobParameters): Boolean {
+        params = parameters
+        service = this
+        tag = UUID.randomUUID().toString()
+        dispatched = false
+        receivedNext = false
+        // 返回系统主线程后初始化 Flutter，同次派发在 ready 后才开始消费。
+        main.postDelayed(startupTimeout, 30_000L)
+        main.post {
+            if (params !== parameters) return@post
+            try {
+                if (owner == null) {
+                    val loader = FlutterInjector.instance().flutterLoader()
+                    loader.startInitialization(applicationContext)
+                    loader.ensureInitializationComplete(applicationContext, null)
+                    val engine = FlutterEngine(applicationContext)
+                    owner = EnginePort(applicationContext, engine, true)
+                    engine.dartExecutor.executeDartEntrypoint(
+                        DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "workflowWorker")
+                    )
+                }
+                dispatch()
+            } catch (error: RuntimeException) {
+                Log.e("OxWorkflowJob", "无法启动工作流引擎", error)
+                finish(true)
+            }
+        }
+        return true
+    }
+
+    private fun dispatch() {
+        val port = owner ?: return
+        if (params == null || !port.ready || dispatched) return
+        dispatched = true
+        main.removeCallbacks(startupTimeout)
+        val delivery = tag
+        port.channel.invokeMethod("runDue", delivery, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (tag == delivery) finish(result != true)
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                if (tag == delivery) finish(true)
+            }
+            override fun notImplemented() {
+                if (tag == delivery) finish(true)
+            }
+        })
+    }
+
+    private fun closeCold() {
+        val port = owner ?: return
+        if (port.cold && !port.attached) {
+            owner = null
+            port.release(destroy = true)
+        }
+    }
+
+    private fun finish(retry: Boolean) {
+        val parameters = params ?: return
+        params = null
+        if (service === this) service = null
+        main.removeCallbacks(startupTimeout)
+        jobFinished(parameters, retry)
+        if (!retry && receivedNext) main.post {
+            try {
+                val prefs = getSharedPreferences(NOTICE, Context.MODE_PRIVATE)
+                val due = if (prefs.contains("next_due")) prefs.getLong("next_due", 0L) else null
+                schedule(applicationContext, due)
+            } catch (e: RuntimeException) {
+                Log.w("OxWorkflowJob", "系统未登记下一次触发", e)
+            }
+        }
+        main.post { if (service == null) closeCold() }
+    }
+
+    override fun onStopJob(parameters: JobParameters): Boolean {
+        val original = params ?: return false
+        if (original.jobId != parameters.jobId ||
+            original.extras.getString("alarm") != parameters.extras.getString("alarm") ||
+            original.extras.getLong("due") != parameters.extras.getLong("due")
+        ) return false
+        params = null
+        if (service === this) service = null
+        main.removeCallbacks(startupTimeout)
+        val port = owner
+        if (port != null && dispatched) {
+            val stopped = tag
+            port.channel.invokeMethod("stopDue", stopped, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (service == null && tag == stopped) closeCold()
+                }
+                override fun error(code: String, message: String?, details: Any?) = success(null)
+                override fun notImplemented() = success(null)
+            })
+        } else {
+            closeCold()
+        }
+        return true
+    }
+}

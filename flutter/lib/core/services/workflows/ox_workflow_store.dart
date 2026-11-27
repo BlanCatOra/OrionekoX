@@ -4,12 +4,15 @@ import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
+part 'ox_workflow_schedule.dart';
+
 enum OxWorkflowTrigger { manual, startup, daily, interval }
 
 enum OxWorkflowStatus {
   queued('等待运行'),
   running('运行中'),
   approval('等待工具审批'),
+  skipped('已跳过'),
   succeeded('已完成'),
   failed('失败'),
   cancelled('已取消'),
@@ -65,8 +68,9 @@ class OxWorkflowRun {
       startedMs = row['started_ms'] as int?,
       endedMs = row['ended_ms'] as int?,
       result = row['result'] as String?,
-      detail = row['detail'] as String;
-  final String id, rule, name, agent, trigger, detail;
+      detail = row['detail'] as String,
+      notice = row['notice'] as String;
+  final String id, rule, name, agent, trigger, detail, notice;
   final String? session, prompt, result;
   final OxWorkflowStatus status;
   final int? createdMs, startedMs, endedMs;
@@ -80,11 +84,12 @@ class OxWorkflowStore {
     _db.execute('PRAGMA busy_timeout = 3000');
     _db.execute('PRAGMA foreign_keys = ON');
     _db.execute('PRAGMA journal_mode = WAL');
-    final version =
-        _db.select('PRAGMA user_version').single.values.first as int;
-    if (version > 1) throw StateError('工作流数据来自更新的版本。');
-    if (version == 0) {
-      _write(() {
+    if (_db.select('PRAGMA user_version').single.values.first == 3) return;
+    _write(() {
+      final version =
+          _db.select('PRAGMA user_version').single.values.first as int;
+      if (version > 3) throw StateError('工作流数据来自更新的版本。');
+      if (version == 0) {
         _db.execute('''
           CREATE TABLE IF NOT EXISTS workflow_rule(
             id TEXT PRIMARY KEY, name TEXT NOT NULL, agent TEXT NOT NULL, session TEXT,
@@ -100,10 +105,24 @@ class OxWorkflowStore {
           CREATE UNIQUE INDEX IF NOT EXISTS workflow_one_open ON workflow_run(rule)
             WHERE status IN ('queued','running','approval');
           CREATE INDEX IF NOT EXISTS workflow_history ON workflow_run(rule, created_ms);
-          PRAGMA user_version = 1;
+
         ''');
-      });
-    }
+      }
+      if (version < 2) {
+        _db.execute('''
+          CREATE TABLE IF NOT EXISTS workflow_schedule_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS workflow_sent(agent TEXT NOT NULL,ts INTEGER NOT NULL,receipt TEXT NOT NULL,PRIMARY KEY(agent,receipt));
+          CREATE TABLE IF NOT EXISTS workflow_unanswered(agent TEXT PRIMARY KEY,count INTEGER NOT NULL);
+
+        ''');
+      }
+      if (version < 3) {
+        _db.execute(
+          "ALTER TABLE workflow_run ADD COLUMN notice TEXT NOT NULL DEFAULT ''",
+        );
+        _db.execute('PRAGMA user_version=3');
+      }
+    });
   }
   factory OxWorkflowStore.open(String? statePath) {
     if (statePath == null) {
@@ -182,12 +201,17 @@ class OxWorkflowStore {
       .select('SELECT * FROM workflow_run WHERE id=?', [id])
       .map(OxWorkflowRun._)
       .firstOrNull;
-  List<OxWorkflowRun> history(String id) => _db
-      .select('SELECT * FROM workflow_run WHERE rule=? ORDER BY rowid DESC', [
-        id,
-      ])
+  bool get hasHistory =>
+      _db.select('SELECT 1 FROM workflow_run LIMIT 1').isNotEmpty;
+
+  List<OxWorkflowRun> history(String? id, {int limit = -1}) => _db
+      .select(
+        'SELECT * FROM workflow_run ${id == null ? '' : 'WHERE rule=?'} ORDER BY rowid DESC LIMIT ?',
+        [?id, limit],
+      )
       .map(OxWorkflowRun._)
       .toList();
+
   List<OxWorkflowRun> openRuns() => _db
       .select(
         'SELECT * FROM workflow_run WHERE status IN $_open ORDER BY rowid',
@@ -238,7 +262,7 @@ class OxWorkflowStore {
         original.enabled == enabled &&
         original.session != null;
     final next = sameSchedule
-        ? original.nextMs
+        ? rule(id)?.nextMs
         : (enabled ? nextTime(trigger, minutes, DateTime.now()) : null);
     final values = [
       title,
@@ -307,13 +331,27 @@ class OxWorkflowStore {
     return run(id)!;
   }
 
-  bool claim(String id) {
+  void recordNotice(String id, String info) {
+    _db.execute('UPDATE workflow_run SET notice=? WHERE id=?', [info, id]);
+  }
+
+  bool claim(String id) => _write(() {
+    final row = run(id);
+    if (row == null || row.status != OxWorkflowStatus.queued) return false;
+    final now = DateTime.now();
+    if (row.trigger != 'manual') {
+      final reason = _denied(row, now);
+      if (reason != null) {
+        _skip(row, now, reason);
+        return false;
+      }
+    }
     _db.execute(
       "UPDATE workflow_run SET status='running',started_ms=? WHERE id=? AND status='queued'",
-      [_now, id],
+      [now.millisecondsSinceEpoch, id],
     );
     return _db.updatedRows == 1;
-  }
+  });
 
   void awaitingApproval(String id, bool waiting) {
     _db.execute('UPDATE workflow_run SET status=? WHERE id=? AND status=?', [
@@ -328,14 +366,21 @@ class OxWorkflowStore {
     OxWorkflowStatus outcome, {
     String? text,
     String detail = '',
-  }) {
+  }) => _write(() {
+    final row = run(id);
+    if (row == null || !row.status.active) return false;
+    final now = _now;
     if (outcome.active) throw ArgumentError.value(outcome);
     _db.execute(
       'UPDATE workflow_run SET status=?,ended_ms=?,result=?,detail=? WHERE id=? AND status IN $_open',
-      [outcome.name, _now, text, detail, id],
+      [outcome.name, now, text, detail, id],
     );
-    return _db.updatedRows == 1;
-  }
+    if (_db.updatedRows != 1) return false;
+    if (outcome == OxWorkflowStatus.succeeded && row.trigger != 'manual') {
+      _rememberSent(row.agent, id, now);
+    }
+    return true;
+  });
 
   /// 旧版只保存 Agent，设置目标会话后才能运行。已删除或修改的导入记录不会复活。
   Future<int> importJavaInstallation(String raw) {

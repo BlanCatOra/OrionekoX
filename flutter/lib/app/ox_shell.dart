@@ -92,11 +92,13 @@ class OxShell extends StatefulWidget {
     required this.router,
     required this.providers,
     this.onSaveSnapshot,
+    this.workflows,
     this.onRestoreSnapshot,
   });
 
   final OxRouter router;
   final OxAppProviders providers;
+  final OxWorkflowRuntime? workflows;
   final void Function(Map<String, String> snapshot)? onSaveSnapshot;
   final Map<String, String>? Function()? onRestoreSnapshot;
 
@@ -149,7 +151,7 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
         widget.providers.preferredRefreshRate,
       ),
     );
-    _chatRuntime = OxChatRuntimeController(
+    _chatRuntime = widget.workflows?.chat ?? OxChatRuntimeController(
       appProviders: widget.providers,
       persistence: widget.providers.persistence,
       seedInitialDemo: false,
@@ -657,10 +659,16 @@ class _OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   void _openWorkflows() {
     try {
-      final workflows = OxWorkflowRuntime(OxWorkflowStore.open(widget.providers.persistence?.filePath), _chatRuntime);
+      final workflows = widget.workflows ?? OxWorkflowRuntime(
+        OxWorkflowStore.open(widget.providers.persistence?.filePath),
+        _chatRuntime,
+      );
       _workflows = workflows;
       _workflowOpenError = null;
-      unawaited(workflows.initialize());
+      workflows.automation.openChat = _openReplyTask;
+      unawaited(workflows.initialize().then((_) {
+        if (mounted) return workflows.automation.attach(foreground: true);
+      }));
     } catch (error) {
       _workflowOpenError = '无法打开工作流存储：$error';
     }

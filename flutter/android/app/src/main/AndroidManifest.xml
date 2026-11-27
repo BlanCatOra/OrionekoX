@@ -17,6 +17,10 @@
         android:usesCleartextTraffic="true"
         android:extractNativeLibs="true">
         <service
+            android:name=".runtime.OxWorkflowJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".runtime.OxDreamingJob"
             android:exported="true"
             android:process=":dreaming"

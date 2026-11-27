@@ -57,5 +57,14 @@ void main() {
     expect(find.text('失败'), findsOneWidget);
     expect(find.textContaining('尚未配置可用的服务商或模型'), findsOneWidget);
     expect(chat.messages, isEmpty);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    runtime.remove(runtime.store.rules().single);
+    await tester.pumpAndSettle();
+    expect(find.text('暂无自动化规则'), findsOneWidget);
+    await tester.tap(find.text('全部运行记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('周末书目 · 失败'), findsOneWidget);
+    expect(find.textContaining('尚未配置可用的服务商或模型'), findsOneWidget);
   });
 }

@@ -1,0 +1,240 @@
+part of 'ox_workflow_store.dart';
+
+class OxWorkflowPolicy {
+  const OxWorkflowPolicy({
+    this.enabled = false,
+    this.allowChat = true,
+    this.quietStart = 23,
+    this.quietEnd = 8,
+    this.dailyCap = 5,
+    this.intervalHours = 2,
+    this.unansweredLimit = 3,
+  });
+
+  final bool enabled, allowChat;
+  final int quietStart, quietEnd, dailyCap, intervalHours, unansweredLimit;
+  factory OxWorkflowPolicy.read(Map data) {
+    int n(String key, int fallback, int low, int high) =>
+        data[key] is int ? (data[key] as int).clamp(low, high) : fallback;
+    return OxWorkflowPolicy(
+      enabled: data['enabled'] == true,
+      allowChat: data['allow_chat'] != false,
+      quietStart: n('quiet_start', 23, 0, 23),
+      quietEnd: n('quiet_end', 8, 0, 23),
+      dailyCap: n('daily_cap', 5, 1, 20),
+      intervalHours: n('min_interval_h', 2, 0, 24),
+      unansweredLimit: n('unanswered_limit', 3, 1, 20),
+    );
+  }
+  Map<String, Object> toJson() => {
+    'enabled': enabled,
+    'allow_chat': allowChat,
+    'quiet_start': quietStart,
+    'quiet_end': quietEnd,
+    'daily_cap': dailyCap,
+    'min_interval_h': intervalHours,
+    'unanswered_limit': unansweredLimit,
+  };
+  bool quiet(int hour) => quietStart == quietEnd
+      ? false
+      : quietStart < quietEnd
+      ? hour >= quietStart && hour < quietEnd
+      : hour >= quietStart || hour < quietEnd;
+}
+
+extension OxWorkflowScheduling on OxWorkflowStore {
+  OxWorkflowPolicy get policy {
+    final rows = _db.select(
+      "SELECT value FROM workflow_schedule_meta WHERE key='policy'",
+    );
+    return rows.isEmpty
+        ? const OxWorkflowPolicy()
+        : OxWorkflowPolicy.read(
+            jsonDecode(rows.single['value'] as String) as Map,
+          );
+  }
+
+  void savePolicy(OxWorkflowPolicy value) => _db.execute(
+    "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
+    [jsonEncode(value.toJson())],
+  );
+
+  void importJavaPolicy(Map data) => _write(() {
+    if (_db
+        .select("SELECT 1 FROM workflow_schedule_meta WHERE key='policy'")
+        .isNotEmpty) {
+      return;
+    }
+    savePolicy(OxWorkflowPolicy.read(data));
+    final now = _now;
+    for (final e in data.entries) {
+      final k = e.key;
+      if (k is! String) continue;
+      if (k.startsWith('sent.') && e.value is String) {
+        final agent = k.substring(5);
+        for (final t in (e.value as String).split(',')) {
+          final ms = int.tryParse(t);
+          if (ms != null && ms > 0 && ms <= now) {
+            _db.execute(
+              'INSERT OR IGNORE INTO workflow_sent(agent,ts,receipt) VALUES(?,?,?)',
+              [agent, ms, 'java:$ms'],
+            );
+          }
+        }
+      } else if (k.startsWith('unanswered.') && e.value is int) {
+        _db.execute(
+          'INSERT OR REPLACE INTO workflow_unanswered(agent,count) VALUES(?,?)',
+          [k.substring(11), (e.value as int).clamp(0, 1000000)],
+        );
+      }
+    }
+  });
+
+  void humanTurn(String agent) {
+    _db.execute(
+      'UPDATE workflow_unanswered SET count=0 WHERE agent=? AND count<>0',
+      [agent],
+    );
+  }
+
+  int? nextDue() {
+    final p = policy;
+    if (!p.enabled || !p.allowChat) return null;
+    return _db
+            .select(
+              "SELECT MIN(next_ms) AS due FROM workflow_rule WHERE deleted=0 AND enabled=1 AND session IS NOT NULL AND trigger IN ('daily','interval')",
+            )
+            .single['due']
+        as int?;
+  }
+
+  String? _denied(OxWorkflowRun run, DateTime now) {
+    final p = policy;
+    if (!p.enabled || !p.allowChat) return '自动写入会话的授权已关闭。';
+    final r = rule(run.rule);
+    if (r == null ||
+        !r.enabled ||
+        r.agent != run.agent ||
+        r.session != run.session ||
+        r.prompt != run.prompt ||
+        r.trigger.name != run.trigger) {
+      return '规则已暂停或修改。';
+    }
+    if (p.quiet(now.hour)) return '处于免打扰时段。';
+    final unanswered = _db.select(
+      'SELECT count FROM workflow_unanswered WHERE agent=?',
+      [run.agent],
+    );
+    if (unanswered.isNotEmpty &&
+        (unanswered.single['count'] as int) >= p.unansweredLimit) {
+      return '已达到连续未回复上限。';
+    }
+    final start = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
+    final stats = _db.select(
+      'SELECT MAX(ts) AS last, count(CASE WHEN ts>=? THEN 1 END) AS today FROM workflow_sent WHERE agent=?',
+      [start, run.agent],
+    ).single;
+    if ((stats['today'] as int) >= p.dailyCap) return '已达到今天的自动运行上限。';
+    final last = stats['last'] as int?;
+    if (last != null &&
+        now.millisecondsSinceEpoch - last < p.intervalHours * 3600000) {
+      return '距上次自动运行尚未达到最小间隔。';
+    }
+    return null;
+  }
+
+  void _skip(OxWorkflowRun run, DateTime now, String reason) {
+    final ms = now.millisecondsSinceEpoch;
+    _db.execute(
+      "UPDATE workflow_run SET status='skipped',ended_ms=?,detail=? WHERE id=?",
+      [ms, reason, run.id],
+    );
+    final p = policy;
+    if (run.trigger != 'interval') return;
+    var earliest = ms + const Duration(hours: 1).inMilliseconds;
+    if (p.quiet(now.hour)) {
+      final today = DateTime(now.year, now.month, now.day, p.quietEnd);
+      earliest =
+          (today.isAfter(now)
+                  ? today
+                  : DateTime(now.year, now.month, now.day + 1, p.quietEnd))
+              .millisecondsSinceEpoch;
+    } else {
+      final last =
+          _db.select(
+                'SELECT MAX(ts) AS last FROM workflow_sent WHERE agent=?',
+                [run.agent],
+              ).single['last']
+              as int?;
+      if (last != null && last + p.intervalHours * 3600000 > ms) {
+        earliest = last + p.intervalHours * 3600000;
+      }
+    }
+    _db.execute(
+      'UPDATE workflow_rule SET next_ms=MAX(next_ms,?) WHERE id=? AND enabled=1',
+      [earliest, run.rule],
+    );
+  }
+
+  /// 在同一事务中消耗一个到期时间或启动事件，无论调度器重复投递多少次。
+  List<String> collectDue(DateTime time, {String? startup}) => _write(() {
+    final now = time.toLocal();
+    final ms = now.millisecondsSinceEpoch;
+    final p = policy;
+    if (!p.enabled || !p.allowChat) return <String>[];
+    final due = _db.select(
+      '''
+      SELECT * FROM workflow_rule WHERE deleted=0 AND enabled=1 AND session IS NOT NULL
+        AND ((trigger IN ('daily','interval') AND next_ms<=?) OR (trigger='startup' AND ? IS NOT NULL))
+      ORDER BY next_ms,rowid''',
+      [ms, startup],
+    );
+    final ids = <String>[];
+    for (final row in due) {
+      final r = OxWorkflowRule._(row);
+      if (r.trigger == OxWorkflowTrigger.startup) {
+        final old = _db.select(
+          'SELECT value FROM workflow_schedule_meta WHERE key=?',
+          ['startup:${r.id}'],
+        );
+        if (old.isNotEmpty && old.single['value'] == startup) continue;
+        _db.execute(
+          'INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES(?,?)',
+          ['startup:${r.id}', startup],
+        );
+      } else {
+        _db.execute('UPDATE workflow_rule SET next_ms=? WHERE id=?', [
+          OxWorkflowStore.nextTime(r.trigger, r.minutes, now),
+          r.id,
+        ]);
+      }
+      if (_db.select(
+        'SELECT 1 FROM workflow_run WHERE rule=? AND status IN ${OxWorkflowStore._open}',
+        [r.id],
+      ).isNotEmpty) {
+        continue;
+      }
+      final run = _insertRun(r, r.trigger.name, ms);
+      final reason = _denied(run, now);
+      if (reason == null) {
+        ids.add(run.id);
+      } else {
+        _skip(run, now, reason);
+      }
+    }
+    return ids;
+  });
+
+  void _rememberSent(String agent, String id, int time) {
+    _db.execute('INSERT INTO workflow_sent(agent,ts,receipt) VALUES(?,?,?)', [
+      agent,
+      time,
+      id,
+    ]);
+    _db.execute(
+      'INSERT INTO workflow_unanswered(agent,count) VALUES(?,1) ON CONFLICT(agent) DO UPDATE SET count=count+1',
+      [agent],
+    );
+    _db.execute('DELETE FROM workflow_sent WHERE ts<?', [time - 7 * 86400000]);
+  }
+}

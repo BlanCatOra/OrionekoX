@@ -22,6 +22,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import io.github.blancatora.orionekox.runtime.OxContainerRuntime
+import io.github.blancatora.orionekox.runtime.OxWorkflowJob
 import io.github.blancatora.orionekox.runtime.OxDreamingJob
 import io.github.blancatora.orionekox.runtime.OxDeviceDiscoveryRuntime
 import io.github.blancatora.orionekox.runtime.OxFilePickerRuntime
@@ -73,8 +74,13 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun provideFlutterEngine(context: Context): FlutterEngine? = OxWorkflowJob.adoptEngine()
+
+    override fun shouldDestroyEngineWithHost(): Boolean = true
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
 
@@ -323,6 +329,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        OxWorkflowJob.receive(applicationContext, intent)
         replyNotifications?.receive(intent)
     }
 
@@ -333,6 +340,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        OxWorkflowJob.detach(flutterEngine)
         releaseVoiceAudio()
         replyNotifications?.detach()
         replyNotifications = null

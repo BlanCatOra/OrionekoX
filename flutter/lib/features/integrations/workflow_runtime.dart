@@ -7,6 +7,8 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+part 'workflow_automation.dart';
+
 class OxWorkflowRuntime extends ChangeNotifier {
   OxWorkflowRuntime(
     this.store,
@@ -16,6 +18,8 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final OxWorkflowStore store;
   final OxChatRuntimeController chat;
   final Duration timeout;
+  late final automation = OxWorkflowAutomation(this);
+  bool _headless = false, _jobAuthorized = false;
   String? storageError;
   bool _closed = false, _scheduled = false, _started = false, _waiting = false;
   OxWorkflowRun? _current;
@@ -37,8 +41,12 @@ class OxWorkflowRuntime extends ChangeNotifier {
     return true;
   }
 
-  Future<void> initialize({Future<String?> Function()? readLegacy}) async {
+  Future<void> initialize({
+    Future<String?> Function()? readLegacy,
+    bool headless = false,
+  }) async {
     if (_started) return;
+    _headless = headless;
     _started = true;
     chat.addListener(_onChatChanged);
     try {
@@ -115,12 +123,14 @@ class OxWorkflowRuntime extends ChangeNotifier {
       minutes: minutes,
       enabled: enabled,
     );
+    unawaited(automation.rearm());
     notifyListeners();
     return rule;
   }
 
   void remove(OxWorkflowRule rule) {
     store.remove(rule);
+    unawaited(automation.rearm());
     notifyListeners();
   }
 
@@ -179,6 +189,10 @@ class OxWorkflowRuntime extends ChangeNotifier {
     );
   }
 
+  void _scheduleChanged() {
+    if (!_closed) notifyListeners();
+  }
+
   void _onChatChanged() {
     if (_current != null || _waiting) _wake();
   }
@@ -199,6 +213,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
   }
 
   void _advance() {
+    if (_headless && !_jobAuthorized) return;
     if (!_ownsRunner) {
       if (store.openRuns().isEmpty) return;
       if (!_acquire()) return;
@@ -229,7 +244,9 @@ class OxWorkflowRuntime extends ChangeNotifier {
       notifyListeners();
     }
     final queued = store.openRuns().where(
-      (run) => run.status == OxWorkflowStatus.queued,
+      (run) =>
+          run.status == OxWorkflowStatus.queued &&
+          (!_headless || run.trigger != 'manual'),
     );
     _waiting = queued.isNotEmpty;
     if (!_waiting) {
@@ -244,7 +261,12 @@ class OxWorkflowRuntime extends ChangeNotifier {
     final next = queued
         .where((r) => !chat.hasPendingApproval(r.session!))
         .firstOrNull;
-    if (next == null || !store.claim(next.id)) return;
+    if (next == null) return;
+    if (!store.claim(next.id)) {
+      notifyListeners();
+      _wake();
+      return;
+    }
     _current = store.run(next.id)!;
     _armDeadline(_current!);
     notifyListeners();
@@ -337,6 +359,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    automation.close();
     if (_started) chat.removeListener(_onChatChanged);
     _release();
     _ownershipTimer?.cancel();
