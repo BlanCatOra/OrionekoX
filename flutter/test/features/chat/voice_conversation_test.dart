@@ -9,11 +9,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
 import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/ox_voice_conversation.dart';
@@ -38,6 +40,7 @@ class _Audio implements OxVoiceAudio {
   final plays = <OxPcmAudio>[];
   Completer<void>? playback;
   Completer<void>? opening;
+  Completer<void>? release;
   @override
   String get inputDescription => '测试输入';
 
@@ -71,6 +74,7 @@ class _Audio implements OxVoiceAudio {
   @override
   Future<void> cancel(String ticket) async {
     stopped.add(ticket);
+    await release?.future;
   }
 
   @override
@@ -109,7 +113,7 @@ class _Speech implements OxSpeechTransport {
 }
 
 class _Room {
-  _Room(String endpoint) {
+  _Room(String endpoint, {OxChatStreamService? streamService}) {
     directory = Directory.systemTemp.createTempSync('ox_voice_test_');
     final persistence = OxPersistenceService(
       filePath: '${directory.path}/state.json',
@@ -153,6 +157,7 @@ class _Room {
       appProviders: providers,
       persistence: persistence,
       seedInitialDemo: false,
+      streamService: streamService,
     );
     settings = OxSpeechSettings(
       providers.providers.singleWhere((p) => p.id == 'voice-source'),
@@ -183,6 +188,24 @@ class _Room {
     chat.dispose();
     providers.dispose();
     directory.deleteSync(recursive: true);
+  }
+}
+
+class _ReplyStream extends OxChatStreamService {
+  @override
+  Future<void> streamCompletion({
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required Map<String, dynamic> body,
+    required String sessionId,
+    required void Function(String, String) onDelta,
+    required FutureOr<void> Function(String) onDone,
+    required void Function(String, String) onError,
+    void Function(String, String)? onThinking,
+    void Function(String, OxStreamToolCallDelta)? onToolCall,
+  }) async {
+    onDelta(sessionId, 'First sentence. Second sentence.');
+    await onDone(sessionId);
   }
 }
 
@@ -747,5 +770,171 @@ void main() {
     expect(room.audio.frames, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     room.dispose(callDisposed: true);
+  });
+
+  group('连续对话', () {
+    final toggle = find.byType(OxSwitch);
+    late _Room room;
+    late GlobalKey<NavigatorState> navigator;
+
+    Future<void> open(WidgetTester tester, {required bool continuous}) async {
+      room = _Room('http://127.0.0.1:8020/v1', streamService: _ReplyStream());
+      navigator = GlobalKey<NavigatorState>();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(
+            navigatorKey: navigator,
+            home: VoiceCallPage(
+              chat: room.chat,
+              providers: room.providers,
+              conversation: room.conversation,
+            ),
+          ),
+        ),
+      );
+      expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+      if (continuous) {
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<OxSwitch>(toggle).value, isTrue);
+        expect(room.audio.frames, isEmpty);
+      }
+    }
+
+    Future<void> startTurn(
+      WidgetTester tester, {
+      required bool holdPlayback,
+    }) async {
+      room.speech.add(_Speech());
+      if (holdPlayback) room.audio.playback = Completer<void>();
+      await tester.tap(find.text('开始录音'));
+      await tester.pumpAndSettle();
+      expect(
+        room.conversation.phase,
+        OxVoicePhase.recording,
+        reason: room.conversation.notice,
+      );
+      room.audio.frames.last(_samples(1600));
+      await tester.tap(find.text('结束录音并发送'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      room.dispose(callDisposed: true);
+    }
+
+    testWidgets('启用后等待所有语音片段和音频释放，每轮只续听一次', (tester) async {
+      await open(tester, continuous: true);
+      await startTurn(tester, holdPlayback: true);
+      expect(room.audio.plays, hasLength(1));
+      expect(room.audio.frames, hasLength(1));
+      final first = room.audio.playback!;
+      room.audio.playback = Completer<void>();
+      first.complete();
+      await tester.pumpAndSettle();
+      expect(room.audio.plays, hasLength(2));
+      expect(room.audio.frames, hasLength(1));
+      final release = room.audio.release = Completer<void>();
+      room.audio.playback!.complete();
+      await tester.pumpAndSettle();
+      expect(room.audio.frames, hasLength(1));
+      room.audio.release = null;
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      expect(room.audio.frames, hasLength(2));
+      expect(room.chat.messages.map((row) => row.text), [
+        'voice question',
+        'First sentence. Second sentence.',
+      ]);
+      await close(tester);
+    });
+
+    testWidgets('默认单轮，手动打断只立即开始一次新录音', (tester) async {
+      await open(tester, continuous: false);
+      await startTurn(tester, holdPlayback: false);
+      expect(room.audio.frames, hasLength(1));
+      expect(room.conversation.phase, OxVoicePhase.idle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await startTurn(tester, holdPlayback: true);
+      await tester.tap(find.text('打断并说话'));
+      await tester.pumpAndSettle();
+      room.audio.playback!.complete();
+      await tester.pumpAndSettle();
+      expect(room.audio.frames, hasLength(3));
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      expect(tester.widget<OxSwitch>(toggle).value, isTrue);
+      await close(tester);
+    });
+
+    for (final interruption in [
+      '后台',
+      '窗口失焦',
+      '音频失焦',
+      '页面覆盖',
+      '切换会话',
+      '新聊天轮次',
+      '主动停止',
+    ]) {
+      testWidgets('$interruption 后结束续听，迟到的朗读不会重新打开麦克风', (tester) async {
+        await open(tester, continuous: true);
+        await startTurn(tester, holdPlayback: true);
+        expect(room.audio.plays, hasLength(1));
+        switch (interruption) {
+          case '后台':
+            final messenger = TestDefaultBinaryMessengerBinding
+                .instance
+                .defaultBinaryMessenger;
+            for (final state in [
+              AppLifecycleState.paused,
+              AppLifecycleState.resumed,
+            ]) {
+              await messenger.handlePlatformMessage(
+                SystemChannels.lifecycle.name,
+                const StringCodec().encodeMessage(state.toString()),
+                null,
+              );
+            }
+          case '窗口失焦':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          case '音频失焦':
+            room.audio.losses.last('音频焦点已转移');
+          case '页面覆盖':
+            unawaited(
+              navigator.currentState!.push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      VoiceCallPage(chat: room.chat, providers: room.providers),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(room.conversation.active, isFalse);
+            navigator.currentState!.pop();
+          case '切换会话':
+            room.chat.createSession('另一个会话', agentId: 'voice-agent');
+            room.chat.switchSession('voice-room');
+          case '新聊天轮次':
+            await room.chat.sendMessageWithActiveConfig('同时发出的文字');
+          case '主动停止':
+            await tester.tap(find.text('停止语音'));
+        }
+        room.audio.playback!.complete();
+        await tester.pumpAndSettle();
+        expect(room.audio.frames, hasLength(1));
+        expect(room.conversation.active, isFalse);
+        expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+        await close(tester);
+      });
+    }
   });
 }

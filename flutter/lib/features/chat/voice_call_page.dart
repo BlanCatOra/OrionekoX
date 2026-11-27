@@ -39,6 +39,11 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   bool _startPending = false;
   bool _startScheduled = false;
   bool _leaving = false;
+  bool _continuous = false;
+  int? _pendingReplyRevision;
+  Object? _manualRestart;
+  OxVoiceTurnEnd? _lastTurnEnd;
+  ModalRoute<dynamic>? _route;
   Animation<double>? _routeAnimation;
   ({String? unavailable, String? busy})? _chatStatus;
   @override
@@ -49,9 +54,10 @@ class _VoiceCallPageState extends State<VoiceCallPage>
         OxVoiceConversation(widget.chat, widget.providers);
     _startPending = widget.startOnFocus;
     _chatStatus = (unavailable: call.chatUnavailable, busy: call.chatBusy);
-    call.addListener(_refresh);
+    _lastTurnEnd = call.lastTurnEnd;
+    call.addListener(_onVoiceChanged);
     widget.chat.addListener(_refreshChatStatus);
-    widget.providers.addListener(_refresh);
+    widget.providers.addListener(_onProvidersChanged);
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -59,9 +65,69 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     if (mounted) setState(() {});
   }
 
+  bool get _foreground =>
+      mounted &&
+      !_leaving &&
+      _route?.isCurrent == true &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _clearAutoStart() {
+    _continuous = false;
+    _pendingReplyRevision = null;
+    _startPending = false;
+    _manualRestart = null;
+  }
+
+  void _setContinuous(bool enabled) {
+    setState(() {
+      _continuous = enabled;
+      _pendingReplyRevision = null;
+    });
+  }
+
+  void _onVoiceChanged() {
+    final end = call.lastTurnEnd;
+    if (end != _lastTurnEnd) {
+      _lastTurnEnd = end;
+      if (end?.replyRevision case final revision?) {
+        if (_continuous) _continueAfterReply(revision);
+      } else if (_manualRestart == null) {
+        _clearAutoStart();
+      }
+    }
+    _refresh();
+  }
+
+  void _continueAfterReply(int revision) {
+    _pendingReplyRevision = revision;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (!mounted || _pendingReplyRevision != revision) return;
+      _pendingReplyRevision = null;
+      bool canRecord() =>
+          _continuous &&
+          _foreground &&
+          call.ownsSession &&
+          widget.chat.requestRevision == revision;
+      if (!canRecord() || call.chatBusy != null) {
+        _setContinuous(false);
+        return;
+      }
+      unawaited(_start(canRecord: canRecord));
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void _onProvidersChanged() {
+    if (!call.ownsSession) _clearAutoStart();
+    _refresh();
+  }
+
   void _refreshChatStatus() {
+    final wasContinuous = _continuous;
+    if (!call.ownsSession) _clearAutoStart();
     final status = (unavailable: call.chatUnavailable, busy: call.chatBusy);
-    if (status == _chatStatus) return;
+    if (status == _chatStatus && wasContinuous == _continuous) return;
     _chatStatus = status;
     _refresh();
   }
@@ -69,13 +135,20 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final route = ModalRoute.of(context);
-    if (_routeAnimation != route?.animation) {
+    _route = ModalRoute.of(context);
+    if (_routeAnimation != _route?.animation) {
       _routeAnimation?.removeStatusListener(_onRouteAnimation);
-      _routeAnimation = route?.animation;
+      _routeAnimation = _route?.animation;
       _routeAnimation?.addStatusListener(_onRouteAnimation);
     }
-    if (route?.isCurrent == false) _startPending = false;
+    if (_route?.isCurrent == false) {
+      _clearAutoStart();
+      if (call.active) {
+        scheduleMicrotask(() {
+          if (mounted) unawaited(call.cancel('已离开语音页，语音已停止。'));
+        });
+      }
+    }
     _scheduleStartOnFocus();
   }
 
@@ -89,11 +162,8 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
       _startScheduled = false;
-      if (!mounted ||
-          !_startPending ||
-          _leaving ||
-          binding.lifecycleState != AppLifecycleState.resumed ||
-          ModalRoute.of(context)?.isCurrent != true ||
+      if (!_startPending ||
+          !_foreground ||
           (_routeAnimation != null &&
               _routeAnimation!.status != AnimationStatus.completed)) {
         return;
@@ -106,14 +176,16 @@ class _VoiceCallPageState extends State<VoiceCallPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      _startPending = false;
-      unawaited(call.cancel('应用已离开前台，语音已停止。'));
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       _scheduleStartOnFocus();
+      return;
     }
+    // Android 的麦克风授权对话框也会使窗口暂时失焦。保留已主动发起的单次授权。
+    final waitingForPermission =
+        state == AppLifecycleState.inactive && call.opening && !_continuous;
+    _clearAutoStart();
+    if (!waitingForPermission) unawaited(call.cancel('应用已失去焦点，语音已停止。'));
+    _refresh();
   }
 
   @override
@@ -121,8 +193,8 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     WidgetsBinding.instance.removeObserver(this);
     _routeAnimation?.removeStatusListener(_onRouteAnimation);
     widget.chat.removeListener(_refreshChatStatus);
-    widget.providers.removeListener(_refresh);
-    call.removeListener(_refresh);
+    widget.providers.removeListener(_onProvidersChanged);
+    call.removeListener(_onVoiceChanged);
     call.dispose();
     super.dispose();
   }
@@ -135,21 +207,40 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     }
   }
 
-  Future<void> _start() async {
+  Future<void> _start({bool Function()? canRecord}) async {
+    _pendingReplyRevision = null;
     final config = OxSpeechSettings.forAgent(widget.providers, call.agent);
     if (_leaving ||
         call.chatUnavailable != null ||
         call.chatBusy != null ||
         config == null ||
         _speechDestination(config) == null) {
+      if (canRecord != null) _setContinuous(false);
       return;
     }
-    await call.start(config);
+    await call.start(config, canRecord: canRecord);
+  }
+
+  Future<void> _interruptAndStart() async {
+    if (_manualRestart != null) return;
+    final restart = _manualRestart = Object();
+    await call.cancel();
+    if (!identical(_manualRestart, restart)) return;
+    _manualRestart = null;
+    if (_foreground) await _start();
+  }
+
+  void _stop() {
+    setState(_clearAutoStart);
+    unawaited(call.cancel());
   }
 
   Future<void> _leaveAssistant({required bool returnToCaller}) async {
     if (_leaving) return;
-    setState(() => _leaving = true);
+    setState(() {
+      _leaving = true;
+      _clearAutoStart();
+    });
     await call.cancel();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     Navigator.of(context).pop();
@@ -326,21 +417,36 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                               OxButton(
                                 label: '打断并说话',
                                 icon: Icons.mic_none_rounded,
-                                onPressed: ready
-                                    ? () async {
-                                        await call.cancel();
-                                        if (mounted) await _start();
-                                      }
-                                    : null,
+                                onPressed: ready ? _interruptAndStart : null,
                               ),
                             OxButton(
                               label: '停止语音',
                               tone: OxButtonTone.ghost,
-                              onPressed: call.cancel,
+                              onPressed: _stop,
                             ),
                           ],
                         ],
                       ),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: space.sm,
+                      children: [
+                        ExcludeSemantics(
+                          child: Text('连续对话', style: theme.typography.label),
+                        ),
+                        Semantics(
+                          container: true,
+                          child: OxSwitch(
+                            value: _continuous,
+                            semanticLabel: '连续对话',
+                            onChanged: _leaving || !call.ownsSession
+                                ? null
+                                : _setContinuous,
+                          ),
+                        ),
+                      ],
                     ),
                     if (call.notice.isNotEmpty || detail != null)
                       Padding(

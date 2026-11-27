@@ -1278,6 +1278,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   int _streamTokenCounter = 0;
+  int get requestRevision => _streamTokenCounter;
   int? _activeStreamToken;
   String? highlightedMessageId;
   int _messageRevealEpoch = 0;
@@ -2291,6 +2292,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (activeSession.usesDesktopSettings) return;
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
+    _streamTokenCounter++;
     final list = _sessionMessages.putIfAbsent(
       activeSessionId,
       () => <OxChatMessage>[],

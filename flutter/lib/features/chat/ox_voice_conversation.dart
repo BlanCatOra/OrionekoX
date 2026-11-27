@@ -13,6 +13,9 @@ import '../../core/services/voice/ox_voice_http.dart';
 import '../../core/services/voice/ox_voice_pcm.dart';
 import 'chat_runtime_state.dart';
 
+/// 完整朗读且音频释放后记录回复轮次。结束于取消或失败时没有回复轮次。
+typedef OxVoiceTurnEnd = ({String ticket, int? replyRevision});
+
 /// 先保留完整句子。很长的段落或代码块按空白和字形拆成服务可接收的片段。
 Iterable<String> splitForSpeech(String reply) sync* {
   const limit = 2000;
@@ -75,6 +78,9 @@ class OxVoiceConversation extends OxVoiceChainService {
   final String session, agent;
   static int _serial = 0;
   String? _ticket;
+  int _turnRevision = 0;
+  OxVoiceTurnEnd? _lastTurnEnd;
+  OxVoiceTurnEnd? get lastTurnEnd => _lastTurnEnd;
   OxVoiceCapture? _capture;
   OxSpeechTransport? _http;
   OxSpeechSettings? _settings;
@@ -173,7 +179,10 @@ class OxVoiceConversation extends OxVoiceChainService {
     }
   }
 
-  Future<void> start(OxSpeechSettings settings) async {
+  Future<void> start(
+    OxSpeechSettings settings, {
+    bool Function()? canRecord,
+  }) async {
     if (active || _disposed) return;
     final unavailable = chatUnavailable;
     if (unavailable != null || !_destinationCurrent(settings)) {
@@ -187,6 +196,7 @@ class OxVoiceConversation extends OxVoiceChainService {
       return;
     }
     recoverToIdle();
+    _turnRevision++;
     final t = 'voice-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
     final capture = OxVoiceCapture();
     _capture = capture;
@@ -204,6 +214,10 @@ class OxVoiceConversation extends OxVoiceChainService {
     try {
       await _closing;
       if (!_live(t)) return;
+      if (canRecord?.call() == false) {
+        await cancel('连续对话已停止。');
+        return;
+      }
       if (chatBusy case final busy?) throw FormatException(busy);
       await audio.capture(
         t,
@@ -255,6 +269,7 @@ class OxVoiceConversation extends OxVoiceChainService {
       if (chatBusy case final busy?) throw FormatException(busy);
       transitionTo(OxVoicePhase.thinking);
       final answer = Completer<bool>();
+      int? replyRevision;
       _answer = answer;
       final accepted = await chat.sendVoiceMessage(
         transcript,
@@ -264,6 +279,7 @@ class OxVoiceConversation extends OxVoiceChainService {
           if (!_live(t)) return;
           _reply = reply;
           _chatOperation = op;
+          replyRevision = chat.requestRevision;
         },
       );
       if (!_live(t)) return;
@@ -290,8 +306,14 @@ class OxVoiceConversation extends OxVoiceChainService {
         });
       }
       if (!_live(t)) return;
+      final turnRevision = _turnRevision;
       transitionTo(OxVoicePhase.idle);
+      if (!_live(t)) return;
       await _release(t);
+      if (!_disposed && _turnRevision == turnRevision) {
+        _lastTurnEnd = (ticket: t, replyRevision: replyRevision);
+        _update();
+      }
     } catch (error) {
       if (_live(t)) await _fail(t, error);
     }
@@ -311,6 +333,7 @@ class OxVoiceConversation extends OxVoiceChainService {
 
   Future<void> _fail(String t, Object e) async {
     notice = _describe(e);
+    _lastTurnEnd = (ticket: t, replyRevision: null);
     _opening = false;
     transitionTo(OxVoicePhase.failed, error: notice);
     await _release(t);
@@ -339,9 +362,20 @@ class OxVoiceConversation extends OxVoiceChainService {
   }
 
   Future<void> cancel([String reason = '已打断。']) {
+    _turnRevision++;
     final t = _ticket;
-    if (t == null) return _closing;
+    if (t == null) {
+      if (_lastTurnEnd case (
+        ticket: final played,
+        replyRevision: final int _,
+      )) {
+        _lastTurnEnd = (ticket: played, replyRevision: null);
+        _update();
+      }
+      return _closing;
+    }
     notice = reason;
+    _lastTurnEnd = (ticket: t, replyRevision: null);
     interrupt();
     return _release(t);
   }
