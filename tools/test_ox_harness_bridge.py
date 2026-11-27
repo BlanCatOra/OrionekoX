@@ -1290,6 +1290,69 @@ print(json.dumps({'type':'result','result':'received'}), flush=True)
                     metrics = self.turn(sid, "receipt")[-1]["turn_metrics"]
                 self.assertEqual({k: v for k, v in metrics.items() if k != "elapsed_ms"}, expected)
 
+    def test_pi_current_invocation_uses_native_steps_and_settled_result(self):
+        program = r"""
+import json, sys
+args = sys.argv[1:]
+assert args[:2] == ["--mode", "json"] and args[4:7] == ["--model", "fixture/check", "--"]
+native, prompt = args[3], args[7]
+assert args[2] == ("--session-id" if prompt == "first" else "--session")
+def send(kind, **data): print(json.dumps(dict(type=kind, **data)), flush=True)
+send("session", id="foreign" if prompt == "foreign" else native)
+send("agent_start")
+if prompt == "retry":
+    send("auto_retry_start", attempt=1)
+if prompt == "malformed":
+    print("not-json", flush=True)
+def step(index, reason, *, missing=False, nested=None):
+    usage = {"input": 8, "cacheRead": 2, "cacheWrite": 1, "output": 5, "reasoning": 3}
+    if missing: usage["cacheRead"] = None
+    if index == 1 and prompt in ("missing-input", "missing-output"): usage[prompt[8:]] = 0
+    msg = {"role": "assistant", "timestamp": index, "responseId": str(index), "stopReason": reason,
+           "content": [{"type": "text", "text": "answer"}], "usage": usage}
+    receipt = [{"role": "toolResult", "usage": nested}] if nested is not None else []
+    send("turn_start")
+    send("message_update", assistantMessageEvent={"type": "text_delta", "delta": "answer"})
+    send("message_end", message=msg)
+    send("turn_end", message=msg, toolResults=receipt)
+    send("turn_end", message=msg, toolResults=receipt)
+    return msg
+if prompt in ("first", "missing-input", "missing-output"):
+    nested = {"input": 1, "cacheRead": 1, "cacheWrite": 0, "output": 2} if prompt == "first" else None
+    step(1, "toolUse", nested=nested)
+    send("tool_execution_start", toolCallId="read-1", toolName="read", args={"path": "day.txt"})
+    send("tool_execution_end", toolCallId="read-1", toolName="read", result={"content": [{"type": "text", "text": "Friday"}]}, isError=False)
+last = step(2, "length" if prompt == "limit" else "stop", missing=prompt == "partial")
+send("agent_end", messages=[last], willRetry=False)
+if prompt == "unterminated":
+    print(json.dumps({"type": "agent_settled", "aborted": False}), end="")
+elif prompt != "truncated":
+    send("agent_settled", aborted=prompt == "aborted")
+if prompt == "new-unsettled-step": send("turn_start")
+"""
+        with self.executable_fixture("local-pi", program):
+            sid = self.create(harness="pi", model="fixture/check")["session_id"]
+            for prompt, expected in (("first", {"input_tokens": 24, "output_tokens": 12}),
+                                     ("--second", {"input_tokens": 11, "output_tokens": 5}),
+                                     ("partial", {"output_tokens": 5}), ("retry", {}),
+                                     ("missing-input", {"output_tokens": 10}),
+                                     ("missing-output", {"input_tokens": 22})):
+                events = self.turn(sid, prompt)
+                done = events[-1]
+                self.assertEqual(done["type"], "done", done)
+                self.assertEqual(done["text"], "answer")
+                self.assertEqual(done["native_session"], sid)
+                metrics = done["turn_metrics"].copy()
+                self.assertGreaterEqual(metrics.pop("elapsed_ms"), 0)
+                self.assertEqual(metrics, expected)
+                if prompt == "first":
+                    self.assertEqual([e["id"] for e in events if e["type"] in ("tool_call", "tool_result")],
+                                     ["read-1", "read-1"])
+            for prompt in ("truncated", "unterminated", "aborted", "limit", "foreign", "malformed", "new-unsettled-step"):
+                events = self.turn(sid, prompt)
+                self.assertEqual(events[-1]["type"], "error", events[-1])
+                self.assertNotIn("done", [e["type"] for e in events])
+
     def test_fake_error_event(self):
         sess = self.create()
         events = self.turn(sess["session_id"], "please fail")
@@ -1663,8 +1726,7 @@ class HarnessRegistryTest(unittest.TestCase):
                          f"HARNESSES 里这些没有 CAPABILITIES: {sorted(missing)}")
 
     def test_generic_cli_harnesses_have_templates(self):
-        # 这 5 个走通用 CLI 模板，必须有 CLI_TEMPLATES 条目
-        for name in ("hermes", "codebuddy", "dsh", "pi", "generic"):
+        for name in ("hermes", "codebuddy", "dsh", "generic"):
             self.assertIn(name, bridge.CLI_TEMPLATES,
                           f"{name} 缺 CLI_TEMPLATES 条目")
 

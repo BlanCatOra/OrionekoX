@@ -99,6 +99,8 @@ Claude Code 使用该轮最终结果的输入、缓存读取、缓存写入与�
 
 Codex 核对原生轮次和线程计数的增量，恢复会话时使用 App Server 返回的先前快照。CommandCode 和 OpenClaw 使用本次运行的汇总回执。fake 仅返回耗时，并以 `prompt_chars`、`context_budget_chars` 展示测试上下文的字符数。
 
+Ox Host 0.61.11 起支持 Pi 的 JSON 事件模式。选择 Pi 时，Host 会在当前工作目录继续原生会话。输入包含本轮各模型步骤的输入及缓存读写，输出已包含推理 token。Pi 会把缺失计数填为零。遇到无法区分的零值时，该方向留空。遇到无法核对的自动重试或上下文压缩时，只显示耗时。[Pi 1.6.1 事件定义](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/json.md) · [Pi 用量字段](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/message-types.md)
+
 同一个桥接会话一次执行一项操作。生成回复期间，其他客户端会收到会话占用提示。生成结束后可再次发送或压缩上下文。
 
 编辑 Agent 系统提示词或启停 Prompt 模块后，下次发送会创建新的原生会话，使用当前提示词和 Ox 保留的聊天记录继续。日期等变量变化会在原会话中更新。

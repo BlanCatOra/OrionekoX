@@ -53,7 +53,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BRIDGE_VERSION = "0.61.10"
+BRIDGE_VERSION = "0.61.11"
 PROTOCOL_VERSION = 1
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
 HARNESSES = (
@@ -89,12 +89,6 @@ CLI_TEMPLATES = {
         "binary": "dsh",
         "args": ["chat", "--message", "{prompt}", "--format", "jsonl"],
         "resume": ["--session", "{session}"],
-        "stream": "jsonl",
-    },
-    "pi": {
-        "binary": "pi",
-        "args": ["-p", "{prompt}", "--json"],
-        "resume": ["--resume", "{session}"],
         "stream": "jsonl",
     },
     "generic": {
@@ -1276,9 +1270,11 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         try:
             obj = json.loads(line)
         except ValueError:
-            return
+            obj = None
         if isinstance(obj, dict):
             yield from parser(obj, state)
+        elif harness == "pi":
+            raise ValueError("Pi 标准输出包含无效的 JSON 事件")
 
     failure = None
     try:
@@ -1299,6 +1295,8 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
             if len(stdout) > MAX_BODY:
                 raise ValueError("Harness frame is too large")
         if stdout:
+            if harness == "pi":
+                raise ValueError("Pi 的 JSON 事件未完整结束")
             yield from parse_line(stdout)
     except TimeoutError:
         failure = f"{harness} turn timed out"
@@ -1321,6 +1319,9 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
         yield {"type": "error",
                "message": clip(tail or f"{harness} exit {p.returncode}", 2000)}
         return
+    if harness == "pi" and not state["result_seen"]:
+        yield {"type": "error", "message": "Pi 未返回本轮的 agent_settled 完成事件"}
+        return
     metrics = state.get("turn_metrics", {})
     if (harness == "opencode" and (steps := state.get("finished_steps"))
             and not state.get("unidentified_step") and not state.get("ran_subagent")
@@ -1331,6 +1332,113 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
     yield {"type": "done", "text": state["final"], "turn_metrics": metrics,
            "native_session": sess.native, "usage": state["usage"],
            "exit_code": p.returncode, "transport": "cli-session"}
+
+
+class PiTurnEvents:
+    def __init__(self, native):
+        self.native = native
+        self.header = False
+        self.step_open = False
+        self.last_step = None
+        self.stop_reason = None
+        self.error = ""
+        self.metrics = {"input_tokens": 0, "output_tokens": 0}
+
+    def add_usage(self, usage):
+        # Pi also uses zero for an unreported direction, even when cache details are present.
+        inputs = token_sum(usage, "input", "cacheRead", "cacheWrite") if token_sum(usage, "input") else None
+        counts = turn_token_fields(inputs, token_sum(usage, "output") or None)
+        self.metrics = {k: amount + counts[k] for k, amount in self.metrics.items() if k in counts}
+
+    def __call__(self, obj, state):
+        kind = obj.get("type")
+        if kind == "session":
+            if self.header or obj.get("id") != self.native:
+                raise ValueError("Pi 返回了不匹配的原生会话")
+            self.header = True
+            state["native"] = self.native
+            yield {"type": "session", "native_session": self.native}
+        elif not self.header:
+            raise ValueError("Pi 未返回原生会话标识")
+        elif kind == "message_update":
+            event = obj.get("assistantMessageEvent") or {}
+            if isinstance(event, dict) and event.get("type") == "text_delta" and isinstance(event.get("delta"), str):
+                yield {"type": "text", "text": event["delta"]}
+        elif kind in ("tool_execution_start", "tool_execution_end"):
+            tool_id, name = obj.get("toolCallId"), obj.get("toolName")
+            if not isinstance(tool_id, str) or not isinstance(name, str):
+                return
+            if kind == "tool_execution_start":
+                yield {"type": "tool_call", "id": tool_id, "name": name,
+                       "arguments": clip(json.dumps(obj.get("args") or {}, ensure_ascii=False), 12_000)}
+            else:
+                yield {"type": "tool_result", "id": tool_id, "name": name,
+                       "content": clip(json.dumps(obj.get("result") or {}, ensure_ascii=False), 12_000),
+                       "is_error": obj.get("isError") is True}
+        elif kind in ("auto_retry_start", "compaction_start", "summarization_retry_scheduled"):
+            # Additional model calls can take place outside the ordinary assistant turns.
+            state["result_seen"] = False
+            self.metrics.clear()
+        elif kind == "turn_start":
+            state["result_seen"] = False
+            if self.step_open:
+                self.metrics.clear()
+            self.step_open = True
+        elif kind == "turn_end":
+            message = obj.get("message") or {}
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                self.metrics.clear()
+                return
+            receipts = [message.get("usage")]
+            results = obj.get("toolResults")
+            if not isinstance(results, list):
+                self.metrics.clear()
+            else:
+                for tool in results:
+                    if isinstance(tool, dict) and ("usage" in tool or tool.get("nestedCalls")):
+                        receipts.append(tool.get("usage"))
+            step = (message.get("timestamp"), message.get("responseId"), message.get("stopReason"), receipts)
+            if not self.step_open and step == self.last_step:
+                return
+            if not self.step_open:
+                self.metrics.clear()
+            self.step_open = False
+            self.last_step = step
+            self.stop_reason = message.get("stopReason")
+            self.error = message.get("errorMessage") or ""
+            state["final"] = "".join(part["text"] for part in (message.get("content") or [])
+                                    if isinstance(part, dict) and part.get("type") == "text"
+                                    and isinstance(part.get("text"), str))
+            for receipt in receipts:
+                self.add_usage(receipt)
+        elif kind == "agent_settled":
+            state["result_seen"] = True
+            if obj.get("aborted") is not False or self.step_open or self.stop_reason != "stop":
+                state["is_error"] = True
+                reason = self.stop_reason
+                if obj.get("aborted") is True:
+                    reason = "aborted"
+                elif self.step_open:
+                    reason = "incomplete"
+                state["error_text"] = clip(self.error or f"Pi 未正常完成这一轮（{reason or 'unknown'}）", 1000)
+            else:
+                state["turn_metrics"] = dict(self.metrics)
+
+
+def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
+    binary = shutil.which(sess.binary_override or "pi")
+    if not binary:
+        yield {"type": "error", "message": "Pi CLI not found on bridge host"}
+        return
+    native = sess.native or sess.id
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,256}", native):
+        yield {"type": "error", "message": "Pi 原生会话标识无效"}
+        return
+    session_flag = "--session" if sess.native_ready and sess.native else "--session-id"
+    cmd = [binary, "--mode", "json", session_flag, native]
+    if sess.model:
+        cmd += ["--model", sess.model]
+    yield from run_json_lines(sess, [*cmd, "--", prompt], timeout, "pi", PiTurnEvents(native), on_idle)
 
 
 def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
@@ -2139,11 +2247,10 @@ TURNERS = {
     "commandcode": commandcode_turn,
     "opencode": opencode_turn,
     "openclaw": openclaw_turn,
-    # 2026-11-12：5 个新 harness 共用通用 CLI turn
     "hermes": generic_cli_turn,
     "codebuddy": generic_cli_turn,
     "dsh": generic_cli_turn,
-    "pi": generic_cli_turn,
+    "pi": pi_turn,
     "generic": generic_cli_turn,
 }
 COMPACTERS = {
@@ -2189,11 +2296,6 @@ CAPABILITIES = {
                  "resume": True, "compact": True, "streaming": False,
                  "tools": "final text only", "multimodal": "payload mediaUrl",
                  "compact_transport": "Gateway sessions.compact"},
-    # 2026-11-12：5 个新 harness 的能力声明。
-    #
-    # 都是「通用 CLI 模板」驱动，所以 transport 统一叫 generic-cli。
-    # resume 取决于模板有没有声明 resume 参数；compact 一律 False
-    # （第三方 CLI 没有统一的 compact 命令，generic_cli_compact 返回明确不支持）。
     "hermes": {"label": "Hermes", "transport": "generic-cli",
                "resume": True, "compact": False, "streaming": True,
                "tools": "CLI 自身", "multimodal": "path-handoff",
@@ -2206,10 +2308,10 @@ CAPABILITIES = {
             "resume": True, "compact": False, "streaming": True,
             "tools": "CLI 自身", "multimodal": "path-handoff",
             "compact_transport": "无（需自定义）"},
-    "pi": {"label": "Pi", "transport": "generic-cli",
+    "pi": {"label": "Pi", "transport": "pi-json",
            "resume": True, "compact": False, "streaming": True,
-           "tools": "CLI 自身", "multimodal": "path-handoff",
-           "compact_transport": "无（需自定义）"},
+           "tools": True, "multimodal": "path-handoff",
+           "compact_transport": "无"},
     "generic": {"label": "通用 Harness", "transport": "generic-cli",
                 "resume": False, "compact": False, "streaming": False,
                 "tools": "由模板决定", "multimodal": "由模板决定",
