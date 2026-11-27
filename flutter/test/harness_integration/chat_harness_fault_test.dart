@@ -37,6 +37,8 @@ class _FaultBridge {
   /// 轮次流在 done 之前断开。
   bool truncate = false;
   bool resumeEvents = false;
+  bool instantReplay = false;
+  bool watchAvailable = true;
   bool holdResume = false;
   bool holdReplayedPrefix = false;
   final prefixStarted = Completer<void>();
@@ -92,6 +94,14 @@ class _FaultBridge {
       return;
     }
 
+    if (path.endsWith('/turns/$turnId/watch') && request.method == 'POST') {
+      if (watchAvailable) {
+        _json(request, 200, {'code': 'ABCDEFGH2345', 'expires_in': 600});
+      } else {
+        _json(request, 404, {'code': 'turn_not_found'});
+      }
+      return;
+    }
     final resumed = RegExp(
       '^/v1/sessions/([^/]+)/turns/$turnId\$',
     ).firstMatch(path);
@@ -157,6 +167,18 @@ class _FaultBridge {
       request.response.bufferOutput = false;
       request.response.headers.contentType =
           ContentType('application', 'x-ndjson', charset: 'utf-8');
+
+      if (instantReplay) {
+        request.response.headers.set('x-ox-turn-id', turnId);
+        request.response.writeln(jsonEncode({
+          'session_id': sessionId,
+          'event_seq': 1,
+          'type': 'done',
+          'text': '即时回复',
+        }));
+        await request.response.close();
+        return;
+      }
 
       if (resumeEvents) {
         request.response.headers.set('x-ox-turn-id', turnId);
@@ -311,6 +333,33 @@ void main() {
   tearDown(() async {
     runtime.dispose();
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
+  });
+
+  test('回复已完成仍可首次观看，Host 提前清理会收回入口', () async {
+    final bridge = await setUpBridge();
+    addTearDown(bridge.close);
+    bridge.instantReplay = true;
+    final completed = Completer<void>();
+    runtime.addListener(() {
+      if (!completed.isCompleted && runtime.messages.any((m) => !m.isUser && m.text == '即时回复' && m.deliveryState == 'sent')) {
+        completed.complete();
+      }
+    });
+    await runtime.sendMessageWithActiveConfig('即时问答');
+    await completed.future.timeout(const Duration(seconds: 5));
+    final owner = runtime.activeSessionId;
+    final reply = runtime.messages.last.id;
+    expect(runtime.currentWatchReply, reply);
+    expect(runtime.issuedWatchCode(owner, reply), isNull);
+    await runtime.issueWatchCode(owner, reply);
+    final code = runtime.issuedWatchCode(owner, reply)!;
+    expect(code.code, 'ABCDEFGH2345');
+    expect(code.expiresAt.difference(DateTime.now()), lessThanOrEqualTo(const Duration(seconds: 60)));
+    bridge.watchAvailable = false;
+    await expectLater(runtime.issueWatchCode(owner, reply), throwsA(isA<Exception>()));
+    expect(runtime.currentWatchReply, isNull);
+    expect(runtime.issuedWatchCode(owner, reply), isNull);
+    expect(bridge.turnPosts, 1);
   });
 
   group('连接拒绝与认证', () {

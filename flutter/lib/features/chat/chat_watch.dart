@@ -16,14 +16,54 @@ extension OxChatTurnWatch on OxChatRuntimeController {
     );
   }
 
-  OxHarnessReplay? _liveWatch(String session, String reply) {
+  // 轮次完成后，Host 的回放还可观看 60 秒。只保留本进程收到的完成回执。
+  void _retainCompletedWatch() {
     final replay = _harnessReplay;
-    return replay != null &&
-            replay.owner == session &&
-            replay.reply == reply &&
-            _ownsWatchReply(replay)
-        ? replay
-        : null;
+    if (replay == null || !_ownsWatchReply(replay)) return;
+    final key = (replay.owner, replay.reply);
+    _finishedWatches.remove(key)?.timer.cancel();
+    if (_finishedWatches.length >= 24) {
+      _forgetFinishedWatch(_finishedWatches.keys.first);
+    }
+    const window = Duration(seconds: 60);
+    final until = DateTime.now().add(window);
+    _finishedWatches[key] = (
+      replay: replay,
+      until: until,
+      timer: Timer(window, () {
+        _forgetFinishedWatch(key);
+        _notifySafely();
+      }),
+    );
+    final issued = _watchCodes[key];
+    if (issued != null && issued.code.expiresAt.isAfter(until)) {
+      _watchCodes[key] = (
+        replay: replay,
+        code: (code: issued.code.code, expiresAt: until),
+      );
+    }
+  }
+
+  void _forgetFinishedWatch((String, String) key) {
+    _finishedWatches.remove(key)?.timer.cancel();
+    _watchCodes.remove(key);
+  }
+
+  OxHarnessReplay? _watchable(String session, String reply) {
+    final live = _harnessReplay;
+    if (live != null &&
+        live.owner == session &&
+        live.reply == reply &&
+        _ownsWatchReply(live)) {
+      return live;
+    }
+    final recent = _finishedWatches[(session, reply)];
+    if (recent == null ||
+        !DateTime.now().isBefore(recent.until) ||
+        !_ownsWatchReply(recent.replay)) {
+      return null;
+    }
+    return recent.replay;
   }
 
   void _pruneWatchCodes() {
@@ -46,7 +86,13 @@ extension OxChatTurnWatch on OxChatRuntimeController {
         _ownsWatchReply(replay)) {
       return replay.reply;
     }
-    return null;
+    return _finishedWatches.keys
+        .where(
+          (key) =>
+              key.$1 == activeSessionId && _watchable(key.$1, key.$2) != null,
+        )
+        .lastOrNull
+        ?.$2;
   }
 
   OxWatchCode? issuedWatchCode(String session, String reply) {
@@ -55,12 +101,12 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   }
 
   bool canIssueWatch(String session, String reply) =>
-      _liveWatch(session, reply) != null;
+      _watchable(session, reply) != null;
   bool hasWatchRequest(String session, String reply) =>
       _watchRequests.contains((session, reply));
 
   Future<void> issueWatchCode(String session, String reply) async {
-    final replay = _liveWatch(session, reply);
+    final replay = _watchable(session, reply);
     if (replay == null) throw const OxWatchException('本轮已结束或连接已变更。');
     final key = (session, reply);
     if (!_watchRequests.add(key)) return;
@@ -71,11 +117,20 @@ extension OxChatTurnWatch on OxChatRuntimeController {
         _appProviders.resolveHarnessConfig(agent),
         replay,
       );
-      if (!_ownsWatchReply(replay)) {
+      if (!identical(_watchable(session, reply), replay)) {
         throw const OxWatchException('本轮的归属或连接已变更。');
       }
       _pruneWatchCodes();
-      _watchCodes[key] = (replay: replay, code: code);
+      final until = _finishedWatches[key]?.until;
+      _watchCodes[key] = (
+        replay: replay,
+        code: until != null && until.isBefore(code.expiresAt)
+            ? (code: code.code, expiresAt: until)
+            : code,
+      );
+    } on OxWatchException catch (error) {
+      if (error.expired) _forgetFinishedWatch(key);
+      rethrow;
     } finally {
       _watchRequests.remove(key);
       _notifySafely();
@@ -85,7 +140,7 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   Future<void> revokeWatchCode(String session, String reply) async {
     final key = (session, reply);
     _pruneWatchCodes();
-    final replay = _watchCodes[key]?.replay ?? _liveWatch(session, reply);
+    final replay = _watchCodes[key]?.replay ?? _watchable(session, reply);
     if (replay == null) throw const OxWatchException('本轮已结束或连接已变更。');
     if (!_watchRequests.add(key)) return;
     _notifySafely();

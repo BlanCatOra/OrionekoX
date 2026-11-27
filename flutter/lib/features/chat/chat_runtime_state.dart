@@ -1049,6 +1049,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
   final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code})>{};
+  final _finishedWatches = <(String, String), ({OxHarnessReplay replay, DateTime until, Timer timer})>{};
   final _watchRequests = <(String, String)>{};
   OxHarnessConnectionConfig? _replayConfig;
   bool _dirtyHarnessTerminal = false;
@@ -3146,6 +3147,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
         _lastHarnessStatus = null;
+        _retainCompletedWatch();
         _clearHarnessTurn(reqToken);
         _dirtyHarnessTerminal = !_persistSafely();
         changed();
@@ -3205,6 +3207,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replay = _harnessReplay;
     final config = _replayConfig;
     if (invalidate && replay != null && config != null) {
+      _forgetFinishedWatch((replay.owner, replay.reply));
       unawaited(_invalidateReplay(config, replay));
     }
     _appProviders?.removeListener(_checkReplayOwnership);
@@ -5651,6 +5654,11 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final item in _finishedWatches.values) {
+      item.timer.cancel();
+    }
+    _finishedWatches.clear();
+    _watchCodes.clear();
     _appProviders?.removeListener(_checkPetAgents);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
