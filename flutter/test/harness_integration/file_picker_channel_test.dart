@@ -4,15 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
-/// 文件选择器通道契约。
-///
-/// 对应原生 `runtime/OxFilePickerRuntime.kt`，通道 `orionekox/file_picker`。
-///
-/// 真机只多验「SAF 界面实际弹出、用户点了哪个文件」；通道契约、
-/// 错误映射、大小校验、取消与权限拒绝全都能在这里判定。
-///
-/// 测试里必须传 `useDesktopPicker: false`：测试环境 `Platform.isLinux`
-/// 恒为 true，不关就会去跑 zenity 并在无显示环境挂住。
+/// 系统文件选择器的路径、权限、取消和容量边界。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -24,10 +16,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
-  /// 走通道分支的服务实例。
-  ///
-  /// 必须显式关掉桌面选择器：测试环境 `Platform.isLinux` 恒为 true，
-  /// 不关就会去跑 zenity 并在无显示环境挂住 30 秒。
+  /// 通过模拟的平台通道返回选择结果。
   OxFilePickerService service() =>
       OxFilePickerService(useDesktopPicker: false);
 
@@ -39,9 +28,15 @@ void main() {
   /// 造一个临时文件，返回路径。
   Future<File> makeFile(String name, int bytes) async {
     final dir = await Directory.systemTemp.createTemp('picker_test_');
-    final f = File('${dir.path}/$name');
-    await f.writeAsBytes(List<int>.filled(bytes, 0x41));
-    return f;
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/$name');
+    final handle = await file.open(mode: FileMode.write);
+    try {
+      await handle.truncate(bytes);
+    } finally {
+      await handle.close();
+    }
+    return file;
   }
 
   group('选中文件', () {
@@ -61,7 +56,6 @@ void main() {
 
     test('选择后文件增长时按实际读取字节数限制文本导入', () async {
       final file = await makeFile('profile.json', 0);
-      addTearDown(() => file.parent.delete(recursive: true));
       await file.writeAsString('核对书目📚');
       installFake((_) async => [file.path]);
       final picked = (await service().pickFiles()).files.single;
