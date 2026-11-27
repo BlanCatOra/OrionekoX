@@ -21,9 +21,10 @@ typedef _ProviderPreset = ({
 });
 
 class ProvidersPage extends StatefulWidget {
-  const ProvidersPage({super.key, this.providersState});
+  const ProvidersPage({super.key, this.providersState, this.preferCustomEndpoint = false});
 
   final OxAppProviders? providersState;
+  final bool preferCustomEndpoint;
 
   @override
   State<ProvidersPage> createState() => _ProvidersPageState();
@@ -489,7 +490,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final providerId = await OxSheet.show<String>(
       context,
       title: '添加 Provider',
-      child: _AddProviderForm(store: _store, presets: _providerPresets),
+      child: _AddProviderForm(
+        store: _store,
+        presets: _providerPresets,
+        preferCustomEndpoint: widget.preferCustomEndpoint,
+      ),
     );
     if (providerId == null || !mounted) return;
     setState(() {
@@ -1689,10 +1694,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
 }
 
 class _AddProviderForm extends StatefulWidget {
-  const _AddProviderForm({required this.store, required this.presets});
+  const _AddProviderForm({
+    required this.store,
+    required this.presets,
+    required this.preferCustomEndpoint,
+  });
 
   final OxAppProviders store;
   final List<_ProviderPreset> presets;
+  final bool preferCustomEndpoint;
 
   @override
   State<_AddProviderForm> createState() => _AddProviderFormState();
@@ -1730,7 +1740,9 @@ class _AddProviderFormState extends State<_AddProviderForm>
   @override
   void initState() {
     super.initState();
-    _preset = widget.presets.first;
+    _preset = widget.preferCustomEndpoint
+        ? widget.presets.firstWhere((preset) => preset.id.isEmpty)
+        : widget.presets.first;
     _name = TextEditingController(text: _preset.name);
     _endpoint = TextEditingController(text: _preset.endpoint);
     _model = TextEditingController(text: _preset.model);

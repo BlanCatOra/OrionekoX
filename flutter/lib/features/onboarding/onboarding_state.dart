@@ -1,19 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-enum OnboardingStep {
-  openSourceNotice,
-  legalDisclaimer,
-  connectionMode,
-  credentials,
-  firstAgent,
-  ready,
-}
+import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 
-enum ConnectionMode {
-  apiKeyDirect,
-  localContainer,
-  lanService,
-}
+export 'package:orionekox/core/services/ox_first_setup_progress.dart';
 
 @immutable
 class OnboardingDraft {
@@ -22,6 +11,7 @@ class OnboardingDraft {
     this.acceptedOpenSource = false,
     this.acceptedLegal = false,
     this.connectionMode = ConnectionMode.apiKeyDirect,
+    this.lanModelApi = false,
     this.apiProvider = 'Gemini',
     this.apiKey = '',
     this.apiBaseUrl = '',
@@ -38,6 +28,9 @@ class OnboardingDraft {
   final bool acceptedOpenSource;
   final bool acceptedLegal;
   final ConnectionMode connectionMode;
+  final bool lanModelApi;
+  bool get usesModelApi => connectionMode == ConnectionMode.apiKeyDirect ||
+      (connectionMode == ConnectionMode.lanService && lanModelApi);
   final String apiProvider;
   final String apiKey;
   final String apiBaseUrl;
@@ -54,6 +47,7 @@ class OnboardingDraft {
     bool? acceptedOpenSource,
     bool? acceptedLegal,
     ConnectionMode? connectionMode,
+    bool? lanModelApi,
     String? apiProvider,
     String? apiKey,
     String? apiBaseUrl,
@@ -70,6 +64,7 @@ class OnboardingDraft {
       acceptedOpenSource: acceptedOpenSource ?? this.acceptedOpenSource,
       acceptedLegal: acceptedLegal ?? this.acceptedLegal,
       connectionMode: connectionMode ?? this.connectionMode,
+      lanModelApi: lanModelApi ?? this.lanModelApi,
       apiProvider: apiProvider ?? this.apiProvider,
       apiKey: apiKey ?? this.apiKey,
       apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
@@ -89,6 +84,7 @@ class OnboardingDraft {
       'acceptedOpenSource': acceptedOpenSource,
       'acceptedLegal': acceptedLegal,
       'connectionMode': connectionMode.name,
+      'lanModelApi': lanModelApi,
       'apiProvider': apiProvider,
       'apiKey': apiKey,
       'apiBaseUrl': apiBaseUrl,
@@ -115,6 +111,7 @@ class OnboardingDraft {
         (e) => e.name == modeName,
         orElse: () => ConnectionMode.apiKeyDirect,
       ),
+      lanModelApi: json['lanModelApi'] == true,
       apiProvider: (json['apiProvider'] as String?) ?? 'Gemini',
       apiKey: (json['apiKey'] as String?) ?? '',
       apiBaseUrl: (json['apiBaseUrl'] as String?) ?? '',
@@ -172,7 +169,7 @@ class OnboardingController extends ChangeNotifier {
   }
 
   void update(OnboardingDraft Function(OnboardingDraft current) transform) {
-    _draft = transform(_draft);
+    _draft = transform(_draft.copyWith(resumedFromDisk: false));
     onPersist?.call(_draft.toJson());
     notifyListeners();
   }

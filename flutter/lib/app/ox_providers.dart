@@ -47,6 +47,7 @@ import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
@@ -1476,6 +1477,23 @@ class OxAppProviders extends ChangeNotifier {
   /// 首用引导是否已完成。
   bool _onboardingCompleted = false;
   bool _firstSetupPending = false;
+  OxFirstSetupProgress? _firstSetupProgress;
+
+  OxFirstSetupProgress? get firstSetupProgress =>
+      firstSetupPending ? _firstSetupProgress : null;
+
+  bool saveFirstSetupProgress(OxFirstSetupProgress? value) {
+    if (!firstSetupPending) return false;
+    _firstSetupProgress = value;
+    try {
+      persistence?.saveSync(_composeStateMap());
+      return true;
+    } on FileSystemException {
+      return false;
+    } on OxVaultException {
+      return false;
+    }
+  }
 
   bool get firstSetupPending => _firstSetupPending && !_onboardingCompleted;
 
@@ -2241,6 +2259,7 @@ class OxAppProviders extends ChangeNotifier {
 
     _onboardingCompleted = data['onboardingCompleted'] == true;
     _firstSetupPending = data['firstSetupPending'] == true;
+    _firstSetupProgress = OxFirstSetupProgress.fromJson(data['firstSetupProgress']);
 
     // 技能随其他状态一起恢复。
     final rawSkills = data['skillStore'];
@@ -2557,6 +2576,12 @@ class OxAppProviders extends ChangeNotifier {
     final effectiveProviders = providersOverride ?? _providers;
     final effectiveAgents = agentsOverride ?? _agents;
     final effectiveMcp = mcpServersOverride ?? _mcpServers;
+    final progress = firstSetupProgress;
+    if (progress == null || (onboardingCompletedOverride ?? _onboardingCompleted)) {
+      existing.remove('firstSetupProgress');
+    } else {
+      existing['firstSetupProgress'] = progress.toJson();
+    }
     existing.addAll(<String, dynamic>{
       'theme': themeController.value.name,
       'defaultStartupRoot': _defaultStartupRoot,

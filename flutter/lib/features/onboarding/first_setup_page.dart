@@ -3,6 +3,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 import 'package:orionekox/features/onboarding/variants/paper_ink/onboarding_page.dart';
 
 class FirstSetupPage extends StatefulWidget {
@@ -15,9 +16,22 @@ class FirstSetupPage extends StatefulWidget {
 }
 
 class _FirstSetupPageState extends State<FirstSetupPage> {
-  bool _configuring = false;
+  late bool _configuring;
+  Map<String, dynamic>? _initialSnapshot;
   bool _saving = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialSnapshot = widget.providers.firstSetupProgress?.toJson();
+    _configuring = _initialSnapshot != null;
+  }
+
+  void _remember(OxFirstSetupProgress? progress) {
+    final saved = widget.providers.saveFirstSetupProgress(progress);
+    setState(() => _error = saved ? null : '引导进度未保存，请检查存储空间。');
+  }
 
   Future<void> _finish() async {
     if (_saving) return;
@@ -39,13 +53,16 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
     if (_configuring) {
       return PaperInkOnboardingPage(
         providers: widget.providers,
+        initialSnapshot: _initialSnapshot,
+        onPersist: (value) => _remember(OxFirstSetupProgress.fromJson(value)),
         onSkip: _finish,
         onComplete: (_) => _finish(),
         saveError: _error,
-        onReturnToWelcome: () => setState(() {
+        onReturnToWelcome: () {
+          _initialSnapshot = null;
           _configuring = false;
-          _error = null;
-        }),
+          _remember(null);
+        },
       );
     }
     return Scaffold(
@@ -74,7 +91,10 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                     expanded: true,
                     onPressed: _saving
                         ? null
-                        : () => setState(() => _configuring = true),
+                        : () {
+                            _configuring = true;
+                            _remember(const OxFirstSetupProgress());
+                          },
                   ),
                   SizedBox(height: t.spacing.sm),
                   OxButton(

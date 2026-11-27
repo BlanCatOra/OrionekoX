@@ -164,6 +164,80 @@ void main() {
     expect(find.byType(OxShell), findsOneWidget);
   });
 
+  testWidgets('局域网模型 API 在进程重启后保留选择与配置位置', (tester) async {
+    await launch(tester);
+    await toConnection(tester);
+    await tapText(tester, '局域网服务');
+    await tapText(tester, '继续');
+    await tapText(tester, '模型 API');
+    await tapText(tester, 'Provider');
+    await tapText(tester, '添加 Provider');
+    final customUrl = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is OxTextField && w.label == 'Base URL',
+      ),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(customUrl).controller.text, isEmpty);
+    final disk = jsonDecode(file.readAsStringSync()) as Map;
+    expect(disk['firstSetupProgress'], {
+      'currentStep': 'credentials',
+      'connectionMode': 'lanService',
+      'acceptedOpenSource': true,
+      'acceptedLegal': true,
+      'lanModelApi': true,
+    });
+    await tester.pumpWidget(const SizedBox());
+    final reopened = OxAppProviders(
+      persistence: OxPersistenceService(filePath: file.path),
+    );
+    addTearDown(reopened.dispose);
+    await tester.pumpWidget(OxApp(providers: reopened));
+    await tester.pumpAndSettle();
+    expect(find.text('Provider'), findsOneWidget);
+    expect(find.text('已从上次中断位置恢复'), findsOneWidget);
+    await tapText(tester, 'Harness Host');
+    expect(find.text('配置 Host 连接'), findsOneWidget);
+    expect(find.text('已从上次中断位置恢复'), findsNothing);
+    await tapText(tester, '稍后');
+    expect(find.byType(OxShell), findsOneWidget);
+    expect(jsonDecode(file.readAsStringSync())['firstSetupProgress'], isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从配置首页主动返回欢迎页后重启仍显示欢迎', (tester) async {
+    await launch(tester);
+    await tapText(tester, '现在配置');
+    expect(
+      jsonDecode(file.readAsStringSync())['firstSetupProgress'],
+      isNotNull,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('现在配置'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      OxApp(persistence: OxPersistenceService(filePath: file.path)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('现在配置'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('引导位置损坏时重新选择，其他字段保留', (tester) async {
+    file.writeAsStringSync(
+      jsonEncode({
+        'firstSetupPending': true,
+        'firstSetupProgress': {'currentStep': [], 'connectionMode': 91},
+        'defaultStartupRoot': 'life',
+      }),
+    );
+    await launch(tester);
+    expect(find.text('现在配置'), findsOneWidget);
+    expect(providers.defaultStartupRoot, 'life');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('暂时不可写时仍可重试首次配置', (tester) async {
     await launch(tester);
     final target = Directory(file.path)..createSync();

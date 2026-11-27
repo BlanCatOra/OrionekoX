@@ -264,13 +264,17 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           final agent = providers.currentAgent;
           final model = providers.resolveEffectiveModel(agentId: agent.id);
           final harness = providers.agentUsesHarness(agent);
+          final configured = _connectionReady(providers, draft);
           final deferred =
-              draft.connectionMode == ConnectionMode.localContainer &&
-              !_connectionReady(providers, ConnectionMode.localContainer);
+              !configured &&
+              draft.connectionMode == ConnectionMode.localContainer;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(deferred ? '稍后配置 Ubuntu' : '准备就绪', style: _heading(t)),
+              Text(
+                configured ? '配置已保存' : (deferred ? '稍后配置 Ubuntu' : '待配置连接'),
+                style: _heading(t),
+              ),
               SizedBox(height: t.spacing.md),
               Text(
                 deferred
@@ -284,6 +288,15 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                       ].join(' · '),
                 style: t.typography.body,
               ),
+              if (!configured && !deferred) ...[
+                SizedBox(height: t.spacing.md),
+                OxButton(
+                  label: '返回连接设置',
+                  tone: OxButtonTone.secondary,
+                  onPressed: () =>
+                      _controller.jumpTo(OnboardingStep.credentials),
+                ),
+              ],
             ],
           );
         }
@@ -415,7 +428,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           title: '局域网服务',
           subtitle: widget.providers == null
               ? '连接同一内网中的自建推理节点或家庭服务器。'
-              : '连接局域网中的 Harness Host。',
+              : '使用局域网中的模型 API 或 Harness Host。',
           selected: draft.connectionMode == ConnectionMode.lanService,
         ),
       ],
@@ -435,10 +448,22 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             '本机 Ubuntu',
             style: _heading(t),
           ),
-          ConnectionMode.lanService => Text('远端 Host', style: _heading(t)),
+          ConnectionMode.lanService => Text('局域网服务', style: _heading(t)),
         },
         SizedBox(height: sp.md),
-        if (draft.connectionMode == ConnectionMode.apiKeyDirect) ...[
+        if (draft.connectionMode == ConnectionMode.lanService) ...[
+          OxSegmentedControl<bool>(
+            items: const [
+              OxSegmentItem(value: false, label: 'Harness Host'),
+              OxSegmentItem(value: true, label: '模型 API'),
+            ],
+            selectedValue: draft.lanModelApi,
+            onChanged: (api) =>
+                _controller.update((d) => d.copyWith(lanModelApi: api)),
+          ),
+          SizedBox(height: sp.md),
+        ],
+        if (draft.usesModelApi) ...[
           OxCard(
             padding: EdgeInsets.zero,
             child: OxListTile(
@@ -448,8 +473,13 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                   : '添加服务地址并选择模型',
               showChevron: true,
               showDivider: false,
-              onTap: () =>
-                  _openSettings(ProvidersPage(providersState: providers)),
+              onTap: () => _openSettings(
+                ProvidersPage(
+                  providersState: providers,
+                  preferCustomEndpoint:
+                      draft.connectionMode == ConnectionMode.lanService,
+                ),
+              ),
             ),
           ),
           if (providers.agentUsesHarness(providers.currentAgent)) ...[
@@ -837,13 +867,18 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     );
   }
 
-  bool _connectionReady(OxAppProviders providers, ConnectionMode mode) {
+  bool _connectionReady(OxAppProviders providers, OnboardingDraft draft) {
+    final mode = draft.connectionMode;
     final agent = providers.currentAgent;
     final harness = providers.agentUsesHarness(agent);
-    if (mode == ConnectionMode.apiKeyDirect) {
+    if (draft.usesModelApi) {
+      final provider = providers.resolveProviderForAgent(agent);
       return !harness &&
           providers.hasConfiguredProvider &&
-          providers.resolveProviderForAgent(agent)?.isConfigured == true &&
+          provider != null &&
+          provider.isConfigured &&
+          (mode != ConnectionMode.lanService ||
+              provider.protocol == 'openai') &&
           providers.resolveEffectiveModel(agentId: agent.id).isNotEmpty;
     }
     final config = providers.resolveHarnessConfig(agent);
@@ -861,7 +896,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     final sharedConnection =
         providers != null && draft.currentStep == OnboardingStep.credentials;
     final enabled = sharedConnection
-        ? _connectionReady(providers, draft.connectionMode)
+        ? _connectionReady(providers, draft)
         : _controller.canProceed;
     if (providers != null) {
       return Padding(
