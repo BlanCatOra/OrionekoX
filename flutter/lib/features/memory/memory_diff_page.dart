@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 /// 记忆版本对比。
@@ -176,6 +177,17 @@ class _MemoryVersions extends StatefulWidget {
 class _MemoryVersionsState extends State<_MemoryVersions> {
   int? _selected;
   String? _error;
+  bool _showChanges = false;
+  String? _oldBody, _newBody, _difference;
+
+  String? _compare(String previous, String current) {
+    if (!identical(_oldBody, previous) || !identical(_newBody, current)) {
+      _oldBody = previous;
+      _newBody = current;
+      _difference = oxUnifiedTextDiff(previous, current);
+    }
+    return _difference;
+  }
 
   Future<void> _restore(OxMemoryVersion version) async {
     final opened = widget.record;
@@ -204,6 +216,7 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     }
     setState(() {
       _selected = null;
+      _showChanges = false;
       _error = null;
     });
     providers.notifyMemoryChanged();
@@ -247,7 +260,22 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               _error = null;
             }),
           ),
-          SelectableText(selected.content, style: t.typography.body),
+          if (_showChanges) ...[
+            if (_compare(selected.content, record.content) case final difference?)
+              if (difference.isNotEmpty)
+                OxCodeDiffView.fromUnified(
+                  difference,
+                  fileLabel: '第 ${selected.number} 版 → 第 ${record.version} 版',
+                  palette: OxCodeDiffPalette.resolve(themeId: t.id, brightness: t.brightness),
+                )
+              else
+                Text('两个版本的正文相同。', style: t.typography.bodyMuted)
+            else ...[
+              Text('变更较多，可在两个版本的原文中查找。', style: t.typography.bodyMuted),
+              _VersionText(text: selected.content, label: '查找历史版本'),
+            ],
+          ] else
+            _VersionText(text: selected.content, label: '查找历史版本'),
           if (record.javaSource?.versionDetails(selected.number)
               case final detail?)
             Text(
@@ -274,16 +302,25 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               style: t.typography.bodyMuted,
             ),
           SizedBox(height: t.spacing.sm),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OxButton(
-              label: '恢复此版本',
-              tone: OxButtonTone.secondary,
-              size: OxButtonSize.compact,
-              onPressed: selected.content == record.content
-                  ? null
-                  : () => _restore(selected),
-            ),
+          Wrap(
+            spacing: t.spacing.sm,
+            runSpacing: t.spacing.xs,
+            children: [
+              OxButton(
+                label: _showChanges ? '查看原文' : '查看差异',
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: () => setState(() => _showChanges = !_showChanges),
+              ),
+              OxButton(
+                label: '恢复此版本',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: selected.content == record.content
+                    ? null
+                    : () => _restore(selected),
+              ),
+            ],
           ),
           if (_error != null)
             Semantics(
@@ -347,9 +384,27 @@ class _CurrentMemoryVersion extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: t.colors.borderDefault),
           ),
-          child: Text(record.content, style: t.typography.mono),
+          child: _VersionText(text: record.content, label: '查找当前版本'),
         ),
       ],
+    );
+  }
+}
+
+class _VersionText extends StatelessWidget {
+  const _VersionText({required this.text, required this.label});
+
+  final String text, label;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = OxThemeScope.of(context).typography.body;
+    if (text.length <= OxTextPassage.pageLength) {
+      return SelectableText(text, style: style);
+    }
+    return SizedBox(
+      height: (MediaQuery.sizeOf(context).height * .35).clamp(180.0, 360.0),
+      child: OxExcerptReader(text: text, style: style, searchLabel: label),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ox_chat/ox_chat.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -92,6 +93,31 @@ void main() {
       providers.memoryStore.recordsOf(providers.currentAgentId).single.version,
       4,
     );
+  });
+
+  testWidgets('对比选定历史版与当前记忆，切换版本会更新差异并保留原文', (tester) async {
+    final original = makeRecord(id: 'note', content: '站点\n红桥\n东站\n');
+    providers.memoryStore.upsert(original);
+    providers.memoryStore.upsert(original.copyWith(content: '站点\n白桥\n东站\n'));
+    providers.memoryStore.upsert(original.copyWith(content: '站点\n白桥\n西站\n'));
+    await pump(tester, MemoryDiffPage(providers: providers, memoryId: original.id));
+    Future<void> press(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await press(find.text('查看差异'));
+    OxCodeDiffView view() => tester.widget<OxCodeDiffView>(find.byType(OxCodeDiffView));
+    expect(view().removedCount, 1);
+    expect(view().lines.where((l) => l.kind == OxDiffLineKind.removed).single.text, '东站');
+    await press(find.byType(DropdownButton<int>));
+    await press(find.textContaining('第 1 版 ·').last);
+    expect(view().removedCount, 2);
+    expect(view().addedCount, 2);
+    await press(find.text('查看原文'));
+    expect(find.byType(OxCodeDiffView), findsNothing);
+    expect(find.text(original.content), findsOneWidget);
+    expect(providers.memoryStore.recordsOf(original.agentId).single.version, 3);
   });
 
   testWidgets('恢复确认期间被另一编辑器更新，保留新正文并提示重开', (tester) async {
