@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/backup/ox_backup_documents.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -28,6 +31,9 @@ class _BackupPageState extends State<BackupPage> {
 
   ExportScope _scope = ExportScope.all;
   bool _importing = false;
+  bool _exporting = false;
+  bool _preflighting = false;
+  int _previewRevision = 0;
   bool _importDone = false;
   String? _importSummary;
   String? _importWarning;
@@ -41,8 +47,15 @@ class _BackupPageState extends State<BackupPage> {
   String? _exportMessage;
   String? _lastExportJson;
 
-  /// 备份输入框：真实预检与导入都读它。
+  /// 大备份只展示预检报告，保留原文供确认后导入。
   final TextEditingController _backupCtrl = TextEditingController();
+  String? _loadedArchive;
+  String _inputLabel = '';
+  bool _choosingDocument = false;
+  static const _maxEditorLength = 32 * 1024;
+  // 给 Android 剪贴板的 UTF-16 文本和 Binder 包装预留空间。
+  static const _androidClipboardLimit = 256 * 1024;
+  String get _incoming => _loadedArchive ?? _backupCtrl.text;
 
   @override
   void dispose() {
@@ -51,7 +64,8 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   /// 执行导出：有 providers 时生成真实快照。
-  void _export() {
+  Future<void> _export() async {
+    if (_exporting) return;
     final providers = widget.providers;
     if (providers == null) {
       setState(() {
@@ -60,45 +74,120 @@ class _BackupPageState extends State<BackupPage> {
       });
       return;
     }
-    final scope = switch (_scope) {
+    final choice = _scope;
+    final agentId = providers.currentAgentId;
+    final scope = switch (choice) {
       ExportScope.all => OxBackupScope.all,
       ExportScope.selectedAgent => OxBackupScope.selectedAgent,
       ExportScope.settingsOnly => OxBackupScope.settingsOnly,
     };
+    setState(() => _exporting = true);
     try {
-      final json = providers.backupService.exportJson(
+      final document = await providers.backupService.exportDocument(
         scope,
-        agentId: providers.currentAgentId,
+        agentId: agentId,
       );
+      if (!mounted || choice != _scope ||
+          (choice == ExportScope.selectedAgent && providers.currentAgentId != agentId)) {
+        return;
+      }
+      final missing = document.missingPhotos;
       setState(() {
-        _exportMessage = '已生成快照 ${json.length} 字节';
-        _lastExportJson = json;
+        _exportMessage = [
+          '已生成快照 ${document.size} 字节',
+          if (missing > 0) '$missing 张头像的原图不可读取',
+        ].join('，');
+        _lastExportJson = document.json;
       });
     } on OxMemoryStorageException catch (error) {
-      setState(() {
-        _exportMessage = error.message;
-        _lastExportJson = null;
-      });
+      if (mounted && choice == _scope) {
+        setState(() {
+          _exportMessage = error.message;
+          _lastExportJson = null;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
-  Future<void> _pasteBackupFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final raw = data?.text ?? '';
-    if (raw.trim().isEmpty) {
-      if (mounted) OxToast.show(context, '剪贴板为空');
-      return;
+  void _loadArchive(String raw, {required bool fromFile}) {
+    _importDone = false;
+    if (fromFile || raw.length > _maxEditorLength) {
+      _loadedArchive = raw;
+      _inputLabel = fromFile ? '已读取备份文件' : '已粘贴快照';
+      _backupCtrl.clear();
+    } else {
+      _loadedArchive = null;
+      _backupCtrl.text = raw;
     }
-    _backupCtrl.text = raw;
     _runPreflight();
   }
 
+  void _editBackup(String raw) {
+    if (raw.length > _maxEditorLength) {
+      _loadArchive(raw, fromFile: false);
+      return;
+    }
+    _importDone = false;
+    _runPreflight();
+  }
+
+  Future<void> _pasteBackupFromClipboard() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted) return;
+      final raw = data?.text ?? '';
+      if (raw.trim().isEmpty) {
+        OxToast.show(context, '剪贴板为空');
+        return;
+      }
+      _loadArchive(raw, fromFile: false);
+    } on PlatformException {
+      if (mounted) OxToast.show(context, '无法读取剪贴板，可选择备份文件');
+    }
+  }
+
+  Future<void> _selectDocument({required bool save}) async {
+    if (_choosingDocument || _importing) return;
+    final snapshot = _lastExportJson;
+    if (save && snapshot == null) return;
+    setState(() => _choosingDocument = true);
+    try {
+      if (save) {
+        final saved = await OxBackupDocuments.save(snapshot!);
+        if (mounted && saved) OxToast.show(context, '已保存备份文件');
+      } else {
+        final input = await OxBackupDocuments.open();
+        if (mounted && input != null) _loadArchive(input, fromFile: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        OxToast.show(context, save ? '无法写入备份文件，请检查所选位置' : '无法读取备份文件，请检查文件和读取权限');
+      }
+    } finally {
+      if (mounted) setState(() => _choosingDocument = false);
+    }
+  }
+
   /// 执行预检：只读核对，不写入。
-  void _runPreflight() {
+  Future<void> _runPreflight() async {
     final providers = widget.providers;
     if (providers == null) return;
-    final result = providers.backupService.preflight(_backupCtrl.text);
-    setState(() => _preflight = result);
+    final revision = ++_previewRevision;
+    final input = _incoming;
+    if (input.length > _maxEditorLength) {
+      setState(() {
+        _preflighting = true;
+        _preflight = null;
+      });
+    }
+    final result = await providers.backupService.preflightDocument(input);
+    if (!mounted || revision != _previewRevision) return;
+    setState(() {
+      _preflight = result;
+      _preflighting = false;
+    });
   }
 
   String _scopeLabel(ExportScope s) {
@@ -138,9 +227,12 @@ class _BackupPageState extends State<BackupPage> {
     }
 
     // 先预检，再按实际影响提示。
-    final preflight = providers.backupService.preflight(_backupCtrl.text);
-    setState(() => _preflight = preflight);
-    if (!preflight.ok) return;
+    if (_preflighting || _importing) return;
+    final raw = _incoming;
+    await _runPreflight();
+    if (!mounted || _incoming != raw) return;
+    final preflight = _preflight;
+    if (preflight == null || !preflight.ok) return;
 
     final ok = await OxDialog.confirm(
       context,
@@ -159,7 +251,7 @@ class _BackupPageState extends State<BackupPage> {
       _importWarning = null;
     });
     try {
-      final importRes = await providers.importBackupJson(_backupCtrl.text);
+      final importRes = await providers.importBackupJson(raw);
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -175,9 +267,12 @@ class _BackupPageState extends State<BackupPage> {
         _importDone = false;
         _preflight = OxBackupPreflight(
           ok: false,
-          message: e is OxMemoryStorageException
-              ? e.message
-              : '导入失败：${providers.lastCredentialError ?? '备份内容无法解析或凭据无法加密'}',
+          message: switch (e) {
+            OxMemoryStorageException() => e.message,
+            FormatException() => e.message,
+            FileSystemException() => '无法保存备份资料，请检查可用空间和写入权限后重试',
+            _ => providers.lastCredentialError ?? '导入失败，请检查备份后重试',
+          },
         );
       });
     }
@@ -262,13 +357,20 @@ class _BackupPageState extends State<BackupPage> {
                               )
                               .toList(),
                           selectedValue: _scope,
-                          onChanged: (s) => setState(() => _scope = s),
+                          onChanged: (scope) {
+                            if (scope == _scope) return;
+                            setState(() {
+                              _scope = scope;
+                              _exportMessage = null;
+                              _lastExportJson = null;
+                            });
+                          },
                         ),
                         SizedBox(height: sp.md),
                         OxButton(
-                          label: '导出为 .oxbak',
+                          label: _exporting ? '正在生成备份' : '导出为 .oxbak',
                           expanded: true,
-                          onPressed: _export,
+                          onPressed: _exporting ? null : _export,
                         ),
                         if (_exportMessage != null) ...[
                           SizedBox(height: sp.sm),
@@ -299,12 +401,18 @@ class _BackupPageState extends State<BackupPage> {
                               brightness: t.brightness,
                               themeId: t.id,
                             ),
-                            onCopied: () {
-                              // 复制完整未截断 JSON 快照至剪贴板
-                              Clipboard.setData(
-                                ClipboardData(text: _lastExportJson!),
-                              );
-                            },
+                            copyText: _lastExportJson,
+                            showCopyButton: !Platform.isAndroid ||
+                                _lastExportJson!.length <= _androidClipboardLimit,
+                          ),
+                          SizedBox(height: sp.sm),
+                          OxButton(
+                            label: '保存 .oxbak 文件',
+                            icon: Icons.save_outlined,
+                            tone: OxButtonTone.secondary,
+                            onPressed: _choosingDocument
+                                ? null
+                                : () => _selectDocument(save: true),
                           ),
                         ],
                       ],
@@ -315,24 +423,28 @@ class _BackupPageState extends State<BackupPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '导入前预检报告',
-                                style: t.typography.sectionTitle,
+                        Text('导入前预检报告', style: t.typography.sectionTitle),
+                        if (widget.providers != null)
+                          Wrap(
+                            spacing: sp.sm,
+                            children: [
+                              OxButton(
+                                label: '选择备份文件',
+                                icon: Icons.folder_open_outlined,
+                                tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
+                                onPressed: _choosingDocument || _importing
+                                    ? null : () => _selectDocument(save: false),
                               ),
-                            ),
-                            if (widget.providers != null)
                               OxButton(
                                 label: '粘贴快照',
                                 icon: Icons.content_paste_rounded,
                                 tone: OxButtonTone.ghost,
                                 size: OxButtonSize.compact,
-                                onPressed: _pasteBackupFromClipboard,
+                                onPressed: _importing ? null : _pasteBackupFromClipboard,
                               ),
-                          ],
-                        ),
+                            ],
+                          ),
                         SizedBox(height: sp.sm),
                         if (widget.providers == null)
                           const Wrap(
@@ -354,17 +466,36 @@ class _BackupPageState extends State<BackupPage> {
                             ],
                           )
                         else ...[
-                          OxTextField(
-                            controller: _backupCtrl,
-                            hint: '粘贴备份内容后预检',
-                            mono: true,
-                            maxLines: 4,
-                            onChanged: (_) => _runPreflight(),
-                          ),
+                          if (_loadedArchive != null)
+                            OxListTile(
+                              title: _inputLabel,
+                              trailing: OxButton(
+                                label: '清除',
+                                tone: OxButtonTone.ghost,
+                                size: OxButtonSize.compact,
+                                onPressed: _importing
+                                    ? null
+                                    : () => setState(() {
+                                        _loadedArchive = null;
+                                        _previewRevision++;
+                                        _preflighting = false;
+                                        _preflight = null;
+                                        _importDone = false;
+                                      }),
+                              ),
+                            )
+                          else
+                            OxTextField(
+                              controller: _backupCtrl,
+                              hint: '粘贴备份内容后预检',
+                              mono: true,
+                              maxLines: 4,
+                              onChanged: _editBackup,
+                            ),
                           SizedBox(height: sp.sm),
                           if (_preflight == null)
                             Text(
-                              '尚未预检：粘贴备份内容后自动核对。',
+                              _preflighting ? '正在核对备份内容…' : '选择文件或粘贴备份内容后自动核对。',
                               style: t.typography.bodyMuted,
                             )
                           else if (!_preflight!.ok)
@@ -377,6 +508,16 @@ class _BackupPageState extends State<BackupPage> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                if (_preflight!.photoCount > 0)
+                                  OxBadge(
+                                    label: '照片头像 ${_preflight!.photoCount} 张',
+                                    tone: OxBadgeTone.success,
+                                  ),
+                                if (_preflight!.missingPhotos > 0)
+                                  OxBadge(
+                                    label: '${_preflight!.missingPhotos} 张头像缺图，保留本机头像',
+                                    tone: OxBadgeTone.warning,
+                                  ),
                                 OxBadge(
                                   label: '可导入 ${_preflight!.entries} 项',
                                   tone: OxBadgeTone.success,
@@ -426,7 +567,7 @@ class _BackupPageState extends State<BackupPage> {
                           OxButton(
                             label: '按预检方案导入',
                             expanded: true,
-                            onPressed: _importingOperit ? null : _confirmAndImport,
+                            onPressed: _importingOperit || _preflighting ? null : _confirmAndImport,
                           ),
                       ],
                     ),
@@ -497,8 +638,7 @@ class _BackupPageState extends State<BackupPage> {
                               color: c.inkMuted,
                             ),
                             title: '没有历史备份记录',
-                            subtitle: '当前版本不扫描本地备份文件；'
-                                '需要恢复时请点上方「粘贴快照」或直接粘贴备份内容预检。',
+                            subtitle: '选择备份文件或粘贴快照即可预检。',
                             showDivider: false,
                           ),
                   ),

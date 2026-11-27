@@ -1143,6 +1143,7 @@ class OxAppProviders extends ChangeNotifier {
   ///
   /// 导出读取磁盘密文状态并剥离未封装明文，绝不将设备绑定密文解封为明文导出。
   late final OxBackupService backupService = OxBackupService(
+    statePath: persistence?.filePath,
     readState: () {
       final state = persistence?.loadForBackupExportSync() ??
           OxStateSecretCodec.sanitizeForBackupExport(_composeStateMap());
@@ -2917,44 +2918,52 @@ class OxAppProviders extends ChangeNotifier {
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
   Future<OxVaultImportResult> importBackupJson(String rawJson) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
-      final plan = backupService.prepareImport(rawJson);
+      final plan = await backupService.prepareDocument(rawJson);
       final merged = plan.state;
-      final svc = persistence;
-      if (svc != null) {
-        final importId = memoryStore.stageBackupImport(
-          merged,
-          currentState: svc.loadSync(),
-          incomingMemory: plan.incomingMemory,
-        );
-        final res = await svc.importMergedState(merged);
-        await restoreFromDiskAsync();
-        if (importId != null && !memoryStore.hasAppliedImport(importId)) {
-          throw OxMemoryStorageException(
-            '备份已保存，记忆待恢复。'
-            '${memoryStore.storageError ?? '请重新打开应用后重试。'}',
+      var saved = false;
+      try {
+        if (plan.avatars.count > 0) await plan.avatars.write(merged);
+        final svc = persistence;
+        if (svc != null) {
+          final importId = memoryStore.stageBackupImport(
+            merged,
+            currentState: svc.loadSync(),
+            incomingMemory: plan.incomingMemory,
           );
+          final res = await svc.importMergedState(merged);
+          saved = true;
+          await restoreFromDiskAsync();
+          if (importId != null && !memoryStore.hasAppliedImport(importId)) {
+            throw OxMemoryStorageException(
+              '备份已保存，记忆待恢复。'
+              '${memoryStore.storageError ?? '请重新打开应用后重试。'}',
+            );
+          }
+          if (importId != null) {
+            await OxDreamingScheduler.restore(memoryStore);
+          }
+          if (res.warningMessage != null) {
+            _lastCredentialError = res.warningMessage;
+            if (!_disposed) notifyListeners();
+          }
+          return res;
         }
-        if (importId != null) {
-          await OxDreamingScheduler.restore(memoryStore);
+        final hydrated = OxStateSecretCodec.hydrateLogicalState(
+          merged,
+          resolveMemoryValue: (_, rawVal) =>
+              isOxVaultWrapped(rawVal) ? '' : rawVal,
+        );
+        final rawMemory = hydrated[OxMemoryStore.backupKey];
+        if (rawMemory is Map<String, dynamic>) {
+          memoryStore.restore(rawMemory);
         }
-        if (res.warningMessage != null) {
-          _lastCredentialError = res.warningMessage;
-          if (!_disposed) notifyListeners();
-        }
-        return res;
+        _restoreSettings(hydrated);
+        saved = true;
+        if (!_disposed) notifyListeners();
+        return const OxVaultImportResult(skippedUnreadableSecrets: 0);
+      } finally {
+        if (!saved) await plan.avatars.rollback();
       }
-      final hydrated = OxStateSecretCodec.hydrateLogicalState(
-        merged,
-        resolveMemoryValue: (_, rawVal) =>
-            isOxVaultWrapped(rawVal) ? '' : rawVal,
-      );
-      final rawMemory = hydrated[OxMemoryStore.backupKey];
-      if (rawMemory is Map<String, dynamic>) {
-        memoryStore.restore(rawMemory);
-      }
-      _restoreSettings(hydrated);
-      if (!_disposed) notifyListeners();
-      return const OxVaultImportResult(skippedUnreadableSecrets: 0);
     });
   }
 

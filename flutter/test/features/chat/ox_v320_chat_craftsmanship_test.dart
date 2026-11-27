@@ -118,6 +118,26 @@ void main() {
       expect(find.text('回'), findsOneWidget);
     });
 
+    testWidgets('姓名头像使用完整的首个字形并保留空名和大小写规则', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const Row(
+            children: [
+              OxAvatar(name: '  👩🏽‍💻小林'),
+              OxAvatar(name: '🇫🇷书店', avatarSpec: 'color:#2F6F6D'),
+              OxAvatar(name: 'e\u0301lodie', avatarSpec: 'image:missing-avatar.png'),
+              OxAvatar(name: 'almond'),
+              OxAvatar(name: ' '),
+              OxAvatar(name: '', isAssistant: true),
+            ],
+          ),
+        ),
+      );
+      for (final initial in ['👩🏽‍💻', '🇫🇷', 'E\u0301', 'A', '我', 'O']) {
+        expect(find.text(initial), findsOneWidget, reason: initial);
+      }
+    });
+
     testWidgets('OxThinkingCard 展示流式预览、完成折叠、字数计量与一键复制', (tester) async {
       var expanded = false;
       await tester.pumpWidget(

@@ -109,9 +109,7 @@ class OxAvatar extends StatelessWidget {
   static String extractInitial(String name, {bool isAssistant = false}) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return isAssistant ? 'O' : '我';
-    final firstRune = trimmed.runes.first;
-    final ch = String.fromCharCode(firstRune);
-    return ch.toUpperCase();
+    return trimmed.characters.first.toUpperCase();
   }
 
   @override

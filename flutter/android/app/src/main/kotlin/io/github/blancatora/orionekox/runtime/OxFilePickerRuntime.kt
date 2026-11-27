@@ -34,7 +34,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var pending: MethodChannel.Result? = null
     private var pendingAvatar = false
     private var pendingOperitRoles = false
-    private var pendingJavaMemory: String? = null
+    private var pendingDocument: String? = null
+    private var backupContents: String? = null
 
     /** 请求码，避开 MainActivity 已用的。 */
     private val requestCode = 0x0F11
@@ -60,7 +61,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
                 }
                 result.success(null)
             }
-            "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive" -> pickMemoryDocument(call.method, result)
+            "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive",
+            "openOxBackup", "saveOxBackup" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
             "decodeOperitHjson" -> decodeOperitHjson(call, result)
@@ -186,27 +188,45 @@ class OxFilePickerRuntime(private val activity: Activity) {
         }
     }
 
-    private fun pickMemoryDocument(method: String, result: MethodChannel.Result) {
+    private fun pickDocument(call: MethodCall, result: MethodChannel.Result) {
+        val method = call.method
         if (pending != null) {
             result.error("ALREADY_PICKING", "已有文件选择器在进行中", null)
             return
         }
-        val intent = if (method == "pickJavaMemoryDirectory") {
-            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        } else {
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        val intent = when (method) {
+            "pickJavaMemoryDirectory" -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            "saveOxBackup" -> {
+                val contents = call.argument<String>("contents")
+                if (contents == null) {
+                    result.error("BACKUP_DOCUMENT", "快照内容为空", null)
+                    return
+                }
+                backupContents = contents
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, "orionekox.oxbak")
+                }
+            }
+            "openOxBackup" -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            else -> Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "application/zip"
                 putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
             }
         }
         pending = result
-        pendingJavaMemory = method
+        pendingDocument = method
         try {
             activity.startActivityForResult(intent, requestCode)
         } catch (_: Exception) {
             pending = null
-            pendingJavaMemory = null
+            pendingDocument = null
+            backupContents = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
         }
     }
@@ -250,8 +270,10 @@ class OxFilePickerRuntime(private val activity: Activity) {
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != this.requestCode) return false
         val result = pending ?: return true
-        val javaMemory = pendingJavaMemory
-        pendingJavaMemory = null
+        val document = pendingDocument
+        val contents = backupContents
+        backupContents = null
+        pendingDocument = null
         val avatar = pendingAvatar
         pendingAvatar = false
         val operitRoles = pendingOperitRoles
@@ -260,11 +282,11 @@ class OxFilePickerRuntime(private val activity: Activity) {
 
         if (resultCode != Activity.RESULT_OK || data == null) {
             // 用户取消：返回空列表，Dart 侧映射成 cancelled。
-            result.success(if (javaMemory != null) null else emptyList<String>())
+            result.success(if (document != null) null else emptyList<String>())
             return true
         }
 
-        if (javaMemory != null) {
+        if (document != null) {
             val uri = data.data
             if (uri == null) {
                 result.success(null)
@@ -272,18 +294,31 @@ class OxFilePickerRuntime(private val activity: Activity) {
             }
             Thread {
                 try {
-                    val value = if (javaMemory == "pickJavaMemoryDirectory") {
-                        OxJavaMemoryFiles.readDirectory(activity, uri)
-                    } else {
-                        OxJavaMemoryFiles.copyBackup(activity, uri, if (javaMemory == "pickEmbeddingArchive") 26L * 1024 * 1024 else null)
+                    val value: Any = when (document) {
+                        "pickJavaMemoryDirectory" -> OxJavaMemoryFiles.readDirectory(activity, uri)
+                        "saveOxBackup" -> {
+                            val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                ?: throw IllegalStateException("无法打开保存位置")
+                            output.bufferedWriter(Charsets.UTF_8).use { it.write(requireNotNull(contents)) }
+                            true
+                        }
+                        else -> OxJavaMemoryFiles.copyBackup(
+                            activity, uri, if (document == "pickEmbeddingArchive") 26L * 1024 * 1024 else null,
+                        )
                     }
                     activity.runOnUiThread { result.success(value) }
                 } catch (error: Exception) {
-                    val embedding = javaMemory == "pickEmbeddingArchive"
+                    val embedding = document == "pickEmbeddingArchive"
+                    val archive = document == "openOxBackup" || document == "saveOxBackup"
                     activity.runOnUiThread {
                         result.error(
-                            if (embedding) "EMBEDDING_ARCHIVE_READ" else "JAVA_MEMORY_READ",
-                            error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆",
+                            when {
+                                archive -> "BACKUP_DOCUMENT"
+                                embedding -> "EMBEDDING_ARCHIVE_READ"
+                                else -> "JAVA_MEMORY_READ"
+                            },
+                            if (archive) "无法完成备份文件操作" else
+                                error.message ?: if (embedding) "无法读取模型 ZIP" else "无法读取旧版记忆",
                             null,
                         )
                     }

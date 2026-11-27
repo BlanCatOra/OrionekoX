@@ -31,6 +31,7 @@ class OxCodeBlockCard extends StatelessWidget {
     this.labelStyle,
     this.borderRadius = 11.0,
     this.onCopied,
+    this.copyText,
   });
 
   final String code;
@@ -50,6 +51,8 @@ class OxCodeBlockCard extends StatelessWidget {
   final TextStyle? labelStyle;
   final double borderRadius;
   final VoidCallback? onCopied;
+  /// 预览省略长内容时，复制此处提供的全文。
+  final String? copyText;
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +168,7 @@ class OxCodeBlockCard extends StatelessWidget {
                   if (showCopyButton) ...<Widget>[
                     const SizedBox(width: 8),
                     OxCopyFeedbackButton.clipboard(
-                      textToCopy: normalizedCode,
+                      textToCopy: copyText ?? normalizedCode,
                       copiedLabel: '已复制',
                       badgeBackgroundColor: copyBadgeBg,
                       badgeTextColor: copyBadgeFg,

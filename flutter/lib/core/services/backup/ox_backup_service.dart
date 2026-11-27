@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
+
+import 'package:orionekox/core/services/backup/ox_backup_avatars.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 
 /// 备份导出范围。
@@ -31,6 +34,8 @@ class OxBackupPreflight {
     this.preservedLocal = 0,
     this.missingSources = 0,
     this.entries = 0,
+    this.photoCount = 0,
+    this.missingPhotos = 0,
   });
 
   /// 预检是否通过。
@@ -50,6 +55,8 @@ class OxBackupPreflight {
 
   /// 备份内的条目总数。
   final int entries;
+  final int photoCount;
+  final int missingPhotos;
 
   /// 是否需要在导入前提示用户。
   bool get needsConfirmation => conflicts > 0 || missingSources > 0;
@@ -61,15 +68,33 @@ class OxBackupPreflight {
         'preservedLocal': preservedLocal,
         'missingSources': missingSources,
         'entries': entries,
+        if (photoCount > 0) 'photoCount': photoCount,
+        if (missingPhotos > 0) 'missingPhotos': missingPhotos,
       };
 }
+
+typedef OxBackupDocument = ({String json, int size, int missingPhotos});
+typedef OxBackupImportPlan = ({
+  Map<String, dynamic> state,
+  Map<String, dynamic>? incomingMemory,
+  OxBackupAvatarPlan avatars,
+});
+typedef _ArchiveInput = ({
+  String raw,
+  Map<String, dynamic> current,
+  String? statePath,
+});
+typedef _ArchiveData = ({Map data, OxBackupAvatarPlan avatars});
 
 /// 备份服务：导出快照、预检导入、执行导入。
 ///
 /// 事实来源是全局状态容器里的持久化数据；这里只负责选取范围、生成快照
 /// 与核对导入影响，不新增存储层。
 class OxBackupService {
-  OxBackupService({required this.readState, this.readMemory});
+  OxBackupService({required this.readState, this.readMemory, String? statePath})
+      : _avatars = OxBackupAvatars(statePath);
+
+  final OxBackupAvatars _avatars;
 
   /// 读取当前完整状态；由调用方注入，避免服务自己持有存储。
   final Map<String, dynamic> Function() readState;
@@ -79,6 +104,35 @@ class OxBackupService {
   ///
   /// 设备绑定密文绝不解封为明文导出；若状态中存在未封装明文凭据，导出时一律剥离。
   Map<String, dynamic> exportSnapshot(OxBackupScope scope, {String agentId = ''}) {
+    final snapshot = _scopedSnapshot(scope, agentId);
+    _embedPhotos(snapshot, _avatars);
+    return snapshot;
+  }
+
+  Future<OxBackupDocument> exportDocument(OxBackupScope scope, {String agentId = ''}) async {
+    final snapshot = _scopedSnapshot(scope, agentId);
+    final task = (snapshot: snapshot, statePath: _avatars.statePath);
+    if (_avatars.hasPhotos(snapshot['data'] as Map)) {
+      return compute(_encodeDocument, task);
+    }
+    return _encodeDocument(task);
+  }
+
+  static OxBackupDocument _encodeDocument(
+    ({Map<String, dynamic> snapshot, String? statePath}) task,
+  ) {
+    final missing = _embedPhotos(task.snapshot, OxBackupAvatars(task.statePath));
+    final json = jsonEncode(task.snapshot);
+    return (json: json, size: utf8.encode(json).length, missingPhotos: missing);
+  }
+
+  static int _embedPhotos(Map snapshot, OxBackupAvatars avatars) {
+    final missing = avatars.embed(snapshot['data'] as Map);
+    if (missing > 0) snapshot['missingAvatars'] = missing;
+    return missing;
+  }
+
+  Map<String, dynamic> _scopedSnapshot(OxBackupScope scope, String agentId) {
     final state = OxStateSecretCodec.sanitizeForBackupExport(readState());
     if (state['mcpServers'] case final List servers) {
       state['mcpServers'] = [for (final s in servers.whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')];
@@ -126,6 +180,21 @@ class OxBackupService {
   String exportJson(OxBackupScope scope, {String agentId = ''}) =>
       jsonEncode(exportSnapshot(scope, agentId: agentId));
 
+  // 短文本实时预检，含照片的大归档在工作 isolate 中解析和校验。
+  static const _inlineLimit = 32 * 1024;
+
+  _ArchiveInput _archiveInput(String raw) =>
+      (raw: raw, current: readState(), statePath: _avatars.statePath);
+
+  Future<OxBackupPreflight> preflightDocument(String raw) async {
+    if (raw.length <= _inlineLimit) return preflight(raw);
+    return compute(_preflightDocument, _archiveInput(raw));
+  }
+
+  static OxBackupPreflight _preflightDocument(_ArchiveInput input) =>
+      OxBackupService(readState: () => input.current, statePath: input.statePath)
+          .preflight(input.raw);
+
   /// 预检导入：只读核对，不写入。
   OxBackupPreflight preflight(String rawJson) {
     if (rawJson.trim().isEmpty) {
@@ -154,10 +223,17 @@ class OxBackupService {
     }
 
     final current = readState();
-    var entries = 0;
+    late OxBackupAvatarPlan avatars;
+    try {
+      _checkScope(decoded, data);
+      avatars = _avatars.inspect(data, current);
+    } on FormatException catch (error) {
+      return OxBackupPreflight(ok: false, message: error.message);
+    }
+    var entries = avatars.count;
     var conflicts = 0;
     var preserved = 0;
-    var missing = 0;
+    var missing = avatars.missing;
 
     // 逐类核对：Agent 与 Provider 按 id 比对，记忆按 Agent 计数。
     for (final key in <String>['agents', 'providers']) {
@@ -199,11 +275,17 @@ class OxBackupService {
 
     return OxBackupPreflight(
       ok: true,
-      message: '可导入 $entries 项',
+      message: [
+        '可导入 $entries 项',
+        if (avatars.count > 0) '含 ${avatars.count} 张照片头像',
+        if (avatars.missing > 0) '${avatars.missing} 张头像缺少原图，将保留本机头像',
+      ].join('，'),
       conflicts: conflicts,
       preservedLocal: preserved,
       missingSources: missing,
       entries: entries,
+      photoCount: avatars.count,
+      missingPhotos: avatars.missing,
     );
   }
 
@@ -212,11 +294,25 @@ class OxBackupService {
   /// 返回合并后的状态；调用方负责写回。冲突项以备份为准，本地新增保留。
   Map<String, dynamic> merge(String rawJson) => prepareImport(rawJson).state;
 
-  ({Map<String, dynamic> state, Map<String, dynamic>? incomingMemory})
-  prepareImport(String rawJson) {
-    final parsed = jsonDecode(rawJson);
+  OxBackupImportPlan prepareImport(String rawJson) {
+    final input = _archiveInput(rawJson);
+    return _mergeArchive(input.current, _parseArchive(input));
+  }
+
+  Future<OxBackupImportPlan> prepareDocument(String raw) async {
+    if (raw.length <= _inlineLimit) return prepareImport(raw);
+    final input = _archiveInput(raw);
+    final parsed = await compute(_parseArchive, input);
+    return _mergeArchive(readState(), parsed);
+  }
+
+  static _ArchiveData _parseArchive(_ArchiveInput input) {
+    final parsed = jsonDecode(input.raw);
     if (parsed is! Map<String, dynamic>) {
       throw const FormatException('备份格式不是对象');
+    }
+    if (parsed['format'] != 'orionekox.backup') {
+      throw const FormatException('不是本应用的备份文件');
     }
     final data = parsed['data'];
     if (data is! Map) {
@@ -225,7 +321,13 @@ class OxBackupService {
     if (!_validAgentToolLists(data['agents'])) {
       throw const FormatException('Agent 的停用工具列表格式有误');
     }
-    final merged = Map<String, dynamic>.of(readState());
+    _checkScope(parsed, data);
+    return (data: data, avatars: OxBackupAvatars(input.statePath).inspect(data, input.current));
+  }
+
+  OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
+    final merged = Map<String, dynamic>.of(current);
+    final data = archive.data;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = readMemory!();
@@ -239,13 +341,44 @@ class OxBackupService {
     }
     return (
       state: merged,
+      avatars: archive.avatars,
       incomingMemory: incomingMemory is Map<String, dynamic>
           ? incomingMemory
           : null,
     );
   }
 
-  bool _validAgentToolLists(dynamic agents) {
+  static void _checkScope(Map envelope, Map data) {
+    final scope = envelope['scope'];
+    if (scope == 'settingsOnly' &&
+        data.keys.any((key) => !_settingKeys.contains(key))) {
+      throw const FormatException('备份包含所选设置范围以外的数据');
+    }
+    if (scope != 'selectedAgent') return;
+    final selected = envelope['agentId'];
+    final agents = data['agents'];
+    final memory = data['memoryStore'];
+    const invalid = FormatException('备份数据与所选 Agent 不符');
+    if (selected is! String || selected.isEmpty ||
+        data.keys.any((key) => key != 'agents' && key != 'memoryStore')) {
+      throw invalid;
+    }
+    if (agents != null && (agents is! List ||
+        agents.any((agent) => agent is! Map || agent['id'] != selected))) {
+      throw invalid;
+    }
+    if (memory == null) return;
+    if (memory is! Map) throw invalid;
+    for (final entry in memory.entries) {
+      final owners = entry.value;
+      if ((entry.key != 'agents' && entry.key != 'dreaming') ||
+          owners is! Map || owners.keys.any((id) => id != selected)) {
+        throw invalid;
+      }
+    }
+  }
+
+  static bool _validAgentToolLists(dynamic agents) {
     if (agents is! List) return true;
     for (final agent in agents.whereType<Map>()) {
       if (!agent.containsKey('disabledTools')) continue;
@@ -350,6 +483,9 @@ class OxBackupService {
   ) {
     final merged = Map<String, dynamic>.of(incoming);
     if (collection == 'agents') {
+      if (!incoming.containsKey('avatar') && existing['avatar'] is String) {
+        merged['avatar'] = existing['avatar'];
+      }
       for (final key in const ['promptModules', 'disabledTools']) {
         if (!incoming.containsKey(key) && existing[key] is List) {
           merged[key] = existing[key];
