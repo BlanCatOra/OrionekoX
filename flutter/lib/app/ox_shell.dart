@@ -56,6 +56,8 @@ import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
 import 'package:orionekox/features/cross_platform/desktop_continuation_sheet.dart';
+import 'package:orionekox/features/cross_platform/native_history_difference_sheet.dart';
+import 'package:orionekox/features/chat/transcript_import_sheet.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/data_security/credentials_page.dart';
 import 'package:orionekox/features/data_security/danger_zone_page.dart';
@@ -2264,7 +2266,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   Future<void> _syncNativeHistory(OxDesktopTarget target) async {
-    if (_chatRuntime.syncingNativeHistory) return;
+    if (_chatRuntime.syncingNativeHistory || _desktopSheetOpen) return;
     bool visible() => _activeDestination == OxV4NavDestination.chat &&
         !widget.router.hasSubRoute && _chatRuntime.nativeHistoryTarget == target;
     try {
@@ -2272,11 +2274,59 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       if (!mounted || !visible()) return;
       final detail = result.awaitingReply ? '电脑还有提问正在等待回复' : '已同步至最新';
       OxToast.show(context, result.added == 0 ? detail : '已接收 ${result.added} 条电脑消息');
+    } on OxNativeHistoryDifference catch (difference) {
+      if (mounted && visible()) await _reviewNativeDifference(difference, visible);
     } on OxHarnessCancelledException {
       // 切换时由新页面显示对应会话。
     } on OxHarnessException catch (error) {
       if (mounted && visible()) OxToast.show(context, error.message);
     }
+  }
+
+  Future<void> _reviewNativeDifference(
+    OxNativeHistoryDifference difference, bool Function() visible,
+  ) async {
+    final current = ValueNotifier(true);
+    final call = OxHarnessCall(), chat = _chatRuntime;
+    final providers = widget.providers, router = widget.router;
+    String? openCopy;
+    void changed() {
+      if (current.value && (!mounted || !visible() || !chat.isNativeDifferenceCurrent(difference))) {
+        current.value = false;
+        call.cancel();
+      }
+    }
+    chat.addListener(changed);
+    providers.addListener(changed);
+    router.addListener(changed);
+    setState(() => _desktopSheetOpen = true);
+    try {
+      final save = await showNativeHistoryDifference(context, difference, current);
+      if (save != true || !mounted || !current.value) return;
+      final prepared = chat.prepareNativeDifferenceCopy(difference);
+      final copy = await showTranscriptImport(
+        context, runtime: chat, providers: providers, initialAgentId: difference.target.agent,
+        documents: [prepared.document], verifyCopy: () => prepared.verify(call),
+        sourceAvailable: current,
+      );
+      if (mounted && current.value) openCopy = copy?.id;
+    } on OxHarnessCancelledException {
+      return;
+    } on OxHarnessException catch (error) {
+      if (mounted && current.value) OxToast.show(context, error.message);
+    } on FormatException catch (error) {
+      if (mounted && current.value) OxToast.show(context, error.message);
+    } catch (_) {
+      if (mounted && current.value) OxToast.show(context, '读取或保存会话失败，请重试。');
+    } finally {
+      chat.removeListener(changed);
+      providers.removeListener(changed);
+      router.removeListener(changed);
+      call.cancel();
+      current.dispose();
+      if (mounted) setState(() => _desktopSheetOpen = false);
+    }
+    if (openCopy != null && mounted) _selectChatSession(openCopy);
   }
 
   Future<void> _reviewDesktopContinuation(OxDesktopTarget target) async {

@@ -13,6 +13,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/main.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
 
@@ -35,6 +37,8 @@ void main() {
   late List<Map> turns;
   late List<String> paths;
   var previewChanged = false;
+  var previewTitle = '夜间书目';
+  var previewRevision = stamp;
   late List<Map<String, String>> nativeRows;
   var secondPage = false;
   var hostDefaultCwd = cwd;
@@ -61,6 +65,8 @@ void main() {
     paths = [];
     turns = [];
     previewChanged = false;
+    previewTitle = '夜间书目';
+    previewRevision = stamp;
     secondPage = false;
     hostDefaultCwd = cwd;
     previewEntered = releasePreview = null;
@@ -122,9 +128,9 @@ void main() {
         await releasePreview?.future;
         reply.addAll({
           'native_session': native,
-          'title': '夜间书目',
+          'title': previewTitle,
           'model': 'cli-native-model',
-          'receipt': stamp,
+          'receipt': previewRevision,
           'messages': nativeRows,
         });
       } else if (path == '${prefix}adopt' &&
@@ -656,6 +662,142 @@ void main() {
   Future<({int added, bool awaitingReply})> sync() =>
       chat.syncNativeHistory(chat.nativeHistoryTarget!, call: OxHarnessCall());
 
+  testWidgets('聊天同步分歧时对照两端原文，经归属确认另存副本，重复导入打开已有会话', (tester) async {
+    providers.completeOnboarding();
+    final owner = (await tester.runAsync(adoptAndOpen))!;
+    await tester.runAsync(() async {
+      await chat.sendMessageWithActiveConfig('查阅书目');
+      await waitForTurn(owner);
+      chat.saveDraft('只在手机的草稿');
+      chat.flushDraftNow();
+      await providers.persistence!.flush(throwOnError: true);
+    });
+    final before = chat.messagesOf(owner).map((m) => m.toJson()).toList();
+    nativeRows[3]['text'] = '电脑修订的原答复';
+    await tester.pumpWidget(OxApp(providers: providers, persistence: providers.persistence));
+    await tester.pumpAndSettle();
+    final live = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(live.activeSessionId, owner);
+    Future<void> press(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    Future<void> waitFor(bool Function() ready) async {
+      await tester.runAsync(() async {
+        final timer = Stopwatch()..start();
+        while (!ready() && timer.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(ready(), isTrue);
+    }
+    Future<void> compare() async {
+      await press(find.bySemanticsLabel('更多操作'));
+      await tester.runAsync(() => tester.tap(find.text('同步电脑消息')));
+      await waitFor(() => find.text('对话差异').evaluate().isNotEmpty);
+    }
+    await compare();
+    expect(find.text('电脑修订的原答复'), findsOneWidget);
+    await press(find.textContaining('手机 · AGY'));
+    expect(find.text('AGY · 4 / 6'), findsOneWidget);
+    await press(find.text('返回消息列表'));
+    await press(find.text('返回会话预览'));
+    await press(find.text('返回聊天'));
+    expect(live.messagesOf(owner).map((m) => m.toJson()), before);
+    expect(live.currentDraft, '只在手机的草稿');
+
+    await compare();
+    final profile = providers.activeAgentById('desk')!;
+    providers.upsertAgent(profile.copyWith(harnessCwd: '/another-workspace'));
+    providers.upsertAgent(profile);
+    await tester.pumpAndSettle();
+    expect(find.text('当前对话或连接已更改。'), findsOneWidget);
+    expect(find.text('另存电脑对话'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(live.currentDraft, '只在手机的草稿');
+
+    final recipient = providers.agents.firstWhere((agent) => agent.id != 'desk');
+    final count = live.sessions.length;
+    Future<void> chooseRecipient() async {
+      await press(find.text('另存电脑对话'));
+      await waitFor(() => find.textContaining('归属 Agent ·').evaluate().isNotEmpty);
+      await press(find.textContaining('归属 Agent ·'));
+      await press(find.text(recipient.name).last);
+    }
+    await compare();
+    await chooseRecipient();
+    await tester.runAsync(() => tester.tap(find.text('导入并打开')));
+    await waitFor(() => live.activeSessionId != owner);
+    final copy = live.activeSessionId;
+    expect(live.activeSession.agentId, recipient.id);
+    expect(live.activeSession.usesDesktopSettings, isFalse);
+    expect(live.nativeHistoryTarget, isNull);
+    expect(live.messages.map((m) => m.text), nativeRows.map((r) => r['text']));
+    expect(live.messages.every((m) => m.toolChain.isEmpty && m.fromTranscript), isTrue);
+    expect(live.currentDraft, isEmpty);
+    live.switchSession(owner);
+    await tester.pumpAndSettle();
+    expect(live.messages.map((m) => m.toJson()), before);
+    expect(live.currentDraft, '只在手机的草稿');
+    paths.clear();
+    previewTitle = '已改名的书目';
+    previewRevision = 'c' * 64;
+    await compare();
+    await chooseRecipient();
+    await tester.runAsync(() => tester.tap(find.text('打开已有会话')));
+    await waitFor(() => live.activeSessionId == copy);
+    expect(live.sessions.length, count + 1);
+    expect(paths.where((p) => p.endsWith('/adopt') || p.endsWith('/turns')), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  for (final backend in ['agy', 'codex', 'opencode']) {
+    test('$backend 在确认独立副本前重新核对远端、工作区与会话', () async {
+      session['harness'] = backend;
+      if (backend == 'opencode') {
+        session['transport'] = 'acp';
+        session['interactivePermissions'] = true;
+      }
+      final agent = providers.activeAgentById('desk')!.copyWith(harness: backend);
+      providers.upsertAgent(agent);
+      final owner = await adoptAndOpen();
+      nativeRows[3]['text'] = '电脑修订';
+      late OxNativeHistoryDifference difference;
+      try {
+        await sync();
+        fail('应收到可核对的分歧');
+      } on OxNativeHistoryDifference catch (error) {
+        difference = error;
+      }
+      expect((difference.localIndex, difference.remoteIndex), (3, 3));
+      final copy = chat.prepareNativeDifferenceCopy(difference);
+      final count = chat.sessions.length;
+      nativeRows[3]['text'] = '电脑再次修订';
+      await expectLater(copy.verify(OxHarnessCall()), throwsA(isA<OxHarnessException>()));
+      nativeRows[3]['text'] = '电脑修订';
+      await copy.verify(OxHarnessCall());
+      session['cwd'] = '/closed-workspace';
+      await expectLater(copy.verify(OxHarnessCall()), throwsA(isA<OxHarnessException>()));
+      session['cwd'] = cwd;
+      final stopped = OxHarnessCall()..cancel();
+      await expectLater(copy.verify(stopped), throwsA(isA<OxHarnessCancelledException>()));
+      providers.upsertAgent(agent.copyWith(harnessCwd: '/different'));
+      await expectLater(copy.verify(OxHarnessCall()), throwsA(isA<OxHarnessException>()));
+      providers.upsertAgent(agent);
+      chat.switchSession(chat.sessions.firstWhere((s) => s.id != owner).id);
+      chat.switchSession(owner);
+      await expectLater(copy.verify(OxHarnessCall()), throwsA(isA<OxHarnessException>()));
+      expect(chat.sessions.length, count);
+      expect(chat.messagesOf(owner).last.text, '原生答复');
+      expect(turns, isEmpty);
+    });
+  }
+
   test('旧版接入的会话使用绑定目录，主机默认目录改变后仍可同步', () async {
     providers.upsertAgent(
       providers.activeAgentById('desk')!.copyWith(harnessCwd: ''),
@@ -680,7 +822,7 @@ void main() {
     expect((await sync()).added, 2);
     session['native_session'] = 'another-notebook';
     paths.clear();
-    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    await expectLater(sync(), throwsA(allOf(isA<OxHarnessException>(), isNot(isA<OxNativeHistoryDifference>()))));
     expect(paths, ['/v1/sessions/$bridge']);
     expect(chat.messagesOf(owner), hasLength(6));
     expect(turns, isEmpty);
@@ -747,7 +889,8 @@ void main() {
     nativeRows.last['text'] = '更改的原答复';
     await expectLater(sync(), throwsA(isA<OxHarnessException>()));
     nativeRows.removeLast();
-    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    await expectLater(sync(), throwsA(isA<OxNativeHistoryDifference>()
+        .having((d) => (d.localIndex, d.remoteIndex), '两端首处差异', (3, 3))));
     expect(chat.messagesOf(owner).map((r) => r.toJson()), before);
     nativeRows.addAll([
       {'role': 'assistant', 'text': '原生答复'},
@@ -756,7 +899,8 @@ void main() {
     ]);
     expect((await sync()).added, 2);
     chat.deleteMessage(chat.messagesOf(owner).last.id);
-    await expectLater(sync(), throwsA(isA<OxHarnessException>()));
+    await expectLater(sync(), throwsA(isA<OxNativeHistoryDifference>()
+        .having((d) => (d.localIndex, d.remoteIndex), '手机末尾缺少已见消息', (5, 5))));
     expect(chat.messagesOf(owner).last.text, '新的电脑问题');
     expect(turns, isEmpty);
   });

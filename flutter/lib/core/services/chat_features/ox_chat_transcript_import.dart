@@ -46,7 +46,7 @@ class OxImportedTranscript {
   factory OxImportedTranscript.fromPreview({
     required String title,
     required String source,
-    required String revision,
+    String? revision,
     required List<({bool isUser, String text})> messages,
   }) {
     final rows = [
@@ -64,10 +64,9 @@ class OxImportedTranscript {
         .convert(
           utf8.encode(
             jsonEncode([
-              'host-preview',
+              revision == null ? 'host-visible-history' : 'host-preview',
               source,
-              revision,
-              title,
+              if (revision != null) ...[revision, title],
               for (final m in messages) [m.isUser, m.text],
             ]),
           ),

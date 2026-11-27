@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -13,6 +14,7 @@ Future<OxChatSessionMeta?> showTranscriptImport(
   required String initialAgentId,
   required List<OxImportedTranscript> documents,
   Future<void> Function()? verifyCopy,
+  ValueListenable<bool>? sourceAvailable,
 }) async {
   final copy = verifyCopy != null;
   var agentId = initialAgentId;
@@ -38,10 +40,18 @@ Future<OxChatSessionMeta?> showTranscriptImport(
 
   final theme = OxThemeScope.of(context);
   OxChatSessionMeta? confirmedExisting;
+  Widget guardSource(Widget child) => sourceAvailable == null
+      ? child
+      : ValueListenableBuilder<bool>(
+          valueListenable: sourceAvailable,
+          child: child,
+          builder: (_, available, form) =>
+              available ? form! : const Text('当前对话或连接已更改。'),
+        );
   final confirmed = await OxSheet.show<bool>(
     context,
     title: copy ? '导入独立聊天副本' : '导入对话',
-    child: StatefulBuilder(
+    child: guardSource(StatefulBuilder(
       builder: (context, update) {
         final doc = documents[selected];
         final firstMessage =
@@ -164,7 +174,7 @@ Future<OxChatSessionMeta?> showTranscriptImport(
           ],
         );
       },
-    ),
+    )),
   );
 
   if (!context.mounted ||
@@ -173,6 +183,7 @@ Future<OxChatSessionMeta?> showTranscriptImport(
     return null;
   }
   void requireTarget() {
+    if (sourceAvailable?.value == false) throw const FormatException('当前对话或连接已更改。');
     if (!currentTarget()) throw const FormatException('所选 Agent 的配置已更改，请重新选择。');
   }
 

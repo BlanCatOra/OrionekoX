@@ -9,28 +9,30 @@ String _nativeHistoryDigest(Iterable<OxNativeMessage> rows) =>
 
 // Codex 与 AGY 的 Host 会把同一轮的可见分段合成一条流式回执。
 // 只在核对已有本机回复时按相应的分隔符匹配，原生历史行的边界保持不变。
-int _matchingNativeEnd(
+({int next, bool matches}) _matchNativeMessage(
   List<OxNativeMessage> remote,
   int start,
   OxChatMessage local, {
   String? assistantSeparator,
 }) {
-  if (start >= remote.length || remote[start].isUser != local.isUser) return -1;
+  if (start >= remote.length || remote[start].isUser != local.isUser)
+    return (next: start, matches: false);
   final first = remote[start].text;
-  if (local.text == first) return start + 1;
-  if (assistantSeparator == null || !local.text.startsWith(first)) return -1;
+  if (local.text == first) return (next: start + 1, matches: true);
+  if (assistantSeparator == null || !local.text.startsWith(first))
+    return (next: start, matches: false);
   var offset = first.length, end = start + 1;
   while (offset < local.text.length && end < remote.length) {
     final next = remote[end];
     if (next.isUser ||
         !local.text.startsWith(assistantSeparator, offset) ||
         !local.text.startsWith(next.text, offset + assistantSeparator.length)) {
-      return -1;
+      return (next: end, matches: false);
     }
     offset += assistantSeparator.length + next.text.length;
     end++;
   }
-  return offset == local.text.length ? end : -1;
+  return (next: end, matches: offset == local.text.length);
 }
 
 OxChatMessage _nativeTranscriptMessage(
@@ -60,6 +62,41 @@ OxChatMessage _nativeTranscriptMessage(
       digest: row.digest,
     );
 }
+
+class OxNativeHistoryDifference extends OxHarnessException {
+  OxNativeHistoryDifference._(
+    this.target,
+    this._revision,
+    this.local,
+    this.localIndex,
+    this.preview,
+    this.remoteIndex,
+  ) : super('手机与电脑的对话正文不同。');
+
+  final OxDesktopTarget target;
+  final int _revision;
+  final List<OxNativeMessage> local;
+  final int localIndex, remoteIndex;
+  final OxNativeSessionPreview preview;
+}
+
+OxImportedTranscript _nativeCopyDocument(
+  OxHarnessConnectionConfig config,
+  OxNativeSessionPreview preview, {
+  String? revision,
+}) => OxImportedTranscript.fromPreview(
+  source: jsonEncode([
+    config.harness,
+    config.bindingEndpoint,
+    preview.cwd,
+    preview.entry.id,
+  ]),
+  revision: revision,
+  messages: preview.messages,
+  title: preview.title.isEmpty
+      ? '${oxBrowsableNativeClis[config.harness]} 对话'
+      : preview.title,
+);
 
 extension OxChatNativeAdoption on OxChatRuntimeController {
   OxHarnessConnectionConfig _nativeConfig(String agentId) {
@@ -114,21 +151,8 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     if (preview.canAdopt || !preview.belongsTo(agentId, config)) {
       throw OxHarnessException('请选择当前连接的只读会话。');
     }
-    final source = jsonEncode([
-      config.harness,
-      config.bindingEndpoint,
-      preview.cwd,
-      preview.entry.id,
-    ]);
     OxImportedTranscript document(OxNativeSessionPreview value) =>
-        OxImportedTranscript.fromPreview(
-          source: source,
-          revision: value.receipt,
-          messages: value.messages,
-          title: value.title.isEmpty
-              ? '${oxBrowsableNativeClis[config.harness]} 对话'
-              : value.title,
-        );
+        _nativeCopyDocument(config, value, revision: value.receipt);
     final chosen = document(preview);
     final revision = _sessionSelectionRevision;
     final selected = _appProviders?.currentAgentId;
@@ -337,7 +361,8 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         session,
         link,
         result.record,
-        result.preview.messages,
+        result.preview,
+        target,
       );
     } on FileSystemException {
       call.throwIfCancelled();
@@ -350,28 +375,104 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     }
   }
 
+  bool isNativeDifferenceCurrent(OxNativeHistoryDifference difference) =>
+      nativeHistoryTarget == difference.target &&
+      _sessionSelectionRevision == difference._revision &&
+      !isCompacting &&
+      _activeOperationToken == null &&
+      !_desktopSaving;
+
+  ({OxImportedTranscript document, Future<void> Function(OxHarnessCall) verify})
+  prepareNativeDifferenceCopy(OxNativeHistoryDifference difference) {
+    final target = difference.target;
+    void requireCurrent() {
+      if (!isNativeDifferenceCurrent(difference)) {
+        throw OxHarnessException('当前对话或主机连接已改变，请重新同步。');
+      }
+      final rows = messagesOf(target.owner)
+          .where((row) => row.isModelHistory && row.text.trim().isNotEmpty);
+      if (!listEquals([
+        for (final row in rows) (isUser: row.isUser, text: row.text),
+      ], difference.local)) {
+        throw OxHarnessException('手机对话已更新，请重新同步。');
+      }
+    }
+
+    requireCurrent();
+    final config = _nativeConfig(target.agent);
+    final link = activeSession._terminalLink!;
+    final chosen = _nativeCopyDocument(config, difference.preview);
+    return (
+      document: chosen,
+      verify: (call) async {
+        call.throwIfCancelled();
+        requireCurrent();
+        final fresh = await _harnessService.readBoundNativeHistory(
+          config,
+          owner: target.owner,
+          agentId: target.agent,
+          bridge: link.bridge,
+          native: link.native,
+          cwd: link.cwd,
+          call: call,
+        );
+        call.throwIfCancelled();
+        requireCurrent();
+        if (_nativeCopyDocument(config, fresh.preview).digest !=
+            chosen.digest) {
+          throw OxHarnessException('电脑对话已更新，请重新同步。');
+        }
+      },
+    );
+  }
+
   ({int added, bool awaitingReply}) _appendNativeHistory(
     OxChatSessionMeta session,
     _TerminalLink link,
     OxHarnessConversation record,
-    List<OxNativeMessage> remote,
+    OxNativeSessionPreview preview,
+    OxDesktopTarget target,
   ) {
+    final remote = preview.messages;
     final list = _sessionMessages[session.id]!;
     final local = list
         .where((m) => m.isModelHistory && m.text.trim().isNotEmpty)
         .toList();
     final conflict = OxHarnessException('本机和电脑的已有消息不同，请核对两边的原会话。');
-    if (local.isEmpty ||
-        local.length > remote.length ||
-        list.any((m) => m.isModelHistory && m.deliveryState != 'sent')) {
+    final previous = session._nativeHistoryPrefix;
+    Never differenceAt(int localIndex, int remoteIndex) =>
+        throw OxNativeHistoryDifference._(
+          target,
+          _sessionSelectionRevision,
+          List.unmodifiable(
+            local.map((row) => (isUser: row.isUser, text: row.text)),
+          ),
+          localIndex,
+          preview,
+          remoteIndex,
+        );
+    if (list.any((m) => m.isModelHistory && m.deliveryState != 'sent') ||
+        local.any(
+          (m) => m.nativeSession.isNotEmpty && m.nativeSession != link.native,
+        )) {
+      throw conflict;
+    }
+    for (final row in local.where((r) => r.fromTranscript)) {
+      final source = row._desktopSource;
+      if (source == null ||
+          source.owner != session.id ||
+          source.binding != link.binding ||
+          source.bridge != link.bridge) {
+        throw conflict;
+      }
+    }
+    if (local.isEmpty) {
+      if (previous != null && previous.length > 0) differenceAt(0, 0);
       throw conflict;
     }
     final digests = <String, String>{};
     var matched = 0;
     for (final (i, row) in local.indexed) {
-      if (row.nativeSession.isNotEmpty && row.nativeSession != link.native) {
-        throw conflict;
-      }
       final start = matched;
       final phoneReply =
           !row.fromTranscript &&
@@ -380,7 +481,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
           i > 0 &&
           local[i - 1].isUser &&
           row.turnId == local[i - 1].id;
-      matched = _matchingNativeEnd(
+      final match = _matchNativeMessage(
         remote,
         start,
         row,
@@ -392,7 +493,14 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
               }
             : null,
       );
-      if (matched < 0) throw conflict;
+      if (!match.matches) {
+        if (match.next < remote.length ||
+            match.next < (previous?.length ?? 0)) {
+          differenceAt(i, match.next);
+        }
+        throw conflict;
+      }
+      matched = match.next;
       final digest = OxHarnessHistoryRow(
         id: row.id,
         role: row.isUser ? 'user' : 'assistant',
@@ -411,6 +519,12 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       }
       digests[row.id] = digest;
     }
+    if (previous != null &&
+        previous.length > matched &&
+        previous.length <= remote.length &&
+        _nativeHistoryDigest(remote.take(previous.length)) == previous.digest) {
+      differenceAt(local.length, matched);
+    }
     if (record.acknowledged.entries.any((e) => digests[e.key] != e.value)) {
       throw conflict;
     }
@@ -427,7 +541,6 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         throw conflict;
       }
     }
-    final previous = session._nativeHistoryPrefix;
     if (previous != null &&
         (previous.length > matched ||
             _nativeHistoryDigest(remote.take(previous.length)) !=
