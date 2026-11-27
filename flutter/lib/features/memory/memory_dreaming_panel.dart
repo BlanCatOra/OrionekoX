@@ -329,14 +329,17 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                     style: t.typography.body,
                   ),
                   sources(item),
-                  OxButton(
-                    label: '撤销此次保存',
-                    tone: OxButtonTone.secondary,
-                    onPressed: () => _write(() {
-                      _store.undoDreaming(widget.agent, _review, item.digest);
-                      widget.providers.notifyMemoryChanged();
-                    }),
-                  ),
+                  if (item.canUndo(records[(item.recordId, OxMemoryLayer.l2)]))
+                    OxButton(
+                      label: '撤销此次保存',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => _write(() {
+                        _store.undoDreaming(widget.agent, _review, item.digest);
+                        widget.providers.notifyMemoryChanged();
+                      }),
+                    )
+                  else if (records.containsKey((item.recordId, OxMemoryLayer.l2)))
+                    Text('保存后已更改', style: t.typography.bodyMuted),
                 ],
               ),
             ),

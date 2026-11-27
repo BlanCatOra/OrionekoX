@@ -188,17 +188,10 @@ extension OxDreamingStore on OxMemoryStore {
     final saved = _checkReview(agent, opened);
     final item = saved.confirmed.where((v) => v.digest == digest).singleOrNull;
     final rows = recordsOf(agent);
-    final record = rows.where((r) => r.id == item?.recordId).singleOrNull;
-    if (item == null ||
-        record == null ||
-        record.layer != OxMemoryLayer.l2 ||
-        record.updatedAt != item.confirmedAt ||
-        record.history.isNotEmpty ||
-        record.sourceSession != item.sources.first.session ||
-        record.sourceTurnId != item.sources.first.turn ||
-        (item.editedText == null
-            ? oxDreamingDigest(record.content) != digest
-            : record.content != item.editedText)) {
+    final record = rows
+        .where((r) => r.id == item?.recordId && r.layer == OxMemoryLayer.l2)
+        .singleOrNull;
+    if (item == null || !item.canUndo(record)) {
       throw const OxMemoryStorageException('这条记忆已修改、移动或删除，无法撤销原整理。');
     }
     _saveReview(

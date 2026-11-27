@@ -55,6 +55,20 @@ class OxDreamingSuggestion {
   final String? confirmedAt;
   final String? editedText;
   String get recordId => 'dreaming-$digest';
+
+  bool canUndo(OxMemoryRecord? record) =>
+      confirmedAt != null &&
+      record != null &&
+      record.id == recordId &&
+      record.layer == OxMemoryLayer.l2 &&
+      record.updatedAt == confirmedAt &&
+      record.history.isEmpty &&
+      record.sourceSession == sources.first.session &&
+      record.sourceTurnId == sources.first.turn &&
+      (editedText == null
+          ? oxDreamingDigest(record.content) == digest
+          : record.content == editedText);
+
   String get evidenceKey {
     final refs = sources.map((s) => jsonEncode(s.toJson())).toList()..sort();
     return oxDreamingDigest(jsonEncode([digest, refs]));

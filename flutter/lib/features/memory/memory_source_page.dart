@@ -119,9 +119,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final original = record == null ? null : store!.sourceOf(record.agentId, record);
     final chat = record == null ? null : _findMessage(record, original);
     final sourceLabel = chat?.session.title ?? record?.sourceSession ?? '';
-    final excerpt = original == null
-        ? chat?.message.text
-        : (identical(original, record) ? null : original.content);
+    final sourceBody = chat?.message.text ?? original?.content;
+    final excerpt = identical(original, record) && sourceBody == record?.content
+        ? null
+        : sourceBody;
 
     return OxPageScaffold(
       title: '记忆来源追溯',
@@ -255,7 +256,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('对话来源', style: t.typography.cardTitle),
+                Text(
+                  chat == null && excerpt != null ? '来源记忆摘录' : '对话来源',
+                  style: t.typography.cardTitle,
+                ),
                 SizedBox(height: sp.xs),
                 if (excerpt != null) Text(excerpt, style: t.typography.body),
                 if (chat != null)

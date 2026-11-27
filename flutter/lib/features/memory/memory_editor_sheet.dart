@@ -43,6 +43,7 @@ Future<bool> showMemoryEditor(
   final savedRecord = existing;
   final ownerName = providers?.activeAgentById(agentId)?.name ?? agentId;
   var layer = savedRecord?.layer ?? OxMemoryLayer.l2;
+  var missingContent = false;
   String? writeError;
   return await OxSheet.show<bool>(
         context,
@@ -131,6 +132,12 @@ Future<bool> showMemoryEditor(
                       hint: '输入要长期保存的事实、偏好或要点',
                       controller: contentCtrl,
                       maxLines: 4,
+                      errorText: missingContent ? '请输入记忆内容。' : null,
+                      onChanged: (text) {
+                        if (missingContent && text.trim().isNotEmpty) {
+                          setSheetState(() => missingContent = false);
+                        }
+                      },
                     ),
                     SizedBox(height: sp.sm),
                     if (source == null)
@@ -193,7 +200,7 @@ Future<bool> showMemoryEditor(
                           onPressed: () {
                             final content = contentCtrl.text.trim();
                             if (content.isEmpty) {
-                              Navigator.of(ctx).pop();
+                              setSheetState(() => missingContent = true);
                               return;
                             }
                             final label = sourceCtrl.text.trim();
