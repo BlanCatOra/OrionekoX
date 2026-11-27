@@ -6,6 +6,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
+import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 
 class MessageDetailPage extends StatefulWidget {
   const MessageDetailPage({super.key, this.runtime, this.messageId});
@@ -196,6 +197,8 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             ],
           ),
         ),
+        if (msg?.firstRequest case final params?)
+          OxCard(child: FirstRequestParameters(params)),
         if (msg != null && msg.characterBookSources.isNotEmpty)
           CharacterBookSourcesTile(msg.characterBookSources),
         if (msg != null && msg.thinkingText.trim().isNotEmpty) ...[

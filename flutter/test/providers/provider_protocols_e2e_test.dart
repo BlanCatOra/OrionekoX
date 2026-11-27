@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/providers/ox_openai_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -23,6 +25,27 @@ class RecordedHttpCall {
   final Uri uri;
   final Map<String, String> headers;
   final Map<String, dynamic> body;
+}
+
+class _RoundSamplingProtocol extends OxOpenAiProtocol {
+  @override
+  Map<String, dynamic> buildRequestBody({
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>> tools = const [],
+    double? temperature,
+    int? maxTokens,
+    bool stream = true,
+    OxProviderRequestOptions? options,
+  }) => super.buildRequestBody(
+    model: model,
+    messages: messages,
+    tools: tools,
+    temperature: messages.any((m) => m['role'] == 'tool') ? 0.8 : 0.2,
+    maxTokens: maxTokens,
+    stream: stream,
+    options: options,
+  );
 }
 
 void writeSuccessfulStreamEnd(
@@ -164,7 +187,60 @@ void main() {
     providers.toolExecutor.registerHandler(name, handler);
   }
 
+  void expectParameters(
+    OxChatMessage reply,
+    String protocol,
+    Map<String, dynamic> expected,
+  ) {
+    expect(reply.firstRequest?.protocol, protocol);
+    expect(reply.firstRequest?.fields, expected);
+    final restored = OxChatMessage.fromJson(reply.toJson());
+    expect(restored.firstRequest?.fields, expected);
+  }
+
   group('sendMessageWithActiveConfig 四类协议真实请求、分片工具续轮与多轮对话', () {
+    test('工具续轮改变实际请求参数时详情保留首轮', () async {
+      final h = await setupProtocolHarness(
+        buildProvider: (port) => OxProviderConfig(
+          id: 'round-sampling',
+          name: 'Round sampling',
+          models: const ['test-model'],
+          endpoint: 'http://127.0.0.1:$port/v1',
+          selectedModel: 'test-model',
+        ),
+        onRequest: (request, index, _) async {
+          final response = request.response;
+          response.headers.contentType = ContentType('text', 'event-stream');
+          final delta = index == 1
+              ? {
+                  'tool_calls': [
+                    {
+                      'index': 0,
+                      'id': 'one',
+                      'type': 'function',
+                      'function': {'name': 'read_entry', 'arguments': '{"key":"x"}'},
+                    },
+                  ],
+                }
+              : {'content': 'done'};
+          response.write('data: ${jsonEncode({'choices': [{'index': 0, 'delta': delta}]})}\n\n');
+          writeSuccessfulStreamEnd(response, 'openai', usedTool: index == 1);
+          await response.close();
+        },
+      );
+      registerWorkspaceTool(h.providers, handler: (_) async => 'x');
+      await h.runtime.sendLiveSse(
+        endpoint: Uri.parse('http://127.0.0.1:${h.server.port}/v1/chat/completions'),
+        headers: const {},
+        prompt: 'check',
+        model: 'test-model',
+        protocol: _RoundSamplingProtocol(),
+      );
+      expect(h.recorded.map((r) => r.body['temperature']), [0.2, 0.8]);
+      expect(h.runtime.messages.last.text, 'done');
+      expect(h.runtime.messages.last.firstRequest?.fields['temperature'], 0.2);
+    });
+
     test('OpenAI Chat Completions 断言请求结构、思考、工具分片续轮与高级参数', () async {
       final executed = <String>[];
       final h = await setupProtocolHarness(
@@ -308,6 +384,12 @@ void main() {
       expect(toolMsg.containsKey('is_error'), isFalse);
 
       final firstReply = h.runtime.messages.last;
+      expectParameters(firstReply, 'openai', {
+        for (final name in [
+          'model', 'temperature', 'top_p', 'top_k', 'max_tokens',
+          'presence_penalty', 'frequency_penalty', 'seed', 'reasoning_effort',
+        ]) name: req1.body[name],
+      });
       expect(firstReply.thinkingText, 'step-1 ');
       expect(firstReply.text, 'openai-turn-1-done');
       expect(firstReply.deliveryState, 'sent');
@@ -451,6 +533,11 @@ void main() {
       expect(fcoItem['output'], 'out-beta');
 
       final reply = h.runtime.messages.last;
+      expectParameters(reply, 'openai-responses', {
+        for (final name in ['model', 'temperature', 'top_p', 'max_output_tokens'])
+          name: req1.body[name],
+        'reasoning.effort': req1.body['reasoning']['effort'],
+      });
       expect(reply.thinkingText, 'plan-a plan-b');
       expect(reply.text, 'responses-complete');
       expect(reply.toolChain.single.callId, 'call_resp_01');
@@ -622,6 +709,13 @@ void main() {
       expect((resultBlocks[1] as Map)['content'], 'res-k2');
 
       final reply = h.runtime.messages.last;
+      expectParameters(reply, 'anthropic', {
+        'model': req1.body['model'],
+        'max_tokens': req1.body['max_tokens'],
+        if (req1.body.containsKey('top_p')) 'top_p': req1.body['top_p'],
+        'thinking.type': req1.body['thinking']['type'],
+        'thinking.budget_tokens': req1.body['thinking']['budget_tokens'],
+      });
       expect(reply.thinkingText, 'claude-thought');
       expect(reply.text, 'claude-final');
 
@@ -788,6 +882,13 @@ void main() {
       expect(fr2['response'], <String, dynamic>{'result': 'gem-delta'});
 
       final reply = h.runtime.messages.last;
+      expectParameters(reply, 'gemini', {
+        'model': 'gemini-2.5-flash',
+        for (final name in ['temperature', 'topP', 'topK', 'maxOutputTokens'])
+          'generationConfig.$name': genCfg[name],
+        'generationConfig.thinkingConfig.includeThoughts': true,
+        'generationConfig.thinkingConfig.thinkingBudget': genCfg['thinkingConfig']['thinkingBudget'],
+      });
       expect(reply.thinkingText, 'gemini-reasoning');
       expect(reply.text, 'gemini-answer-1');
 
@@ -1169,6 +1270,7 @@ void main() {
         // 2. HTTP 401 失败：携带错误摘要，标记 failed。
         await h.runtime.sendMessageWithActiveConfig('http error');
         expect(h.runtime.messages.last.deliveryState, 'failed');
+        expect(h.runtime.messages.last.firstRequest?.protocol, proto);
         expect(h.runtime.lastErrorMessage, contains('401'));
         expect(h.runtime.lastErrorMessage, contains('synthetic invalid token'));
         expect(h.runtime.phase, OxStreamPhase.error);

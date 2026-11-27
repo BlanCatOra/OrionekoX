@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
+import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -3820,6 +3821,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     OxBadge(label: '字数 ${m.text.length}'),
                 ],
               ),
+              if (!m.isUser)
+                ListenableBuilder(
+                  listenable: _runtime,
+                  builder: (_, _) => switch (m.firstRequest) {
+                    final parameters? => FirstRequestParameters(parameters),
+                    null => const SizedBox.shrink(),
+                  },
+                ),
               if (m.characterBookSources.isNotEmpty)
                 CharacterBookSourcesTile(m.characterBookSources),
               const SizedBox(height: 14),

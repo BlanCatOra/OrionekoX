@@ -19,6 +19,7 @@ import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -722,6 +723,9 @@ class OxChatMessage {
       (_receivingThought ?? (thinkingText.isNotEmpty && text.isEmpty && toolChain.isEmpty));
 
   List<String> characterBookSources;
+  OxRequestParameters? _firstRequest;
+  OxRequestParameters? get firstRequest => _firstRequest;
+
   String harnessMemoryNotice = '';
   String harnessError = '';
   OxStreamCompletion? _providerEnd;
@@ -863,6 +867,7 @@ class OxChatMessage {
     if (backend.isNotEmpty) 'backend': backend,
     if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
     if (model.isNotEmpty) 'model': model,
+    if (_firstRequest case final params?) 'firstRequest': params.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (_providerEnd case final end?) 'providerEnd': end.name,
@@ -953,6 +958,10 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (!message.isUser && !message.isCardGreeting && !message.fromTranscript &&
+        backend.isEmpty && message.nativeSession.isEmpty && message.remoteOrigin.isEmpty) {
+      message._firstRequest = OxRequestParameters.read(json['firstRequest']);
+    }
     message._providerEnd = OxStreamCompletion.values
         .where((end) => end.name == json['providerEnd'])
         .firstOrNull;
@@ -4496,6 +4505,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
+          onRequestSent: depth != 0 ? null : (parameters) {
+            if (!accepts(sessionId)) return;
+            reply._firstRequest = parameters;
+            _persistSafely();
+            _notifySafely();
+          },
           onProtocolEnd: (result) {
             if (accepts(sessionId)) protocolEnd = result;
           },

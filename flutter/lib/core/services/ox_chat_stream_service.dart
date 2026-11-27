@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
+import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 
 /// 单次流式请求的独立取消句柄，避免跨请求共享布尔状态产生竞态。
 class OxStreamRequestHandle {
@@ -227,6 +228,7 @@ class OxChatStreamService {
   _CompletionReceipt? _nextReceipt;
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
+  void Function(OxRequestParameters)? _nextOnSent;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
 
@@ -345,6 +347,7 @@ class OxChatStreamService {
     required OxProviderProtocol protocol,
     int? timeoutSec,
     void Function(OxStreamCompletion result)? onProtocolEnd,
+    void Function(OxRequestParameters)? onRequestSent,
     required Uri endpoint,
     required Map<String, String> headers,
     required Map<String, dynamic> body,
@@ -359,6 +362,7 @@ class OxChatStreamService {
     onContentBlock,
     void Function(String sessionId, OxProviderUsage usage)? onUsage,
   }) {
+    _nextOnSent = onRequestSent;
     _nextProtocol = protocol;
     _nextReceipt = onProtocolEnd == null ? null : _CompletionReceipt(protocol.id, onProtocolEnd);
     _nextOnUsage = onUsage;
@@ -377,6 +381,7 @@ class OxChatStreamService {
         onToolCall: onToolCall,
       );
     } finally {
+      _nextOnSent = null;
       _nextProtocol = null;
       _nextReceipt = null;
       _nextOnUsage = null;
@@ -398,6 +403,8 @@ class OxChatStreamService {
     onToolCall,
   }) async {
     final protocol = _nextProtocol;
+    final onSent = _nextOnSent;
+    _nextOnSent = null;
     final receipt = _nextReceipt;
     _nextReceipt = null;
     final timeoutSec = _nextTimeoutSec;
@@ -424,7 +431,15 @@ class OxChatStreamService {
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
       req.headers.contentType = ContentType.json;
       req.contentLength = payloadBytes.length;
+      final parameters = onSent == null || protocol == null
+          ? null
+          : OxRequestParameters.capture(protocol.id, body, endpoint);
       req.add(payloadBytes);
+      if (parameters != null) {
+        await req.flush();
+        if (handle.cancelled) return;
+        onSent!(parameters);
+      }
 
       final resp = await req.close();
       if (handle.cancelled) return;
