@@ -5,7 +5,9 @@ extension OxChatTurnWatch on OxChatRuntimeController {
   OxHarnessReplay? get _liveWatchReplay => _harnessReplay ?? _desktopWatchReplay;
 
   bool _ownsWatchReply(OxHarnessReplay replay) {
-    if (_disposed || !_matchesReplayOwner(replay)) return false;
+    if (_disposed || replay.turn.isEmpty || !_matchesReplayOwner(replay)) {
+      return false;
+    }
     return messagesOf(replay.owner).any(
       (row) =>
           !row.isUser &&

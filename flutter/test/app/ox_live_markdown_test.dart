@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 class _PreviewSource extends ValueNotifier<OxLiveMarkdownSnapshot?> {
@@ -15,8 +16,9 @@ class _PreviewSource extends ValueNotifier<OxLiveMarkdownSnapshot?> {
 Future<void> _openPreview(
   WidgetTester tester,
   Listenable source,
-  OxLiveMarkdownSnapshot? Function() readSnapshot,
-) async {
+  OxLiveMarkdownSnapshot? Function() readSnapshot, {
+  bool showPlanBlocks = false,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -28,6 +30,7 @@ Future<void> _openPreview(
                 context,
                 listenable: source,
                 readSnapshot: readSnapshot,
+                showPlanBlocks: showPlanBlocks,
               ),
               child: const Text('打开文档'),
             ),
@@ -41,6 +44,79 @@ Future<void> _openPreview(
 }
 
 void main() {
+  testWidgets('计划闭合后在预览内排版，切换与复制均可读取原文', (tester) async {
+    const unfinished =
+        '<plantodo>\n## 同步离线笔记\n\n1. 核对数据目录\n'
+        '   - 记录文件数量\n</plan';
+    const closed = '${unfinished}todo>';
+    final source = _PreviewSource(
+      const OxLiveMarkdownSnapshot(
+        text: unfinished,
+        status: OxLiveMarkdownStatus.generating,
+      ),
+    );
+    addTearDown(source.dispose);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _openPreview(
+      tester,
+      source,
+      () => source.value,
+      showPlanBlocks: true,
+    );
+    final plan = find.byType(OxPlanBlock);
+    expect(plan, findsNothing);
+    expect(find.text('<plantodo>', findRichText: true), findsOneWidget);
+
+    source.value = const OxLiveMarkdownSnapshot(
+      text: closed,
+      status: OxLiveMarkdownStatus.generating,
+    );
+    await tester.pumpAndSettle();
+    expect(plan, findsOneWidget);
+    final step = find.text('核对数据目录', findRichText: true);
+    final substep = find.text('记录文件数量', findRichText: true);
+    expect(
+      tester.getTopLeft(substep).dx,
+      greaterThan(tester.getTopLeft(step).dx),
+    );
+    final caret = find.byType(OxStreamingCaret);
+    expect(caret, findsOneWidget);
+    expect(
+      find.descendant(of: caret, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    final element = tester.element(plan);
+
+    source.value = const OxLiveMarkdownSnapshot(
+      text: closed,
+      status: OxLiveMarkdownStatus.done,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.element(plan), same(element));
+    expect(caret, findsNothing);
+    expect(find.text('开始实施'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('复制 Markdown 原文'));
+    await tester.pump();
+    expect(copied, closed);
+
+    await tester.tap(find.bySemanticsLabel('查看 Markdown 原文'));
+    await tester.pumpAndSettle();
+    expect(plan, findsNothing);
+    expect(find.text(closed), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Markdown 预览随流式正文更新并保留停止时的正文', (tester) async {
     final source = _PreviewSource(
       const OxLiveMarkdownSnapshot(

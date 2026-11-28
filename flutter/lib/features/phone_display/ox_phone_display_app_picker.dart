@@ -4,10 +4,12 @@ class _PhoneDisplayAppPicker extends StatefulWidget {
   const _PhoneDisplayAppPicker({
     required this.loadApps,
     this.selectedComponent,
+    this.openedComponents = const {},
   });
 
   final Future<List<OxPhoneDisplayApp>> Function() loadApps;
   final String? selectedComponent;
+  final Set<String> openedComponents;
 
   @override
   State<_PhoneDisplayAppPicker> createState() => _PhoneDisplayAppPickerState();
@@ -46,13 +48,21 @@ class _PhoneDisplayAppPickerState extends State<_PhoneDisplayAppPicker> {
             child: Text('没有可在副屏打开的应用。', style: tokens.typography.bodyMuted),
           );
         }
-        final matches = installed
+        final filtered = installed
             .where(
               (app) =>
                   app.label.toLowerCase().contains(_query) ||
                   app.packageName.toLowerCase().contains(_query),
             )
             .toList();
+        final matches = [
+          ...filtered.where(
+            (app) => widget.openedComponents.contains(app.component),
+          ),
+          ...filtered.where(
+            (app) => !widget.openedComponents.contains(app.component),
+          ),
+        ];
         final selected = matches.indexWhere(
           (app) => app.component == widget.selectedComponent,
         );

@@ -147,26 +147,60 @@ extension OxBackgroundDreamingStore on OxMemoryStore {
     String digest,
     String body,
   ) {
-    final saved = _checkReview(owner, opened);
+    final (review: saved, item: draft) = _checkBackgroundDraft(
+      owner,
+      opened,
+      digest,
+    );
     final text = body.trim();
     if (text.isEmpty) throw const OxMemoryStorageException('草稿正文不能为空。');
     final bg = saved.background;
-    if (!bg.drafts.any((s) => s.digest == digest)) {
-      throw const OxMemoryStorageException('这条草稿已处理。');
-    }
     _saveReview(
       owner,
       saved.next(
         background: bg.next(
           drafts: [
             for (final s in bg.drafts)
-              if (s.digest == digest)
-                OxDreamingSuggestion(digest, s.sources, editedText: text)
+              if (identical(s, draft))
+                OxDreamingSuggestion(digest, draft.sources, editedText: text)
               else
                 s,
           ],
         ),
       ),
     );
+  }
+
+  /// 其他批次可以继续推进。写入时核对所选草稿，并基于最新队列保存。
+  ({OxDreamingReview review, OxDreamingSuggestion item}) _checkBackgroundDraft(
+    String owner,
+    OxDreamingReview opened,
+    String digest,
+  ) {
+    _beforeWrite();
+    final saved = _dreaming[owner];
+    if (owner.isEmpty ||
+        opened.owner != owner ||
+        saved == null ||
+        saved.background.epoch != opened.background.epoch) {
+      throw const OxMemoryStorageException('整理进度已改变，请重新查看。');
+    }
+    final expected = opened.background.drafts
+        .where((item) => item.digest == digest)
+        .singleOrNull;
+    final current = saved.background.drafts
+        .where((item) => item.digest == digest)
+        .singleOrNull;
+    if (current == null || expected == null) {
+      throw const OxMemoryStorageException('这条草稿已处理。');
+    }
+    if (current.editedText != expected.editedText ||
+        current.sources.length != expected.sources.length ||
+        current.sources.indexed.any(
+          (ref) => ref.$2 != expected.sources[ref.$1],
+        )) {
+      throw const OxMemoryStorageException('草稿已更新，请重新打开核对正文和来源。');
+    }
+    return (review: saved, item: current);
   }
 }

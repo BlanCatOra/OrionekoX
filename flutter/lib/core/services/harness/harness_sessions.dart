@@ -954,6 +954,23 @@ class OxHarnessSessions {
     });
   }
 
+  Future<void> stageReplayRequest({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+    required String bridge,
+    required String requestId,
+  }) => _withRecord(owner, config, (record) async {
+    if (!record.matchesTurn(bridge, userId, attempt)) {
+      throw OxHarnessException('Harness 任务归属已改变');
+    }
+    record.pending!
+      ..['replayRequest'] = requestId
+      ..remove('replayTurn');
+    await _store.write(record);
+  });
+
   Future<void> confirmReplay({
     required String owner,
     required OxHarnessConnectionConfig config,
@@ -961,11 +978,19 @@ class OxHarnessSessions {
     required String attempt,
     required String bridge,
     required String turn,
+    String? requestId,
   }) => _withRecord(owner, config, (record) async {
     if (!record.matchesTurn(bridge, userId, attempt)) {
       throw OxHarnessException('Harness 任务归属已改变');
     }
-    record.pending!['replayTurn'] = turn;
+    final pending = record.pending!;
+    if (requestId != null &&
+        (pending['replayRequest'] != requestId ||
+            (pending['replayTurn'] != null && pending['replayTurn'] != turn))) {
+      throw OxHarnessException('主机的轮次回执与本地记录不匹配。');
+    }
+    // 保留提交编号，供聊天记录尚未保存 Host 轮次标识时恢复。
+    pending['replayTurn'] = turn;
     await _store.write(record);
   });
 
@@ -973,9 +998,12 @@ class OxHarnessSessions {
     OxHarnessConnectionConfig config,
     OxHarnessReplay replay,
   ) => _withRecord(replay.owner, config, (record) async {
+    final field = replay.requestId == null ? 'replayTurn' : 'replayRequest';
     if (record.matchesTurn(replay.bridge, replay.user, replay.attempt) &&
-        record.pending?['replayTurn'] == replay.turn) {
-      record.pending!.remove('replayTurn');
+        record.pending?[field] == (replay.requestId ?? replay.turn)) {
+      record.pending!
+        ..remove('replayTurn')
+        ..remove('replayRequest');
       await _store.write(record);
     }
   });

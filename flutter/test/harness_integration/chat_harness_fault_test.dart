@@ -42,6 +42,8 @@ class _FaultBridge {
   bool instantReplay = false;
   bool watchAvailable = true;
   bool holdResume = false;
+  bool holdPostHeaders = false;
+  bool truncateLookup = false;
   bool holdReplayedPrefix = false;
   final prefixStarted = Completer<void>();
   final finishPrefix = Completer<void>();
@@ -53,6 +55,8 @@ class _FaultBridge {
   int? turnReceiptStatus;
   bool resolveTurnRequest = false;
   final turnLookupIds = <String>[];
+  final canonicalCursors = <int>[];
+  final stoppedRequestIds = <String>[];
   final turnSubmitted = Completer<void>();
   final resumeRequested = Completer<void>();
   final remoteStopped = Completer<void>();
@@ -128,6 +132,7 @@ class _FaultBridge {
         _json(request, 404, {'ok': false});
         return;
       }
+      if (lookup != null) stoppedRequestIds.add(lookup.group(2)!);
       _json(request, 200, {'ok': true});
       if (!remoteStopped.isCompleted) remoteStopped.complete();
       return;
@@ -135,6 +140,7 @@ class _FaultBridge {
     if (resumed != null && request.method == 'GET') {
       final resumedAfter = int.parse(request.uri.queryParameters['after']!);
       replayCursors.add(resumedAfter);
+      if (lookup == null) canonicalCursors.add(resumedAfter);
       if (!resumeRequested.isCompleted) resumeRequested.complete();
       if (replayStatuses.isNotEmpty) {
         _json(request, replayStatuses.removeAt(0), {'ok': false});
@@ -162,6 +168,12 @@ class _FaultBridge {
           prefixStarted.complete();
           await finishPrefix.future;
         }
+        if (lookup != null && truncateLookup) {
+          await request.response.close();
+          return;
+        }
+      }
+      if (resumedAfter < 2) {
         send(2, {'type': 'tool_call', 'id': 'call1', 'name': 'read'});
       }
       send(3, {'type': 'text', 'text': resumedSuffix});
@@ -182,6 +194,11 @@ class _FaultBridge {
       turnPrompts.add((jsonDecode(utf8.decode(body)) as Map)['text'] as String);
       turnRequestId = request.headers.value('x-ox-turn-request-id');
       if (!turnSubmitted.isCompleted) turnSubmitted.complete();
+      if (holdPostHeaders) {
+        await release.future;
+        await request.response.close();
+        return;
+      }
       if (turnReceiptStatus case final status?) {
         _json(request, status, {'ok': false});
         return;
@@ -332,6 +349,22 @@ class _FailTerminalOnce extends OxPersistenceService {
   }
 }
 
+class _DeferSubmissionOnce extends OxPersistenceService {
+  _DeferSubmissionOnce(String path) : super(filePath: path);
+
+  bool deferred = false;
+
+  @override
+  void saveSync(Map<String, dynamic> state) {
+    final marker = state['chatHarnessReplay'];
+    if (!deferred && marker is Map && marker['request_id'] != null) {
+      deferred = true;
+      return;
+    }
+    super.saveSync(state);
+  }
+}
+
 OxPromptProfiles _catalogProfile(int version) => OxPromptProfiles.fromJson({
   'enabled': true,
   'profiles': [
@@ -383,6 +416,41 @@ void main() {
     runtime.createSession('故障', agentId: 'h');
     return bridge;
   }
+
+  Map<String, dynamic> readDisk() =>
+      jsonDecode(File(providers.persistence!.filePath).readAsStringSync())
+          as Map<String, dynamic>;
+
+  void restartChat({void Function(OxAppProviders)? update}) {
+    final path = providers.persistence!.filePath;
+    runtime.dispose();
+    providers.dispose();
+    final persistence = OxPersistenceService(filePath: path);
+    providers = OxAppProviders(persistence: persistence)..restoreFromDisk();
+    update?.call(providers);
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+  }
+
+  Future<void> waitForChat(bool Function() reachedState) {
+    final reached = Completer<void>();
+    void observe() {
+      if (reachedState() && !reached.isCompleted) {
+        reached.complete();
+      }
+    }
+
+    runtime.addListener(observe);
+    observe();
+    return reached.future
+        .timeout(const Duration(seconds: 6))
+        .whenComplete(() => runtime.removeListener(observe));
+  }
+
+  Future<void> waitForDelivery(String state) =>
+      waitForChat(() => runtime.messages.lastOrNull?.deliveryState == state);
 
   tearDown(() async {
     runtime.dispose();
@@ -669,6 +737,136 @@ void main() {
       expect(runtime.lastErrorMessage, contains('桥接 HTTP 502'));
       expect(bridge.turnPosts, 1);
       expect(bridge.turnLookupIds, [bridge.turnRequestId]);
+    });
+
+    group('进程结束时尚未收到响应头', () {
+      const question = '读取原记录';
+      const draft = '下一条消息的草稿';
+
+      Future<String> submitBeforeHeaders(_FaultBridge bridge) async {
+        bridge.holdPostHeaders = true;
+        expect(await runtime.sendMessageWithActiveConfig(question), isTrue);
+        await bridge.turnSubmitted.future.timeout(const Duration(seconds: 4));
+        final marker = readDisk()['chatHarnessReplay'] as Map;
+        final requestId = bridge.turnRequestId!;
+        expect(marker['request_id'], requestId);
+        expect(marker['owner'], runtime.activeSessionId);
+        expect(marker['seen'], 0);
+        expect(marker.containsKey('turn'), isFalse);
+        expect(runtime.currentWatchReply, isNull);
+        runtime.saveDraft(draft);
+        runtime.flushDraftNow();
+        return requestId;
+      }
+
+      test('查询提交后保存 Host 轮次 ID，下一次断流按原游标接续', () async {
+        final bridge = await setUpBridge();
+        addTearDown(bridge.close);
+        final requestId = await submitBeforeHeaders(bridge);
+        bridge.resolveTurnRequest = true;
+        bridge.holdReplayedPrefix = true;
+        bridge.truncateLookup = true;
+        restartChat();
+        await bridge.prefixStarted.future.timeout(const Duration(seconds: 4));
+        await waitForChat(() => runtime.currentWatchReply != null);
+
+        final saved = readDisk()['chatHarnessReplay'] as Map;
+        expect(saved['turn'], _FaultBridge.turnId);
+        expect(saved.containsKey('request_id'), isFalse);
+        expect(bridge.turnLookupIds, [requestId]);
+        expect(bridge.canonicalCursors, isEmpty);
+        bridge.finishPrefix.complete();
+        await waitForDelivery('sent');
+
+        final reply = runtime.messages.last;
+        expect(runtime.messages.where((m) => m.isUser).map((m) => m.text), [question]);
+        expect(runtime.currentDraft, draft);
+        expect(reply.text, '首段续接正文');
+        expect(reply.nativeSession, 'n1');
+        expect(reply.toolChain.single.callId, 'call1');
+        expect(reply.toolChain.single.outputSummary, '已读');
+        expect(reply.toolChain.single.id, 'tc_${_FaultBridge.turnId}_2');
+        expect(bridge.canonicalCursors, [1]);
+        expect(bridge.turnPosts, 1);
+        expect(readDisk()['chatHarnessReplay'], isNull);
+      });
+
+      for (final (status, reason) in [
+        (404, '主机未找到原提交'),
+        (401, '主机拒绝核对原提交'),
+      ]) {
+        test('查询返回 HTTP $status 时保留原消息和草稿', () async {
+          final bridge = await setUpBridge();
+          addTearDown(bridge.close);
+          final requestId = await submitBeforeHeaders(bridge);
+          if (status != 404) {
+            bridge.resolveTurnRequest = true;
+            bridge.replayStatuses.add(status);
+          }
+          restartChat();
+          await waitForDelivery('interrupted');
+
+          expect(runtime.lastErrorMessage, contains(reason));
+          expect(runtime.messages.first.text, question);
+          expect(runtime.currentDraft, draft);
+          expect(readDisk()['chatHarnessReplay'], isNull);
+          expect(bridge.turnLookupIds, [requestId]);
+          expect(bridge.canonicalCursors, isEmpty);
+          expect(bridge.turnPosts, 1);
+          expect(bridge.remoteStopped.isCompleted, isFalse);
+        });
+      }
+
+      test('鉴权配置变更时保留原消息和草稿，结束本地恢复', () async {
+        final bridge = await setUpBridge();
+        addTearDown(bridge.close);
+        await submitBeforeHeaders(bridge);
+        restartChat(update: (providers) {
+          providers.upsertAgent(
+            providers.activeAgentById('h')!.copyWith(harnessAuthType: 'header'),
+          );
+        });
+
+        expect(runtime.messages.last.deliveryState, 'interrupted');
+        expect(runtime.lastErrorMessage, contains('连接已更改'));
+        expect(runtime.messages.first.text, question);
+        expect(runtime.currentDraft, draft);
+        expect(readDisk()['chatHarnessReplay'], isNull);
+        expect(bridge.turnLookupIds, isEmpty);
+        expect(bridge.canonicalCursors, isEmpty);
+        expect(bridge.turnPosts, 1);
+        expect(bridge.remoteStopped.isCompleted, isFalse);
+      });
+
+      test('重启后立即停止时按原提交取消，保留原消息和草稿', () async {
+        final bridge = await setUpBridge();
+        addTearDown(bridge.close);
+        final requestId = await submitBeforeHeaders(bridge);
+        restartChat();
+        runtime.stopStream();
+        await bridge.remoteStopped.future.timeout(const Duration(seconds: 4));
+
+        expect(bridge.stoppedRequestIds, [requestId]);
+        expect(bridge.turnLookupIds, isEmpty);
+        expect(bridge.turnPosts, 1);
+        expect(runtime.messages.last.deliveryState, 'interrupted');
+        expect(runtime.messages.first.text, question);
+        expect(runtime.currentDraft, draft);
+        expect(readDisk()['chatHarnessReplay'], isNull);
+      });
+    });
+
+    test('提交记录尚未写入磁盘时保留消息并结束发送', () async {
+      final bridge = await setUpBridge(storage: _DeferSubmissionOnce.new);
+      addTearDown(bridge.close);
+      expect(await runtime.sendMessageWithActiveConfig('读取原记录'), isTrue);
+      await waitForDelivery('failed');
+      expect((providers.persistence as _DeferSubmissionOnce).deferred, isTrue);
+      expect(bridge.turnPosts, 0);
+      expect(bridge.turnLookupIds, isEmpty);
+      expect(runtime.lastErrorMessage, contains('本轮未发送'));
+      expect(runtime.retryableFailedMessage?.text, '读取原记录');
+      expect(readDisk()['chatHarnessReplay'], isNull);
     });
 
     test('主机地址恢复监听后补收原轮次，连接中断期间保持重连', () async {

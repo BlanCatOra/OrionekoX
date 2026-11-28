@@ -139,4 +139,8 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 打开后，每次发送时执行包内的系统提示词和工具目录回调。模型收到计划提示，当前请求暂停工作区写入和 Shell 工具。关闭开关或撤回任一回调授权后，后续请求恢复原工具声明和提示词。开关按 Agent、会话及安装保存。[Operit 计划模式示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode)
 
-回调中的 `ToolPkg.ipc.on`、`off`、`call` 可调用同一次运行中注册的通道。`Icons.Name` 返回同名字符串。计划提示使用普通消息展示，工具声明和执行仍按当前 Agent 的授权检查。 [Operit IPC 文档](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/03_runtime/registry.md#ipc)
+模型回复中的 `<plantodo>…</plantodo>` 独立块闭合后，聊天正文和「Markdown 预览」会显示「实施计划」卡片。卡片按 Markdown 展示标题、步骤和缩进的子步骤。标签尚未闭合、内容为空或含 XML 子标签时，继续按普通 Markdown 展示。用「复制全文」或预览中的「复制 Markdown 原文」可取得包含标签的消息文本。[Operit 计划正文格式](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_i18n.ts#L95-L98)
+
+计划卡片在本机阅读。原版 `<planask>` 问答按普通消息显示，可在输入框作答。需要开始实施时，先关闭「本会话使用计划提示」，再发送后续指令。
+
+回调中的 `ToolPkg.ipc.on`、`off`、`call` 可调用同一次运行中注册的通道。`Icons.Name` 返回同名字符串。工具声明和执行按当前 Agent 的授权检查。 [Operit IPC 文档](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/03_runtime/registry.md#ipc)

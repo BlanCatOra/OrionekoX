@@ -141,6 +141,87 @@ class SampleCard {
   });
 
   group('OxEditorialMarkdown & 组件', () {
+    testWidgets('计划块保留正文与代码围栏，错误标签回到 Markdown', (tester) async {
+      Widget plan(Widget body) =>
+          KeyedSubtree(key: const ValueKey('rendered-plan'), child: body);
+      int? openedFence;
+      Future<void> render(String text) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: OxEditorialMarkdown(
+                text: text,
+                theme: _testTheme(),
+                wrapPlanBlock: plan,
+                onOpenMarkdown: (ordinal) => openedFence = ordinal,
+              ),
+            ),
+          ),
+        ),
+      );
+      const source = '''开头正文
+~~~text
+<plantodo>示例原文</plantodo>
+~~~
+<plantodo>
+## 整理记录
+1. 检查表头中的 `</plantodo>` 示例
+```md
+# 参照表头
+</plantodo>
+```
+</plantodo>
+收尾正文
+```markdown
+# 附录
+```''';
+      await render(source);
+      final card = find.byKey(const ValueKey('rendered-plan'));
+      expect(card, findsOneWidget);
+      for (final text in ['开头正文', '整理记录', '收尾正文']) {
+        expect(find.text(text, findRichText: true), findsOneWidget);
+      }
+      expect(
+        find.text('<plantodo>示例原文</plantodo>', findRichText: true),
+        findsOneWidget,
+      );
+
+      final markdownButtons = find.text('预览 Markdown');
+      expect(markdownButtons, findsNWidgets(2));
+      await tester.ensureVisible(markdownButtons.first);
+      await tester.tap(markdownButtons.first);
+      expect(openedFence, 1);
+      expect(
+        OxEditorialMarkdown.markdownFenceAt(source, 1)?.text,
+        '# 参照表头\n</plantodo>',
+      );
+      await tester.ensureVisible(markdownButtons.last);
+      await tester.tap(markdownButtons.last);
+      expect(openedFence, 2);
+      expect(OxEditorialMarkdown.markdownFenceAt(source, 2)?.text, '# 附录');
+
+      for (final invalid in [
+        '<plantodo>\n尚未闭合',
+        '<plantodo> \n </plantodo>',
+        '<plantodo><step>子标签</step></plantodo>',
+        '<plantodo>\n<plantodo>内层标签</plantodo>\n</plantodo>',
+        '`<plantodo>代码示例</plantodo>`',
+        '> <plantodo>引用示例</plantodo>',
+        '    <plantodo>缩进示例</plantodo>',
+      ]) {
+        await render(invalid);
+        expect(card, findsNothing, reason: invalid);
+        expect(
+          find.textContaining('<plantodo>', findRichText: true),
+          findsWidgets,
+        );
+        expect(tester.takeException(), isNull);
+      }
+      await render('<plantodo> </plantodo>\r\n<PLANTODO>核对记录</PLANTODO>');
+      expect(card, findsOneWidget);
+      expect(find.text('核对记录', findRichText: true), findsOneWidget);
+    });
+
     testWidgets('管道表逐段写入时保留旧行、末行正文和单元格内的竖线', (tester) async {
       Future<void> render(String text) => tester.pumpWidget(
         MaterialApp(

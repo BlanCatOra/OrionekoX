@@ -20,10 +20,15 @@ enum OxPhoneDisplayKey {
 }
 
 class OxPhoneDisplayApp {
-  const OxPhoneDisplayApp({required this.component, required this.label});
+  const OxPhoneDisplayApp({
+    required this.component,
+    required this.label,
+    this.id,
+  });
 
   final String component;
   final String label;
+  final String? id;
 
   String get packageName => component.split('/').first;
 
@@ -31,7 +36,11 @@ class OxPhoneDisplayApp {
     if (value
         case {'component': final String component, 'label': final String label}
         when component.contains('/') && label.isNotEmpty) {
-      return OxPhoneDisplayApp(component: component, label: label);
+      return OxPhoneDisplayApp(
+        component: component,
+        label: label,
+        id: value['id'] as String?,
+      );
     }
     throw const FormatException('副屏应用条目格式无效。');
   }
@@ -48,6 +57,10 @@ class OxPhoneDisplaySession {
     required this.label,
     this.agentId,
     this.component,
+    this.ownerEpoch,
+    this.openedApps = const [],
+    this.agentCanSwitchApps = false,
+    this.changing = false,
   });
 
   final String id;
@@ -59,6 +72,10 @@ class OxPhoneDisplaySession {
   final String label;
   final String? agentId;
   final String? component;
+  final int? ownerEpoch;
+  final List<OxPhoneDisplayApp> openedApps;
+  final bool agentCanSwitchApps;
+  final bool changing;
 
   bool get landscape => width > height;
 
@@ -94,6 +111,14 @@ class OxPhoneDisplaySession {
         label: label,
         agentId: agentId,
         component: value['component'] as String?,
+        ownerEpoch: value['ownerEpoch'] as int?,
+        openedApps: List.unmodifiable(
+          (value['openedApps'] as List<Object?>? ?? const []).map(
+            OxPhoneDisplayApp._fromPlatform,
+          ),
+        ),
+        agentCanSwitchApps: value['agentCanSwitchApps'] == true,
+        changing: value['changing'] == true,
       );
     }
     throw const FormatException('副屏会话格式无效。');
@@ -180,9 +205,11 @@ class OxPhoneDisplayService {
     OxPhoneDisplayOwner owner, {
     required int controlEpoch,
     String? agentId,
+    bool allowAppSwitch = false,
   }) => _readStatus('setOwner', {
     ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
     'owner': owner.name,
+    if (allowAppSwitch) 'allowAppSwitch': true,
   });
 
   Future<OxPhoneDisplayStatus> rotate(
@@ -200,6 +227,16 @@ class OxPhoneDisplayService {
   }) => _readStatus('switchApp', {
     ..._sessionArguments(sessionId, null, controlEpoch: controlEpoch),
     'component': component,
+  });
+
+  Future<OxPhoneDisplayStatus> switchOpenedApp(
+    String sessionId, {
+    required int controlEpoch,
+    required String agentId,
+    required String appId,
+  }) => _readStatus('switchApp', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'appId': appId,
   });
 
   Future<void> openMonitor(String sessionId) => channel.invokeMethod<void>(

@@ -63,6 +63,10 @@ int _blockEnd(List<_Line> lines, int at) {
     }
     return i;
   }
+  if (first.trimLeft().startsWith('<')) {
+    final plan = OxMarkdownPlanBlock.at(at, lines.length, (i) => lines[i].text);
+    if (plan != null) return plan.nextLine;
+  }
   var end = at + 1;
   if (_indent(first) && first.trim().isNotEmpty) {
     while (end < lines.length &&

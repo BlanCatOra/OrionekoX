@@ -7,7 +7,7 @@ interface IOxSecondaryDisplayService {
     Bundle attach(IBinder clientLifetime) = 1;
     Bundle start(String sessionId, String component, int width, int height, int density, in Surface surface) = 2;
     boolean isLive(String sessionId) = 3;
-    Bundle setOwner(String sessionId, @nullable String agentId, long controlEpoch) = 4;
+    Bundle setOwner(String sessionId, @nullable String agentId, long controlEpoch, boolean allowAppSwitch) = 4;
     Bundle touch(String sessionId, @nullable String agentId, long controlEpoch,
         float x, float y, float toX, float toY, boolean swipe) = 5;
     Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch) = 6;
@@ -17,6 +17,6 @@ interface IOxSecondaryDisplayService {
     Bundle pressKey(String sessionId, @nullable String agentId, long controlEpoch, String key) = 10;
     Bundle rotate(String sessionId, long controlEpoch, in Surface surface) = 11;
     Bundle pinch(String sessionId, @nullable String agentId, long controlEpoch, in float[] from, in float[] to) = 12;
-    Bundle switchApp(String sessionId, long controlEpoch, String component, in Surface surface) = 13;
+    Bundle switchApp(String sessionId, @nullable String agentId, long controlEpoch, String component, in Surface surface) = 13;
     void destroy() = 16777114;
 }

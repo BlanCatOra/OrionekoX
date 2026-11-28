@@ -93,6 +93,7 @@ void main() {
 
     final providers = OxAppProviders();
     addTearDown(providers.dispose);
+    providers.upsertAgent(const OxAgentSummary(id: 'other', name: '另一位'));
     final store = providers.memoryStore;
     store.configureBackgroundDreaming(
       'ox',
@@ -185,6 +186,21 @@ void main() {
     expect(saved.editedText, '每天散步半小时');
     expect(saved.sources.map((s) => s.turn), draft.sources.map((s) => s.turn));
     expect(store.recordsOf('ox').where((r) => r.isLongTerm), isEmpty);
+
+    await tap('编辑草稿');
+    await tester.enterText(field, '切换前的草稿');
+    providers.setAgent('other');
+    await tester.pumpAndSettle();
+    await tap('保存草稿');
+    expect(find.text('已切换 Agent，请关闭编辑器。'), findsOneWidget);
+    expect(store.dreamingReview('other').background.drafts, isEmpty);
+    expect(
+      store.dreamingReview('ox').background.drafts.single.editedText,
+      '每天散步半小时',
+    );
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('待审核草稿 1 条'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -501,6 +517,226 @@ void main() {
     expect(saved.version, 2);
     expect(saved.history.single.content, '旧的目录核对时间。');
     expect(saved.dreaming?.sources, item.sources);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从跨批队列选中非队首草稿，核对归档后保存为已有记忆的新版本', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 700);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final root = Directory.systemTemp.createTempSync('ox-dreaming-review-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${root.path}/state.json');
+    final providers = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(providers.dispose);
+    final store = providers.memoryStore;
+    final worker = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(worker.dispose);
+
+    const owner = 'ox';
+    const session = 'archive';
+    const first = '登记表放在资料柜。';
+    const selected = '周五归档交接记录。';
+    const added = '核对报告后签字。';
+    const edited = '每周五归档交接记录。';
+    const target = OxMemoryRecord(
+      agentId: owner,
+      id: 'handoff',
+      layer: OxMemoryLayer.l3,
+      content: '按月复核交接记录。',
+    );
+    store.saveNote(target);
+    store.configureBackgroundDreaming(
+      owner,
+      store.dreamingReview(owner),
+      enabled: true,
+    );
+    final epoch = store.dreamingRegistration(owner)!;
+    disk.saveSync({
+      ...disk.loadSync(),
+      'agents': [const OxAgentSummary(id: owner, name: 'Ox').toJson()],
+      'activeChatSessionId': session,
+      'chatSessions': [
+        OxChatSessionMeta(
+          id: session,
+          agentId: owner,
+          title: '归档记录',
+          updatedAt: '',
+        ).toJson(),
+      ],
+      'chatMessages': {
+        session: [
+          for (var i = 0; i < 150; i++)
+            {
+              ...OxChatMessage(
+                id: 'turn-$i',
+                isUser: true,
+                text: switch (i) {
+                  0 || 1 || 2 => first,
+                  3 || 4 || 55 => selected,
+                  100 || 101 || 102 => added,
+                  _ => '核对事项 $i',
+                },
+              ).toJson(),
+              'dreamingCompletion': [owner, epoch],
+            },
+        ],
+      },
+    });
+    final runtime = OxChatRuntimeController(
+      persistence: disk,
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+
+    Future<void> advanceBatch() async {
+      for (var stage = 1; stage <= 6; stage++) {
+        expect(
+          await worker.advanceBackgroundDreaming(
+            owner,
+            tier: 'standard',
+            readChat: disk.loadSync,
+            allowed: () async => true,
+          ),
+          isTrue,
+          reason: '后台整理阶段 $stage',
+        );
+      }
+    }
+
+    await advanceBatch();
+    expect(worker.dreamingReview(owner).background.drafts, hasLength(1));
+    await advanceBatch();
+    final [firstDraft, chosenDraft] = store
+        .dreamingReview(owner)
+        .background
+        .drafts;
+    expect(chosenDraft.digest, oxDreamingDigest(selected));
+    expect(chosenDraft.sources.map((ref) => ref.turn), [
+      'turn-3',
+      'turn-4',
+      'turn-55',
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: MemoryWorkbenchPage(providers: providers, runtime: runtime),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tap(String label) async {
+      final control = find.text(label).last;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('整理');
+    await tap('待审核草稿 2 条');
+    expect(find.text(selected), findsOneWidget);
+    await tap('草稿 2');
+    expect(find.text('第 2 条'), findsOneWidget);
+    expect(find.text(selected), findsOneWidget);
+    expect(find.text(first), findsNothing);
+    await tap('查看 3 个对话来源');
+    await tap('来源 3');
+    expect(find.text('对话原文'), findsOneWidget);
+    expect(find.text('压缩前原文'), findsOneWidget);
+    expect(find.text('归档记录'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+
+    await tap('编辑草稿');
+    await tester.enterText(find.byType(EditableText), edited);
+    await advanceBatch();
+    await tap('保存草稿');
+    final afterEdit = store.dreamingReview(owner).background.drafts;
+    expect(afterEdit.map((item) => item.digest), [
+      firstDraft.digest,
+      chosenDraft.digest,
+      oxDreamingDigest(added),
+    ]);
+    expect(afterEdit[1].editedText, edited);
+    expect(afterEdit[1].sources, chosenDraft.sources);
+    await tap('待审核草稿 3 条');
+    final row = tester.widget<OxListTile>(
+      find.widgetWithText(OxListTile, '草稿 2'),
+    );
+    expect(row.selected, isTrue);
+    expect(row.subtitle, edited);
+    await tap('草稿 2');
+
+    await tap('用草稿更新已有记忆');
+    await tap(target.content);
+    expect(find.text('当前正文 · L3 · 第 1 版'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(OxCard, '拟采用的正文'),
+        matching: find.text(edited),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(OxCard, '来源原文'),
+        matching: find.text(selected),
+      ),
+      findsOneWidget,
+    );
+    worker.decideDreaming(
+      owner,
+      worker.dreamingReview(owner),
+      oxDreamingDigest(added),
+      accept: false,
+      background: true,
+    );
+    await tester.scrollUntilVisible(
+      find.text('确认更新为新版本'),
+      140,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tap('确认更新为新版本');
+    expect(find.text('L3 · 已保存为第 2 版'), findsOneWidget);
+    expect(
+      store.dreamingReview(owner).background.drafts.single.digest,
+      firstDraft.digest,
+    );
+
+    final cold = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(cold.dispose);
+    final saved = cold.recordsOf(owner).single;
+    expect(saved.id, target.id);
+    expect(saved.layer, OxMemoryLayer.l3);
+    expect(saved.content, edited);
+    expect(saved.version, 2);
+    expect(saved.history.single.content, target.content);
+    expect(
+      saved.dreaming,
+      OxDreamingProvenance(chosenDraft.digest, chosenDraft.sources),
+    );
+    expect(saved.sourceSession, session);
+    expect(saved.sourceTurnId, 'turn-3');
+
+    await tap('采用草稿并存为 L2');
+    expect(
+      store
+          .recordsOf(owner)
+          .singleWhere((r) => r.layer == OxMemoryLayer.l2)
+          .content,
+      first,
+    );
+    await tap('撤销此次保存');
+    expect(store.recordsOf(owner).single.toJson(), saved.toJson());
+    expect(store.dreamingReview(owner).background.drafts, isEmpty);
     expect(tester.takeException(), isNull);
   });
 }

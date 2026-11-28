@@ -34,6 +34,7 @@ import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart'
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
@@ -2112,6 +2113,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     await showOxLiveMarkdown(
       context,
       listenable: Listenable.merge([_runtime, widget.providers]),
+      showPlanBlocks: fenceOrdinal == null,
       readSnapshot: () {
         if (!mounted ||
             _runtime.sessionSelectionRevision != revision ||
@@ -2165,6 +2167,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
+      wrapPlanBlock: OxPlanBlock.new,
       canOpenLink: (target) => _webAddress(target) != null,
       onTapLink: _runtime.multiSelect ? null : _openReplyLink,
       onOpenMarkdown: _runtime.multiSelect ? null : (ordinal) =>

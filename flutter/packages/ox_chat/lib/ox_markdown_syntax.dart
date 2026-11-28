@@ -20,6 +20,90 @@ class OxMarkdownFence {
       _close.firstMatch(line)?[1]?.startsWith(_marker) ?? false;
 }
 
+/// Operit 的计划标签包裹一段 Markdown。位置以原文的行和列为准。
+class OxMarkdownPlanBlock {
+  const OxMarkdownPlanBlock._(this.bodyStart, this.bodyEnd, this.nextLine);
+
+  static final _opening = RegExp(
+    r'^ {0,3}<plantodo[ \t]*>',
+    caseSensitive: false,
+  );
+  static final _markup = RegExp(
+    r'\\.|`+|<!--|<!\[CDATA\[|<(/?)([A-Za-z][\w:.-]*)(?:[ \t][^<>]*)?/?>',
+  );
+  static const _closing = '</plantodo>';
+
+  final int bodyStart;
+  final int? bodyEnd;
+  final int nextLine;
+  bool get complete => bodyEnd != null;
+
+  static OxMarkdownPlanBlock? at(
+    int start,
+    int lineCount,
+    String Function(int) lineAt,
+  ) {
+    final openingLine = lineAt(start);
+    final opening = _opening.firstMatch(openingLine);
+    if (opening == null) return null;
+    final bodyStart = opening.end;
+    var depth = 1;
+    var hasBody = false;
+    var invalid =
+        OxMarkdownFence.open(openingLine.substring(bodyStart)) != null;
+    OxMarkdownFence? fence;
+    for (var i = start; i < lineCount; i++) {
+      final line = i == start ? openingLine : lineAt(i);
+      final from = i == start ? bodyStart : 0;
+      if (fence != null) {
+        if (fence.closes(line)) fence = null;
+        continue;
+      }
+      fence = OxMarkdownFence.open(line);
+      if (fence != null) {
+        hasBody = true;
+        continue;
+      }
+      if (line.contains('<', from)) {
+        final inline = OxMarkdownInlineSyntax(line);
+        var codeEnd = from;
+        for (final token in _markup.allMatches(line, from)) {
+          if (token.start < codeEnd) continue;
+          final mark = token[0]!;
+          if (mark.startsWith(r'\')) continue;
+          if (mark.startsWith('`')) {
+            codeEnd = inline.codeEnd(token.start);
+            continue;
+          }
+          if (token[2]?.toLowerCase() == 'plantodo') {
+            if (token[1] == '/') {
+              depth--;
+              if (depth == 0) {
+                final complete =
+                    !invalid &&
+                    mark.toLowerCase() == _closing &&
+                    line.substring(token.end).trim().isEmpty &&
+                    (hasBody ||
+                        line.substring(from, token.start).trim().isNotEmpty);
+                return OxMarkdownPlanBlock._(
+                  bodyStart,
+                  complete ? token.start : null,
+                  i + 1,
+                );
+              }
+            } else if (!mark.endsWith('/>')) {
+              depth++;
+            }
+          }
+          invalid = true;
+        }
+      }
+      hasBody = hasBody || line.substring(from).trim().isNotEmpty;
+    }
+    return OxMarkdownPlanBlock._(bodyStart, null, lineCount);
+  }
+}
+
 /// 渲染与切句都从相同的原文位置识别行内标记。返回值是闭合标记之后的位置。
 class OxMarkdownInlineSyntax {
   OxMarkdownInlineSyntax(this.text);

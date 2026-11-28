@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/terminal/terminal_session_page.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -233,6 +234,64 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+
+    testWidgets('聊天正文随流闭合计划并保留完成回复原文', (tester) async {
+      final providers = OxAppProviders()
+        ..upsertProvider(
+          const OxProviderConfig(
+            id: 'plan-reply',
+            name: '对话测试',
+            endpoint: 'https://provider.example.test/v1',
+            models: ['example'],
+            selectedModel: 'example',
+            apiKey: 'test-key',
+          ),
+        );
+      final stream = _ControlledChatStream();
+      final runtime = OxChatRuntimeController(
+        appProviders: providers,
+        streamService: stream,
+        seedInitialDemo: false,
+      );
+      addTearDown(providers.dispose);
+      addTearDown(runtime.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxMotionScope(
+            config: const OxMotionConfig(reduceMotion: true),
+            child: ChatWorkbenchPage(providers: providers, runtime: runtime),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '制定整理记录的计划');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+
+      const first = '已核对资料。\n<plantodo>\n1. 整理数据\n   - 记录条目数量\n</plan';
+      const second = 'todo>';
+      const last = '\n请确认步骤。';
+      final card = find.byType(OxPlanBlock);
+      stream.emitText(first);
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      stream.emitText(second);
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget);
+      expect(find.text('实施计划'), findsOneWidget);
+      final element = tester.element(card);
+
+      stream.emitText(last);
+      await stream.finish();
+      await tester.pumpAndSettle();
+      expect(tester.element(card), same(element));
+      expect(find.text('请确认步骤。', findRichText: true), findsOneWidget);
+      expect(find.byType(OxStreamingCaret), findsNothing);
+      expect(runtime.messages.last.text, first + second + last);
+      expect(runtime.messages.last.toolChain, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
 
     testWidgets('正文与结束在同一帧到达时，键盘上方仍跟到最新回复', (tester) async {
       tester.view.physicalSize = const Size(360, 720);

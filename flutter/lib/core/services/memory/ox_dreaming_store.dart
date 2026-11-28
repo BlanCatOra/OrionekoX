@@ -280,8 +280,12 @@ extension OxDreamingStore on OxMemoryStore {
     bool background = false,
     OxDreamingChatSource? chatSource,
   }) {
-    final saved = _checkReview(agent, opened);
-    final item = _reviewCandidate(saved, digest, background);
+    final (review: saved, :item) = _checkReviewCandidate(
+      agent,
+      opened,
+      digest,
+      background: background,
+    );
     final records = recordsOf(agent);
     final original = _verifiedDreamingText(
       saved,
@@ -301,19 +305,21 @@ extension OxDreamingStore on OxMemoryStore {
     );
   }
 
-  OxDreamingSuggestion _reviewCandidate(
-    OxDreamingReview saved,
-    String digest,
-    bool background,
-  ) {
-    final candidates = background ? saved.background.drafts : saved.pending;
-    final item = candidates.where((i) => i.digest == digest).singleOrNull;
-    if ((!background &&
-            (saved.phase != OxDreamingPhase.reviewing || saved.paused)) ||
+  ({OxDreamingReview review, OxDreamingSuggestion item}) _checkReviewCandidate(
+    String agent,
+    OxDreamingReview opened,
+    String digest, {
+    required bool background,
+  }) {
+    if (background) return _checkBackgroundDraft(agent, opened, digest);
+    final saved = _checkReview(agent, opened);
+    final item = saved.pending.where((i) => i.digest == digest).singleOrNull;
+    if (saved.phase != OxDreamingPhase.reviewing ||
+        saved.paused ||
         item == null) {
       throw const OxMemoryStorageException('这条建议已处理或整理已暂停。');
     }
-    return item;
+    return (review: saved, item: item);
   }
 
   String _verifiedDreamingText(
@@ -343,8 +349,12 @@ extension OxDreamingStore on OxMemoryStore {
     OxDreamingChatSource? chatSource,
     OxMemoryRecord? replacing,
   }) {
-    final saved = _checkReview(agent, opened);
-    final item = _reviewCandidate(saved, digest, background);
+    final (review: saved, :item) = _checkReviewCandidate(
+      agent,
+      opened,
+      digest,
+      background: background,
+    );
     final candidates = background ? saved.background.drafts : saved.pending;
     final pending = candidates
         .where((entry) => entry.digest != digest)

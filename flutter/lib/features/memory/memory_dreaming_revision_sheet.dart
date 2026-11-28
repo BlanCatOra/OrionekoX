@@ -229,6 +229,10 @@ Future<void> showDreamingRevisionSheet(
                           '${row.layer.key} · ${row.effectiveSection.label} · 第 ${row.version} 版',
                       showChevron: true,
                       onTap: () {
+                        if (!active() ||
+                            ModalRoute.isCurrentOf(sheet) != true) {
+                          return;
+                        }
                         FocusScope.of(sheet).unfocus();
                         redraw(() {
                           selected = row;
@@ -244,6 +248,7 @@ Future<void> showDreamingRevisionSheet(
         }
 
         void confirm() {
+          if (ModalRoute.isCurrentOf(sheet) != true) return;
           if (!active()) {
             redraw(() => error = '此 Agent 的记忆库已不可用。请关闭面板。');
             return;
@@ -279,7 +284,7 @@ Future<void> showDreamingRevisionSheet(
             return null;
           }
           return () {
-            if (!active()) return;
+            if (!active() || ModalRoute.isCurrentOf(sheet) != true) return;
             try {
               store.previewDreamingUpdate(
                 owner,

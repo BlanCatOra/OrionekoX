@@ -20,6 +20,11 @@ class _MarkdownLines {
   String operator [](int index) =>
       source.substring(_starts[index], _end(index));
 
+  String planBody(int index, OxMarkdownPlanBlock plan) => source.substring(
+    _starts[index] + plan.bodyStart,
+    _starts[plan.nextLine - 1] + plan.bodyEnd!,
+  );
+
   bool closes(OxMarkdownFence fence, int index) {
     final start = _starts[index], end = _end(index);
     for (var p = start; p < end && p <= start + 3; p++) {

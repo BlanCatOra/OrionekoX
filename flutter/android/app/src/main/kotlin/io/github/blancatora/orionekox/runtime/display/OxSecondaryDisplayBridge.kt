@@ -42,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(7)
+        .processNameSuffix("secondary_display").daemon(false).version(8)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -83,7 +83,7 @@ internal class OxSecondaryDisplayBridge(
                 OxSecondaryDisplayNotice.STOP -> retire(session)
                 OxSecondaryDisplayNotice.TAKE_OVER -> {
                     val control = session.control
-                    if (control.agentId != null && epoch == control.epoch) changeOwner(session, null)
+                    if (control.agentId != null && epoch == control.ownerEpoch) changeOwner(session, null)
                 }
             }
         }
@@ -209,7 +209,7 @@ internal class OxSecondaryDisplayBridge(
         observe()
         refreshConnection()
         val session = active
-        if (session == null) {
+        if (session == null || session.changing) {
             result.success(snapshot())
             return
         }
@@ -369,17 +369,22 @@ internal class OxSecondaryDisplayBridge(
 
     private fun setOwner(call: MethodCall, result: MethodChannel.Result) {
         val session = requireSession(call)
-        session.requireStableDisplay()
         requireSecondaryDisplayUnlocked(context)
         val owner = call.required("owner")
         val actor = call.optionalActor()
         if ((owner != "user" && owner != "agent") || (owner == "agent") != (actor != null)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏控制权参数无效。")
         }
-        if (call.controlEpoch() != session.control.epoch) {
+        val control = session.control
+        if (actor != null) {
+            session.requireStableDisplay()
+            if (control.agentId != null) throw ownerChanged()
+        }
+        val expected = if (actor == null && control.agentId != null) control.ownerEpoch else control.epoch
+        if (call.controlEpoch() != expected) {
             throw ownerChanged()
         }
-        changeOwner(session, actor, result)
+        changeOwner(session, actor, result, allowAppSwitch = call.argument<Boolean>("allowAppSwitch") == true)
     }
 
     private fun openMonitor(call: MethodCall, result: MethodChannel.Result) {
@@ -396,7 +401,7 @@ internal class OxSecondaryDisplayBridge(
 
             override fun takeOver(epoch: Long): Boolean {
                 val current = monitorPicture(session) ?: return false
-                if (session.changing || current.control.agentId == null || current.control.epoch != epoch) {
+                if (current.control.agentId == null || current.control.ownerEpoch != epoch) {
                     return false
                 }
                 changeOwner(session, null)
@@ -469,19 +474,39 @@ internal class OxSecondaryDisplayBridge(
     }
 
     private fun switchApp(call: MethodCall, result: MethodChannel.Result) {
-        val session = requireUserSession(call)
+        val session = requireSession(call)
+        requireSecondaryDisplayUnlocked(context)
+        session.requireStableDisplay()
+        val actor = call.optionalActor()
+        val control = session.control
+        control.requireMatch(actor, call.controlEpoch() ?: -1)
         if (!session.switchAppAvailable) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "当前设备无法切换副屏应用。")
         }
-        val component = call.required("component")
-        val app = listApps().firstOrNull { it["component"] == component }
-            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
+        val component: String
+        val label: String
+        if (actor == null) {
+            component = call.required("component")
+            val app = listApps().firstOrNull { it["component"] == component }
+                ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
+            label = app.getValue("label")
+        } else {
+            if (!control.canSwitchApps) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "请在授权副屏时允许 Agent 切换应用。")
+            }
+            val app = session.openedApps.entries
+                .elementAtOrNull((call.required("appId").toIntOrNull() ?: 0) - 1)
+                ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择已授权的副屏应用。")
+            component = app.key
+            label = app.value
+        }
         updateDisplay(
             session, session.width, session.height, result,
-            apply = { epoch, surface -> session.service.switchApp(session.id, epoch, component, surface) },
+            apply = { epoch, surface -> session.service.switchApp(session.id, actor, epoch, component, surface) },
             onSuccess = { applied ->
                 session.component = component
-                session.label = app.getValue("label")
+                session.label = label
+                session.openedApps[component] = label
                 session.textInputAvailable = applied.getBoolean("textInputAvailable")
             },
         )
@@ -501,6 +526,7 @@ internal class OxSecondaryDisplayBridge(
             val updated = runCatching {
                 if (active !== session || !hasPermission()) throw expired()
                 requireSecondaryDisplayUnlocked(context)
+                session.control.requireMatch(control.agentId, control.epoch)
                 val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
                 val applied = try {
                     apply(control.epoch, reader.surface).requireDisplaySuccess()
@@ -529,21 +555,32 @@ internal class OxSecondaryDisplayBridge(
                 }
                 session.width = width
                 session.height = height
-                session.control = OxSecondaryDisplayControl(null, control.epoch + 1)
                 onSuccess(updated.getOrThrow())
+                if (session.control != control) return@post sendError(result, ownerChanged())
+                val changed = control.afterDisplayChange()
+                session.control = changed
+                if (changed.agentId != null) notice.show(session.id, changed.ownerEpoch, session.label)
                 result.success(snapshot())
             }
         }
     }
 
-    private fun changeOwner(session: Session, actor: String?, result: MethodChannel.Result? = null) {
-        val changed = OxSecondaryDisplayControl(actor, session.control.epoch + 1)
+    private fun changeOwner(
+        session: Session,
+        actor: String?,
+        result: MethodChannel.Result? = null,
+        allowAppSwitch: Boolean = false,
+    ) {
+        val allow = allowAppSwitch && session.switchAppAvailable && session.openedApps.size > 1
+        val changed = session.control.changeOwner(actor, session.changing, allow)
         session.control = changed
         if (actor == null) notice.clear()
         controls.execute {
             val applied = runCatching {
                 if (active !== session || !hasPermission()) throw expired()
-                session.service.setOwner(session.id, changed.agentId, changed.epoch).requireDisplaySuccess()
+                session.service
+                    .setOwner(session.id, changed.agentId, changed.epoch, changed.canSwitchApps)
+                    .requireDisplaySuccess()
             }
             main.post {
                 val error = applied.exceptionOrNull()
@@ -552,7 +589,10 @@ internal class OxSecondaryDisplayBridge(
                     error != null || active !== session -> result?.let { sendError(it, error ?: expired()) }
                     session.control != changed -> result?.let { sendError(it, ownerChanged()) }
                     else -> {
-                        if (actor != null) notice.show(session.id, changed.epoch, session.label)
+                        session.control = changed.copy(
+                            canSwitchApps = applied.getOrThrow().getBoolean("agentCanSwitchApps"),
+                        )
+                        if (actor != null) notice.show(session.id, changed.ownerEpoch, session.label)
                         result?.success(snapshot())
                     }
                 }
@@ -752,6 +792,7 @@ internal class OxSecondaryDisplayBridge(
     ) {
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
         @Volatile var changing = false
+        val openedApps = linkedMapOf(component to label)
         var width = reader.width
         var height = reader.height
         private var jpeg: ByteArray? = null
@@ -766,8 +807,14 @@ internal class OxSecondaryDisplayBridge(
             "owner" to if (control.agentId == null) "user" else "agent",
             "agentId" to control.agentId,
             "controlEpoch" to control.epoch,
+            "ownerEpoch" to control.ownerEpoch,
+            "agentCanSwitchApps" to control.canSwitchApps,
+            "changing" to changing,
             "label" to label,
             "component" to component,
+            "openedApps" to openedApps.entries.mapIndexed { index, app ->
+                mapOf("id" to (index + 1).toString(), "component" to app.key, "label" to app.value)
+            },
         )
 
         fun requireStableDisplay() {

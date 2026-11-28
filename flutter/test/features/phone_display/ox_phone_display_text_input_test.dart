@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,9 +8,98 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('授权面板默认关闭应用切换，切换中仍可收回控制', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const channel = MethodChannel(OxPhoneDisplayService.channelName);
+    final providers = OxAppProviders()..ensureBuiltinTools();
+    addTearDown(providers.dispose);
+    var agentOwns = false;
+    var epoch = 5;
+    final requests = <Object?>[];
+    Map<String, Object?> status() => {
+      'supported': true,
+      'connection': 'ready',
+      'switchAppAvailable': true,
+      'session': {
+        'id': 'phone-screen',
+        'displayId': 9,
+        'width': 720,
+        'height': 1280,
+        'label': '画板',
+        'component': 'sample.album/.Main',
+        'owner': agentOwns ? 'agent' : 'user',
+        'controlEpoch': epoch,
+        'ownerEpoch': agentOwns ? 6 : epoch,
+        'changing': agentOwns,
+        if (agentOwns) 'agentId': providers.currentAgentId,
+        'openedApps': [
+          {'id': '1', 'label': '记事', 'component': 'sample.notes/.Main'},
+          {'id': '2', 'label': '画板', 'component': 'sample.album/.Main'},
+        ],
+      },
+    };
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return status();
+        case 'capture':
+          return null;
+        case 'setOwner':
+          requests.add(call.arguments);
+          agentOwns = (call.arguments as Map)['owner'] == 'agent';
+          epoch = agentOwns ? 7 : 9;
+          return status();
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: OxPhoneDisplayPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('交给 Agent'));
+    await tester.pumpAndSettle();
+    final scopeSwitch = find.byType(OxSwitch);
+    expect(tester.widget<OxSwitch>(scopeSwitch).value, isFalse);
+    expect(find.text('记事、画板'), findsOneWidget);
+    await tester.tap(scopeSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('交给 Agent').last);
+    await tester.pumpAndSettle();
+    expect(find.text('正在切换副屏应用'), findsOneWidget);
+    await tester.tap(find.text('我来接管'));
+    await tester.pumpAndSettle();
+    expect(requests, [
+      {
+        'sessionId': 'phone-screen',
+        'controlEpoch': 5,
+        'agentId': providers.currentAgentId,
+        'owner': 'agent',
+        'allowAppSwitch': true,
+      },
+      {'sessionId': 'phone-screen', 'controlEpoch': 6, 'owner': 'user'},
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('副屏应用列表选中当前项，切换沿用会话并使用新控制代次', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 760);

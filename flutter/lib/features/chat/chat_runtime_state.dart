@@ -3732,10 +3732,33 @@ class OxChatRuntimeController extends ChangeNotifier {
         _activeStreamToken == reqToken &&
         _harnessSessionId == originSessionId &&
         identical(_harnessReply, visible ? reply : prior);
+
+    OxHarnessReplay receipt(
+      String bridge,
+      String attempt,
+      String connection, {
+      String turn = '',
+      String? requestId,
+    }) => OxHarnessReplay(
+      owner: originSessionId,
+      agent: agentId,
+      user: reply.turnId,
+      reply: reply.id,
+      bridge: bridge,
+      turn: turn,
+      requestId: requestId,
+      attempt: attempt,
+      connection: connection,
+      watchSourceBinding: config.usesDesktop ? config.memoryBinding : '',
+      promptProfile: promptProfile,
+    );
+
     String traceId() {
       final turn = _harnessReplay?.turn;
       final sequence = reply.harnessEvents.lastOrNull?['event_seq'];
-      if (turn != null && sequence is int) return 'tc_${turn}_$sequence';
+      if (turn != null && turn.isNotEmpty && sequence is int) {
+        return 'tc_${turn}_$sequence';
+      }
       return 'tc_${reply.toolChain.length}_${DateTime.now().microsecondsSinceEpoch}';
     }
 
@@ -3797,20 +3820,36 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (session == null || _terminalTarget(session)?.binding != config.memoryBinding) return null;
         return session.agentId;
       },
+      onSubmissionChanged: _persistence == null || prior != null
+          ? null
+          : (bridge, requestId, attempt, connection) {
+              if (requestId == null) {
+                if (isCurrent() && _harnessReplay?.requestId != null) {
+                  _forgetReplay();
+                  _persistSafely();
+                }
+                return;
+              }
+              final replay = receipt(
+                bridge, attempt, connection, requestId: requestId,
+              );
+              if (!isCurrent() || !_matchesReplayOwner(replay)) {
+                throw const OxHarnessException(
+                  '会话的 Agent 或桥接连接已更改，本轮未发送。',
+                );
+              }
+              _trackReplay(replay, config);
+              if (_persistSafely()) {
+                final saved = _persistence.loadSync()['chatHarnessReplay'];
+                if (saved is Map && saved['request_id'] == requestId) return;
+              }
+              throw const OxHarnessException(
+                '本地存储未能保存提交记录，本轮未发送。',
+              );
+            },
       onReplayConfirmed: (bridge, turn, attempt, connection) {
         if (!isCurrent()) return;
-        final replay = OxHarnessReplay(
-          owner: originSessionId,
-          agent: agentId,
-          user: reply.turnId,
-          reply: reply.id,
-          bridge: bridge,
-          turn: turn,
-          attempt: attempt,
-          connection: connection,
-          watchSourceBinding: config.usesDesktop ? config.memoryBinding : '',
-          promptProfile: promptProfile,
-        );
+        final replay = receipt(bridge, attempt, connection, turn: turn);
         if (!_matchesReplayOwner(replay)) return;
         if (config.usesDesktop) {
           _desktopWatchReplay = replay;
@@ -4060,6 +4099,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           message,
           reqToken,
           attachmentOwner: (agentId, config.binding),
+          interrupted: prior != null && _harnessReplay?.requestId != null,
         );
       },
       onDone: (text, native) {
@@ -4129,6 +4169,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _interruptReboundHarnessTurn(replay.owner);
   }
 
+  static const _reboundHarnessMessage =
+      '会话的 Agent 或桥接连接已更改，原轮次的结果未确认。';
+
   void _interruptReboundHarnessTurn(String owner) {
     _activeHarnessCall?.detach();
     final reply = _harnessReply;
@@ -4137,7 +4180,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _forgetReplay();
       return;
     }
-    const reason = '会话的 Agent 或桥接连接已更改，原轮次的结果未确认。';
+    const reason = _reboundHarnessMessage;
     reply.deliveryState = 'interrupted';
     reply.harnessError = reason;
     reply._closePendingToolResults();
@@ -4156,7 +4199,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (invalidate && replay != null && config != null) {
       _forgetFinishedWatch((replay.owner, replay.reply));
-      unawaited(_invalidateReplay(config, replay));
+      final call = _activeHarnessCall;
+      unawaited(
+        call == null
+            ? _invalidateReplay(config, replay)
+            : call.done.then((_) => _invalidateReplay(config, replay)),
+      );
     }
     _appProviders?.removeListener(_checkReplayOwnership);
     _harnessReplay = null;
@@ -4179,8 +4227,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replay = _harnessReplay;
     if (replay == null) return;
     final rows = _sessionMessages[replay.owner];
-    if (!_matchesReplayOwner(replay) ||
-        rows == null ||
+    if (rows == null ||
         rows.length < 2 ||
         rows.last.isUser ||
         rows.last.id != replay.reply ||
@@ -4192,10 +4239,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       return;
     }
     final prior = rows.last;
-    final providers = _appProviders!;
-    final agent = providers.activeAgentById(replay.agent)!;
-    final config = providers.resolveHarnessConfig(agent);
-    if (prior.backend != config.harness) {
+    final providers = _appProviders;
+    final agent = providers?.activeAgentById(replay.agent);
+    final config = agent == null ? null : providers!.resolveHarnessConfig(agent);
+    if (config == null ||
+        !_matchesReplayOwner(replay) ||
+        prior.backend != config.harness) {
+      prior.deliveryState = 'interrupted';
+      prior.harnessError = _reboundHarnessMessage;
+      _setSessionError(replay.owner, _reboundHarnessMessage);
       _forgetReplay();
       _persistSafely();
       return;
@@ -4227,7 +4279,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       replay: replay,
       stillOwned: () =>
           !_disposed &&
-          identical(_harnessReplay, replay) &&
+          _harnessReplay?.attempt == replay.attempt &&
           _activeStreamToken == token &&
           _matchesReplayOwner(replay),
       callbacks: _harnessCallbacks(
@@ -4565,7 +4617,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     return event?['type'] == 'tool_result' && event?['name'] == name ? event : null;
   }
 
-  /// 把本轮标记为失败，保留已收到的内容。
+  /// 结束未完成的轮次，保留已收到的内容。
   ///
   /// 传入 [operation] 时只在该操作仍持有时生效：旧操作的失败不会覆盖
   /// 后来者的状态。
@@ -4576,12 +4628,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     int reqToken, {
     Object? operation,
     (String, String)? attachmentOwner,
+    bool interrupted = false,
   }) {
     if (operation != null && !identical(_activeOperationToken, operation)) {
       return;
     }
     if (reply.deliveryState != 'streaming') return;
-    reply.deliveryState = 'failed';
+    reply.deliveryState = interrupted ? 'interrupted' : 'failed';
     if (_harnessReplay != null) reply.harnessError = message;
     reply._closePendingToolResults();
     if (reply.text.isEmpty) reply.text = message;

@@ -2,10 +2,30 @@ package io.github.blancatora.orionekox.runtime.display
 
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OxSecondaryDisplayTextKeysTest {
+    @Test
+    fun takeOverDuringAppSwitchInvalidatesBothInputEpochs() {
+        val handoff = OxSecondaryDisplayControl(null, 6).changeOwner("reader", false, true)
+        val switched = handoff.afterDisplayChange()
+        val takeover = handoff.changeOwner(null, true, false)
+        assertEquals(handoff.ownerEpoch, switched.ownerEpoch)
+        assertTrue(switched.canSwitchApps)
+        assertFalse(takeover.canSwitchApps)
+        assertTrue(takeover.epoch > switched.epoch)
+        takeover.requireMatch(null, takeover.epoch)
+        for (epoch in listOf(handoff.epoch, switched.epoch)) {
+            val failure = assertThrows(OxSecondaryDisplayFailure::class.java) {
+                takeover.requireMatch("reader", epoch)
+            }
+            assertEquals(OxSecondaryDisplayError.OWNER_CHANGED, failure.errorCode)
+        }
+    }
+
     @Test
     fun mapsOnlyTheExposedShortcutKeys() {
         assertEquals(KeyEvent.KEYCODE_DPAD_LEFT, requireSecondaryDisplayKey("left"))

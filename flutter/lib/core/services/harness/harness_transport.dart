@@ -967,6 +967,22 @@ class OxHarnessTransport {
           };
         }
 
+        final onSubmission = config.usesManagedHost
+            ? null
+            : callbacks.onSubmissionChanged;
+        final durableRequestId = onSubmission == null ? null : requestId;
+        if (durableRequestId != null) {
+          await sessions.stageReplayRequest(
+            owner: owner,
+            config: config,
+            userId: userId,
+            attempt: prepared.attempt,
+            bridge: bridge,
+            requestId: durableRequestId,
+          );
+          verifyOwner();
+        }
+
         var client = HttpClient()..connectionTimeout = connectTimeout;
         String? replayId;
         String? turnConnection;
@@ -979,7 +995,7 @@ class OxHarnessTransport {
             'POST',
             turnReadTimeout,
             body: body,
-            headers: {'X-Ox-Turn-Request-Id': ?requestId},
+            turnRequestId: requestId,
             call: call,
             onConnection: (binding) {
               if (turnConnection != null && binding != turnConnection) {
@@ -1007,6 +1023,7 @@ class OxHarnessTransport {
                   );
                 }
               }
+              onSubmission?.call(bridge, requestId, prepared.attempt, binding);
               submissionStarted = true;
             },
           );
@@ -1095,6 +1112,9 @@ class OxHarnessTransport {
           }
 
           replayId = _turnReplayId(response);
+          if (replayId == null) {
+            onSubmission?.call(bridge, null, prepared.attempt, turnConnection!);
+          }
 
           final onReplay = callbacks.onReplayConfirmed;
           if (replayId != null && onReplay != null && !config.usesContainer) {
@@ -1106,6 +1126,7 @@ class OxHarnessTransport {
                 attempt: prepared.attempt,
                 bridge: bridge,
                 turn: replayId,
+                requestId: durableRequestId,
               );
               call.throwIfCancelled();
             }
@@ -1167,34 +1188,73 @@ class OxHarnessTransport {
   }) {
     final call = OxHarnessCall();
     Future<void> read() async {
-      final client = HttpClient()..connectionTimeout = connectTimeout;
+      var client = HttpClient()..connectionTimeout = connectTimeout;
+      var turn = replay.turn;
       var verified = false;
       try {
         if (config.usesManagedHost || config.memoryBinding != replay.connection) {
           throw OxHarnessException('桥接连接已更改，无法续接原远端轮次。');
         }
+        if (!stillOwned()) throw OxHarnessCancelledException();
+        final requestId = replay.requestId;
         final record = await sessions.read(replay.owner, config);
-        if (OxHarnessTerminalPreview.isTerminalOwner(replay.owner) &&
-            (!stillOwned() || !record.hasTerminalSettings(config, replay.agent) ||
-             (await readBoundSettings(config, record, call: call)).receipt != record.terminalReceipt)) {
+        final terminal = OxHarnessTerminalPreview.isTerminalOwner(replay.owner);
+        if (terminal && !record.hasTerminalSettings(config, replay.agent)) {
           throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
         }
-        call.throwIfCancelled();
-        if (!stillOwned() ||
-            !record.matchesTurn(replay.bridge, replay.user, replay.attempt) ||
-            record.pending?['replayTurn'] != replay.turn) {
+        final receiptField = requestId == null ? 'replayTurn' : 'replayRequest';
+        if (!record.matchesTurn(replay.bridge, replay.user, replay.attempt) ||
+            record.pending?[receiptField] != (requestId ?? turn)) {
           throw OxHarnessException('远端轮次与当前会话的记录不匹配。');
         }
         verified = true;
+        call.throwIfCancelled();
+        if (terminal &&
+            (await readBoundSettings(config, record, call: call)).receipt !=
+                record.terminalReceipt) {
+          throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
+        }
+        if (!stillOwned()) throw OxHarnessCancelledException();
+
+        HttpClientResponse? response;
+        if (requestId != null) {
+          final recovered = (await _recoverTurnReceipt(
+            config,
+            bridge: replay.bridge,
+            requestId: requestId,
+            binding: replay.connection,
+            call: call,
+            reportFailure: true,
+          ))!;
+          client.close(force: true);
+          client = recovered.client;
+          response = recovered.response;
+          if (!stillOwned()) throw OxHarnessCancelledException();
+          final confirmedTurn = _turnReplayId(response)!;
+          await sessions.confirmReplay(
+            owner: replay.owner,
+            config: config,
+            userId: replay.user,
+            attempt: replay.attempt,
+            bridge: replay.bridge,
+            turn: confirmedTurn,
+            requestId: requestId,
+          );
+          turn = confirmedTurn;
+          call.throwIfCancelled();
+          if (!stillOwned()) throw OxHarnessCancelledException();
+          callbacks.onReplayConfirmed?.call(
+            replay.bridge, turn, replay.attempt, replay.connection,
+          );
+          callbacks.onReconnectingChanged?.call(false);
+        }
         await _consumeTurn(
           client,
           config,
-          null,
+          response,
           bridge: replay.bridge,
-          replayId: replay.turn,
-          boundNativeSession: OxHarnessTerminalPreview.isTerminalOwner(replay.owner)
-              ? record.nativeSession
-              : null,
+          replayId: turn,
+          boundNativeSession: terminal ? record.nativeSession : null,
           replay: replay,
           connection: replay.connection,
           sessions: sessions,
@@ -1213,8 +1273,9 @@ class OxHarnessTransport {
             _stopRemoteTurn(
               config,
               replay.bridge,
-              replay.turn,
+              turn.isEmpty ? replay.requestId! : turn,
               replay.connection,
+              byRequest: turn.isEmpty,
             ),
           );
         }
@@ -1332,7 +1393,7 @@ class OxHarnessTransport {
         attempt: attempt,
         bridge: bridge,
         text: doneText.isNotEmpty ? doneText : received?.toString() ?? '',
-        replayTurn: replay?.turn,
+        replayTurn: replay == null ? null : replayId,
       );
       call.throwIfCancelled();
       final metrics = terminalMetrics;
@@ -1496,6 +1557,7 @@ class OxHarnessTransport {
     required String requestId,
     required String binding,
     required OxHarnessCall call,
+    bool reportFailure = false,
   }) async {
     final outage = Stopwatch()..start();
     var delay = Duration.zero;
@@ -1525,7 +1587,20 @@ class OxHarnessTransport {
           accepted = true;
           return (client: client, response: response);
         }
-        if (!_retryableTurnStatus(response.statusCode)) return null;
+        if (!_retryableTurnStatus(response.statusCode)) {
+          if (reportFailure) {
+            final status = response.statusCode;
+            throw OxHarnessException(switch (status) {
+              HttpStatus.notFound => '主机未找到原提交（HTTP 404）。原消息已保留。',
+              HttpStatus.conflict => '原轮次的早期事件已过期。原消息已保留。',
+              HttpStatus.unauthorized ||
+              HttpStatus.forbidden => '主机拒绝核对原提交（HTTP $status）。请检查连接授权。',
+              HttpStatus.ok => '主机未返回有效的轮次回执。原消息已保留。',
+              _ => '无法核对原提交（HTTP $status）。原消息已保留。',
+            });
+          }
+          return null;
+        }
       } on IOException {
         continue;
       } on TimeoutException {
@@ -1533,6 +1608,9 @@ class OxHarnessTransport {
       } finally {
         if (!accepted) client.close(force: true);
       }
+    }
+    if (reportFailure) {
+      throw const OxHarnessException('暂时无法向主机确认原提交。原消息已保留。');
     }
     return null;
   }
@@ -1963,6 +2041,7 @@ class OxHarnessTransport {
     Map<String, dynamic>? body,
     _AttachmentUpload? upload,
     Map<String, String> headers = const {},
+    String? turnRequestId,
     OxHarnessCall? call,
     bool followRedirects = true,
     void Function(String)? onConnection,
@@ -1983,6 +2062,9 @@ class OxHarnessTransport {
       request.headers.contentType = ContentType.json;
       headers.forEach(request.headers.set);
       network.authHeaders().forEach(request.headers.set);
+      if (turnRequestId != null) {
+        request.headers.set('X-Ox-Turn-Request-Id', turnRequestId);
+      }
       if (body != null) {
         call?.throwIfCancelled();
         beforeBody?.call(network.memoryBinding);

@@ -32,11 +32,35 @@ class MemoryBackgroundPanel extends StatefulWidget {
 class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
   bool _busy = false;
   String? _error;
+  String? _selectedDigest;
   String? _references;
   bool _showDetails = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _selectedDigest = widget.review.background.drafts.firstOrNull?.digest;
+  }
+
+  @override
+  void didUpdateWidget(covariant MemoryBackgroundPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final drafts = widget.review.background.drafts;
+    if (drafts.any((draft) => draft.digest == _selectedDigest)) return;
+    if (_references == _selectedDigest) _references = null;
+    _selectedDigest = drafts.firstOrNull?.digest;
+  }
+
+  bool _activeFor(OxAppProviders providers, String owner) =>
+      mounted &&
+      identical(widget.providers, providers) &&
+      widget.review.owner == owner &&
+      widget.active();
+
   Future<void> _change(Future<void> Function() task) async {
-    if (_busy || !widget.active()) return;
+    if (!mounted || _busy || !widget.active()) return;
+    final providers = widget.providers;
+    final owner = widget.review.owner;
     setState(() {
       _busy = true;
       _error = null;
@@ -44,15 +68,26 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     try {
       await task();
     } on OxMemoryStorageException catch (error) {
-      _error = error.message;
+      if (_activeFor(providers, owner)) _error = error.message;
     } on PlatformException catch (error) {
-      _error = error.message ?? '系统未能更新后台任务。';
+      if (_activeFor(providers, owner)) {
+        _error = error.message ?? '系统未能更新后台任务。';
+      }
     } finally {
       if (mounted) {
         setState(() => _busy = false);
-        widget.refresh();
+        if (_activeFor(providers, owner)) widget.refresh();
       }
     }
+  }
+
+  Future<void> _changeDraft(
+    String owner,
+    OxDreamingSuggestion draft,
+    Future<void> Function() task,
+  ) async {
+    if (widget.review.owner != owner || _selectedDigest != draft.digest) return;
+    await _change(task);
   }
 
   Future<void> _toggle(bool on) => _change(() async {
@@ -81,68 +116,147 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     }
   });
 
-  Future<void> _edit(OxDreamingSuggestion draft, String text) =>
-      _change(() async {
-        final opened = widget.review;
-        var body = text;
-        String? error;
-        await OxSheet.show<void>(
-          context,
-          title: '编辑草稿',
-          child: StatefulBuilder(
-            builder: (sheet, redraw) {
-              final t = OxThemeScope.of(sheet);
-              void save() {
-                try {
-                  if (!mounted ||
-                      !widget.active() ||
-                      widget.review.owner != opened.owner) {
-                    throw const OxMemoryStorageException('已切换 Agent，请关闭编辑器。');
-                  }
-                  final store = widget.providers.memoryStore;
-                  final latest = store.dreamingReview(opened.owner);
-                  final current = latest.background.drafts
-                      .where((item) => item.digest == draft.digest)
-                      .firstOrNull;
-                  if (current == null) {
-                    throw const OxMemoryStorageException('这条草稿已处理。');
-                  }
-                  if (current.editedText != draft.editedText) {
-                    throw const OxMemoryStorageException('草稿已更新，重新打开可查看最新正文。');
-                  }
-                  store.editBackgroundDraft(
-                    opened.owner,
-                    latest,
-                    draft.digest,
-                    body,
-                  );
-                  Navigator.of(sheet).pop();
-                } on OxMemoryStorageException catch (failure) {
-                  redraw(() => error = failure.message);
-                }
+  Future<void> _edit(
+    OxDreamingReview opened,
+    OxDreamingSuggestion draft,
+    String text,
+  ) => _changeDraft(opened.owner, draft, () async {
+    final providers = widget.providers;
+    var body = text;
+    String? error;
+    await OxSheet.show<void>(
+      context,
+      title: '编辑草稿',
+      child: StatefulBuilder(
+        builder: (sheet, redraw) {
+          final t = OxThemeScope.of(sheet);
+          void save() {
+            if (ModalRoute.isCurrentOf(sheet) != true) return;
+            try {
+              if (!_activeFor(providers, opened.owner)) {
+                throw const OxMemoryStorageException('已切换 Agent，请关闭编辑器。');
               }
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  OxTextField(
-                    label: '正文',
-                    initialValue: text,
-                    minLines: 2,
-                    maxLines: 7,
-                    errorText: error,
-                    onChanged: (value) {
-                      body = value;
-                      if (error != null) redraw(() => error = null);
-                    },
-                  ),
-                  SizedBox(height: t.spacing.md),
-                  OxButton(label: '保存草稿', onPressed: save),
-                ],
+              providers.memoryStore.editBackgroundDraft(
+                opened.owner,
+                opened,
+                draft.digest,
+                body,
               );
+              Navigator.of(sheet).pop();
+            } on OxMemoryStorageException catch (failure) {
+              redraw(() => error = failure.message);
+            }
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OxTextField(
+                label: '正文',
+                initialValue: text,
+                minLines: 2,
+                maxLines: 7,
+                errorText: error,
+                onChanged: (value) {
+                  body = value;
+                  if (error != null) redraw(() => error = null);
+                },
+              ),
+              SizedBox(height: t.spacing.md),
+              OxButton(label: '保存草稿', onPressed: save),
+            ],
+          );
+        },
+      ),
+    );
+  });
+
+  OxDreamingTurn? _sourceFor(
+    String owner,
+    OxDreamingSource ref,
+    OxDreamingChatSource? chatSource, {
+    String? digest,
+  }) {
+    final source = chatSource?.call(ref.chatRecord(owner));
+    return source != null &&
+            source.session == ref.session &&
+            source.turn == ref.turn &&
+            (digest == null || oxDreamingDigest(source.text) == digest)
+        ? source
+        : null;
+  }
+
+  String? _draftText(
+    String owner,
+    OxDreamingSuggestion draft,
+    OxDreamingChatSource? chatSource,
+  ) =>
+      draft.editedText ??
+      _sourceFor(
+        owner,
+        draft.sources.first,
+        chatSource,
+        digest: draft.digest,
+      )?.text;
+
+  Future<void> _chooseDraft(OxDreamingReview opened, BuildContext trigger) =>
+      _change(() async {
+        final providers = widget.providers;
+        final store = providers.memoryStore;
+        final owner = opened.owner;
+        if (!_activeFor(providers, owner)) return;
+        final selected = await OxSheet.show<String>(
+          context,
+          title: '待审核草稿',
+          trigger: trigger,
+          bodyHandlesScroll: true,
+          child: ListenableBuilder(
+            listenable: providers,
+            builder: (sheet, _) {
+              if (!_activeFor(providers, owner)) {
+                return const Text('此 Agent 的记忆库已不可用。请关闭面板。');
+              }
+              try {
+                final drafts = store.dreamingReview(owner).background.drafts;
+                if (drafts.isEmpty) return const Text('没有待审核草稿。');
+                final chatSource = widget.chatSource?.call();
+                return ListView.builder(
+                  itemCount: drafts.length,
+                  itemBuilder: (row, index) {
+                    final draft = drafts[index];
+                    final chosen = draft.digest == _selectedDigest;
+                    return OxListTile(
+                      key: ValueKey(draft.digest),
+                      title: '草稿 ${index + 1}',
+                      subtitle:
+                          _draftText(owner, draft, chatSource) ?? '原文当前不可用',
+                      selected: chosen,
+                      trailing: chosen ? const Icon(Icons.check_rounded) : null,
+                      onTap: () {
+                        if (_activeFor(providers, owner) &&
+                            ModalRoute.isCurrentOf(row) == true) {
+                          Navigator.of(row).pop(draft.digest);
+                        }
+                      },
+                    );
+                  },
+                );
+              } on OxMemoryStorageException catch (error) {
+                return Text(error.message);
+              }
             },
           ),
         );
+        if (selected == null || !_activeFor(providers, owner)) return;
+        final latest = store.dreamingReview(owner).background;
+        if (latest.epoch != opened.background.epoch ||
+            !latest.drafts.any((draft) => draft.digest == selected)) {
+          throw const OxMemoryStorageException('这条草稿已处理。');
+        }
+        if (_selectedDigest != selected) {
+          _selectedDigest = selected;
+          _references = null;
+        }
       });
 
   @override
@@ -154,17 +268,13 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
       return const SizedBox.shrink();
     }
     final t = OxThemeScope.of(context);
-    final store = widget.providers.memoryStore;
+    final providers = widget.providers;
+    final store = providers.memoryStore;
     final reports = bg.batch?.reports ?? bg.lastReports;
-    final draft = bg.drafts.firstOrNull;
+    final draft = bg.drafts
+        .where((item) => item.digest == _selectedDigest)
+        .firstOrNull;
     final chatSource = widget.chatSource?.call();
-    OxDreamingTurn? sourceFor(OxDreamingSource ref, {String? digest}) {
-      final source = chatSource?.call(ref.chatRecord(owner));
-      return source != null &&
-              (digest == null || oxDreamingDigest(source.text) == digest)
-          ? source
-          : null;
-    }
 
     Widget links(
       String key,
@@ -189,7 +299,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
               builder: (context) {
                 final ref = sources[i];
                 final record = ref.chatRecord(owner);
-                final row = sourceFor(ref, digest: digest);
+                final row = _sourceFor(owner, ref, chatSource, digest: digest);
                 final read = widget.onReadConversation;
                 return OxListTile(
                   title: row == null ? '来源 ${i + 1} 当前不可用' : '来源 ${i + 1}',
@@ -198,7 +308,8 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                   onTap: row == null || read == null
                       ? null
                       : () {
-                          if (!widget.active() || widget.review.owner != owner) {
+                          if (!_activeFor(providers, owner) ||
+                              (digest != null && digest != _selectedDigest)) {
                             return;
                           }
                           if (widget.chatSource?.call()?.call(record) != row) {
@@ -213,9 +324,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
             ),
       ],
     );
-    final original = draft == null
-        ? null
-        : sourceFor(draft.sources.first, digest: draft.digest);
+    final body = draft == null ? null : _draftText(owner, draft, chatSource);
     return Padding(
       padding: EdgeInsets.only(top: t.spacing.lg),
       child: Column(
@@ -271,22 +380,26 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    '待审核草稿 ${bg.drafts.length} 条',
-                    style: t.typography.label,
+                  Builder(
+                    builder: (trigger) => OxListTile(
+                      horizontalPadding: 0,
+                      title: '待审核草稿 ${bg.drafts.length} 条',
+                      subtitle: bg.drafts.length > 1
+                          ? '第 ${bg.drafts.indexOf(draft) + 1} 条'
+                          : null,
+                      showChevron: true,
+                      onTap: _busy ? null : () => _chooseDraft(opened, trigger),
+                    ),
                   ),
                   SizedBox(height: t.spacing.sm),
-                  Text(
-                    draft.editedText ?? original?.text ?? '原文当前不可用',
-                    style: t.typography.body,
-                  ),
+                  Text(body ?? '原文当前不可用', style: t.typography.body),
                   links(draft.digest, draft.sources, digest: draft.digest),
                   SizedBox(height: t.spacing.sm),
                   OxButton(
                     label: '采用草稿并存为 L2',
                     onPressed: _busy
                         ? null
-                        : () => _change(() async {
+                        : () => _changeDraft(owner, draft, () async {
                             store.decideDreaming(
                               owner,
                               opened,
@@ -295,7 +408,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                               background: true,
                               chatSource: widget.chatSource?.call(),
                             );
-                            widget.providers.notifyMemoryChanged();
+                            providers.notifyMemoryChanged();
                           }),
                   ),
                   if (store.hasDreamingUpdateTargets(owner)) ...[
@@ -305,16 +418,15 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                       tone: OxButtonTone.secondary,
                       onPressed: _busy
                           ? null
-                          : () => _change(
+                          : () => _changeDraft(
+                              owner,
+                              draft,
                               () => showDreamingRevisionSheet(
                                 context,
-                                providers: widget.providers,
+                                providers: providers,
                                 review: opened,
                                 suggestion: draft,
-                                active: () =>
-                                    mounted &&
-                                    widget.active() &&
-                                    widget.review.owner == owner,
+                                active: () => _activeFor(providers, owner),
                                 chatSource: () => widget.chatSource?.call(),
                                 onReadConversation: widget.onReadConversation,
                                 background: true,
@@ -332,17 +444,14 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                         tone: OxButtonTone.ghost,
                         onPressed: _busy
                             ? null
-                            : () => _edit(
-                                draft,
-                                draft.editedText ?? original?.text ?? '',
-                              ),
+                            : () => _edit(opened, draft, body ?? ''),
                       ),
                       OxButton(
                         label: '忽略草稿',
                         tone: OxButtonTone.ghost,
                         onPressed: _busy
                             ? null
-                            : () => _change(() async {
+                            : () => _changeDraft(owner, draft, () async {
                                 store.decideDreaming(
                                   owner,
                                   opened,

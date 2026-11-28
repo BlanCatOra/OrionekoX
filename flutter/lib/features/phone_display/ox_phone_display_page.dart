@@ -170,6 +170,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
       }
       final session = _status?.session;
       if (session == null ||
+          session.changing ||
           _status?.connection != OxPhoneDisplayConnection.ready) {
         return;
       }
@@ -203,6 +204,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         next.controlEpoch == previous.controlEpoch + 1;
     final resetFrame =
         status.connection != OxPhoneDisplayConnection.ready ||
+        next?.changing == true ||
         previous?.component != next?.component ||
         controlChanged ||
         geometryChanged;
@@ -314,6 +316,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         child: _PhoneDisplayAppPicker(
           loadApps: _service.listApps,
           selectedComponent: source?.component,
+          openedComponents:
+              source?.openedApps.map((app) => app.component).toSet() ??
+              const {},
         ),
       );
       if (!mounted || app == null || _sendingInput) return;
@@ -370,13 +375,8 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     }
     _confirmingHandoff = true;
     try {
-      final confirmed = await OxDialog.confirm(
-        context,
-        title: '授权副屏操作',
-        message: '允许「${agent.name}」操作手机副屏。需要查看画面时，副屏截图会发送给当前模型。',
-        confirmLabel: '交给 Agent',
-      );
-      if (!mounted || !confirmed) return;
+      final allowSwitch = await _confirmHandoff(agent, session);
+      if (!mounted || allowSwitch == null) return;
       final current = _currentAgent;
       if (current?.id != agent.id ||
           _handoffRestriction(current) != null ||
@@ -392,6 +392,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           OxPhoneDisplayOwner.agent,
           controlEpoch: session.controlEpoch,
           agentId: agent.id,
+          allowAppSwitch: allowSwitch,
         ),
       );
     } finally {
@@ -399,12 +400,62 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     }
   }
 
+  Future<bool?> _confirmHandoff(
+    OxAgentSummary agent,
+    OxPhoneDisplaySession session,
+  ) async {
+    const title = '授权副屏操作';
+    final message = '允许「${agent.name}」操作手机副屏。查看画面时，截图会发送给当前模型。';
+    if (_status?.switchAppAvailable != true || session.openedApps.length < 2) {
+      final confirmed = await OxDialog.confirm(
+        context,
+        title: title,
+        message: message,
+        confirmLabel: '交给 Agent',
+      );
+      return confirmed ? false : null;
+    }
+
+    var allowSwitch = false;
+    return OxSheet.show<bool>(
+      context,
+      title: title,
+      child: StatefulBuilder(
+        builder: (sheet, update) {
+          final tokens = OxThemeScope.of(sheet);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(message, style: tokens.typography.bodyMuted),
+              SizedBox(height: tokens.spacing.md),
+              OxListTile(
+                title: '允许切换已打开的应用',
+                subtitle: session.openedApps.map((app) => app.label).join('、'),
+                trailing: OxSwitch(
+                  value: allowSwitch,
+                  semanticLabel: '允许切换已打开的应用',
+                  onChanged: (value) => update(() => allowSwitch = value),
+                ),
+              ),
+              SizedBox(height: tokens.spacing.md),
+              OxButton(
+                label: '交给 Agent',
+                onPressed: () => Navigator.of(sheet).pop(allowSwitch),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _takeover(OxPhoneDisplaySession session) => _runAction(
     _DisplayAction.takeover,
     () => _service.setOwner(
       session.id,
       OxPhoneDisplayOwner.user,
-      controlEpoch: session.controlEpoch,
+      controlEpoch: session.ownerEpoch ?? session.controlEpoch,
     ),
   );
 
@@ -571,7 +622,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
             key: ValueKey(session.id),
             session: session,
             frame: _frame,
-            problem: _action == _DisplayAction.switchApp
+            problem: _action == _DisplayAction.switchApp || session.changing
                 ? '正在切换副屏应用'
                 : _statusProblem == null
                 ? _previewProblem
@@ -666,6 +717,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
 
   bool _canTouch(OxPhoneDisplaySession session) =>
       session.owner == OxPhoneDisplayOwner.user &&
+      !session.changing &&
       _action == null &&
       _status?.connection == OxPhoneDisplayConnection.ready &&
       _statusProblem == null;
@@ -678,9 +730,6 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         ?.name;
     final restriction = agentOwns ? null : _handoffRestriction(_currentAgent);
     final activeAction = _action;
-    final connected =
-        _status?.connection == OxPhoneDisplayConnection.ready &&
-        _statusProblem == null;
     final ownership = agentOwns
         ? (controller == null ? '由 Agent 控制' : '由「$controller」控制')
         : '由你控制';
@@ -734,8 +783,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                   label: '交给 Agent',
                   size: OxButtonSize.compact,
                   busy: activeAction == _DisplayAction.handoff,
-                  onPressed:
-                      connected && activeAction == null && restriction == null
+                  onPressed: _canTouch(session) && restriction == null
                       ? () => unawaited(_handoff(session))
                       : null,
                 ),

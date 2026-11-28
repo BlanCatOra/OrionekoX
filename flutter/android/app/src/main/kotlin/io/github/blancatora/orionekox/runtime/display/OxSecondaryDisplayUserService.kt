@@ -147,15 +147,22 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     @Synchronized
-    override fun setOwner(sessionId: String, agentId: String?, controlEpoch: Long): Bundle = reply {
+    override fun setOwner(
+        sessionId: String, agentId: String?, controlEpoch: Long, allowAppSwitch: Boolean,
+    ): Bundle = reply {
         val session = requireSession(sessionId)
         if (controlEpoch <= session.control.epoch || agentId?.isBlank() == true ||
             (agentId?.length ?: 0) > 256
         ) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "副屏控制权已变更。")
         }
-        session.control = OxSecondaryDisplayControl(agentId, controlEpoch)
+        session.control = OxSecondaryDisplayControl(
+            agentId, controlEpoch,
+            canSwitchApps = agentId != null && allowAppSwitch &&
+                platform.switchAppAvailable && session.appTasks.size > 1,
+        )
         cancelTouch(session)
+        putBoolean("agentCanSwitchApps", session.control.canSwitchApps)
     }
 
     @Synchronized
@@ -192,7 +199,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             session.surface = surface
             session.width = width
             session.height = height
-            session.control = OxSecondaryDisplayControl(null, controlEpoch + 1)
+            session.control = session.control.afterDisplayChange()
             previousSurface.release()
         } finally {
             if (active?.surface !== surface) surface.release()
@@ -200,26 +207,35 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     @Synchronized
-    override fun switchApp(sessionId: String, controlEpoch: Long, component: String, surface: Surface): Bundle = reply {
+    override fun switchApp(
+        sessionId: String, agentId: String?, controlEpoch: Long, component: String, surface: Surface,
+    ): Bundle = reply {
         try {
             val session = requireSession(sessionId)
-            session.control.requireMatch(null, controlEpoch)
+            session.control.requireMatch(agentId, controlEpoch)
             if (!platform.switchAppAvailable || !surface.isValid) {
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "当前设备无法切换副屏应用。")
             }
             val selected = ComponentName.unflattenFromString(component)
                 ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏应用无效。")
+            val remembered = session.appTasks[selected]
+            if (agentId != null && (!session.control.canSwitchApps || remembered == null)) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "未授权 Agent 切换至此应用。")
+            }
             val app = resolveApp(selected)
             cancelTouch(session)
             val previousTask = platform.frontTask(session.displayId)
             val task = try {
                 platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未切换到所选副屏应用。") {
-                    val remembered = session.appTasks[selected]
                     val task = if (remembered != null &&
                         platform.hasTask(session.displayId, remembered, app.entry, app.target)
                     ) {
                         platform.revealTask(session.displayId, remembered)
                         remembered
+                    } else if (agentId != null) {
+                        OxSecondaryDisplayError.fail(
+                            OxSecondaryDisplayError.LAUNCH_FAILED, "此应用任务已结束，请在副屏重新打开。",
+                        )
                     } else {
                         platform.launch(session.displayId, app.entry, app.target)
                     }
@@ -251,7 +267,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             session.surface = surface
             session.app = app
             session.appTasks[selected] = task
-            session.control = OxSecondaryDisplayControl(null, controlEpoch + 1)
+            session.control = session.control.afterDisplayChange()
             previousSurface.release()
             putBoolean("textInputAvailable", platform.isTextTarget(app.entry.packageName, app.uid))
         } finally {

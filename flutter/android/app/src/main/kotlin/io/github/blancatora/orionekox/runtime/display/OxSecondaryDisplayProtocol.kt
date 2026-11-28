@@ -60,7 +60,21 @@ internal object OxSecondaryDisplayError {
     }
 }
 
-internal data class OxSecondaryDisplayControl(val agentId: String?, val epoch: Long) {
+internal data class OxSecondaryDisplayControl(
+    val agentId: String?,
+    val epoch: Long,
+    val ownerEpoch: Long = epoch,
+    val canSwitchApps: Boolean = false,
+) {
+    fun afterDisplayChange() = copy(epoch = epoch + 1)
+
+    // 控制权更新为正在提交的画面变更预留一个代次。
+    fun changeOwner(actor: String?, displayChanging: Boolean, allowAppSwitch: Boolean) =
+        OxSecondaryDisplayControl(
+            actor, epoch + if (displayChanging) 2 else 1,
+            canSwitchApps = actor != null && allowAppSwitch,
+        )
+
     fun requireMatch(actor: String?, revision: Long) {
         if (actor != agentId || revision != epoch) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "副屏控制权已变更。")

@@ -207,7 +207,7 @@ internal class OxSecondaryDisplayMonitorActivity : Activity() {
         val actions = buildList {
             if (frame.control.agentId != null) {
                 add(action(current, TAKE_OVER, R.string.ox_display_take_over, android.R.drawable.ic_menu_revert,
-                    1, frame.control.epoch))
+                    1, frame.control.ownerEpoch))
             }
             add(action(current, RETURN, R.string.ox_display_open_preview, android.R.drawable.ic_menu_view, 2))
         }

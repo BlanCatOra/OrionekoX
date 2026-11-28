@@ -7,6 +7,7 @@ import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_skeleton.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 enum OxLiveMarkdownStatus { generating, done, interrupted, failed }
@@ -36,6 +37,7 @@ Future<void> showOxLiveMarkdown(
   BuildContext context, {
   required Listenable listenable,
   required OxLiveMarkdownSnapshot? Function() readSnapshot,
+  bool showPlanBlocks = false,
   void Function(BuildContext context, String target)? onTapLink,
   bool Function(String target)? canOpenLink,
 }) {
@@ -46,6 +48,7 @@ Future<void> showOxLiveMarkdown(
     child: _OxLiveMarkdown(
       listenable: listenable,
       readSnapshot: readSnapshot,
+      showPlanBlocks: showPlanBlocks,
       onTapLink: onTapLink,
       canOpenLink: canOpenLink,
     ),
@@ -80,12 +83,14 @@ class _OxLiveMarkdown extends StatefulWidget {
   const _OxLiveMarkdown({
     required this.listenable,
     required this.readSnapshot,
+    required this.showPlanBlocks,
     required this.onTapLink,
     required this.canOpenLink,
   });
 
   final Listenable listenable;
   final OxLiveMarkdownSnapshot? Function() readSnapshot;
+  final bool showPlanBlocks;
   final void Function(BuildContext context, String target)? onTapLink;
   final bool Function(String target)? canOpenLink;
 
@@ -412,6 +417,9 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                               text: _text,
                               streaming: generating,
                               theme: buildOxReplyMarkdownTheme(t),
+                              wrapPlanBlock: widget.showPlanBlocks
+                                  ? OxPlanBlock.new
+                                  : null,
                               canOpenLink: widget.canOpenLink,
                               onTapLink: onTapLink == null
                                   ? null

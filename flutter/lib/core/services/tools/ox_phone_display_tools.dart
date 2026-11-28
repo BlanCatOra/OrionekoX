@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -24,7 +26,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -35,6 +37,8 @@ abstract final class OxPhoneDisplayTools {
           'type': 'string',
           'enum': [
             'view',
+            'apps',
+            'switch_app',
             'tap',
             'long_press',
             'swipe',
@@ -50,6 +54,10 @@ abstract final class OxPhoneDisplayTools {
         'to_y': _coordinate,
         'from': _contacts,
         'to': _contacts,
+        'app_id': {
+          'type': 'string',
+          'description': 'switch_app 使用 apps 返回的应用 ID。',
+        },
         'text': {
           'type': 'string',
           'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
@@ -82,6 +90,9 @@ abstract final class OxPhoneDisplayTools {
           session.agentId != agent) {
         throw const OxToolExecutionError('请在「手机副屏」中打开应用并交给当前 Agent。');
       }
+      if (session.changing) {
+        throw const OxToolExecutionError('正在切换副屏应用。请稍后查看。');
+      }
       final epoch = session.controlEpoch;
       double coordinate(Object? value) {
         if (value is! num || !value.isFinite || value < 0 || value > 1) {
@@ -106,6 +117,53 @@ abstract final class OxPhoneDisplayTools {
       String operation;
       try {
         switch (action) {
+          case 'apps':
+            if (!session.agentCanSwitchApps) {
+              throw const OxToolExecutionError('请在授权副屏时允许 Agent 切换应用。');
+            }
+            return (
+              text: jsonEncode([
+                for (final app in session.openedApps)
+                  if (app.id != null)
+                    {
+                      'id': app.id,
+                      'label': app.label,
+                      'current': app.component == session.component,
+                    },
+              ]),
+              memorySources: null,
+              image: null,
+            );
+          case 'switch_app':
+            if (!session.agentCanSwitchApps) {
+              throw const OxToolExecutionError('请在授权副屏时允许 Agent 切换应用。');
+            }
+            final id = args['app_id'];
+            final app = id is String && id.isNotEmpty
+                ? session.openedApps.where((app) => app.id == id).firstOrNull
+                : null;
+            if (app == null) {
+              throw const OxToolExecutionError('请从 apps 的结果中选择副屏应用。');
+            }
+            final selected = (await display.switchOpenedApp(
+              session.id,
+              controlEpoch: epoch,
+              agentId: agent,
+              appId: app.id!,
+            )).session;
+            if (selected == null ||
+                selected.id != session.id ||
+                selected.component != app.component ||
+                selected.owner != OxPhoneDisplayOwner.agent ||
+                selected.agentId != agent ||
+                selected.controlEpoch <= epoch) {
+              throw const OxToolExecutionError('副屏控制权已变更。请确认当前状态。');
+            }
+            return (
+              text: '副屏已切换至「${selected.label}」。',
+              memorySources: null,
+              image: null,
+            );
           case 'view':
             final image = await display.capture(
               session.id,

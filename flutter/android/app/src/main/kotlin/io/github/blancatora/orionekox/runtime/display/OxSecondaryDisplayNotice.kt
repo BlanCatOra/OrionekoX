@@ -22,7 +22,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
         if (notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
         val takeOver = command(TAKE_OVER, sessionId, epoch)
         val stop = command(STOP, sessionId, epoch)
-        val open = previewIntent(context, sessionId)
+        val open = previewIntent(context, sessionId).setIdentifier(sessionId)
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.ox_display_title))
@@ -50,6 +50,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
 
     private fun command(action: String, sessionId: String, epoch: Long): PendingIntent {
         val intent = Intent(action).setPackage(context.packageName)
+            .setIdentifier("$sessionId:$epoch")
             .putExtra(SESSION, sessionId)
             .putExtra(EPOCH, epoch)
         return PendingIntent.getBroadcast(context, 0, intent, PENDING_FLAGS)
@@ -63,7 +64,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
     companion object {
         private const val CHANNEL = "ox_secondary_display"
         private const val ID = 0x4f530
-        private const val PENDING_FLAGS = PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        private const val PENDING_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         private const val PREFIX = "io.github.blancatora.orionekox.SECONDARY_DISPLAY"
         const val OPEN = "$PREFIX.OPEN"
         const val TAKE_OVER = "$PREFIX.TAKE_OVER"

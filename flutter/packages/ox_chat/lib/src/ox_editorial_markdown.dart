@@ -65,6 +65,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.canOpenLink,
     this.onOpenCode,
     this.onOpenMarkdown,
+    this.wrapPlanBlock,
   });
 
   final String text;
@@ -78,6 +79,9 @@ class OxEditorialMarkdown extends StatelessWidget {
 
   /// 打开 Markdown 文档时传递围栏在消息中的零基序号。
   final ValueChanged<int>? onOpenMarkdown;
+
+  /// 提供计划容器时，把完整的 Operit 计划正文交给容器展示。
+  final Widget Function(Widget body)? wrapPlanBlock;
 
   /// 从当前正文读取指定 Markdown 围栏。序号包含其他语言的围栏。
   static ({String text, bool closed})? markdownFenceAt(
@@ -104,8 +108,14 @@ class OxEditorialMarkdown extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final blocks = _parseBlocks(text);
+  Widget build(BuildContext context) =>
+      _buildBlocks(context, _parseBlocks(text), showCaret: streaming);
+
+  Widget _buildBlocks(
+    BuildContext context,
+    List<_MdBlock> blocks, {
+    required bool showCaret,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -114,18 +124,42 @@ class OxEditorialMarkdown extends StatelessWidget {
           _buildBlockWidget(
             context,
             blocks[i],
-            attachCaret: streaming && i == blocks.length - 1,
+            attachCaret: showCaret && i == blocks.length - 1,
           ),
         ],
       ],
     );
   }
 
-  List<_MdBlock> _parseBlocks(String source) {
+  List<_MdBlock> _parseBlocks(
+    String source, {
+    bool insidePlan = false,
+    int firstFenceOrdinal = 0,
+  }) {
     final blocks = <_MdBlock>[];
     final lines = _MarkdownLines(source);
     var i = 0;
-    var fenceOrdinal = 0;
+    var fenceOrdinal = firstFenceOrdinal;
+    var skipPlansBefore = 0;
+    (int, OxMarkdownPlanBlock)? pendingPlan;
+
+    OxMarkdownPlanBlock? planAt(int index, String line) {
+      if (wrapPlanBlock == null ||
+          insidePlan ||
+          index < skipPlansBefore ||
+          !line.trimLeft().startsWith('<')) {
+        return null;
+      }
+      if (pendingPlan case (final at, final plan) when at == index) return plan;
+      final plan = OxMarkdownPlanBlock.at(index, lines.length, (j) => lines[j]);
+      if (plan == null) return null;
+      if (!plan.complete) {
+        skipPlansBefore = plan.nextLine;
+        return null;
+      }
+      pendingPlan = (index, plan);
+      return plan;
+    }
 
     while (i < lines.length) {
       final line = lines[i];
@@ -142,6 +176,19 @@ class OxEditorialMarkdown extends StatelessWidget {
         blocks.add(code);
         fenceOrdinal++;
         i = code.nextLine;
+        continue;
+      }
+
+      final plan = planAt(i, line);
+      if (plan != null) {
+        final body = _parseBlocks(
+          lines.planBody(i, plan),
+          insidePlan: true,
+          firstFenceOrdinal: fenceOrdinal,
+        );
+        fenceOrdinal += body.whereType<_MdCodeBlock>().length;
+        blocks.add(_MdPlanBlock(i, body));
+        i = plan.nextLine;
         continue;
       }
 
@@ -238,12 +285,18 @@ class OxEditorialMarkdown extends StatelessWidget {
       }
 
       // 无序 / 有序 / 任务列表
-      final firstList = _tryParseListItem(line);
+      final firstList = _tryParseListItem(
+        line,
+        preserveIndentation: insidePlan,
+      );
       if (firstList != null) {
         final items = <_MdListItem>[firstList];
         i++;
         while (i < lines.length) {
-          final nextItem = _tryParseListItem(lines[i]);
+          final nextItem = _tryParseListItem(
+            lines[i],
+            preserveIndentation: insidePlan,
+          );
           if (nextItem == null) break;
           items.add(nextItem);
           i++;
@@ -263,6 +316,7 @@ class OxEditorialMarkdown extends StatelessWidget {
             RegExp(r'^(#{1,4})\s+').hasMatch(t) ||
             RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(t) ||
             (t.startsWith('|') && t.endsWith('|')) ||
+            planAt(i, cur) != null ||
             _tryParseListItem(cur) != null) {
           break;
         }
@@ -280,8 +334,17 @@ class OxEditorialMarkdown extends StatelessWidget {
     return blocks;
   }
 
-  _MdListItem? _tryParseListItem(String rawLine) {
+  _MdListItem? _tryParseListItem(
+    String rawLine, {
+    bool preserveIndentation = false,
+  }) {
     final trimmed = rawLine.trimLeft();
+    final indentation = preserveIndentation
+        ? rawLine
+              .substring(0, rawLine.length - trimmed.length)
+              .replaceAll('\t', '    ')
+              .length
+        : 0;
     final checkMatch =
         RegExp(r'^[-*•]\s+\[([ xX])\]\s+(.+)$').firstMatch(trimmed);
     if (checkMatch != null) {
@@ -289,6 +352,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         text: checkMatch.group(2)!,
         orderedNumber: null,
         checked: checkMatch.group(1)!.toLowerCase() == 'x',
+        indentation: indentation,
       );
     }
     final bulletMatch = RegExp(r'^[-*•]\s+(.+)$').firstMatch(trimmed);
@@ -297,6 +361,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         text: bulletMatch.group(1)!,
         orderedNumber: null,
         checked: null,
+        indentation: indentation,
       );
     }
     final orderedMatch = RegExp(r'^(\d{1,3})\.\s+(.+)$').firstMatch(trimmed);
@@ -305,6 +370,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         text: orderedMatch.group(2)!,
         orderedNumber: orderedMatch.group(1),
         checked: null,
+        indentation: indentation,
       );
     }
     return null;
@@ -345,6 +411,27 @@ class OxEditorialMarkdown extends StatelessWidget {
     _MdBlock block, {
     required bool attachCaret,
   }) {
+    if (block is _MdPlanBlock) {
+      return Column(
+        key: ValueKey(('plan', block.startLine)),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RepaintBoundary(
+            child: wrapPlanBlock!(
+              _buildBlocks(context, block.body, showCaret: false),
+            ),
+          ),
+          if (attachCaret)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: OxStreamingCaret(color: theme.accentColor),
+              ),
+            ),
+        ],
+      );
+    }
     if (block is _MdCodeBlock) {
       return KeyedSubtree(
         key: ValueKey(block.ordinal),
@@ -518,7 +605,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       );
     }
 
-    return Row(
+    final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         marker,
@@ -537,6 +624,14 @@ class OxEditorialMarkdown extends StatelessWidget {
         ),
       ],
     );
+    return item.indentation == 0
+        ? row
+        : Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: (item.indentation * 5.0).clamp(0.0, 48.0),
+            ),
+            child: row,
+          );
   }
 
   Widget _buildTable(_MdTableBlock table) {
@@ -1191,15 +1286,23 @@ class _MdDividerBlock extends _MdBlock {
   const _MdDividerBlock();
 }
 
+class _MdPlanBlock extends _MdBlock {
+  const _MdPlanBlock(this.startLine, this.body);
+  final int startLine;
+  final List<_MdBlock> body;
+}
+
 class _MdListItem {
   const _MdListItem({
     required this.text,
     required this.orderedNumber,
     required this.checked,
+    required this.indentation,
   });
   final String text;
   final String? orderedNumber;
   final bool? checked;
+  final int indentation;
 }
 
 class _MdListBlock extends _MdBlock {

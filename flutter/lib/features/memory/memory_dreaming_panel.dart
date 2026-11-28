@@ -47,6 +47,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
   bool _scanning = false;
   bool _revising = false;
   int _ticket = 0;
+  int _loadedRevision = -1;
 
   bool get _active =>
       mounted &&
@@ -81,6 +82,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.providers, widget.providers) &&
         oldWidget.agent == widget.agent) {
+      if (_active && _loadedRevision != _store.revision) _load();
       return;
     }
     _ticket++;
@@ -95,6 +97,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
   void _load() {
     try {
       _review = _store.dreamingReview(widget.agent);
+      _loadedRevision = _store.revision;
     } on OxMemoryStorageException catch (error) {
       _error = error.message;
     }
@@ -454,7 +457,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
           ],
         ],
         MemoryBackgroundPanel(
-          key: ValueKey(widget.agent),
+          key: ValueKey((widget.providers, widget.agent)),
           providers: widget.providers,
           review: _review,
           active: () => _active,

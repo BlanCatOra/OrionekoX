@@ -686,7 +686,7 @@ class OxHarnessContextResult {
   final Map<String, dynamic> context;
 }
 
-/// 可重读的远端轮次。连接只保存鉴权配置的指纹。
+/// 远端提交的收件记录。连接只保存鉴权配置的指纹。
 class OxHarnessReplay {
   OxHarnessReplay({
     required this.owner,
@@ -694,14 +694,17 @@ class OxHarnessReplay {
     required this.user,
     required this.reply,
     required this.bridge,
-    required this.turn,
     required this.attempt,
     required this.connection,
+    this.turn = '',
+    this.requestId,
     this.watchSourceBinding = '',
     this.seen = 0,
     this.promptProfile,
-  });
+  }) : assert(turn.isEmpty == (requestId != null));
   final String owner, agent, user, reply, bridge, turn, attempt, connection;
+  // 等待 Host 确认期间使用提交编号查询。同一记录只保存一种标识。
+  final String? requestId;
   // 本机观看只在当前进程内核对 Agent 配置与实际 Host 两份连接指纹。
   final String watchSourceBinding;
   final OxPromptProfileReceipt? promptProfile;
@@ -713,7 +716,8 @@ class OxHarnessReplay {
     'user': user,
     'reply': reply,
     'bridge': bridge,
-    'turn': turn,
+    if (turn.isNotEmpty) 'turn': turn,
+    'request_id': ?requestId,
     'attempt': attempt,
     'connection': connection,
     'seen': seen,
@@ -729,17 +733,22 @@ class OxHarnessReplay {
       'user',
       'reply',
       'bridge',
-      'turn',
       'attempt',
       'connection',
     ]) {
       if (raw[field] is! String || (raw[field] as String).isEmpty) return null;
     }
     final seen = raw['seen'];
+    final turn = raw['turn'];
+    final requestId = raw['request_id'];
+    final id = turn ?? requestId;
     if (seen is! int ||
         seen < 0 ||
+        (turn == null) == (requestId == null) ||
+        (requestId != null && seen != 0) ||
+        id is! String ||
         !RegExp(r'^[A-Za-z0-9_-]{1,200}$').hasMatch(raw['bridge'] as String) ||
-        !RegExp(r'^[a-f0-9]{32}$').hasMatch(raw['turn'] as String) ||
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(raw['connection'] as String)) {
       return null;
     }
@@ -750,7 +759,8 @@ class OxHarnessReplay {
       user: raw['user'],
       reply: raw['reply'],
       bridge: raw['bridge'],
-      turn: raw['turn'],
+      turn: turn as String? ?? '',
+      requestId: requestId as String?,
       attempt: raw['attempt'],
       connection: raw['connection'],
       seen: seen,
@@ -803,6 +813,7 @@ class OxHarnessTurnCallbacks {
     this.onEvent,
     this.onStatus,
     this.onReconnectingChanged,
+    this.onSubmissionChanged,
     this.onReplayConfirmed,
     this.onSequence,
     this.onHeartbeat,
@@ -847,6 +858,15 @@ class OxHarnessTurnCallbacks {
 
   /// 远端事件流断开或成功续接。
   final void Function(bool reconnecting)? onReconnectingChanged;
+
+  /// 发出正文前保存待确认的提交编号。无回放标识的响应传入 null。
+  final void Function(
+    String bridge,
+    String? requestId,
+    String attempt,
+    String connection,
+  )?
+  onSubmissionChanged;
 
   /// 宿主已为本轮提供可重读的事件流。
   final void Function(

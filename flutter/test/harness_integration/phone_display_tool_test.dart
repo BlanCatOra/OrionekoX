@@ -21,6 +21,96 @@ void main() {
   const screen = 'display-fixture';
   final pixels = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
 
+  test('副屏应用目录和切换沿用显式授权，切换后撤回上一张画面', () async {
+    final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
+    final executor = OxToolExecutor(registry: registry);
+    OxPhoneDisplayTools.bind(executor);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const notes = 'example.notes/.Main';
+    const board = 'example.board/.Main';
+    final calls = <MethodCall>[];
+    var component = notes;
+    var epoch = 16;
+    var allow = false;
+    var controlled = true;
+    Map<String, Object?> status() => {
+      'supported': true,
+      'connection': 'ready',
+      'session': {
+        'id': screen,
+        'displayId': 9,
+        'width': 720,
+        'height': 1280,
+        'label': component == notes ? '记事' : '画板',
+        'component': component,
+        'owner': controlled ? 'agent' : 'user',
+        'controlEpoch': epoch,
+        'ownerEpoch': 16,
+        'agentCanSwitchApps': allow,
+        if (controlled) 'agentId': agent,
+        'openedApps': [
+          {'id': '1', 'component': notes, 'label': '记事'},
+          {'id': '2', 'component': board, 'label': '画板'},
+        ],
+      },
+    };
+
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return status();
+        case 'switchApp':
+          calls.add(call);
+          component = board;
+          epoch++;
+          return status();
+        case 'capture':
+          return pixels;
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<OxToolExecutionResult> execute(Map<String, Object> args) =>
+        executor.execute(
+          callId: 'display-action',
+          toolName: 'phone_display',
+          arguments: args,
+          context: (agentId: agent, sessionId: 'thread'),
+        );
+
+    const switchToBoard = {'action': 'switch_app', 'app_id': '2'};
+    expect((await execute({'action': 'apps'})).ok, isFalse);
+    expect((await execute(switchToBoard)).ok, isFalse);
+    expect(calls, isEmpty);
+    allow = true;
+    final listing = await execute({'action': 'apps'});
+    expect(jsonDecode(listing.output), [
+      {'id': '1', 'label': '记事', 'current': true},
+      {'id': '2', 'label': '画板', 'current': false},
+    ]);
+    expect(
+      (await execute({'action': 'switch_app', 'app_id': '3'})).ok,
+      isFalse,
+    );
+    final firstFrame = await execute({'action': 'view'});
+    expect(await firstFrame.image!.stillAuthorized(), isTrue);
+    expect((await execute(switchToBoard)).output, '副屏已切换至「画板」。');
+    expect(calls.single.arguments, {
+      'sessionId': screen,
+      'agentId': agent,
+      'controlEpoch': 16,
+      'appId': '2',
+    });
+    expect(await firstFrame.image!.stillAuthorized(), isFalse);
+
+    controlled = false;
+    expect((await execute({'action': 'apps'})).ok, isFalse);
+    expect((await execute(switchToBoard)).ok, isFalse);
+    expect(calls, hasLength(1));
+  });
+
   test('长按、双指缩放和按键沿用当前副屏授权，工具记录展示实际动作', () async {
     final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
     final executor = OxToolExecutor(registry: registry);
