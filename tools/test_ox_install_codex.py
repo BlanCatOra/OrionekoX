@@ -12,8 +12,14 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = (Path(__file__).resolve().parents[1]
-          / "flutter/android/app/src/main/assets/ox-install-codex.sh")
+ASSETS = (Path(__file__).resolve().parents[1]
+          / "flutter/android/app/src/main/assets")
+
+
+def installer(backend):
+    descriptor = (ASSETS / f"ox-install-{backend}.sh").read_text()
+    runner = (ASSETS / "ox-install-cli.sh").read_text()
+    return ["/bin/sh", "-c", f"{descriptor}\n{runner}"]
 
 
 class InstallerTests(unittest.TestCase):
@@ -54,8 +60,8 @@ class InstallerTests(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def run_installer(self):
-        return subprocess.run(["/bin/sh", str(SCRIPT)], env=self.env, cwd=self.home,
+    def run_installer(self, backend="codex"):
+        return subprocess.run(installer(backend), env=self.env, cwd=self.home,
                               text=True, capture_output=True, timeout=10)
 
     def assert_no_staging(self):
@@ -116,12 +122,31 @@ class InstallerTests(unittest.TestCase):
 
     def test_lock_rejects_duplicate_install(self):
         self.store.mkdir(parents=True)
-        with (self.store / "install.lock").open("w") as lock:
+        with (self.store.parent / "install.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("正在安装", result.stderr)
+            for backend in ("codex", "opencode", "claude", "grok"):
+                with self.subTest(backend=backend):
+                    result = self.run_installer(backend)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("正在安装", result.stderr)
         self.assertFalse(self.log.exists())
+
+    def test_each_backend_rejects_tampered_official_downloads(self):
+        assets = {
+            "opencode": ("opencode-linux-x64-baseline.tar.gz", "opencode-linux-arm64.tar.gz"),
+            "claude": ("/linux-x64/claude", "/linux-arm64/claude"),
+            "grok": ("grok-1.0.89-linux-x86_64.gz", "grok-1.0.89-linux-aarch64.gz"),
+        }
+        for backend, urls in assets.items():
+            for arch, url in zip(("amd64", "arm64"), urls):
+                with self.subTest(backend=backend, arch=arch):
+                    self.env["FIXTURE_ARCH"] = arch
+                    result = self.run_installer(backend)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("SHA-256 校验失败", result.stderr)
+                    self.assertTrue(self.log.read_text().splitlines()[-1].endswith(url))
+                    self.assertFalse((self.launcher.parent / backend).exists())
+                    self.assertFalse(list((self.store.parent / backend).glob("*/.orionekox-installing")))
 
     def test_force_stop_during_download_can_be_retried(self):
         self.command("curl", """
@@ -130,7 +155,7 @@ class InstallerTests(unittest.TestCase):
             printf 'downloading\\n' >> "$FIXTURE_LOG"
             exec sleep 30
         """)
-        with subprocess.Popen(["/bin/sh", str(SCRIPT)], env=self.env, cwd=self.home,
+        with subprocess.Popen(installer("codex"), env=self.env, cwd=self.home,
                               start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             try:
                 deadline = time.monotonic() + 5

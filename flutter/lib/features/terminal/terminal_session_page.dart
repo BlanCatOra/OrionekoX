@@ -23,9 +23,8 @@ class OxUbuntuCliLaunch {
     this.login = false,
   }) : install = false;
 
-  const OxUbuntuCliLaunch.installCodex()
-    : backend = 'codex',
-      directory = '',
+  const OxUbuntuCliLaunch.install(this.backend)
+    : directory = '',
       login = false,
       install = true;
 
@@ -33,16 +32,34 @@ class OxUbuntuCliLaunch {
   final bool login;
   final bool install;
 
-  static const installLabel = '安装 Codex 与 Python 3';
+  static const installLabels = {
+    'codex': '安装 Codex 与 Python 3',
+    'opencode': '安装 OpenCode',
+    'claude': '安装 Claude Code',
+    'grok': '安装 Grok Build',
+  };
+
+  static const _installPrefix = 'ox-container-install-';
+
+  String? get installerShell => install && installLabels.containsKey(backend)
+      ? '$_installPrefix$backend'
+      : null;
+
+  static bool isInstallerShell(String shell) =>
+      shell.startsWith(_installPrefix) &&
+      installLabels.containsKey(shell.substring(_installPrefix.length));
 
   static const _loginArguments = {
     'codex': ' login --device-auth',
     'claude': ' auth login',
     'grok': ' login --device-auth',
+    'opencode': ' auth login',
   };
 
   static bool canOpen(String cli) =>
-      cli != 'generic' && cli != 'fake' && oxHarnessBridgeBackends.contains(cli);
+      cli != 'generic' &&
+      cli != 'fake' &&
+      oxHarnessBridgeBackends.contains(cli);
   static bool canLogin(String cli) => _loginArguments.containsKey(cli);
 
   String? get shellCommand {
@@ -71,6 +88,7 @@ class TerminalSessionPage extends StatefulWidget {
     this.v4ShellMode = false,
     this.ubuntu = false,
     this.ubuntuCli,
+    this.onUbuntuInstallerReady,
     this.onReturnToOriginCard,
   });
 
@@ -83,6 +101,7 @@ class TerminalSessionPage extends StatefulWidget {
   final bool v4ShellMode;
   final bool ubuntu;
   final OxUbuntuCliLaunch? ubuntuCli;
+  final VoidCallback? onUbuntuInstallerReady;
 
   /// 从对话工具卡进入终端时的返回原卡片回调。
   final VoidCallback? onReturnToOriginCard;
@@ -95,6 +114,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
   late final OxTerminalController _controller;
   late final bool _ownsController;
   bool _v4ExtraKeysExpanded = false;
+  OxPtySessionEntry? _installerSession;
 
   @override
   void initState() {
@@ -110,6 +130,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       widget.providers?.addListener(_syncSettings);
       _syncSettings();
     }
+    _controller.addListener(_reportInstallerReady);
     if (widget.ubuntu && _ownsController) {
       final cli = widget.ubuntuCli;
       if (cli == null) {
@@ -122,14 +143,37 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   Future<void> _openUbuntuCli(OxUbuntuCliLaunch cli) async {
     final command = cli.shellCommand;
-    if (command == null && !cli.install) return;
+    final installer = cli.installerShell;
+    if (command == null && installer == null) return;
     final label = oxHarnessLabel(cli.backend);
     final cliTitle = cli.login ? '$label 登录' : label;
     try {
+      if (installer != null) {
+        if (!await _controller.restoreRunning() || !mounted) return;
+        final sessions = _controller.sessions;
+        final running = sessions.indexWhere(
+          (entry) =>
+              entry.alive && OxUbuntuCliLaunch.isInstallerShell(entry.shell),
+        );
+        if (running >= 0) {
+          _installerSession = sessions[running];
+          _controller.switchSession(running);
+          if (sessions[running].shell != installer) {
+            OxToast.show(context, '正在运行 ${sessions[running].name}。');
+          }
+          return;
+        }
+      }
       final session = await _controller.createNewSession(
-        name: cli.install ? OxUbuntuCliLaunch.installLabel : cliTitle,
-        shell: cli.install ? 'ox-container-install-codex' : null,
+        name: installer == null
+            ? cliTitle
+            : OxUbuntuCliLaunch.installLabels[cli.backend],
+        shell: installer,
       );
+      if (installer != null && mounted) {
+        _installerSession = session;
+        _reportInstallerReady();
+      }
       if (command == null ||
           session == null ||
           !session.alive ||
@@ -145,6 +189,13 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
       if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
       OxToast.show(context, '未能在新终端启动 $label。', tone: OxToastTone.error);
     }
+  }
+
+  void _reportInstallerReady() {
+    final session = _installerSession;
+    if (session == null || session.exitCode == null) return;
+    _installerSession = null;
+    if (session.exitCode == 0) widget.onUbuntuInstallerReady?.call();
   }
 
   void _syncSettings() {
@@ -169,6 +220,7 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   @override
   void dispose() {
+    _controller.removeListener(_reportInstallerReady);
     if (_ownsController) {
       widget.providers?.removeListener(_syncSettings);
       _controller.detach();

@@ -23,7 +23,7 @@ void main() {
   const terminal = MethodChannel('orionekox/terminal');
   const terminalEvents = MethodChannel('orionekox/terminal_events');
 
-  testWidgets('Ubuntu 在独立标签安装 Codex，并通过检测打开和登录 CLI', (tester) async {
+  testWidgets('Ubuntu 选择 CLI 安装，接回原安装标签并打开已检测的 CLI', (tester) async {
     const credential = 'fixture-container-token';
     const path = "/root/workspace/Team O'Brien";
     final requests = <(String, String, String?)>[];
@@ -47,6 +47,7 @@ void main() {
 
     var state = 'none';
     var bridgeStarts = 0;
+    var installerRunning = false;
     final terminalCalls = <MethodCall>[];
     final messenger = binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(container, (call) async {
@@ -82,6 +83,17 @@ void main() {
             'alive': true,
             'agent': null,
           },
+          if (installerRunning)
+            {
+              'sessionId': 'pty_ubuntu_installing',
+              'name': '已重命名的安装标签',
+              'selected': false,
+              'shell': 'ox-container-install-opencode',
+              'cwd': '/root',
+              'pid': 503,
+              'alive': true,
+              'agent': null,
+            },
         ],
         'createSession' => {
           'sessionId': (call.arguments as Map)['sessionId'],
@@ -126,7 +138,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('安装容器'), findsOneWidget);
     expect(find.text('已安装 CLI'), findsNothing);
-    expect(find.text('安装 Codex 与 Python 3'), findsNothing);
+    expect(find.text('安装 CLI'), findsNothing);
     expect(bridgeStarts, 0);
 
     state = 'ready';
@@ -146,6 +158,16 @@ void main() {
       expect(find.byType(TerminalSessionPage), findsOneWidget);
     }
 
+    Future<void> installCli(String label) async {
+      final button = find.widgetWithText(OxButton, '安装 CLI');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OxListTile, label));
+      await tester.pumpAndSettle();
+      expect(find.byType(TerminalSessionPage), findsOneWidget);
+    }
+
     Future<void> back() async {
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
@@ -154,7 +176,7 @@ void main() {
     Iterable<MethodCall> calls(String method) =>
         terminalCalls.where((call) => call.method == method);
 
-    await openTerminal('安装 Codex 与 Python 3');
+    await installCli('安装 Codex 与 Python 3');
     expect(requests, isEmpty);
     final install = calls('createSession').single.arguments as Map;
     expect(install, containsPair('owner', 'ubuntu'));
@@ -163,6 +185,26 @@ void main() {
     expect(calls('writeText'), isEmpty);
     await back();
     expect(calls('closeSession'), isEmpty);
+    terminalCalls.clear();
+
+    for (final backend in ['opencode', 'claude', 'grok']) {
+      await installCli(OxUbuntuCliLaunch.installLabels[backend]!);
+      expect(
+        calls('createSession').single.arguments,
+        containsPair('shell', 'ox-container-install-$backend'),
+      );
+      expect(calls('writeText'), isEmpty);
+      await back();
+      terminalCalls.clear();
+    }
+
+    installerRunning = true;
+    await installCli('安装 Grok Build');
+    expect(calls('createSession'), isEmpty);
+    expect(calls('writeText'), isEmpty);
+    expect(find.text('已重命名的安装标签'), findsWidgets);
+    await back();
+    installerRunning = false;
     terminalCalls.clear();
 
     Future<void> detect() async {
@@ -189,6 +231,15 @@ void main() {
       List.filled(2, ('GET', '/v1/backends', 'Bearer $credential')),
     );
     expect(terminalCalls, isEmpty);
+
+    await tester.tap(find.widgetWithText(OxButton, '安装 CLI'));
+    await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(OxListTile, '安装 Codex 与 Python 3'),
+      findsNothing,
+    );
+    expect(find.widgetWithText(OxListTile, '安装 OpenCode'), findsOneWidget);
+    await back();
 
     await openTerminal('打开 Ubuntu 终端');
     expect(calls('createSession'), isEmpty);

@@ -69,9 +69,18 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 
 在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
-在 ARM64 或 x86_64 设备上安装容器后，点「安装 Codex 与 Python 3」。安装在独立的 Ubuntu 终端标签运行，显示从 Ubuntu 软件源安装所需依赖、下载归档和 SHA-256 校验的进度。应用沿用 PATH 中已有的 Codex。首次安装会下载约 200 MB 的 Codex CLI 0.172.0 官方归档，校验后在 `/root/.local/bin` 添加 `codex`。[Codex 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.172.0)
+在 ARM64 或 x86_64 设备上安装容器后，点「安装 CLI」选择发行包。安装在独立终端标签中显示 Ubuntu 依赖、下载和 SHA-256 校验进度。Python 3 缺失时一并安装。应用沿用 PATH 中已有的 CLI，新安装的命令位于 `/root/.local/bin`。
 
-终端显示「已就绪」后，返回「Ubuntu 容器」并点「检测 CLI」。选择「打开 CLI」或「登录」会新建终端标签，并进入当前 Ubuntu Agent 的工作目录。安装中可用 `Ctrl+C` 或「结束会话」中断。再次点安装会重新检查依赖并下载 Codex。若中断发生在 `dpkg` 写入期间，按终端中的 `dpkg` 提示检查包状态后再重试。
+| CLI | 首次下载 | 发行文件 |
+| --- | --- | --- |
+| Codex 0.172.0 | 约 200 MB | [Codex 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.172.0) |
+| OpenCode 2.4.1 | 约 130 MB | [OpenCode 官方发行页](https://github.com/anomalyco/opencode/releases/tag/v2.4.1) |
+| Claude Code 2.1.325 | 约 366 MB | [Claude Code 官方发行清单](https://downloads.claude.ai/claude-code-releases/2.1.325/manifest.json) |
+| Grok Build 1.0.89 | 约 82 MB | [Grok Build 官方发行记录](https://x.ai/changelog/build) |
+
+安装中返回后，可点「打开 Ubuntu 终端」或再次进入「安装 CLI」接回正在运行的安装标签。终端显示「已就绪」后，回到「Ubuntu 容器」查看 CLI 清单。在后台完成安装时也可点「检测 CLI」刷新。选择「打开 CLI」或「登录」会进入当前 Ubuntu Agent 的工作目录。CLI 的账号配置由该 CLI 保存。登录完成后，回到 Agent 的「Harness 连接配置」，选择「本机 Ubuntu」和已装 CLI，测试连接并保存。
+
+安装中可用 `Ctrl+C` 或「结束会话」中断，再选择该 CLI 重试。若中断发生在 `dpkg` 写入期间，按终端中的 `dpkg` 提示检查包状态后再重试。
 
 离线安装时，先将官方 Ubuntu Base 22.04.5 压缩包保存到设备。ARM64 设备选 `ubuntu-base-22.04.5-base-arm64.tar.gz`，x86_64 设备选 `ubuntu-base-22.04.5-base-amd64.tar.gz`。在「Ubuntu 容器」点「从文件安装」，通过系统文件选择器选包。应用校验本机架构对应的 SHA-256，确认文件后点「安装」。校验失败可直接重选。[Ubuntu Base 发行文件](https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/)
 

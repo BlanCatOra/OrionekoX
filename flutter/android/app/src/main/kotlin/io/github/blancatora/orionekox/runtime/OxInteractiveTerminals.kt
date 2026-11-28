@@ -18,7 +18,12 @@ internal object OxInteractiveTerminals {
     private val selected = mutableMapOf<String, String>()
     private val finalUbuntuFrames = LinkedHashMap<String, TerminalPty.Frame>()
     private const val MAX_FINAL_FRAMES = 4
-    private const val CODEX_INSTALL_SHELL = "ox-container-install-codex"
+    private val ubuntuInstallers = mapOf(
+        "ox-container-install-codex" to "ox-install-codex.sh",
+        "ox-container-install-opencode" to "ox-install-opencode.sh",
+        "ox-container-install-claude" to "ox-install-claude.sh",
+        "ox-container-install-grok" to "ox-install-grok.sh",
+    )
     private var order = 0L
     private var connection: Any? = null
     @Volatile private var sink: EventChannel.EventSink? = null
@@ -33,9 +38,10 @@ internal object OxInteractiveTerminals {
 
     private fun owner(call: MethodCall) = if (call.argument<String>("owner") == "ubuntu") "ubuntu" else "main"
 
-    private fun isUbuntuShell(shell: String?) = shell == "ox-container" || shell == CODEX_INSTALL_SHELL
+    private fun isUbuntuShell(shell: String?) =
+        shell == "ox-container" || (shell != null && ubuntuInstallers.containsKey(shell))
 
-    class Connection(app: Context, messenger: BinaryMessenger, guest: (Boolean) -> ProcessBuilder?) {
+    class Connection(app: Context, messenger: BinaryMessenger, guest: (String?) -> ProcessBuilder?) {
         private val token = Any()
         private val commands = MethodChannel(messenger, "orionekox/terminal")
         private val events = EventChannel(messenger, "orionekox/terminal_events")
@@ -56,8 +62,13 @@ internal object OxInteractiveTerminals {
                     result.error("DETACHED", "终端界面已关闭。", null)
                 } else {
                     val shell = if (call.method == "createSession") call.argument<String>("shell") else null
+                    val installer = shell?.let { ubuntuInstallers[it] }
+                    if (installer != null && owner(call) != "ubuntu") {
+                        result.error("INVALID_ARGS", "请在 Ubuntu 终端安装 CLI。", null)
+                        return@setMethodCallHandler
+                    }
                     val builder = try {
-                        if (isUbuntuShell(shell)) guest(shell == CODEX_INSTALL_SHELL) else null
+                        if (isUbuntuShell(shell)) guest(installer) else null
                     } catch (error: Exception) {
                         result.error("PTY_SPAWN_FAILED", error.message ?: "无法准备 Ubuntu 终端。", null)
                         return@setMethodCallHandler
@@ -102,6 +113,8 @@ internal object OxInteractiveTerminals {
                 } else {
                     "/system/bin/sh"
                 }
+                val sessionShell = shellArg?.takeIf { ubuntuInstallers.containsKey(it) }
+                    ?: if (ubuntu) "Ubuntu" else executable
                 val canonicalHome = runCatching {
                     applicationContext.filesDir.canonicalPath
                 }.getOrElse {
@@ -234,7 +247,7 @@ internal object OxInteractiveTerminals {
                     val pty = TerminalPty(launch, rows, columns, history, "", listener)
                     val owner = owner(call)
                     val name = if (owner == "ubuntu") "Ubuntu" else "tty${sessionId.substringAfterLast('_')}"
-                    val managed = ManagedPty(sessionId, pty, owner, ++order, name, if (ubuntu) "Ubuntu" else executable, if (ubuntu) "/root" else workDir)
+                    val managed = ManagedPty(sessionId, pty, owner, ++order, name, sessionShell, if (ubuntu) "/root" else workDir)
                     selected[owner] = sessionId
                     holder = managed
                     sessions[sessionId] = managed
@@ -244,7 +257,7 @@ internal object OxInteractiveTerminals {
                         mapOf(
                             "sessionId" to sessionId,
                             "pid" to pty.pid,
-                            "shell" to if (ubuntu) "Ubuntu" else executable,
+                            "shell" to sessionShell,
                             "cwd" to if (ubuntu) "/root" else workDir,
                         )
                     )

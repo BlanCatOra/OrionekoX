@@ -251,12 +251,40 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             bridge: widget.terminalBridge,
             ubuntu: true,
             ubuntuCli: cli,
+            onUbuntuInstallerReady: cli?.install == true ? _detectClis : null,
           ),
         ),
       );
     } finally {
       _terminalOpen = false;
     }
+  }
+
+  Future<void> _chooseInstallation() async {
+    if (_busy || _terminalOpen || _cliRequest != null) return;
+    final available = OxUbuntuCliLaunch.installLabels.entries
+        .where((entry) => _installedClis?.contains(entry.key) != true)
+        .toList();
+    if (available.isEmpty) return;
+    final backend = await OxSheet.show<String>(
+      context,
+      title: '安装 CLI',
+      child: Builder(
+        builder: (context) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in available)
+              OxListTile(
+                title: entry.value,
+                trailing: const Icon(Icons.download_outlined),
+                onTap: () => Navigator.of(context).pop(entry.key),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || backend == null) return;
+    await _openUbuntuTerminal(cli: OxUbuntuCliLaunch.install(backend));
   }
 
   Widget _cliCard(BuildContext context, OxAppProviders providers) {
@@ -325,16 +353,14 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             spacing: t.spacing.sm,
             runSpacing: t.spacing.xs,
             children: [
-              if (installed?.contains('codex') != true)
+              if (OxUbuntuCliLaunch.installLabels.keys.any(
+                (cli) => installed?.contains(cli) != true,
+              ))
                 OxButton(
-                  label: OxUbuntuCliLaunch.installLabel,
+                  label: '安装 CLI',
                   icon: Icons.download_rounded,
                   tone: OxButtonTone.secondary,
-                  onPressed: _busy || checking
-                      ? null
-                      : () => _openUbuntuTerminal(
-                          cli: const OxUbuntuCliLaunch.installCodex(),
-                        ),
+                  onPressed: _busy || checking ? null : _chooseInstallation,
                 ),
               OxButton(
                 label: checking ? '检测中…' : '检测 CLI',

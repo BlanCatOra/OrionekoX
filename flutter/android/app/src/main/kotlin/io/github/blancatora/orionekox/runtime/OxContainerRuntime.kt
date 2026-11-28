@@ -777,11 +777,12 @@ class OxContainerRuntime internal constructor(
         }
     }
 
-    internal fun ubuntuTerminalBuilder(installCodex: Boolean): ProcessBuilder? {
+    internal fun ubuntuTerminalBuilder(installer: String?): ProcessBuilder? {
         if (released.get() || !isRootfsReady() || !isProotAvailable()) return null
-        if (installCodex) {
-            val script = context.assets.open("ox-install-codex.sh").bufferedReader().use { it.readText() }
-            return harnessProcessBuilder(listOf("/bin/sh", "-c", script))
+        if (installer != null) {
+            val descriptor = context.assets.open(installer).bufferedReader().use { it.readText() }
+            val runner = context.assets.open("ox-install-cli.sh").bufferedReader().use { it.readText() }
+            return harnessProcessBuilder(listOf("/bin/sh", "-c", "$descriptor\n$runner"))
         }
         val shell = if (File(rootfsDir(), "usr/bin/bash").exists()) "/bin/bash" else "/bin/sh"
         return harnessProcessBuilder(listOf(shell, "-i"))
