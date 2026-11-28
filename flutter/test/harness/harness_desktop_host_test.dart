@@ -192,7 +192,9 @@ print(json.dumps({'type':'result','session_id':sid,'result':text,'is_error':Fals
     await host.close();
     host = createHost();
     final stored = await host.shareStatus(project.path);
-    expect(stored, (endpoint: null, lastEndpoint: endpoint));
+    expect(stored.endpoint, isNull);
+    expect(stored.lastEndpoint, endpoint);
+    expect(stored.lastTailscaleEndpoint, isNull);
     expect(await host.startSharing(project.path, address), endpoint);
     expect(await status(endpoint, device.token), 200);
     await host.revokePairedDevice(project.path, device.id);

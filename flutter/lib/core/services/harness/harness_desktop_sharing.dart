@@ -1,7 +1,11 @@
 part of 'harness_desktop_host.dart';
 
 typedef OxDesktopShareAddress = ({String address, String network});
-typedef OxDesktopShareStatus = ({Uri? endpoint, Uri? lastEndpoint});
+typedef OxDesktopShareStatus = ({
+  Uri? endpoint,
+  Uri? lastEndpoint,
+  Uri? lastTailscaleEndpoint,
+});
 typedef OxDesktopPairingCode = ({String code, Duration lifetime});
 typedef OxDesktopPairedDevice = ({String id, String name});
 
@@ -32,11 +36,18 @@ Future<List<OxDesktopShareAddress>> oxDesktopShareAddresses() async {
 extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
   Future<OxDesktopShareStatus> shareStatus(String directory) async {
     final host = await _storedHost(directory);
-    if (host == null) return (endpoint: null, lastEndpoint: null);
+    if (host == null) {
+      return (endpoint: null, lastEndpoint: null, lastTailscaleEndpoint: null);
+    }
     final reply = await host.request('share_status');
     return (
-      endpoint: _shareEndpoint(reply['endpoint']),
-      lastEndpoint: _shareEndpoint(reply['lastEndpoint']),
+      endpoint:
+          _lanShareEndpoint(reply['endpoint']) ??
+          _tailscaleShareEndpoint(reply['endpoint']),
+      lastEndpoint: _lanShareEndpoint(reply['lastEndpoint']),
+      lastTailscaleEndpoint: _tailscaleShareEndpoint(
+        reply['lastTailscaleEndpoint'],
+      ),
     );
   }
 
@@ -46,15 +57,29 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
     int port = 0,
   }) async {
     final host = await _resolveHost(directory);
-    final reply = await host.request('share_start', {
-      'address': address,
-      'port': port,
-    });
-    final endpoint = _shareEndpoint(reply['endpoint']);
+    final reply = await host.request(
+      'share_start',
+      fields: {'address': address, 'port': port},
+    );
+    final endpoint = _lanShareEndpoint(reply['endpoint']);
     if (endpoint == null ||
         endpoint.host != address ||
         (port != 0 && endpoint.port != port)) {
       throw OxHarnessException('本机 Host 返回了无效的共享地址。');
+    }
+    return endpoint;
+  }
+
+  Future<Uri> startTailscaleSharing(String directory, {int port = 0}) async {
+    final host = await _resolveHost(directory);
+    final reply = await host.request(
+      'share_start_tailscale',
+      fields: {'port': port},
+      timeout: const Duration(seconds: 30),
+    );
+    final endpoint = _tailscaleShareEndpoint(reply['endpoint']);
+    if (endpoint == null || (port != 0 && endpoint.port != port)) {
+      throw OxHarnessException('本机 Host 返回了无效的 Tailscale HTTPS 地址。');
     }
     return endpoint;
   }
@@ -92,7 +117,7 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
 
   Future<void> revokePairedDevice(String directory, String id) async {
     final host = await _sharingHost(directory);
-    await host.request('device_revoke', {'deviceId': id});
+    await host.request('device_revoke', fields: {'deviceId': id});
   }
 
   Future<_DesktopHost> _sharingHost(String directory) async {
@@ -105,24 +130,39 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
     final cwd = await projectDirectory(directory);
     final running = _hosts[cwd];
     if (running != null) return await running;
-    if (await File('${_stateFor(cwd).path}/token').exists())
+    if (await File('${_stateFor(cwd).path}/token').exists()) {
       return _resolveHost(cwd);
+    }
     return null;
   }
 }
 
-Uri? _shareEndpoint(Object? value) {
-  final uri = value is String ? Uri.tryParse(value) : null;
+Uri? _lanShareEndpoint(Object? value) {
+  final uri = value is String ? parseOxRemoteHarnessEndpoint(value) : null;
   if (uri == null ||
       uri.scheme != 'http' ||
       !uri.hasPort ||
-      uri.port <= 0 ||
       InternetAddress.tryParse(uri.host)?.type != InternetAddressType.IPv4 ||
-      uri.userInfo.isNotEmpty ||
-      uri.path.isNotEmpty ||
-      uri.hasQuery ||
-      uri.hasFragment)
+      uri.path.isNotEmpty) {
     return null;
+  }
+  return uri;
+}
+
+final _dnsLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+final _tailscaleSharePath = RegExp(r'^/ox-[0-9a-f]{16}$');
+
+Uri? _tailscaleShareEndpoint(Object? value) {
+  final uri = value is String ? parseOxRemoteHarnessEndpoint(value) : null;
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.length > 253 ||
+      !uri.host.contains('.') ||
+      InternetAddress.tryParse(uri.host) != null ||
+      !uri.host.split('.').every(_dnsLabel.hasMatch) ||
+      !_tailscaleSharePath.hasMatch(uri.path)) {
+    return null;
+  }
   return uri;
 }
 
@@ -131,6 +171,13 @@ String _shareError(Object? code) => switch (code) {
   'share_already_active' => '项目已在共享，请先停止当前共享。',
   'share_not_running' => '请先打开本机项目共享。',
   'invalid_share_address' => '请选择本机的局域网或 Tailscale IPv4 地址。',
+  'share_state_unavailable' => '无法保存共享地址，请检查本机存储。',
+  'tailscale_unavailable' => '找不到可用的 Tailscale，请安装后重试。',
+  'tailscale_not_connected' => 'Tailscale 未连通，请检查登录和设备 DNS。',
+  'tailscale_port_unavailable' => 'Tailscale HTTPS 端口不可用，请检查现有共享。',
+  'tailscale_https_unavailable' => '请在 Tailscale 中启用 HTTPS 后重试。',
+  'tailscale_serve_failed' => '无法开启 Tailscale HTTPS 共享，请检查 Serve 状态。',
+  'tailscale_share_inactive' => 'Tailscale HTTPS 共享已失效，请刷新共享状态。',
   'pairing_storage_unavailable' => '无法读取设备配对记录，请检查本机存储。',
   'device_not_found' => '此设备已移除，请刷新列表。',
   _ => '本机 Host 无法执行此操作，请刷新后重试。',

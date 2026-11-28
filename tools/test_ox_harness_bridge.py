@@ -656,7 +656,7 @@ class ManagedSharingTest(unittest.TestCase):
         self.token_file.write_text(self.token)
         self.identifiers = itertools.count(1)
 
-    def start_host(self, cwd=None, *, fixture_bin=None):
+    def start_host(self, cwd=None, *, fixture_bin=None, expected_exit=0):
         path = os.defpath if fixture_bin is None else str(fixture_bin) + os.pathsep + os.defpath
         proc = subprocess.Popen([
             sys.executable, str(ROOT / "ox-harness-bridge.py"), "--enable-fake",
@@ -665,7 +665,7 @@ class ManagedSharingTest(unittest.TestCase):
             "--state-dir", str(self.state), "--token-file", str(self.token_file),
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
             env={"PATH": path, "PYTHONIOENCODING": "utf-8"})
-        self.addCleanup(self.close_host, proc)
+        self.addCleanup(self.close_host, proc, expected_exit)
         self.proc = proc
         # Queue a command immediately. The bound owner port must arrive first.
         self.write_command({"id": next(self.identifiers), "action": "share_status"})
@@ -678,10 +678,10 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertIsNone(initial["endpoint"])
         return initial
 
-    def close_host(self, proc):
+    def close_host(self, proc, expected_exit=0):
         proc.stdin.close()
         try:
-            self.assertEqual(proc.wait(timeout=6), 0)
+            self.assertEqual(proc.wait(timeout=6), expected_exit)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=2)
@@ -1503,6 +1503,235 @@ print(json.dumps({"type": "result", "session_id": sid,
         self.assertEqual(self.request("GET", sid, token=token, shared=True),
                          (403, {"ok": False, "code": "workspace_denied", "error": "workspace_denied"}))
         self.assertEqual(self.request("POST", sid + "/turns", {"text": "test"}, token=token, shared=True)[0], 403)
+
+    def tailscale_cli(self, config=None):
+        self.cli = self.root / "tailscale-fixture"
+        self.cli.mkdir()
+        self.dns = "host.example.ts.net"
+        self.tailscale_config = config or {}
+        (self.cli / "config.json").write_text(json.dumps(self.tailscale_config))
+        (self.cli / "status.json").write_text(json.dumps({
+            "BackendState": "Running",
+            "Self": {"Online": True, "DNSName": self.dns + "."},
+            "CertDomains": [self.dns],
+        }))
+        fixture = self.cli / "tailscale"
+        fixture.write_text(f"#!{sys.executable}\n" + r"""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+directory = Path(__file__).parent
+record = directory / "foreground.json"
+
+def read(name):
+    return json.loads((directory / name).read_text())
+
+def is_running(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
+    except FileNotFoundError:
+        return False
+
+args = sys.argv[1:]
+if args == ["status", "--json", "--peers=false"]:
+    print(json.dumps(read("status.json")))
+elif args == ["serve", "status", "--json"]:
+    config = read("config.json")
+    if record.is_file():
+        live = read("foreground.json")
+        if is_running(live["pid"]):
+            layer = live["layer"]
+            if (directory / "alter-target").exists():
+                site, = layer["Web"].values()
+                handler, = site["Handlers"].values()
+                handler["Proxy"] = "http://127.0.0.1:1234"
+            config.setdefault("Foreground", {})["fixture-managed"] = layer
+    print(json.dumps(config))
+else:
+    command, https, path, target = args
+    assert command == "serve" and https.startswith("--https=") and path.startswith("--set-path=/ox-")
+    assert target.startswith("http://127.0.0.1:") and "OX_BRIDGE_TOKEN" not in os.environ
+    port, mount = https.split("=", 1)[1], path.split("=", 1)[1]
+    site = "host.example.ts.net:" + port
+    layer = {"TCP": {port: {"HTTPS": True}}, "Web": {site: {"Handlers": {mount: {"Proxy": target}}}}}
+    signal.signal(signal.SIGINT, lambda *_: sys.exit())
+    temporary = record.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"pid": os.getpid(), "target": target, "layer": layer}))
+    temporary.replace(record)
+    while True:
+        signal.pause()
+""")
+        fixture.chmod(0o700)
+        return self.cli
+
+    def serve_status(self):
+        return json.loads(subprocess.check_output([self.cli / "tailscale", "serve", "status", "--json"], timeout=3))
+
+    def serve_record(self):
+        return json.loads((self.cli / "foreground.json").read_text())
+
+    def tailscale_share(self, port=0):
+        receipt = self.command("share_start_tailscale", port=port)
+        endpoint = receipt["endpoint"]
+        self.assertEqual(receipt["lastTailscaleEndpoint"], endpoint)
+        self.assertRegex(endpoint, rf"^https://{re.escape(self.dns)}(?::[0-9]+)?/ox-[0-9a-f]{{16}}$")
+        self.tailscale_url = urllib.parse.urlsplit(endpoint)
+        target = urllib.parse.urlsplit(self.serve_record()["target"])
+        self.assertEqual((target.scheme, target.hostname), ("http", self.owner))
+        self.assertNotEqual(target.port, self.port)
+        return receipt
+
+    def tailscale_request(self, method, path, body=None, *, login="phone@example.net", headers=None, token=None):
+        target = urllib.parse.urlsplit(self.serve_record()["target"])
+        with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=2)) as conn:
+            fields = {"Host": self.tailscale_url.netloc, "Content-Type": "application/json",
+                      "Connection": "close", **(headers or {})}
+            if login is not None:
+                fields["Tailscale-User-Login"] = login
+            if token is not None:
+                fields["Authorization"] = "Bearer " + token
+            conn.request(method, path, None if body is None else json.dumps(body), fields)
+            with conn.getresponse() as response:
+                return response.status, json.loads(response.read())
+
+    def await_serve_cleanup(self):
+        target = urllib.parse.urlsplit(self.serve_record()["target"])
+        deadline = time.monotonic() + 3
+        while True:
+            inactive = self.serve_status() == self.tailscale_config
+            if inactive:
+                with closing(socket.socket()) as conn:
+                    conn.settimeout(.1)
+                    inactive = conn.connect_ex((target.hostname, target.port)) != 0
+            if inactive:
+                return
+            if time.monotonic() >= deadline:
+                self.fail("the foreground mapping or sharing listener is still active")
+            time.sleep(.05)
+
+    def test_tailscale_pairs_with_identity_and_remembers_transport(self):
+        config = {"AllowFunnel": {"host.example.ts.net:443": True},
+                  "Foreground": {"other": {"TCP": {"8443": {"HTTPS": True}}}}}
+        fixture = self.tailscale_cli(config)
+        self.start_host(fixture_bin=fixture)
+        lan = self.share()
+        self.assertEqual(self.command("share_start_tailscale", port=0, ok=False)["code"], "share_already_active")
+        self.command("share_stop")
+        status = self.tailscale_share()
+        endpoint = status["endpoint"]
+        self.assertEqual(status["lastEndpoint"], lan)
+        self.assertEqual(self.tailscale_url.port, 10000)
+        self.assertEqual(self.command("share_start_tailscale", port=0), status)
+        self.assertEqual(self.command("share_start", address=self.shared, port=0, ok=False)["code"],
+                         "share_already_active")
+        issue = self.command("pair_issue")
+        self.assertRegex(issue["code"], "^[0-9]{6}$")
+        self.assertEqual(issue["expiresInSeconds"], 300)
+        body = {"code": issue["code"], "name": "Fixture phone"}
+        redeem = "/v1/pairing/redeem"
+        for login, headers in ((None, {}), ("", {}), ("other@example.net,phone@example.net", {}),
+                               ("phone@example.net", {"Tailscale-Funnel-Request": "?1"})):
+            response, result = self.tailscale_request("POST", redeem, body, login=login, headers=headers)
+            self.assertEqual((response, result["code"]), (403, "tailscale_identity_required"))
+        response, result = self.tailscale_request("POST", redeem, body, headers={"Host": "wrong.example.ts.net"})
+        self.assertEqual((response, result["code"]), (400, "invalid_share_request"))
+        response, result = self.tailscale_request("POST", redeem, body,
+                                                  headers={"Origin": "http://" + self.tailscale_url.netloc})
+        self.assertEqual((response, result["code"]), (400, "invalid_share_request"))
+        response, result = self.tailscale_request("POST", redeem, body,
+                                                  headers={"Origin": "https://" + self.tailscale_url.netloc})
+        self.assertEqual(response, 201)
+        device = result["device"]["id"]
+        restricted = result["token"]
+        self.assertEqual(self.tailscale_request("POST", redeem, body)[0], 403)
+        self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=self.token)[0], 401)
+        self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=restricted)[0], 200)
+        self.command("device_revoke", deviceId=device)
+        self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=restricted)[0], 401)
+        self.command("share_stop")
+        self.await_serve_cleanup()
+
+        receipt = self.state / "managed-sharing-tailscale-endpoint"
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(receipt.read_text(), endpoint + "\n")
+        # Reopening first considers this project's last port, even if 443 becomes free.
+        self.tailscale_config = {}
+        (fixture / "config.json").write_text("{}")
+        self.close_host(self.proc)
+        restarted = self.start_host(fixture_bin=fixture)
+        self.assertEqual((restarted["lastEndpoint"], restarted["lastTailscaleEndpoint"]), (lan, endpoint))
+        self.assertEqual(self.tailscale_share()["endpoint"], endpoint)
+
+    def test_tailscale_preflight_rejects_occupied_ports_and_unavailable_https(self):
+        config = {"TCP": {"443": {"HTTP": True}},
+                  "AllowFunnel": {"host.example.ts.net:8443": True},
+                  "Foreground": {"other": {"Web": {"host.example.ts.net:10000": {"Handlers": {}}}}}}
+        fixture = self.tailscale_cli(config)
+        self.start_host(fixture_bin=fixture)
+        for port in (0, 443, 8443, 10000):
+            self.assertEqual(self.command("share_start_tailscale", port=port, ok=False)["code"],
+                             "tailscale_port_unavailable")
+        self.assertEqual(self.command("share_start_tailscale", port=True, ok=False)["code"], "invalid_request")
+        status = {"BackendState": "Running", "Self": {"Online": True, "DNSName": self.dns + "."}}
+        (fixture / "status.json").write_text(json.dumps(status))
+        self.assertEqual(self.command("share_start_tailscale", port=4443, ok=False)["code"],
+                         "tailscale_https_unavailable")
+        status["BackendState"] = "NeedsLogin"
+        (fixture / "status.json").write_text(json.dumps(status))
+        self.assertEqual(self.command("share_start_tailscale", port=4443, ok=False)["code"], "tailscale_not_connected")
+        self.assertFalse((fixture / "foreground.json").exists())
+        self.assertEqual(self.serve_status(), config)
+        self.assertEqual(self.command("share_status"), {"endpoint": None, "lastEndpoint": None})
+
+    def test_tailscale_rolls_back_a_mismatched_target_or_failed_receipt(self):
+        fixture = self.tailscale_cli()
+        self.start_host(fixture_bin=fixture)
+        marker = fixture / "alter-target"
+        marker.touch()
+        self.assertEqual(self.command("share_start_tailscale", port=0, ok=False)["code"], "tailscale_port_unavailable")
+        self.await_serve_cleanup()
+        marker.unlink()
+        (self.state / "managed-sharing-tailscale-endpoint").mkdir()
+        self.assertEqual(self.command("share_start_tailscale", port=0, ok=False)["code"], "share_state_unavailable")
+        self.await_serve_cleanup()
+        self.assertEqual(self.command("share_status"), {"endpoint": None, "lastEndpoint": None})
+        self.assertEqual(self.request("GET", "/v1/workspaces", token=self.token)[0], 200)
+
+    def test_tailscale_config_changes_invalidate_codes_and_leave_other_config(self):
+        fixture = self.tailscale_cli()
+        self.start_host(fixture_bin=fixture)
+        endpoint = self.tailscale_share()["endpoint"]
+        code = self.command("pair_issue")["code"]
+        self.tailscale_config = {"AllowFunnel": {self.dns + ":443": True}}
+        (fixture / "config.json").write_text(json.dumps(self.tailscale_config))
+        self.assertEqual(self.command("pair_issue", ok=False)["code"], "tailscale_share_inactive")
+        self.await_serve_cleanup()
+        self.assertEqual(self.command("share_status"), {
+            "endpoint": None, "lastEndpoint": None, "lastTailscaleEndpoint": endpoint,
+        })
+        status, result = self.request("POST", "/v1/pairing/redeem", {"code": code, "name": "Fixture phone"})
+        self.assertEqual((status, result["code"]), (403, "pairing_unavailable"))
+        self.assertEqual(self.command("pair_issue", ok=False)["code"], "tailscale_share_inactive")
+
+    def test_tailscale_cli_exit_stops_the_listener_and_host_exit_stops_the_cli(self):
+        fixture = self.tailscale_cli()
+        self.start_host(fixture_bin=fixture)
+        endpoint = self.tailscale_share()["endpoint"]
+        os.kill(self.serve_record()["pid"], signal.SIGKILL)
+        self.await_serve_cleanup()
+        self.assertEqual(self.command("pair_issue", ok=False)["code"], "tailscale_share_inactive")
+        self.assertEqual(self.tailscale_share()["endpoint"], endpoint)
+        self.close_host(self.proc)
+        self.await_serve_cleanup()
+
+        self.start_host(fixture_bin=fixture, expected_exit=-signal.SIGKILL)
+        self.assertEqual(self.tailscale_share()["endpoint"], endpoint)
+        self.proc.kill()
+        self.close_host(self.proc, -signal.SIGKILL)
+        self.await_serve_cleanup()
 
     def test_invalid_control_commands_leave_listener_closed(self):
         self.start_host()

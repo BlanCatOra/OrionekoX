@@ -36,9 +36,12 @@ Ox 按所选目录启动本机 Host。聊天页的「更多操作 → 在项目�
 
 ### 从手机连接桌面项目
 
-在 Linux 的「设备 → 从手机连接」选择使用「本机 Linux」的 Agent，核对项目目录，选一个局域网或 Tailscale 地址后点「开始共享」。桌面聊天和手机使用同一个项目 Host。
+在 Linux 的「设备 → 从手机连接」选择使用「本机 Linux」的 Agent，核对项目目录，再选择共享方式。桌面聊天和手机使用同一个项目 Host。
 
-点「生成配对码」。在手机的 Agent Harness 设置中选择「远端主机」，填写桌面显示的地址，点「使用配对码」并输入六位数字。配对后选用这台电脑安装的 CLI，再测试连接并保存。两台设备在同一可信局域网或已加入同一个可互访的 Tailscale 网络时，可以使用对应的 IPv4 地址。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
+- **局域网**。选一个两台设备可互访的地址，再点「开始共享」。也可以在列表中选择 Tailscale IPv4 地址。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
+- **Tailscale HTTPS**。两台设备先登录 Tailscale，并确认手机可以访问电脑。开启 tailnet 的 HTTPS 证书后，在 Ox 点「开始共享」。Ox 使用电脑上已安装的 Tailscale CLI 建立本项目的私有 Serve 映射。停止共享或退出桌面应用时结束该映射。手机使用带账号身份的 Tailscale 连接来配对。[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [启用 HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
+
+点「生成配对码」。在手机的 Agent Harness 设置中选择「远端主机」，填写桌面显示的完整地址，点「使用配对码」并输入六位数字。选用这台电脑安装的 CLI，再测试连接并保存。
 
 也可以点「复制配对邀请」，将同一段文字传到手机。在手机的远端 Host 配置中点「粘贴连接码」，核对地址和设备名称，再确认配对。邀请中的六位码沿用主机的有效期和单次使用规则。
 

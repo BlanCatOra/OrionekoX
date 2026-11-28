@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'harness_connection_code.dart';
 import 'harness_digest.dart';
 import 'harness_types.dart';
 
@@ -226,9 +227,10 @@ class _DesktopHost {
   }
 
   Future<Map<String, dynamic>> request(
-    String action, [
+    String action, {
     Map<String, Object> fields = const {},
-  ]) async {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
     if (_disconnected) throw OxHarnessException('本机 Host 控制连接已关闭。');
     final id = ++_nextId;
     final result = _commands[id] = Completer<Map<String, dynamic>>();
@@ -236,7 +238,7 @@ class _DesktopHost {
       process.stdin.writeln(
         jsonEncode({...fields, 'id': id, 'action': action}),
       );
-      final message = await result.future.timeout(const Duration(seconds: 8));
+      final message = await result.future.timeout(timeout);
       if (message['ok'] != true) {
         throw OxHarnessException(_shareError(message['code']));
       }

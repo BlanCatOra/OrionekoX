@@ -5954,14 +5954,17 @@ def connection_code(endpoint: str, token: str) -> str:
     return "oxh1:" + base64.urlsafe_b64encode(data.encode()).decode().rstrip("=")
 
 
-def tailscale_status_json(binary, *command):
+def tailscale_cli_env():
+    return {key: value for key, value in os.environ.items() if key != "OX_BRIDGE_TOKEN"}
+
+
+def tailscale_status_json(binary, *command, timeout=5):
     failure = "无法读取 Tailscale 状态。请检查本机服务和 CLI 的状态读取权限。"
     limit = 2 * 1024 * 1024
-    env = {key: os.environ[key] for key in os.environ if key != "OX_BRIDGE_TOKEN"}
     try:
         with subprocess.Popen([binary, *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, env=env) as process:
-            timer = threading.Timer(5, process.kill)
+                              stderr=subprocess.DEVNULL, env=tailscale_cli_env()) as process:
+            timer = threading.Timer(timeout, process.kill)
             timer.start()
             try:
                 data = process.stdout.read(limit + 1)
@@ -5977,6 +5980,15 @@ def tailscale_status_json(binary, *command):
         raise ValueError(failure) from None
 
 
+def tailscale_dns_name(value):
+    name = value.removesuffix(".").lower() if isinstance(value, str) else ""
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if (len(name) > 253 or not re.fullmatch(rf"{label}(?:\.{label})+", name)
+            or name.rsplit(".", 1)[-1].isdigit()):
+        raise ValueError("Tailscale 未提供本机的有效 DNS 名称。")
+    return name
+
+
 def tailscale_node(status, code):
     if isinstance(status, dict) and status.get("BackendState") in ("NeedsLogin", "NeedsMachineAuth"):
         raise ValueError("Tailscale 设备尚未登录或获准加入 tailnet。")
@@ -5985,13 +5997,7 @@ def tailscale_node(status, code):
     node = status.get("Self")
     if not isinstance(node, dict) or node.get("Online", True) is not True:
         raise ValueError("本机 Tailscale 设备未在线。")
-    name = node.get("DNSName")
-    name = name.removesuffix(".").lower() if isinstance(name, str) else ""
-    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-    if (len(name) > 253 or not re.fullmatch(rf"{label}(?:\.{label})+", name)
-            or name.rsplit(".", 1)[-1].isdigit()):
-        raise ValueError("Tailscale 未提供本机的有效 DNS 名称。")
-    return name
+    return tailscale_dns_name(node.get("DNSName"))
 
 
 def localhost_targets(address, port):
@@ -6012,19 +6018,25 @@ def localhost_targets(address, port):
         return False
 
 
-def tailscale_serve_endpoint(name, config, address, port):
-    invalid = "Tailscale Serve 状态格式无效，无法核对私有映射。"
+def tailscale_serve_mapping(value):
+    if not isinstance(value, dict):
+        raise ValueError("Tailscale Serve 状态格式无效，无法核对私有映射。")
+    return value
 
-    def mapping(value):
-        if not isinstance(value, dict):
-            raise ValueError(invalid)
-        return value
 
-    config = mapping({} if config is None else config)
-    layers = [config, *mapping(config.get("Foreground", {})).values()]
-    for layer in layers:
+def tailscale_serve_layers(config):
+    config = tailscale_serve_mapping({} if config is None else config)
+    foreground = tailscale_serve_mapping(config.get("Foreground", {}))
+    for layer in (config, *foreground.values()):
+        layer = tailscale_serve_mapping(layer)
         for field in ("TCP", "Web", "AllowFunnel"):
-            mapping(mapping(layer).get(field, {}))
+            tailscale_serve_mapping(layer.get(field, {}))
+    return config, foreground
+
+
+def tailscale_serve_endpoint(name, config, address, port):
+    config, foreground = tailscale_serve_layers(config)
+    layers = [config, *foreground.values()]
 
     def effective(field, key):
         # Serve resolves TCP and Web independently, preferring foreground entries.
@@ -6053,7 +6065,7 @@ def tailscale_serve_endpoint(name, config, address, port):
                 or any(tcp.get(k) for k in ("HTTP", "TCPForward", "TerminateTLS"))
                 or not isinstance(web, dict)):
             continue
-        handlers = mapping(web.get("Handlers", {}))
+        handlers = tailscale_serve_mapping(web.get("Handlers", {}))
         # Serve gives a more specific mount priority. It would receive the Bearer token.
         mounts, shadowed = set(), set()
         for route in handlers:
@@ -7207,15 +7219,28 @@ class SharedHandler(Handler):
         self.device_authorized = False
         if not super().parse_request():
             return False
-        address, port = self.server.server_address
+        tailscale_site = self.server.tailscale_site
+        if tailscale_site is not None:
+            # Serve strips incoming identity headers before adding the tailnet user's
+            # identity. The dedicated proxy target listens only on loopback.
+            identity = self.headers.get_all("Tailscale-User-Login", [])
+            if (len(identity) != 1 or not identity[0].strip() or len(identity[0]) > 1024
+                    or not identity[0].isascii() or not identity[0].isprintable()
+                    or "," in identity[0] or "Tailscale-Funnel-Request" in self.headers):
+                return self.reject_request(403, "tailscale_identity_required")
+            address, port = tailscale_site
+            scheme, default_port = "https", 443
+        else:
+            address, port = self.server.server_address
+            scheme, default_port = "http", 80
         authorities = {f"{address}:{port}"}
-        if port == 80:
+        if port == default_port:
             authorities.add(address)
         host = self.headers.get_all("Host", [])
         origin = self.headers.get_all("Origin", [])
         target = self.requestline.split()[1]
         if (len(host) != 1 or host[0] not in authorities or len(origin) > 1
-                or (origin and origin[0] != "http://" + host[0])
+                or (origin and origin[0] != f"{scheme}://{host[0]}")
                 or not target.startswith("/") or target.startswith("//") or "\\" in target):
             return self.reject_request(400, "invalid_share_request")
 
@@ -7258,9 +7283,12 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     allow_reuse_port = False
 
-    def __init__(self, addr, bridge: Bridge, *, sharing=False):
+    def __init__(self, addr, bridge: Bridge, *, sharing=False, tailscale_site=None):
+        if tailscale_site is not None and (not sharing or addr[0] != "127.0.0.1"):
+            raise ValueError("Tailscale Serve requires a separate loopback sharing listener")
         self.bridge = bridge
         self.sharing = sharing
+        self.tailscale_site = tailscale_site
         self.requests_changed = threading.Condition()
         self.open_requests = set()
         self.transport_closing = False
@@ -7405,9 +7433,149 @@ def assigned_ipv4(address):
         libc.freeifaddrs(first)
 
 
+# Linux delivers the parent-death signal across exec, including on Host SIGKILL.
+# Check the parent PID again to cover termination before prctl was installed.
+TAILSCALE_FOREGROUND_RUNNER = """\
+import ctypes
+import os
+import signal
+import sys
+
+PR_SET_PDEATHSIG = 1
+if (ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0
+        or os.getppid() != int(sys.argv[1])):
+    sys.exit(1)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+
+class ManagedTailscaleServe:
+    address = ipaddress.IPv4Address("127.0.0.1")
+
+    def __init__(self, binary, name, port, mount, local_port):
+        self.binary = binary
+        self.name = name
+        self.port = port
+        self.mount = mount
+        self.local_port = local_port
+        self.site = f"{name}:{port}"
+        self.endpoint = f"https://{name if port == 443 else self.site}{mount}"
+        self.proxy = f"http://{self.address}:{local_port}"
+        self.process = None
+        self.session = None
+
+    @staticmethod
+    def node(binary):
+        try:
+            code, status = tailscale_status_json(binary, "status", "--json", "--peers=false", timeout=2)
+            name = tailscale_node(status, code)
+        except ValueError:
+            raise SessionOperationError(503, "tailscale_not_connected", "Tailscale is not connected") from None
+        # CertDomains lists the names eligible for HTTPS certificate provisioning.
+        domains = status.get("CertDomains")
+        if not isinstance(domains, list) or not any(
+                isinstance(domain, str) and domain.removesuffix(".").lower() == name for domain in domains):
+            raise SessionOperationError(409, "tailscale_https_unavailable", "enable HTTPS certificates in Tailscale")
+        return name
+
+    @staticmethod
+    def config(binary):
+        try:
+            code, config = tailscale_status_json(binary, "serve", "status", "--json", timeout=2)
+            if code == 0:
+                return tailscale_serve_layers(config)
+        except ValueError:
+            pass
+        raise SessionOperationError(503, "tailscale_serve_failed", "could not read the Tailscale Serve configuration")
+
+    @staticmethod
+    def occupied(layer, port):
+        key = str(port)
+        return key in layer.get("TCP", {}) or any(
+            site.rpartition(":")[2] == key for field in ("Web", "AllowFunnel") for site in layer.get(field, {})
+        )
+
+    @classmethod
+    def select_port(cls, binary, choices):
+        config, foreground = cls.config(binary)
+        layers = (config, *foreground.values())
+        for port in choices:
+            if not any(cls.occupied(layer, port) for layer in layers):
+                return port
+        raise SessionOperationError(409, "tailscale_port_unavailable", "the Tailscale Serve ports are in use")
+
+    def mapped_session(self):
+        config, foreground = self.config(self.binary)
+        matches = [(session, layer) for session, layer in foreground.items() if self.occupied(layer, self.port)]
+        if self.occupied(config, self.port) or len(matches) > 1:
+            raise SessionOperationError(409, "tailscale_port_unavailable", "the Tailscale Serve port is in use")
+        if not matches:
+            return None
+        session, layer = matches[0]
+        expected = {self.site: {"Handlers": {self.mount: {"Proxy": self.proxy}}}}
+        if not session or layer.get("Web") != expected:
+            raise SessionOperationError(409, "tailscale_port_unavailable", "the Tailscale Serve port is in use")
+        try:
+            if tailscale_serve_endpoint(self.name, config, self.address, self.local_port) == self.endpoint:
+                return session
+        except ValueError:
+            pass
+        raise SessionOperationError(503, "tailscale_serve_failed", "could not verify the private Tailscale Serve mapping")
+
+    def start(self):
+        try:
+            self.process = subprocess.Popen(
+                [sys.executable, "-I", "-c", TAILSCALE_FOREGROUND_RUNNER, str(os.getpid()), self.binary,
+                 "serve", f"--https={self.port}", f"--set-path={self.mount}", self.proxy],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=tailscale_cli_env(), start_new_session=True,
+            )
+        except OSError:
+            raise SessionOperationError(503, "tailscale_serve_failed", "could not start Tailscale Serve") from None
+        deadline = time.monotonic() + 5
+        while self.process.poll() is None and time.monotonic() < deadline:
+            session = self.mapped_session()
+            if session is not None and self.process.poll() is None:
+                self.session = session
+                return
+            time.sleep(.05)
+        raise SessionOperationError(503, "tailscale_serve_failed", "could not start a private Tailscale Serve mapping")
+
+    def valid(self):
+        try:
+            return (self.process.poll() is None and self.node(self.binary) == self.name
+                    and self.mapped_session() == self.session and self.process.poll() is None)
+        except SessionOperationError:
+            return False
+
+    def stop(self):
+        if self.process is None:
+            return
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGINT)
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        if self.session is not None:
+            # The daemon removes the mapping when the foreground watcher closes.
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                try:
+                    _, foreground = self.config(self.binary)
+                except SessionOperationError:
+                    return
+                if self.session not in foreground:
+                    return
+                time.sleep(.05)
+            log("Tailscale Serve foreground mapping still listed after stop")
+
+
 class ManagedSharing:
     fields = {
         "share_status": set(), "share_start": {"address", "port"}, "share_stop": set(),
+        "share_start_tailscale": {"port"},
         "pair_issue": set(), "devices_list": set(), "device_revoke": {"deviceId"},
     }
     max_line = 4096
@@ -7417,44 +7585,85 @@ class ManagedSharing:
         self.lock = threading.Lock()
         self.closed = False
         self.server = None
-        self.receipt = Path(bridge.args.state_dir) / "managed-sharing-endpoint"
+        self.tailscale = None
+        self.tailscale_inactive = False
+        directory = Path(bridge.args.state_dir)
+        self.receipt = directory / "managed-sharing-endpoint"
+        self.tailscale_receipt = directory / "managed-sharing-tailscale-endpoint"
         self.last = self.load_last()
+        self.last_tailscale = self.load_last_tailscale()
 
     @staticmethod
     def endpoint(location):
         return None if location is None else f"http://{location[0]}:{location[1]}"
 
-    def load_last(self):
+    @staticmethod
+    def read_endpoint(path, limit):
         try:
-            fd = os.open(self.receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as source:
                 info = os.fstat(source.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-                    return None
-                match = re.fullmatch(rb"http://([0-9.]{7,15}):([1-9][0-9]{0,4})\n", source.read(64))
-            if match:
-                address, port = match[1].decode("ascii"), int(match[2])
-                if managed_share_address(address) is not None and port <= 65535:
-                    return address, port
-        except OSError:
-            pass
+                    return ""
+                data = source.read(limit + 1)
+            return data[:-1].decode("ascii") if len(data) <= limit and data.endswith(b"\n") else ""
+        except (OSError, UnicodeError):
+            return ""
+
+    def load_last(self):
+        match = re.fullmatch(r"http://([0-9.]{7,15}):([1-9][0-9]{0,4})", self.read_endpoint(self.receipt, 64))
+        if match:
+            address, port = match[1], int(match[2])
+            if managed_share_address(address) is not None and port <= 65535:
+                return address, port
         return None
 
-    def save_last(self, location):
-        fd, name = tempfile.mkstemp(prefix=".managed-sharing-", dir=self.receipt.parent)
-        temporary = Path(name)
+    def load_last_tailscale(self):
+        endpoint = self.read_endpoint(self.tailscale_receipt, 300)
+        match = re.fullmatch(r"https://([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?/ox-[0-9a-f]{16}", endpoint)
+        if match and int(match[2] or "443") <= 65535:
+            try:
+                if tailscale_dns_name(match[1]) == match[1]:
+                    return endpoint
+            except ValueError:
+                pass
+        return None
+
+    @staticmethod
+    def save_endpoint(receipt, endpoint):
+        temporary = None
         try:
+            fd, name = tempfile.mkstemp(prefix=".managed-sharing-", dir=receipt.parent)
+            temporary = Path(name)
             with os.fdopen(fd, "w", encoding="ascii") as output:
-                output.write(self.endpoint(location) + "\n")
+                output.write(endpoint + "\n")
                 output.flush()
                 os.fsync(output.fileno())
-            replace_sibling(temporary, self.receipt)
-        finally:
-            temporary.unlink(missing_ok=True)
+            replace_sibling(temporary, receipt)
+        except OSError:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise SessionOperationError(503, "share_state_unavailable", "could not save the sharing address") from None
 
     def status(self):
-        active = self.server.server_address if self.server is not None else None
-        return {"endpoint": self.endpoint(active), "lastEndpoint": self.endpoint(self.last)}
+        active = self.tailscale.endpoint if self.tailscale is not None else self.endpoint(
+            self.server.server_address if self.server is not None else None)
+        result = {"endpoint": active, "lastEndpoint": self.endpoint(self.last)}
+        if self.last_tailscale is not None:
+            result["lastTailscaleEndpoint"] = self.last_tailscale
+        return result
+
+    @staticmethod
+    def start_listener(server):
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
+                                  name="bridge-sharing", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            raise SessionOperationError(503, "share_bind_failed", "could not start sharing listener") from None
 
     def start(self, address, port):
         selected = managed_share_address(address)
@@ -7464,7 +7673,7 @@ class ManagedSharing:
             raise SessionOperationError(400, "invalid_request", "invalid sharing port")
         if self.server is not None:
             current = self.server.server_address
-            if current[0] == address and port in (0, current[1]):
+            if self.tailscale is None and current[0] == address and port in (0, current[1]):
                 return
             raise SessionOperationError(409, "share_already_active", "stop sharing before changing its address")
         if port == 0 and self.last is not None and self.last[0] == address:
@@ -7476,30 +7685,89 @@ class ManagedSharing:
             server = BridgeHTTPServer((address, port), self.bridge, sharing=True)
         except (OSError, AttributeError):
             raise SessionOperationError(409, "share_bind_failed", "could not listen on the selected address and port") from None
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
-                                  name="bridge-sharing", daemon=True)
-        try:
-            thread.start()
-        except RuntimeError:
-            server.server_close()
-            raise SessionOperationError(503, "share_bind_failed", "could not start sharing listener") from None
-        try:
-            self.save_last(server.server_address)
-        except OSError:
-            server.shutdown()
-            server.server_close()
-            raise SessionOperationError(503, "share_state_unavailable", "could not save the sharing address") from None
+        with ExitStack() as rollback:
+            rollback.callback(server.server_close)
+            self.start_listener(server)
+            rollback.callback(server.shutdown)
+            self.save_endpoint(self.receipt, self.endpoint(server.server_address))
+            rollback.pop_all()
         self.server = server
         self.last = server.server_address
+        self.tailscale_inactive = False
         self.bridge.set_gui_sharing(True)
 
-    def stop(self):
-        self.bridge.set_gui_sharing(False)
+    def start_tailscale(self, port):
+        if type(port) is not int or not 0 <= port <= 65535:
+            raise SessionOperationError(400, "invalid_request", "invalid sharing port")
         if self.server is not None:
-            server, self.server = self.server, None
-            server.shutdown()
-            server.server_close()
+            if self.tailscale is not None and port in (0, self.tailscale.port):
+                return
+            raise SessionOperationError(409, "share_already_active", "stop sharing before changing its address")
+        self.tailscale_inactive = True
+        binary = shutil.which("tailscale") if sys.platform.startswith("linux") else None
+        if not binary:
+            raise SessionOperationError(503, "tailscale_unavailable", "Tailscale CLI is unavailable")
+        binary = os.path.abspath(binary)
+        name = ManagedTailscaleServe.node(binary)
+        last = urllib.parse.urlsplit(self.last_tailscale) if self.last_tailscale else None
+        mount = last.path if last else "/ox-" + secrets.token_hex(8)
+        automatic = (443, 8443, 10000)
+        choices = (port,) if port else ((last.port or 443, *automatic) if last else automatic)
+        port = ManagedTailscaleServe.select_port(binary, choices)
         self.bridge.device_pairing.clear_sharing_challenge()
+        try:
+            server = BridgeHTTPServer(("127.0.0.1", 0), self.bridge, sharing=True, tailscale_site=(name, port))
+        except OSError:
+            raise SessionOperationError(503, "share_bind_failed", "could not bind the Tailscale sharing listener") from None
+        tailscale = ManagedTailscaleServe(binary, name, port, mount, server.server_port)
+        with ExitStack() as rollback:
+            rollback.callback(server.server_close)
+            rollback.callback(tailscale.stop)
+            tailscale.start()
+            self.start_listener(server)
+            rollback.callback(server.shutdown)
+            watch = threading.Thread(target=self.watch_tailscale, args=(tailscale,),
+                                     name="bridge-tailscale", daemon=True)
+            try:
+                watch.start()
+            except RuntimeError:
+                raise SessionOperationError(503, "tailscale_serve_failed", "could not watch Tailscale Serve") from None
+            self.save_endpoint(self.tailscale_receipt, tailscale.endpoint)
+            rollback.pop_all()
+        self.server = server
+        self.tailscale = tailscale
+        self.last_tailscale = tailscale.endpoint
+        self.tailscale_inactive = False
+        self.bridge.set_gui_sharing(True)
+
+    def watch_tailscale(self, tailscale):
+        tailscale.process.wait()
+        with self.lock:
+            if self.tailscale is tailscale:
+                self.invalidate_tailscale()
+
+    def invalidate_tailscale(self):
+        try:
+            self.stop(tailscale_inactive=True)
+        except SessionOperationError:
+            log("could not clear managed sharing code")
+
+    def stop(self, *, tailscale_inactive=False):
+        self.bridge.set_gui_sharing(False)
+        server, self.server = self.server, None
+        tailscale, self.tailscale = self.tailscale, None
+        self.tailscale_inactive = tailscale_inactive
+        try:
+            if server is not None:
+                server.shutdown()
+            self.bridge.device_pairing.clear_sharing_challenge()
+        finally:
+            try:
+                if tailscale is not None:
+                    tailscale.stop()
+            finally:
+                if server is not None:
+                    server.server_close()
 
     def close(self):
         with self.lock:
@@ -7518,12 +7786,19 @@ class ManagedSharing:
         with self.lock:
             if self.closed:
                 raise SessionOperationError(503, "host_stopping", "Host is stopping")
+            if action in ("share_status", "share_start", "share_start_tailscale", "pair_issue"):
+                if self.tailscale is not None and not self.tailscale.valid():
+                    self.invalidate_tailscale()
             pairing = self.bridge.device_pairing
             if action == "share_start":
                 self.start(request["address"], request["port"])
+            elif action == "share_start_tailscale":
+                self.start_tailscale(request["port"])
             elif action == "share_stop":
                 self.stop()
             elif action == "pair_issue":
+                if self.tailscale_inactive:
+                    raise SessionOperationError(409, "tailscale_share_inactive", "Tailscale sharing is no longer active")
                 return {"code": pairing.issue(sharing=self.server is not None), "expiresInSeconds": pairing.ttl}
             elif action == "devices_list":
                 return {"devices": pairing.list_devices()}

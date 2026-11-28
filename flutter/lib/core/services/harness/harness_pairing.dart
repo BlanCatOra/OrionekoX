@@ -57,6 +57,26 @@ extension OxHarnessPairingTransport on OxHarnessTransport {
       );
       final status = response.statusCode;
       if (status != HttpStatus.created) {
+        if (status == HttpStatus.forbidden &&
+            response.headers.contentType?.mimeType == 'application/json') {
+          Object? problem;
+          try {
+            problem = jsonDecode(
+              await _readAll(
+                response,
+                timeout,
+                call: call,
+                maxBytes: 4096,
+                strict: true,
+              ),
+            );
+          } on Exception {
+            call.throwIfCancelled();
+          }
+          if (problem case {'code': 'tailscale_identity_required'}) {
+            throw OxHarnessException('请用 Tailscale 账号连接到可访问这台电脑的网络后再配对。');
+          }
+        }
         throw OxHarnessException(switch (status) {
           400 => '主机未接受配对信息，请检查配对码和设备名称。',
           403 => '配对码不可用，请从主机获取新码。',
@@ -99,6 +119,9 @@ extension OxHarnessPairingTransport on OxHarnessTransport {
     } on TimeoutException {
       call.throwIfCancelled();
       throw OxHarnessException('配对请求超时，请在主机上确认配对状态。');
+    } on HandshakeException {
+      call.throwIfCancelled();
+      throw OxHarnessException('无法建立 HTTPS 连接，请核对主机地址和证书。');
     } on FormatException {
       call.throwIfCancelled();
       throw OxHarnessException('主机返回的配对信息无效。');

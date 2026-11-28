@@ -29,6 +29,10 @@ class _DesktopProjectSharing extends StatefulWidget {
   State<_DesktopProjectSharing> createState() => _DesktopProjectSharingState();
 }
 
+enum _ShareMethod { lan, tailscale }
+
+enum _ShareOperation { read, start, stop, pair, revoke }
+
 class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   final _port = TextEditingController();
   List<OxDesktopShareAddress> _addresses = const [];
@@ -38,11 +42,15 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
   String? _directory;
   Uri? _endpoint;
   Uri? _lastEndpoint;
+  Uri? _lastTailscaleEndpoint;
   String? _code;
   Timer? _expiry;
   String? _error;
-  bool _busy = false;
+  _ShareMethod _method = _ShareMethod.lan;
+  _ShareOperation? _pending;
   bool _customPort = false;
+
+  bool get _busy => _pending != null;
 
   Iterable<OxAgentSummary> get _projects => widget.providers.agents.where(
     (agent) =>
@@ -57,7 +65,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     _agent =
         _projects.where((agent) => agent.id == current).firstOrNull?.id ??
         _projects.firstOrNull?.id;
-    if (_agent != null) unawaited(_run(_read));
+    if (_agent != null) unawaited(_run(_ShareOperation.read, _read));
   }
 
   @override
@@ -67,20 +75,28 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() work) async {
+  Future<void> _run(
+    _ShareOperation operation,
+    Future<void> Function() work,
+  ) async {
     if (_busy) return;
     setState(() {
-      _busy = true;
+      _pending = operation;
       _error = null;
     });
     try {
       await work();
     } on OxHarnessException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(() {
+          if (operation == _ShareOperation.pair) _clearCode();
+          _error = error.message;
+        });
+      }
     } on Exception {
       if (mounted) setState(() => _error = '暂时无法读取项目共享，请重试。');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _pending = null);
     }
   }
 
@@ -107,6 +123,12 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       _directory = directory;
       _endpoint = status.endpoint;
       _lastEndpoint = status.lastEndpoint;
+      _lastTailscaleEndpoint = status.lastTailscaleEndpoint;
+      if (status.endpoint case final endpoint?) {
+        _method = endpoint.scheme == 'https'
+            ? _ShareMethod.tailscale
+            : _ShareMethod.lan;
+      }
       _devices = devices;
       _addresses = addresses;
       final available = addresses.map((item) => item.address).toSet();
@@ -134,33 +156,44 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       _address = null;
       _endpoint = null;
       _lastEndpoint = null;
+      _lastTailscaleEndpoint = null;
       _devices = const [];
       _customPort = false;
       _port.clear();
       _clearCode();
     });
-    unawaited(_run(_read));
+    unawaited(_run(_ShareOperation.read, _read));
   }
 
   Future<void> _start() async {
-    final address = _address;
-    if (address == null) return;
-    final text = _customPort ? _port.text.trim() : '';
-    final port = text.isEmpty ? 0 : int.tryParse(text);
-    if (port == null || (text.isNotEmpty && port < 1) || port > 65535) {
-      throw OxHarnessException('请输入 1 到 65535 之间的端口。');
-    }
     final directory = await _projectDirectory();
-    final endpoint = await widget.host.startSharing(
-      directory,
-      address,
-      port: port,
-    );
+    final Uri endpoint;
+    switch (_method) {
+      case _ShareMethod.lan:
+        final address = _address;
+        if (address == null) return;
+        final text = _customPort ? _port.text.trim() : '';
+        final port = text.isEmpty ? 0 : int.tryParse(text);
+        if (port == null || (text.isNotEmpty && port < 1) || port > 65535) {
+          throw OxHarnessException('请输入 1 到 65535 之间的端口。');
+        }
+        endpoint = await widget.host.startSharing(
+          directory,
+          address,
+          port: port,
+        );
+      case _ShareMethod.tailscale:
+        endpoint = await widget.host.startTailscaleSharing(directory);
+    }
     if (!mounted) return;
     setState(() {
       _directory = directory;
       _endpoint = endpoint;
-      _lastEndpoint = endpoint;
+      if (_method == _ShareMethod.tailscale) {
+        _lastTailscaleEndpoint = endpoint;
+      } else {
+        _lastEndpoint = endpoint;
+      }
       _customPort = false;
     });
     await _read();
@@ -204,10 +237,15 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
       destructive: true,
     );
     if (!mounted || !confirmed || directory != _directory) return;
-    await _run(() async {
+    await _run(_ShareOperation.revoke, () async {
       await widget.host.revokePairedDevice(directory, device.id);
       await _read();
     });
+  }
+
+  Future<void> _copy(String text, String message) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) OxToast.show(context, message);
   }
 
   @override
@@ -220,6 +258,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
         .where((item) => item.address == _address)
         .firstOrNull;
     final last = _lastEndpoint;
+    final tailscale = _method == _ShareMethod.tailscale;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -249,40 +288,79 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
             SelectableText(directory, style: theme.typography.mono),
           SizedBox(height: theme.spacing.md),
           if (endpoint == null) ...[
-            Text('网络地址', style: theme.typography.label),
-            DropdownButton<String>(
-              value: address?.address,
-              isExpanded: true,
-              hint: Text(_busy ? '正在读取网络地址' : '未找到本机的私有 IPv4 地址'),
-              items: [
-                for (final item in _addresses)
-                  DropdownMenuItem(
-                    value: item.address,
-                    child: Text('${item.network} · ${item.address}'),
-                  ),
-              ],
-              onChanged: !_busy
-                  ? (value) => setState(() => _address = value)
-                  : null,
-            ),
-            if (_customPort)
-              OxTextField(
-                label: '端口',
-                controller: _port,
-                keyboardType: TextInputType.number,
-                enabled: !_busy,
+            ExcludeFocus(
+              excluding: _busy,
+              child: IgnorePointer(
+                ignoring: _busy,
+                child: OxSegmentedControl<_ShareMethod>(
+                  items: const [
+                    OxSegmentItem(value: _ShareMethod.lan, label: '局域网'),
+                    OxSegmentItem(
+                      value: _ShareMethod.tailscale,
+                      label: 'Tailscale HTTPS',
+                    ),
+                  ],
+                  selectedValue: _method,
+                  onChanged: (method) {
+                    if (_busy) return;
+                    setState(() {
+                      _method = method;
+                      _error = null;
+                    });
+                  },
+                ),
               ),
+            ),
+            SizedBox(height: theme.spacing.sm),
+            if (tailscale) ...[
+              if (_lastTailscaleEndpoint case final previous?) ...[
+                Text('上次共享地址', style: theme.typography.label),
+                SelectableText(
+                  previous.toString(),
+                  style: theme.typography.mono,
+                ),
+              ],
+            ] else ...[
+              Text('网络地址', style: theme.typography.label),
+              DropdownButton<String>(
+                value: address?.address,
+                isExpanded: true,
+                hint: Text(_busy ? '正在读取网络地址' : '未找到本机的私有 IPv4 地址'),
+                items: [
+                  for (final item in _addresses)
+                    DropdownMenuItem(
+                      value: item.address,
+                      child: Text(
+                        '${item.network} · ${item.address}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: !_busy
+                    ? (value) => setState(() => _address = value)
+                    : null,
+              ),
+              if (_customPort)
+                OxTextField(
+                  label: '端口',
+                  controller: _port,
+                  keyboardType: TextInputType.number,
+                  enabled: !_busy,
+                ),
+            ],
             Wrap(
               spacing: theme.spacing.sm,
               runSpacing: theme.spacing.sm,
               children: [
                 OxButton(
                   label: '开始共享',
-                  onPressed: _busy || address == null
+                  busy: _pending == _ShareOperation.start,
+                  onPressed: _busy || (!tailscale && address == null)
                       ? null
-                      : () => _run(_start),
+                      : () => _run(_ShareOperation.start, _start),
                 ),
-                if (!_customPort &&
+                if (!tailscale &&
+                    !_customPort &&
                     last?.host == address?.address &&
                     last != null)
                   OxButton(
@@ -294,8 +372,11 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                   ),
                 OxButton(
                   label: '刷新',
+                  busy: _pending == _ShareOperation.read,
                   tone: OxButtonTone.ghost,
-                  onPressed: _busy ? null : () => _run(_read),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(_ShareOperation.read, _read),
                 ),
               ],
             ),
@@ -325,7 +406,10 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               children: [
                 OxButton(
                   label: _code == null ? '生成配对码' : '重新生成',
-                  onPressed: _busy ? null : () => _run(_issue),
+                  busy: _pending == _ShareOperation.pair,
+                  onPressed: _busy
+                      ? null
+                      : () => _run(_ShareOperation.pair, _issue),
                 ),
                 if (_code case final code?)
                   OxButton(
@@ -333,35 +417,42 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                     tone: OxButtonTone.ghost,
                     onPressed: _busy
                         ? null
-                        : () async {
-                            final invite = encodeOxHarnessPairingInvite((
+                        : () => _copy(
+                            encodeOxHarnessPairingInvite((
                               endpoint: endpoint.toString(),
                               code: code,
-                            ));
-                            await Clipboard.setData(
-                              ClipboardData(text: invite),
-                            );
-                          if (context.mounted) {
-                              OxToast.show(context, '已复制配对邀请');
-                          }
-                          },
+                            )),
+                            '已复制配对邀请',
+                          ),
                   ),
                 OxButton(
                   label: '复制地址',
                   tone: OxButtonTone.ghost,
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: endpoint.toString()),
-                    );
-                    if (context.mounted) OxToast.show(context, '已复制共享地址');
-                  },
+                  onPressed: _busy
+                      ? null
+                      : () => _copy(endpoint.toString(), '已复制共享地址'),
                 ),
                 OxButton(
                   label: '停止共享',
+                  busy: _pending == _ShareOperation.stop,
                   tone: OxButtonTone.secondary,
-                  onPressed: _busy ? null : () => _run(_stop),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(_ShareOperation.stop, _stop),
                 ),
               ],
+            ),
+          ],
+          if (_error case final error?) ...[
+            SizedBox(height: theme.spacing.sm),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                style: theme.typography.body.copyWith(
+                  color: theme.colors.statusError,
+                ),
+              ),
             ),
           ],
           if (directory != null &&
@@ -372,9 +463,12 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               subtitle: '${_devices.length} 台',
               trailing: OxButton(
                 label: '刷新',
+                busy: _pending == _ShareOperation.read,
                 size: OxButtonSize.compact,
                 tone: OxButtonTone.ghost,
-                onPressed: _busy ? null : () => _run(_read),
+                onPressed: _busy
+                    ? null
+                    : () => _run(_ShareOperation.read, _read),
               ),
             ),
             for (final device in _devices)
@@ -389,18 +483,6 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
                   onPressed: _busy ? null : () => _revoke(device),
                 ),
               ),
-          ],
-          if (_error case final error?) ...[
-            SizedBox(height: theme.spacing.sm),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error,
-                style: theme.typography.body.copyWith(
-                  color: theme.colors.statusError,
-                ),
-              ),
-            ),
           ],
         ],
       ],

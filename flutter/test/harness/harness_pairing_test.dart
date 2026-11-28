@@ -256,6 +256,26 @@ void main() {
     expect(statuses, messages.keys.toList());
   });
 
+  test('区分 Tailscale 账号访问条件和配对码失效', () async {
+    final errors = [
+      utf8.encode(
+        jsonEncode({
+          'code': 'tailscale_identity_required',
+          'detail': '$_code $_name $_token private-path',
+        }),
+      ),
+      utf8.encode('{"code":"pairing_unavailable"}'),
+      [0xff],
+      List<int>.filled(4097, 0x31),
+    ];
+    var attempt = 0;
+    host.listen((request) => _reply(request, 403, errors[attempt++]));
+    await expectLater(redeem(), _message('请用 Tailscale 账号连接'));
+    for (var i = 1; i < errors.length; i++) {
+      await expectLater(redeem(), _message('配对码不可用'));
+    }
+  });
+
   test('重定向既不向另一个地址传递配对码也不重发请求', () async {
     final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => target.close(force: true));
