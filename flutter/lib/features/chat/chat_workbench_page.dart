@@ -1810,6 +1810,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
+    final hostApprovalPanel = approval != null && approval.tool == null
+        ? OxApprovalPanel(
+            key: ValueKey(harnessApproval?.id ?? m.id),
+            title: harnessApproval?.title,
+            detail: harnessApproval?.detail ?? '',
+            embedded: m.toolChain.isNotEmpty,
+            state: switch ((harnessApproval?.submitting, harnessApproval?.error)) {
+              (true, _) => OxApprovalPanelState.submitting,
+              (_, String()) => OxApprovalPanelState.retry,
+              _ => OxApprovalPanelState.waiting,
+            },
+            statusMessage: harnessApproval?.error,
+            onApprove: () => approval.decide(OxApprovalStatus.approved),
+            onReject: () => approval.decide(OxApprovalStatus.rejected),
+          )
+        : null;
     final harnessTransfer = m.harnessAttachmentProgress;
     final providerTransfer = m.providerAttachmentProgress;
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
@@ -1922,6 +1938,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 t,
                 m,
                 approval: approval?.tool == null ? null : approval,
+                harnessApproval: hostApprovalPanel,
                 expanded: toolOpen,
                 highlighted: isHighlighted,
                 onToggle: () => setState(() {
@@ -2034,22 +2051,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               const SizedBox(height: 8),
               _buildAttachmentsWrap(t, m),
             ],
-            if (approvalPending && approval != null && approval.tool == null) ...[
+            if (hostApprovalPanel != null && m.toolChain.isEmpty) ...[
               const SizedBox(height: 10),
-              OxApprovalPanel(
-                key: ValueKey(harnessApproval?.id ?? m.id),
-                title: harnessApproval?.title,
-                detail: harnessApproval?.detail ?? '',
-                state: switch ((harnessApproval?.submitting, harnessApproval?.error)) {
-                  (true, _) => OxApprovalPanelState.submitting,
-                  (_, String()) => OxApprovalPanelState.retry,
-                  _ => OxApprovalPanelState.waiting,
-                },
-                statusMessage: harnessApproval?.error,
-                onApprove: () => approval.decide(OxApprovalStatus.approved),
-                onReject: () => approval.decide(OxApprovalStatus.rejected),
-              ),
-            ] else if (m.approvalStatus != null && approval?.tool == null) ...[
+              hostApprovalPanel,
+            ] else if (hostApprovalPanel == null &&
+                m.approvalStatus != null && approval?.tool == null) ...[
               const SizedBox(height: 8),
               OxBadge(
                 label: approvalPending ? '正在等待审批信息'
@@ -2370,6 +2376,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     OxThemeTokens t,
     OxChatMessage m, {
     required OxChatApproval? approval,
+    required OxApprovalPanel? harnessApproval,
     required bool expanded,
     required bool highlighted,
     required VoidCallback onToggle,
@@ -2382,6 +2389,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         child: OxToolCallCard(
           message: m,
           approval: approval,
+          harnessApproval: harnessApproval,
           expanded: expanded,
           highlighted: highlighted,
           onToggle: onToggle,

@@ -305,6 +305,7 @@ class OxToolCallCard extends StatelessWidget {
     super.key,
     required this.message,
     this.approval,
+    this.harnessApproval,
     required this.expanded,
     required this.highlighted,
     required this.onToggle,
@@ -314,6 +315,7 @@ class OxToolCallCard extends StatelessWidget {
 
   final OxChatMessage message;
   final OxChatApproval? approval;
+  final OxApprovalPanel? harnessApproval;
   final bool expanded;
   final bool highlighted;
   final VoidCallback onToggle;
@@ -640,6 +642,11 @@ class OxToolCallCard extends StatelessWidget {
                   ),
                 ],
               ),
+            )
+          else if (harnessApproval case final panel?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: panel,
             ),
           OxCollapsible(
             expanded: steps.length > 1,

@@ -1945,6 +1945,14 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           node: _drawerFocus,
                           canRequestFocus: _drawerRequestedOpen,
                           includeSemantics: false,
+                        onKeyEvent: (_, event) {
+                          if (event is KeyDownEvent &&
+                              event.logicalKey == LogicalKeyboardKey.escape) {
+                            _closeDrawer();
+                            return KeyEventResult.handled;
+                          }
+                          return KeyEventResult.ignored;
+                        },
                           child: panel!,
                         ),
                       ),
