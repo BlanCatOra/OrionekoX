@@ -46,6 +46,11 @@
             android:exported="false"
             android:isolatedProcess="true" />
         <service
+            android:name=".runtime.OxOperitNotificationService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":operit_notifications" />
+        <service
             android:name=".runtime.assistant.OxAssistantVoiceService"
             android:enabled="@bool/ox_assistant_voice_service_enabled"
             android:exported="true"
@@ -97,6 +102,16 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+        <activity
+            android:name=".runtime.display.OxSecondaryDisplayMonitorActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="${applicationId}.secondary_monitor"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <activity
             android:name=".runtime.assistant.OxExternalAssistantShortcutActivity"
             android:exported="true"

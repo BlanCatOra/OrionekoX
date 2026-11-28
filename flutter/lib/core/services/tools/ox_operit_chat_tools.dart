@@ -325,9 +325,6 @@ class OxOperitChatTools {
         .where((tool) => tool.name == name && !tool.advice)
         .firstOrNull;
     if (tool == null) throw const FormatException('工具已移除');
-    if (defaultTargetPlatform != TargetPlatform.linux) {
-      return OxOperitScriptRunner(store).run(saved, tool, args);
-    }
     void validate() {
       checkCurrent?.call();
       if (registry.byName(spec.name)?.server != spec.server ||
@@ -340,7 +337,9 @@ class OxOperitChatTools {
       saved,
       tool,
       args,
-      linuxRun: linuxRun ?? OxOperitLinuxTrial(),
+      linuxRun: defaultTargetPlatform == TargetPlatform.linux
+          ? linuxRun ?? OxOperitLinuxTrial()
+          : null,
       checkCurrent: validate,
     );
   }

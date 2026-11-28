@@ -65,6 +65,17 @@ void main() {
         tester.widget<OxStatusMorph>(status).color,
         OxThemes.paperInk.colors.contentPrimary,
       );
+      await tester.tap(find.text('输入参数'));
+      await tester.pumpAndSettle();
+      final parameterTitle = find.text('查看输入参数');
+      expect(parameterTitle, findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        '{\n  "day": "2024-02-29"\n}',
+      );
+      expect(choices, isEmpty);
+      Navigator.of(tester.element(parameterTitle)).pop();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('批准执行'));
       await tester.tap(find.text('拒绝'));
       expect(choices, [OxApprovalStatus.approved, OxApprovalStatus.rejected]);
@@ -303,7 +314,11 @@ void main() {
       expect(find.text('等待结果'), findsOneWidget);
       expect(find.text('1/2 步已结束'), findsOneWidget);
       update(() => message.deliveryState = 'streaming');
+      await tester.pump();
+      expect(find.text('执行中'), findsOneWidget);
+      expect(find.text('等待结果'), findsOneWidget);
       await tester.pumpAndSettle();
+      expect(find.text('等待结果'), findsNothing);
       expect(find.text('执行中'), findsOneWidget);
 
       final card = find.byType(OxToolCallCard);

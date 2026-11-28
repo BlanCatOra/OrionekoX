@@ -115,6 +115,12 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 Linux 在独立的 QuickJS 进程中发现并执行回调。回调可加载包内模块，并读取主入口声明、已保存且勾选「允许聊天工具读取」的配置项。脚本执行限时 1.5 秒，解释器内存上限为 16 MiB，预处理的请求和结果各以 4 MiB 为上限。
 
+### 工具调用生命周期
+
+打开已安装的 ToolPkg，选择「工具调用生命周期」和目标 Agent，开启包中通过 `registerToolLifecycleHook` 注册的回调。授权绑定当前安装。回调可以读取该 Agent 在普通 API 对话中已声明工具的名称、参数和文字结果。展开聊天工具卡，点「查看执行链详情」，再点目标调用的「工具调用回执」。
+
+`tool_call_intercept` 在工具审批前执行。回调可返回 `{ action: 'block', reason: '阻止原因' }` 阻止该次调用。拦截超时或执行失败时，工具调用结束。通过拦截后，工具继续按当前策略审批和执行。通知按 `tool_call_requested`、`tool_permission_checked`、`tool_execution_started`、`tool_execution_result` 或 `tool_execution_error`、`tool_execution_finished` 的实际发生情况依次投递。通知在后台执行，返回值不参与决策。[Operit 工具生命周期](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/05_hooks/tool_lifecycle.md)
+
 ### 聊天插件菜单
 
 在 Android 或附带 Operit 运行程序的 Linux 版本上，打开聊天页右上角的「更多操作 → 聊天插件」。安装多个 ToolPkg 时，先选择要使用的包。菜单显示插件为当前会话提供的操作及其状态。例如，在「楼层限制器」中可以开关限制器，也可以点「调节楼层数」切换保留轮数。要让它处理某个 Agent 的发送历史，还需为该 Agent 开启「对话预处理」。

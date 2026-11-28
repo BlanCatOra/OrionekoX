@@ -32,7 +32,7 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 在 Android 隔离进程中执行 Operit 工具及转译 TypeScript 源文件。 */
-class OxOperitScriptService : Service() {
+open class OxOperitScriptService : Service() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val busy = AtomicBoolean(false)
     private val inbox = Messenger(Handler(Looper.getMainLooper()) { request ->
@@ -42,6 +42,8 @@ class OxOperitScriptService : Service() {
             action != DISCOVER_COMPOSE && action != RUN_COMPOSE &&
             action != DISCOVER_HISTORY && action != RUN_HISTORY &&
             action != DISCOVER_INPUT && action != RUN_INPUT &&
+            action != DISCOVER_TOOL_LIFECYCLE && action != RUN_TOOL_LIFECYCLE &&
+            action != RUN_TOOL_LIFECYCLE_NOTIFICATION &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
@@ -160,6 +162,8 @@ class OxOperitScriptService : Service() {
                             DISCOVER_COMPOSE, RUN_COMPOSE -> OxOperitPromptHook.COMPOSE
                             DISCOVER_HISTORY, RUN_HISTORY -> OxOperitPromptHook.HISTORY
                             DISCOVER_INPUT, RUN_INPUT -> OxOperitPromptHook.INPUT
+                            DISCOVER_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE_NOTIFICATION ->
+                                OxOperitPromptHook.TOOL_LIFECYCLE
                             else -> OxOperitPromptHook.FINALIZE
                         }
                         engine.evaluate<String>(
@@ -167,7 +171,7 @@ class OxOperitScriptService : Service() {
                                 entry, source,
                                 discover = action == DISCOVER_FINALIZE ||
                                     action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY ||
-                                    action == DISCOVER_INPUT,
+                                    action == DISCOVER_INPUT || action == DISCOVER_TOOL_LIFECYCLE,
                             ),
                         )
                     }
@@ -241,6 +245,9 @@ class OxOperitScriptService : Service() {
         const val RUN_HISTORY = 11
         const val DISCOVER_INPUT = 12
         const val RUN_INPUT = 13
+        const val DISCOVER_TOOL_LIFECYCLE = 14
+        const val RUN_TOOL_LIFECYCLE = 15
+        const val RUN_TOOL_LIFECYCLE_NOTIFICATION = 16
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L
@@ -326,3 +333,6 @@ class OxOperitScriptService : Service() {
         """.trimIndent()
     }
 }
+
+/** 观察通知使用单独的隔离服务，工具执行和同步拦截可继续进行。 */
+class OxOperitNotificationService : OxOperitScriptService()

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -322,4 +324,124 @@ void main() {
     expect(find.text('passenger track'), findsNothing);
     expect(find.textContaining('metro'), findsWidgets);
   });
+
+  final archive = Platform.environment['OX_BGE_TEST_ZIP'];
+  testWidgets(
+    '记忆工作台用真实 BGE 对照同一查询的关键词并打开候选来源',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('ox-recall-comparison-');
+      final providers = OxAppProviders(
+        persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
+      );
+      addTearDown(() {
+        providers.dispose();
+        dir.deleteSync(recursive: true);
+      });
+      final store = providers.memoryStore;
+      final agent = providers.currentAgentId;
+      const query = '看音乐会要出示什么凭证？';
+      const ticket = '演出入场时出示纸质票。';
+      store.upsert(
+        OxMemoryRecord(
+          id: 'concert',
+          agentId: agent,
+          layer: OxMemoryLayer.l2,
+          content: ticket,
+          sourceSession: 's_ticket',
+        ),
+      );
+      store.upsert(
+        OxMemoryRecord(
+          id: 'clock',
+          agentId: agent,
+          layer: OxMemoryLayer.l2,
+          content: '石英钟搁在玄关右侧。',
+          sourceSession: 's_clock',
+        ),
+      );
+      store.upsert(_note('outside', 0, '$query 其他记忆库的答案。'));
+      final package = OxBgePackage(
+        '${File(store.markdownPath!).parent.path}/recall',
+      );
+      await tester.runAsync(() => package.install(archivePath: archive!));
+      providers.setEmbeddingModel(OxBgePackage.model);
+      OxMemoryRecord? opened;
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.35),
+            ),
+            child: child!,
+          ),
+          home: OxThemeHost(
+            controller: providers.themeController,
+            child: MemoryWorkbenchPage(
+              providers: providers,
+              chatTitles: (_) => const {
+                's_ticket': '票务会话',
+                's_clock': '钟表会话',
+              },
+              onOpenSource: (record) => opened = record,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('召回测试'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, query);
+      await pumpMemoryRecall(tester);
+      expect(find.text(ticket), findsOneWidget);
+      expect(find.text('石英钟搁在玄关右侧。'), findsNothing);
+      await tester.tap(find.text('查看检索对照'));
+      await tester.pumpAndSettle();
+      expect(find.text('BGE 与关键词对照'), findsOneWidget);
+      expect(find.text('未找到关键词匹配。'), findsOneWidget);
+      expect(find.textContaining('2 条候选中有 1 条达到召回阈值'), findsOneWidget);
+      expect(find.textContaining('票务会话 · L2 · 余弦相似度'), findsOneWidget);
+      expect(find.textContaining('其他记忆库的答案'), findsNothing);
+      final candidate = find.ancestor(
+        of: find.textContaining('低于召回阈值'),
+        matching: find.byType(OxListTile),
+      );
+      await tester.ensureVisible(candidate);
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      expect((opened?.agentId, opened?.id, opened?.sourceSession), (
+        agent,
+        'clock',
+        's_clock',
+      ));
+      expect(find.text('BGE 与关键词对照'), findsNothing);
+
+      final tokenizer = File('${package.directory.path}/tokenizer.json');
+      tokenizer.writeAsBytesSync(List<int>.filled(tokenizer.lengthSync(), 0));
+      await tester.tap(find.text('向量模型'));
+      await tester.pumpAndSettle();
+      final rebuild = find.text('重建索引');
+      await tester.ensureVisible(rebuild);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(rebuild);
+        await tester.pump();
+        final elapsed = Stopwatch()..start();
+        while (find.text('同步中…').evaluate().isNotEmpty) {
+          if (elapsed.elapsed > const Duration(seconds: 5)) fail('重建索引未返回');
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.textContaining('BGE 索引未同步。'), findsOneWidget);
+      expect(
+        find.textContaining('全文检索 · tokenizer.json 缺失或 SHA-256 校验失败'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+    skip: archive == null,
+  );
 }

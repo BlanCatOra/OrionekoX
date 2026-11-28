@@ -151,6 +151,39 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     );
   }
 
+  void _hooks(OxToolCallTrace opened, int index) {
+    final runtime = widget.runtime;
+    final revision = runtime.sessionSelectionRevision;
+    OxSheet.show<void>(
+      context,
+      title: '工具调用回执',
+      child: ListenableBuilder(
+        listenable: runtime,
+        builder: (context, _) {
+          final traces = mounted && revision == runtime.sessionSelectionRevision
+              ? _reply()?.toolChain
+              : null;
+          final at = traces == null ? -1 : _traceIndex(traces, opened, index);
+          if (at < 0 || traces![at].callId != opened.callId) {
+            return const Text('这次调用已不可用');
+          }
+          final receipts = traces[at].operitHooks;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (index, receipt) in receipts.indexed)
+                OxListTile(
+                  title: '${receipt.stage.label} · ${receipt.state.label}',
+                  subtitle: '${receipt.packageId} · ${receipt.hookId}',
+                  showDivider: index < receipts.length - 1,
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   bool _ownsSources(OxToolCallTrace trace) {
     final runtime = widget.runtime;
     return trace.toolName == 'memory_search' &&
@@ -276,6 +309,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
         step: count > 1 ? index + 1 : null,
         onRead: (result) => _read(trace, index, result),
         onSources: _ownsSources(trace) ? () => _sources(trace, index) : null,
+        onHooks: trace.operitHooks.isEmpty ? null : () => _hooks(trace, index),
       );
 
   @override

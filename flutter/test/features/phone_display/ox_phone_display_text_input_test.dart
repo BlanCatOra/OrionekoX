@@ -25,10 +25,12 @@ void main() {
     final writes = <Object?>[];
     final keyPresses = <Object?>[];
     final rotations = <Object?>[];
+    final monitors = <Object?>[];
     Map<String, Object?> snapshot() => {
       'supported': true,
       'connection': 'ready',
       'textInputAvailable': enabled,
+      'monitorAvailable': enabled,
       'session': {
         'id': 'sample-display',
         'displayId': 7,
@@ -51,6 +53,9 @@ void main() {
           epoch++;
           return snapshot();
         case 'capture':
+          return null;
+        case 'openMonitor':
+          monitors.add(call.arguments);
           return null;
         case 'pressKey':
           keyPresses.add(call.arguments);
@@ -90,8 +95,10 @@ void main() {
 
     final textAction = find.byTooltip('输入文字');
     final deleteKey = find.byTooltip('退格');
+    final monitor = find.byTooltip('在小窗查看副屏');
     expect(textAction, findsNothing);
     expect(deleteKey, findsNothing);
+    expect(monitor, findsNothing);
     enabled = true;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -139,6 +146,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteKey, findsNothing);
     expect(find.byTooltip('切换为竖屏'), findsNothing);
+    await tap(monitor);
+    expect(monitors.single, {'sessionId': 'sample-display'});
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

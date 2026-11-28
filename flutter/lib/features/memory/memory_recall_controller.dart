@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -53,6 +54,7 @@ class MemoryRecallController extends ChangeNotifier {
     try {
       final response = await store.recall(
         agent, query, model: model, literalFallback: true, job: job,
+        compareBge: model == OxBgePackage.model,
         sessionSummaries: sessionSummaries,
       );
       if (_job != job) return;

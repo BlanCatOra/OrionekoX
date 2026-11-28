@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 /// 发起工具调用的会话归属，由应用提供。
@@ -154,8 +155,36 @@ class OxToolExecutor {
     bool confirmed = false,
     OxToolContext? context,
     OxOperitLinuxTrial? linuxOperitRun,
+    OxToolRegistration? expectedRegistration,
+    bool Function()? ownsCall,
+    OxOperitToolInvocation? lifecycle,
   }) async {
+    OxToolExecutionResult denied(String reason, {bool checked = true}) {
+      if (checked) lifecycle?.permission(false, reason: reason);
+      return OxToolExecutionResult(
+        callId: callId, toolName: toolName, ok: false, error: reason, deniedReason: reason,
+      );
+    }
+
+    if (lifecycle != null) {
+      final reason = await lifecycle.intercept();
+      if (reason != null) return denied(reason, checked: false);
+    }
+    String? changedAuthorization() {
+      if (ownsCall?.call() == false) return '本轮工具调用已结束';
+      try {
+        lifecycle?.checkAuthorization();
+      } on FormatException catch (e) {
+        return e.message;
+      }
+      return null;
+    }
+
+    if (changedAuthorization() case final reason?) return denied(reason);
     final spec = _registry.byName(toolName);
+    if (expectedRegistration != null && spec?.registration != expectedRegistration) {
+      return denied('本轮请求中的工具已移除或更改');
+    }
     if (spec == null) {
       return OxToolExecutionResult(
         callId: callId,
@@ -168,18 +197,12 @@ class OxToolExecutor {
     final deny = _registry.denyReason(toolName) ??
         agentDenyReason?.call(toolName, context);
     if (deny != null && deny.isNotEmpty) {
-      return OxToolExecutionResult(
-        callId: callId,
-        toolName: toolName,
-        ok: false,
-        error: deny,
-        deniedReason: deny,
-      );
+      return denied(deny);
     }
 
     if (spec.source == OxToolSource.mcp && (context == null || !(_mcp?.available(spec, context.agentId) ?? false))) {
       const reason = '此 Agent 没有可用的 MCP 连接';
-      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: reason, deniedReason: reason);
+      return denied(reason);
     }
 
     if ((spec.source == OxToolSource.mcp || _registry.needsConfirmation(toolName)) && !confirmed) {
@@ -191,6 +214,7 @@ class OxToolExecutor {
         error: '需要用户确认后才能执行：$toolName',
       );
     }
+    lifecycle?.permission(true);
 
     if (spec.source == OxToolSource.operit && _operit == null) {
       return OxToolExecutionResult(
@@ -202,10 +226,10 @@ class OxToolExecutor {
     }
     void checkOperitAuthorization() {
       final live = _registry.byName(toolName);
-      final reason = live?.source != OxToolSource.operit || live?.server != spec.server
+      final reason = changedAuthorization() ?? (live?.registration != spec.registration
           ? '本轮请求中的工具已移除或更改'
           : _registry.denyReason(toolName) ?? agentDenyReason?.call(toolName, context) ??
-              (!confirmed && _registry.needsConfirmation(toolName) ? '工具授权已改为需要确认' : null);
+              (!confirmed && _registry.needsConfirmation(toolName) ? '工具授权已改为需要确认' : null));
       if (reason != null) throw _ToolAuthorizationChanged(reason);
     }
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
@@ -218,6 +242,7 @@ class OxToolExecutor {
           )
         : _handlers[toolName];
     if (handler != null && spec.source != OxToolSource.mcp) {
+      lifecycle?.started();
       try {
         final out = await handler(arguments, context);
         return OxToolExecutionResult(
@@ -230,14 +255,17 @@ class OxToolExecutor {
           traceOutput: linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null,
         );
       } on _ToolAuthorizationChanged catch (e) {
+        lifecycle?.finish(success: false, error: e.reason, threw: true);
         return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false,
             error: e.reason, deniedReason: e.reason);
       } catch (e) {
+        final error = e is OxToolExecutionError ? e.message : '工具执行失败：$e';
+        lifecycle?.finish(success: false, error: error, threw: true);
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
           ok: false,
-          error: e is OxToolExecutionError ? e.message : '工具执行失败：$e',
+          error: error,
         );
       }
     }
@@ -245,12 +273,15 @@ class OxToolExecutor {
     if (spec.source != OxToolSource.mcp) {
       return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: '工具 $toolName 没有可用执行通道');
     }
+    lifecycle?.started();
     try {
       final result = await _mcp!.call(spec, arguments, context!.agentId);
       return OxToolExecutionResult(callId: callId, toolName: toolName, ok: !result.isError,
         output: result.isError ? '' : result.content, error: result.isError ? 'MCP 工具报告错误：${result.content}' : '');
     } catch (e) {
-      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: 'MCP 调用失败：$e');
+      final error = 'MCP 调用失败：$e';
+      lifecycle?.finish(success: false, error: error, threw: true);
+      return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: error);
     }
   }
 }

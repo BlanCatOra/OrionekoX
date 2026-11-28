@@ -240,7 +240,7 @@ void main() {
     final all = {
       for (final grant in reopened.forAgent('ink')) grant.family: grant,
     };
-    expect(all.keys, unorderedEquals(OxOperitPromptFamily.values));
+    expect(all.keys, unorderedEquals(OxOperitPromptFamily.values.where((family) => family.isPrompt)));
     expect(all[OxOperitPromptFamily.finalize]!.token, 'original-token');
     expect(reopened.isCurrent(old), isTrue);
     final historyGrant = all[OxOperitPromptFamily.history]!;
@@ -358,7 +358,7 @@ void main() {
     await tap(tester, inputToggle);
     expect(
       grants.forAgent('ink').map((grant) => grant.family),
-      unorderedEquals(OxOperitPromptFamily.values),
+      unorderedEquals(OxOperitPromptFamily.values.where((family) => family.isPrompt)),
     );
     await tap(tester, inputToggle);
     await tap(tester, composeToggle);

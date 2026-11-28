@@ -10,10 +10,23 @@ class _TerminalLink {
     required this.model,
     required this.cwd,
     this.nativeAdopted = false,
+    this.reconnected = false,
   });
 
   final String agent, harness, binding, bridge, native, model, cwd;
-  final bool nativeAdopted;
+  final bool nativeAdopted, reconnected;
+
+  _TerminalLink reconnect(String connection) => _TerminalLink(
+    agent: agent,
+    harness: harness,
+    binding: connection,
+    bridge: bridge,
+    native: native,
+    model: model,
+    cwd: cwd,
+    nativeAdopted: nativeAdopted,
+    reconnected: true,
+  );
 
   Map<String, dynamic> toJson() => {
     'agent': agent,
@@ -24,6 +37,7 @@ class _TerminalLink {
     'model': model,
     'cwd': cwd,
     if (nativeAdopted) 'nativeAdopted': true,
+    if (reconnected) 'reconnected': true,
   };
 
   static _TerminalLink? read(Object? raw) {
@@ -51,11 +65,20 @@ class _TerminalLink {
         model: model,
         cwd: cwd,
         nativeAdopted: raw['nativeAdopted'] == true,
+        reconnected: raw['reconnected'] == true,
       );
     }
     return null;
   }
 }
+
+typedef OxTerminalReconnectTarget = ({
+  String owner,
+  String agent,
+  String endpoint,
+  String binding,
+  bool connectionChanged,
+});
 
 extension OxChatTerminalAdoption on OxChatRuntimeController {
   OxHarnessConnectionConfig? _terminalConfig(
@@ -96,7 +119,9 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     if (config == null ||
         config.memoryBinding != link.binding ||
         config.harness != link.harness ||
-        OxHarnessTerminalPreview.ownerFor(config, link.bridge) != session.id) {
+        (link.reconnected
+            ? config.pairedDeviceToken == null
+            : OxHarnessTerminalPreview.ownerFor(config, link.bridge) != session.id)) {
       return null;
     }
     return (
@@ -107,6 +132,130 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       endpoint: config.normalizedEndpoint,
       harness: link.harness,
     );
+  }
+
+  OxTerminalReconnectTarget? terminalReconnectTarget(String owner) {
+    final session = sessions.where((row) => row.id == owner).firstOrNull;
+    final link = session?._terminalLink;
+    if (session == null || link == null || link.agent != session.agentId) return null;
+    final config = _terminalConfig(link.agent);
+    if (config == null || config.harness != link.harness) return null;
+    return (
+      owner: owner,
+      agent: link.agent,
+      endpoint: config.normalizedEndpoint,
+      binding: config.memoryBinding,
+      connectionChanged: config.memoryBinding != link.binding,
+    );
+  }
+
+  Future<void> verifyTerminalEndpoint(
+    OxTerminalReconnectTarget target,
+    OxHarnessConnectionConfig candidate, {
+    required OxHarnessCall call,
+  }) async {
+    if (target.connectionChanged || terminalReconnectTarget(target.owner) != target) {
+      throw OxHarnessException('原电脑连接已改变，请重新打开设置。');
+    }
+    await _harnessService.verifyTerminalEndpoint(
+      _terminalConfig(target.agent)!, candidate,
+      owner: target.owner, agentId: target.agent, call: call,
+    );
+    if (terminalReconnectTarget(target.owner) != target) {
+      throw OxHarnessException('原电脑连接已改变，请重新打开设置。');
+    }
+  }
+
+  Future<void> confirmTerminalConnection(
+    OxTerminalReconnectTarget target, {
+    required OxHarnessCall call,
+  }) async {
+    if (terminalReconnectTarget(target.owner) != target) {
+      throw OxHarnessException('所选连接已改变，请重新核验。');
+    }
+    if (_desktopSaving || _activeOperationToken != null || isCompacting || syncingNativeHistory) {
+      throw OxHarnessException('请在当前操作结束后核验电脑连接。');
+    }
+    final session = sessions.firstWhere((row) => row.id == target.owner);
+    final link = session._terminalLink!;
+    final config = _terminalConfig(target.agent)!;
+    final messages = _sessionMessages[target.owner];
+    if (messages == null) throw OxHarnessException('本机未找到这条电脑会话的记录。');
+    bool current() => !_disposed &&
+        identical(session._terminalLink, link) &&
+        identical(_sessionMessages[target.owner], messages) &&
+        terminalReconnectTarget(target.owner) == target;
+    _desktopSaving = true;
+    try {
+      if (!target.connectionChanged) {
+        await _harnessService.rememberTerminalHost(config,
+          owner: target.owner, agentId: target.agent, call: call,
+        );
+        if (!current()) throw OxHarnessException('所选连接已改变，请重新核验。');
+        return;
+      }
+      await _harnessService.reconnectTerminalSession(config,
+        owner: target.owner,
+        agentId: target.agent,
+        oldConnection: link.binding,
+        bridge: link.bridge,
+        native: link.native,
+        cwd: link.cwd,
+        model: link.model,
+        nativeAdopted: link.nativeAdopted,
+        completedRows: [
+          for (final row in messages)
+            if (!row.isUser && row.deliveryState == 'sent' && row.isModelHistory && row.text.trim().isNotEmpty)
+              OxHarnessHistoryRow(id: row.id, role: 'assistant', content: row.text, turn: row.turnId, finalRow: true),
+        ],
+        stillCurrent: current,
+        call: call,
+      );
+      call.throwIfCancelled();
+      if (!current()) throw OxHarnessException('所选连接已改变，请重新核验。');
+
+      String desktopKey(String binding) => '${_desktopKey((
+        owner: session.id,
+        agent: link.agent,
+        binding: binding,
+        native: link.native,
+        endpoint: target.endpoint,
+        harness: link.harness,
+      ))}/${link.bridge}';
+      final oldKey = desktopKey(link.binding), newKey = desktopKey(target.binding);
+      final oldSync = session._desktopSync, oldReceipt = session._desktopReceipt;
+      final sources = {
+        for (final row in messages)
+          if (row._desktopSource case final source? when source.owner == session.id &&
+              source.binding == link.binding && source.bridge == link.bridge)
+            row: source,
+      };
+      session._terminalLink = link.reconnect(target.binding);
+      if (oldSync == oldKey) session._desktopSync = newKey;
+      if (oldReceipt == oldKey) session._desktopReceipt = newKey;
+      for (final entry in sources.entries) {
+        final source = entry.value;
+        entry.key._desktopSource = (
+          owner: source.owner,
+          binding: target.binding,
+          bridge: source.bridge,
+          digest: source.digest,
+        );
+      }
+      if (!_persistSafely()) {
+        session._terminalLink = link;
+        session._desktopSync = oldSync;
+        session._desktopReceipt = oldReceipt;
+        for (final entry in sources.entries) {
+          entry.key._desktopSource = entry.value;
+        }
+        throw OxHarnessException('无法保存电脑连接，请重试。');
+      }
+      _sessionErrors.remove(session.id);
+    } finally {
+      _desktopSaving = false;
+      _notifySafely();
+    }
   }
 
   Future<OxHarnessTerminalPreview> previewTerminalConversation(

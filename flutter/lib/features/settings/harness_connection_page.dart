@@ -31,11 +31,13 @@ class HarnessConnectionPage extends StatefulWidget {
     this.agentId,
     this.remoteEndpointDraft,
     this.preferLocal = false,
+    this.verifyReconnection,
   });
 
   final OxAppProviders providers;
   final String? agentId;
   final bool preferLocal;
+  final Future<void> Function(OxHarnessConnectionConfig, OxHarnessCall)? verifyReconnection;
 
   /// 从设备页打开时为待配置地址，手动填写时为空串。
   final String? remoteEndpointDraft;
@@ -88,6 +90,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   String? _workspaceMessage;
   String? _listedWorkspace;
   OxHarnessCall? _pairingRequest;
+  OxHarnessCall? _reconnectionRequest;
+  String? _reconnectionToken;
   String? _modelMessage;
   List<String>? _installedBackends;
   String? _backendMessage;
@@ -156,6 +160,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     if (identical(oldWidget.providers, widget.providers) &&
         oldWidget.agentId == widget.agentId &&
         oldWidget.remoteEndpointDraft == widget.remoteEndpointDraft &&
+        oldWidget.verifyReconnection == widget.verifyReconnection &&
         oldWidget.preferLocal == widget.preferLocal) {
       return;
     }
@@ -188,15 +193,17 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _loadHostSettings(sameTarget || (remoteEndpoint == null && !_local) ? _savedAgent : null);
   }
 
-  void _loadHostSettings(OxAgentSummary? agent) {
+  void _loadHostSettings(OxAgentSummary? agent, {bool clearCredentials = false}) {
+    final credentials = clearCredentials ? null : agent;
+    _reconnectionToken = null;
     _tokenFieldKey = UniqueKey();
-    _authType = _normalizeAuthType(_local ? 'bearer' : agent?.harnessAuthType ?? 'bearer');
+    _authType = _normalizeAuthType(_local ? 'bearer' : credentials?.harnessAuthType ?? 'bearer');
     _transport = _local ? '' : agent?.harnessTransport ?? '';
     _permissionMode = agent?.harnessPermissionMode ?? '';
-    _tokenCtrl.text = _local ? '' : agent?.harnessToken ?? '';
-    _headerNameCtrl.text = _local ? '' : agent?.harnessHeaderName ?? '';
-    _customHeadersCtrl.text = _local ? '' : agent?.harnessCustomHeaders ?? '';
-    _keyPoolCtrl.text = _local ? '' : agent?.harnessKeyPool ?? '';
+    _tokenCtrl.text = _local ? '' : credentials?.harnessToken ?? '';
+    _headerNameCtrl.text = _local ? '' : credentials?.harnessHeaderName ?? '';
+    _customHeadersCtrl.text = _local ? '' : credentials?.harnessCustomHeaders ?? '';
+    _keyPoolCtrl.text = _local ? '' : credentials?.harnessKeyPool ?? '';
     _listedWorkspace = agent?.harnessCwd;
     _cwdCtrl.text = _listedWorkspace ?? '';
     _modelCtrl.text = agent?.harnessModel ?? '';
@@ -207,14 +214,24 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   void _updateCredentialTarget(String address) {
     final nextTarget = OxAppProviders.harnessCredentialTarget(address);
     if (nextTarget != _credentialTarget) {
-      _loadHostSettings(null);
+      _loadHostSettings(widget.verifyReconnection == null ? null : _savedAgent, clearCredentials: true);
       _credentialTarget = nextTarget;
     }
   }
 
+  bool get _replacingRemoteHost => widget.verifyReconnection != null &&
+      _credentialTarget != OxAppProviders.harnessCredentialTarget(_savedAgent.harnessEndpoint);
+
+  bool get _canUseRemoteDraft =>
+      !_replacingRemoteHost ||
+      (_reconnectionToken != null &&
+          _buildDraftConnectionConfig().pairedDeviceToken == _reconnectionToken);
+
   bool get _canSave =>
       !_saving &&
       !_targetUnavailable &&
+      _canUseRemoteDraft &&
+      (widget.verifyReconnection == null || (_editingHost && !_local && _credentialTarget != null)) &&
       (!_editingHost || (_available && _backendSelected &&
           (_local || !_isLocalEndpoint(_endpointCtrl.text.trim())))) &&
       (widget.remoteEndpointDraft == null ||
@@ -225,6 +242,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     _pairingFocus.dispose();
     _workspaceRequest?.cancel();
     _pairingRequest?.cancel();
+    _reconnectionRequest?.cancel();
     _backendRequest?.cancel();
     _modelRequest?.cancel();
     widget.providers.removeListener(_checkTarget);
@@ -294,6 +312,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       !_targetUnavailable &&
       _editingHost &&
       _available &&
+      _canUseRemoteDraft &&
       _backendRequest == null &&
       (_local || _credentialTarget != null);
 
@@ -406,6 +425,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _clearBackendList() {
+    _reconnectionRequest?.cancel();
     _pairingRequest?.cancel();
     _pairingRequest = null;
     _clearWorkspaceRequest();
@@ -568,6 +588,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         _endpointCtrl.text = endpoint;
       }
       _useBearerToken(receipt.token);
+      _reconnectionToken = receipt.token;
     });
     OxToast.show(context, '已配对「${receipt.name}」。保存后用于此 Agent。');
   }
@@ -591,6 +612,9 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
         await _openHostPairing(invite: invite);
         return;
       }
+      if (widget.verifyReconnection != null) {
+        throw const FormatException('请使用电脑上的一次性配对码或配对邀请。');
+      }
       final entry = parseOxHarnessConnectionCode(code);
       setState(() {
         _clearBackendList();
@@ -608,7 +632,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
   }
 
   void _testConnection() {
-    if (_targetUnavailable) return;
+    if (_targetUnavailable || !_canUseRemoteDraft) return;
     final config = _buildDraftConnectionConfig();
     final service = widget.providers.harnessService;
     if (!config.isConfigured ||
@@ -637,14 +661,24 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
 
     late OxAgentSummary saved;
     try {
+      if (_replacingRemoteHost) {
+        final call = _reconnectionRequest = OxHarnessCall();
+        await widget.verifyReconnection!(providers.resolveHarnessConfig(updated), call);
+        if (!mounted || _targetUnavailable || revision != _targetRevision) return;
+        call.throwIfCancelled();
+      }
       saved = await providers.saveHarnessConnection(original, updated);
-    } on OxHarnessException catch (error) {
+    } catch (error) {
       if (!mounted || _targetUnavailable || revision != _targetRevision) return;
       setState(() {
         _saving = false;
-        _saveErrorMessage = error.message;
+        _saveErrorMessage = error is OxHarnessException
+            ? error.message
+            : '无法核验或保存主机连接，请检查地址和网络。';
       });
       return;
+    } finally {
+      _reconnectionRequest = null;
     }
     if (!mounted || _targetUnavailable || revision != _targetRevision) return;
     _savedAgent = saved;
@@ -851,7 +885,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
       final terminal = ubuntu ? 'Ubuntu 终端' : '主机终端';
       statusDetail = arguments == null
           ? '在 CLI 中完成登录后重试。'
-          : '在${terminal}运行 ${capability.harness} $arguments';
+          : '在$terminal运行 ${capability.harness} $arguments';
       detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
@@ -967,6 +1001,8 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
               },
             ),
             SizedBox(height: sp.xs),
+            if (_replacingRemoteHost && !_canUseRemoteDraft)
+              Text('在新地址完成一次性配对后可保存。', style: t.typography.bodyMuted),
             Wrap(spacing: sp.sm, runSpacing: sp.xs, children: [
               Focus(
                 focusNode: _pairingFocus,

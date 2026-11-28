@@ -11,7 +11,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 
-OxToolCallTrace trace(String id, String output, {int duration = 0}) =>
+OxToolCallTrace trace(String id, String output, {int duration = 0, String? hook}) =>
     OxToolCallTrace.fromJson({
       'id': id,
       'toolName': 'mcp_weekday_aaaaaaaaaaaaaaaaaaaaaaaa',
@@ -20,6 +20,17 @@ OxToolCallTrace trace(String id, String output, {int duration = 0}) =>
       'outputSummary': output,
       'success': true,
       if (duration > 0) 'durationMs': duration,
+      if (hook != null) ...{
+        'callId': 'sample-$id',
+        'localOperitToolHooks': [
+          {
+            'packageId': 'com.example.lifecycle',
+            'hookId': hook,
+            'event': 'tool_call_intercept',
+            'state': 'allowed',
+          },
+        ],
+      },
     });
 
 void main() {
@@ -47,7 +58,7 @@ void main() {
         id: 'reply',
         isUser: false,
         text: '另一段回答',
-        toolChain: [trace('shared', '另一会话的数据')],
+        toolChain: [trace('first', '另一会话的数据', hook: 'other-hook')],
       ),
     );
     runtime.createSession('工作日安排', agentId: 'ox');
@@ -60,7 +71,7 @@ void main() {
         text: '周一和周二',
         turnId: 'question',
         toolChain: [
-          trace('first', '第一步完成'),
+          trace('first', '第一步完成', hook: 'selected-hook'),
           trace('second', '第二步完成', duration: 28),
         ],
       ),
@@ -97,6 +108,16 @@ void main() {
     expect(find.text('0ms'), findsNothing);
     expect(find.text('另一轮的数据'), findsNothing);
     expect(find.text('另一会话的数据'), findsNothing);
+    final hooks = find.text('工具调用回执 · 1');
+    await tester.ensureVisible(hooks);
+    await tester.pumpAndSettle();
+    await tester.tap(hooks);
+    await tester.pumpAndSettle();
+    expect(find.text('执行前拦截 · 放行'), findsOneWidget);
+    expect(find.text('com.example.lifecycle · selected-hook'), findsOneWidget);
+    expect(find.textContaining('other-hook'), findsNothing);
+    Navigator.of(tester.element(find.text('工具调用回执'))).pop();
+    await tester.pumpAndSettle();
     runtime.messagesOf(session)[1].toolChain.add(trace('third', '后续结果'));
     runtime.notifyListeners();
     await tester.pumpAndSettle();

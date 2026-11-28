@@ -5,6 +5,7 @@ The bridge runs alongside the CLI in the phone's Linux container or on a
 separate host. It exposes an authenticated HTTP/NDJSON protocol:
 
     POST   /v1/pairing/redeem            {code, name} -> independent device Bearer token
+    GET    /v1/host-identity?nonce=<hex>  proof for an independently paired device
     GET    /v1/workspaces               available working directories selected by the host operator
     GET    /v1/backends                 installed CLI identifiers from PATH
     POST   /v1/backends/<id>/models     project model catalog for {cwd}
@@ -4080,6 +4081,74 @@ def native_preview(backend, cwd, row, model, messages, *, settings=None):
     return public
 
 
+class HostContinuity:
+    def __init__(self, root):
+        self.path = root / "continuity-key.pem"
+        self.lock = threading.Lock()
+        self.modulus = ""
+
+    @staticmethod
+    def openssl(*arguments, data=b""):
+        binary = shutil.which("openssl")
+        if binary is None:
+            raise OSError("OpenSSL unavailable")
+        result = subprocess.run([binary, *map(str, arguments)], input=data, capture_output=True,
+                                check=True, timeout=5)
+        return result.stdout
+
+    def private_file(self):
+        info = self.path.lstat()
+        if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and
+                (info.st_uid != os.geteuid() or info.st_mode & 0o077)):
+            raise OSError("Host continuity key must be a private regular file")
+
+    def create_key(self):
+        pem = self.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                           "-pkeyopt", "rsa_keygen_pubexp:65537")
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".host-identity-", dir=self.path.parent)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(pem)
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.link(temp, self.path)
+            except FileExistsError:
+                pass
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def public_key(self):
+        with self.lock:
+            if self.modulus:
+                return self.modulus
+            try:
+                try:
+                    self.private_file()
+                except FileNotFoundError:
+                    self.create_key()
+                    self.private_file()
+                public = self.openssl("rsa", "-in", self.path, "-modulus", "-noout").strip().lower()
+            except (OSError, subprocess.SubprocessError):
+                return ""
+            match = re.fullmatch(rb"modulus=([89a-f][0-9a-f]{511})", public)
+            if match is not None:
+                self.modulus = match[1].decode("ascii")
+            return self.modulus
+
+    def sign(self, message):
+        if not self.public_key():
+            return ""
+        try:
+            self.private_file()
+            proof = self.openssl("dgst", "-sha256", "-sign", self.path, data=message)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return proof.hex() if len(proof) == 256 else ""
+
+
 class DevicePairing:
     """Exchange one-time codes and manage credentials in the Host's private SQLite database."""
     ttl = 300
@@ -4731,6 +4800,7 @@ class Bridge:
         self.started = time.time()
         self.token = load_token(args)
         self.device_pairing = DevicePairing(Path(args.state_dir), self.token)
+        self.continuity = HostContinuity(Path(args.state_dir))
         self.allowed_roots = [Path(p).resolve() for p in args.allow_root]
         self.permission_lock = threading.Lock()
         self.pending_permissions = {}
@@ -5521,6 +5591,15 @@ class Bridge:
         info = sess.public()
         if sess.native_adopted:
             info["native_adopted"] = True
+            try:
+                self.check_shared_session(sess)
+            except SessionOperationError:
+                pass
+            else:
+                if sess.native_ready:
+                    public_key = self.continuity.public_key()
+                    if public_key:
+                        info["continuity_public_key"] = public_key
         if sess.harness == "opencode":
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
             if sess.native_adopted:
@@ -5540,6 +5619,10 @@ class Bridge:
             except ValueError:
                 allowed_cwd = False
             ready = bool(allowed_cwd and capability.get("resume") and sess.native_ready and NATIVE_ID_RE.fullmatch(sess.native))
+            if ready:
+                public_key = self.continuity.public_key()
+                if public_key:
+                    info["continuity_public_key"] = public_key
             settings = [sess.id, sess.native, sess.harness, sess.cwd, sess.model, sess.agent,
                         sess.permission_mode, not sess.system, default_cwd, transport, interactive, ready]
             receipt = hashlib.sha256(json.dumps(settings, separators=(",", ":")).encode()).hexdigest()
@@ -6807,6 +6890,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
             return
         url = urllib.parse.urlsplit(self.path)
+        if url.path == "/v1/host-identity":
+            token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            if not self.authorized() or not self.bridge.device_pairing.authorizes(token):
+                self.send_json(401, {"ok": False, "code": "unauthorized"})
+                return
+            challenge = re.fullmatch(r"nonce=([0-9a-f]{64})", url.query)
+            if challenge is None:
+                self.send_json(400, {"ok": False, "code": "invalid_nonce"})
+                return
+            site = self.server.tailscale_site
+            if site:
+                address, port, mount = site
+                endpoint = f"https://{address}{'' if port == 443 else f':{port}'}{mount}"
+            else:
+                address, port = self.connection.getsockname()[:2]
+                endpoint = f"http://{shared_host_name(address)}{'' if port == 80 else f':{port}'}"
+            proof = self.bridge.continuity.sign(f"ox-host-continuity-v1:{challenge[1]}:{token}:{endpoint}".encode("ascii"))
+            if not proof:
+                self.send_json(503, {"ok": False, "code": "host_identity_unavailable"})
+                return
+            self.send_json(200, {"ok": True, "proof": proof})
+            return
         sync = re.fullmatch(r"/v1/sessions/(oxs_[0-9a-f]{16})/continuations", url.path)
         if sync:
             if not self.authorized():
@@ -7253,7 +7358,7 @@ class SharedHandler(Handler):
                     or not identity[0].isascii() or not identity[0].isprintable()
                     or "," in identity[0] or "Tailscale-Funnel-Request" in self.headers):
                 return self.reject_request(403, "tailscale_identity_required")
-            address, port = tailscale_site
+            address, port, _ = tailscale_site
             scheme, default_port = "https", 443
         else:
             address, port = self.server.server_address[:2]
@@ -7754,7 +7859,8 @@ class ManagedSharing:
         port = ManagedTailscaleServe.select_port(binary, choices)
         self.bridge.device_pairing.clear_sharing_challenge()
         try:
-            server = BridgeHTTPServer(("127.0.0.1", 0), self.bridge, sharing=True, tailscale_site=(name, port))
+            server = BridgeHTTPServer(("127.0.0.1", 0), self.bridge,
+                                      sharing=True, tailscale_site=(name, port, mount))
         except OSError:
             raise SessionOperationError(503, "share_bind_failed", "could not bind the Tailscale sharing listener") from None
         tailscale = ManagedTailscaleServe(binary, name, port, mount, server.server_port)

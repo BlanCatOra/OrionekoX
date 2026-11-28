@@ -19,7 +19,8 @@ import java.io.Closeable
 class OxOperitScriptRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var closed = false
-    private var cancel: (() -> Unit)? = null
+    private class ActiveCall(val requestId: String?, val cancel: () -> Unit)
+    private val activeCalls = mutableMapOf<Class<out OxOperitScriptService>, ActiveCall>()
 
     fun release() {
         if (Looper.myLooper() != main.looper) {
@@ -27,7 +28,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             return
         }
         closed = true
-        cancel?.invoke()
+        activeCalls.values.toList().forEach { it.cancel() }
     }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -40,6 +41,12 @@ class OxOperitScriptRuntime(private val context: Context) {
             compileTypeScript(call, result)
             return
         }
+        if (call.method == "cancelHook") {
+            val id = call.argument<String>("requestId")
+            if (id != null) activeCalls.values.firstOrNull { it.requestId == id }?.cancel?.invoke()
+            result.success(null)
+            return
+        }
         val action = when (call.method) {
             "run" -> OxOperitScriptService.RUN_TOOL
             "discoverFinalize" -> OxOperitScriptService.DISCOVER_FINALIZE
@@ -50,6 +57,9 @@ class OxOperitScriptRuntime(private val context: Context) {
             "runHistory" -> OxOperitScriptService.RUN_HISTORY
             "discoverInput" -> OxOperitScriptService.DISCOVER_INPUT
             "runInput" -> OxOperitScriptService.RUN_INPUT
+            "discoverToolLifecycle" -> OxOperitScriptService.DISCOVER_TOOL_LIFECYCLE
+            "runToolLifecycle" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE
+            "runToolLifecycleNotification" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION
             "discoverInputMenu" -> OxOperitInputMenu.DISCOVER
             "createInputMenu" -> OxOperitInputMenu.CREATE
             "toggleInputMenu" -> OxOperitInputMenu.TOGGLE
@@ -90,7 +100,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                 }
             }
         }
-        connect(action, result, prepareFiles) { files ->
+        connect(action, result, prepareFiles, call.argument<String>("requestId")) { files ->
             Bundle().apply {
                 putString("source", source)
                 putString("environment", environment)
@@ -130,9 +140,15 @@ class OxOperitScriptRuntime(private val context: Context) {
         action: Int,
         result: MethodChannel.Result,
         prepareFiles: (() -> CallFiles)?,
+        requestId: String? = null,
         createRequest: (CallFiles?) -> Bundle,
     ) {
         val isCompiler = action == OxOperitScriptService.COMPILE_TYPESCRIPT
+        val serviceClass = if (action == OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION) {
+            OxOperitNotificationService::class.java
+        } else {
+            OxOperitScriptService::class.java
+        }
         val failureCode = if (isCompiler) "OPERIT_COMPILE_FAILED" else "OPERIT_RUN_FAILED"
         val timeoutError = if (isCompiler) "Operit TypeScript 编译超时" else "Operit 脚本执行超时"
         val prepareError = if (isCompiler) {
@@ -145,7 +161,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             result.error(failureCode, "Operit 执行环境已关闭", null)
             return
         }
-        if (cancel != null) {
+        if (activeCalls.containsKey(serviceClass)) {
             result.error("BUSY", "另一个 Operit 工具正在运行", null)
             return
         }
@@ -158,7 +174,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             private fun finish(output: String? = null, error: String? = null, writes: String? = null) {
                 if (!active) return
                 active = false
-                cancel = null
+                activeCalls.remove(serviceClass)
                 main.removeCallbacks(timer)
                 if (bound) context.unbindService(this)
                 val stored = files
@@ -180,7 +196,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             }
 
             fun start() {
-                cancel = { finish(error = "Operit 执行环境已关闭") }
+                activeCalls[serviceClass] = ActiveCall(requestId) { finish(error = "Operit 脚本执行已停止") }
                 main.postDelayed(timer, 5_000L)
                 if (prepareFiles == null) {
                     bind()
@@ -203,7 +219,7 @@ class OxOperitScriptRuntime(private val context: Context) {
             }
 
             private fun bind() {
-                val intent = Intent(context, OxOperitScriptService::class.java)
+                val intent = Intent(context, serviceClass)
                 try {
                     bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE)
                 } catch (_: SecurityException) {

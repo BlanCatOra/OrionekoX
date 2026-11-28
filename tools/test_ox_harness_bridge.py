@@ -41,6 +41,13 @@ bridge = importlib.util.module_from_spec(spec)
 sys.modules["ox_harness_bridge"] = bridge
 spec.loader.exec_module(bridge)
 
+def valid_host_signature(key, proof, message):
+    signature = int(proof, 16)
+    modulus = int(key, 16)
+    block = "0001" + "ff" * 202 + "003031300d060960864801650304020105000420"
+    return (signature < modulus and f"{pow(signature, 65537, modulus):0512x}"
+            == block + hashlib.sha256(message).hexdigest())
+
 
 ACP_FIXTURE = r"""
 import json
@@ -472,6 +479,42 @@ class DevicePairingTest(unittest.TestCase):
 
     def redeem(self, code, name="手边的手机"):
         return self.req("POST", "/v1/pairing/redeem", {"code": code, "name": name})
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for Host identity")
+    def test_origin_proof_survives_listener_restart_and_requires_unrevoked_device(self):
+        status, original = self.redeem(self.cli("--pair-device"))
+        self.assertEqual(status, 201)
+        status, opened = self.req("POST", "/v1/sessions",
+                                  {"harness": "fake", "terminal_sync": True}, self.master)
+        self.assertEqual(status, 201)
+        route = "/v1/sessions/" + opened["session"]["session_id"]
+        self.assertEqual(self.req("POST", route + "/turns", {"text": "Reference card"}, self.master)[0], 200)
+        status, payload = self.req("GET", route, token=original["token"])
+        self.assertEqual(status, 200)
+        anchor = payload["session"]["continuity_public_key"]
+        nonce = "a" * 64
+        proof_path = "/v1/host-identity?nonce=" + nonce
+
+        def verify(token, origin):
+            result, payload = self.req("GET", proof_path, token=token)
+            self.assertEqual(result, 200)
+            message = f"ox-host-continuity-v1:{nonce}:{token}:{origin}".encode()
+            self.assertTrue(valid_host_signature(anchor, payload["proof"], message))
+
+        before = f"http://127.0.0.1:{self.port}"
+        verify(original["token"], before)
+        self.stop()
+        self.start()
+        status, paired = self.redeem(self.cli("--pair-device"))
+        self.assertEqual(status, 201)
+        self.assertNotEqual(paired["token"], original["token"])
+        after = f"http://127.0.0.1:{self.port}"
+        verify(paired["token"], after)
+        self.assertEqual(self.req("GET", proof_path, token=self.master)[0], 401)
+        self.assertEqual(self.req("GET", "/v1/host-identity?nonce=incomplete", token=paired["token"])[0], 400)
+        self.cli("--revoke-device", paired["device"]["id"])
+        self.assertEqual(self.req("GET", proof_path, token=paired["token"])[0], 401)
+        self.assertEqual(self.req("GET", route, token=original["token"])[1]["session"]["continuity_public_key"], anchor)
 
     def test_two_devices_chat_restart_revoke_and_legacy_master(self):
         endpoint = f"http://127.0.0.1:{self.port}"
@@ -1617,6 +1660,12 @@ else:
                   "Foreground": {"other": {"TCP": {"8443": {"HTTPS": True}}}}}
         fixture = self.tailscale_cli(config)
         self.start_host(fixture_bin=fixture)
+        response, opened = self.request("POST", "/v1/sessions", {"harness": "fake", "terminal_sync": True},
+                                        token=self.token)
+        self.assertEqual(response, 201)
+        route = "/v1/sessions/" + opened["session"]["session_id"]
+        self.assertEqual(self.request("POST", route + "/turns", {"text": "Reference card"}, token=self.token)[0], 200)
+        anchor = self.request("GET", route, token=self.token)[1]["session"].get("continuity_public_key")
         lan = self.share()
         self.assertEqual(self.command("share_start_tailscale", port=0, ok=False)["code"], "share_already_active")
         self.command("share_stop")
@@ -1649,7 +1698,18 @@ else:
         self.assertEqual(self.tailscale_request("POST", redeem, body)[0], 403)
         self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=self.token)[0], 401)
         self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=restricted)[0], 200)
+        nonce = "b" * 64
+        proof_path = "/v1/host-identity?nonce=" + nonce
+        if shutil.which("openssl"):
+            self.assertIsNotNone(anchor)
+            result, payload = self.tailscale_request("GET", proof_path, token=restricted)
+            self.assertEqual(result, 200)
+            message = f"ox-host-continuity-v1:{nonce}:{restricted}:{endpoint}".encode()
+            self.assertTrue(valid_host_signature(anchor, payload["proof"], message))
+            self.assertFalse(valid_host_signature(anchor, payload["proof"], message + b"/another-mount"))
+        self.assertEqual(self.tailscale_request("GET", proof_path, token=restricted, login=None)[0], 403)
         self.command("device_revoke", deviceId=device)
+        self.assertEqual(self.tailscale_request("GET", proof_path, token=restricted)[0], 401)
         self.assertEqual(self.tailscale_request("GET", "/v1/workspaces", token=restricted)[0], 401)
         self.command("share_stop")
         self.await_serve_cleanup()

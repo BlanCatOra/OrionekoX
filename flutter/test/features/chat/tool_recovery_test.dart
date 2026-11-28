@@ -260,7 +260,7 @@ void main() {
       expect(find.text('重新配对设备'), findsNothing);
       expect(find.text('重新配对 NAS'), findsNothing);
       expect(find.text('在终端排查'), findsNothing);
-      expect(find.text('终端 ↗'), findsNothing);
+      expect(find.byTooltip('打开终端'), findsNothing);
     }
     await show(
       call(

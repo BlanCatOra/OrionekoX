@@ -157,4 +157,39 @@ class OxOperitPromptFinalizeTest {
             }
         }
     }
+
+    @Test fun toolLifecycleFindsAndRunsItsRegisteredQuickJsCallback() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                var stage = "tool_call_intercept"
+                val lifecycleSource = """
+                    const blocked = require('./hooks');
+                    exports.registerToolPkg = () => {
+                      ToolPkg.registerPromptHistoryHook({id:'history',function:() => null});
+                      ToolPkg.registerToolLifecycleHook({id:'sample',function: async e => {
+                        await Promise.resolve();
+                        if (e.event !== e.eventName || e.pluginId !== 'sample' ||
+                            e.eventPayload.parameters.text !== 'block-demo') throw Error('event');
+                        if (e.eventName === 'tool_call_intercept') return {action:'block',reason:blocked};
+                      }});
+                    };
+                """.trimIndent()
+                engine.function("__oxReadModule") { args ->
+                    if (args.firstOrNull() == "dist/hooks.js") "module.exports = '示例阻止';" else null
+                }
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") {
+                    """{"event":"$stage","eventName":"$stage","hookId":"sample","pluginId":"sample","eventPayload":{"parameters":{"text":"block-demo"}}}"""
+                }
+                val hook = OxOperitPromptHook.TOOL_LIFECYCLE
+                assertEquals("""["sample"]""", engine.evaluate<String>(hook.script(entry, lifecycleSource, true)))
+                val run = hook.script(entry, lifecycleSource, false)
+                assertEquals("""{"action":"block","reason":"示例阻止"}""", engine.evaluate<String>(run))
+                stage = "tool_execution_finished"
+                assertEquals("null", engine.evaluate<String>(run))
+            }
+        }
+    }
 }

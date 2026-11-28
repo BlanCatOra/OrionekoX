@@ -4,4 +4,5 @@
     <string name="ox_display_agent_active">Agent 正在操作 %1$s</string>
     <string name="ox_display_take_over">我来接管</string>
     <string name="ox_display_stop">结束副屏</string>
+    <string name="ox_display_open_preview">回到手机副屏</string>
 </resources>

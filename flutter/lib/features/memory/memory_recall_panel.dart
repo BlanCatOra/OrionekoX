@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
+import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
@@ -43,12 +45,17 @@ class MemoryRecallPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final result = recall.result;
+    final comparison = result?.comparison;
     final query = recall.query;
     final hits = result?.hits ?? const <OxMemoryFtsHit>[];
-    final titles = hits.isEmpty
-        ? const <String, String>{}
-        : chatTitles?.call(agent) ?? const <String, String>{};
-    final canOpen = onOpenMatch != null || onOpenSource != null || openConversationHit != null;
+    final titles =
+        hits.isNotEmpty || (comparison?.bgeCandidates.isNotEmpty ?? false)
+        ? chatTitles?.call(agent) ?? const <String, String>{}
+        : const <String, String>{};
+    final canOpen =
+        onOpenMatch != null ||
+        onOpenSource != null ||
+        openConversationHit != null;
 
     if (hits.isNotEmpty && recall.returnOffset > 0) {
       final offset = recall.returnOffset;
@@ -95,6 +102,31 @@ class MemoryRecallPanel extends StatelessWidget {
       } on OxMemoryStorageException catch (error) {
         OxToast.show(context, error.message);
       }
+    }
+
+    Future<void> showComparison(OxMemoryRecallComparison comparison) async {
+      if (result == null) return;
+      final selected = await OxSheet.show<OxMemoryFtsHit>(
+        context,
+        title: 'BGE 与关键词对照',
+        child: ListenableBuilder(
+          listenable: Listenable.merge([recall, input]),
+          builder: (sheet, _) {
+            if (result != recall.result || input.text.trim() != query) {
+              return Text('查询结果已更新，请重新打开对照。', style: t.typography.bodyMuted);
+            }
+            return _RecallComparison(
+              comparison: comparison,
+              documents: result.documents,
+              bgeProblem: result.bgeProblem,
+              query: query,
+              titles: titles,
+              onOpen: canOpen ? (hit) => Navigator.of(sheet).pop(hit) : null,
+            );
+          },
+        ),
+      );
+      if (selected != null && context.mounted) open(selected);
     }
 
     return Column(
@@ -148,34 +180,152 @@ class MemoryRecallPanel extends StatelessWidget {
             style: t.typography.bodyMuted,
           ),
           SizedBox(height: t.spacing.sm),
+          if (comparison != null) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OxButton(
+                label: '查看检索对照',
+                icon: Icons.compare_arrows_rounded,
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: () => showComparison(comparison),
+              ),
+            ),
+            SizedBox(height: t.spacing.sm),
+          ],
           if (hits.isEmpty)
             Text('未命中相关记忆', style: t.typography.body)
           else
-            OxCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  for (var i = 0; i < hits.length; i++)
-                    OxListTile(
-                      title: hits[i].snippet,
-                      matchQuery: query,
-                      subtitle: [
-                        if (hits[i].recallPaused) memoryRecallPausedLabel,
-                        if (hits[i].sourceSession.isNotEmpty)
-                          memorySourceLabel(hits[i].sourceSession, titles),
-                        hits[i].layer,
-                        hits[i].matchLabel,
-                        if (!hits[i].isLiteral) hits[i].scoreLabel,
-                      ].join(' · '),
-                      showDivider: i < hits.length - 1,
-                      showChevron: canOpen,
-                      onTap: canOpen ? () => open(hits[i]) : null,
-                    ),
-                ],
-              ),
+            _RecallHitList(
+              hits: hits,
+              query: query,
+              titles: titles,
+              onOpen: canOpen ? open : null,
             ),
         ],
       ],
     );
   }
+}
+
+class _RecallComparison extends StatelessWidget {
+  const _RecallComparison({
+    required this.comparison,
+    required this.documents,
+    required this.bgeProblem,
+    required this.query,
+    required this.titles,
+    required this.onOpen,
+  });
+
+  final OxMemoryRecallComparison comparison;
+  final int documents;
+  final String? bgeProblem;
+  final String query;
+  final Map<String, String> titles;
+  final ValueChanged<OxMemoryFtsHit>? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    const threshold = OxBgePackage.minSimilarity;
+    final candidates = comparison.bgeCandidates;
+    final passing = candidates
+        .where((hit) => hit.similarity! >= threshold)
+        .length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '共检索 $documents 条记忆，每组最多显示 ${comparison.limit} 条',
+          style: t.typography.bodyMuted,
+        ),
+        SizedBox(height: t.spacing.md),
+        Text(
+          '关键词 · ${comparison.keywords.length} 条',
+          style: t.typography.cardTitle,
+        ),
+        SizedBox(height: t.spacing.sm),
+        if (comparison.keywords.isEmpty)
+          Text('未找到关键词匹配。', style: t.typography.bodyMuted)
+        else
+          _RecallHitList(
+            hits: comparison.keywords,
+            query: query,
+            titles: titles,
+            onOpen: onOpen,
+          ),
+        SizedBox(height: t.spacing.md),
+        Text('BGE 语义候选', style: t.typography.cardTitle),
+        SizedBox(height: t.spacing.sm),
+        if (bgeProblem case final problem?)
+          Text('BGE 不可用。$problem', style: t.typography.bodyMuted)
+        else if (candidates.isEmpty)
+          Text('没有可比较的向量。', style: t.typography.bodyMuted)
+        else ...[
+          Text(
+            '${candidates.length} 条候选中有 $passing 条达到召回阈值 ${threshold.toStringAsFixed(2)}',
+            style: t.typography.bodyMuted,
+          ),
+          SizedBox(height: t.spacing.sm),
+          _RecallHitList(
+            hits: candidates,
+            query: query,
+            titles: titles,
+            onOpen: onOpen,
+            threshold: threshold,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _RecallHitList extends StatelessWidget {
+  const _RecallHitList({
+    required this.hits,
+    required this.query,
+    required this.titles,
+    required this.onOpen,
+    this.threshold,
+  });
+
+  final List<OxMemoryFtsHit> hits;
+  final String query;
+  final Map<String, String> titles;
+  final ValueChanged<OxMemoryFtsHit>? onOpen;
+  final double? threshold;
+
+  @override
+  Widget build(BuildContext context) => OxCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      children: [
+        for (final (index, hit) in hits.indexed)
+          OxListTile(
+            title: hit.snippet,
+            matchQuery: query,
+            subtitle: [
+              if (hit.recallPaused) memoryRecallPausedLabel,
+              if (hit.sourceSession.isNotEmpty)
+                memorySourceLabel(hit.sourceSession, titles),
+              hit.layer,
+              if ((threshold, hit.similarity) case (
+                final cutoff?,
+                final score?,
+              )) ...[
+                '余弦相似度 ${score.toStringAsFixed(4)}',
+                if (score < cutoff) '低于召回阈值',
+              ] else ...[
+                hit.matchLabel,
+                if (!hit.isLiteral) hit.scoreLabel,
+              ],
+            ].join(' · '),
+            showDivider: index < hits.length - 1,
+            showChevron: onOpen != null,
+            onTap: onOpen == null ? null : () => onOpen!(hit),
+          ),
+      ],
+    ),
+  );
 }

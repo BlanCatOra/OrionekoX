@@ -120,6 +120,17 @@ class OxHarnessService {
     if (settings.receipt != record.terminalReceipt || settings.info.cwd != cwd) {
       throw OxHarnessException('电脑上的原会话绑定已改变。');
     }
+    final entry = await _findNativeSession(config, cwd: cwd, native: native, call: call);
+    final preview = await previewNativeSession(config, entry, cwd: cwd, agentId: agentId, call: call);
+    return (preview: preview, record: record);
+  }
+
+  Future<OxNativeSessionEntry> _findNativeSession(
+    OxHarnessConnectionConfig config, {
+    required String cwd,
+    required String native,
+    required OxHarnessCall call,
+  }) async {
     var cursor = '';
     final seenCursors = <String>{};
     final deadline = Stopwatch()..start();
@@ -131,10 +142,7 @@ class OxHarnessService {
       final page = await listNativeSessions(config, cwd: cwd, cursor: cursor, call: call);
       if (page.cwd != cwd) throw OxHarnessException('电脑返回了另一个工作目录的会话列表。');
       final entry = page.entries.where((row) => row.id == native).firstOrNull;
-      if (entry != null) {
-        final preview = await previewNativeSession(config, entry, cwd: cwd, agentId: agentId, call: call);
-        return (preview: preview, record: record);
-      }
+      if (entry != null) return entry;
       cursor = page.nextCursor;
     } while (cursor.isNotEmpty);
     throw OxHarnessException('这个工作目录中已找不到原先接入的 CLI 会话。');
@@ -430,7 +438,7 @@ class OxHarnessService {
       OxHarnessTerminalSettings? terminal;
       if (OxHarnessTerminalPreview.isTerminalOwner(owner)) {
         if (!record.hasTerminalSettings(config, record.terminalAgent)) throw OxHarnessException('电脑会话绑定已改变。');
-        terminal = await _transport.readTerminalSettings(config, bridge, call: call);
+        terminal = await _transport.readBoundSettings(config, record, call: call);
         if (record.terminalReceipt != terminal.receipt) throw OxHarnessException('电脑会话设置已改变。');
       }
       final page = await _transport.readContinuationPage(
@@ -538,7 +546,9 @@ class OxHarnessService {
       throw OxHarnessException('目标对话或所选 Agent 已改变，请重新预览。');
     }
     final fresh = await previewTerminalSession(config, preview.bridge, agentId: agentId, call: call);
-    if (fresh.settings.receipt != preview.settings.receipt || fresh.nativeSession != preview.nativeSession) {
+    if (fresh.settings.receipt != preview.settings.receipt ||
+        fresh.settings.info.continuityKey != preview.settings.info.continuityKey ||
+        fresh.nativeSession != preview.nativeSession) {
       throw OxHarnessException('原生会话或电脑设置已改变，请重新预览。');
     }
     final before = preview.page, now = fresh.page;
@@ -554,6 +564,100 @@ class OxHarnessService {
     await _sessions.bindTerminal(config, fresh, stillEmpty: current);
     call?.throwIfCancelled();
     return fresh.page;
+  }
+
+  Future<void> rememberTerminalHost(
+    OxHarnessConnectionConfig config, {
+    required String owner,
+    required String agentId,
+    required OxHarnessCall call,
+  }) async {
+    final record = await _sessions.read(owner, config);
+    if (!record.hasTerminalSettings(config, agentId)) {
+      throw OxHarnessException('请先恢复接入时的主机连接。');
+    }
+    if (record.terminalHostKey.isNotEmpty && record.terminalCredentials.isNotEmpty) return;
+    final settings = await _transport.readBoundSettings(config, record, call: call);
+    call.throwIfCancelled();
+    await _sessions.rememberTerminalHost(owner, config, agentId: agentId, settings: settings);
+  }
+
+  Future<void> verifyTerminalEndpoint(
+    OxHarnessConnectionConfig source,
+    OxHarnessConnectionConfig candidate, {
+    required String owner,
+    required String agentId,
+    required OxHarnessCall call,
+  }) async {
+    final record = await _sessions.read(owner, source);
+    if (candidate.harness != source.harness || !record.hasTerminalSettings(source, agentId)) {
+      throw OxHarnessException('请沿用原电脑会话的 CLI 和 Agent。');
+    }
+    await _transport.verifyTerminalHost(candidate, record.requireReconnectionHost(candidate), call: call);
+  }
+
+  Future<void> reconnectTerminalSession(
+    OxHarnessConnectionConfig config, {
+    required String owner,
+    required String agentId,
+    required String oldConnection,
+    required String bridge,
+    required String native,
+    required String cwd,
+    required String model,
+    required bool nativeAdopted,
+    required List<OxHarnessHistoryRow> completedRows,
+    required bool Function() stillCurrent,
+    required OxHarnessCall call,
+  }) async {
+    try {
+      await _sessions.reconnectTerminal(config,
+        owner: owner,
+        agentId: agentId,
+        oldConnection: oldConnection,
+        bridge: bridge,
+        native: native,
+        nativeAdopted: nativeAdopted,
+        completedRows: completedRows,
+        stillCurrent: () => !call.isCancelled && stillCurrent(),
+        verify: (previous) async {
+          await _transport.verifyTerminalHost(config, previous.requireReconnectionHost(config), call: call);
+          call.throwIfCancelled();
+          if (!stillCurrent()) throw OxHarnessException('所选连接已改变，请重新核验。');
+          final settings = await _transport.readBoundSettings(
+            config, previous, call: call, endpointVerified: true,
+          );
+          final info = settings.info;
+          if (settings.receipt != previous.terminalReceipt ||
+              info.sessionId != bridge ||
+              info.nativeSession != native ||
+              info.cwd != cwd ||
+              info.model != model ||
+              info.nativeAdopted != nativeAdopted) {
+            throw OxHarnessException('新地址未确认原项目和原生会话。');
+          }
+          if (info.terminalSettings?['busy'] == true) {
+            throw OxHarnessException('电脑仍在处理原会话，请在本轮结束后接续。');
+          }
+          if (nativeAdopted) {
+            if (config.cwd.trim().isNotEmpty && config.cwd.trim() != cwd) {
+              throw OxHarnessException('所选 Agent 的工作目录与原会话不同。');
+            }
+            await _findNativeSession(config, cwd: cwd, native: native, call: call);
+          }
+        },
+      );
+    } on FormatException {
+      throw OxHarnessException('主机返回的身份或会话记录无效。');
+    } on TypeError {
+      throw OxHarnessException('主机返回的身份或会话字段无效。');
+    } on HandshakeException {
+      throw OxHarnessException('无法建立 HTTPS 连接，请核对主机地址和证书。');
+    } on TimeoutException {
+      throw OxHarnessException('核验电脑会话超时，请重试。');
+    } on IOException {
+      throw OxHarnessException('无法核验电脑会话，请检查主机连接。');
+    }
   }
 
   /// 发起一轮请求。

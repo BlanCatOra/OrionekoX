@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
@@ -27,12 +28,14 @@ class OxOperitPromptModule {
 
 class OxOperitPromptCancellation {
   OxOperitLinuxTrial? _worker;
+  void Function()? _cancelNative;
   bool _cancelled = false;
   bool get cancelled => _cancelled;
 
   void cancel() {
     _cancelled = true;
     _worker?.cancel();
+    _cancelNative?.call();
   }
 }
 
@@ -45,18 +48,21 @@ class OxOperitPromptRunner {
   final OxOperitPackageStore store;
   final OxOperitLinuxTrial Function() _linuxWorker;
   static const _channel = MethodChannel('orionekox/operit_script');
+  static int _nextRequestId = 0;
 
   Future<List<OxOperitPromptHookId>> discover(
-    OxInstalledOperitPackage installed,
-  ) async {
+    OxInstalledOperitPackage installed, {
+    bool prompt = true,
+  }) async {
     final module = await open(installed);
     if (module == null) return const [];
     final hooks = <OxOperitPromptHookId>[];
     for (final family in OxOperitPromptFamily.values) {
+      if (family.isPrompt != prompt) continue;
       final value = await _invoke(family.discoverMethod, module, const {});
       if (value is! List ||
           value.any((item) => item is! String || item.trim().isEmpty)) {
-        throw const FormatException('工具包返回了无效的预处理清单');
+        throw const FormatException('工具包返回了无效的回调清单');
       }
       hooks.addAll([
         for (final id in value.cast<String>().toSet().toList()..sort())
@@ -120,8 +126,9 @@ class OxOperitPromptRunner {
     required OxOperitPromptFamily family,
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
+    bool notification = false,
   }) => _invoke(
-    family.runMethod,
+    notification ? 'runToolLifecycleNotification' : family.runMethod,
     module,
     event,
     checkCurrent: checkCurrent,
@@ -135,16 +142,16 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
   }) async {
-    if (cancellation?.cancelled == true) {
-      throw const FormatException('预处理试跑已取消。');
-    }
-    ensureCurrent(module);
-    if (defaultTargetPlatform == TargetPlatform.linux) {
-      void validate() {
-        checkCurrent?.call();
-        ensureCurrent(module);
+    void validate() {
+      if (cancellation?.cancelled == true) {
+        throw const FormatException('Operit 回调已取消。');
       }
+      checkCurrent?.call();
+      ensureCurrent(module);
+    }
 
+    validate();
+    if (defaultTargetPlatform == TargetPlatform.linux) {
       final reader = OxOperitToolPackageReader();
       final worker = _linuxWorker();
       cancellation?._worker = worker;
@@ -172,6 +179,14 @@ class OxOperitPromptRunner {
         cancellation?._worker = null;
       }
     }
+    final id = cancellation == null ? null : 'hook-${_nextRequestId++}';
+    if (id != null) {
+      cancellation!._cancelNative = () => unawaited(
+        _channel
+            .invokeMethod<void>('cancelHook', {'requestId': id})
+            .catchError((Object _) {}),
+      );
+    }
     try {
       final json = await _channel.invokeMethod<String>(method, {
         'source': module.source,
@@ -179,14 +194,17 @@ class OxOperitPromptRunner {
         'archive': module.archive,
         'environment': jsonEncode(module.environment),
         'arguments': jsonEncode(event),
+        'requestId': ?id,
       });
-      ensureCurrent(module);
+      validate();
       if (json == null) throw const FormatException('工具包没有返回结果');
       return jsonDecode(json);
     } on PlatformException catch (e) {
       throw FormatException(e.message ?? '工具包运行失败');
     } on MissingPluginException {
       throw const FormatException('此设备缺少 Operit 运行环境');
+    } finally {
+      cancellation?._cancelNative = null;
     }
   }
 }

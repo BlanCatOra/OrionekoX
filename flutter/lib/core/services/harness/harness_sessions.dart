@@ -33,11 +33,26 @@ class OxHarnessConversation {
 
   bool nativeAdopted = false;
   String terminalAgent = '', terminalConnection = '', terminalReceipt = '';
+  String terminalHostKey = '';
+  Set<String> terminalCredentials = {}, retiredTerminalInputs = {};
+  bool terminalReconnected = false;
 
   bool hasTerminalSettings(OxHarnessConnectionConfig config, String? agentId) =>
       terminalReceipt.isNotEmpty && terminalAgent.isNotEmpty && terminalAgent == agentId &&
       terminalConnection == config.memoryBinding && nativeSession.isNotEmpty && bridge.isNotEmpty &&
-      owner == OxHarnessTerminalPreview.ownerFor(config, bridge);
+      (terminalReconnected && terminalHostKey.isNotEmpty ||
+          owner == OxHarnessTerminalPreview.ownerFor(config, bridge));
+
+  String requireReconnectionHost(OxHarnessConnectionConfig config) {
+    if (terminalHostKey.isEmpty || terminalCredentials.isEmpty) {
+      throw OxHarnessException('此会话尚未记录原电脑身份。请恢复原连接并核验身份后再换地址。');
+    }
+    final token = config.pairedDeviceToken;
+    if (token == null || terminalCredentials.contains(OxHarnessDigest.sha256Hex(token))) {
+      throw OxHarnessException('请在新地址使用电脑上的一次性配对码。');
+    }
+    return terminalHostKey;
+  }
 
   /// 已发送 system 提示的摘要，用于判断是否需要补发上下文更新。
   String systemHash = '';
@@ -71,7 +86,15 @@ class OxHarnessConversation {
         'native': nativeSession,
         if (nativeAdopted) 'native_adopted': true,
         if (terminalReceipt.isNotEmpty)
-          'terminal_settings': {'agent': terminalAgent, 'connection': terminalConnection, 'receipt': terminalReceipt},
+          'terminal_settings': {
+            'agent': terminalAgent,
+            'connection': terminalConnection,
+            'receipt': terminalReceipt,
+            if (terminalHostKey.isNotEmpty) 'host_key': terminalHostKey,
+            if (terminalCredentials.isNotEmpty) 'credentials': terminalCredentials.toList(),
+            if (terminalReconnected) 'reconnected': true,
+            if (retiredTerminalInputs.isNotEmpty) 'retired_inputs': retiredTerminalInputs.toList(),
+          },
         if (continuationAfter > 0)
           'continuation': {'bridge': bridge, 'native': nativeSession, 'after': continuationAfter},
         'system': systemHash,
@@ -108,6 +131,16 @@ class OxHarnessConversation {
       conversation.terminalAgent = terminal['agent'] as String;
       conversation.terminalConnection = terminal['connection'] as String;
       conversation.terminalReceipt = terminal['receipt'] as String;
+      if (terminal['host_key'] case final String key when isOxHarnessHostPublicKey(key)) {
+        conversation.terminalHostKey = key;
+      }
+      if (terminal['credentials'] case final List credentials) {
+        conversation.terminalCredentials = credentials.whereType<String>().where(_digestPattern.hasMatch).toSet();
+      }
+      conversation.terminalReconnected = terminal['reconnected'] == true;
+      if (terminal['retired_inputs'] case final List retired) {
+        conversation.retiredTerminalInputs = retired.whereType<String>().toSet();
+      }
     }
     final cursor = data['continuation'];
     if (cursor != null) {
@@ -184,30 +217,7 @@ class OxHarnessConversation {
       throw OxHarnessException('当前 Harness 输入不在持久历史中');
     }
 
-    final staged = pending;
-    if (staged != null) {
-      final stagedUser = staged['user']?.toString() ?? '';
-      final stagedGenerated = staged['generated']?.toString() ?? '';
-      for (final row in rows) {
-        if (row.role != 'assistant' || !row.finalRow) continue;
-        if (row.turn != stagedUser) continue;
-        if (stagedGenerated.isEmpty || stagedGenerated != row.digest) continue;
-        final stagedRows = staged['rows'];
-        acknowledged = <String, String>{
-          if (stagedRows is Map)
-            for (final entry in stagedRows.entries)
-              entry.key.toString(): entry.value?.toString() ?? '',
-          row.id: row.digest,
-        };
-        systemHash = staged['system']?.toString() ?? '';
-        final stagedMemory = staged['memory'];
-        if (stagedMemory is List) {
-          acknowledgedMemory.addAll(stagedMemory.whereType<String>());
-        }
-        pending = null;
-        break;
-      }
-    }
+    _settlePending(rows);
 
     // 正文先于游标落盘。重启后用来源摘要补回确认信息，后续编辑仍会触发新会话。
     if (bridge.isNotEmpty) {
@@ -244,7 +254,7 @@ class OxHarnessConversation {
       }
       final previousRows = pending?['rows'];
       if (acknowledged.containsKey(userId) || (previousRows is Map && previousRows.containsKey(userId)) ||
-          pendingUser == userId || userRow.continuationBridge.isNotEmpty) {
+          pendingUser == userId || retiredTerminalInputs.contains(userId) || userRow.continuationBridge.isNotEmpty) {
         throw OxHarnessException('这条输入已经交给电脑会话。请发送新的消息。');
       }
       inputRows = [userId];
@@ -344,6 +354,32 @@ class OxHarnessConversation {
       if (memoryReceipt != null) 'memory_receipt': memoryReceipt.toJson(),
     };
     return prompt;
+  }
+
+  void _settlePending(Iterable<OxHarnessHistoryRow> rows) {
+    final staged = pending;
+    final generated = staged?['generated'];
+    if (staged == null || generated is! String || generated.isEmpty) return;
+    for (final row in rows) {
+      if (row.role != 'assistant' || !row.finalRow ||
+          row.turn != staged['user']?.toString() || row.digest != generated) {
+        continue;
+      }
+      final stagedRows = staged['rows'];
+      acknowledged = <String, String>{
+        if (stagedRows is Map)
+          for (final entry in stagedRows.entries)
+            entry.key.toString(): entry.value?.toString() ?? '',
+        row.id: row.digest,
+      };
+      systemHash = staged['system']?.toString() ?? '';
+      final stagedMemory = staged['memory'];
+      if (stagedMemory is List) {
+        acknowledgedMemory.addAll(stagedMemory.whereType<String>());
+      }
+      pending = null;
+      return;
+    }
   }
 
   bool _memoryRevoked(OxHarnessMemorySnapshot memory) =>
@@ -570,12 +606,18 @@ class OxHarnessSessions {
     String owner,
     OxHarnessConnectionConfig config,
     Future<T> Function(OxHarnessConversation conversation) action,
+  ) => _withBinding(owner, config.binding, action);
+
+  Future<T> _withBinding<T>(
+    String owner,
+    String binding,
+    Future<T> Function(OxHarnessConversation conversation) action,
   ) {
     final store = _store;
     final file = store is OxHarnessFileConversationStore
-        ? store._fileFor(owner, config.binding)
+        ? store._fileFor(owner, binding)
         : null;
-    return _locked(file, '$owner\u0000${config.binding}', () async => action(await store.read(owner, config.binding)));
+    return _locked(file, '$owner\u0000$binding', () async => action(await store.read(owner, binding)));
   }
 
   Future<T> _locked<T>(File? file, String key, Future<T> Function() action) {
@@ -624,6 +666,26 @@ class OxHarnessSessions {
     }));
   }
 
+  Future<T> _withTerminalOwner<T>(String owner, String binding, Future<T> Function() action) {
+    final store = _store;
+    final lock = store is OxHarnessFileConversationStore
+        ? File('${store._fileFor(owner, binding).parent.path}/terminal-owner')
+        : null;
+    return _locked(lock, 'terminal-owner:$owner', action);
+  }
+
+  static Set<String> _credentialDigests(OxHarnessConnectionConfig config) => {
+    for (final value in [
+      config.token,
+      ...config.keyPool,
+      for (final header in config.authHeaders().entries)
+        header.key.toLowerCase() == 'authorization'
+            ? header.value.replaceFirst(RegExp(r'^Bearer ', caseSensitive: false), '')
+            : header.value,
+    ])
+      if (value.trim().isNotEmpty) OxHarnessDigest.sha256Hex(value.trim()),
+  };
+
   Future<void> bindTerminal(OxHarnessConnectionConfig config, OxHarnessTerminalPreview preview, {
     required bool Function() stillEmpty,
   }) {
@@ -636,10 +698,7 @@ class OxHarnessSessions {
   }) {
     final info = settings.info, store = _store;
     final owner = OxHarnessTerminalPreview.ownerFor(config, info.sessionId);
-    final lock = store is OxHarnessFileConversationStore
-        ? File('${store._fileFor(owner, config.binding).parent.path}/terminal-owner')
-        : null;
-    return _locked(lock, 'terminal-owner:$owner', () => _withRecord(owner, config, (record) async {
+    return _withTerminalOwner(owner, config.binding, () => _withRecord(owner, config, (record) async {
       await for (final candidate in store.terminalCandidates(owner, info.sessionId)) {
         if (candidate.owner != owner && candidate.bridge == info.sessionId &&
             candidate.nativeSession == info.nativeSession) {
@@ -668,7 +727,9 @@ class OxHarnessSessions {
         ..acknowledged = Map.of(rows)
         ..terminalAgent = agentId
         ..terminalConnection = config.memoryBinding
-        ..terminalReceipt = settings.receipt;
+        ..terminalReceipt = settings.receipt
+        ..terminalHostKey = info.continuityKey
+        ..terminalCredentials = _credentialDigests(config);
       await store.write(bound);
       if (!stillEmpty()) {
         await store.write(record);
@@ -676,6 +737,99 @@ class OxHarnessSessions {
       }
     }));
   }
+
+  Future<void> rememberTerminalHost(
+    String owner,
+    OxHarnessConnectionConfig config, {
+    required String agentId,
+    required OxHarnessTerminalSettings settings,
+  }) => _withRecord(owner, config, (record) async {
+    final info = settings.info;
+    if (!record.hasTerminalSettings(config, agentId) ||
+        record.bridge != info.sessionId ||
+        record.nativeSession != info.nativeSession ||
+        record.nativeAdopted != info.nativeAdopted ||
+        record.terminalReceipt != settings.receipt) {
+      throw OxHarnessException('原电脑会话的绑定已改变。');
+    }
+    if (info.continuityKey.isEmpty) {
+      throw OxHarnessException('请更新原电脑上的 Ox Host 后再记录身份。');
+    }
+    if (record.terminalHostKey == info.continuityKey && record.terminalCredentials.isNotEmpty) return;
+    if (record.terminalHostKey.isNotEmpty && record.terminalHostKey != info.continuityKey) {
+      throw OxHarnessException('当前地址的 Host 身份与原电脑不同。');
+    }
+    record.terminalHostKey = info.continuityKey;
+    record.terminalCredentials = _credentialDigests(config);
+    await _store.write(record);
+  });
+
+  Future<void> reconnectTerminal(
+    OxHarnessConnectionConfig config, {
+    required String owner,
+    required String agentId,
+    required String oldConnection,
+    required String bridge,
+    required String native,
+    required bool nativeAdopted,
+    required List<OxHarnessHistoryRow> completedRows,
+    required Future<void> Function(OxHarnessConversation) verify,
+    required bool Function() stillCurrent,
+  }) => _withTerminalOwner(owner, config.binding, () async {
+    final (active, key) = _terminalActivity(owner);
+    if (!stillCurrent() || active.containsKey(key)) {
+      throw OxHarnessException('请等待电脑会话当前操作结束后重试。');
+    }
+    String? priorBinding;
+    await for (final candidate in _store.terminalCandidates(owner, bridge)) {
+      if (candidate.owner == owner && candidate.terminalConnection == oldConnection) {
+        if (priorBinding != null) throw OxHarnessException('本机保存了多份原电脑会话绑定。');
+        priorBinding = candidate.binding;
+      }
+    }
+    if (priorBinding == null || priorBinding == config.binding) {
+      throw OxHarnessException('找不到可更换地址的原电脑会话绑定。');
+    }
+    await _withBinding(owner, priorBinding, (previous) async {
+      if (previous.terminalAgent != agentId ||
+          previous.terminalConnection != oldConnection ||
+          previous.bridge != bridge ||
+          previous.nativeSession != native ||
+          previous.nativeAdopted != nativeAdopted) {
+        throw OxHarnessException('本机保存的电脑会话已改变。');
+      }
+      if (!stillCurrent()) throw OxHarnessException('所选连接已改变，请重新核验。');
+      await verify(previous);
+      await _withRecord(owner, config, (target) async {
+        if (!stillCurrent() || active.containsKey(key)) {
+          throw OxHarnessException('所选连接或电脑会话已改变，请重新核验。');
+        }
+        previous._settlePending(completedRows);
+        final next = OxHarnessConversation(owner: owner, binding: config.binding)
+          ..bridge = previous.bridge
+          ..nativeSession = previous.nativeSession
+          ..nativeAdopted = previous.nativeAdopted
+          ..continuationAfter = previous.continuationAfter
+          ..acknowledged = Map.of(previous.acknowledged)
+          ..terminalAgent = agentId
+          ..terminalConnection = config.memoryBinding
+          ..terminalReceipt = previous.terminalReceipt
+          ..terminalHostKey = previous.terminalHostKey
+          ..terminalCredentials = _credentialDigests(config)
+          ..terminalReconnected = true
+          ..retiredTerminalInputs = {
+            ...previous.retiredTerminalInputs,
+            if (previous.pendingUser.isNotEmpty) previous.pendingUser,
+          };
+        final targetJson = jsonEncode(target.toJson());
+        final same = targetJson == jsonEncode(next.toJson());
+        if (!same && targetJson != jsonEncode(OxHarnessConversation(owner: owner, binding: config.binding).toJson())) {
+          throw OxHarnessException('该地址上的本机绑定已有记录。请重新配对。');
+        }
+        if (!same) await _store.write(next);
+      });
+    });
+  });
 
   /// 读取游标。
   Future<OxHarnessConversation> read(

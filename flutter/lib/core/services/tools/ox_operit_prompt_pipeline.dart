@@ -57,7 +57,7 @@ class OxOperitPromptPipeline {
     OxOperitPromptCancellation? cancellation,
   }) {
     final enabled = _applicableGrants(
-      grants.forAgent(agentId),
+      grants.forAgent(agentId, prompt: true),
       separateCurrentInput &&
           (chatHistory ?? messages).lastOrNull?['role'] == 'user',
     );
@@ -92,7 +92,10 @@ class OxOperitPromptPipeline {
     bool current() => !cancellation.cancelled && ownsPreview();
     if (!current()) throw const FormatException('预处理试跑已取消。');
     runner.store.currentInstallation(installed);
-    final enabled = grants.forInstallation(agentId, installed);
+    final enabled = grants
+        .forInstallation(agentId, installed)
+        .where((grant) => grant.family.isPrompt)
+        .toList();
     if (enabled.isEmpty) {
       throw const FormatException('请先为所选 Agent 授权此工具包的预处理项。');
     }

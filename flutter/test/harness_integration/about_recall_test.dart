@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/settings/ox_app_version.dart';
@@ -115,6 +116,27 @@ void main() {
       await pumpMemoryRecall(tester);
       expect(find.textContaining('命中'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('未安装 BGE 时，对照仍显示当前 Agent 的关键词匹配和原因', (tester) async {
+      providers.setEmbeddingModel(OxBgePackage.model);
+      providers.memoryStore.upsert(
+        OxMemoryRecord(
+          id: 'note',
+          agentId: providers.currentAgentId,
+          layer: OxMemoryLayer.l2,
+          content: '轮渡从东码头出发。',
+        ),
+      );
+      await pump(tester, RecallTestPage(providers: providers));
+      await tester.enterText(find.byType(TextField).first, '码头');
+      await pumpMemoryRecall(tester);
+      await tester.tap(find.text('查看检索对照'));
+      await tester.pumpAndSettle();
+      expect(find.text('BGE 与关键词对照'), findsOneWidget);
+      expect(find.text('关键词 · 1 条'), findsOneWidget);
+      expect(find.textContaining('BGE 不可用。'), findsOneWidget);
+      expect(find.textContaining('低于召回阈值'), findsNothing);
     });
   });
 }

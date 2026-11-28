@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data' show BytesBuilder, Uint8List;
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'harness_attachment.dart';
 import 'harness_connection_code.dart';
@@ -573,7 +576,9 @@ class OxHarnessTransport {
           info.nativeSession != nativeSession) {
         throw OxHarnessException('原电脑会话已失效或后端不匹配，请核对会话。');
       }
-      if (terminal != null && OxHarnessTerminalSettings.fromSession(config, info).receipt != terminal.receipt) {
+      if (terminal != null &&
+          (OxHarnessTerminalSettings.fromSession(config, info).receipt != terminal.receipt ||
+              info.continuityKey != terminal.info.continuityKey)) {
         throw OxHarnessException('电脑会话的设置已改变，请重新预览。');
       }
       if (config.usesDesktop) localProjectDirectory = info.cwd;
@@ -644,12 +649,86 @@ class OxHarnessTransport {
   }
 
   Future<OxHarnessTerminalSettings> readBoundSettings(
-    OxHarnessConnectionConfig config, OxHarnessConversation record, {OxHarnessCall? call}
+    OxHarnessConnectionConfig config,
+    OxHarnessConversation record, {
+    OxHarnessCall? call,
+    bool endpointVerified = false,
+  }
   ) async {
-    if (!record.nativeAdopted) return readTerminalSettings(config, record.bridge, call: call);
+    if (record.terminalReconnected && !endpointVerified) {
+      await verifyTerminalHost(config, record.terminalHostKey, call: call ?? OxHarnessCall());
+    }
     final info = await readSession(config, record.bridge, call: call, verifyContinuation: true);
-    if (info == null) throw OxHarnessException('原 CLI 会话不存在（HTTP 404）。');
-    return OxHarnessTerminalSettings.fromNative(config, info);
+    if (info == null) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
+    if (record.terminalHostKey.isNotEmpty &&
+        info.continuityKey != record.terminalHostKey) {
+      throw OxHarnessException('当前地址未通过原电脑的身份验证。');
+    }
+    return record.nativeAdopted
+        ? OxHarnessTerminalSettings.fromNative(config, info)
+        : OxHarnessTerminalSettings.fromSession(config, info);
+  }
+
+  Future<void> verifyTerminalHost(
+    OxHarnessConnectionConfig config,
+    String expectedKey, {
+    required OxHarnessCall call,
+  }) async {
+    final token = config.pairedDeviceToken;
+    if (token == null) {
+      throw OxHarnessException('请在新地址使用电脑上的一次性配对码。');
+    }
+    final uri = parseOxRemoteHarnessEndpoint(config.normalizedEndpoint);
+    final address = uri == null ? null : InternetAddress.tryParse(uri.host);
+    if (uri == null ||
+        (uri.scheme != 'https' &&
+            (address == null || !(address.isLoopback || isOxPrivateHarnessAddress(address))))) {
+      throw OxHarnessException('请选择可信局域网 IP 或有效的 HTTPS 地址。');
+    }
+    final random = Random.secure();
+    final nonce = List.generate(32, (_) => random.nextInt(256))
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final endpoint = '${uri.origin}${uri.path}';
+    final message = 'ox-host-continuity-v1:$nonce:$token:$endpoint';
+    final client = HttpClient()..connectionTimeout = connectTimeout;
+    try {
+      final response = await _open(
+        client, config, '/v1/host-identity?nonce=$nonce', 'GET', healthReadTimeout,
+        call: call, followRedirects: false,
+      );
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw OxHarnessException('新地址拒绝此设备凭据。请重新配对。');
+      }
+      if (response.statusCode != 200) {
+        throw OxHarnessException('新地址无法核验电脑身份（HTTP ${response.statusCode}）。');
+      }
+      final raw = await _readAll(response, healthReadTimeout, call: call, maxBytes: 1024, strict: true);
+      call.throwIfCancelled();
+      if (jsonDecode(raw) case {'ok': true, 'proof': final String proof}
+          when _verifiesHostSignature(expectedKey, proof, message)) {
+        return;
+      }
+      throw OxHarnessException('新地址的 Host 身份与原电脑不同。');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static bool _verifiesHostSignature(String key, String proof, String message) {
+    if (!isOxHarnessHostPublicKey(key) ||
+        proof.length != 512 ||
+        !RegExp(r'^[a-f0-9]{512}$').hasMatch(proof)) {
+      return false;
+    }
+    final modulus = BigInt.parse(key, radix: 16);
+    final signature = BigInt.parse(proof, radix: 16);
+    if (signature >= modulus) return false;
+    // EMSA-PKCS1-v1_5 encoding for SHA-256, RFC 8017 §9.2.
+    final digestInfo = '3031300d060960864801650304020105000420'
+        '${sha256.convert(utf8.encode(message))}';
+    final encoded = '0001${'ff' * 202}00$digestInfo';
+    final verified = signature.modPow(BigInt.from(65537), modulus);
+    return verified.toRadixString(16).padLeft(512, '0') == encoded;
   }
 
   OxHarnessSessionInfo _sessionReceipt(

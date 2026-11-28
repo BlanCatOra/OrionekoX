@@ -417,7 +417,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             text: result.description,
           ),
         );
-        OxToast.show(context, '索引已同步（共 ${result.documents} 条记录）');
+        final problem = result.bgeProblem;
+        OxToast.show(
+          context,
+          problem == null
+              ? '索引已同步（共 ${result.documents} 条记录）'
+              : 'BGE 索引未同步。$problem',
+        );
       }
     } on OxMemoryStorageException catch (error) {
       if (mounted && current()) OxToast.show(context, error.message);

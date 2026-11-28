@@ -109,6 +109,7 @@ internal class OxSecondaryDisplayBridge(
                 "start" -> start(call, result)
                 "setOwner" -> setOwner(call, result)
                 "rotate" -> rotate(call, result)
+                "openMonitor" -> openMonitor(call, result)
                 "capture", "tap", "swipe", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
                 "stop" -> stop(call, result)
                 "takePendingPreview" -> {
@@ -259,6 +260,7 @@ internal class OxSecondaryDisplayBridge(
             "message" to message,
             "textInputAvailable" to (state == "ready" && message == null &&
                 (session?.textInputAvailable ?: connection?.textInputAvailable ?: false)),
+            "monitorAvailable" to (session != null && OxSecondaryDisplayMonitorActivity.supported(context)),
             "session" to session?.describe(),
         )
     }
@@ -371,6 +373,73 @@ internal class OxSecondaryDisplayBridge(
             throw ownerChanged()
         }
         changeOwner(session, actor, result)
+    }
+
+    private fun openMonitor(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireSession(call)
+        session.requireStableGeometry()
+        if (!OxSecondaryDisplayMonitorActivity.supported(context)) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.UNSUPPORTED, "当前设备不支持画中画。")
+        }
+        val source = object : OxSecondaryDisplayMonitorActivity.Source {
+            override val sessionId = session.id
+
+            override fun capture(deliver: (OxSecondaryDisplayMonitorActivity.Picture?) -> Unit) =
+                captureMonitor(session, deliver)
+
+            override fun takeOver(epoch: Long): Boolean {
+                val current = monitorPicture(session) ?: return false
+                if (session.resizing || current.control.agentId == null || current.control.epoch != epoch) {
+                    return false
+                }
+                changeOwner(session, null)
+                return true
+            }
+        }
+        source.capture { frame ->
+            if (frame?.jpeg == null) {
+                result.error("not_ready", "副屏画面还未就绪。", null)
+                return@capture
+            }
+            OxSecondaryDisplayMonitorActivity.open(context, source, frame) { opened ->
+                if (opened) result.success(null)
+                else result.error("monitor_unavailable", "系统未打开画中画。请检查应用的画中画权限。", null)
+            }
+        }
+    }
+
+    private fun monitorPicture(session: Session): OxSecondaryDisplayMonitorActivity.Picture? {
+        if (active !== session || !hasPermission() ||
+            runCatching { requireSecondaryDisplayUnlocked(context) }.isFailure
+        ) return null
+        return OxSecondaryDisplayMonitorActivity.Picture(session.width, session.height, session.control)
+    }
+
+    private fun captureMonitor(session: Session, deliver: (OxSecondaryDisplayMonitorActivity.Picture?) -> Unit) {
+        val before = monitorPicture(session) ?: return deliver(null)
+        if (session.resizing) return deliver(before)
+        actions.execute {
+            val sampled = runCatching {
+                fun verify() {
+                    if (active !== session || !hasPermission()) throw expired()
+                    requireSecondaryDisplayUnlocked(context)
+                    session.requireStableGeometry()
+                    if (session.control != before.control) throw ownerChanged()
+                }
+                verify()
+                if (!session.service.isLive(session.id)) throw expired()
+                session.capture(waitForInputFrame = false, checkCurrent = ::verify)
+            }
+            main.post {
+                val current = monitorPicture(session)
+                deliver(when {
+                    current == null -> null
+                    session.resizing || current != before -> current
+                    sampled.isFailure -> null
+                    else -> current.copy(jpeg = sampled.getOrNull())
+                })
+            }
+        }
     }
 
     private fun rotate(call: MethodCall, result: MethodChannel.Result) {

@@ -28,7 +28,7 @@ class OxPhoneDisplayPage extends StatefulWidget {
   State<OxPhoneDisplayPage> createState() => _OxPhoneDisplayPageState();
 }
 
-enum _DisplayAction { connect, start, handoff, takeover, rotate, stop }
+enum _DisplayAction { connect, start, handoff, takeover, rotate, monitor, stop }
 
 class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     with WidgetsBindingObserver {
@@ -385,6 +385,12 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     );
   }
 
+  Future<void> _openMonitor(OxPhoneDisplaySession session) =>
+      _runAction(_DisplayAction.monitor, () async {
+        await _service.openMonitor(session.id);
+        return _service.status();
+      });
+
   Future<void> _stop(OxPhoneDisplaySession session) =>
       _runAction(_DisplayAction.stop, () async {
         await _service.stop(session.id);
@@ -482,18 +488,29 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     final session = _status?.session;
     final canTouchPreview = session != null && _canTouch(session);
     final rotationLabel = session?.landscape == true ? '切换为竖屏' : '切换为横屏';
+    final actions = [
+      if (session != null && _status?.monitorAvailable == true)
+        OxIconButton(
+          icon: Icons.picture_in_picture_alt_outlined,
+          semanticLabel: '在小窗查看副屏',
+          tooltip: '在小窗查看副屏',
+          onPressed: _action == null && _statusProblem == null
+              ? () => unawaited(_openMonitor(session))
+              : null,
+        ),
+      if (session != null && session.owner == OxPhoneDisplayOwner.user)
+        OxIconButton(
+          icon: Icons.screen_rotation_outlined,
+          semanticLabel: rotationLabel,
+          tooltip: rotationLabel,
+          onPressed: canTouchPreview ? () => unawaited(_rotate(session)) : null,
+        ),
+    ];
     return OxPageScaffold(
       title: '手机副屏',
-      trailing: session != null && session.owner == OxPhoneDisplayOwner.user
-          ? OxIconButton(
-              icon: Icons.screen_rotation_outlined,
-              semanticLabel: rotationLabel,
-              tooltip: rotationLabel,
-              onPressed: canTouchPreview
-                  ? () => unawaited(_rotate(session))
-                  : null,
-            )
-          : null,
+      trailing: actions.isEmpty
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: actions),
       children: [
         if (_actionProblem case final problem?) ...[
           OxStatusBanner(
@@ -569,7 +586,10 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           ),
           OxCollapsible(
             expanded:
-                (canTouchPreview || _action == _DisplayAction.rotate) &&
+                (canTouchPreview ||
+                    _action == _DisplayAction.rotate ||
+                    (_action == _DisplayAction.monitor &&
+                        session.owner == OxPhoneDisplayOwner.user)) &&
                 _status?.textInputAvailable == true,
             child: Padding(
               padding: EdgeInsets.only(top: spacing.md),

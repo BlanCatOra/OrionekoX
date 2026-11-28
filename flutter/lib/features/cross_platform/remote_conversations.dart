@@ -4,6 +4,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'remote_gui_handoff_sheet.dart';
 import 'remote_watch_sheet.dart';
 import 'terminal_conversation_sheet.dart';
+import 'terminal_reconnect_sheet.dart';
 
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -69,6 +70,19 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     }
   }
 
+  Future<void> _reconnectTerminal(
+    OxAppProviders providers,
+    OxChatRuntimeController runtime,
+    OxChatSessionMeta session,
+  ) async {
+    final connected = await showTerminalReconnect(context, providers, runtime, session);
+    if (!mounted || connected != true || ModalRoute.isCurrentOf(context) == false ||
+        widget.runtime != runtime || !runtime.sessions.contains(session)) {
+      return;
+    }
+    widget.onOpenSession?.call(session.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final runtime = widget.runtime;
@@ -79,7 +93,7 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
     );
     if (runtime == null) return empty;
     return ListenableBuilder(
-      listenable: runtime,
+      listenable: Listenable.merge([runtime, widget.providers]),
       builder: (context, child) {
         final conversations = runtime.remoteConversations;
         final shown = {
@@ -145,6 +159,16 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
                   trailing: const OxBadge(label: '已接入', tone: OxBadgeTone.neutral),
                   showChevron: widget.onOpenSession != null,
                   onTap: widget.onOpenSession == null ? null : () => widget.onOpenSession!(entry.session.id),
+                ),
+              if (providers != null && runtime.terminalReconnectTarget(entry.session.id) != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: OxButton(
+                    label: '更换电脑连接',
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => _reconnectTerminal(providers, runtime, entry.session),
+                  ),
                 ),
               SizedBox(height: tokens.spacing.sm),
             ],

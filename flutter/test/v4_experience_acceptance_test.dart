@@ -183,7 +183,7 @@ void main() {
         matching: find.byType(Scrollable),
       );
       await tester.scrollUntilVisible(
-        find.text('终端 ↗'),
+        find.byTooltip('打开终端'),
         220,
         scrollable: scrollableFinder.first,
       );
@@ -196,12 +196,11 @@ void main() {
       scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
       await tester.pumpAndSettle();
       final offsetBefore = scrollState.position.pixels;
-      final originalCard = find.text('终端 ↗');
+      final originalCard = find.byTooltip('打开终端');
       final cardTop = tester.getTopLeft(originalCard).dy;
       expect(offsetBefore, greaterThan(50));
 
-      // 点击工具卡上的「终端 ↗」进入全黑终端页
-      await tester.tap(find.text('终端 ↗'));
+      await tester.tap(originalCard);
       await tester.pumpAndSettle();
 
       expect(router.activeSubEntry?.subRoute, OxSubRouteId.terminal);

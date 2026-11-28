@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -368,6 +369,7 @@ class OxToolCallCard extends StatelessWidget {
     final c = t.colors;
     final sp = t.spacing;
     final motion = OxMotionScope.of(context);
+    final animate = !motion.isReduced && TickerMode.valuesOf(context).enabled;
     final highContrast = MediaQuery.highContrastOf(context);
     final contrastInk = highContrast ? c.contentPrimary : c.contentSecondary;
 
@@ -445,14 +447,12 @@ class OxToolCallCard extends StatelessWidget {
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (!expanded &&
-                  pendingTool.argsSummary.trim().isNotEmpty &&
+              if (pendingTool.argsSummary.trim().isNotEmpty &&
                   pendingTool.argsSummary.trim() != '{}') ...[
-                Text(
-                  pendingTool.argsSummary,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.mono.copyWith(color: contrastInk),
+                _PayloadWell(
+                  key: ValueKey(('approval', pendingTool.id)),
+                  label: '输入参数',
+                  content: pendingTool.argsSummary,
                 ),
                 SizedBox(height: sp.xs),
               ],
@@ -518,6 +518,9 @@ class OxToolCallCard extends StatelessWidget {
                       child: InkWell(
                         borderRadius: t.radius.controlBorderRadius,
                         onTap: toggle,
+                        splashFactory: motion.isReduced
+                            ? NoSplash.splashFactory
+                            : null,
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
                             minHeight: t.components.rowMinHeight,
@@ -554,9 +557,17 @@ class OxToolCallCard extends StatelessWidget {
                                         spacing: sp.sm,
                                         runSpacing: sp.xxs,
                                         children: [
-                                          Text(label, style: metaStyle),
+                                          OxInlineTextMorph(
+                                            text: label,
+                                            style: metaStyle,
+                                            animated: animate,
+                                          ),
                                           if (progress != null)
-                                            Text(progress, style: metaStyle),
+                                            OxInlineTextMorph(
+                                              text: progress,
+                                              style: metaStyle,
+                                              animated: animate,
+                                            ),
                                           if (durationLabel != null)
                                             Text(
                                               durationLabel,
@@ -587,11 +598,11 @@ class OxToolCallCard extends StatelessWidget {
                   ),
                 ),
                 if (canOpenTerminal)
-                  OxButton(
-                    label: '终端 ↗',
+                  OxIconButton(
+                    icon: Icons.terminal_rounded,
                     semanticLabel: '打开终端',
-                    tone: OxButtonTone.tintedCapsule,
-                    size: OxButtonSize.compact,
+                    tooltip: '打开终端',
+                    tone: OxIconButtonTone.tinted,
                     onPressed: onOpenTerminal,
                   ),
               ],
@@ -682,7 +693,6 @@ class OxToolCallCard extends StatelessWidget {
       ),
     );
 
-    final animate = !motion.isReduced && TickerMode.valuesOf(context).enabled;
     return TweenAnimationBuilder<double>(
       tween: Tween(
         begin: running && animate && !waitingApproval ? 0 : 1,
@@ -807,7 +817,7 @@ class OxToolCallCard extends StatelessWidget {
                         ],
                       ),
                     OxCollapsible(
-                      expanded: args.trim().isNotEmpty,
+                      expanded: !awaitingApproval && args.trim().isNotEmpty,
                       child: Padding(
                         padding: EdgeInsets.only(top: sp.xs),
                         child: _PayloadWell(label: '输入参数', content: args),
@@ -841,6 +851,7 @@ class OxToolCallCard extends StatelessWidget {
 
 class _PayloadWell extends StatefulWidget {
   const _PayloadWell({
+    super.key,
     required this.label,
     required this.content,
     this.isError = false,

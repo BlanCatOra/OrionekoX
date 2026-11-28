@@ -423,6 +423,16 @@ class OxHarnessConnectionConfig {
     ]),
   );
 
+  String? get pairedDeviceToken =>
+      !usesManagedHost &&
+          authType == 'bearer' &&
+          keyPool.isEmpty &&
+          customHeaders.isEmpty &&
+          token.length == 48 &&
+          RegExp(r'^oxdt_[A-Za-z0-9_-]{43}$').hasMatch(token)
+      ? token
+      : null;
+
   /// 是否配置了 compact 模板。
   bool get hasCompactCommand => compactCommand.trim().isNotEmpty;
 
@@ -599,6 +609,11 @@ class OxHarnessHealthResult {
 }
 
 /// 桥接会话。
+final _hostPublicKey = RegExp(r'^[89a-f][0-9a-f]{510}[13579bdf]$');
+
+bool isOxHarnessHostPublicKey(String key) =>
+    key.length == 512 && _hostPublicKey.hasMatch(key);
+
 class OxHarnessSessionInfo {
   const OxHarnessSessionInfo({
     required this.sessionId,
@@ -613,6 +628,7 @@ class OxHarnessSessionInfo {
     this.transport = '',
     this.interactivePermissions,
     this.terminalSettings,
+    this.continuityKey = '',
   });
 
   /// 桥接侧会话标识，形如 `oxs_<16位十六进制>`。
@@ -631,6 +647,7 @@ class OxHarnessSessionInfo {
   final String transport;
   final bool? interactivePermissions;
   final Map<String, dynamic>? terminalSettings;
+  final String continuityKey;
 
   factory OxHarnessSessionInfo.fromJson(Map<String, dynamic> json) {
     return OxHarnessSessionInfo(
@@ -648,6 +665,10 @@ class OxHarnessSessionInfo {
       terminalSettings: json['terminal_settings'] is Map
           ? Map<String, dynamic>.from(json['terminal_settings'] as Map)
           : null,
+      continuityKey: switch (json['continuity_public_key']) {
+        final String key when isOxHarnessHostPublicKey(key) => key,
+        _ => '',
+      },
     );
   }
 }

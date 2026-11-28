@@ -15,7 +15,8 @@ enum OxOperitPromptFamily {
   finalize('发送前处理', 'discoverFinalize', 'runFinalize', [
     'before_finalize_prompt',
     'before_send_to_model',
-  ]);
+  ]),
+  toolLifecycle('工具调用生命周期', 'discoverToolLifecycle', 'runToolLifecycle', []);
 
   const OxOperitPromptFamily(
     this.label,
@@ -26,6 +27,7 @@ enum OxOperitPromptFamily {
 
   final String label, discoverMethod, runMethod;
   final List<String> stages;
+  bool get isPrompt => this != toolLifecycle;
 }
 
 typedef OxOperitPromptHookId = ({OxOperitPromptFamily family, String id});

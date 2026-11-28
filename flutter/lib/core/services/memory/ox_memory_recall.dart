@@ -28,10 +28,30 @@ class OxMemoryRecallJob {
 }
 
 class OxMemoryRecallResult {
-  const OxMemoryRecallResult(this.hits, this.description, this.documents);
+  const OxMemoryRecallResult(
+    this.hits,
+    this.description,
+    this.documents, {
+    this.comparison,
+    this.bgeProblem,
+  });
   final List<OxMemoryFtsHit> hits;
   final String description;
   final int documents;
+  final OxMemoryRecallComparison? comparison;
+  final String? bgeProblem;
+}
+
+class OxMemoryRecallComparison {
+  const OxMemoryRecallComparison({
+    required this.keywords,
+    required this.bgeCandidates,
+    required this.limit,
+  });
+
+  final List<OxMemoryFtsHit> keywords;
+  final List<OxMemoryFtsHit> bgeCandidates;
+  final int limit;
 }
 
 typedef _Row = ({
@@ -66,6 +86,7 @@ class _Request {
     this.sessionSummaries,
     this.rebuild,
     this.literalFallback,
+    this.compareBge,
     this.purpose,
     this.recordDigests,
     this.verifiedVersions,
@@ -77,7 +98,7 @@ class _Request {
   final bool expectFile;
   final List<_Row> fallback;
   final List<_Row> sessionSummaries;
-  final bool rebuild, literalFallback;
+  final bool rebuild, literalFallback, compareBge;
   final OxMemoryRecallPurpose purpose;
   final Map<(String, String), String>? recordDigests;
   final Map<(String, String), OxMemoryVersion> verifiedVersions;
@@ -105,6 +126,7 @@ class OxMemoryRecall {
     Iterable<OxMemoryRecord> sessionSummaries = const [],
     bool rebuild = false,
     bool literalFallback = false,
+    bool compareBge = false,
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
     Map<(String, String), String>? recordDigests,
@@ -137,6 +159,7 @@ class OxMemoryRecall {
         ],
         rebuild,
         literalFallback,
+        compareBge,
         purpose,
         recordDigests,
         verifiedVersions,
@@ -376,21 +399,49 @@ class _RecallIndex {
       }
     }
 
-    final usingBge = r.model == OxBgePackage.model && r.path != null;
-    void addLiteralMatches() {
-      if (!r.literalFallback || lexical.length >= r.limit) return;
-      final keys = {for (final hit in lexical) (hit.id, hit.layer)};
+    List<OxMemoryFtsHit> keywordHits() {
+      if (!r.literalFallback || lexical.length >= r.limit) return lexical;
+      final hits = [...lexical];
+      final keys = {for (final hit in hits) (hit.id, hit.layer)};
       for (final hit in literalMatches()) {
-        if (keys.add((hit.id, hit.layer))) lexical.add(hit);
-        if (lexical.length >= r.limit) break;
+        if (keys.add((hit.id, hit.layer))) hits.add(hit);
+        if (hits.length >= r.limit) break;
       }
+      return hits;
     }
 
-    OxMemoryRecallResult finish(List<OxMemoryFtsHit> hits, String description) =>
-        OxMemoryRecallResult(hits, description, rows.length);
+    late final keywords = keywordHits();
+    final compareBge =
+        r.compareBge &&
+        !forModel &&
+        r.model == OxBgePackage.model &&
+        r.query.isNotEmpty &&
+        r.limit > 0;
+    OxMemoryRecallResult finish(
+      List<OxMemoryFtsHit> hits,
+      String description, {
+      List<OxMemoryFtsHit> bgeCandidates = const [],
+      String? bgeProblem,
+    }) => OxMemoryRecallResult(
+      hits,
+      description,
+      rows.length,
+      bgeProblem: bgeProblem,
+      comparison: compareBge
+          ? OxMemoryRecallComparison(
+              keywords: keywords,
+              bgeCandidates: bgeCandidates,
+              limit: r.limit,
+            )
+          : null,
+    );
 
-    if (usingBge) {
-      final directory = File(r.path!).parent.path;
+    if (r.model == OxBgePackage.model) {
+      OxMemoryRecallResult fallback(String problem) =>
+          finish(keywords, '全文检索 · $problem', bgeProblem: problem);
+      final path = r.path;
+      if (path == null) return fallback('所选向量模型不可用');
+      final directory = File(path).parent.path;
       try {
         final ranked = await _neural.search(
           package: OxBgePackage('$directory/recall'),
@@ -426,34 +477,42 @@ class _RecallIndex {
                matches.first.similarity - matches[1].similarity >= OxBgePackage.toolMinGap);
           candidates = confident ? matches.take(1) : const [];
         }
-        for (final match in candidates) {
-          if (hits.length >= r.limit || match.similarity < OxBgePackage.minSimilarity) break;
+        OxMemoryFtsHit neuralHit(({int row, double similarity}) match) {
           final row = allRows[match.row];
-          add(
-            OxMemoryFtsHit(
-              id: row.id,
-              layer: row.layer.key,
-              sourceSession: row.source,
-              snippet: String.fromCharCodes(row.content.runes.take(160)),
-              rank: -match.similarity,
-              similarity: match.similarity,
-              recallPaused: row.recallPaused,
-            ),
+          return OxMemoryFtsHit(
+            id: row.id,
+            layer: row.layer.key,
+            sourceSession: row.source,
+            snippet: String.fromCharCodes(row.content.runes.take(160)),
+            rank: -match.similarity,
+            similarity: match.similarity,
+            recallPaused: row.recallPaused,
           );
         }
+
+        for (final match in candidates) {
+          if (hits.length >= r.limit ||
+              match.similarity < OxBgePackage.minSimilarity) {
+            break;
+          }
+          add(neuralHit(match));
+        }
         for (final hit in lexical) { add(hit); }
-        return finish(hits, 'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维');
+        return finish(
+          hits,
+          'SQLite 全文检索与 BGE 中文神经向量 · CPU · 512 维',
+          bgeCandidates: compareBge
+              ? matches.take(r.limit).map(neuralHit).toList()
+              : const [],
+        );
       } on FormatException catch (e) {
-        addLiteralMatches();
-        return finish(lexical, '全文检索 · ${e.message}');
+        return fallback(e.message);
       } on OxMemoryStorageException {
         rethrow;
       } on Object {
-        addLiteralMatches();
-        return finish(lexical, '全文检索 · ONNX 运行或索引读取失败，请校验模型并重建索引');
+        return fallback('ONNX 运行或索引读取失败，请校验模型并重建索引');
       }
     }
-    addLiteralMatches();
     final space = _space;
     if (space == null) {
       final description = switch (r.model) {
@@ -463,18 +522,18 @@ class _RecallIndex {
         OxLocalLsa.model => '全文检索 · 当前语料没有可训练的词项',
         _ => '全文检索 · 所选向量模型不可用',
       };
-      return finish(lexical, description);
+      return finish(keywords, description);
     }
     final description = '全文检索与本地 LSA · ${space.rank} 个有效维度';
     if (r.query.isEmpty || r.limit <= 0) {
-      return finish(lexical, description);
+      return finish(keywords, description);
     }
     final neighbors = space.nearest(r.query);
     if (neighbors == null) {
-      return finish(lexical, '全文检索 · 查询词不在当前向量词表中');
+      return finish(keywords, '全文检索 · 查询词不在当前向量词表中');
     }
-    final keys = {for (final hit in lexical) (hit.id, hit.layer)};
-    final hits = [...lexical];
+    final keys = {for (final hit in keywords) (hit.id, hit.layer)};
+    final hits = [...keywords];
     for (final match in neighbors) {
       if (hits.length >= r.limit) break;
       final row = rows[match.row];

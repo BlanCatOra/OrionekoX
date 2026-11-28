@@ -102,6 +102,7 @@ class OxPhoneDisplayStatus {
     this.session,
     this.message,
     this.textInputAvailable = false,
+    this.monitorAvailable = false,
   });
 
   final bool supported;
@@ -109,6 +110,7 @@ class OxPhoneDisplayStatus {
   final OxPhoneDisplaySession? session;
   final String? message;
   final bool textInputAvailable;
+  final bool monitorAvailable;
 
   factory OxPhoneDisplayStatus._fromPlatform(Object? value) {
     if (value case {
@@ -124,6 +126,7 @@ class OxPhoneDisplayStatus {
             : OxPhoneDisplaySession._fromPlatform(session),
         message: value['message'] as String?,
         textInputAvailable: value['textInputAvailable'] == true,
+        monitorAvailable: value['monitorAvailable'] == true,
       );
     }
     throw const FormatException('副屏连接状态格式无效。');
@@ -180,6 +183,11 @@ class OxPhoneDisplayService {
   }) => _readStatus(
     'rotate',
     _sessionArguments(sessionId, null, controlEpoch: controlEpoch),
+  );
+
+  Future<void> openMonitor(String sessionId) => channel.invokeMethod<void>(
+    'openMonitor',
+    _sessionArguments(sessionId, null),
   );
 
   void setPreviewRequestHandler(void Function()? onRequest) {

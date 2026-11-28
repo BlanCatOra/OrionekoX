@@ -22,9 +22,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
         if (notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
         val takeOver = command(TAKE_OVER, sessionId, epoch)
         val stop = command(STOP, sessionId, epoch)
-        val open = Intent(context, MainActivity::class.java).setAction(OPEN)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(SESSION, sessionId)
+        val open = previewIntent(context, sessionId)
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.ox_display_title))
@@ -72,6 +70,11 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
         const val STOP = "$PREFIX.STOP"
         const val SESSION = "$PREFIX.SESSION"
         const val EPOCH = "$PREFIX.EPOCH"
+
+        fun previewIntent(context: Context, sessionId: String) =
+            Intent(context, MainActivity::class.java).setAction(OPEN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(SESSION, sessionId)
 
         fun actionFilter() = IntentFilter().apply {
             addAction(TAKE_OVER)

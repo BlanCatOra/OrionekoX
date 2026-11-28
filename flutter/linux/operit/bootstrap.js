@@ -74,6 +74,7 @@
   if (!isTool) {
     const isMenu = operation.endsWith('-input-menu');
     const registration = isMenu ? 'registerInputMenuTogglePlugin'
+      : operation.endsWith('-tool-lifecycle') ? 'registerToolLifecycleHook'
       : operation.endsWith('-compose') ? 'registerSystemPromptComposeHook'
       : operation.endsWith('-history') ? 'registerPromptHistoryHook'
       : operation.endsWith('-input') ? 'registerPromptInputHook'

@@ -17,17 +17,19 @@ Future<void> showOperitPromptSettings(
   OxAppProviders providers,
   OxInstalledOperitPackage installed, {
   required bool Function() isCurrentPage,
+  bool toolLifecycle = false,
 }) async {
   final pipeline = providers.operitPromptPipeline;
   if (pipeline == null) return;
   await OxSheet.show<void>(
     context,
-    title: '对话预处理',
+    title: toolLifecycle ? '工具调用生命周期' : '对话预处理',
     child: _PromptSettings(
       providers: providers,
       installed: installed,
       pipeline: pipeline,
       isCurrentPage: isCurrentPage,
+      toolLifecycle: toolLifecycle,
     ),
   );
 }
@@ -38,11 +40,13 @@ class _PromptSettings extends StatefulWidget {
     required this.installed,
     required this.pipeline,
     required this.isCurrentPage,
+    required this.toolLifecycle,
   });
   final OxAppProviders providers;
   final OxInstalledOperitPackage installed;
   final OxOperitPromptPipeline pipeline;
   final bool Function() isCurrentPage;
+  final bool toolLifecycle;
 
   @override
   State<_PromptSettings> createState() => _PromptSettingsState();
@@ -107,7 +111,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
             agent,
             widget.installed,
           ))
-            g.hook: g,
+            if (g.family.isPrompt != widget.toolLifecycle) g.hook: g,
       };
     } on Exception {
       _saved = const {};
@@ -125,14 +129,17 @@ class _PromptSettingsState extends State<_PromptSettings> {
       _readGrants();
     });
     try {
-      final hooks = await widget.pipeline.runner.discover(widget.installed);
+      final hooks = await widget.pipeline.runner.discover(
+        widget.installed,
+        prompt: !widget.toolLifecycle,
+      );
       if (!mounted) return;
       widget.pipeline.runner.store.currentInstallation(widget.installed);
       setState(() => _hooks = hooks);
     } on FormatException catch (e) {
       if (mounted) setState(() => _discoveryError = e.message);
     } on Exception {
-      if (mounted) setState(() => _discoveryError = '未能读取工具包的预处理清单。');
+      if (mounted) setState(() => _discoveryError = '未能读取工具包的回调清单。');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -153,7 +160,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
           throw const FormatException('Agent 或页面已更改，请重新打开工具包。');
         }
         if (enabled && !_hooks.contains(hook)) {
-          throw const FormatException('请重新读取预处理清单。');
+          throw const FormatException('请重新读取回调清单。');
         }
         widget.pipeline.grants.setEnabled(
           owner,
@@ -221,7 +228,9 @@ class _PromptSettingsState extends State<_PromptSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '开启后，${widget.installed.package.name} 可以处理所选 Agent 发给 API 的系统提示词或对话。',
+          widget.toolLifecycle
+              ? '获准的回调可读取所选 Agent 在 API 对话中的工具名称、参数和文字结果，也可在审批前阻止调用。'
+              : '开启后，${widget.installed.package.name} 可以处理所选 Agent 发给 API 的系统提示词或对话。',
           style: t.typography.body,
         ),
         SizedBox(height: t.spacing.md),
@@ -242,9 +251,12 @@ class _PromptSettingsState extends State<_PromptSettings> {
           SizedBox(height: t.spacing.sm),
           for (final hook in hooks) _hookRow(owner, hook),
         ],
-        if (_loading) Text('正在读取预处理清单…', style: t.typography.bodyMuted),
+        if (_loading) Text('正在读取回调清单…', style: t.typography.bodyMuted),
         if (!_loading && _discoveryError == null && hooks.isEmpty)
-          Text('工具包没有声明对话预处理。', style: t.typography.bodyMuted),
+          Text(
+            widget.toolLifecycle ? '工具包没有声明工具调用回调。' : '工具包没有声明对话预处理。',
+            style: t.typography.bodyMuted,
+          ),
         for (final message in [
           _discoveryError,
           _readError,
@@ -260,7 +272,8 @@ class _PromptSettingsState extends State<_PromptSettings> {
             tone: OxButtonTone.secondary,
             onPressed: _discover,
           ),
-        if (owner != null &&
+        if (!widget.toolLifecycle &&
+            owner != null &&
             !_loading &&
             _discoveryError == null &&
             _readError == null &&

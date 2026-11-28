@@ -658,6 +658,16 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                     isCurrentPage: () => mounted && widget.providers == providers,
                   ),
                 ),
+                SizedBox(height: t.spacing.sm),
+                OxButton(
+                  label: '工具调用生命周期',
+                  tone: OxButtonTone.secondary,
+                  onPressed: saving ? null : () => showOperitPromptSettings(
+                    sheetContext, providers, promptPackage,
+                    isCurrentPage: () => mounted && widget.providers == providers,
+                    toolLifecycle: true,
+                  ),
+                ),
               ],
               if (runnable != null && tools != null) ...[
                 SizedBox(height: t.spacing.sm),
@@ -1125,6 +1135,7 @@ class _ToolLogCard extends StatelessWidget {
     this.pattern,
     this.onRead,
     this.onSources,
+    this.onHooks,
     this.hit,
     this.origin,
   });
@@ -1137,6 +1148,7 @@ class _ToolLogCard extends StatelessWidget {
   final RegExp? pattern;
   final ValueChanged<bool>? onRead;
   final VoidCallback? onSources;
+  final VoidCallback? onHooks;
 
   Widget _text(String text, TextStyle style, {required bool result}) {
     if (detailed && !(result && onSources != null) && text.length <= OxTextPassage.pageLength) {
@@ -1272,6 +1284,14 @@ class _ToolLogCard extends StatelessWidget {
               size: OxButtonSize.compact,
               tone: OxButtonTone.secondary,
               onPressed: onSources,
+            ),
+          if (onHooks != null)
+            OxButton(
+              label: '工具调用回执 · ${log.operitHooks.length}',
+              icon: Icons.history_rounded,
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.secondary,
+              onPressed: onHooks,
             ),
         ],
       ),

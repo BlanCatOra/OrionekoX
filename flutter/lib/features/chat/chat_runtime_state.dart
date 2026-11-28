@@ -43,6 +43,7 @@ import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
@@ -328,11 +329,14 @@ class _MutableContentBlock {
 
 /// 单轮工具调用在 `reply.toolChain` 中的位置与调用快照。
 class _RoundToolCall {
-  const _RoundToolCall({required this.traceIndex, required this.trace, required this.declared});
+  _RoundToolCall({required this.traceIndex, required this.trace, required this.registration});
 
   final int traceIndex;
   final OxToolCallTrace trace;
-  final bool declared;
+  final OxToolRegistration? registration;
+  bool get declared => registration != null;
+  bool lifecycleInitialized = false;
+  OxOperitToolInvocation? lifecycle;
 }
 
 class _SseConversation {
@@ -406,6 +410,7 @@ class OxToolCallTrace {
     this.callId = '',
     this.mcpLabel = '',
     this.memorySources,
+    this.operitHooks = const [],
     this.isError = false,
     this.outcome,
   });
@@ -414,6 +419,7 @@ class OxToolCallTrace {
   final String toolName;
   final String mcpLabel;
   final OxMemoryToolSources? memorySources;
+  final List<OxOperitToolHookReceipt> operitHooks;
   final String argsSummary;
   final String outputSummary;
   final int durationMs;
@@ -446,6 +452,7 @@ class OxToolCallTrace {
 
   OxToolCallTrace copyWith({
     OxMemoryToolSources? memorySources,
+    List<OxOperitToolHookReceipt>? operitHooks,
     String? argsSummary,
     String? outputSummary,
     int? durationMs,
@@ -458,6 +465,7 @@ class OxToolCallTrace {
       toolName: toolName,
       mcpLabel: mcpLabel,
       memorySources: memorySources ?? this.memorySources,
+      operitHooks: operitHooks ?? this.operitHooks,
       argsSummary: argsSummary ?? this.argsSummary,
       outputSummary: outputSummary ?? this.outputSummary,
       durationMs: durationMs ?? this.durationMs,
@@ -473,6 +481,8 @@ class OxToolCallTrace {
     'toolName': toolName,
     if (mcpLabel.isNotEmpty) 'mcpLabel': mcpLabel,
     if (memorySources != null) 'localMemorySources': memorySources!.toJson(),
+    if (operitHooks.isNotEmpty)
+      'localOperitToolHooks': [for (final hook in operitHooks) hook.toJson()],
     'argsSummary': argsSummary,
     'outputSummary': outputSummary,
     'durationMs': durationMs,
@@ -507,6 +517,9 @@ class OxToolCallTrace {
       memorySources: allowLocalSources && name == 'memory_search' && (json['mcpLabel'] == null || json['mcpLabel'] == '')
           ? OxMemoryToolSources.restore(json['localMemorySources'])
           : null,
+      operitHooks: allowLocalSources
+          ? OxOperitToolHookReceipt.read(json['localOperitToolHooks'])
+          : const [],
       argsSummary: json['argsSummary'] as String? ?? '',
       outputSummary: rawOutcome == 'rejected' && output == '用户拒绝执行：$name'
           ? '用户拒绝执行' : output,
@@ -1264,6 +1277,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 全过程都由它标识。旧操作只能释放自己持有的令牌，不会清掉后来者。
   Object? _activeOperationToken;
   OxOperitLinuxTrial? _activeOperitRun;
+  OxOperitToolInvocation? _activeOperitToolHook;
   bool _desktopSaving = false;
   OxHarnessCall? _nativeHistoryCall;
 
@@ -5475,7 +5489,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             _RoundToolCall(
               traceIndex: i,
               trace: reply.toolChain[i],
-              declared: offeredTools.containsKey(reply.toolChain[i].toolName),
+              registration: offeredTools[reply.toolChain[i].toolName]?.registration,
             ),
         ];
         roundContentBlocks = _finalizeRoundContentBlocks(roundCalls);
@@ -5526,24 +5540,29 @@ class OxChatRuntimeController extends ChangeNotifier {
         final entry = roundCalls[i];
         final confirmed = firstConfirmed && i == startIndex;
         final timer = Stopwatch()..start();
+        bool ownsExecution() => _ownsSseOperation(
+          operation: operation,
+          reqToken: reqToken,
+          sessionId: sessionId,
+          reply: reply,
+        ) && sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId);
         final result = await _executeSingleToolCall(
           providers,
           entry,
           context: toolContext,
+          reply: reply,
+          ownsExecution: ownsExecution,
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
+          enableLifecycle: !conversation.inputSource.isBackground,
           supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
           pet: conversation.pet,
         );
 
         timer.stop();
         // 工具 await 后复核操作所有权、会话归属与取消状态。
-        if (!_ownsSseOperation(
-          operation: operation,
-          reqToken: reqToken,
-          sessionId: sessionId,
-          reply: reply,
-        )) {
+        if (!ownsExecution()) {
+          entry.lifecycle?.cancel('工具调用已取消。');
           return;
         }
 
@@ -5573,6 +5592,11 @@ class OxChatRuntimeController extends ChangeNotifier {
 
         _updateToolTraceOutcome(reply, entry.traceIndex, result,
             durationMs: result.denied ? null : timer.elapsedMilliseconds);
+        entry.lifecycle?.finish(
+          success: result.ok,
+          output: result.ok ? result.output : null,
+          error: result.ok ? null : result.error,
+        );
         roundResults.add(result);
         _notifySafely();
       }
@@ -5782,6 +5806,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (pending.pendingIndex >= 0 &&
           pending.pendingIndex < pending.roundCalls.length) {
         final pendingEntry = pending.roundCalls[pending.pendingIndex];
+        pendingEntry.lifecycle?.cancel('审批已过期', awaitingApproval: true);
         if (reply.toolChain.length > pendingEntry.traceIndex &&
             reply.toolChain[pendingEntry.traceIndex].resolvedOutcome ==
                 OxToolCallOutcome.pending) {
@@ -6100,49 +6125,48 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxAppProviders providers,
     _RoundToolCall entry, {
     required OxToolContext context,
+    required OxChatMessage reply,
+    required bool Function() ownsExecution,
     bool confirmed = false,
     required bool workflow,
+    required bool enableLifecycle,
     required bool supportsToolImages,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
-    if (providers.activeAgentById(context.agentId) == null) {
-      const reason = '发起调用的 Agent 已不可用';
+    OxToolExecutionResult denied(String reason) {
+      entry.lifecycle?.permission(false, reason: reason);
       return OxToolExecutionResult(
-        callId: trace.callId,
-        toolName: trace.toolName,
-        ok: false,
-        error: reason,
-        deniedReason: reason,
+        callId: trace.callId, toolName: trace.toolName, ok: false,
+        error: reason, deniedReason: reason,
       );
+    }
+
+    if (providers.activeAgentById(context.agentId) == null) {
+      return denied('发起调用的 Agent 已不可用');
     }
     final spec = providers.toolRegistry.byName(trace.toolName);
     if (spec == null) {
-      final reason = entry.declared ? '本轮请求中的工具已移除' : '工具未登记：${trace.toolName}';
+      if (entry.declared) return denied('本轮请求中的工具已移除');
       return OxToolExecutionResult(
         callId: trace.callId,
         toolName: trace.toolName,
         ok: false,
-        error: reason,
-        deniedReason: entry.declared ? reason : '',
+        error: '工具未登记：${trace.toolName}',
       );
     }
     if (workflow && !spec.availableToWorkflow) {
-      const reason = '此工具不在工作流允许使用的本地工具范围内。';
-      return OxToolExecutionResult(callId: trace.callId, toolName: trace.toolName,
-          ok: false, error: reason, deniedReason: reason);
+      return denied('此工具不在工作流允许使用的本地工具范围内。');
     }
-    final deny = providers.toolRegistry.denyReason(trace.toolName) ??
-        (entry.declared ? null : providers.toolExecutor.agentDenyReason?.call(trace.toolName, context) ??
-            '此工具未列入本轮请求');
-    if (deny != null && deny.isNotEmpty) {
-      return OxToolExecutionResult(
-        callId: trace.callId,
-        toolName: trace.toolName,
-        ok: false,
-        error: deny,
-        deniedReason: deny,
+    if (!entry.declared) {
+      return denied(
+        providers.toolRegistry.denyReason(trace.toolName) ??
+            providers.toolExecutor.agentDenyReason?.call(trace.toolName, context) ??
+            '此工具未列入本轮请求',
       );
+    }
+    if (spec.registration != entry.registration) {
+      return denied('本轮请求中的工具已移除或更改');
     }
     final parsed = _parseToolArguments(trace.argsSummary);
     if (parsed.error != null || parsed.args == null) {
@@ -6172,6 +6196,48 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
       arguments = {...arguments, 'id': pet.appId};
     }
+    if (enableLifecycle && !entry.lifecycleInitialized) {
+      entry.lifecycleInitialized = true;
+      bool ownsCall() => !_disposed &&
+          identical(_appProviders, providers) &&
+          providers.activeAgentById(context.agentId) != null &&
+          sessions.any((s) => s.id == context.sessionId && s.agentId == context.agentId) &&
+          _sessionMessages[context.sessionId]?.contains(reply) == true &&
+          entry.traceIndex < reply.toolChain.length &&
+          reply.toolChain[entry.traceIndex].id == trace.id &&
+          reply.toolChain[entry.traceIndex].callId == trace.callId;
+
+      try {
+        entry.lifecycle = providers.operitToolLifecycle?.begin(
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          callId: trace.callId,
+          tool: spec,
+          arguments: arguments,
+          ownsCall: ownsCall,
+          record: (receipt) {
+            if (!ownsCall()) return;
+            final current = reply.toolChain[entry.traceIndex];
+            final receipts = [...current.operitHooks, receipt]
+              ..sort((a, b) {
+                final stage = a.stage.index.compareTo(b.stage.index);
+                if (stage != 0) return stage;
+                final package = a.packageId.compareTo(b.packageId);
+                return package == 0 ? a.hookId.compareTo(b.hookId) : package;
+              });
+            reply.toolChain[entry.traceIndex] = current.copyWith(
+              operitHooks: List.unmodifiable(receipts),
+            );
+            _persistSafely();
+            _notifySafely();
+          },
+        );
+      } on Exception {
+        return denied('无法读取工具生命周期授权，请重新发送。');
+      }
+    }
+    final lifecycle = entry.lifecycle;
+    if (lifecycle != null) _activeOperitToolHook = lifecycle;
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? OxOperitLinuxTrial() : null;
     if (linuxRun != null) _activeOperitRun = linuxRun;
@@ -6183,9 +6249,16 @@ class OxChatRuntimeController extends ChangeNotifier {
         confirmed: confirmed,
         context: context,
         linuxOperitRun: linuxRun,
+        expectedRegistration: entry.registration,
+        ownsCall: ownsExecution,
+        lifecycle: lifecycle,
       );
+    } catch (_) {
+      lifecycle?.finish(success: false, error: '工具执行失败。', threw: true);
+      rethrow;
     } finally {
       if (identical(_activeOperitRun, linuxRun)) _activeOperitRun = null;
+      if (identical(_activeOperitToolHook, lifecycle)) _activeOperitToolHook = null;
     }
   }
 
@@ -6257,6 +6330,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         ? _harnessReply
         : null;
     _activeOperitRun?.cancel();
+    if (onlyReply == null || streamReply != null) {
+      _activeOperitToolHook?.cancel('工具调用已取消。');
+    }
     _cancelContainerReplySave();
     streamReply?._endRequest();
     final wasReplay = _harnessReplay != null;
@@ -6426,6 +6502,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (pending.pendingIndex >= 0 &&
           pending.pendingIndex < pending.roundCalls.length) {
         final pendingEntry = pending.roundCalls[pending.pendingIndex];
+        pendingEntry.lifecycle?.cancel(
+          isRejected ? '用户拒绝执行' : '审批已过期',
+          awaitingApproval: true,
+        );
         if (msg.toolChain.length > pendingEntry.traceIndex &&
             msg.toolChain[pendingEntry.traceIndex].resolvedOutcome ==
                 OxToolCallOutcome.pending) {
@@ -6492,6 +6572,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     if (!approved) {
       final rejectedEntry = pending.roundCalls[pending.pendingIndex];
+      rejectedEntry.lifecycle?.cancel('用户拒绝执行', awaitingApproval: true);
       final rejectedResult = OxToolExecutionResult(
         callId: rejectedEntry.trace.callId,
         toolName: rejectedEntry.trace.toolName,
@@ -6854,6 +6935,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void dispose() {
     _activeOperitRun?.cancel();
+    _activeOperitToolHook?.cancel('工具调用已取消。');
     _nativeHistoryCall?.cancel();
     _disposed = true;
     _appProviders?.unbindChatMemory(this);

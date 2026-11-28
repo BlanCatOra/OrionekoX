@@ -5,7 +5,8 @@ internal enum class OxOperitPromptHook(private val registration: String) {
     FINALIZE("registerPromptFinalizeHook"),
     COMPOSE("registerSystemPromptComposeHook"),
     HISTORY("registerPromptHistoryHook"),
-    INPUT("registerPromptInputHook");
+    INPUT("registerPromptInputHook"),
+    TOOL_LIFECYCLE("registerToolLifecycleHook");
 
     fun script(entry: String, source: String, discover: Boolean): String = """
         await (async function () {
@@ -13,7 +14,7 @@ internal enum class OxOperitPromptHook(private val registration: String) {
           if ($discover) return stringify(Array.from(hooks.keys()).sort());
           const event = parse(readEvent());
           const handler = hooks.get(event.hookId);
-          if (!handler) throw new Error('Unknown prompt hook');
+          if (!handler) throw new Error('Unknown ToolPkg hook');
           return stringify(await handler(event)) ?? 'null';
         })();
     """.trimIndent()

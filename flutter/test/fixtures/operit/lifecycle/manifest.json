@@ -1,0 +1,7 @@
+{
+  "toolpkg_id": "com.example.lifecycle",
+  "display_name": "工具调用示例",
+  "version": "1.0",
+  "main": "main.js",
+  "subpackages": [{"id": "sample", "entry": "echo.js"}]
+}

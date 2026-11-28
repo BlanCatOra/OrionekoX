@@ -72,6 +72,9 @@ class OxOperitLinuxTrial {
       'runHistory' => '--run-history',
       'discoverInput' => '--discover-input',
       'runInput' => '--run-input',
+      'discoverToolLifecycle' => '--discover-tool-lifecycle',
+      'runToolLifecycle' || 'runToolLifecycleNotification' =>
+        '--run-tool-lifecycle',
       'discoverInputMenu' => '--discover-input-menu',
       'createInputMenu' => '--create-input-menu',
       'toggleInputMenu' => '--toggle-input-menu',

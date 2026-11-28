@@ -74,10 +74,20 @@ class OxOperitPromptGrants {
   }
 
   /// 仅查询已授权的包，并核对当前安装。安装或索引列表无需全目录扫描。
-  List<OxOperitPromptGrant> forAgent(String agentId) {
+  List<OxOperitPromptGrant> forAgent(
+    String agentId, {
+    bool? prompt,
+  }) {
     final installed = <String, OxInstalledOperitPackage?>{};
     return [
-      for (final grant in _read('agent=?', [agentId]))
+      for (final grant in _read(
+        switch (prompt) {
+          true => 'agent=? AND family!=?',
+          false => 'agent=? AND family=?',
+          null => 'agent=?',
+        },
+        [agentId, if (prompt != null) OxOperitPromptFamily.toolLifecycle.name],
+      ))
         if (grant._matches(
           installed.putIfAbsent(
             grant.packageKey,
