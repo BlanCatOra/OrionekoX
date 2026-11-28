@@ -234,6 +234,26 @@ void main() {
     expect(providers.currentAgent.harnessToken, _agent.harnessToken);
   });
 
+  testWidgets('配对码提交时锁定输入，失败后保留六位数字与错误提示', (tester) async {
+    await pump(tester, HarnessConnectionPage(providers: providers));
+    await pair(tester);
+    final otp = find.byType(OxOtpCapsuleInput);
+    final fields = find.descendant(of: otp, matching: find.byType(TextField));
+    expect(tester.widgetList<TextField>(fields).map((field) => field.enabled),
+        everyElement(false));
+    pairing.requests.single.reply.completeError(OxHarnessException('配对码已失效。'));
+    await tester.pumpAndSettle();
+    expect(find.text('配对码已失效。'), findsOneWidget);
+    expect(tester.widget<OxOtpCapsuleInput>(otp).hasError, isTrue);
+    expect(tester.state<OxOtpCapsuleInputState>(otp).currentCode, '014926');
+    expect(tester.widgetList<TextField>(fields).map((field) => field.enabled),
+        everyElement(true));
+    await tester.enterText(fields.first, '862410');
+    await tester.pumpAndSettle();
+    expect(find.text('配对码已失效。'), findsNothing);
+    expect(tester.state<OxOtpCapsuleInputState>(otp).currentCode, '862410');
+  });
+
   testWidgets('粘贴邀请时先核对地址和名称，确认后才替换连接草稿', (tester) async {
     const invite = (endpoint: 'https://office.example/bridge', code: '014926');
     final messenger =

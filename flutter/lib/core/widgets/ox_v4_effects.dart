@@ -544,6 +544,7 @@ class OxOtpCapsuleInput extends StatefulWidget {
     this.initialCode = '',
     this.shakeEpoch = 0,
     this.hasError = false,
+    this.enabled = true,
   });
 
   final ValueChanged<String> onChanged;
@@ -551,6 +552,7 @@ class OxOtpCapsuleInput extends StatefulWidget {
   final String initialCode;
   final int shakeEpoch;
   final bool hasError;
+  final bool enabled;
 
   @override
   State<OxOtpCapsuleInput> createState() => OxOtpCapsuleInputState();
@@ -594,9 +596,12 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
   }
 
   void triggerShake() {
-    final motion = OxMotionScope.of(context);
-    if (!motion.enabled || motion.reduceMotion) return;
-    _shakeCtrl.forward(from: 0);
+    final duration = OxMotionScope.of(context)
+        .scale(const Duration(milliseconds: 340));
+    if (duration == Duration.zero) return;
+    _shakeCtrl
+      ..duration = duration
+      ..forward(from: 0);
   }
 
   void focusFirstEmpty() {
@@ -662,7 +667,7 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
             color: c.surfaceElevated,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: widget.hasError ? c.brandPrimary : c.borderDefault,
+              color: widget.hasError ? c.statusError : c.borderDefault,
               width: widget.hasError
                   ? t.components.borderFocus
                   : t.components.borderThin,
@@ -704,6 +709,7 @@ class OxOtpCapsuleInputState extends State<OxOtpCapsuleInput>
                       child: TextField(
                         controller: _ctrls[i],
                         focusNode: _nodes[i],
+                        enabled: widget.enabled,
                         textAlign: TextAlign.center,
                         keyboardType: TextInputType.number,
                         textInputAction: i == _length - 1

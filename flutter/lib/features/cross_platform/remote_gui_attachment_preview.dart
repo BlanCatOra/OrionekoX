@@ -278,7 +278,7 @@ class _OxRemoteGuiAttachmentPreviewState
           details,
           SizedBox(height: t.spacing.sm),
           if (_download != null)
-            const LinearProgressIndicator(semanticsLabel: '正在读取附件')
+            const OxLoadingTrack(label: '正在读取附件')
           else if (_error case final error?) ...[
             Semantics(
               liveRegion: true,

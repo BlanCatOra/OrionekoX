@@ -37,6 +37,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
   );
   late String _code = widget.initialCode;
   String? _error;
+  int _shakeEpoch = 0;
   bool _showCommand = false;
   OxHarnessCall? _request;
 
@@ -66,7 +67,12 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
         Navigator.of(context).pop(receipt);
       }
     } on OxHarnessException catch (e) {
-      if (mounted && !call.isCancelled) setState(() => _error = e.message);
+      if (mounted && !call.isCancelled) {
+        setState(() {
+          _error = e.message;
+          _shakeEpoch++;
+        });
+      }
     } finally {
       if (mounted && identical(_request, call)) setState(() => _request = null);
     }
@@ -115,16 +121,16 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
             SizedBox(height: t.spacing.sm),
           ],
           SizedBox(height: t.spacing.xs),
-          IgnorePointer(
-            ignoring: _request != null,
-            child: OxOtpCapsuleInput(
-              initialCode: widget.initialCode,
-              onChanged: (value) => setState(() {
-                _code = value;
-                _error = null;
-              }),
-              onSubmitted: (_) => _pair(),
-            ),
+          OxOtpCapsuleInput(
+            initialCode: widget.initialCode,
+            enabled: _request == null,
+            hasError: _error != null,
+            shakeEpoch: _shakeEpoch,
+            onChanged: (value) => setState(() {
+              _code = value;
+              _error = null;
+            }),
+            onSubmitted: (_) => _pair(),
           ),
           if (_error != null) ...[
             SizedBox(height: t.spacing.sm),

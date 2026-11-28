@@ -335,6 +335,35 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  testWidgets('切到后台停止描边和扫光，回到前台恢复同一占位', (tester) async {
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(() {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    await tester.pumpWidget(_host(OxImageGenerationCard(message: _message())));
+    final bounds = tester.getRect(find.byType(AspectRatio));
+    final skeleton = find.byType(OxSkeletonShimmer);
+    final pattern = find.byType(OxDotGrid);
+    final shimmer = find.byType(ShaderMask);
+    final beam = tester.widget<OxSkeletonShimmer>(skeleton).outline;
+    expect(beam?.width, greaterThan(0));
+    expect(shimmer, findsOneWidget);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    expect(pattern, findsOneWidget);
+    expect(shimmer, findsNothing);
+    expect(binding.transientCallbackCount, 0);
+    expect(tester.getRect(find.byType(AspectRatio)), bounds);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(shimmer, findsOneWidget);
+    expect(binding.transientCallbackCount, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('只有明确提供提示词的生成面板才预填原描述', (tester) async {
     Future<void> mount({String? initialPrompt}) => tester.pumpWidget(
       _host(

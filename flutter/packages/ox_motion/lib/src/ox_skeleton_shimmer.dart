@@ -1,11 +1,17 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart'
+    show MatrixUtils, RenderAbstractViewport;
 import 'package:flutter/widgets.dart';
 
 import 'ox_motion_spec.dart';
 
-/// 低饱和斜向扫光骨架微光容器。
+typedef OxShimmerOutline = ({BorderRadius radius, Color color, double width});
+
+/// 斜向扫光和可选的边缘流光共用一条时间轴。
 ///
-/// 专为棉纸与深色玻璃加载占位设计，仅通过轻量 [ShaderMask] 绘制克制光带；
-/// 当减弱动效开启或 `enabled == false` 时静止渲染，不消耗额外帧预算。
+/// 应用进入后台、占位离开视口或关闭动效时保留占位内容，暂停流光。
 class OxSkeletonShimmer extends StatefulWidget {
   const OxSkeletonShimmer({
     super.key,
@@ -14,6 +20,7 @@ class OxSkeletonShimmer extends StatefulWidget {
     required this.highlightColor,
     this.period = const Duration(milliseconds: 1450),
     this.enabled = true,
+    this.outline,
   });
 
   final Widget child;
@@ -21,93 +28,227 @@ class OxSkeletonShimmer extends StatefulWidget {
   final Color highlightColor;
   final Duration period;
   final bool enabled;
+  final OxShimmerOutline? outline;
 
   @override
   State<OxSkeletonShimmer> createState() => _OxSkeletonShimmerState();
 }
 
 class _OxSkeletonShimmerState extends State<OxSkeletonShimmer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final _phase = AnimationController(vsync: this);
+  late bool _foreground;
+  ScrollPosition? _position;
+  ScrollNotificationObserverState? _observer;
+  bool _inViewport = false;
+  bool _checkScheduled = false;
+  Duration _period = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: widget.period);
+    final binding = WidgetsBinding.instance;
+    _foreground = _isForeground(binding.lifecycleState);
+    binding.addObserver(this);
+  }
+
+  static bool _isForeground(AppLifecycleState? state) =>
+      state == null || state == AppLifecycleState.resumed;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = _isForeground(state);
+    if (_foreground == foreground) return;
+    setState(() {
+      _foreground = foreground;
+      _syncAnimation();
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    final observer = position == null
+        ? null
+        : ScrollNotificationObserver.maybeOf(context);
+    if (_position != position || _observer != observer) {
+      _removeScrollListener();
+      _position = position;
+      _observer = observer;
+      _inViewport = false;
+      if (observer != null) {
+        observer.addListener(_onScroll);
+      } else {
+        position?.addListener(_checkAfterLayout);
+      }
+    }
     _syncAnimation();
+    _checkAfterLayout();
   }
 
   @override
   void didUpdateWidget(covariant OxSkeletonShimmer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.period != widget.period) {
-      _ctrl.duration = widget.period;
-    }
-    if (oldWidget.enabled != widget.enabled ||
-        oldWidget.period != widget.period) {
+    if (oldWidget.period != widget.period ||
+        oldWidget.enabled != widget.enabled) {
       _syncAnimation();
+      _checkAfterLayout();
     }
   }
 
   void _syncAnimation() {
     final motion = OxMotionScope.of(context);
-    final shouldRun = widget.enabled && motion.physicsEnabled;
-    if (shouldRun) {
-      final scaledPeriod = motion.scale(widget.period);
-      _ctrl.duration =
-          scaledPeriod > Duration.zero ? scaledPeriod : widget.period;
-      if (!_ctrl.isAnimating) {
-        _ctrl.repeat();
-      }
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final period =
+        widget.enabled &&
+            tickerEnabled &&
+            _foreground &&
+            (_position == null || _inViewport)
+        ? motion.scale(widget.period)
+        : Duration.zero;
+    if (_period == period) return;
+    _period = period;
+    if (period <= Duration.zero) {
+      _phase.stop();
     } else {
-      if (_ctrl.isAnimating) {
-        _ctrl.stop();
-      }
-      _ctrl.value = 0.0;
+      _phase.repeat(period: period);
+    }
+  }
+
+  void _onScroll(ScrollNotification notification) {
+    if (notification is ScrollUpdateNotification &&
+        notification.context == _position?.context.notificationContext) {
+      _checkAfterLayout();
+    }
+  }
+
+  void _checkAfterLayout() {
+    if (_position == null || _checkScheduled) return;
+    _checkScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) return;
+      final rect = MatrixUtils.transformRect(
+        box.getTransformTo(viewport),
+        Offset.zero & box.size,
+      );
+      final visible =
+          rect.isFinite && !rect.isEmpty && rect.overlaps(viewport.paintBounds);
+      if (_inViewport == visible) return;
+      setState(() {
+        _inViewport = visible;
+        _syncAnimation();
+      });
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void _removeScrollListener() {
+    if (_observer case final observer?) {
+      observer.removeListener(_onScroll);
+    } else {
+      _position?.removeListener(_checkAfterLayout);
     }
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _removeScrollListener();
+    _phase.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final motion = OxMotionScope.of(context);
-    if (!widget.enabled || !motion.physicsEnabled) {
-      return widget.child;
-    }
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        child: widget.child,
-        builder: (context, child) {
-          final slide = -1.2 + _ctrl.value * 2.4;
-          return ShaderMask(
-            blendMode: BlendMode.srcATop,
-            shaderCallback: (bounds) {
-              return LinearGradient(
-                begin: Alignment(slide - 0.55, -0.35),
-                end: Alignment(slide + 0.55, 0.35),
-                colors: <Color>[
-                  widget.baseColor.withValues(alpha: 0.0),
-                  widget.highlightColor,
-                  widget.baseColor.withValues(alpha: 0.0),
-                ],
-                stops: const <double>[0.18, 0.5, 0.82],
-              ).createShader(bounds);
-            },
-            child: child,
-          );
-        },
-      ),
+    final content = _period > Duration.zero ? _buildShimmer() : widget.child;
+    if (_position == null) return content;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _checkAfterLayout();
+        return content;
+      },
     );
   }
+
+  Widget _buildShimmer() {
+    final outline = widget.outline;
+    final shimmer = AnimatedBuilder(
+      animation: _phase,
+      child: widget.child,
+      builder: (context, child) {
+        final slide = -1.4 + _phase.value * 2.8;
+        final clear = widget.baseColor.withValues(alpha: 0);
+        return ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (bounds) => LinearGradient(
+            begin: Alignment(slide - 0.53, -0.32),
+            end: Alignment(slide + 0.53, 0.32),
+            colors: [clear, widget.highlightColor, clear],
+            stops: const [0.12, 0.5, 0.88],
+          ).createShader(bounds),
+          child: child,
+        );
+      },
+    );
+    return RepaintBoundary(
+      child: outline == null
+          ? shimmer
+          : CustomPaint(
+              foregroundPainter: _OxShimmerOutlinePainter(_phase, outline),
+              child: shimmer,
+            ),
+    );
+  }
+}
+
+class _OxShimmerOutlinePainter extends CustomPainter {
+  _OxShimmerOutlinePainter(this.phase, this.outline) : super(repaint: phase);
+
+  final Animation<double> phase;
+  final OxShimmerOutline outline;
+  Size? _lastSize;
+  ui.PathMetric? _perimeter;
+  late RRect _rim;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide <= outline.width || outline.width <= 0) return;
+    if (size != _lastSize) {
+      _lastSize = size;
+      _rim = outline.radius
+          .toRRect(Offset.zero & size)
+          .deflate(outline.width / 2);
+      _perimeter = (Path()..addRRect(_rim)).computeMetrics().firstOrNull;
+    }
+    final edge = _perimeter;
+    final point = edge?.getTangentForOffset(edge.length * phase.value);
+    if (point == null) return;
+    final radius = math.min(68.0, size.shortestSide * 0.32);
+    final color = outline.color;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = outline.width
+      ..shader = ui.Gradient.radial(
+        point.position,
+        radius,
+        [
+          color,
+          color.withValues(alpha: color.a * 0.38),
+          color.withValues(alpha: 0),
+        ],
+        [0, 0.5, 1],
+      );
+    canvas.drawRRect(_rim, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _OxShimmerOutlinePainter oldDelegate) =>
+      oldDelegate.outline != outline || oldDelegate.phase != phase;
 }

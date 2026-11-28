@@ -1,9 +1,11 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 
-/// 统一骨架占位条（800ms linear 循环；减弱动态模式下保留加载动画反馈）。
-class OxSkeletonBox extends StatefulWidget {
+/// 圆角占位条，可用 [OxSkeletonShimmer] 为一组占位条添加同一束扫光。
+class OxSkeletonBox extends StatelessWidget {
   const OxSkeletonBox({
     super.key,
     this.width = double.infinity,
@@ -14,71 +16,83 @@ class OxSkeletonBox extends StatefulWidget {
   final double height;
 
   @override
-  State<OxSkeletonBox> createState() => _OxSkeletonBoxState();
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: t.colors.surfaceMuted,
+        borderRadius: t.radius.chipBorderRadius,
+      ),
+    );
+  }
 }
 
-class _OxSkeletonBoxState extends State<OxSkeletonBox>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: OxMotionSpec.loadingCycleDuration,
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+/// 等待首段内容时显示的三行占位。
+class OxSkeletonText extends StatelessWidget {
+  const OxSkeletonText({super.key});
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final motion = OxMotionScope.of(context);
-    final cycle = motion.loadingCycleDuration;
-
-    if (cycle == Duration.zero) {
-      if (_controller.isAnimating) _controller.stop();
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        decoration: BoxDecoration(
-          color: c.surfaceSubtle,
-          borderRadius: t.radius.chipBorderRadius,
+    return ExcludeSemantics(
+      child: OxSkeletonShimmer(
+        baseColor: c.surfaceMuted,
+        highlightColor: c.rimHighlight.withValues(
+          alpha: t.brightness == Brightness.dark ? 0.24 : 0.58,
         ),
-      );
-    }
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const FractionallySizedBox(
+              widthFactor: 0.44,
+              child: OxSkeletonBox(height: 14),
+            ),
+            SizedBox(height: t.spacing.md),
+            const OxSkeletonBox(height: 11),
+            SizedBox(height: t.spacing.sm),
+            const FractionallySizedBox(
+              widthFactor: 0.67,
+              child: OxSkeletonBox(height: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-    if (_controller.duration != cycle) {
-      _controller.duration = cycle;
-    }
-    if (!_controller.isAnimating) {
-      _controller.repeat(reverse: true);
-    }
+/// 无确定进度的等待反馈。
+class OxLoadingTrack extends StatelessWidget {
+  const OxLoadingTrack({super.key, this.label});
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final color = Color.lerp(
-          c.surfaceSubtle,
-          c.borderDefault,
-          OxMotionSpec.loadingCycleCurve.transform(_controller.value),
-        )!;
-        return Container(
-          width: widget.width,
-          height: widget.height,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: t.radius.chipBorderRadius,
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final base = Color.alphaBlend(
+      c.accent.withValues(alpha: 0.10),
+      c.surfaceMuted,
+    );
+    return Semantics(
+      label: label,
+      role: SemanticsRole.loadingSpinner,
+      child: ClipRRect(
+        borderRadius: t.radius.chipBorderRadius,
+        child: OxSkeletonShimmer(
+          baseColor: base,
+          highlightColor: c.accent.withValues(alpha: 0.50),
+          child: SizedBox(
+            height: 6,
+            width: double.infinity,
+            child: ColoredBox(color: base),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -89,10 +103,8 @@ class OxSkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
-
     return Container(
-      padding: EdgeInsets.all(sp.cardPadding),
+      padding: EdgeInsets.all(t.spacing.cardPadding),
       decoration: BoxDecoration(
         color: t.colors.surface,
         borderRadius: t.radius.cardBorderRadius,
@@ -101,22 +113,7 @@ class OxSkeletonCard extends StatelessWidget {
           width: t.components.borderThin,
         ),
       ),
-      child: OxSkeletonShimmer(
-        baseColor: t.colors.surfaceSubtle,
-        highlightColor: t.colors.rimHighlight.withValues(
-          alpha: t.brightness == Brightness.dark ? 0.24 : 0.65,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const OxSkeletonBox(width: 140, height: 14),
-            SizedBox(height: sp.sm),
-            const OxSkeletonBox(height: 12),
-            SizedBox(height: sp.xs + 2),
-            const OxSkeletonBox(width: 210, height: 12),
-          ],
-        ),
-      ),
+      child: const OxSkeletonText(),
     );
   }
 }

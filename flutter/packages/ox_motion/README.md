@@ -27,7 +27,9 @@
 - `OxDragDismissSheet`：底部弹层物理下拉关闭包装，向下 1:1 跟手、向上 0.18x 橡皮筋阻尼，超阈值或甩速关闭。
 - `OxParallaxHeader`：滚动偏移驱动的顶栏视差头图容器。
 - `OxInteractivePhysicsCard`：三维倾角（默认最大 3.2°）与弹簧按压回弹卡片。
-- `OxSkeletonShimmer`：低饱和斜向扫光骨架容器，减弱动效自动静默。
+- `OxSkeletonShimmer` 的扫光与可选的沿边流光共用时间轴。离开视口、切到后台或减弱动效时保留静态占位。
+- `OxDotGrid` 提供适配容器大小的静态点阵，可作为图片生成占位的底纹。
+- `OxLevelGlow` 用归一化输入电平调整局部光晕亮度，适用于语音输入反馈。
 - `OxSpringCounter` / `OxRollingCounter`：等宽数字（`tabularFigures`）弹簧滚动计数器。
 - `OxSpringProgressBar`：支持离散刻度分隔的弹簧进度条。
 - `OxWaveformScrubBar`：支持轮次分簇（`groupCount`）与实时拖拽寻址的声学波形条。

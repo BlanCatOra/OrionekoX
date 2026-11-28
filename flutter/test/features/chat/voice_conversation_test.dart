@@ -17,6 +17,7 @@ import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
 import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -931,9 +932,16 @@ void main() {
       await tester.ensureVisible(find.text('开始录音'));
       await tester.tap(find.text('开始录音'));
       await tester.pumpAndSettle();
+      final glow = find.byType(OxLevelGlow);
+      if (!reduced) expect(tester.widget<OxLevelGlow>(glow).level, 0);
       room.audio.frames.last(_samples(16000));
       await tester.pump();
       expect(find.text('0:01'), findsOneWidget);
+      if (reduced) {
+        expect(glow, findsNothing);
+      } else {
+        expect(tester.widget<OxLevelGlow>(glow).level, greaterThan(0));
+      }
       expect(
         find.byKey(const ValueKey('voice-input-levels')),
         reduced ? findsNothing : findsOneWidget,

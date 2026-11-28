@@ -740,9 +740,13 @@ class _VoiceMeter extends StatelessWidget {
                 child: SizedBox(
                   height: 26,
                   width: 112,
-                  child: CustomPaint(
-                    key: const ValueKey('voice-input-levels'),
-                    painter: _VoiceLevels(levels, t.colors.accent),
+                  child: OxLevelGlow(
+                    level: _displayAmplitude(levels.lastOrNull ?? 0),
+                    color: t.colors.accent,
+                    child: CustomPaint(
+                      key: const ValueKey('voice-input-levels'),
+                      painter: _VoiceLevels(levels, t.colors.accent),
+                    ),
                   ),
                 ),
               ),
@@ -756,6 +760,11 @@ class _VoiceMeter extends StatelessWidget {
     );
   }
 }
+
+// 把 -60 dB 到满量程映射到 0 至 1。
+double _displayAmplitude(double level) => level <= .001
+    ? 0.0
+    : (1 + math.log(level) / (3 * math.ln10)).clamp(0.0, 1.0);
 
 class _VoiceLevels extends CustomPainter {
   const _VoiceLevels(this.levels, this.color);
@@ -772,10 +781,7 @@ class _VoiceLevels extends CustomPainter {
     for (var i = 0; i < count; i++) {
       final index = i - (count - levels.length);
       final level = index < 0 ? 0.0 : levels[index];
-      // 以满量程为 0 dB，显示 -60 dB 到 0 dB 的实测录音电平。
-      final amplitude = level <= .001
-          ? 0.0
-          : (1 + math.log(level) / (3 * math.ln10)).clamp(0.0, 1.0);
+      final amplitude = _displayAmplitude(level);
       final half = .25 + amplitude * (size.height - 3) / 2;
       final x = (i + .5) * size.width / count;
       canvas.drawLine(

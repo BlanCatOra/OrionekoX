@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_skeleton.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 enum OxLiveMarkdownStatus { generating, done, interrupted, failed }
@@ -382,9 +383,18 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
               controller: _scroll,
               padding: EdgeInsets.symmetric(vertical: t.spacing.md),
               child: empty
-                  ? Text(
-                      generating ? '等待正文' : '暂无正文',
-                      style: t.typography.bodyMuted,
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          generating ? '等待正文' : '暂无正文',
+                          style: t.typography.bodyMuted,
+                        ),
+                        if (generating) ...[
+                          SizedBox(height: t.spacing.md),
+                          const OxSkeletonText(),
+                        ],
+                      ],
                     )
                   : SelectionArea(
                       key: _selection,

@@ -1,10 +1,9 @@
-import 'dart:ui' show SemanticsRole;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_card.dart';
+import 'package:orionekox/core/widgets/ox_skeleton.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 /// 覆盖全应用的十种边界状态。
@@ -209,31 +208,7 @@ class OxLoadingState extends StatelessWidget {
               borderRadius: t.radius.chipBorderRadius.topLeft.x,
             )
           else
-            ClipRRect(
-              borderRadius: t.radius.chipBorderRadius,
-              child: OxMotionScope.of(context).isReduced
-                  ? Semantics(
-                      role: SemanticsRole.loadingSpinner,
-                      child: Container(
-                        height: 6,
-                        color: c.surfaceSubtle,
-                        alignment: Alignment.center,
-                        child: Container(
-                          width: sp.lg,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: c.accent,
-                            borderRadius: t.radius.chipBorderRadius,
-                          ),
-                        ),
-                      ),
-                    )
-                  : LinearProgressIndicator(
-                      minHeight: 6,
-                      backgroundColor: c.surfaceSubtle,
-                      valueColor: AlwaysStoppedAnimation<Color>(c.accent),
-                    ),
-            ),
+            const OxLoadingTrack(),
         ],
       ),
     );

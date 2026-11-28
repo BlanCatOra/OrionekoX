@@ -1,8 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart'
-    show MatrixUtils, RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -283,7 +281,8 @@ class OxImageGenerationCard extends StatelessWidget {
                 ],
                 child: _ImageGenerationPlaceholder(
                   icon: status.icon,
-                  shimmer: status.loading && motionVisible,
+                  loading: status.loading,
+                  motionVisible: motionVisible,
                 ),
               ),
       ),
@@ -359,7 +358,8 @@ class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
     ],
     child: _ImageGenerationPlaceholder(
       icon: status.icon,
-      shimmer: status.loading && widget.motionVisible,
+      loading: status.loading,
+      motionVisible: widget.motionVisible,
     ),
   );
 
@@ -531,19 +531,27 @@ class _ImageGenerationFrame extends StatelessWidget {
 }
 
 class _ImageGenerationPlaceholder extends StatelessWidget {
-  const _ImageGenerationPlaceholder({required this.icon, this.shimmer = false});
+  const _ImageGenerationPlaceholder({
+    required this.icon,
+    this.loading = false,
+    this.motionVisible = true,
+  });
 
   final IconData icon;
-  final bool shimmer;
+  final bool loading;
+  final bool motionVisible;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final animate =
-        shimmer &&
-        TickerMode.valuesOf(context).enabled &&
-        OxMotionScope.of(context).physicsEnabled;
+    final light = t.brightness == Brightness.light;
+    final background = ColoredBox(
+      color: c.surfaceMuted,
+      child: loading
+          ? OxDotGrid(color: c.inkMuted.withValues(alpha: light ? 0.24 : 0.34))
+          : null,
+    );
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
@@ -556,115 +564,37 @@ class _ImageGenerationPlaceholder extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (animate)
-            _ImageGenerationShimmer(
-              base: c.surfaceMuted,
-              highlight: t.brightness == Brightness.light
-                  ? Color.lerp(c.surfaceMuted, c.surfaceElevated, 0.82)!
-                  : Color.lerp(c.surfaceMuted, c.contentPrimary, 0.15)!,
+          if (loading)
+            OxSkeletonShimmer(
+              enabled: motionVisible,
+              period: const Duration(milliseconds: 2250),
+              baseColor: c.surfaceMuted,
+              highlightColor: (light ? c.surfaceElevated : c.contentPrimary)
+                  .withValues(alpha: light ? 0.56 : 0.14),
+              outline: (
+                radius: t.radius.cardBorderRadius,
+                color: c.brandPrimary.withValues(alpha: light ? 0.52 : 0.62),
+                width: t.components.borderThin + 0.5,
+              ),
+              child: background,
             )
           else
-            ColoredBox(color: c.surfaceMuted),
-          Center(child: Icon(icon, color: c.inkMuted, size: 25)),
+            background,
+          Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: c.surfaceElevated.withValues(alpha: 0.84),
+                borderRadius: t.radius.controlBorderRadius,
+                border: Border.all(color: c.borderSubtle),
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(t.spacing.sm + 2),
+                child: Icon(icon, color: c.inkMuted, size: 25),
+              ),
+            ),
+          ),
         ],
       ),
-    );
-  }
-}
-
-class _ImageGenerationShimmer extends StatefulWidget {
-  const _ImageGenerationShimmer({required this.base, required this.highlight});
-
-  final Color base;
-  final Color highlight;
-
-  @override
-  State<_ImageGenerationShimmer> createState() =>
-      _ImageGenerationShimmerState();
-}
-
-class _ImageGenerationShimmerState extends State<_ImageGenerationShimmer> {
-  ScrollPosition? _position;
-  ScrollNotificationObserverState? _observer;
-  bool _visible = false;
-  bool _checkScheduled = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final position = Scrollable.maybeOf(context)?.position;
-    final observer = position == null
-        ? null
-        : ScrollNotificationObserver.maybeOf(context);
-    if (_position != position || _observer != observer) {
-      _removeListener();
-      _position = position;
-      _observer = observer;
-      if (observer != null) {
-        observer.addListener(_onScroll);
-      } else {
-        position?.addListener(_checkAfterLayout);
-      }
-      _visible = false;
-    }
-    _checkAfterLayout();
-  }
-
-  @override
-  void dispose() {
-    _removeListener();
-    super.dispose();
-  }
-
-  void _removeListener() {
-    if (_observer case final observer?) {
-      observer.removeListener(_onScroll);
-    } else {
-      _position?.removeListener(_checkAfterLayout);
-    }
-  }
-
-  void _onScroll(ScrollNotification notification) {
-    if (notification is ScrollUpdateNotification &&
-        notification.context == _position?.context.notificationContext) {
-      _checkAfterLayout();
-    }
-  }
-
-  void _checkAfterLayout() {
-    if (_position == null || _checkScheduled) return;
-    _checkScheduled = true;
-    final binding = WidgetsBinding.instance;
-    binding.addPostFrameCallback((_) {
-      _checkScheduled = false;
-      if (!mounted) return;
-      final box = context.findRenderObject();
-      if (box is! RenderBox || !box.attached || !box.hasSize) return;
-      final viewport = RenderAbstractViewport.maybeOf(box);
-      if (viewport == null) return;
-      final rect = MatrixUtils.transformRect(
-        box.getTransformTo(viewport),
-        Offset.zero & box.size,
-      );
-      final visible =
-          rect.isFinite && !rect.isEmpty && rect.overlaps(viewport.paintBounds);
-      if (_visible != visible) setState(() => _visible = visible);
-    });
-    binding.ensureVisualUpdate();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        _checkAfterLayout();
-        return OxSkeletonShimmer(
-          baseColor: widget.base,
-          highlightColor: widget.highlight,
-          enabled: _position == null || _visible,
-          child: ColoredBox(color: widget.base),
-        );
-      },
     );
   }
 }

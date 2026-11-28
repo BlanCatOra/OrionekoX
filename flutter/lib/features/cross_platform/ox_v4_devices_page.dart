@@ -632,6 +632,7 @@ class OxV4DevicesPageState extends State<OxV4DevicesPage> {
         key: _otpKey,
         shakeEpoch: _shakeEpoch,
         hasError: _verifyError,
+        enabled: !_verifying,
         onChanged: (val) {
           _otpCode = val;
           _clearVerificationFeedback();

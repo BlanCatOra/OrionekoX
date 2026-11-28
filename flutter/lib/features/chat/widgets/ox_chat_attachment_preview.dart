@@ -129,7 +129,7 @@ class _AttachmentPreviewState extends State<_AttachmentPreview> {
       future: _preview,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const LinearProgressIndicator(semanticsLabel: '读取附件信息');
+          return const OxLoadingTrack(label: '读取附件信息');
         }
         if (snapshot.hasError) {
           return Text(_readError(snapshot.error), style: t.typography.body);
@@ -253,7 +253,7 @@ class _AttachmentReaderState extends State<_AttachmentReader> {
     future: _text,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
-        return const LinearProgressIndicator(semanticsLabel: '正在读取全文');
+        return const OxLoadingTrack(label: '正在读取全文');
       }
       if (snapshot.hasError) return Text(_readError(snapshot.error));
       return Column(
