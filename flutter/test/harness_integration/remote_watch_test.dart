@@ -171,13 +171,19 @@ void main() {
                 {'seq': 5, 'type': 'text', 'text': '重复的内容'},
                 {
                   'seq': 6,
+                  'type': 'permission_resolved',
+                  'name': 'secret-data',
+                  'text': 'secret-data',
+                },
+                {
+                  'seq': 7,
                   'type': 'tool_result',
                   'name': 'lookup',
                   'failed': true,
                   'text': 'secret-data',
                 },
                 {
-                  'seq': 7,
+                  'seq': 8,
                   'type': 'done',
                   'text': '准确的最终正文',
                   'native_session': 'secret-data',
@@ -202,10 +208,15 @@ void main() {
       read.start();
       await waitFor(() => read.finished);
       expect(afters, [0, 5]);
-      expect(read.lastSeen, 7);
+      expect(read.lastSeen, 8);
       expect(read.answer, '准确的最终正文');
       expect(read.thinking, '公开思考');
-      expect(read.activities, ['调用 · lookup', '已向源设备请求审批', '失败 · lookup']);
+      expect(read.activities, [
+        '调用 · lookup',
+        '已向源设备请求审批',
+        '审批已结束',
+        '失败 · lookup',
+      ]);
       expect(read.status, '回复已结束');
     }, _LocalHttp()),
   );

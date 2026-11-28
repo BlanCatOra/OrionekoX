@@ -1546,7 +1546,12 @@ void main() {
     await tester.pump();
     final pending = send(tester, '发送')();
     service.onProgress!(
-      const OxHarnessEvent({'type': 'thinking', 'text': '此连接的思考过程'}),
+      const OxHarnessEvent({
+        'type': 'thinking',
+        'session_id': share,
+        'event_seq': 1,
+        'text': '此连接的思考过程',
+      }),
     );
     await tester.pump();
     expect(find.text('公开思考'), findsOneWidget);
@@ -1556,7 +1561,12 @@ void main() {
     expect(service.call.shouldStopRemote, isFalse);
     service.onText('过期回调');
     service.onProgress!(
-      const OxHarnessEvent({'type': 'tool_call', 'name': '过期工具'}),
+      const OxHarnessEvent({
+        'type': 'tool_call',
+        'session_id': share,
+        'event_seq': 2,
+        'name': '过期工具',
+      }),
     );
     service.reply.complete('过期回复');
     await pending;

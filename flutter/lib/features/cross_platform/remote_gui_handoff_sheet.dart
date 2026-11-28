@@ -6,6 +6,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_gui_drafts.dart';
+import 'package:orionekox/core/services/harness/harness_transport.dart'
+    show OxGuiPermissionUnavailable;
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
@@ -35,6 +37,23 @@ class OxRemoteGuiHandoffSheet extends StatefulWidget {
 
 typedef _ToolActivity = ({String name, bool? failed});
 
+class _GuiApproval {
+  _GuiApproval(
+    this.share,
+    this.turnId,
+    this.id,
+    this.title,
+    this.detail,
+    this.stream,
+  );
+
+  final OxGuiShare share;
+  final String turnId, id, title, detail;
+  OxHarnessCall stream;
+  bool submitted = false;
+  String? error;
+}
+
 enum _Disclosure { thinking, tools }
 
 class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
@@ -49,6 +68,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   int _lastProgressSequence = 0;
   OxHarnessConnectionConfig? _config;
   OxHarnessCall? _call;
+  OxHarnessCall? _approvalCall;
+  _GuiApproval? _approval;
+  ({String id, String label})? _approvalOutcome;
   List<OxGuiShare>? _shares;
   OxGuiShare? _share;
   List<OxHarnessContinuation> _turns = const [];
@@ -171,6 +193,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     final call = _call;
     _call = null;
     call?.detach();
+    _clearApproval();
   }
 
   void _leaveShare() {
@@ -221,6 +244,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   void _invalidateShare() {
     if (_share == null) return;
+    _clearApproval();
+    _permission = false;
     _previewScope?.value = false;
     _shareExpiry?.cancel();
     _shareUnavailable = true;
@@ -312,13 +337,110 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _turnStatus = null;
     _lastProgressSequence = 0;
     _permission = false;
+    _clearApproval();
     _disclosure = null;
   }
 
-  void _receiveProgress(OxHarnessCall call, OxHarnessEvent event) {
-    if (!_current(call) || _sent) return;
+  void _clearApproval() {
+    final call = _approvalCall;
+    _approvalCall = null;
+    call?.detach();
+    _approval = null;
+    _approvalOutcome = null;
+  }
+
+  void _finishApproval(String id, String label) {
+    if (_approval?.id != id && _approvalOutcome?.id != id) return;
+    setState(() {
+      _clearApproval();
+      _approvalOutcome = (id: id, label: label);
+    });
+  }
+
+  bool _ownsApproval(_GuiApproval approval) =>
+      mounted &&
+      identical(approval, _approval) &&
+      identical(approval.share, _share) &&
+      approval.turnId == _submission?.id &&
+      _shareAvailable &&
+      !_sent;
+
+  bool _canDecideApproval(_GuiApproval approval) =>
+      _ownsApproval(approval) &&
+      _current(approval.stream) &&
+      _approvalCall == null &&
+      !approval.submitted;
+
+  Future<void> _decideApproval(_GuiApproval approval, bool allow) async {
+    final config = _config;
+    if (config == null || !_canDecideApproval(approval)) return;
+    final call = OxHarnessCall();
+    bool current() =>
+        _ownsApproval(approval) &&
+        identical(_approvalCall, call) &&
+        !call.isCancelled;
+    setState(() {
+      _approvalCall = call;
+      approval.error = null;
+    });
+    try {
+      await widget.providers.harnessService.decideGuiPermission(
+        config,
+        approval.share,
+        turnId: approval.turnId,
+        approvalId: approval.id,
+        allow: allow,
+        call: call,
+      );
+      if (current()) setState(() => approval.submitted = true);
+    } on OxGuiPermissionUnavailable catch (error) {
+      if (current()) _finishApproval(approval.id, error.message);
+    } on OxGuiShareAccessDenied catch (error) {
+      if (current()) {
+        setState(() {
+          _detach();
+          _invalidateShare();
+          _notice = error.message;
+        });
+      }
+    } on Exception catch (error) {
+      if (current()) {
+        setState(() {
+          approval.error = error is OxHarnessException
+              ? error.message
+              : '审批提交失败，请重试。';
+        });
+      }
+    } finally {
+      if (current()) setState(() => _approvalCall = null);
+    }
+  }
+
+  void _receiveProgress(
+    OxHarnessCall call,
+    OxGuiShare share,
+    String turnId,
+    OxHarnessEvent event,
+  ) {
+    if (!_current(call) ||
+        _sent ||
+        !_shareAvailable ||
+        !identical(_share, share) ||
+        _submission?.id != turnId ||
+        event.sessionId != share.id) {
+      return;
+    }
     if (event.raw['event_seq'] case final int seq) {
-      if (seq <= _lastProgressSequence) return;
+      if (seq <= _lastProgressSequence) {
+        final approval = _approval;
+        if (approval != null &&
+            event.type == 'permission_request' &&
+            event.raw['approval_id'] == approval.id &&
+            !identical(approval.stream, call)) {
+          setState(() => approval.stream = call);
+        }
+        return;
+      }
       _lastProgressSequence = seq;
     }
     switch (event.type) {
@@ -347,6 +469,36 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         });
       case 'permission':
         if (!_permission) setState(() => _permission = true);
+      case 'permission_resolved':
+        if (_permission) setState(() => _permission = false);
+      case 'permission_request' when share.supportsApprovals:
+        if (event.raw case {
+          'approval_id': final String id,
+          'title': final String title,
+          'detail': final String detail,
+        }) {
+          final approval = _approval;
+          if (approval != null && approval.id == id) {
+            setState(() => approval.stream = call);
+          } else if (_approvalOutcome?.id != id) {
+            setState(() {
+              _clearApproval();
+              _permission = false;
+              _approval = _GuiApproval(share, turnId, id, title, detail, call);
+            });
+          }
+        }
+      case 'permission_answered' when share.supportsApprovals:
+        if (event.raw case {
+          'approval_id': final String id,
+          'allowed': final bool allowed,
+        }) {
+          _finishApproval(id, allowed ? '已允许一次。' : '已拒绝。');
+        }
+      case 'permission_expired' when share.supportsApprovals:
+        if (event.raw['approval_id'] case final String id) {
+          _finishApproval(id, '审批已过期。');
+        }
     }
   }
 
@@ -841,7 +993,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       }
     }
 
-    void onEvent(OxHarnessEvent event) => _receiveProgress(call, event);
+    void onEvent(OxHarnessEvent event) =>
+        _receiveProgress(call, share, submission.id, event);
     final service = widget.providers.harnessService;
     final answer = replay
         ? await service.replayGuiShare(
@@ -865,6 +1018,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           );
     if (!_current(call)) return;
     setState(() {
+      _clearApproval();
+      _permission = false;
       _sent = true;
       _reply
         ..clear()
@@ -960,7 +1115,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     final reply = _reply.toString();
     final thinking = _thinking.toString();
     final hasProgress =
-        thinking.trim().isNotEmpty || _tools.isNotEmpty || _permission;
+        thinking.trim().isNotEmpty ||
+        _tools.isNotEmpty ||
+        _permission ||
+        _approval != null ||
+        _approvalOutcome != null;
     _scheduleFollow();
     final history = [
       for (final turn in _turns)
@@ -1157,7 +1316,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               Align(
                 alignment: Alignment.centerRight,
                 child: OxButton(
-                  label: '回到最新',
+                  label: _approval == null ? '回到最新' : '查看待审批',
                   size: OxButtonSize.compact,
                   tone: OxButtonTone.ghost,
                   onPressed: _returnToLatest,
@@ -1358,8 +1517,91 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               ],
             ),
           ),
-        if (_permission) _status(context, '请在电脑处理审批。'),
+        if (_approval case final approval?)
+          _approvalCard(context, approval)
+        else if (_approvalOutcome case final outcome?)
+          _status(context, outcome.label)
+        else if (_permission)
+          _status(context, '请在电脑处理审批。'),
       ],
+    );
+  }
+
+  Widget _approvalCard(BuildContext context, _GuiApproval approval) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final canDecide = _canDecideApproval(approval);
+    final status = _approvalCall != null
+        ? '正在提交…'
+        : approval.submitted
+        ? '已提交，等待电脑确认。'
+        : !_current(approval.stream)
+        ? '请刷新历史以继续审批。'
+        : approval.error;
+    return Container(
+      padding: EdgeInsets.all(t.spacing.sm),
+      decoration: BoxDecoration(
+        color: c.statusWarning.withValues(
+          alpha: t.brightness == Brightness.dark ? 0.14 : 0.08,
+        ),
+        borderRadius: t.radius.controlBorderRadius,
+        border: Border.all(
+          color: c.statusWarning.withValues(alpha: 0.40),
+          width: t.components.borderThin,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.shield_outlined, size: 16, color: c.statusWarning),
+              SizedBox(width: t.spacing.xs),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text('工具调用需要你的确认', style: t.typography.label),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: t.spacing.xs),
+          Text(approval.title, style: t.typography.label),
+          SizedBox(height: t.spacing.xs),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 156),
+            child: SingleChildScrollView(
+              primary: false,
+              child: SelectableText(approval.detail, style: t.typography.mono),
+            ),
+          ),
+          if (status != null) _status(context, status),
+          SizedBox(height: t.spacing.sm),
+          Wrap(
+            spacing: t.spacing.sm,
+            runSpacing: t.spacing.sm,
+            children: [
+              OxButton(
+                label: '允许一次',
+                icon: Icons.check_rounded,
+                size: OxButtonSize.compact,
+                onPressed: canDecide
+                    ? () => _decideApproval(approval, true)
+                    : null,
+              ),
+              OxButton(
+                label: '拒绝',
+                icon: Icons.close_rounded,
+                size: OxButtonSize.compact,
+                tone: OxButtonTone.danger,
+                onPressed: canDecide
+                    ? () => _decideApproval(approval, false)
+                    : null,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

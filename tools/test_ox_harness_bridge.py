@@ -31,7 +31,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -754,6 +754,160 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(status, 201)
         return "/v1/sessions/" + obj["session"]["session_id"]
 
+    def publish_approval_session(self, harness, *, permission_mode=""):
+        status, result = self.request("POST", "/v1/sessions", {
+            "harness": harness, "model": "fixture-model", "permission_mode": permission_mode,
+        }, token=self.token)
+        self.assertEqual(status, 201)
+        sid = "/v1/sessions/" + result["session"]["session_id"]
+        status, events = self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)
+        self.assertEqual((status, events[-1]["type"]), (200, "done"), events)
+        status, result = self.request("POST", sid + "/gui-share", token=self.token)
+        self.assertEqual(status, 201)
+        self.assertIs(result["session"]["supports_approvals"], True)
+        return sid, result["session"]
+
+    @contextmanager
+    def gui_stream(self, path, body, token):
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=5)) as conn:
+            conn.request("POST", path, json.dumps(body), {
+                "Authorization": "Bearer " + token, "Content-Type": "application/json",
+            })
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("X-Ox-Turn-Id"), body["turn_id"])
+                yield (json.loads(line) for line in response if line.strip())
+
+    def through_gui_event(self, events, kind):
+        seen = []
+        for row in events:
+            seen.append(row)
+            if row["type"] == kind:
+                return seen
+        self.fail(f"missing {kind}: {seen}")
+
+    def test_gui_approval_is_bound_to_the_submitting_device_and_replay(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, phone = self.pair()
+        _, observer = self.pair()
+        sid, share = self.publish_approval_session("codex")
+        alias = share["session_id"]
+        remote = f"/v1/sessions/{alias}"
+        turn_id = bridge.uuid.uuid4().hex
+        replay_body = {"receipt": share["receipt"], "turn_id": turn_id}
+        body = {**replay_body, "after": share["after"], "text": "codex approval",
+                "interactive_permissions": True}
+
+        def paired(action, payload, token=phone):
+            return self.request("POST", remote + "/" + action, payload, token=token, shared=True)
+
+        self.assertEqual(paired("gui-continuations", {**body, "interactive_permissions": 1})[0], 400)
+        self.assertTrue(any(row["supports_approvals"] for row in
+                            self.request("GET", "/v1/gui-shares", token=phone, shared=True)[1]["sessions"]))
+        with self.gui_stream(remote + "/gui-continuations", body, phone) as first:
+            before = self.through_gui_event(first, "permission_request")
+        approval = before[-1]
+        approval_id = approval["approval_id"]
+        self.assertRegex(approval_id, r"^[0-9a-f]{32}$")
+        self.assertEqual(approval, {"type": "permission_request", "session_id": alias,
+                                    "event_seq": len(before), "approval_id": approval_id,
+                                    "title": "运行命令", "detail": "pwd"})
+        choice = {**replay_body, "approval_id": approval_id, "decision": "allow_once"}
+        with self.gui_stream(remote + "/gui-replay", replay_body, observer) as reading:
+            generic = self.through_gui_event(reading, "permission")
+            self.assertEqual(generic[-1], {"type": "permission", "event_seq": len(before), "session_id": alias})
+            with self.gui_stream(remote + "/gui-replay", replay_body, phone) as resumed:
+                self.assertEqual(self.through_gui_event(resumed, "permission_request"), before)
+                self.assertEqual(paired("gui-permission", choice, observer)[0], 404)
+                self.assertEqual(paired("gui-permission", choice, share["receipt"])[0], 401)
+                self.assertEqual(paired("gui-permission", {**choice, "receipt": "A" * 43})[0], 404)
+                self.assertEqual(paired("gui-permission", {**choice, "turn_id": "0" * 32})[0], 404)
+                self.assertEqual(paired("gui-permission", {**choice, "approval_id": "0" * 32})[0], 409)
+                self.assertEqual(paired("gui-permission", {**choice, "extra": True})[0], 400)
+                self.assertEqual(self.request("POST", sid + "/permissions/" + approval_id,
+                                              {"decision": "allow_once"}, token=self.token)[0], 409)
+                self.assertEqual(paired("gui-permission", choice), (200, {"ok": True}))
+                self.assertEqual(paired("gui-permission", choice), (200, {"ok": True}))
+                self.assertEqual(paired("gui-permission", {**choice, "decision": "reject"})[0], 409)
+                after = list(resumed)
+            other = [*generic, *reading]
+        answered, = (row for row in after if row["type"] == "permission_answered")
+        self.assertEqual(answered, {"type": "permission_answered", "approval_id": approval_id,
+                                    "allowed": True, "session_id": alias, "event_seq": len(before) + 1})
+        self.assertEqual((after[-1]["type"], after[-1]["text"]), ("done", "Codex 回复"))
+        complete = [*before, *after]
+        self.assertEqual([row["event_seq"] for row in complete], list(range(1, len(complete) + 1)))
+        self.assertTrue(all(row["session_id"] == alias for row in complete))
+        self.assertNotIn(sid.rsplit("/", 1)[-1], json.dumps(complete))
+        self.assertNotIn("codex-thread-fixture", json.dumps(complete))
+        self.assertEqual([row["event_seq"] for row in other], [row["event_seq"] for row in complete])
+        self.assertTrue(all("approval_id" not in row and "detail" not in row for row in other))
+        self.assertEqual([row["type"] for row in other if row["type"].startswith("permission")],
+                         ["permission", "permission_resolved"])
+        self.assertEqual(paired("gui-continuations", body, observer), (200, other))
+        self.assertEqual(paired("gui-permission", choice), (200, {"ok": True}))
+        _, local = self.request("GET", f"{sid}/turns/{turn_id}?after=0", token=self.token)
+        self.assertNotIn(approval_id, json.dumps(local))
+        _, viewing = self.request("POST", f"{sid}/turns/{turn_id}/watch", token=self.token)
+        _, watched = self.request("POST", "/v1/watch", {"code": viewing["code"]}, token=self.token)
+        self.assertIn("permission", [row["type"] for row in watched])
+        self.assertIn("permission_resolved", [row["type"] for row in watched])
+        self.assertNotIn(approval_id, json.dumps(watched))
+
+        legacy_id = bridge.uuid.uuid4().hex
+        status, legacy = paired("gui-continuations", {**replay_body, "turn_id": legacy_id,
+                                                     "after": share["after"] + 1, "text": "legacy continuation"})
+        self.assertEqual((status, legacy[-1]["type"]), (200, "done"))
+        self.assertTrue(all(not row["type"].startswith("permission") for row in legacy))
+        self.assertEqual(paired("gui-permission", {**choice, "turn_id": legacy_id})[0], 404)
+        saved, = json.loads((self.state / "sessions.json").read_text())["sessions"]
+        self.assertEqual((saved["native"], saved["turn_count"]), ("codex-thread-fixture", 3))
+
+    def test_gui_pending_approval_is_rejected_when_the_share_or_device_is_revoked(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "opencode"
+        cli.write_text(f"#!{sys.executable}\n" + ACP_FIXTURE)
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        sid, share = self.publish_approval_session("opencode", permission_mode=bridge.OPENCODE_APPROVAL_MODE)
+        for revocation, expected in (("share", 404), ("device", 401)):
+            with self.subTest(revocation=revocation):
+                ident, phone = self.pair()
+                remote = f"/v1/sessions/{share['session_id']}"
+                turn_id = bridge.uuid.uuid4().hex
+                body = {"receipt": share["receipt"], "turn_id": turn_id, "after": share["after"],
+                        "text": "waiting for approval", "interactive_permissions": True}
+                with self.gui_stream(remote + "/gui-continuations", body, phone) as events:
+                    request = self.through_gui_event(events, "permission_request")[-1]
+                    if revocation == "share":
+                        self.assertEqual(self.request("DELETE", sid + "/gui-share", token=self.token)[0], 200)
+                    else:
+                        self.assertEqual(self.command("device_revoke", deviceId=ident), {})
+                    choice = {"receipt": share["receipt"], "turn_id": turn_id,
+                              "approval_id": request["approval_id"], "decision": "allow_once"}
+                    self.assertEqual(self.request("POST", remote + "/gui-permission", choice,
+                                                  shared=True, token=phone)[0], expected)
+                    self.assertEqual(list(events), [])
+                status, raw = self.request("GET", f"{sid}/turns/{turn_id}?after=0", token=self.token)
+                self.assertEqual((status, raw[-1]["type"]), (200, "done"), raw)
+                self.assertTrue(any(row.get("state") == "permission_denied" for row in raw), raw)
+                if revocation == "share":
+                    status, published = self.request("POST", sid + "/gui-share", token=self.token)
+                    self.assertEqual(status, 201)
+                    share = published["session"]
+                    self.assertEqual(self.request(
+                        "POST", f"/v1/sessions/{share['session_id']}/gui-permission",
+                        {**choice, "receipt": share["receipt"]}, shared=True, token=phone,
+                    )[0], 404)
+
     def test_shared_auth_workspaces_and_revocation(self):
         self.assertIsNone(self.start_host()["lastEndpoint"])
         self.share()
@@ -856,7 +1010,8 @@ class ManagedSharingTest(unittest.TestCase):
         share = published["session"]
         self.assertEqual(set(share), {"session_id", "harness", "model", "title", "receipt", "after",
                                       "expires_in", "recent_message_count", "supports_attachments", "supports_turn_replay",
-                                      "supports_attachment_read"})
+                                      "supports_attachment_read", "supports_approvals"})
+        self.assertIs(share["supports_approvals"], False)
         self.assertEqual(share["recent_message_count"], 2)
         self.assertEqual((share["harness"], share["model"], share["title"], share["after"], share["expires_in"]),
                          ("fake", "原模型", "研发对话", 1, 900))
@@ -896,6 +1051,8 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertNotIn("recent_messages", phone("POST", history, {"receipt": receipt, "after": 1})[1])
         turn = bridge.uuid.uuid4().hex
         prompt = {"receipt": receipt, "text": "手机继续第一轮", "turn_id": turn, "after": 1}
+        self.assertEqual(phone("POST", chat, {**prompt, "interactive_permissions": True})[1]["code"],
+                         "gui_approvals_unsupported")
         for field in ("cwd", "model", "agent", "system", "permission_mode", "terminal_sync"):
             with self.subTest(field=field):
                 self.assertEqual(phone("POST", chat, {**prompt, field: "override"})[0], 400)
@@ -2047,6 +2204,8 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
              {"type": "tool_result", "name": "workspace.读取", "is_error": True}),
             ({"type": "tool_result", "name": "/private/path"}, {"type": "tool_result", "is_error": False}),
             ({"type": "permission_request"}, {"type": "permission"}),
+            ({"type": "permission_answered", "allowed": False}, {"type": "permission_resolved"}),
+            ({"type": "permission_expired"}, {"type": "permission_resolved"}),
             ({"type": "error", "message": "error-private"},
              {"type": "error", "message": "The Host could not finish this continuation"}),
         ]
@@ -2056,6 +2215,59 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
                 self.assertEqual(json.loads(bridge.gui_continuation_event(alias, line)),
                                  {**expected, "session_id": alias, "event_seq": seq})
         self.assertEqual(bridge.gui_continuation_event(alias, b"\n"), b"\n")
+
+    def test_gui_approval_projection_preserves_order_and_keeps_watch_read_only(self):
+        alias = "oxg_" + "a" * 32
+        approval = "b" * 32
+        for sequence, (kind, details, public_kind) in enumerate([
+            ("permission_request", {"title": "Read file", "detail": "notes.txt"}, "permission"),
+            ("permission_answered", {"allowed": False}, "permission_resolved"),
+            ("permission_expired", {}, "permission_resolved"),
+        ], start=1):
+            event = {"type": kind, "event_seq": sequence, "session_id": "private", "internal": "private",
+                     "approval_id": approval, **details}
+            line = json.dumps(event).encode()
+            self.assertEqual(json.loads(bridge.watch_event(line)), {"seq": sequence, "type": public_kind})
+            self.assertEqual(json.loads(bridge.gui_continuation_event(alias, line, approvals=True)),
+                             {"type": kind, "event_seq": sequence, "session_id": alias,
+                              "approval_id": approval, **details})
+
+    def test_gui_share_expiry_releases_pending_permission_and_returns_native_reject(self):
+        self.bridge.set_gui_sharing(True)
+        self.addCleanup(self.bridge.set_gui_sharing, False)
+        pairing = self.bridge.device_pairing
+        device = pairing.redeem({"code": pairing.issue(), "name": "Expiration test"})
+        self.addCleanup(pairing.revoke, device["device"]["id"])
+        with self.executable_fixture("agy-fixture", ACP_FIXTURE):
+            sid = self.create(harness="agy", model="fixture-model")["session_id"]
+            self.assertEqual(self.turn(sid, "ready")[-1]["type"], "done")
+            share = self.bridge.publish_gui_share(sid, {})
+            alias = share["session_id"]
+            turn_id = bridge.uuid.uuid4().hex
+            replay = self.bridge.start_gui_continuation(
+                alias, {"receipt": share["receipt"], "turn_id": turn_id, "after": share["after"],
+                        "text": "waiting for approval", "interactive_permissions": True},
+                device_token=device["token"],
+            )
+            with replay.listen(0) as lines:
+                stream = (json.loads(line) for line in lines if line.strip())
+                request = next(row for row in stream if row["type"] == "permission_request")
+                with self.bridge.gui_share_lock:
+                    self.bridge.gui_shares[alias].expires = 0
+                rest = list(stream)
+            self.assertEqual((rest[0]["type"], rest[0]["approval_id"]),
+                             ("permission_expired", request["approval_id"]))
+            self.assertEqual(rest[-1]["type"], "done")
+            self.assertTrue(any(row.get("state") == "permission_denied" for row in rest))
+            with self.bridge.permission_lock:
+                self.assertNotIn((sid, request["approval_id"]), self.bridge.pending_permissions)
+            with self.assertRaises(bridge.SessionOperationError) as expired:
+                self.bridge.decide_gui_permission(
+                    alias, {"receipt": share["receipt"], "turn_id": turn_id,
+                            "approval_id": request["approval_id"], "decision": "allow_once"},
+                    device_token=device["token"],
+                )
+            self.assertEqual((expired.exception.status, expired.exception.code), (404, "gui_share_unavailable"))
 
     def test_terminal_live_link_is_directed_to_running_synced_turn_only(self):
         for flags in (["--live-sync"], ["--sync", "--share"]):

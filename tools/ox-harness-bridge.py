@@ -24,9 +24,10 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
     POST   /v1/sessions/<alias>/gui-replay    {receipt, turn_id}  -> NDJSON
     POST   /v1/sessions/<alias>/gui-attachment  {receipt, turn_id, attachment_id}  -> bytes
-    POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text}  -> NDJSON
+    POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text, interactive_permissions?}  -> NDJSON
            With an attachment: application/octet-stream, X-Ox-Input-Bytes, then
            that many JSON bytes (including an attachment manifest) and the file.
+    POST   /v1/sessions/<alias>/gui-permission  {receipt, turn_id, approval_id, decision}
     POST   /v1/sessions/<id>/compact
     DELETE /v1/sessions/<id>
 
@@ -76,8 +77,9 @@ from contextvars import ContextVar, copy_context
 from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.41"
+BRIDGE_VERSION = "0.61.42"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -136,7 +138,8 @@ SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
 SESSION_ROUTE = re.compile(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
-GUI_SHARED_SESSION_PATH = re.compile(r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay|gui-attachment)")
+GUI_SHARED_SESSION_PATH = re.compile(
+    r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay|gui-attachment|gui-permission)")
 WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
@@ -4211,7 +4214,7 @@ class DevicePairing:
                     token = "oxdt_" + secrets.token_urlsafe(32)
                     device_id = "oxd_" + secrets.token_hex(8)
                     db.execute("INSERT INTO devices VALUES (?,?,?,?)",
-                               (device_id, name, int(now), hashlib.sha256(token.encode("ascii")).digest()))
+                               (device_id, name, int(now), self.token_digest(token)))
                     result = {"ok": True, "device": {"id": device_id, "name": name}, "token": token}
                 remaining = remaining - 1 if active and result is None else 0
                 db.execute("UPDATE challenge SET remaining=? WHERE singleton=1", (remaining,))
@@ -4219,12 +4222,16 @@ class DevicePairing:
             raise SessionOperationError(403, "pairing_unavailable", "Request a new pairing code on the computer")
         return result
 
+    @staticmethod
+    def token_digest(token):
+        return hashlib.sha256(token.encode("ascii")).digest()
+
     def authorizes(self, token):
-        if not self.token_pattern.fullmatch(token):
-            return False
+        return bool(self.token_pattern.fullmatch(token)) and self.authorizes_digest(self.token_digest(token))
+
+    def authorizes_digest(self, digest):
         try:
             with self.connection() as db:
-                digest = hashlib.sha256(token.encode("ascii")).digest()
                 return (self.registered_master(db) and
                         db.execute("SELECT 1 FROM devices WHERE digest=?", (digest,)).fetchone() is not None)
         except SessionOperationError:
@@ -4261,6 +4268,8 @@ def public_turn_event(event):
             public["failed"] = event.get("is_error") is True
     elif kind == "permission_request":
         public["type"] = "permission"
+    elif kind in ("permission_answered", "permission_expired"):
+        public["type"] = "permission_resolved"
     elif kind == "error":
         public["type"] = "error"
     return public
@@ -4270,11 +4279,21 @@ def watch_event(line: bytes) -> bytes:
     return (json.dumps(public_turn_event(json.loads(line)), ensure_ascii=False) + "\n").encode()
 
 
-def gui_continuation_event(alias, line):
+GUI_PERMISSION_FIELDS = {
+    "permission_request": ("approval_id", "title", "detail"),
+    "permission_answered": ("approval_id", "allowed"),
+    "permission_expired": ("approval_id",),
+}
+
+
+def gui_continuation_event(alias, line, *, approvals=False):
     if line == b"\n":
         return line
     event = json.loads(line)
     public = public_turn_event(event)
+    if approvals and (fields := GUI_PERMISSION_FIELDS.get(event["type"])):
+        public["type"] = event["type"]
+        public.update({key: event[key] for key in fields})
     public["event_seq"] = public.pop("seq")
     public["session_id"] = alias
     if public["type"] == "tool_result":
@@ -4288,6 +4307,14 @@ def gui_continuation_event(alias, line):
             public["type"] = "status"
             public["state"] = "thinking" if event.get("state") == "thinking" else "working"
     return (json.dumps(public, ensure_ascii=False) + "\n").encode()
+
+
+def local_gui_replay_event(line):
+    if line != b"\n":
+        event = json.loads(line)
+        if event.get("type") in GUI_PERMISSION_FIELDS:
+            return gui_continuation_event(event["session_id"], line)
+    return line
 
 
 class Continuations:
@@ -4521,12 +4548,18 @@ class Continuations:
                 self.prune(db)
 
 
+class GuiApprovalScope(NamedTuple):
+    alias: str
+    turn_id: str
+    device_digest: bytes
+
+
 class TurnReplay:
     retention = 60
     disconnect_grace = 30
     byte_limit = 4 * 1024 * 1024
 
-    def __init__(self, *, keep_running=False):
+    def __init__(self, *, keep_running=False, gui_approval=None):
         self.id = uuid.uuid4().hex
         self.changed = threading.Condition()
         self.lines = deque()
@@ -4541,6 +4574,14 @@ class TurnReplay:
         self.finished_at = None
         self.cancelled = False
         self.keep_running = keep_running
+        self.gui_approval = gui_approval
+
+    def gui_approval_for(self, alias, device_digest):
+        scope = self.gui_approval
+        if (scope is not None and scope.alias == alias and scope.turn_id == self.id
+                and hmac.compare_digest(scope.device_digest, device_digest)):
+            return scope
+        return None
 
     def can_watch(self, code):
         now = time.monotonic()
@@ -4631,7 +4672,7 @@ class GuiShare:
     recent_bytes = 24 * 1024
     attachment_limit = MAX_UPLOAD_IMAGE
 
-    def __init__(self, sess, binding, title, now, recent=()):
+    def __init__(self, sess, binding, title, now, recent=(), *, supports_approvals=False):
         self.alias = "oxg_" + secrets.token_hex(16)
         self.receipt = secrets.token_urlsafe(32)
         self.sid = sess.id
@@ -4641,6 +4682,7 @@ class GuiShare:
         self.title = title or CAPABILITIES[sess.harness]["label"]
         self.expires = now + self.ttl
         self.recent = recent
+        self.supports_approvals = supports_approvals
 
     @classmethod
     def recent_snapshot(cls, raw):
@@ -4667,7 +4709,7 @@ class GuiShare:
         return {"session_id": self.alias, **self.status(now),
                 "harness": self.harness, "model": self.model, "receipt": self.receipt,
                 "after": after, "supports_attachments": True, "supports_turn_replay": True,
-                "supports_attachment_read": True}
+                "supports_attachment_read": True, "supports_approvals": self.supports_approvals}
 
     @staticmethod
     def fingerprint(alias, after, text, attachment_id=None):
@@ -4749,7 +4791,8 @@ class Bridge:
                 previous = next((alias for alias, share in self.gui_shares.items() if share.sid == sid), None)
                 if previous is None and len(self.gui_shares) >= GuiShare.capacity:
                     raise SessionOperationError(409, "gui_share_limit", "too many GUI conversations are shared")
-                share = GuiShare(sess, binding, title.strip(), now, recent=recent)
+                share = GuiShare(sess, binding, title.strip(), now, recent=recent,
+                                 supports_approvals=self.supports_interactive_permissions(sess))
                 descriptor = self.gui_share_descriptor(share, now)
                 self.registry.restrict_gui_share(sess)
                 if previous is not None:
@@ -4828,6 +4871,35 @@ class Bridge:
                 raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
             return replay
 
+    def decide_gui_permission(self, alias, body, *, device_token):
+        turn_id, approval_id, choice = (body.get(key) for key in ("turn_id", "approval_id", "decision"))
+        if (set(body) != {"receipt", "turn_id", "approval_id", "decision"}
+                or not all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value)
+                           for value in (turn_id, approval_id))
+                or choice not in ("allow_once", "reject")):
+            raise ValueError("invalid GUI permission decision")
+        with self.gui_share_lock:
+            share, sess = self.checked_gui_share(alias, body["receipt"], device_token=device_token)
+            replay = self.replay(share.sid, turn_id)
+            scope = replay.gui_approval_for(alias, self.device_pairing.token_digest(device_token)) if replay else None
+            if scope is None:
+                raise SessionOperationError(404, "gui_permission_unavailable", "GUI approval is unavailable")
+            if (self.closing.is_set() or replay.cancelled
+                    or not self.decide_permission(sess, approval_id, choice, gui_scope=scope)):
+                raise SessionOperationError(409, "gui_permission_unavailable", "GUI approval is no longer pending")
+            return {"ok": True}
+
+    def gui_permission_current(self, sid, scope):
+        with self.gui_share_lock:
+            share = self.gui_shares.get(scope.alias)
+            if share is None or share.sid != sid:
+                return False
+            try:
+                self.checked_gui_share(scope.alias, share.receipt)
+            except SessionOperationError:
+                return False
+            return self.device_pairing.authorizes_digest(scope.device_digest)
+
     @contextmanager
     def gui_share_attachment(self, alias, body, *, device_token):
         turn_id, key = body.get("turn_id"), body.get("attachment_id")
@@ -4897,10 +4969,12 @@ class Bridge:
 
     def start_gui_continuation(self, alias, body, *, chunks=None, attachment_bytes=0, device_token=None):
         receipt, text, turn_id, after = (body.get(field) for field in ("receipt", "text", "turn_id", "after"))
+        interactive = body.get("interactive_permissions", False)
         fields = {"receipt", "text", "turn_id", "after"}
         if chunks is not None:
             fields.add("attachment")
-        if (set(body) != fields or not isinstance(text, str) or not text.strip()
+        if (set(body) - {"interactive_permissions"} != fields or type(interactive) is not bool
+                or not isinstance(text, str) or not text.strip()
                 or not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id)
                 or type(after) is not int or not 0 <= after < 10**12):
             raise ValueError("invalid GUI continuation")
@@ -4913,10 +4987,19 @@ class Bridge:
             attachment_id = attachment["id"]
             turn["attachments"] = [{"id": attachment_id}]
         fingerprint = GuiShare.fingerprint(alias, after, text, attachment_id)
+        gui_scope = None
         with self.gui_share_lock:
             share, _ = self.checked_gui_share(alias, receipt, device_token=device_token)
+            if interactive:
+                if not share.supports_approvals:
+                    raise SessionOperationError(409, "gui_approvals_unsupported", "this GUI share does not support approvals")
+                if device_token is None:
+                    raise SessionOperationError(401, "unauthorized", "use the paired device credential")
+                gui_scope = GuiApprovalScope(alias, turn_id, self.device_pairing.token_digest(device_token))
+                turn["interactive_permissions"] = True
             if chunks is None:
-                return self.submit_continuation(share.sid, turn, turn_id, after, fingerprint, gui_share=share)
+                return self.submit_continuation(share.sid, turn, turn_id, after, fingerprint,
+                                                gui_share=share, gui_scope=gui_scope)
         if not self.gui_upload_slots.acquire(blocking=False):
             raise SessionOperationError(503, "gui_attachment_busy", "Host is receiving other attachments")
         try:
@@ -4932,7 +5015,7 @@ class Bridge:
                 with self.gui_share_lock:
                     share, _ = self.checked_gui_share(alias, receipt, device_token=device_token)
                     return self.submit_continuation(share.sid, turn, turn_id, after, fingerprint, gui_share=share,
-                                                    gui_attachment=(attachment, staged))
+                                                    gui_attachment=(attachment, staged), gui_scope=gui_scope)
         finally:
             self.gui_upload_slots.release()
 
@@ -4973,7 +5056,8 @@ class Bridge:
         fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         return self.submit_continuation(sid, body, turn_id, after, fingerprint)
 
-    def submit_continuation(self, sid, body, turn_id, after, fingerprint, *, gui_share=None, gui_attachment=None):
+    def submit_continuation(self, sid, body, turn_id, after, fingerprint, *, gui_share=None,
+                            gui_attachment=None, gui_scope=None):
         with self.sync_submissions:
             existing = self.continuations.existing(sid, turn_id)
             if existing is not None:
@@ -4984,9 +5068,9 @@ class Bridge:
                     raise SessionOperationError(410, "turn_already_received", "Host already received this turn")
                 return replay
             return self.start_replay(sid, body, (turn_id, after, fingerprint), gui_share=gui_share,
-                                     gui_attachment=gui_attachment)
+                                     gui_attachment=gui_attachment, gui_scope=gui_scope)
 
-    def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None):
+    def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None, gui_scope=None):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
@@ -5010,7 +5094,7 @@ class Bridge:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
                     self.replays.pop(finished[0]).revoke_watch()
-                replay = TurnReplay(keep_running=gui_share is not None)
+                replay = TurnReplay(keep_running=gui_share is not None, gui_approval=gui_scope)
                 if sync is not None:
                     turn_id, after, fingerprint = sync
                     if (sid, turn_id) in self.replays:
@@ -5110,6 +5194,8 @@ class Bridge:
         interrupted = False
         try:
             options = {"expected_native": expected_native} if expected_native is not None else {}
+            if replay.gui_approval is not None:
+                options["gui_scope"] = replay.gui_approval
             with closing(self.run_turn(sess, body, on_idle=replay.check_running, **options)) as events:
                 for event in events:
                     replay.check_running()
@@ -5124,7 +5210,14 @@ class Bridge:
                         else:
                             text_overflow = True
                             text_buffer.clear()
-                    replay.publish(event)
+                    if replay.gui_approval is not None and event["type"] == "permission_request":
+                        with self.permission_lock:
+                            pending = self.pending_permissions.get((sess.id, event["approval_id"]))
+                            if pending is not None and pending["gui_scope"] is replay.gui_approval:
+                                replay.publish(event)
+                                pending["published"] = True
+                    else:
+                        replay.publish(event)
         except ClientDisconnected:
             terminal["message"] = "turn stopped"
             interrupted = True
@@ -5163,18 +5256,21 @@ class Bridge:
         finally:
             session.lock.release()
 
-    def request_permission(self, sess, on_idle, title, detail, turn_deadline):
+    def request_permission(self, sess, on_idle, title, detail, turn_deadline, *, gui_scope=None):
         if not title or detail is None or detail == "":
             return False
         detail = detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)
         if not detail.strip() or len(detail.encode()) > 12000:
+            return False
+        if gui_scope is not None and not self.gui_permission_current(sess.id, gui_scope):
             return False
         approval_id = uuid.uuid4().hex
         key = (sess.id, approval_id)
         deadline = min(time.monotonic() + 120, turn_deadline - 0.2)
         if deadline <= time.monotonic():
             return False
-        decision = {"value": None, "event": threading.Event(), "deadline": deadline}
+        decision = {"value": None, "event": threading.Event(), "deadline": deadline,
+                    "gui_scope": gui_scope, "published": gui_scope is None}
         with self.permission_lock:
             if self.closing.is_set():
                 raise ClientDisconnected
@@ -5183,7 +5279,10 @@ class Bridge:
             yield {"type": "permission_request", "approval_id": approval_id,
                    "title": clip(title, 240), "detail": detail}
             while (remaining := deadline - time.monotonic()) > 0:
-                if decision["event"].wait(timeout=min(0.5, remaining)):
+                answered = decision["event"].wait(timeout=min(0.5, remaining))
+                if gui_scope is not None and not self.gui_permission_current(sess.id, gui_scope):
+                    break
+                if answered:
                     if self.closing.is_set():
                         raise ClientDisconnected
                     yield {"type": "permission_answered", "approval_id": approval_id,
@@ -5197,7 +5296,7 @@ class Bridge:
             with self.permission_lock:
                 self.pending_permissions.pop(key, None)
 
-    def decide_permission(self, sess, approval_id, choice):
+    def decide_permission(self, sess, approval_id, choice, *, gui_scope=None):
         key = (sess.id, approval_id)
         allowed = choice == "allow_once"
         with self.permission_lock:
@@ -5207,15 +5306,17 @@ class Bridge:
                 if self.permission_receipts[oldest][1] > now:
                     break
                 del self.permission_receipts[oldest]
-            if key in self.permission_receipts:
-                return self.permission_receipts[key][0] == allowed
+            previous = self.permission_receipts.get(key)
+            if previous is not None:
+                return previous[2] is gui_scope and previous[0] == allowed
             pending = self.pending_permissions.get(key)
             if (pending is None or pending["value"] is not None
-                    or pending["deadline"] <= now):
+                    or pending["deadline"] <= now or not pending["published"]
+                    or pending["gui_scope"] is not gui_scope):
                 return False
             if len(self.permission_receipts) >= 256:
                 del self.permission_receipts[next(iter(self.permission_receipts))]
-            self.permission_receipts[key] = (allowed, now + 120)
+            self.permission_receipts[key] = (allowed, now + 120, gui_scope)
             pending["value"] = allowed
             pending["event"].set()
             return True
@@ -5413,6 +5514,9 @@ class Bridge:
             sess.native_adopted or self.args.opencode_acp or sess.permission_mode == OPENCODE_APPROVAL_MODE
         )
 
+    def supports_interactive_permissions(self, sess: Session) -> bool:
+        return sess.harness in ("agy", "grok", "codex") or self.opencode_uses_acp(sess)
+
     def session_info(self, sess: Session) -> dict:
         info = sess.public()
         if sess.native_adopted:
@@ -5426,7 +5530,7 @@ class Bridge:
         if sess.terminal_sync is True:
             capability = CAPABILITIES.get(sess.harness, {})
             transport = info.get("transport") or capability.get("transport", "")
-            interactive = sess.harness in ("agy", "grok", "codex") or self.opencode_uses_acp(sess)
+            interactive = self.supports_interactive_permissions(sess)
             try:
                 default_cwd = sess.cwd == self.check_cwd("")
             except ValueError:
@@ -5675,7 +5779,7 @@ class Bridge:
                         "kind": clip(item.get("kind"), 20)})
         return out
 
-    def run_turn(self, sess: Session, body: dict, on_idle=None, *, expected_native=None):
+    def run_turn(self, sess: Session, body: dict, on_idle=None, *, expected_native=None, gui_scope=None):
         bound_native = sess.native if sess.native_adopted or "terminal_receipt" in body else expected_native
         if sess.native_adopted:
             self.verify_native_turn(sess, body)
@@ -5722,7 +5826,7 @@ class Bridge:
         options = {"on_idle": on_idle} if sess.harness not in ("fake", "openclaw") else {}
         if turner in (acp_turn, codex_turn) and body.get("interactive_permissions") is True:
             options["approve"] = lambda title, detail, deadline: self.request_permission(
-                sess, on_idle, title, detail, deadline)
+                sess, on_idle, title, detail, deadline, gui_scope=gui_scope)
         terminal = None
         started_ns = time.monotonic_ns()
         with closing(turner(sess, prompt, attachments, timeout, **options)) as stream:
@@ -6582,14 +6686,15 @@ class Handler(BaseHTTPRequestHandler):
                                                     attachment_bytes=size, device_token=token)
         return replay, body["receipt"]
 
-    def gui_replay_events(self, alias, receipt, token, lines):
+    def gui_replay_events(self, alias, receipt, token, replay, lines):
+        approvals = replay.gui_approval_for(alias, self.bridge.device_pairing.token_digest(token)) is not None
         for line in lines:
             try:
                 with self.bridge.gui_share_lock:
                     self.bridge.checked_gui_share(alias, receipt, device_token=token)
             except SessionOperationError:
                 return
-            yield gui_continuation_event(alias, line)
+            yield gui_continuation_event(alias, line, approvals=approvals)
 
     def stream_gui_attachment(self, alias, body, token):
         self.close_connection = True
@@ -6850,6 +6955,10 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "gui-attachment":
                     self.stream_gui_attachment(alias, self.read_body(2048), token)
                     return
+                if action == "gui-permission":
+                    self.send_json(200, self.bridge.decide_gui_permission(alias, self.read_body(2048),
+                                                                        device_token=token))
+                    return
                 if action == "gui-replay":
                     body = self.read_body(2048)
                     replay = self.bridge.gui_share_replay(alias, body, device_token=token)
@@ -6857,7 +6966,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     replay, receipt = self.receive_gui_turn(alias, token)
                 with replay.listen(0) as lines:
-                    self.send_event_stream(self.gui_replay_events(alias, receipt, token, lines),
+                    self.send_event_stream(self.gui_replay_events(alias, receipt, token, replay, lines),
                                            turn_id=replay.id)
                 return
             native = re.fullmatch(r"/v1/backends/([a-z]+)/native-sessions/(capabilities|list|preview|adopt)", self.path)
@@ -6969,6 +7078,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream_replay(self, replay, after):
         with replay.listen(after) as lines:
+            if replay.gui_approval is not None:
+                lines = (local_gui_replay_event(line) for line in lines)
             self.send_event_stream(lines, turn_id=replay.id)
 
     def send_event_stream(self, lines, turn_id=None):

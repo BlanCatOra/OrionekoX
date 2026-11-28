@@ -53,6 +53,10 @@ class OxGuiShareAccessDenied extends OxHarnessException {
   const OxGuiShareAccessDenied(super.message);
 }
 
+class OxGuiPermissionUnavailable extends OxHarnessException {
+  const OxGuiPermissionUnavailable(super.message);
+}
+
 class OxGuiAttachmentCopy {
   OxGuiAttachmentCopy._(this._file, this.attachment);
 
@@ -87,11 +91,13 @@ class OxGuiShare {
     this.supportsAttachment = false,
     this.supportsTurnReplay = false,
     this.supportsAttachmentRead = false,
+    this.supportsApprovals = false,
   });
 
   final String id, title, harness, model, receipt;
   final int after, expiresIn, recentMessageCount;
   final bool supportsAttachment, supportsTurnReplay, supportsAttachmentRead;
+  final bool supportsApprovals;
 
   static final _alias = RegExp(r'^oxg_[a-f0-9]{32}$');
   static final _receipt = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -127,6 +133,7 @@ class OxGuiShare {
         supportsAttachment: raw['supports_attachments'] == true,
         supportsTurnReplay: raw['supports_turn_replay'] == true,
         supportsAttachmentRead: raw['supports_attachment_read'] == true,
+        supportsApprovals: raw['supports_approvals'] == true,
       );
     }
     throw const OxHarnessException('主机返回的共享对话无效。');
@@ -152,6 +159,12 @@ class OxGuiHistoryPage {
 bool _validGuiCursor(int value) => value >= 0 && value < 1000000000000;
 
 extension OxGuiHandoffTransport on OxHarnessTransport {
+  static final _turnId = RegExp(r'^[0-9a-f]{32}$');
+  static bool _validTurnId(String id) =>
+      id.length == 32 && _turnId.hasMatch(id);
+  static final _unsafeApprovalText = RegExp(
+    r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',
+  );
   static final _ownerSession = RegExp(r'^oxs_[a-f0-9]{16}$');
   static final _nativeSession = RegExp(r'^[A-Za-z0-9_.:@/-]{1,256}$');
   static final _toolName = RegExp(
@@ -220,6 +233,9 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     }
     if (status == 401 || status == 403) {
       return const OxGuiShareAccessDenied('请核对已配对的项目和设备凭据。');
+    }
+    if (status == 409 && code == 'gui_permission_unavailable') {
+      return const OxGuiPermissionUnavailable('审批已过期或已在别处处理。');
     }
     return OxHarnessException(switch (code) {
       'gui_sharing_inactive' => '请在「设备 → 从手机连接」开启此项目的共享。',
@@ -446,7 +462,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
   }) async {
     _checkGuiReceiver(config, share);
     if (!_validGuiCursor(after) ||
-        !RegExp(r'^[a-f0-9]{32}$').hasMatch(turnId) ||
+        !_validTurnId(turnId) ||
         text.trim().isEmpty ||
         utf8.encode(jsonEncode(text)).length > 512 * 1024) {
       throw const OxHarnessException('请核对消息和共享对话后重试。');
@@ -479,6 +495,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         fields: {
           'after': after,
           'text': text,
+          if (share.supportsApprovals) 'interactive_permissions': true,
           if (attachment != null) 'attachment': attachment.toManifest(),
         },
         upload: staged == null
@@ -504,7 +521,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     void Function(OxHarnessEvent)? onEvent,
   }) async {
     _checkGuiReceiver(config, share);
-    if (!share.supportsTurnReplay || !RegExp(r'^[a-f0-9]{32}$').hasMatch(turnId)) {
+    if (!share.supportsTurnReplay || !_validTurnId(turnId)) {
       throw const OxHarnessException('目前无法接收这轮回复，请刷新历史。');
     }
     return _streamGuiReply(
@@ -515,6 +532,35 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       call: call,
       onText: onText,
       onEvent: onEvent,
+    );
+  }
+
+  Future<void> decideGuiPermission(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required String turnId,
+    required String approvalId,
+    required bool allow,
+    required OxHarnessCall call,
+  }) async {
+    _checkGuiReceiver(config, share);
+    if (!share.supportsApprovals ||
+        !_validTurnId(turnId) ||
+        !_validTurnId(approvalId)) {
+      throw const OxHarnessException('无法核对此轮审批，请刷新历史。');
+    }
+    await _guiRequest(
+      config,
+      '/v1/sessions/${share.id}/gui-permission',
+      'POST',
+      body: {
+        'receipt': share.receipt,
+        'turn_id': turnId,
+        'approval_id': approvalId,
+        'decision': allow ? 'allow_once' : 'reject',
+      },
+      maxBytes: 8192,
+      call: call,
     );
   }
 
@@ -559,12 +605,20 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       if (response.statusCode != 200) {
         throw _guiError(
           response.statusCode,
-          await _readAll(response, requestReadTimeout, call: call, maxBytes: 8192),
+          await _readAll(
+            response,
+            requestReadTimeout,
+            call: call,
+            maxBytes: 8192,
+          ),
         );
       }
-      final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+      final encoding = response.headers.value(
+        HttpHeaders.contentEncodingHeader,
+      );
       if (response.contentLength != attachment.bytes ||
-          response.headers.contentType?.mimeType != 'application/octet-stream' ||
+          response.headers.contentType?.mimeType !=
+              'application/octet-stream' ||
           (encoding != null && encoding != 'identity') ||
           response.headers.value('x-ox-sha256') != attachment.sha256) {
         throw const OxHarnessException('电脑返回的附件回执不匹配。');
@@ -667,7 +721,10 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
           onEvent: onEvent == null
               ? null
               : (event) {
-                  final progress = _safeGuiProgress(event);
+                  final progress = _safeGuiProgress(
+                    event,
+                    supportsApprovals: share.supportsApprovals,
+                  );
                   if (progress != null) onEvent(progress);
                 },
           onDone: (text, _) =>
@@ -702,24 +759,78 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     }
   }
 
-  static OxHarnessEvent? _safeGuiProgress(OxHarnessEvent event) {
+  static OxHarnessEvent? _safeGuiProgress(
+    OxHarnessEvent event, {
+    required bool supportsApprovals,
+  }) {
+    final sequence = event.raw['event_seq'];
+    if (sequence is! int || sequence <= 0) return null;
     final raw = <String, dynamic>{
       'type': event.type,
       'session_id': event.sessionId,
-      'event_seq': event.raw['event_seq'],
+      'event_seq': sequence,
     };
     switch (event.type) {
       case 'thinking':
-        if (event.raw['text'] case final String text) raw['text'] = text;
+        if (event.raw['text'] case final String text
+            when _fitsGuiProgressText(text, OxHarnessTransport._maxBodyBytes)) {
+          raw['text'] = text;
+        }
       case 'tool_call':
       case 'tool_result':
         if (_toolName.hasMatch(event.name)) raw['name'] = event.name;
         if (event.type == 'tool_result') raw['is_error'] = event.isError;
       case 'permission':
+      case 'permission_resolved':
         break;
+      case 'permission_request':
+        if (!supportsApprovals) {
+          raw['type'] = 'permission';
+          break;
+        }
+        if (event.raw
+            case {
+              'approval_id': final String id,
+              'title': final String title,
+              'detail': final String detail,
+            }
+            when _validTurnId(id) &&
+                _fitsApprovalText(title, 963) &&
+                title.runes.length <= 241 &&
+                _fitsApprovalText(detail, 12000)) {
+          raw['approval_id'] = id;
+          raw['title'] = title;
+          raw['detail'] = detail;
+        } else {
+          return null;
+        }
+      case 'permission_answered':
+        if (event.raw
+            case {'approval_id': final String id, 'allowed': final bool allowed}
+            when supportsApprovals && _validTurnId(id)) {
+          raw['approval_id'] = id;
+          raw['allowed'] = allowed;
+        } else {
+          return null;
+        }
+      case 'permission_expired':
+        if (event.raw['approval_id'] case final String id
+            when supportsApprovals && _validTurnId(id)) {
+          raw['approval_id'] = id;
+        } else {
+          return null;
+        }
       default:
         return null;
     }
     return OxHarnessEvent(Map.unmodifiable(raw));
   }
+
+  static bool _fitsGuiProgressText(String text, int limit) =>
+      text.length <= limit && utf8.encode(text).length <= limit;
+
+  static bool _fitsApprovalText(String text, int limit) =>
+      _fitsGuiProgressText(text, limit) &&
+      text.trim().isNotEmpty &&
+      !_unsafeApprovalText.hasMatch(text);
 }

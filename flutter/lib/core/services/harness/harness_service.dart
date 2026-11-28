@@ -287,6 +287,22 @@ class OxHarnessService {
     );
   }
 
+  Future<void> decideGuiPermission(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    required String turnId,
+    required String approvalId,
+    required bool allow,
+    required OxHarnessCall call,
+  }) => _transport.decideGuiPermission(
+    config,
+    share,
+    turnId: turnId,
+    approvalId: approvalId,
+    allow: allow,
+    call: call,
+  );
+
   Future<void> decidePermission(
     OxHarnessConnectionConfig config, {
     required String sessionId,

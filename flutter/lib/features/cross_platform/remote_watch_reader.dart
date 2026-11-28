@@ -118,6 +118,8 @@ class OxRemoteWatchReader extends ChangeNotifier {
         activities.add('${event.failed ? '失败' : '完成'} · $name');
       case OxWatchEventKind.permission:
         activities.add('已向源设备请求审批');
+      case OxWatchEventKind.permissionResolved:
+        activities.add('审批已结束');
       case OxWatchEventKind.done:
         if (replacing) {
           _answer.clear();
