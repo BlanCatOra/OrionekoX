@@ -10,12 +10,13 @@ typedef OxPromptTextReplacement = void Function(
 class OxOperitPromptHistory {
   OxOperitPromptHistory(
     List<Map<String, dynamic>> messages, {
+    String? rawInput,
     OxPromptTextReplacement? onTextReplaced,
     Expando<Map<String, dynamic>>? rewrittenFrom,
   }) : this._(
          messages,
          messages,
-         _lastUser(messages),
+         rawInput ?? _lastUser(messages),
          const {},
          _MessageReferences(rewrittenFrom),
          onTextReplaced,
@@ -24,6 +25,7 @@ class OxOperitPromptHistory {
   factory OxOperitPromptHistory.beforePreparation(
     List<Map<String, dynamic>> messages, {
     required bool separateCurrentInput,
+    String? rawInput,
     OxPromptTextReplacement? onTextReplaced,
     Expando<Map<String, dynamic>>? rewrittenFrom,
   }) {
@@ -34,7 +36,7 @@ class OxOperitPromptHistory {
     return OxOperitPromptHistory._(
       const [],
       current == null ? messages : messages.sublist(0, messages.length - 1),
-      _lastUser(messages),
+      rawInput ?? _lastUser(messages),
       const {},
       _MessageReferences(rewrittenFrom),
       onTextReplaced,
@@ -152,14 +154,11 @@ class OxOperitPromptHistory {
     final composing = family == OxOperitPromptFamily.compose;
     final turns = composing ? const [] : _turns(messages);
     final system = composing ? composedPrompt : systemPrompt;
-    return {
-      'event': stage,
-      'eventName': stage,
-      'toolPkgId': packageId,
-      'hookId': hookId,
-      'timestampMs': DateTime.now().millisecondsSinceEpoch,
-      'eventPayload': {
-        'stage': stage,
+    return oxOperitPromptEvent(
+      stage: stage,
+      packageId: packageId,
+      hookId: hookId,
+      payload: {
         'chatId': sessionId,
         'rawInput': composing ? null : rawInput,
         'processedInput': composing
@@ -176,7 +175,7 @@ class OxOperitPromptHistory {
         'modelParameters': {if (!composing && model.isNotEmpty) 'model': model},
         'availableTools': composing ? const [] : tools,
       },
-    };
+    );
   }
 
   OxOperitPromptHistory apply(
@@ -312,17 +311,25 @@ class OxOperitPromptHistory {
   }
 
   Map<String, dynamic> _withText(Map<String, dynamic> message, String text) {
+    final updated = replaceText(message, text);
+    if (identical(updated, message)) return message;
     final content = message['content'];
-    final previous = textContent(content);
-    if (previous == text) return message;
+    if (content is! List) {
+      _onTextReplaced?.call([message], updated, textContent(content));
+    }
+    return _references.recordRewrite(message, updated);
+  }
+
+  static Map<String, dynamic> replaceText(
+    Map<String, dynamic> message,
+    String text,
+  ) {
+    final content = message['content'];
+    if (textContent(content) == text) return message;
     if (message.containsKey('content_blocks')) {
       throw const FormatException('带有签名区块的消息需要保留原文');
     }
-    if (content is! List) {
-      final updated = {...message, 'content': text};
-      _onTextReplaced?.call([message], updated, previous);
-      return _references.recordRewrite(message, updated);
-    }
+    if (content is! List) return {...message, 'content': text};
     final parts = <Object?>[];
     var replaced = false;
     for (final part in content) {
@@ -334,7 +341,7 @@ class OxOperitPromptHistory {
       }
     }
     if (!replaced) parts.insert(0, {'type': 'text', 'text': text});
-    return _references.recordRewrite(message, {...message, 'content': parts});
+    return {...message, 'content': parts};
   }
 
   static void _validateToolPairs(List<Map<String, dynamic>> messages) {

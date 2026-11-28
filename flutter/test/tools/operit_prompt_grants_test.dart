@@ -26,6 +26,7 @@ const script =
 ToolPkg.registerPromptFinalizeHook({id: "$hookA", function: () => null});
 ToolPkg.registerPromptFinalizeHook({id: "$hookB", function: () => null});
 ToolPkg.registerPromptHistoryHook({id: "$hookA", function: () => null});
+ToolPkg.registerPromptInputHook({id: "$hookA", function: () => null});
 ''';
 
 void main() {
@@ -41,6 +42,7 @@ void main() {
   List<String> declared = [hookA, hookB];
   List<String> composition = [];
   List<String> history = [];
+  List<String> input = [];
 
   File archive(String name, int version) {
     final archive = Archive()
@@ -94,6 +96,7 @@ void main() {
     declared = [hookA, hookB];
     composition = [];
     history = [];
+    input = [];
     gate = null;
     discoveryFails = false;
     final messenger =
@@ -112,6 +115,7 @@ void main() {
     messenger.setMockMethodCallHandler(scriptChannel, (call) async {
       if (call.method == 'discoverHistory') return jsonEncode(history);
       if (call.method == 'discoverCompose') return jsonEncode(composition);
+      if (call.method == 'discoverInput') return jsonEncode(input);
       expect(call.method, 'discoverFinalize');
       expect(call.arguments['source'], script);
       expect(call.arguments['entry'], 'main.js');
@@ -228,6 +232,7 @@ void main() {
     for (final family in [
       OxOperitPromptFamily.compose,
       OxOperitPromptFamily.history,
+      OxOperitPromptFamily.input,
     ]) {
       grants.setEnabled('ink', installed, hookA, family: family, enabled: true);
     }
@@ -248,6 +253,7 @@ void main() {
       expectedToken: historyGrant.token,
     );
     expect(grants.isCurrent(historyGrant), isFalse);
+    expect(grants.isCurrent(all[OxOperitPromptFamily.input]!), isTrue);
     expect(grants.isCurrent(all[OxOperitPromptFamily.compose]!), isTrue);
     expect(grants.isCurrent(old), isTrue);
     expect(grants.forAgent('tea'), isEmpty);
@@ -336,21 +342,25 @@ void main() {
     final saved = (await tester.runAsync(() => install(archive('books', 1))))!;
     composition = [hookA];
     history = [hookA];
+    input = [hookA];
     await showPackage(tester);
     await until(tester, () => toggle(hookA).evaluate().isNotEmpty);
     expect(find.textContaining('所选 Agent 发给 API 的系统提示词或对话'), findsOneWidget);
     expect(discoveries, 1);
     final composeToggle = toggle(hookA, family: OxOperitPromptFamily.compose);
     final historyToggle = toggle(hookA, family: OxOperitPromptFamily.history);
+    final inputToggle = toggle(hookA, family: OxOperitPromptFamily.input);
     await tap(tester, composeToggle);
     expect(grants.forAgent('ink').single.family, OxOperitPromptFamily.compose);
     expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
     await tap(tester, toggle(hookA));
     await tap(tester, historyToggle);
+    await tap(tester, inputToggle);
     expect(
       grants.forAgent('ink').map((grant) => grant.family),
       unorderedEquals(OxOperitPromptFamily.values),
     );
+    await tap(tester, inputToggle);
     await tap(tester, composeToggle);
     expect(grants.forAgent('ink').map((grant) => grant.family), [
       OxOperitPromptFamily.finalize,

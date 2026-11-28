@@ -104,9 +104,12 @@ class OxOperitPromptRunner {
     return module;
   }
 
-  void ensureCurrent(OxOperitPromptModule module) {
-    if (store.currentInstallation(module.installed).environmentRevision !=
-        module.installed.environmentRevision) {
+  void ensureCurrent(OxOperitPromptModule module) =>
+      ensureInstallationCurrent(module.installed);
+
+  void ensureInstallationCurrent(OxInstalledOperitPackage installed) {
+    if (store.currentInstallation(installed).environmentRevision !=
+        installed.environmentRevision) {
       throw const FormatException('工具包配置已更改，请重试');
     }
   }

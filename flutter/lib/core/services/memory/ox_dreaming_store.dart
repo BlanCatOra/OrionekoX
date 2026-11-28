@@ -1,5 +1,22 @@
 part of 'ox_memory_store.dart';
 
+/// 一组复核过的当前原文，与打开时的记忆版本和归属绑定。
+final class OxDreamingSourceRevision {
+  const OxDreamingSourceRevision._(
+    this._opened,
+    this.original,
+    this.provenance,
+  );
+
+  final OxMemoryRecord _opened;
+  final String original;
+  final OxDreamingProvenance provenance;
+
+  String get body => provenance.digest == _opened.dreaming?.digest
+      ? _opened.content
+      : original;
+}
+
 /// 整理进度、来源与已确认的记忆在同一 Markdown 快照中提交。
 extension OxDreamingStore on OxMemoryStore {
   OxDreamingReview dreamingReview(String agent) {
@@ -119,6 +136,141 @@ extension OxDreamingStore on OxMemoryStore {
 
   bool hasDreamingUpdateTargets(String agent) =>
       recordsOf(agent).any(_canUpdateNote);
+
+  /// 按当前正文核对原有出处，补入同一 Agent 中一致的独立轮次。
+  List<OxDreamingSourceRevision> previewDreamingSourceRevisions(
+    OxMemoryRecord opened, {
+    OxDreamingChatSource? chatSource,
+    Iterable<OxMemoryRecord> conversationRecords = const [],
+  }) {
+    final owner = opened.agentId;
+    final rows = readCurrentRecords(owner);
+    final evidence = _revisionEvidence(opened, rows, chatSource);
+    final previous = opened.dreaming!;
+    final groups = <String, Map<(String, String), OxDreamingSource>>{};
+
+    void add(OxDreamingTurn turn, OxDreamingSource ref) {
+      if (turn.text.trim().isEmpty) return;
+      groups.putIfAbsent(turn.text, () => {}).putIfAbsent((
+        turn.session,
+        turn.turn,
+      ), () => ref);
+    }
+
+    for (final ref in previous.sources) {
+      if (evidence.sourceFor(ref, owner: owner) case final turn?) {
+        add(turn, ref);
+      }
+    }
+    var foundPreviousText = groups.keys.any(
+      (text) => oxDreamingDigest(text) == previous.digest,
+    );
+    for (final (index, row) in rows.followedBy(conversationRecords).indexed) {
+      if (row.agentId != owner || row.isLongTerm || !row.canRecall) continue;
+      final matchesGroup = groups.containsKey(row.content);
+      if (!matchesGroup &&
+          (foundPreviousText ||
+              oxDreamingDigest(row.content) != previous.digest)) {
+        continue;
+      }
+      final projected = index >= rows.length;
+      final turn = evidence.sourceOf(row, fromChat: projected);
+      if (turn == null) continue;
+      add(
+        turn,
+        OxDreamingSource(
+          projected ? '' : row.id,
+          row.layer,
+          turn.session,
+          turn.turn,
+        ),
+      );
+      if (!matchesGroup) foundPreviousText = true;
+    }
+
+    final revisions = <OxDreamingSourceRevision>[];
+    for (final entry in groups.entries) {
+      if (entry.value.length < OxDreamingProvenance.minimumSourceTurns) {
+        continue;
+      }
+      final provenance = OxDreamingProvenance(
+        oxDreamingDigest(entry.key),
+        entry.value.values,
+      );
+      final text = evidence.verifiedProvenance(provenance, owner: owner);
+      if (text != null) {
+        revisions.add(OxDreamingSourceRevision._(opened, text, provenance));
+      }
+    }
+    return List.unmodifiable(revisions);
+  }
+
+  OxDreamingEvidence _revisionEvidence(
+    OxMemoryRecord opened,
+    List<OxMemoryRecord> rows,
+    OxDreamingChatSource? chatSource,
+  ) {
+    final saved = rows
+        .where((row) => row.id == opened.id && row.layer == opened.layer)
+        .singleOrNull;
+    OxMemoryStore._verifyOpenedRecord(saved, opened);
+    if (opened.agentId.isEmpty ||
+        !_canUpdateNote(opened) ||
+        opened.dreaming == null) {
+      throw const OxMemoryStorageException('此记忆当前无法修订整理来源。');
+    }
+    final evidence = OxDreamingEvidence(rows, chatSource);
+    if (evidence.verifiesRecord(opened)) {
+      throw const OxMemoryStorageException('已审核的来源当前可用。');
+    }
+    return evidence;
+  }
+
+  OxMemorySaveResult saveDreamingSourceRevision(
+    OxDreamingSourceRevision revision, {
+    required String content,
+    OxDreamingChatSource? chatSource,
+  }) {
+    if (content.trim().isEmpty) {
+      throw const OxMemoryStorageException('请填写记忆内容。');
+    }
+    _beforeWrite();
+    final opened = revision._opened;
+    final owner = opened.agentId;
+    final rows = recordsOf(owner).toList();
+    final evidence = _revisionEvidence(opened, rows, chatSource);
+    if (opened.layer == OxMemoryLayer.l3 &&
+        OxCoreMemory.estimateTokens(content.trim()) > OxCoreMemory.maxTokens) {
+      throw const OxMemoryStorageException('正文超过 L3 常驻预算。请缩短正文或在编辑记忆时调整层级。');
+    }
+    final provenance = revision.provenance;
+    if (evidence.verifiedProvenance(provenance, owner: owner) !=
+        revision.original) {
+      throw const OxMemoryStorageException('选中的来源已变化。请重新核对。');
+    }
+    final index = rows.indexWhere(
+      (row) => row.id == opened.id && row.layer == opened.layer,
+    );
+    final primary = provenance.sources.first;
+    rows[index] = opened.copyWith(
+      content: content,
+      sourceSession: primary.session,
+      sourceTurnId: primary.turn,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+      history: [...opened.history, opened.currentVersion],
+      dreaming: provenance,
+    );
+    final moved = opened.layer == OxMemoryLayer.l3
+        ? OxMemoryStore._fitCoreBudget(rows, index)
+        : const <OxMemoryRecord>[];
+    _setAgentRecords(
+      owner,
+      rows,
+      opened: opened,
+      updateIndex: () => _fts.replaceAgentRecords(owner, rows),
+    );
+    return (saved: rows[index], movedToLongTerm: moved);
+  }
 
   ({String original, String body, List<OxMemoryRecord> targets})
   previewDreamingUpdate(

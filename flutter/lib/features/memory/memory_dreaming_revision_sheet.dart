@@ -4,6 +4,165 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+Future<bool?> showDreamingSourceRevisionSheet(
+  BuildContext context, {
+  required OxAppProviders providers,
+  required OxMemoryRecord record,
+  required bool Function() active,
+  required OxDreamingChatSource? Function() chatSource,
+  required Iterable<OxMemoryRecord> Function() conversationRecords,
+  Listenable? sourceChanges,
+}) {
+  final store = providers.memoryStore;
+  List<OxDreamingSourceRevision> preview() =>
+      store.previewDreamingSourceRevisions(
+        record,
+        chatSource: chatSource(),
+        conversationRecords: conversationRecords(),
+      );
+  var revisions = preview();
+  OxDreamingSourceRevision? selected;
+  var body = '';
+  String? error;
+
+  return OxSheet.show<bool>(
+    context,
+    title: '复核整理来源',
+    bodyHandlesScroll: true,
+    child: ListenableBuilder(
+      listenable: Listenable.merge([providers, sourceChanges]),
+      builder: (_, _) => StatefulBuilder(
+        builder: (sheet, redraw) {
+          final t = OxThemeScope.of(sheet);
+          final sp = t.spacing;
+          if (!active()) {
+            return const Text('此记忆已变化或不可用。请重新打开记忆。');
+          }
+          bool canAct() => active() && ModalRoute.isCurrentOf(sheet) == true;
+          final revision = selected;
+
+          void refresh() {
+            if (!canAct()) return;
+            try {
+              final next = preview();
+              FocusScope.of(sheet).unfocus();
+              redraw(() {
+                revisions = next;
+                selected = null;
+                error = null;
+              });
+            } on OxMemoryStorageException catch (failure) {
+              redraw(() => error = failure.message);
+            }
+          }
+
+          void confirm() {
+            if (revision == null || !canAct()) return;
+            try {
+              final result = store.saveDreamingSourceRevision(
+                revision,
+                content: body,
+                chatSource: chatSource(),
+              );
+              Navigator.of(sheet).pop();
+              providers.notifyMemoryChanged();
+              if (!context.mounted) return;
+              final version = result.saved.version;
+              final moved = result.movedToLongTerm.length;
+              OxToast.show(
+                context,
+                moved == 0
+                    ? '已保存第 $version 版。'
+                    : '已保存第 $version 版。$moved 条常驻记忆已移至 L2。',
+              );
+            } on OxMemoryStorageException catch (failure) {
+              redraw(() => error = failure.message);
+            }
+          }
+
+          return ListView(
+            key: ValueKey(revision),
+            children: [
+              Text(
+                '当前正文 · ${record.layer.key} · 第 ${record.version} 版',
+                style: t.typography.cardTitle,
+              ),
+              SizedBox(height: sp.xs),
+              Text(record.content, style: t.typography.body),
+              SizedBox(height: sp.md),
+              if (revision == null) ...[
+                if (revisions.isEmpty)
+                  Text(
+                    '当前来源不足 ${OxDreamingProvenance.minimumSourceTurns} 个正文一致的独立轮次。',
+                    style: t.typography.bodyMuted,
+                  )
+                else ...[
+                  Text('选择要采用的一组来源', style: t.typography.cardTitle),
+                  for (final option in revisions)
+                    OxListTile(
+                      title: option.original,
+                      subtitle: '${option.provenance.sources.length} 个已核对来源',
+                      showChevron: true,
+                      onTap: () {
+                        if (!canAct()) return;
+                        redraw(() {
+                          selected = option;
+                          body = option.body;
+                          error = null;
+                        });
+                      },
+                    ),
+                ],
+              ] else ...[
+                Text('当前来源原文', style: t.typography.cardTitle),
+                SizedBox(height: sp.xs),
+                SelectableText(revision.original, style: t.typography.body),
+                MemoryDreamingReferences(sources: revision.provenance.sources),
+                SizedBox(height: sp.sm),
+                OxTextField(
+                  key: ValueKey(revision),
+                  label: '修订正文',
+                  initialValue: revision.body,
+                  minLines: 2,
+                  maxLines: 6,
+                  onChanged: (value) => redraw(() => body = value),
+                ),
+              ],
+              if (error != null)
+                Padding(
+                  padding: EdgeInsets.only(top: sp.sm),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error!, style: t.typography.body),
+                  ),
+                ),
+              SizedBox(height: sp.sm),
+              if (revision != null)
+                OxButton(
+                  label: '确认修订为新版本',
+                  onPressed: body.trim().isEmpty ? null : confirm,
+                ),
+              OxButton(
+                label: '重新核对来源',
+                tone: OxButtonTone.ghost,
+                onPressed: refresh,
+              ),
+              if (revision == null)
+                OxButton(
+                  label: '编辑记忆正文',
+                  tone: OxButtonTone.ghost,
+                  onPressed: () {
+                    if (canAct()) Navigator.of(sheet).pop(true);
+                  },
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
 Future<void> showDreamingRevisionSheet(
   BuildContext context, {
   required OxAppProviders providers,

@@ -70,6 +70,8 @@ class OxOperitLinuxTrial {
       'runCompose' => '--run-compose',
       'discoverHistory' => '--discover-history',
       'runHistory' => '--run-history',
+      'discoverInput' => '--discover-input',
+      'runInput' => '--run-input',
       'discoverInputMenu' => '--discover-input-menu',
       'createInputMenu' => '--create-input-menu',
       'toggleInputMenu' => '--toggle-input-menu',

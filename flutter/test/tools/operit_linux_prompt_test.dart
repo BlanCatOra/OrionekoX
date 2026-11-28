@@ -33,6 +33,44 @@ exports.registerToolPkg = async () => {
   console.debug('register');
   ToolPkg.registerInputMenuTogglePlugin(null);
   await Promise.resolve();
+  ToolPkg.registerPromptInputHook({id: 'z-context', function(event) {
+    const p = event.eventPayload;
+    if (p.rawInput !== 'caption snapshot' || p.systemPrompt !== 'temporary system' ||
+        p.toolPrompt !== 'temporary tools' || p.availableTools[0]?.name !== 'sample' ||
+        p.chatHistory.length !== 1 || p.chatHistory[0].kind !== 'USER' ||
+        p.preparedHistory[0]?.kind !== 'SUMMARY' || !p.metadata.fromFirst) {
+      throw new Error('Input hook context was not retained');
+    }
+    if (p.stage === 'before_process') return {metadata: {fromSecond: true}};
+    return {processedInput: '', rawInput: null};
+  }});
+  ToolPkg.registerPromptInputHook({id: 'a-caption', async function(event) {
+    assertSandbox();
+    const p = event.eventPayload;
+    await Promise.resolve();
+    if (p.stage === 'before_process') {
+      if (p.rawInput !== p.processedInput || p.chatHistory.length ||
+          p.preparedHistory.length || p.availableTools.length ||
+          p.modelParameters.length || p.chatId !== 'ox-preview') {
+        throw new Error('Invalid input preview context');
+      }
+      return {
+        rawInput: 'caption snapshot',
+        processedInput: p.rawInput + ' / first',
+        systemPrompt: 'temporary system',
+        toolPrompt: 'temporary tools',
+        availableTools: [false, {name: 'sample'}],
+        chatHistory: [null, {kind: 'USER', content: 'temporary dialogue'}, {kind: 'unknown'}],
+        preparedHistory: [{kind: 'summary'}],
+        metadata: {fromFirst: true}
+      };
+    }
+    if (p.stage !== 'after_process' || !p.metadata.fromFirst || !p.metadata.fromSecond) {
+      throw new Error('Input hooks ran out of order');
+    }
+    if (p.processedInput === 'clear caption / first') return '';
+    return p.processedInput + ' / second';
+  }});
   ToolPkg.registerSystemPromptComposeHook({id: 'blank-base', function(event) {
     const {stage, systemPrompt} = event.eventPayload;
     if (stage === 'before_compose_system_prompt') return '';
@@ -175,6 +213,8 @@ void main() {
     final current = store.currentInstallation(installed);
     expect(current.package.tools, isEmpty);
     expect(await runner.discover(current), [
+      for (final id in ['a-caption', 'z-context'])
+        (family: OxOperitPromptFamily.input, id: id),
       (family: OxOperitPromptFamily.compose, id: 'blank-base'),
       for (final id in ['rewrite', 'unused'])
         (family: OxOperitPromptFamily.finalize, id: id),
@@ -300,5 +340,40 @@ void main() {
     expect(result.removed, sample.messages.take(2));
     expect(sample.messages.last['content'][0]['text'], 'sample question');
     expect(grants.forAgent('one').map((grant) => grant.token), before);
+  }, skip: !hasWorker);
+
+  test('Linux 输入处理试跑按钩子 ID 与阶段串行推进，元数据在两阶段间传递', () async {
+    for (final hook in ['z-context', 'a-caption']) {
+      grants.setEnabled(
+        'one',
+        installed,
+        hook,
+        family: OxOperitPromptFamily.input,
+        enabled: true,
+      );
+    }
+    final pipeline = OxOperitPromptPipeline(grants, runner);
+    Future<OxOperitPromptPreview> preview(OxOperitPromptSample sample) =>
+        pipeline.preview(
+          agentId: 'one',
+          installed: installed,
+          sample: sample,
+          defaultModel: 'catalogue',
+          ownsPreview: () => true,
+          cancellation: OxOperitPromptCancellation(),
+        );
+    final sample = OxOperitPromptSample.parse('''
+      [{"role":"user","content":[{"type":"text","text":"new caption"},
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}]
+      ''', json: true);
+    final out = await preview(sample);
+    expect(out.messages.single.change, OxOperitPromptChange.rewritten);
+    expect(out.messages.single.message['content'], [
+      {'type': 'text', 'text': 'new caption / first / second'},
+      same((sample.messages.single['content'] as List).last),
+    ]);
+    expect(out.changes, (kept: 0, rewritten: 1, removed: 0, added: 0, reordered: false));
+    final cleared = await preview(OxOperitPromptSample.parse('clear caption', json: false));
+    expect(cleared.messages.single.message['content'], '');
   }, skip: !hasWorker);
 }

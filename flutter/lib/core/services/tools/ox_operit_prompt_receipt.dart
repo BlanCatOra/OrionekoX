@@ -62,6 +62,7 @@ class OxOperitPromptReceipt {
             when id.isNotEmpty && name.isNotEmpty && hook.isNotEmpty) {
           final family = switch (row['family']) {
             null || 'finalize' => OxOperitPromptFamily.finalize,
+            'input' => OxOperitPromptFamily.input,
             'compose' => OxOperitPromptFamily.compose,
             'history' => OxOperitPromptFamily.history,
             _ => null,

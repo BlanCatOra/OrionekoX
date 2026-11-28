@@ -87,6 +87,18 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
             ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统未能创建副屏。")
     }
 
+    fun resize(display: VirtualDisplay, width: Int, height: Int, density: Int, surface: Surface) {
+        display.resize(width, height, density)
+        display.surface = surface
+        val deadline = SystemClock.uptimeMillis() + 800
+        do {
+            val geometry = display.display?.mode
+            if (geometry?.physicalWidth == width && geometry.physicalHeight == height) return
+            SystemClock.sleep(25)
+        } while (SystemClock.uptimeMillis() < deadline)
+        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统未更新副屏尺寸。")
+    }
+
     fun isLive(display: VirtualDisplay, name: String): Boolean {
         val current = display.display
         if (current == null || current.displayId <= Display.DEFAULT_DISPLAY || !current.isValid) {

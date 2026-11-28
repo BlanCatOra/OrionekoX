@@ -7,7 +7,7 @@ import 'package:orionekox/core/services/phone_display/ox_phone_display_service.d
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
-  testWidgets('副屏有键盘能力时显示入口，输入失败可保留草稿重试', (tester) async {
+  testWidgets('副屏草稿在切换方向后可重试，按键使用新的控制代次', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 760);
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
@@ -19,28 +19,37 @@ void main() {
     const draft = 'Draft 42!';
     var enabled = false;
     var agentOwns = false;
+    var landscape = false;
+    var epoch = 8;
     var hasFocusedInput = false;
     final writes = <Object?>[];
     final keyPresses = <Object?>[];
+    final rotations = <Object?>[];
+    Map<String, Object?> snapshot() => {
+      'supported': true,
+      'connection': 'ready',
+      'textInputAvailable': enabled,
+      'session': {
+        'id': 'sample-display',
+        'displayId': 7,
+        'width': landscape ? 1280 : 720,
+        'height': landscape ? 720 : 1280,
+        'owner': agentOwns ? 'agent' : 'user',
+        'controlEpoch': epoch,
+        if (agentOwns) 'agentId': 'reader',
+        'label': '绘图笔记',
+      },
+    };
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'status':
-          return {
-            'supported': true,
-            'connection': 'ready',
-            'textInputAvailable': enabled,
-            'session': {
-              'id': 'sample-display',
-              'displayId': 7,
-              'width': 720,
-              'height': 1280,
-              'owner': agentOwns ? 'agent' : 'user',
-              'controlEpoch': agentOwns ? 9 : 8,
-              if (agentOwns) 'agentId': 'reader',
-              'label': '绘图笔记',
-            },
-          };
+          return snapshot();
+        case 'rotate':
+          rotations.add(call.arguments);
+          landscape = !landscape;
+          epoch++;
+          return snapshot();
         case 'capture':
           return null;
         case 'pressKey':
@@ -97,6 +106,12 @@ void main() {
     expect(find.text('请先在副屏点选输入框。'), findsOneWidget);
     expect(tester.widget<EditableText>(field).controller.text, draft);
     await tap(find.bySemanticsLabel('关闭面板'));
+    await tap(find.byTooltip('切换为横屏'));
+    expect(find.byTooltip('切换为竖屏'), findsOneWidget);
+    expect(rotations.single, {
+      'sessionId': 'sample-display',
+      'controlEpoch': 8,
+    });
 
     hasFocusedInput = true;
     await tap(textAction);
@@ -105,7 +120,7 @@ void main() {
     expect(find.text('输入到副屏'), findsNothing);
     expect(writes.single, {
       'sessionId': 'sample-display',
-      'controlEpoch': 8,
+      'controlEpoch': 9,
       'text': draft,
     });
     await tap(textAction);
@@ -114,14 +129,16 @@ void main() {
     await tap(deleteKey);
     expect(keyPresses.single, {
       'sessionId': 'sample-display',
-      'controlEpoch': 8,
+      'controlEpoch': 9,
       'key': 'backspace',
     });
     agentOwns = true;
+    epoch++;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(deleteKey, findsNothing);
+    expect(find.byTooltip('切换为竖屏'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

@@ -48,6 +48,8 @@ class OxOperitScriptRuntime(private val context: Context) {
             "runCompose" -> OxOperitScriptService.RUN_COMPOSE
             "discoverHistory" -> OxOperitScriptService.DISCOVER_HISTORY
             "runHistory" -> OxOperitScriptService.RUN_HISTORY
+            "discoverInput" -> OxOperitScriptService.DISCOVER_INPUT
+            "runInput" -> OxOperitScriptService.RUN_INPUT
             "discoverInputMenu" -> OxOperitInputMenu.DISCOVER
             "createInputMenu" -> OxOperitInputMenu.CREATE
             "toggleInputMenu" -> OxOperitInputMenu.TOGGLE

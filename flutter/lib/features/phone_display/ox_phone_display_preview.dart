@@ -71,7 +71,7 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
       builder: (context, constraints) {
         final width = math.min(constraints.maxWidth, maxHeight * ratio);
         final size = Size(width, width / ratio);
-        return Center(
+        final preview = Center(
           child: SizedBox.fromSize(
             size: size,
             child: DecoratedBox(
@@ -203,6 +203,12 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
               ),
             ),
           ),
+        );
+        return AnimatedSize(
+          alignment: Alignment.topCenter,
+          duration: motion.expandDuration,
+          curve: OxMotionSpec.expandCollapseCurve,
+          child: preview,
         );
       },
     );

@@ -893,7 +893,7 @@ class OxHarnessTransport {
         String? replayId;
         String? turnConnection;
         try {
-          final response = await _open(
+          Future<HttpClientResponse> submit() => _open(
             client,
             config,
             '/v1/sessions/$bridge/turns',
@@ -901,7 +901,12 @@ class OxHarnessTransport {
             turnReadTimeout,
             body: body,
             call: call,
-            onConnection: (binding) => turnConnection = binding,
+            onConnection: (binding) {
+              if (turnConnection != null && binding != turnConnection) {
+                throw const OxHarnessException('Ubuntu 桥接已更改，请重新发送。');
+              }
+              turnConnection = binding;
+            },
             followRedirects: !adopted && !interactive && prepared.memory.isEmpty,
             beforeBody: adopted ? (_) => verifyOwner() : memory == null
                 ? null
@@ -923,6 +928,29 @@ class OxHarnessTransport {
                     }
                   },
           );
+          var response = await submit();
+          String? conflictDetail;
+          if (config.usesContainer && prepared.bridge.isNotEmpty) {
+            // 上一轮关闭连接后，CLI 可能仍在释放会话。只重试明确拒收的请求。
+            const delays = [
+              Duration(milliseconds: 200),
+              Duration(milliseconds: 400),
+              Duration(milliseconds: 800),
+              Duration(seconds: 1),
+            ];
+            for (final delay in delays) {
+              if (response.statusCode != HttpStatus.conflict) break;
+              conflictDetail = await _readAll(
+                response,
+                turnReadTimeout,
+                call: call,
+              );
+              if (!_isSessionBusy(response.statusCode, conflictDetail)) break;
+              await _waitToRetry(delay, call);
+              response = await submit();
+              conflictDetail = null;
+            }
+          }
           final code = response.statusCode;
           call.throwIfCancelled();
           if (code == 404 && adopted) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
@@ -937,11 +965,9 @@ class OxHarnessTransport {
             continue;
           }
           if (code != 200) {
-            final detail = await _readAll(
-              response,
-              turnReadTimeout,
-              call: call,
-            );
+            final detail =
+                conflictDetail ??
+                await _readAll(response, turnReadTimeout, call: call);
             if (_isSessionBusy(code, detail)) {
               throw OxHarnessException(_sessionBusyMessage);
             }
@@ -1241,7 +1267,7 @@ class OxHarnessTransport {
             onReconnectingChanged?.call(true);
           }
           if (delay >= reconnectWindow - outage.elapsed) break;
-          await _waitToReconnect(delay, call);
+          await _waitToRetry(delay, call);
           delay = switch (delay) {
             Duration.zero => const Duration(milliseconds: 350),
             const Duration(milliseconds: 350) => const Duration(seconds: 1),
@@ -1322,7 +1348,7 @@ class OxHarnessTransport {
     if (connectionError != null) throw connectionError;
   }
 
-  static Future<void> _waitToReconnect(
+  static Future<void> _waitToRetry(
     Duration delay,
     OxHarnessCall call,
   ) async {

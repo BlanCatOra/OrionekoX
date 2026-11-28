@@ -3,6 +3,7 @@ import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_input.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
@@ -11,15 +12,27 @@ typedef OxOperitHistoryPreparation = List<Map<String, dynamic>> Function(
   List<Map<String, dynamic>> chatHistory,
 );
 
+typedef OxOperitInputText = ({
+  String text,
+  String Function(String) withAttachments,
+});
+
+typedef OxOperitProcessedInput = ({
+  Map<String, dynamic> message,
+  void Function() checkAuthorization,
+});
+
 class OxOperitPreparedMessages {
   const OxOperitPreparedMessages(
     this.messages,
     this.checkCurrent,
-    this.receipt,
-  );
+    this.receipt, {
+    this.processedInput,
+  });
   final List<Map<String, dynamic>> messages;
   final void Function() checkCurrent;
   final OxOperitPromptReceipt? receipt;
+  final OxOperitProcessedInput? processedInput;
 }
 
 class OxOperitPromptPipeline {
@@ -36,13 +49,18 @@ class OxOperitPromptPipeline {
     required List<Map<String, dynamic>> tools,
     required bool Function() ownsTurn,
     List<Map<String, dynamic>>? chatHistory,
+    OxOperitInputText? currentInput,
     OxOperitHistoryPreparation? prepareHistory,
     bool separateCurrentInput = false,
     bool recordReceipt = false,
     OxPromptTextReplacement? onTextReplaced,
     OxOperitPromptCancellation? cancellation,
   }) {
-    final enabled = grants.forAgent(agentId);
+    final enabled = _applicableGrants(
+      grants.forAgent(agentId),
+      separateCurrentInput &&
+          (chatHistory ?? messages).lastOrNull?['role'] == 'user',
+    );
     if (enabled.isEmpty) return null;
     return _prepare(
       enabled,
@@ -53,6 +71,7 @@ class OxOperitPromptPipeline {
       ownsTurn,
       onTextReplaced,
       chatHistory: chatHistory,
+      currentInput: currentInput,
       prepareHistory: prepareHistory,
       separateCurrentInput: separateCurrentInput,
       rewrittenFrom: recordReceipt ? Expando() : null,
@@ -79,7 +98,7 @@ class OxOperitPromptPipeline {
     }
     final rewrites = Expando<Map<String, dynamic>>();
     final prepared = await _prepare(
-      enabled,
+      _applicableGrants(enabled, sample.messages.last['role'] == 'user'),
       'ox-preview',
       sample.model ?? defaultModel,
       sample.messages,
@@ -94,6 +113,15 @@ class OxOperitPromptPipeline {
     return OxOperitPromptPreview(sample.messages, prepared.messages, rewrites);
   }
 
+  static List<OxOperitPromptGrant> _applicableGrants(
+    List<OxOperitPromptGrant> enabled,
+    bool hasCurrentInput,
+  ) => hasCurrentInput
+      ? enabled
+      : enabled
+            .where((grant) => grant.family != OxOperitPromptFamily.input)
+            .toList();
+
   Future<OxOperitPreparedMessages> _prepare(
     List<OxOperitPromptGrant> enabled,
     String sessionId,
@@ -103,6 +131,7 @@ class OxOperitPromptPipeline {
     bool Function() ownsTurn,
     OxPromptTextReplacement? onTextReplaced, {
     List<Map<String, dynamic>>? chatHistory,
+    OxOperitInputText? currentInput,
     OxOperitHistoryPreparation? prepareHistory,
     bool separateCurrentInput = false,
     Expando<Map<String, dynamic>>? rewrittenFrom,
@@ -110,17 +139,24 @@ class OxOperitPromptPipeline {
     OxOperitPromptCancellation? cancellation,
   }) async {
     final modules = <String, OxOperitPromptModule>{};
+    final installations = <String, OxInstalledOperitPackage>{};
+    void checkAuthorization(List<OxOperitPromptGrant> snapshot) {
+      if (snapshot.any((grant) => !grants.isCurrent(grant))) {
+        throw const FormatException('对话预处理授权已更改，请重试。');
+      }
+      for (final key in snapshot.map((grant) => grant.packageKey).toSet()) {
+        if (installations[key] case final installed?) {
+          runner.ensureInstallationCurrent(installed);
+        }
+      }
+    }
+
     void checkCurrent() {
       if (cancellation?.cancelled == true) {
         throw const FormatException('对话预处理已停止。');
       }
       if (!ownsTurn()) throw const FormatException('本轮对话已结束');
-      if (enabled.any((grant) => !grants.isCurrent(grant))) {
-        throw const FormatException('对话预处理授权已更改，请重试。');
-      }
-      for (final module in modules.values) {
-        runner.ensureCurrent(module);
-      }
+      checkAuthorization(enabled);
     }
 
     for (final grant in enabled) {
@@ -135,6 +171,7 @@ class OxOperitPromptPipeline {
       final module = await runner.open(installed);
       if (module == null) throw const FormatException('工具包缺少已启用的预处理入口');
       modules[grant.packageKey] = module;
+      installations[grant.packageKey] = module.installed;
       checkCurrent();
     }
     final ordered = [...enabled]
@@ -146,6 +183,23 @@ class OxOperitPromptPipeline {
         );
         return ids != 0 ? ids : a.hookId.compareTo(b.hookId);
       });
+    Future<Object?> runHook(
+      OxOperitPromptGrant grant,
+      Map<String, dynamic> event,
+    ) async {
+      checkCurrent();
+      final result = await runner.run(
+        modules[grant.packageKey]!,
+        event,
+        family: grant.family,
+        checkCurrent: checkCurrent,
+        cancellation: cancellation,
+      );
+      checkCurrent();
+      return result;
+    }
+
+    const inputFamily = OxOperitPromptFamily.input;
     const historyFamily = OxOperitPromptFamily.history;
     const composeFamily = OxOperitPromptFamily.compose;
     const finalizeFamily = OxOperitPromptFamily.finalize;
@@ -153,10 +207,54 @@ class OxOperitPromptPipeline {
       (grant) => grant.family == historyFamily,
     );
     final rawMessages = chatHistory ?? messages;
+    final inputGrants = ordered
+        .where((grant) => grant.family == inputFamily)
+        .toList();
+    OxOperitProcessedInput? processedInput;
+    String? rawInput;
+    if (inputGrants.isNotEmpty) {
+      final current = rawMessages.last;
+      rawInput =
+          currentInput?.text ??
+          OxOperitPromptHistory.textContent(current['content']);
+      final input = OxOperitPromptInput(sessionId, rawInput);
+      for (final stage in inputFamily.stages) {
+        for (final grant in inputGrants) {
+          input.apply(
+            await runHook(
+              grant,
+              input.event(
+                stage: stage,
+                packageId: modules[grant.packageKey]!.installed.package.id,
+                hookId: grant.hookId,
+              ),
+            ),
+          );
+        }
+      }
+      if (input.processedInput != rawInput) {
+        final updated = OxOperitPromptHistory.replaceText(
+          current,
+          currentInput?.withAttachments(input.processedInput) ??
+              input.processedInput,
+        );
+        if (!identical(updated, current)) {
+          rewrittenFrom?[updated] = current;
+          processedInput = (
+            message: updated,
+            checkAuthorization: () => checkAuthorization(inputGrants),
+          );
+        }
+      }
+    }
+    final inputMessages = processedInput == null
+        ? rawMessages
+        : [...rawMessages.take(rawMessages.length - 1), processedInput.message];
     var history = processHistory
         ? OxOperitPromptHistory.beforePreparation(
-            rawMessages,
+            inputMessages,
             separateCurrentInput: separateCurrentInput,
+            rawInput: rawInput,
             onTextReplaced: onTextReplaced,
             rewrittenFrom: rewrittenFrom,
           )
@@ -174,10 +272,9 @@ class OxOperitPromptPipeline {
       bool beforePreparation = false,
     }) async {
       for (final grant in ordered.where((grant) => grant.family == family)) {
-        checkCurrent();
         final module = modules[grant.packageKey]!;
-        final result = await runner.run(
-          module,
+        final result = await runHook(
+          grant,
           history.event(
             stage: stage,
             sessionId: sessionId,
@@ -190,11 +287,7 @@ class OxOperitPromptPipeline {
             composeMetadata: composeMetadata,
             beforePreparation: beforePreparation,
           ),
-          family: family,
-          checkCurrent: checkCurrent,
-          cancellation: cancellation,
         );
-        checkCurrent();
         if (family == composeFamily) {
           switch (result) {
             case String prompt:
@@ -214,13 +307,17 @@ class OxOperitPromptPipeline {
       }
     }
 
-    if (processHistory) {
-      await dispatch(
-        historyFamily,
-        historyFamily.stages.first,
-        beforePreparation: true,
-      );
-      final candidates = history.messagesForPreparation;
+    if (processHistory || processedInput != null) {
+      if (processHistory) {
+        await dispatch(
+          historyFamily,
+          historyFamily.stages.first,
+          beforePreparation: true,
+        );
+      }
+      final candidates = processHistory
+          ? history.messagesForPreparation
+          : inputMessages;
       final prepared = listEquals(candidates, rawMessages)
           ? messages
           : prepareHistory?.call(candidates) ?? candidates;
@@ -241,7 +338,14 @@ class OxOperitPromptPipeline {
           if (index >= 0) rewrittenFrom[row] = frames.removeAt(index);
         }
       }
-      history = history.withPreparedMessages(prepared);
+      history = processHistory
+          ? history.withPreparedMessages(prepared)
+          : OxOperitPromptHistory(
+              prepared,
+              rawInput: rawInput,
+              onTextReplaced: onTextReplaced,
+              rewrittenFrom: rewrittenFrom,
+            );
     }
     if (ordered.any((grant) => grant.family == composeFamily)) {
       for (final (index, stage) in composeFamily.stages.indexed) {
@@ -281,6 +385,11 @@ class OxOperitPromptPipeline {
             ).changes,
           )
         : null;
-    return OxOperitPreparedMessages(history.messages, checkCurrent, receipt);
+    return OxOperitPreparedMessages(
+      history.messages,
+      checkCurrent,
+      receipt,
+      processedInput: processedInput,
+    );
   }
 }

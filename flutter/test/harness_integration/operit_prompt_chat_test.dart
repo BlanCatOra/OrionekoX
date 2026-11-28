@@ -136,9 +136,9 @@ class _Chat {
       expect(event['event'], event['eventName']);
       expect(
         call.method,
-        OxOperitPromptFamily.history.stages.contains(event['event'])
-            ? 'runHistory'
-            : 'runFinalize',
+        OxOperitPromptFamily.values
+            .singleWhere((family) => family.stages.contains(event['event']))
+            .runMethod,
       );
       expect(event['hookId'], _hook);
       expect(event['toolPkgId'], 'shelf');
@@ -193,6 +193,7 @@ class _Chat {
 exports.registerToolPkg = () => {
   ToolPkg.registerPromptFinalizeHook({id:'recent',function:exports.recent});
   ToolPkg.registerPromptHistoryHook({id:'recent',function:() => null});
+  ToolPkg.registerPromptInputHook({id:'recent',function:() => null});
 };
 exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
 '''),
@@ -245,6 +246,148 @@ void main() {
 
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
+  test(
+    'Linux 输入钩子处理首次 API 正文，附件与改写在工具审批续轮中保留',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = await _Chat.open(worker: linuxWorker!);
+      final archive = Archive()
+        ..addFile(ArchiveFile.string(
+          'manifest.json',
+          '{"toolpkg_id":"inputfixture","version":"1","main":"main.js"}',
+        ))
+        ..addFile(ArchiveFile.string('main.js', r'''
+exports.registerToolPkg = () => {
+  ToolPkg.registerPromptInputHook({id: 'caption', async function(event) {
+    const p = event.eventPayload;
+    if (event.event !== p.stage || p.rawInput !== '查看封面' ||
+        p.chatHistory.length !== 0 || p.preparedHistory.length !== 0 ||
+        p.availableTools.length !== 0 || p.systemPrompt !== null) {
+      throw new Error('Unexpected input context');
+    }
+    await Promise.resolve();
+    if (p.stage === 'before_process') {
+      return {processedInput: '核对：' + p.rawInput, metadata: {caption: true}};
+    }
+    if (p.stage !== 'after_process' || !p.metadata.caption) {
+      throw new Error('Missing input processing stage');
+    }
+    return p.processedInput + '。';
+  }});
+  ToolPkg.registerPromptHistoryHook({id: 'verify-caption', function(event) {
+    const p = event.eventPayload;
+    if (p.metadata.caption) throw new Error('Input context escaped its dispatch');
+    if (p.stage === 'before_prepare_history' &&
+        !p.processedInput.startsWith('核对：查看封面。')) {
+      throw new Error('Input processing did not precede history preparation');
+    }
+  }});
+};
+'''));
+      final installed = await f.installArchive(
+        File('${f.root.path}/caption.toolpkg')
+          ..writeAsBytesSync(ZipEncoder().encode(archive)),
+      );
+      final hooks = await f.app.operitPromptPipeline!.runner.discover(installed);
+      expect(hooks, [
+        (family: OxOperitPromptFamily.input, id: 'caption'),
+        (family: OxOperitPromptFamily.history, id: 'verify-caption'),
+      ]);
+      for (final hook in hooks) {
+        f.grants.setEnabled(
+          'a',
+          installed,
+          hook.id,
+          enabled: true,
+          family: hook.family,
+        );
+      }
+      const tool = 'read_shelf';
+      final read = <Object?>[];
+      f.app.toolRegistry.upsert(const OxToolSpec(
+        name: tool,
+        description: '读取书架',
+        source: OxToolSource.builtin,
+        policy: OxToolPolicy.ask,
+      ));
+      f.app.toolExecutor.registerHandler(tool, (args) async {
+        read.add(args['shelf']);
+        return '书架已找到';
+      });
+      const png =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      final photo = File('${f.root.path}/cover.png')..writeAsBytesSync(base64Decode(png));
+      final notes = File('${f.root.path}/shelf.txt')..writeAsStringSync('蓝色索引页');
+      for (final (file, mime, kind) in [
+        (photo, 'image/png', OxAttachmentKind.image),
+        (notes, 'text/plain', OxAttachmentKind.file),
+      ]) {
+        final name = file.uri.pathSegments.last;
+        f.chat.addPendingAttachment(OxChatAttachment(
+          id: name,
+          name: name,
+          kind: kind,
+          sizeLabel: '示例',
+          mime: mime,
+          path: file.path,
+        ));
+      }
+      const function = {'name': tool, 'arguments': '{"shelf":"蓝"}'};
+      f.response = (_) => f.bodies.length == 1
+          ? {
+              'tool_calls': [
+                {
+                  'id': 'read-shelf-call',
+                  'index': 0,
+                  'type': 'function',
+                  'function': function,
+                },
+              ],
+            }
+          : {'content': '书架已核对'};
+      expect(await f.send('查看封面'), isTrue);
+      final reply = f.chat.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(f.bodies, hasLength(1));
+      expect(read, isEmpty);
+      final done = Completer<void>();
+      void observe() {
+        if (!done.isCompleted && reply.deliveryState != 'streaming') done.complete();
+      }
+      f.chat.addListener(observe);
+      try {
+        f.chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+        await done.future.timeout(const Duration(seconds: 5));
+      } finally {
+        f.chat.removeListener(observe);
+      }
+      expect(reply.deliveryState, 'sent');
+      expect(read, ['蓝']);
+      expect(f.bodies, hasLength(2));
+      for (final body in f.bodies) {
+        final user = _rows(body, 'messages').singleWhere((row) => row['role'] == 'user');
+        expect(user['content'], [
+          {'type': 'text', 'text': '核对：查看封面。\n\n[附件: shelf.txt]\n蓝色索引页'},
+          {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,$png'}},
+        ]);
+      }
+      final followup = _rows(f.bodies.last, 'messages');
+      expect(followup.singleWhere((row) => row['tool_calls'] != null)['tool_calls'], [
+        {'id': 'read-shelf-call', 'type': 'function', 'function': function},
+      ]);
+      expect(followup.singleWhere((row) => row['role'] == 'tool')['tool_call_id'], 'read-shelf-call');
+      final original = f.chat.messages.first;
+      expect(original.text, '查看封面');
+      expect(original.attachments.map((file) => file.id), ['cover.png', 'shelf.txt']);
+      final receipt = OxChatMessage.fromJson(reply.toJson()).firstOperitPrompt!;
+      expect(receipt.hooks.map((hook) => (family: hook.family, id: hook.hookId)), hooks);
+      expect(receipt.changes.rewritten, 1);
+      expect(jsonEncode(receipt.toJson()), isNot(contains('蓝色索引页')));
+    }, _Loopback()),
+    skip: !Platform.isLinux || linuxWorker == null,
+  );
+
   test(
     'Linux 历史钩子在系统提示词组合前后处理实际 API 请求',
     () => HttpOverrides.runWithHttpOverrides(() async {
@@ -913,6 +1056,7 @@ exports.registerToolPkg = () => {
       final f = await _Chat.open();
       f.enable();
       f.enable(OxOperitPromptFamily.history);
+      f.enable(OxOperitPromptFamily.input);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final turns = <_Json>[];
@@ -972,6 +1116,7 @@ exports.registerToolPkg = () => {
   for (final (action, family) in [
     for (final action in ['撤销再授权', '替换安装包', '停止'])
       for (final family in [
+        OxOperitPromptFamily.input,
         OxOperitPromptFamily.history,
         OxOperitPromptFamily.finalize,
       ])
@@ -1035,6 +1180,50 @@ exports.registerToolPkg = () => {
       }, _Loopback()),
     );
   }
+
+  test(
+    '工具执行间撤销并重新授权输入处理，已改写的正文停止发送',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open();
+      const family = OxOperitPromptFamily.input;
+      f.enable(family);
+      f.onHook = (event) => event['event'] == family.stages.first
+          ? '加工后的目录问题'
+          : null;
+      const tool = 'read_shelf';
+      f.app.toolRegistry.upsert(const OxToolSpec(
+        name: tool,
+        description: '读取书架',
+        source: OxToolSource.builtin,
+        policy: OxToolPolicy.auto,
+      ));
+      f.app.toolExecutor.registerHandler(tool, (_) async {
+        f.revoke(family);
+        f.enable(family);
+        return '书架已找到';
+      });
+      f.response = (_) => f.bodies.length == 1
+          ? {
+              'tool_calls': [
+                {
+                  'id': 'read-shelf-call',
+                  'index': 0,
+                  'type': 'function',
+                  'function': {'name': tool, 'arguments': '{}'},
+                },
+              ],
+            }
+          : {'content': '书架已核对'};
+      await f.send('原始目录问题');
+      expect(f.events.map((event) => event['event']), family.stages);
+      expect(_userTexts(f.bodies.single), ['加工后的目录问题']);
+      expect(f.chat.messages.first.text, '原始目录问题');
+      final reply = f.chat.messages.last;
+      expect(reply.deliveryState, 'failed');
+      expect(reply.text, contains('对话预处理授权已更改'));
+      expect(reply.firstOperitPrompt!.hooks.single.family, family);
+    }, _Loopback()),
+  );
 
   test(
     '图片和同轮工具调用按原字节与调用 ID 到达模型，工作流保持自己的请求范围',

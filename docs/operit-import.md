@@ -103,6 +103,8 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 在 Android 或附带 Operit 运行程序的 Linux 版本上，打开已安装的 ToolPkg，选择「对话预处理」和目标 Agent，开启所需的回调。回调在 API 请求发出前处理系统提示词或当轮对话。聊天页保留完整记录。下一次发送使用当前开关。每个 Agent 分别配置，替换工具包后需要重新选择。
 
+「输入处理」识别 `registerPromptInputHook`，在历史准备前依次执行 `before_process` 和 `after_process`。回调可返回新的正文，或返回包含 `processedInput` 和 `metadata` 等字段的对象。后续输入回调可读取更新后的上下文。Ox 将最终正文与原附件一起交给后续排版，同一轮的工具结果沿用这份输入。授权后可试跑输入处理，并在消息详情查看已发送请求的回执。
+
 「系统提示词组合」识别归档入口注册的 `registerSystemPromptComposeHook`。它依次收到 `before_compose_system_prompt`、`compose_system_prompt_sections` 和 `after_compose_system_prompt`。首个阶段可返回基础提示词，后两个阶段可读到已组合的正文。返回字符串或 `systemPrompt` 字段可更新系统提示词，`metadata` 可传给同一次组合中的后续回调。组合使用包内模块与当前授权的配置。
 
 「历史处理」识别 `registerPromptHistoryHook`。每次对话发起 API 请求时，`before_prepare_history` 先收到当前会话的 `chatHistory`。首个请求的本轮输入通过 `processedInput` 提供，并由宿主纳入排版。返回数组可替换 `chatHistory`。系统提示词组合完成后，`after_prepare_history` 收到可供发送的 `preparedHistory`，此时返回数组可替换 `preparedHistory`。对象返回可按字段提交历史和 `metadata`，同一阶段的回调按包 ID、回调 ID 依次处理。此处的历史处理覆盖正式请求和试跑。[Operit 提示词钩子](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/05_hooks/prompt_pipeline.md)

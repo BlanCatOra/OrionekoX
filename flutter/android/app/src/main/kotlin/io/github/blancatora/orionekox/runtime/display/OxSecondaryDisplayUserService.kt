@@ -28,9 +28,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val id: String,
         val name: String,
         val display: VirtualDisplay,
-        val surface: Surface,
-        val width: Int,
-        val height: Int,
+        var surface: Surface,
+        var width: Int,
+        var height: Int,
+        val density: Int,
         val packageName: String,
         val packageUid: Int,
     ) {
@@ -104,7 +105,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             }
             requireSecondaryDisplayUnlocked(context)
             val target = ComponentName(info.packageName, info.targetActivity ?: info.name)
-            val session = Session(sessionId, name, created, surface, width, height, info.packageName, info.applicationInfo.uid)
+            val session = Session(sessionId, name, created, surface, width, height, density, info.packageName, info.applicationInfo.uid)
             platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
                 platform.launch(session.displayId, selected, target)
             }
@@ -139,6 +140,47 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         }
         session.control = OxSecondaryDisplayControl(agentId, controlEpoch)
         cancelTouch(session)
+    }
+
+    @Synchronized
+    override fun rotate(sessionId: String, controlEpoch: Long, surface: Surface): Bundle = reply {
+        try {
+            val session = requireSession(sessionId)
+            session.control.requireMatch(null, controlEpoch)
+            if (!surface.isValid) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏画面缓冲区无效。")
+            }
+            cancelTouch(session)
+            val width = session.height
+            val height = session.width
+            try {
+                platformCall(OxSecondaryDisplayError.DISPLAY_ERROR, "暂时无法切换副屏方向。") {
+                    platform.resize(session.display, width, height, session.density, surface)
+                }
+                requireSecondaryDisplayUnlocked(context)
+            } catch (error: Exception) {
+                if (error is OxSecondaryDisplayFailure && error.errorCode == OxSecondaryDisplayError.DEVICE_LOCKED) {
+                    releaseDisplay()
+                    throw error
+                }
+                val restored = runCatching {
+                    platform.resize(session.display, session.width, session.height, session.density, session.surface)
+                }.isSuccess
+                if (!restored) {
+                    releaseDisplay()
+                    OxSecondaryDisplayError.fail(OxSecondaryDisplayError.SESSION_EXPIRED, "无法恢复副屏画面，请重新打开应用。")
+                }
+                throw error
+            }
+            val previousSurface = session.surface
+            session.surface = surface
+            session.width = width
+            session.height = height
+            session.control = OxSecondaryDisplayControl(null, controlEpoch + 1)
+            previousSurface.release()
+        } finally {
+            if (active?.surface !== surface) surface.release()
+        }
     }
 
     override fun touch(

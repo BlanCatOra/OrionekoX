@@ -67,6 +67,9 @@ class _FakeBridge {
   /// 是否在 done 之前断开。
   bool truncateBeforeDone = false;
 
+  final turnConflicts = <String>[];
+  void Function()? onTurnConflict;
+
   /// 事件之间的人为延迟，用于取消测试。
   Duration eventDelay = Duration.zero;
 
@@ -269,6 +272,11 @@ class _FakeBridge {
       final sessionId = turnMatch.group(1)!;
       if (expiredSessions.contains(sessionId)) {
         _json(request, 404, <String, dynamic>{'ok': false, 'error': 'session not found'});
+        return;
+      }
+      if (turnConflicts.isNotEmpty) {
+        _json(request, 409, {'ok': false, 'code': turnConflicts.removeAt(0)});
+        onTurnConflict?.call();
         return;
       }
       final payload = recorded.json;
@@ -766,6 +774,151 @@ void main() {
 
       expect(result.ok, isFalse);
       expect(result.capability.state, OxHarnessCapabilityState.failed);
+    });
+  });
+
+  group('Ubuntu 停止后续发', () {
+    const container = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: oxContainerHarnessEndpoint,
+    );
+    const sid = 'oxs_0123456789abcdef';
+    late OxHarnessSessions sessions;
+
+    setUp(() async {
+      final store = OxHarnessMemoryConversationStore();
+      sessions = OxHarnessSessions(store);
+      await store.write(
+        OxHarnessConversation(owner: 'chat', binding: container.binding)
+          ..bridge = sid
+          ..nativeSession = 'native-$sid',
+      );
+    });
+
+    OxHarnessTurnHandle send(
+      OxHarnessTransport transport,
+      _TurnRecorder recorder, {
+      OxHarnessConnectionConfig? config,
+    }) => transport.turn(
+      config: config ?? container,
+      sessions: sessions,
+      owner: 'chat',
+      userId: 'next',
+      rows: [_row('next', 'user', '继续核对书单')],
+      callbacks: recorder.callbacks,
+    );
+
+    OxHarnessTransport local() => OxHarnessTransport(
+      resolveContainer: () async => (endpoint: bridge.baseUrl, token: 'local'),
+    );
+
+    test('桥接清理上一轮后只执行一次下一条消息', () async {
+      bridge.turnConflicts.addAll(['session_busy', 'session_busy']);
+      final recorder = _TurnRecorder();
+      await send(local(), recorder).done;
+
+      expect(recorder.errors, isEmpty);
+      expect(recorder.dones, ['回显：继续核对书单|native-$sid']);
+      expect(bridge.turnTexts, {
+        sid: ['继续核对书单'],
+      });
+      expect(bridge.requests, hasLength(3));
+      expect(bridge.requests.map((r) => r.path).toSet(), {
+        '/v1/sessions/$sid/turns',
+      });
+      expect(bridge.requests.map((r) => r.body).toSet(), hasLength(1));
+      expect(
+        bridge.requests.every(
+          (r) => !r.json.containsKey('resume_event_stream'),
+        ),
+        isTrue,
+      );
+      expect(
+        (await sessions.read('chat', container)).nativeSession,
+        'native-$sid',
+      );
+    });
+
+    test('等待时取消可立即结束本轮', () async {
+      bridge.turnConflicts.add('session_busy');
+      final rejected = Completer<void>();
+      bridge.onTurnConflict = rejected.complete;
+      final recorder = _TurnRecorder();
+      final handle = send(local(), recorder);
+      await rejected.future;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      handle.cancel();
+      await handle.done.timeout(const Duration(milliseconds: 180));
+
+      expect(recorder.errors, isEmpty);
+      expect(recorder.dones, isEmpty);
+      expect(bridge.requests, hasLength(1));
+      expect(bridge.turnTexts, isEmpty);
+    });
+
+    test('桥接一直忙时结束等待并报告失败', () async {
+      bridge.turnConflicts.addAll(List.filled(10, 'session_busy'));
+      final recorder = _TurnRecorder();
+      await send(local(), recorder).done.timeout(const Duration(seconds: 6));
+
+      expect(recorder.errors.single, contains('此会话正在执行另一项操作'));
+      expect(recorder.dones, isEmpty);
+      expect(bridge.requests, hasLength(5));
+      expect(bridge.turnTexts, isEmpty);
+    });
+
+    test('等待时桥接地址更改，本轮请求与令牌不会发往新地址', () async {
+      final replacement = await _FakeBridge.start();
+      addTearDown(replacement.close);
+      var host = bridge;
+      final recorder = _TurnRecorder();
+      bridge.turnConflicts.add('session_busy');
+      bridge.onTurnConflict = () => host = replacement;
+      final transport = OxHarnessTransport(
+        resolveContainer: () async => (endpoint: host.baseUrl, token: 'local'),
+      );
+      await send(transport, recorder).done;
+
+      expect(recorder.errors.single, contains('Ubuntu 桥接已更改'));
+      expect(recorder.dones, isEmpty);
+      expect(bridge.requests.single.headers['authorization'], 'Bearer local');
+      expect(replacement.requests, isEmpty);
+    });
+
+    test('其他冲突和远端会话忙仍只提交一次', () async {
+      bridge.turnConflicts.add('another_conflict');
+      final localRecorder = _TurnRecorder();
+      await send(local(), localRecorder).done;
+      expect(localRecorder.errors.single, contains('another_conflict'));
+      expect(bridge.requests, hasLength(1));
+
+      bridge.requests.clear();
+      bridge.turnConflicts.add('session_busy');
+      final remoteRecorder = _TurnRecorder();
+      await send(
+        OxHarnessTransport(),
+        remoteRecorder,
+        config: configFor(),
+      ).done;
+      expect(remoteRecorder.errors.single, contains('此会话正在执行另一项操作'));
+      expect(
+        bridge.requests.where((r) => r.path.endsWith('/turns')),
+        hasLength(1),
+      );
+      expect(bridge.turnTexts, isEmpty);
+    });
+
+    test('桥接确认接收后断流时不再提交消息', () async {
+      bridge.truncateBeforeDone = true;
+      final recorder = _TurnRecorder();
+      await send(local(), recorder).done;
+
+      expect(recorder.errors.single, contains('在 done 之前结束'));
+      expect(recorder.dones, isEmpty);
+      expect(bridge.requests, hasLength(1));
+      expect(bridge.turnTexts, {
+        sid: ['继续核对书单'],
+      });
     });
   });
 

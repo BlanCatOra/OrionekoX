@@ -86,6 +86,8 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 
 从 Agent 的「Harness 连接配置 → 本机 Ubuntu」打开「Ubuntu 容器」时，「打开 CLI」和「登录」使用此连接草稿中的工作目录。对发现的 CLI 点「选用」可返回连接草稿，再测试连接和保存。CLI 的账号配置由该 CLI 保存。
 
+在本机 Ubuntu 的对话中停止生成后，可以继续发消息。原轮仍在收尾时，Ox 会等待会话释放，在同一 CLI 会话中发送新消息。
+
 Antigravity 的「登录」会运行 `agy acp --login`。在浏览器打开终端给出的链接，按提示粘贴授权码。Linux 下复用 Google OAuth 凭据需要可用的 D-Bus 会话和已解锁的 Secret Service。 [Antigravity ACP 登录](https://antigravity.google/docs/ide/extensions/acp/) · [Linux 密钥环](https://antigravity.google/docs/cli/troubleshooting#authorize-keyring-permissions)
 
 安装中可用 `Ctrl+C` 或「结束会话」中断，再选择该 CLI 重试。若中断发生在 `dpkg` 写入期间，按终端中的 `dpkg` 提示检查包状态后再重试。

@@ -51,7 +51,9 @@ void main() {
     Completer<Object?>? hookGate;
     bool reject = true;
     messenger.setMockMethodCallHandler(scripts, (call) async {
-      if (call.method == 'discoverCompose' || call.method == 'discoverHistory') {
+      if (call.method == 'discoverCompose' ||
+          call.method == 'discoverHistory' ||
+          call.method == 'discoverInput') {
         return '[]';
       }
       if (call.method == 'discoverFinalize') return '["recent"]';

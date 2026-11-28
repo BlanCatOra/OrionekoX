@@ -147,9 +147,14 @@ void main() {
     expect(find.text('幼苗原文', findRichText: true), findsNothing);
   });
 
-  testWidgets('来源页显示当前整理证据变更并保留已审核正文', (tester) async {
+  testWidgets('来源页复核变更证据，明确确认修订后保留旧版和原出处', (tester) async {
     final router = await open(tester, 'ox://chat');
-    final page = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+    tester.view.physicalSize = const Size(360, 700);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final page = tester.widget<ChatWorkbenchPage>(
+      find.byType(ChatWorkbenchPage),
+    );
     final runtime = page.runtime!;
     final store = page.providers.memoryStore;
     runtime.switchSession(target.sourceSession);
@@ -157,16 +162,29 @@ void main() {
     for (final turn in ['second-page', 'third-page']) {
       runtime.messages.add(OxChatMessage(id: turn, isUser: true, text: original));
     }
-    final opened = store.recordsForLink(target.agentId, id: target.id, layer: 'L2').single;
-    store.saveNote(
-      opened.copyWith(
-        dreaming: OxDreamingProvenance(oxDreamingDigest(original), [
-          for (final turn in [target.sourceTurnId, 'second-page', 'third-page'])
-            OxDreamingSource('', OxMemoryLayer.l0, target.sourceSession, turn),
-        ]),
-      ),
-      replacing: opened,
-    );
+    final opened = store
+        .recordsForLink(target.agentId, id: target.id, layer: 'L2')
+        .single;
+    final prior = store
+        .saveNote(
+          opened.copyWith(
+            dreaming: OxDreamingProvenance(oxDreamingDigest(original), [
+              for (final turn in [
+                target.sourceTurnId,
+                'second-page',
+                'third-page',
+              ])
+                OxDreamingSource(
+                  '',
+                  OxMemoryLayer.l0,
+                  target.sourceSession,
+                  turn,
+                ),
+            ]),
+          ),
+          replacing: opened,
+        )
+        .saved;
     router.pushSubRoute(
       OxSubRouteId.memorySource,
       targetId: target.id,
@@ -178,11 +196,74 @@ void main() {
     await tester.ensureVisible(sources);
     await tester.tap(sources);
     await tester.pumpAndSettle();
-    runtime.editMessage('third-page', '原画册已换册。');
+    const revised = '原画册已换册。';
+    runtime.editMessage('third-page', revised);
     await tester.pumpAndSettle();
     expect(find.text('当前不可自动召回'), findsOneWidget);
     expect(find.textContaining('原文已更改 · third-page'), findsOneWidget);
     expect(find.text(target.content), findsOneWidget);
+
+    Future<void> tap(String label) async {
+      final control = find.text(label);
+      if (control.evaluate().isEmpty) {
+        final list = find.byType(ListView).last;
+        await tester.scrollUntilVisible(
+          control,
+          140,
+          scrollable: find
+              .descendant(of: list, matching: find.byType(Scrollable))
+              .first,
+        );
+      }
+      await tester.ensureVisible(control.last);
+      await tester.pumpAndSettle();
+      await tester.tap(control.last);
+      await tester.pumpAndSettle();
+    }
+
+    OxMemoryRecord current() => store
+        .recordsForLink(target.agentId, id: target.id, layer: 'L2')
+        .single;
+
+    await tap('复核并修订记忆');
+    expect(find.text('当前来源不足 3 个正文一致的独立轮次。'), findsOneWidget);
+    await tap('编辑记忆正文');
+    expect(find.text('编辑记忆'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '手工核对的画册索引');
+    await tap('保存');
+    final manual = current();
+    expect(manual.content, '手工核对的画册索引');
+    expect(manual.dreaming, prior.dreaming);
+    expect(find.text('当前不可自动召回'), findsOneWidget);
+
+    for (final id in ['replacement-first', 'replacement-second']) {
+      runtime.messages.add(OxChatMessage(id: id, isUser: true, text: revised));
+    }
+    await tap('复核并修订记忆');
+    await tap(revised);
+    expect(find.text('当前来源原文'), findsOneWidget);
+    runtime.editMessage('replacement-second', '另一次登记。');
+    await tester.pumpAndSettle();
+    await tap('确认修订为新版本');
+    expect(find.text('选中的来源已变化。请重新核对。'), findsOneWidget);
+    expect(current().currentVersion, manual.currentVersion);
+
+    runtime.editMessage('replacement-second', revised);
+    await tester.pumpAndSettle();
+    await tap('重新核对来源');
+    await tap(revised);
+    await tester.enterText(find.byType(TextField).last, '画册索引已更新');
+    await tap('确认修订为新版本');
+    final saved = current();
+    expect(saved.history.last, manual.currentVersion);
+    expect(saved.version, manual.version + 1);
+    expect(saved.content, '画册索引已更新');
+    expect(saved.dreaming?.sources.map((source) => source.turn).toSet(), {
+      'third-page',
+      'replacement-first',
+      'replacement-second',
+    });
+    expect(find.text('可参与自动召回'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

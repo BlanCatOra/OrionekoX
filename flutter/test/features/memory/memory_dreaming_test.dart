@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -344,6 +345,108 @@ void main() {
     expect(store.dreamingReview('a').confirmed, isEmpty);
     expect(store.recordsOf('a').where((row) => row.isLongTerm), isEmpty);
     expect(store.recordsOf('b').single.content, '其他 Agent 的笔记');
+  });
+
+  test('复核剩余来源后保留常驻层和旧版本，提交前核对暂停及其他 Agent 的记录', () async {
+    const text = '周五核对画册登记。';
+    repeat('a', text);
+    final job = await scan('a');
+    final suggestion = job.pending.single;
+    final note = store
+        .decideDreaming('a', job, suggestion.digest, accept: true)!
+        .saved;
+    final core = store
+        .saveNote(
+          note.copyWith(layer: OxMemoryLayer.l3, content: '核准的画册登记摘要'),
+          replacing: note,
+        )
+        .saved;
+    List<String> automaticCore() {
+      final rows = store.readCurrentRecords('a');
+      return OxCoreMemory.select(
+        'a',
+        rows,
+        sourceAvailable: OxDreamingEvidence.recallCheck(rows),
+      ).entries;
+    }
+
+    expect(automaticCore(), [core.content]);
+    final unavailable = store
+        .recordsOf('a')
+        .firstWhere((row) => row.id == suggestion.sources.last.id);
+    store.setRecallPaused(unavailable, paused: true);
+    expect(automaticCore(), isEmpty);
+    final opened = store.setRecallPaused(core, paused: true);
+    final first = suggestion.sources.first;
+    record(
+      'a',
+      'same-turn',
+      text,
+      session: first.session,
+      turn: first.turn,
+      layer: OxMemoryLayer.l1,
+    );
+    record('b', 'other-agent', text);
+    expect(store.previewDreamingSourceRevisions(opened), isEmpty);
+
+    record('a', 'replacement', text);
+    final revision = store.previewDreamingSourceRevisions(opened).single;
+    expect(revision.original, text);
+    expect(revision.body, core.content);
+    expect(revision.provenance.sources.map((source) => source.id), [
+      ...suggestion.sources.take(2).map((source) => source.id),
+      'replacement',
+    ]);
+
+    final other = open();
+    addTearDown(other.dispose);
+    final replacement = other
+        .readCurrentRecords('a')
+        .singleWhere((row) => row.id == 'replacement');
+    final paused = other.setRecallPaused(replacement, paused: true);
+    expect(
+      () => store.saveDreamingSourceRevision(revision, content: revision.body),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(
+      other
+          .recordsOf('a')
+          .singleWhere((row) => row.id == opened.id)
+          .currentVersion,
+      opened.currentVersion,
+    );
+    other.setRecallPaused(paused, paused: false);
+    final before = store
+        .readCurrentRecords('a')
+        .where((row) => !row.isLongTerm)
+        .map((row) => row.toJson())
+        .toList();
+    final saved = store
+        .saveDreamingSourceRevision(revision, content: revision.body)
+        .saved;
+    expect(saved.layer, OxMemoryLayer.l3);
+    expect(saved.agentId, opened.agentId);
+    expect(saved.history, [...opened.history, opened.currentVersion]);
+    expect(saved.version, opened.version + 1);
+    expect(saved.dreaming, revision.provenance);
+    expect(saved.recallPaused, isTrue);
+    expect(automaticCore(), isEmpty);
+    expect(
+      store
+          .recordsOf('a')
+          .where((row) => !row.isLongTerm)
+          .map((row) => row.toJson()),
+      before,
+    );
+    final resumed = store.setRecallPaused(saved, paused: false);
+    expect(automaticCore(), [resumed.content]);
+
+    restart();
+    expect(
+      store.recordsOf('a').singleWhere((row) => row.id == opened.id).toJson(),
+      resumed.toJson(),
+    );
+    expect(automaticCore(), [saved.content]);
   });
 
   test('曾出现但已替换的长期原文保留在历史，后续整理不会重新加入长期层', () async {

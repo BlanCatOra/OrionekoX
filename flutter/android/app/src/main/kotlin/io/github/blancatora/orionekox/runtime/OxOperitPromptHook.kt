@@ -4,7 +4,8 @@ package io.github.blancatora.orionekox.runtime
 internal enum class OxOperitPromptHook(private val registration: String) {
     FINALIZE("registerPromptFinalizeHook"),
     COMPOSE("registerSystemPromptComposeHook"),
-    HISTORY("registerPromptHistoryHook");
+    HISTORY("registerPromptHistoryHook"),
+    INPUT("registerPromptInputHook");
 
     fun script(entry: String, source: String, discover: Boolean): String = """
         await (async function () {

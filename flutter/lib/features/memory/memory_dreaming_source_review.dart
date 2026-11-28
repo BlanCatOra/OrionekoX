@@ -7,6 +7,8 @@ import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+import 'memory_dreaming_revision_sheet.dart';
+import 'memory_editor_sheet.dart';
 import 'memory_labels.dart';
 
 typedef _SourceReading = ({OxMemoryRecord? record, OxChatReadingSource? chat});
@@ -247,6 +249,46 @@ class _MemoryDreamingSourceReviewState
     }
   }
 
+  Future<void> _reviseSources(MemoryDreamingSourceReview opened) async {
+    if (!_canRead(opened) || ModalRoute.isCurrentOf(context) != true) return;
+    final providers = opened.providers;
+    final owner = opened.record.agentId;
+    final hadProfile = providers.activeAgentById(owner) != null;
+    bool active() =>
+        _canRead(opened) &&
+        providers.canEditAgentMemory(owner, requireProfile: hadProfile);
+    OxDreamingChatSource? chatSource() =>
+        opened.runtime?.dreamingChatSource(owner);
+    try {
+      final edit = await showDreamingSourceRevisionSheet(
+        context,
+        providers: providers,
+        record: opened.record,
+        active: active,
+        chatSource: chatSource,
+        sourceChanges: opened.runtime,
+        conversationRecords: () =>
+            opened.runtime?.memoryConversationRecords(owner) ?? const [],
+      );
+      if (!mounted ||
+          edit != true ||
+          !active() ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      await showMemoryEditor(
+        context,
+        providers: providers,
+        agentId: owner,
+        existing: opened.record,
+        validate: () => active() ? null : '记忆库已切换，请重新打开记忆。',
+      );
+    } on OxMemoryStorageException catch (error) {
+      providers.notifyMemoryChanged();
+      if (mounted) OxToast.show(context, error.message);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final opened = widget;
@@ -259,10 +301,11 @@ class _MemoryDreamingSourceReviewState
       rows,
       opened.runtime?.dreamingChatSource(owner),
     );
-    final eligible =
-        opened.history == null &&
-        !opened.record.recallPaused &&
+    final current = opened.history == null;
+    final verified =
+        current &&
         OxCoreMemory.hasSource(opened.record, evidence.verifiesRecord);
+    final eligible = verified && !opened.record.recallPaused;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -330,6 +373,16 @@ class _MemoryDreamingSourceReviewState
                 );
               },
             ),
+        if (current &&
+            opened.record.isLongTerm &&
+            !opened.record.sourceDeleted &&
+            !verified)
+          OxListTile(
+            title: '复核并修订记忆',
+            showDivider: false,
+            showChevron: true,
+            onTap: () => _reviseSources(opened),
+          ),
       ],
     );
   }

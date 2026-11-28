@@ -41,6 +41,7 @@ class OxOperitScriptService : Service() {
         if (!isCompiler && action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
             action != DISCOVER_COMPOSE && action != RUN_COMPOSE &&
             action != DISCOVER_HISTORY && action != RUN_HISTORY &&
+            action != DISCOVER_INPUT && action != RUN_INPUT &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
@@ -158,13 +159,15 @@ class OxOperitScriptService : Service() {
                         val hook = when (action) {
                             DISCOVER_COMPOSE, RUN_COMPOSE -> OxOperitPromptHook.COMPOSE
                             DISCOVER_HISTORY, RUN_HISTORY -> OxOperitPromptHook.HISTORY
+                            DISCOVER_INPUT, RUN_INPUT -> OxOperitPromptHook.INPUT
                             else -> OxOperitPromptHook.FINALIZE
                         }
                         engine.evaluate<String>(
                             hook.script(
                                 entry, source,
                                 discover = action == DISCOVER_FINALIZE ||
-                                    action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY,
+                                    action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY ||
+                                    action == DISCOVER_INPUT,
                             ),
                         )
                     }
@@ -236,6 +239,8 @@ class OxOperitScriptService : Service() {
         const val RUN_COMPOSE = 9
         const val DISCOVER_HISTORY = 10
         const val RUN_HISTORY = 11
+        const val DISCOVER_INPUT = 12
+        const val RUN_INPUT = 13
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L

@@ -40,6 +40,7 @@ import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -334,15 +335,27 @@ class _RoundToolCall {
   final bool declared;
 }
 
-typedef _SseConversation = ({
-  List<Map<String, dynamic>> messages,
-  Map<String, OxToolImage> toolImages,
-  OxProviderConfig? imageRecipient,
-  String Function(OxAgentSummary)? systemPrompt,
-  OxTurnPromptBuilder? turnPrompt,
-  OxChatInputSource inputSource,
-  OxPetBinding? pet,
-});
+class _SseConversation {
+  _SseConversation({
+    required this.messages,
+    required this.imageRecipient,
+    required this.systemPrompt,
+    required this.turnPrompt,
+    required this.inputSource,
+    required this.pet,
+    required this.currentInput,
+  });
+
+  final List<Map<String, dynamic>> messages;
+  final toolImages = <String, OxToolImage>{};
+  final OxProviderConfig? imageRecipient;
+  final String Function(OxAgentSummary)? systemPrompt;
+  final OxTurnPromptBuilder? turnPrompt;
+  final OxChatInputSource inputSource;
+  final OxPetBinding? pet;
+  final OxOperitInputText currentInput;
+  void Function()? checkInputAuthorization;
+}
 
 /// 等待用户审批的工具链挂起上下文，用于审批后精确续跑当前轮次。
 class _PendingToolApproval {
@@ -4739,6 +4752,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         {'role': 'user', 'content': trimmed},
     ];
     late final List<Map<String, dynamic>> initialMessages;
+    var currentAttachmentText = '';
     var verified = selected;
     if (selected.isNotEmpty || rows.any((row) => row['_attachments'] is List)) {
       if (selected.isNotEmpty) _prepareAttachments(operation, originSessionId);
@@ -4751,6 +4765,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               active: () => active() && voiceCurrent?.call() != false,
             );
         initialMessages = prepared.messages;
+        currentAttachmentText = prepared.currentAttachmentText;
         verified = prepared.verified;
         if (!active()) return false;
         if (!sessions.contains(originSession) ||
@@ -4866,6 +4881,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     _expirePendingApprovalsForSession(originSessionId);
     _notifySafely();
 
+    final currentInputText =
+        (retryUser?._suppliedAttachmentCaption ?? suppliedCaption) == false
+        ? ''
+        : rows.last['content']?.toString() ?? '';
     await _runSseLoopWithLifecycle(
       reply: reply,
       endpoint: endpoint,
@@ -4874,14 +4893,18 @@ class OxChatRuntimeController extends ChangeNotifier {
       protocol: protocol,
       requestOptions: requestOptions,
       timeoutSec: timeoutSec,
-      conversation: (
+      conversation: _SseConversation(
         messages: initialMessages,
-        toolImages: <String, OxToolImage>{},
         imageRecipient: imageRecipient,
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
         pet: pet,
+        currentInput: (
+          text: currentInputText,
+          withAttachments: (text) =>
+              _apiTextWithAttachments(text, currentAttachmentText),
+        ),
       ),
       toolContext: toolContext,
       operation: operation,
@@ -5099,6 +5122,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           await mcpPreparation;
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
         }
+        final checkInputAuthorization = conversation.checkInputAuthorization;
+        checkInputAuthorization?.call();
         final renderPrompt = conversation.systemPrompt;
         final agent = providers?.activeAgentById(toolContext.agentId);
         if ((renderPrompt != null || conversation.turnPrompt != null) &&
@@ -5150,6 +5175,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
           chatHistory: messages,
+          currentInput: conversation.currentInput,
           separateCurrentInput: depth == 0,
           prepareHistory: (history) {
             prepared = conversation.turnPrompt?.call(agent, promptSource, history);
@@ -5267,6 +5293,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   _notifySafely();
                 },
           beforeRequestWrite: frame == null && adjusted == null &&
+                  checkInputAuthorization == null &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -5286,6 +5313,12 @@ class OxChatRuntimeController extends ChangeNotifier {
                     }
                   }
                   adjusted?.checkCurrent();
+                  if (checkInputAuthorization != null) {
+                    if (!ownsTurn()) {
+                      throw const FormatException('本轮对话已结束');
+                    }
+                    checkInputAuthorization();
+                  }
                   if (memoryRecords.isNotEmpty && providers != null) {
                     _verifyTurnMemories(
                       providers: providers,
@@ -5306,6 +5339,11 @@ class OxChatRuntimeController extends ChangeNotifier {
                   reply._firstCoreMemory = coreReceipt;
                   reply._firstRecallMemory = recallReceipt;
                   reply._firstOperitPrompt = adjusted?.receipt;
+                  if (adjusted?.processedInput case final input?) {
+                    // 同轮工具续接沿用已发送的正文。
+                    messages[messages.length - 1] = input.message;
+                    conversation.checkInputAuthorization = input.checkAuthorization;
+                  }
                   final profile = requestPrompt?.profileReceipt;
                   reply._firstPromptProfile =
                       listEquals(placedMessages, outgoing)

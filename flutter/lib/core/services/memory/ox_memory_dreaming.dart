@@ -306,11 +306,7 @@ class OxDreamingEvidence {
     return record.isLongTerm &&
         primary?.session == record.sourceSession &&
         primary?.turn == record.sourceTurnId &&
-        _verifiedText(
-          provenance.sources,
-          provenance.digest,
-          record.agentId,
-        ) != null;
+        verifiedProvenance(provenance, owner: record.agentId) != null;
   }
 
   bool _matches((String, String, String) key, String text) =>
@@ -357,6 +353,11 @@ class OxDreamingEvidence {
   String? verifiedText(OxDreamingSuggestion suggestion, {required String owner}) =>
       _verifiedText(suggestion.sources, suggestion.digest, owner);
 
+  String? verifiedProvenance(
+    OxDreamingProvenance provenance, {
+    required String owner,
+  }) => _verifiedText(provenance.sources, provenance.digest, owner);
+
   String? _verifiedText(
     List<OxDreamingSource> sources,
     String digest,
@@ -372,8 +373,11 @@ class OxDreamingEvidence {
       text = actual.text;
       turns.add((actual.session, actual.turn));
     }
-    return turns.length >= 3 && text != null && oxDreamingDigest(text) == digest
-        ? text : null;
+    return turns.length >= OxDreamingProvenance.minimumSourceTurns &&
+            text != null &&
+            oxDreamingDigest(text) == digest
+        ? text
+        : null;
   }
 }
 
@@ -409,7 +413,8 @@ Future<List<OxDreamingSuggestion>?> oxFindDreamingSuggestions(
   }
   return [
     for (final entry in groups.entries)
-      if (entry.value.length >= 3 && !alreadySaved.contains(entry.key))
+      if (entry.value.length >= OxDreamingProvenance.minimumSourceTurns &&
+          !alreadySaved.contains(entry.key))
         OxDreamingSuggestion(
           oxDreamingDigest(entry.key),
           entry.value.values.toList(),

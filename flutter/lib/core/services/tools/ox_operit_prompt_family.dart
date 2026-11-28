@@ -1,4 +1,8 @@
 enum OxOperitPromptFamily {
+  input('输入处理', 'discoverInput', 'runInput', [
+    'before_process',
+    'after_process',
+  ]),
   history('历史处理', 'discoverHistory', 'runHistory', [
     'before_prepare_history',
     'after_prepare_history',
@@ -25,3 +29,17 @@ enum OxOperitPromptFamily {
 }
 
 typedef OxOperitPromptHookId = ({OxOperitPromptFamily family, String id});
+
+Map<String, dynamic> oxOperitPromptEvent({
+  required String stage,
+  required String packageId,
+  required String hookId,
+  required Map<String, dynamic> payload,
+}) => {
+  'event': stage,
+  'eventName': stage,
+  'toolPkgId': packageId,
+  'hookId': hookId,
+  'timestampMs': DateTime.now().millisecondsSinceEpoch,
+  'eventPayload': {'stage': stage, ...payload},
+};

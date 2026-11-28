@@ -56,6 +56,8 @@ class OxPhoneDisplaySession {
   final String label;
   final String? agentId;
 
+  bool get landscape => width > height;
+
   factory OxPhoneDisplaySession._fromPlatform(Object? value) {
     if (value
         case {
@@ -171,6 +173,14 @@ class OxPhoneDisplayService {
     ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
     'owner': owner.name,
   });
+
+  Future<OxPhoneDisplayStatus> rotate(
+    String sessionId, {
+    required int controlEpoch,
+  }) => _readStatus(
+    'rotate',
+    _sessionArguments(sessionId, null, controlEpoch: controlEpoch),
+  );
 
   void setPreviewRequestHandler(void Function()? onRequest) {
     channel.setMethodCallHandler(

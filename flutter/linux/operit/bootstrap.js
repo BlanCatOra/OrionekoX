@@ -76,6 +76,7 @@
     const registration = isMenu ? 'registerInputMenuTogglePlugin'
       : operation.endsWith('-compose') ? 'registerSystemPromptComposeHook'
       : operation.endsWith('-history') ? 'registerPromptHistoryHook'
+      : operation.endsWith('-input') ? 'registerPromptInputHook'
       : 'registerPromptFinalizeHook';
     const hooks = new Map();
     let collecting = false;

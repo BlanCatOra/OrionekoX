@@ -28,7 +28,7 @@ class OxPhoneDisplayPage extends StatefulWidget {
   State<OxPhoneDisplayPage> createState() => _OxPhoneDisplayPageState();
 }
 
-enum _DisplayAction { connect, start, handoff, takeover, stop }
+enum _DisplayAction { connect, start, handoff, takeover, rotate, stop }
 
 class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     with WidgetsBindingObserver {
@@ -182,16 +182,25 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     final controlChanged =
         previous?.id != next?.id ||
         previous?.controlEpoch != next?.controlEpoch;
+    final geometryChanged =
+        previous?.width != next?.width || previous?.height != next?.height;
+    final rotated =
+        geometryChanged &&
+        previous != null &&
+        next != null &&
+        next.id == previous.id &&
+        next.owner == OxPhoneDisplayOwner.user &&
+        previous.owner == OxPhoneDisplayOwner.user &&
+        next.controlEpoch == previous.controlEpoch + 1;
     final resetFrame =
         status.connection != OxPhoneDisplayConnection.ready ||
         controlChanged ||
-        previous?.width != next?.width ||
-        previous?.height != next?.height;
+        geometryChanged;
     if (resetFrame) _replaceFrame(null);
     setState(() {
       _status = status;
       _statusProblem = null;
-      if (controlChanged) _textDraft = '';
+      if (controlChanged && !rotated) _textDraft = '';
       if (resetFrame) _previewProblem = null;
     });
   }
@@ -211,7 +220,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         throw const FormatException('副屏画面超出预览大小上限。');
       }
       if (listEquals(_lastFrameBytes, bytes)) return true;
-      final landscape = session.width >= session.height;
+      final landscape = session.landscape;
       final codec = await ui.instantiateImageCodec(
         bytes,
         targetWidth: landscape ? _maxFrameEdge : null,
@@ -368,6 +377,14 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     ),
   );
 
+  Future<void> _rotate(OxPhoneDisplaySession session) async {
+    if (!_canTouch(session) || _sendingInput) return;
+    await _runAction(
+      _DisplayAction.rotate,
+      () => _service.rotate(session.id, controlEpoch: session.controlEpoch),
+    );
+  }
+
   Future<void> _stop(OxPhoneDisplaySession session) =>
       _runAction(_DisplayAction.stop, () async {
         await _service.stop(session.id);
@@ -464,8 +481,19 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     final spacing = OxThemeScope.of(context).spacing;
     final session = _status?.session;
     final canTouchPreview = session != null && _canTouch(session);
+    final rotationLabel = session?.landscape == true ? '切换为竖屏' : '切换为横屏';
     return OxPageScaffold(
       title: '手机副屏',
+      trailing: session != null && session.owner == OxPhoneDisplayOwner.user
+          ? OxIconButton(
+              icon: Icons.screen_rotation_outlined,
+              semanticLabel: rotationLabel,
+              tooltip: rotationLabel,
+              onPressed: canTouchPreview
+                  ? () => unawaited(_rotate(session))
+                  : null,
+            )
+          : null,
       children: [
         if (_actionProblem case final problem?) ...[
           OxStatusBanner(
@@ -540,7 +568,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                 : null,
           ),
           OxCollapsible(
-            expanded: canTouchPreview && _status?.textInputAvailable == true,
+            expanded:
+                (canTouchPreview || _action == _DisplayAction.rotate) &&
+                _status?.textInputAvailable == true,
             child: Padding(
               padding: EdgeInsets.only(top: spacing.md),
               child: _PhoneDisplayKeys(

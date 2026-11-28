@@ -17,7 +17,11 @@ class _ApiAttachments {
   );
 
   Future<
-    ({List<OxChatAttachment> verified, List<Map<String, dynamic>> messages})
+    ({
+      List<OxChatAttachment> verified,
+      List<Map<String, dynamic>> messages,
+      String currentAttachmentText,
+    })
   >
   prepareMessages(
     List<Map<String, Object?>> rows,
@@ -35,6 +39,7 @@ class _ApiAttachments {
     if (selected.isNotEmpty) {
       messages.last = _apiMessage(rows.last, current.text, current.images);
     }
+    var currentAttachmentText = current.text;
 
     // 本轮使用的字节优先计入请求预算，然后从最近的历史附件开始补入原件。
     for (var i = rows.length - 1; i >= 0 && active() && remaining > 0; i--) {
@@ -51,8 +56,13 @@ class _ApiAttachments {
         active: active,
       );
       messages[i] = _apiMessage(rows[i], encoded.text, encoded.images);
+      if (i == rows.length - 1) currentAttachmentText = encoded.text;
     }
-    return (verified: current.files, messages: messages);
+    return (
+      verified: current.files,
+      messages: messages,
+      currentAttachmentText: currentAttachmentText,
+    );
   }
 
   Future<
@@ -166,11 +176,7 @@ Map<String, dynamic> _apiMessage(
   final body = message['content']?.toString() ?? '';
   return {
     'role': message['role']?.toString() ?? 'user',
-    'content': appendix.isEmpty
-        ? body
-        : body.isEmpty
-        ? appendix
-        : '$body\n\n$appendix',
+    'content': _apiTextWithAttachments(body, appendix),
     if (message['content_blocks'] is List)
       'content_blocks': message['content_blocks'],
     if (images.isNotEmpty)
@@ -178,4 +184,9 @@ Map<String, dynamic> _apiMessage(
     else if (message['images'] is List)
       'images': message['images'],
   };
+}
+
+String _apiTextWithAttachments(String text, String appendix) {
+  if (appendix.isEmpty) return text;
+  return text.isEmpty ? appendix : '$text\n\n$appendix';
 }

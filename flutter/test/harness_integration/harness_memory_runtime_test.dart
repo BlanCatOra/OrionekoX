@@ -505,7 +505,7 @@ void main() {
     expect(runtime.harnessMemoryNotice, contains('记忆读取权限未开放'));
   });
 
-  test('整理来源超出本会话时不共享，改绑其中一个来源后撤回曾共享的版本', () async {
+  test('改绑的整理来源停止共享，通过复核保存的新版本可共享', () async {
     final origin = runtime.activeSessionId;
     const original = 'Record the blue envelope.';
     for (final turn in ['first', 'second']) {
@@ -553,7 +553,38 @@ void main() {
     await send('orchard again');
     expect(turns.last.bridge, isNot(sent.bridge));
     expect(memoryIds(turns.last.body), isEmpty);
-    expect(providers.memoryStore.recordsOf(agent.id).single.content, note.content);
+    expect(
+      providers.memoryStore.recordsOf(agent.id).single.content,
+      note.content,
+    );
+
+    runtime.messages.add(
+      OxChatMessage(id: 'replacement', isUser: true, text: original),
+    );
+    final store = providers.memoryStore;
+    final revision = store
+        .previewDreamingSourceRevisions(
+          note,
+          chatSource: runtime.dreamingChatSource(agent.id),
+          conversationRecords: runtime.memoryConversationRecords(agent.id),
+        )
+        .single;
+    expect(revision.provenance.sources.map((ref) => ref.session).toSet(), {
+      origin,
+    });
+    final saved = store
+        .saveDreamingSourceRevision(
+          revision,
+          content: 'Keep the updated orchard record in the envelope.',
+          chatSource: runtime.dreamingChatSource(agent.id),
+        )
+        .saved;
+    providers.notifyMemoryChanged();
+    await send('updated orchard');
+    expect(memoryIds(turns.last.body), [saved.id]);
+    final shared = runtime.inspectHarnessMemory(runtime.messages.last)!.single;
+    expect(shared.source.version, saved.version);
+    expect(shared.current?.content, saved.content);
   });
 
   test('准备期间切到其他 Agent 的会话，仍从实际发起会话取记忆', () async {

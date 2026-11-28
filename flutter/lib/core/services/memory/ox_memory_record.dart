@@ -86,6 +86,8 @@ class OxDreamingProvenance {
   OxDreamingProvenance(this.digest, Iterable<OxDreamingSource> sources)
     : sources = List.unmodifiable(sources);
 
+  static const minimumSourceTurns = 3;
+
   final String digest;
   final List<OxDreamingSource> sources;
 
@@ -103,7 +105,7 @@ class OxDreamingProvenance {
               .map((source) => (source.session, source.turn))
               .toSet()
               .length >=
-          3) {
+          minimumSourceTurns) {
         return OxDreamingProvenance(digest, sources);
       }
     }

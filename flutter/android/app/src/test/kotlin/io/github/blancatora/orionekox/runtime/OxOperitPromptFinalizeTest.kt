@@ -28,6 +28,14 @@ class OxOperitPromptFinalizeTest {
             return p.stage === 'before_prepare_history' ? p.chatHistory : p.preparedHistory;
           }});
           ToolPkg.registerPromptEstimateHistoryHook({id: 'estimate-history', function: nested});
+          ToolPkg.registerChatInputHook({id: 'composer', function: nested});
+          ToolPkg.registerPromptInputHook({id: 'alpha', function: async e => {
+            await Promise.resolve();
+            const p = e.eventPayload;
+            return p.stage === 'before_process'
+              ? {processedInput: p.rawInput + ' / first', metadata: {ready: true}}
+              : p.metadata.ready ? p.processedInput + ' / second' : null;
+          }});
         };
     """.trimIndent()
 
@@ -120,6 +128,32 @@ class OxOperitPromptFinalizeTest {
                 assertEquals("""["raw"]""", engine.evaluate<String>(run))
                 stage = "after_prepare_history"
                 assertEquals("""["formatted"]""", engine.evaluate<String>(run))
+            }
+        }
+    }
+
+    @Test fun inputUsesItsOwnRegistryAndBothStagePayloadsInQuickJs() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                var event = """{"hookId":"alpha","eventPayload":{"stage":"before_process","rawInput":"catalog"}}"""
+                engine.function("__oxReadModule") { "module.exports = () => null;" }
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") { event }
+                val hook = OxOperitPromptHook.INPUT
+                assertEquals("""["alpha"]""", engine.evaluate<String>(hook.script(entry, source, true)))
+                val run = hook.script(entry, source, false)
+                assertEquals(
+                    """{"processedInput":"catalog / first","metadata":{"ready":true}}""",
+                    engine.evaluate<String>(run),
+                )
+                event = """{"hookId":"alpha","eventPayload":{"stage":"after_process","processedInput":"catalog / first","metadata":{"ready":true}}}"""
+                assertEquals(""""catalog / first / second"""", engine.evaluate<String>(run))
+                assertEquals(
+                    "null",
+                    engine.evaluate<String>(OxOperitPromptHook.FINALIZE.script(entry, source, false)),
+                )
             }
         }
     }
