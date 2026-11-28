@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:ox_chat/ox_chat.dart';
 
@@ -44,6 +45,62 @@ Future<void> _openPreview(
 }
 
 void main() {
+  testWidgets('问答在预览内保持只读，损坏内容和复制保留标签原文', (tester) async {
+    const body = '<planask>\n<title>归档方式</title>\n'
+        '<question id="storage"><title>存放位置</title>'
+        '<option id="local">本地</option><option id="shared">共享目录</option>'
+        '</question>\n</plan';
+    const closed = '${body}ask>';
+    const damaged = '$closed 额外标签内容';
+    final source = _PreviewSource(const OxLiveMarkdownSnapshot(
+      text: body, status: OxLiveMarkdownStatus.generating,
+    ));
+    addTearDown(source.dispose);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await _openPreview(tester, source, () => source.value, showPlanBlocks: true);
+    final card = find.byType(OxPlanAskCard);
+    expect(card, findsNothing);
+    expect(find.text(body), findsOneWidget);
+    source.value = const OxLiveMarkdownSnapshot(
+      text: closed, status: OxLiveMarkdownStatus.generating,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<OxPlanAskCard>(card).onSubmit, isNull);
+    expect(find.text('存放位置'), findsOneWidget);
+    expect(find.text('提交答复'), findsNothing);
+    source.value = const OxLiveMarkdownSnapshot(
+      text: closed, status: OxLiveMarkdownStatus.done,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('归档方式'), findsOneWidget);
+    expect(find.text('提交答复'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('复制 Markdown 原文'));
+    await tester.pump();
+    expect(copied, closed);
+    source.value = const OxLiveMarkdownSnapshot(
+      text: damaged, status: OxLiveMarkdownStatus.done,
+    );
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(find.text(damaged), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('复制 Markdown 原文'));
+    await tester.pump();
+    expect(copied, damaged);
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('计划闭合后在预览内排版，切换与复制均可读取原文', (tester) async {
     const unfinished =
         '<plantodo>\n## 同步离线笔记\n\n1. 核对数据目录\n'

@@ -113,7 +113,7 @@ class OxRecallPlacement {
     List<Map<String, dynamic>> originalMessages,
     List<Map<String, dynamic>> outgoing,
   ) {
-    final confirmed = <OxMemoryRecord, bool>{};
+    final confirmed = <OxMemoryRecord, int>{};
     final uncertain = <OxMemoryRecord>{};
     final original = Set<Map<String, dynamic>>.identity()
       ..addAll(originalMessages);
@@ -130,10 +130,23 @@ class OxRecallPlacement {
         continue;
       }
       for (final span in observed.spans) {
+        if (span.start < 0 ||
+            span.end <= span.start ||
+            span.end > observed.text.length) {
+          uncertain.add(span.record);
+          continue;
+        }
+        final fragment = observed.text.substring(span.start, span.end);
+        final body = span.record.content.trim();
+        if (span.excerpt ? !body.startsWith(fragment) : body != fragment) {
+          uncertain.add(span.record);
+          continue;
+        }
+        // 同一条记录可能出现在多个提示块中，保留已确认的最长前缀。
         confirmed.update(
           span.record,
-          (excerpt) => excerpt && span.excerpt,
-          ifAbsent: () => span.excerpt,
+          (length) => math.max(length, fragment.length),
+          ifAbsent: () => fragment.length,
         );
       }
     }
@@ -142,17 +155,27 @@ class OxRecallPlacement {
         records.where((record) => !confirmed.containsKey(record)),
       );
     }
-    return OxCoreMemoryReceipt(owner, [
-      for (final record in records)
-        if (confirmed[record] case final bool excerpt)
-          OxCoreMemorySource(
-            record.id,
-            record.version,
-            OxCoreMemorySource.fingerprint(record.content),
-            layer: record.layer,
-            excerpt: excerpt,
-          ),
-    ], uncertain: uncertain.any((record) => confirmed[record] != false));
+    final sources = <OxCoreMemorySource>[];
+    for (final record in records) {
+      final end = confirmed[record];
+      if (end == null) continue;
+      final body = record.content.trim();
+      sources.add(
+        OxCoreMemorySource.capture(
+          record,
+          range: end == body.length
+              ? null
+              : OxMemoryExcerptRange.capture(0, end, body.substring(0, end)),
+        ),
+      );
+    }
+    return OxCoreMemoryReceipt(
+      owner,
+      sources,
+      uncertain: uncertain.any(
+        (record) => confirmed[record] != record.content.trim().length,
+      ),
+    );
   }
 
   static OxRecallSpan _at(OxRecallSpan span, int start) => (

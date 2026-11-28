@@ -20,6 +20,12 @@ class _MarkdownLines {
   String operator [](int index) =>
       source.substring(_starts[index], _end(index));
 
+  String blockText(int start, int nextLine) =>
+      source.substring(_starts[start], _end(nextLine - 1));
+
+  OxMarkdownPlanAskBlock? planAskAt(int index) =>
+      OxMarkdownPlanAskBlock.at(index, length, (i) => this[i]);
+
   String planBody(int index, OxMarkdownPlanBlock plan) => source.substring(
     _starts[index] + plan.bodyStart,
     _starts[plan.nextLine - 1] + plan.bodyEnd!,

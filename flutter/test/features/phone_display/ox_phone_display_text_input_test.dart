@@ -324,6 +324,7 @@ void main() {
               'height': 1280,
               'owner': 'user',
               'controlEpoch': 4,
+              'foregroundEpoch': 7,
               'label': '照片',
             },
           };
@@ -377,6 +378,7 @@ void main() {
     expect(inputs.single.method, 'pinch');
     expect(sent['sessionId'], 'display-1');
     expect(sent['controlEpoch'], 4);
+    expect(sent['foregroundEpoch'], 7);
     expect(
       sent['from'],
       [.4, .5, .6, .5].map((n) => closeTo(n, .001)).toList(),
@@ -391,6 +393,7 @@ void main() {
     await tester.tapAt(bounds.center);
     await tester.pumpAndSettle();
     expect(inputs.map((call) => call.method), ['pinch', 'tap']);
+    expect((inputs.last.arguments as Map)['foregroundEpoch'], 7);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -426,6 +426,7 @@ void main() {
             .singleWhere((row) => row.source.id == summary!.id);
         expect(row.source.layer, OxMemoryLayer.l1);
         expect(row.current?.sourceSession, summary.sourceSession);
+        expect(row.sent?.text, summary.content.trim());
         final result = await app.toolExecutor.execute(
           callId: 'search-previous-summary',
           toolName: 'memory_search',
@@ -512,6 +513,7 @@ void main() {
           final row = inspected!.singleWhere((r) => r.source.id == record.id);
           expect(row.state, '整理来源不可用');
           expect(row.current, isNull);
+          expect(row.sent, isNull);
           final saved = app.memoryStore.recordsForLink(id, id: record.id).single;
           expect(saved.content, record.content);
           expect(saved.history.single.content, '旧版 ${record.id}');
@@ -539,9 +541,29 @@ void main() {
         expect((await search(pageArgs)).ok, isFalse);
         app.memoryStore.upsert(archive);
         expect((await search(pageArgs)).output, contains(related.content));
+        final recent = app.memoryStore.recordsForLink(id, id: related.id).single;
+        final manual = app.memoryStore.saveNote(
+          recent.copyWith(
+            content: '目录卡已转入纸本台账。',
+            sourceSession: '纸本台账',
+            sourceTurnId: '',
+            clearDreaming: true,
+          ),
+          replacing: recent,
+        ).saved;
+        final historical = chat.inspectFirstRecallMemory(reviewedReply)!
+            .singleWhere((row) => row.source.id == related.id);
+        expect(historical.sent?.text, related.content);
+        expect(historical.sent?.origin?.dreaming, provenance.sources);
+        expect(historical.current?.content, manual.content);
         chat.deleteSession(summary.sourceSession);
         expect(app.memorySessionSummary(id, summary.id), isNull);
-        expect((await search(pageArgs)).ok, isFalse);
+        expect((await search(pageArgs)).output, contains(manual.content));
+        final unlinked = chat.inspectFirstRecallMemory(reviewedReply)!
+            .singleWhere((row) => row.source.id == related.id);
+        expect(unlinked.sent, isNull);
+        expect(unlinked.sentUnavailable, '发送时版本 · 整理来源不可用');
+        expect(unlinked.current?.content, manual.content);
         final after = chat.inspectFirstRecallMemory(reviewedReply)!
             .singleWhere((row) => row.source.id == summary!.id);
         expect(after.current, isNull);

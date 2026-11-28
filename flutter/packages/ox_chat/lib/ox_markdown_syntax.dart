@@ -104,6 +104,48 @@ class OxMarkdownPlanBlock {
   }
 }
 
+/// 计划问答从独立行起读。未闭合及损坏的块也作为一段原文保留。
+class OxMarkdownPlanAskBlock {
+  const OxMarkdownPlanAskBlock._(this.nextLine, {this.closed = false});
+
+  static final _opening = RegExp(
+    r'^ {0,3}<planask(?=[ \t/>]|$)[^<>]*>?',
+    caseSensitive: false,
+  );
+  static final _tag = RegExp(
+    r'<(/?)planask(?=[ \t/>])[^<>]*>',
+    caseSensitive: false,
+  );
+
+  final int nextLine;
+  final bool closed;
+
+  static bool starts(String line) => _opening.hasMatch(line);
+
+  static OxMarkdownPlanAskBlock? at(
+    int start,
+    int lineCount,
+    String Function(int) lineAt,
+  ) {
+    final opening = _opening.firstMatch(lineAt(start));
+    if (opening == null) return null;
+    if (opening[0]!.endsWith('/>')) return OxMarkdownPlanAskBlock._(start + 1);
+    var depth = 1;
+    for (var i = start; i < lineCount; i++) {
+      for (final tag in _tag.allMatches(lineAt(i), i == start ? opening.end : 0)) {
+        if (tag[1] == '/') {
+          if (--depth == 0) {
+            return OxMarkdownPlanAskBlock._(i + 1, closed: true);
+          }
+        } else if (!tag[0]!.endsWith('/>')) {
+          depth++;
+        }
+      }
+    }
+    return OxMarkdownPlanAskBlock._(lineCount);
+  }
+}
+
 /// 渲染与切句都从相同的原文位置识别行内标记。返回值是闭合标记之后的位置。
 class OxMarkdownInlineSyntax {
   OxMarkdownInlineSyntax(this.text);

@@ -541,7 +541,10 @@ void main() {
     final sent = turns.last;
     final reply = runtime.messages.last;
     expect(memoryIds(sent.body), [note.id]);
-    expect(runtime.inspectHarnessMemory(reply)!.single.current?.content, note.content);
+    final before = runtime.inspectHarnessMemory(reply)!.single;
+    expect(before.current?.content, note.content);
+    expect(before.sent?.text, note.content);
+    expect(before.sent?.origin?.dreaming, note.dreaming!.sources);
 
     runtime.switchSession(evidenceSession);
     runtime.updateActiveSessionBinding(agentId: 'b');
@@ -550,6 +553,7 @@ void main() {
     expect(receipt.source.id, note.id);
     expect(receipt.state, '整理来源不可用');
     expect(receipt.current, isNull);
+    expect(receipt.sent, isNull);
     await send('orchard again');
     expect(turns.last.bridge, isNot(sent.bridge));
     expect(memoryIds(turns.last.body), isEmpty);
@@ -702,6 +706,81 @@ void main() {
     await send('harbor');
     expect(turns.last.bridge, isNot(firstBridge));
     expect(turns.last.body, isNot(contains('memory_context')));
+  });
+
+  test('Harness 发送 UTF-8 节选后从历史回读，并在授权收窄时隐藏', () async {
+    final replySession = runtime.activeSessionId;
+    runtime.createSession('样本来源', agentId: agent.id);
+    final sourceSession = runtime.activeSessionId;
+    runtime.switchSession(replySession);
+    final original = OxMemoryRecord(
+      id: 'harbor-context',
+      agentId: agent.id,
+      layer: OxMemoryLayer.l2,
+      sourceSession: sourceSession,
+      content: '${'🗃️目录前页 ' * 1200}harbor${' 🧾目录后页' * 1200}',
+    );
+    final store = providers.memoryStore;
+    store.upsert(original);
+    expect(
+      runtime.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+
+    await send('harbor');
+    final reply = runtime.messages.last;
+    final sentText = records(turns.single.body).single['content'] as String;
+    expect(sentText, startsWith('…'));
+    expect(sentText, endsWith('…'));
+    expect(utf8.encode(sentText).length, lessThanOrEqualTo(6000));
+    expect(runtime.inspectHarnessMemory(reply)!.single.sent?.text, sentText);
+
+    final edited = store.saveNote(
+      original.copyWith(content: '目录已重新存档。', sourceSession: replySession),
+      replacing: original,
+    ).saved;
+    providers.persistNow();
+    await providers.flushPersistence(throwOnError: true);
+    final persisted = File('${directory.path}/state.json').readAsStringSync();
+    expect(persisted, isNot(contains(original.content)));
+    expect(persisted, isNot(contains(sentText)));
+    expect(persisted, isNot(contains(edited.content)));
+
+    final restartedProviders = OxAppProviders(
+      persistence: OxPersistenceService(filePath: '${directory.path}/state.json'),
+      harnessService: OxHarnessService.withRoot(directory),
+    )..restoreFromDisk()..ensureBuiltinTools();
+    addTearDown(restartedProviders.dispose);
+    final restarted = OxChatRuntimeController(
+      appProviders: restartedProviders,
+      seedInitialDemo: false,
+    );
+    addTearDown(restarted.dispose);
+    final restored = restarted.messages.singleWhere((row) => row.id == reply.id);
+    final historical = restarted.inspectHarnessMemory(restored)!.single;
+    expect(historical.source.version, 1);
+    expect(historical.sent?.text, sentText);
+    expect(historical.sent?.origin?.session, sourceSession);
+    expect(historical.current?.version, 2);
+    expect(historical.current?.content, edited.content);
+
+    expect(
+      restarted.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    final limited = restarted.inspectHarnessMemory(restored)!.single;
+    expect(limited.sent, isNull);
+    expect(limited.sentUnavailable, '发送时版本 · 超出当前共享范围');
+    expect(limited.current?.content, edited.content);
+
+    expect(
+      restarted.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.off),
+      isTrue,
+    );
+    expect(restarted.inspectHarnessMemory(restored), isNull);
+    expect(restarted.harnessMemoryReceiptFor(restored)!.scope, OxHarnessMemoryScope.agent);
+    restarted.updateActiveSessionBinding(agentId: 'b');
+    expect(restarted.harnessMemoryReceiptFor(restored), isNull);
   });
 
   test('旧版来源被标记为删除后，后续轮次换桥并重新选取记忆', () async {

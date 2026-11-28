@@ -8,11 +8,13 @@ class OxToolImage {
     required this.bytes,
     required this.mime,
     required this.stillAuthorized,
+    this.traceSummary,
   });
 
   final Uint8List bytes;
   final String mime;
   final Future<bool> Function() stillAuthorized;
+  final String? traceSummary;
 }
 
 typedef OxLocalToolOutput = ({

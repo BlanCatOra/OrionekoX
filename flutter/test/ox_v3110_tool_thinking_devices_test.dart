@@ -96,7 +96,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(tester.widget<OxStatusMorph>(status).phase, OxStatusPhase.failure);
-      expect(find.text('失败'), findsOneWidget);
+      expect(find.text('1 步未完成'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -311,8 +311,10 @@ void main() {
       );
 
       final heading = find.text('读取文件 等 2 步');
+      final progress = find.byType(OxSpringProgressBar);
       expect(find.text('等待结果'), findsOneWidget);
       expect(find.text('1/2 步已结束'), findsOneWidget);
+      expect(tester.widget<OxSpringProgressBar>(progress).value, .5);
       update(() => message.deliveryState = 'streaming');
       await tester.pump();
       expect(find.text('执行中'), findsOneWidget);
@@ -353,7 +355,9 @@ void main() {
         );
       });
       await tester.pumpAndSettle();
-      expect(find.text('2/2 步已结束'), findsOneWidget);
+      expect(find.text('2/2 步已结束'), findsNothing);
+      expect(progress, findsNothing);
+      expect(find.text('1 步未完成'), findsOneWidget);
       expect(find.text('执行中'), findsNothing);
       expect(inStep(firstStep, '文件不存在'), findsOneWidget);
       expect(inStep(firstStep, '读取完成'), findsNothing);
@@ -421,7 +425,8 @@ void main() {
       expect(find.text('45ms'), findsOneWidget);
       expect(find.text('65ms'), findsOneWidget);
       expect(find.text('110ms'), findsNothing);
-      expect(find.text('2/2 步已结束'), findsOneWidget);
+      expect(find.text('2/2 步已结束'), findsNothing);
+      expect(find.text('已完成'), findsOneWidget);
     });
 
     testWidgets('窄屏大字号可以换行阅读 JSON 并复制原文', (tester) async {

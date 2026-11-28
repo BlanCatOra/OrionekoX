@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/memory/memory_dreaming_revision_sheet.dart';
 
 class FirstRequestMemory extends StatefulWidget {
   const FirstRequestMemory(this.runtime, this.message, {super.key});
@@ -17,6 +19,7 @@ class FirstRequestMemory extends StatefulWidget {
 
 class _FirstRequestMemoryState extends State<FirstRequestMemory> {
   final _expanded = <_MemoryReceiptKind>{};
+  final _expandedSent = <(_MemoryReceiptKind, OxMemoryLayer, String)>{};
 
   @override
   void didUpdateWidget(FirstRequestMemory oldWidget) {
@@ -24,6 +27,7 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
     if (oldWidget.message != widget.message ||
         oldWidget.runtime != widget.runtime) {
       _expanded.clear();
+      _expandedSent.clear();
     }
   }
 
@@ -42,6 +46,7 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
             onTap: () => setState(() {
               if (expanded) {
                 _expanded.remove(kind);
+                _expandedSent.removeWhere((row) => row.$1 == kind);
               } else {
                 _expanded.add(kind);
               }
@@ -54,6 +59,27 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
           child: expanded ? details() : const SizedBox.shrink(),
         ),
       ],
+    );
+  }
+
+  Widget _row(_MemoryReceiptKind kind, OxMemoryReceiptRow row) {
+    final key = (kind, row.source.layer, row.source.id);
+    final expanded = _expandedSent.contains(key);
+    return _MemorySourceRow(
+      row,
+      expanded: expanded,
+      onToggle: () => setState(() {
+        if (expanded) {
+          _expandedSent.remove(key);
+        } else {
+          _expandedSent.add(key);
+        }
+      }),
+      sourceTitle: (session) =>
+          widget.runtime.memoryChatTitles(
+            widget.runtime.activeSession.agentId,
+          )[session] ??
+          session,
     );
   }
 
@@ -71,7 +97,7 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
       children: [
         if (rows == null)
           Text(
-            related ? '当前无法查看相关记忆。' : '当前 Agent 的记忆读取已关闭',
+            related ? '当前无法查看相关记忆。' : '当前无法查看常驻记忆。',
             style: t.typography.bodyMuted,
           )
         else ...[
@@ -88,7 +114,7 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
           for (final row in rows)
             Padding(
               padding: EdgeInsets.only(top: t.spacing.sm),
-              child: related ? _MemorySourceRow(row) : _CoreMemoryRow(row),
+              child: _row(kind, row),
             ),
         ],
       ],
@@ -112,11 +138,17 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
                 in rows ??
                     [
                       for (final source in receipt.sources)
-                        (source: source, state: '', current: null),
+                        (
+                          source: source,
+                          state: '',
+                          current: null,
+                          sent: null,
+                          sentUnavailable: null,
+                        ),
                     ])
               Padding(
                 padding: EdgeInsets.only(top: t.spacing.sm),
-                child: _MemorySourceRow(row),
+                child: _row(_MemoryReceiptKind.harness, row),
               ),
           ],
         );
@@ -170,37 +202,18 @@ enum _MemoryReceiptKind {
   final String title;
 }
 
-class _CoreMemoryRow extends StatelessWidget {
-  const _CoreMemoryRow(this.row);
-
-  final OxMemoryReceiptRow row;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'L3 · ${row.source.id} · v${row.source.version} · ${row.state}${row.state == '已编辑' ? ' · 当前 v${row.current!.version}' : ''}',
-          style: t.typography.label,
-        ),
-        if (row.current case final record?)
-          SelectableText(
-            record.content,
-            minLines: 1,
-            maxLines: 6,
-            style: t.typography.body,
-          ),
-      ],
-    );
-  }
-}
-
 class _MemorySourceRow extends StatelessWidget {
-  const _MemorySourceRow(this.row);
+  const _MemorySourceRow(
+    this.row, {
+    required this.expanded,
+    required this.onToggle,
+    required this.sourceTitle,
+  });
 
   final OxMemoryReceiptRow row;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final String Function(String) sourceTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -222,7 +235,7 @@ class _MemorySourceRow extends StatelessWidget {
             if (source.semantic)
               const OxBadge(label: '语义匹配', tone: OxBadgeTone.neutral),
             if (row.state.isNotEmpty && row.state != '发送时版本')
-              OxBadge(label: row.state, tone: OxBadgeTone.neutral),
+              Text(row.state, style: t.typography.bodyMuted),
           ],
         ),
         SizedBox(height: t.spacing.xs),
@@ -244,6 +257,30 @@ class _MemorySourceRow extends StatelessWidget {
               ),
           ],
         ),
+        if (row.sentUnavailable case final reason?)
+          Padding(
+            padding: EdgeInsets.only(top: t.spacing.xs),
+            child: Text(reason, style: t.typography.bodyMuted),
+          ),
+        if (row.sent case final sent?) ...[
+          Semantics(
+            expanded: expanded,
+            child: OxListTile(
+              title: expanded ? '收起发送时版本' : '查看发送时版本',
+              horizontalPadding: 0,
+              showDivider: false,
+              trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+              onTap: onToggle,
+            ),
+          ),
+          OxAnimatedSize(
+            duration: OxMotionSpec.expandCollapseDuration,
+            reverseDuration: OxMotionSpec.exitDuration,
+            child: expanded
+                ? _sentBody(context, sent)
+                : const SizedBox.shrink(),
+          ),
+        ],
         if (current != null) ...[
           SizedBox(height: t.spacing.sm),
           Text('当前正文', style: t.typography.label),
@@ -266,6 +303,35 @@ class _MemorySourceRow extends StatelessWidget {
             style: t.typography.topBarSubtitle,
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _sentBody(BuildContext context, OxMemorySentBody sent) {
+    final t = OxThemeScope.of(context);
+    final origin = sent.origin;
+    final source = origin == null
+        ? ''
+        : [
+            if (origin.session.isNotEmpty) sourceTitle(origin.session),
+            if (origin.turn.isNotEmpty) origin.turn,
+          ].join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(row.source.excerpt ? '发送时节选' : '发送时正文', style: t.typography.label),
+        SelectableText(
+          sent.text,
+          minLines: 1,
+          maxLines: 6,
+          style: t.typography.resolvedBodyReading,
+        ),
+        if (origin == null)
+          Text('旧回执仅含正文校验。', style: t.typography.bodyMuted)
+        else if (origin.dreaming.isNotEmpty)
+          MemoryDreamingReferences(sources: origin.dreaming)
+        else if (source.isNotEmpty)
+          Text('发送时来源 · $source', style: t.typography.bodyMuted),
       ],
     );
   }

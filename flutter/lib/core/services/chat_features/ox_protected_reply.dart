@@ -31,6 +31,7 @@ final _emotion = RegExp(
 bool _indent(String s) => s.startsWith('    ') || s.startsWith('\t');
 bool _startsBlock(String s) =>
     OxMarkdownFence.open(s) != null ||
+    OxMarkdownPlanAskBlock.starts(s) ||
     _list.hasMatch(s) ||
     _quote.hasMatch(s) ||
     _heading.hasMatch(s) ||
@@ -66,6 +67,8 @@ int _blockEnd(List<_Line> lines, int at) {
   if (first.trimLeft().startsWith('<')) {
     final plan = OxMarkdownPlanBlock.at(at, lines.length, (i) => lines[i].text);
     if (plan != null) return plan.nextLine;
+    final questions = OxMarkdownPlanAskBlock.at(at, lines.length, (i) => lines[i].text);
+    if (questions != null) return questions.nextLine;
   }
   var end = at + 1;
   if (_indent(first) && first.trim().isNotEmpty) {
@@ -102,6 +105,7 @@ int _blockEnd(List<_Line> lines, int at) {
   if (_list.hasMatch(first)) {
     while (end < lines.length) {
       final next = lines[end].text;
+      if (OxMarkdownPlanAskBlock.starts(next)) break;
       if (!_list.hasMatch(next) &&
           !next.startsWith('  ') &&
           !next.startsWith('\t') &&

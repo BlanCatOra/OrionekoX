@@ -30,6 +30,7 @@ void main() {
     const notes = 'example.notes/.Main';
     const board = 'example.board/.Main';
     final calls = <MethodCall>[];
+    final gestures = <MethodCall>[];
     var component = notes;
     var epoch = 16;
     var foregroundEpoch = 23;
@@ -71,18 +72,23 @@ void main() {
         case 'capture':
           expect((call.arguments as Map)['foregroundEpoch'], foregroundEpoch);
           return pixels;
+        case 'tap':
+          gestures.add(call);
+          return null;
         default:
           fail('未预期的副屏调用 ${call.method}');
       }
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    Future<OxToolExecutionResult> execute(Map<String, Object> args) =>
-        executor.execute(
-          callId: 'display-action',
-          toolName: 'phone_display',
-          arguments: args,
-          context: (agentId: agent, sessionId: 'thread'),
-        );
+    Future<OxToolExecutionResult> execute(
+      Map<String, Object> args, {
+      String thread = 'thread',
+    }) => executor.execute(
+      callId: 'display-action',
+      toolName: 'phone_display',
+      arguments: args,
+      context: (agentId: agent, sessionId: thread),
+    );
 
     const switchToBoard = {'action': 'switch_app', 'app_id': '2'};
     expect((await execute({'action': 'apps'})).ok, isFalse);
@@ -100,8 +106,19 @@ void main() {
     );
     final firstFrame = await execute({'action': 'view'});
     expect(await firstFrame.image!.stillAuthorized(), isTrue);
+    expect(firstFrame.traceOutput, '副屏 记事 · 720×1280');
+    final reference = firstFrame.output.split('view_id: ').last;
+    final tap = {'action': 'tap', 'x': .25, 'y': .5, 'view_id': reference};
+    expect((await execute(tap, thread: 'other-thread')).ok, isFalse);
+    expect(gestures, isEmpty);
+    expect((await execute(tap)).ok, isTrue);
+    expect((gestures.single.arguments as Map)['foregroundEpoch'], 23);
     foregroundEpoch++;
     expect(await firstFrame.image!.stillAuthorized(), isFalse);
+    final stale = await execute(tap);
+    expect(stale.ok, isFalse);
+    expect(stale.error, contains('先调用 view'));
+    expect(gestures, hasLength(1));
     expect((await execute(switchToBoard)).output, '副屏已切换至「画板」。');
     expect(calls.single.arguments, {
       'sessionId': screen,
@@ -110,6 +127,7 @@ void main() {
       'appId': '2',
     });
     expect(await firstFrame.image!.stillAuthorized(), isFalse);
+    expect((await execute(tap)).ok, isFalse);
 
     controlled = false;
     expect((await execute({'action': 'apps'})).ok, isFalse);
@@ -139,6 +157,7 @@ void main() {
             'label': '副屏样本',
             'owner': controlled ? 'agent' : 'user',
             'controlEpoch': controlled ? 31 : 32,
+            'foregroundEpoch': 15,
             if (controlled) 'agentId': agent,
           },
         };
@@ -206,6 +225,7 @@ void main() {
       'sessionId': screen,
       'agentId': agent,
       'controlEpoch': 31,
+      'foregroundEpoch': 15,
       'x': .4,
       'y': .6,
     });
@@ -213,12 +233,14 @@ void main() {
       'sessionId': screen,
       'agentId': agent,
       'controlEpoch': 31,
+      'foregroundEpoch': 15,
       'key': 'backspace',
     });
     expect(calls.last.arguments, {
       'sessionId': screen,
       'agentId': agent,
       'controlEpoch': 31,
+      'foregroundEpoch': 15,
       'from': [.4, .5, .6, .5],
       'to': [.2, .5, .8, .5],
     });
@@ -345,7 +367,8 @@ void main() {
   });
 
   for (final takeBack in [false, true]) {
-    test(takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏画面随紧接的请求发送，返回后叙述继续且只保留摘要', () async {
+    final name = takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏画面随紧接的请求发送，返回后叙述继续且只保留摘要';
+    test(name, () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       var controlled = true;
@@ -400,6 +423,10 @@ void main() {
             2 => 'back',
             _ => null,
           };
+          final output = (received.last['messages'] as List)
+              .whereType<Map>()
+              .where((row) => row['tool_call_id'] == 'screen-view')
+              .lastOrNull?['content'];
           final delta = action == null
               ? {'content': '已返回上一个应用。'}
               : {
@@ -410,7 +437,13 @@ void main() {
                       'type': 'function',
                       'function': {
                         'name': 'phone_display',
-                        'arguments': jsonEncode({'action': action}),
+                        'arguments': jsonEncode({
+                          'action': action,
+                          if (action == 'back')
+                            'view_id': (output as String)
+                                .split('view_id: ')
+                                .last,
+                        }),
                       },
                     },
                   ],
@@ -476,6 +509,11 @@ void main() {
           final result = messages[messages.length - 2] as Map;
           expect(result['role'], 'tool');
           expect(result['tool_call_id'], 'screen-view');
+          expect(result['content'], contains('view_id: '));
+          expect(
+            reply.toolChain.first.outputSummary,
+            isNot(contains('view_id')),
+          );
           expect(
             jsonEncode(messages.last),
             contains('data:image/jpeg;base64,$encoded'),

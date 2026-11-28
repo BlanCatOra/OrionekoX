@@ -226,7 +226,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(reply, findsNothing);
         expect(find.byType(OxStreamingCaret), findsNothing);
-        expect(find.text('2/2 步已结束'), findsOneWidget);
+        expect(find.text('2/2 步已结束'), findsNothing);
+        expect(find.text('已取消'), findsOneWidget);
         expect(find.text('已停止生成'), findsOneWidget);
         expect(runtime.messages.last.text, '已读取记录。');
         expect(runtime.messages.last.modelLabel, 'example');

@@ -7,6 +7,7 @@ export 'src/ox_text_diff.dart';
 export 'src/ox_composer_capsule.dart';
 export 'src/ox_editorial_markdown.dart';
 export 'src/ox_message_action_bar.dart';
+export 'src/ox_plan_questionnaire.dart';
 export 'src/ox_prompt_suggestion_bar.dart';
 export 'src/ox_quote_banner.dart';
 export 'src/ox_streaming_caret.dart';

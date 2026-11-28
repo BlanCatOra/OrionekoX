@@ -143,6 +143,10 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 当前 API 会话的最新回复在计划提示开启期间生成并结束后，对话正文的计划卡片显示「开始实施」。点击后选择「发送实施指令」，Ox 会关闭本会话的计划提示，并把卡片的完整 Markdown 正文作为实施指令发送。工具调用沿用会话审批设置，输入框的草稿、引用和待发送附件保留。服务商请求失败时，可在回复下方选择「重新发送」。
 
-Ox 通过 API 消息正文交接计划。Operit 原版通过工作区的 `.operit/planmode.md` 交接。原版 `<planask>` 问答在 Ox 中按普通消息显示，可在输入框作答。[Operit 实施入口](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/plugin/plan_mode_plugin.ts#L105-L156) · [原版计划文件路径](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_constants.ts#L16-L17)
+模型需要确认问题时，可以在 `<planask>…</planask>` 独立块里提出 1 到 3 道单选题，每题至少两项。当前 API 会话的最新回复在计划提示开启期间生成并结束后，可在卡片中逐题选择或自填答复。点击「提交答复」核对内容，再点「发送答复」。Ox 在原会话发送答复并继续计划，保留输入区的草稿、引用和待发送附件。确认期间切换会话、修改原回复或撤回计划提示授权后，原确认失效。[Operit 澄清格式与答复](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_ask.ts)
+
+生成中的问答和「Markdown 预览」里的卡片可供阅读。未闭合或格式无效的问答显示标签原文，可在消息详情中点「复制源码」，或在「Markdown 预览」中点「复制 Markdown 原文」。
+
+Ox 通过 API 消息正文交接计划。Operit 原版通过工作区的 `.operit/planmode.md` 交接。[Operit 实施入口](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/plugin/plan_mode_plugin.ts#L105-L156) · [原版计划文件路径](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_constants.ts#L16-L17)
 
 回调中的 `ToolPkg.ipc.on`、`off`、`call` 可调用同一次运行中注册的通道。`Icons.Name` 返回同名字符串。工具声明和执行按当前 Agent 的授权检查。 [Operit IPC 文档](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/03_runtime/registry.md#ipc)

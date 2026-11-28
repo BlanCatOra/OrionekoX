@@ -252,7 +252,8 @@ class OxToolExecutor {
           output: out.text,
           memorySources: spec.source == OxToolSource.builtin ? out.memorySources : null,
           image: spec.source == OxToolSource.builtin ? out.image : null,
-          traceOutput: linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null,
+          traceOutput: out.image?.traceSummary ??
+              (linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null),
         );
       } on _ToolAuthorizationChanged catch (e) {
         lifecycle?.finish(success: false, error: e.reason, threw: true);

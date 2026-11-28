@@ -41,8 +41,6 @@ class OxHarnessMemoryReceipt {
     'records': [for (final source in sources) source.toJson()],
   };
 
-  static final _sha256 = RegExp(r'^[0-9a-f]{64}$');
-
   static OxHarnessMemoryReceipt? read(Object? raw) {
     if (raw case {
       'owner': String owner,
@@ -69,8 +67,7 @@ class OxHarnessMemoryReceipt {
             when OxHarnessMemory._validId(id) &&
                 ids.add(id) &&
                 version > 0 &&
-                digest.length == 64 &&
-                _sha256.hasMatch(digest)) {
+                OxCoreMemorySource.isFingerprint(digest)) {
           final layer = switch (key) {
             'L0' => OxMemoryLayer.l0,
             'L1' => OxMemoryLayer.l1,
@@ -78,18 +75,25 @@ class OxHarnessMemoryReceipt {
             _ => null,
           };
           if (layer == null ||
+              (row.containsKey('sourceSha256') &&
+                  !OxCoreMemorySource.isFingerprint(row['sourceSha256'])) ||
               (row.containsKey('excerpt') && row['excerpt'] is! bool) ||
               (row.containsKey('semantic') && row['semantic'] is! bool)) {
             return null;
           }
+          final excerpt = row['excerpt'] == true;
           sources.add(
             OxCoreMemorySource(
               id,
               version,
               digest,
               layer: layer,
-              excerpt: row['excerpt'] == true,
+              excerpt: excerpt,
               semantic: row['semantic'] == true,
+              range: excerpt
+                  ? OxMemoryExcerptRange.read(row['excerptRange'])
+                  : null,
+              sourceDigest: row['sourceSha256'] as String?,
             ),
           );
         } else {
@@ -380,7 +384,7 @@ abstract final class OxHarnessMemory {
     for (final entry in ranked) {
       final record = entry.record;
       final body = record.content.trim();
-      final content = _clip(
+      final (content, range) = _clip(
         body,
         math.min(_maxRecordBytes, remaining),
         entry.start,
@@ -396,12 +400,9 @@ abstract final class OxHarnessMemory {
           id: record.id,
           layer: record.layer.key.toLowerCase(),
           content: content,
-          source: OxCoreMemorySource(
-            record.id,
-            record.version,
-            OxCoreMemorySource.fingerprint(record.content),
-            layer: record.layer,
-            excerpt: content != body,
+          source: OxCoreMemorySource.capture(
+            record,
+            range: range,
             semantic: useSemantic,
           ),
         ),
@@ -433,9 +434,14 @@ abstract final class OxHarnessMemory {
     return terms;
   }
 
-  static String _clip(String content, int limit, int matchStart, int matchEnd) {
+  static (String, OxMemoryExcerptRange?) _clip(
+    String content,
+    int limit,
+    int matchStart,
+    int matchEnd,
+  ) {
     final bytes = utf8.encode(content);
-    if (bytes.length <= limit) return content;
+    if (bytes.length <= limit) return (content, null);
 
     // 两侧各为省略号预留三个字节。边界从原文的 UTF-8 字符之间切开。
     final window = limit - 6;
@@ -443,7 +449,7 @@ abstract final class OxHarnessMemory {
     final matchBytes = utf8
         .encode(content.substring(matchStart, matchEnd))
         .length;
-    if (matchBytes > window) return '';
+    if (matchBytes > window) return ('', null);
     var start = (firstMatchByte - window ~/ 3).clamp(0, bytes.length - window);
     start = math.max(start, firstMatchByte + matchBytes - window);
     while (start < firstMatchByte && bytes[start] & 0xc0 == 0x80) {
@@ -453,7 +459,25 @@ abstract final class OxHarnessMemory {
     while (end < bytes.length && bytes[end] & 0xc0 == 0x80) {
       end--;
     }
-    final excerpt = utf8.decode(bytes.sublist(start, end)).trim();
-    return '${start == 0 ? '' : '…'}$excerpt${end == bytes.length ? '' : '…'}';
+    final raw = utf8.decode(bytes.sublist(start, end));
+    final excerpt = raw.trim();
+    if (excerpt.isEmpty) return ('', null);
+    final leading = start != 0;
+    final trailing = end != bytes.length;
+    final text = '${leading ? '…' : ''}$excerpt${trailing ? '…' : ''}';
+    final from =
+        utf8.decode(bytes.sublist(0, start)).length +
+        raw.length -
+        raw.trimLeft().length;
+    return (
+      text,
+      OxMemoryExcerptRange.capture(
+        from,
+        from + excerpt.length,
+        text,
+        leadingEllipsis: leading,
+        trailingEllipsis: trailing,
+      ),
+    );
   }
 }

@@ -4,6 +4,7 @@ import 'package:ox_motion/ox_motion.dart';
 
 import '../ox_markdown_syntax.dart';
 import 'ox_code_diff_view.dart';
+import 'ox_plan_questionnaire.dart';
 import 'ox_streaming_caret.dart';
 import 'ox_syntax_highlighter.dart';
 
@@ -66,6 +67,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.onOpenCode,
     this.onOpenMarkdown,
     this.wrapPlanBlock,
+    this.buildPlanQuestionnaire,
   });
 
   final String text;
@@ -83,6 +85,40 @@ class OxEditorialMarkdown extends StatelessWidget {
   /// 提供计划容器时，交付完整的 Operit 计划正文及其 Markdown 原文。
   final Widget Function(Widget body, String markdown)? wrapPlanBlock;
 
+  /// 闭合且符合 Operit 问答格式的独立块交由调用方展示。
+  final Widget Function(OxPlanQuestionnaire questions)? buildPlanQuestionnaire;
+
+  /// 从整条回复验证问答来源，忽略围栏代码和实施计划中的样例。
+  static bool hasSinglePlanQuestionnaire(String source, String questionSource) {
+    final lines = _MarkdownLines(source);
+    var found = false;
+    for (var i = 0; i < lines.length;) {
+      final line = lines[i];
+      final fence = OxMarkdownFence.open(line);
+      if (fence != null) {
+        while (++i < lines.length && !lines.closes(fence, i)) {}
+        if (i < lines.length) i++;
+        continue;
+      }
+      final plan = OxMarkdownPlanBlock.at(i, lines.length, (j) => lines[j]);
+      if (plan != null) {
+        i = plan.nextLine;
+        continue;
+      }
+      final ask = lines.planAskAt(i);
+      if (ask == null) {
+        i++;
+        continue;
+      }
+      if (found || !ask.closed || lines.blockText(i, ask.nextLine) != questionSource) {
+        return false;
+      }
+      found = true;
+      i = ask.nextLine;
+    }
+    return found;
+  }
+
   /// 从当前正文读取指定 Markdown 围栏。序号包含其他语言的围栏。
   static ({String text, bool closed})? markdownFenceAt(
     String source,
@@ -93,7 +129,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     for (var i = 0; i < lines.length;) {
       final block = lines.fenceAt(i, current);
       if (block == null) {
-        i++;
+        i = lines.planAskAt(i)?.nextLine ?? i + 1;
         continue;
       }
       if (current == ordinal) {
@@ -193,6 +229,18 @@ class OxEditorialMarkdown extends StatelessWidget {
         continue;
       }
 
+      final ask = lines.planAskAt(i);
+      if (ask != null) {
+        final raw = lines.blockText(i, ask.nextLine);
+        final questions =
+            ask.closed && !insidePlan && i >= skipPlansBefore && buildPlanQuestionnaire != null
+            ? OxPlanQuestionnaire.parse(raw)
+            : null;
+        blocks.add(_MdPlanAskBlock(i, raw, questions));
+        i = ask.nextLine;
+        continue;
+      }
+
       // 水平分割线
       if (RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(trimmed)) {
         blocks.add(const _MdDividerBlock());
@@ -266,6 +314,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         final kvLines = <String>[];
         while (i < lines.length &&
             OxMarkdownFence.open(lines[i]) == null &&
+            !OxMarkdownPlanAskBlock.starts(lines[i]) &&
             RegExp(r'^[^｜|\n]{2,10}\s*｜\s*.+$').hasMatch(lines[i].trim())) {
           kvLines.add(lines[i].trim());
           i++;
@@ -318,6 +367,7 @@ class OxEditorialMarkdown extends StatelessWidget {
             RegExp(r'^(-{3,}|\*{3,}|_{3,})$').hasMatch(t) ||
             (t.startsWith('|') && t.endsWith('|')) ||
             planAt(i, cur) != null ||
+            OxMarkdownPlanAskBlock.starts(cur) ||
             _tryParseListItem(cur) != null) {
           break;
         }
@@ -412,6 +462,27 @@ class OxEditorialMarkdown extends StatelessWidget {
     _MdBlock block, {
     required bool attachCaret,
   }) {
+    if (block is _MdPlanAskBlock) {
+      final questions = block.questions;
+      return Column(
+        key: ValueKey(('planask', block.startLine)),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (questions == null)
+            Text(block.source, style: theme.bodyStyle)
+          else
+            RepaintBoundary(child: buildPlanQuestionnaire!(questions)),
+          if (attachCaret)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: OxStreamingCaret(color: theme.accentColor),
+              ),
+            ),
+        ],
+      );
+    }
     if (block is _MdPlanBlock) {
       return Column(
         key: ValueKey(('plan', block.startLine)),
@@ -1293,6 +1364,13 @@ class _MdPlanBlock extends _MdBlock {
   final int startLine;
   final List<_MdBlock> body;
   final String markdown;
+}
+
+class _MdPlanAskBlock extends _MdBlock {
+  const _MdPlanAskBlock(this.startLine, this.source, this.questions);
+  final int startLine;
+  final String source;
+  final OxPlanQuestionnaire? questions;
 }
 
 class _MdListItem {

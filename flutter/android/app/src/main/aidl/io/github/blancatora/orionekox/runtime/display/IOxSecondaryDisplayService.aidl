@@ -8,15 +8,17 @@ interface IOxSecondaryDisplayService {
     Bundle start(String sessionId, String component, int width, int height, int density, in Surface surface) = 2;
     Bundle inspectForeground(String sessionId) = 3;
     Bundle setOwner(String sessionId, @nullable String agentId, long controlEpoch, boolean allowAppSwitch) = 4;
-    Bundle touch(String sessionId, @nullable String agentId, long controlEpoch,
+    Bundle touch(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch,
         float x, float y, float toX, float toY, boolean swipe) = 5;
-    Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch) = 6;
+    Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch) = 6;
     void stop(String sessionId) = 7;
     Bundle typeText(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, String text) = 8;
-    Bundle longPress(String sessionId, @nullable String agentId, long controlEpoch, float x, float y, int timeoutMs) = 9;
+    Bundle longPress(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch,
+        float x, float y, int timeoutMs) = 9;
     Bundle pressKey(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, String key) = 10;
     Bundle rotate(String sessionId, long controlEpoch, in Surface surface) = 11;
-    Bundle pinch(String sessionId, @nullable String agentId, long controlEpoch, in float[] from, in float[] to) = 12;
+    Bundle pinch(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch,
+        in float[] from, in float[] to) = 12;
     Bundle switchApp(String sessionId, @nullable String agentId, long controlEpoch, String component, in Surface surface) = 13;
     void destroy() = 16777114;
 }

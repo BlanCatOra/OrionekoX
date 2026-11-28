@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
@@ -17,6 +18,18 @@ void main() {
   const recallTitle = '首次请求相关记忆';
   const coreTitle = '首次请求常驻记忆';
   const sentExcerpt = '发送时 v1 · 预算节选';
+  const settings = OxPromptProfiles(
+    enabled: true,
+    includeRecall: true,
+    profiles: [
+      OxPromptProfile(
+        id: 'catalog',
+        name: '馆藏',
+        memoryBinding: 'query',
+        blocks: [OxProfileBlock(key: 'memory_top', content: '')],
+      ),
+    ],
+  );
   const fact = OxMemoryRecord(
     id: 'fact-reference-long-0123456789',
     layer: OxMemoryLayer.l1,
@@ -50,7 +63,9 @@ void main() {
 
   setUp(() {
     providers = OxAppProviders()..ensureBuiltinTools();
-    providers.upsertAgent(const OxAgentSummary(id: owner, name: '记录员'));
+    providers.upsertAgent(
+      const OxAgentSummary(id: owner, name: '记录员', promptProfiles: settings),
+    );
     runtime = OxChatRuntimeController(
       appProviders: providers,
       seedInitialDemo: false,
@@ -154,6 +169,7 @@ void main() {
     expect(find.text(core.content), findsNothing);
     await expand(tester, recallTitle);
     expect(find.text(sentExcerpt), findsOneWidget);
+    expect(find.text('发送时节选无法核对。'), findsOneWidget);
     expect(find.bySemanticsLabel('发送时版本 1，按预算节选'), findsOneWidget);
     expect(find.text('当前正文'), findsNWidgets(2));
     expect(find.text(fact.content), findsOneWidget);
@@ -178,8 +194,21 @@ void main() {
     expect(find.text(revisedPreference), findsOneWidget);
     expect(find.text('来源不可用'), findsOneWidget);
     expect(find.text(unavailable.content), findsNothing);
+    await expand(tester, '查看发送时版本');
+    expect(find.text('发送时正文'), findsOneWidget);
+    expect(find.text(preference.content), findsOneWidget);
+    expect(find.text('旧回执仅含正文校验。'), findsOneWidget);
+    providers.upsertAgent(
+      providers.activeAgentById(owner)!.copyWith(
+        promptProfiles: settings.change(includeRecall: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('当前无法查看相关记忆。'), findsOneWidget);
+    expect(find.text(preference.content), findsNothing);
+    expect(find.text(revisedPreference), findsNothing);
     await expand(tester, coreTitle);
-    expect(find.text('L3 · core-record · v1 · 发送时版本'), findsOneWidget);
+    expect(find.text('L3 · 常驻核心'), findsOneWidget);
     expect(find.text(core.content), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -243,6 +272,7 @@ void main() {
       content: '移交前复查库房湿度。',
       sourceSession: sessionId,
     );
+    const fragment = '移交前复查库房';
     const shared = OxMemoryRecord(
       id: 'collection-schedule',
       layer: OxMemoryLayer.l2,
@@ -264,7 +294,13 @@ void main() {
       'harnessMemoryReceipt': {
         'owner': owner,
         'scope': 'agent',
-        'records': [source(local, excerpt: true), source(shared)],
+        'records': [
+          OxCoreMemorySource.capture(
+            local,
+            range: OxMemoryExcerptRange.capture(0, fragment.length, fragment),
+          ).toJson(),
+          source(shared),
+        ],
       },
     };
     final reply = OxChatMessage.fromJson(saved);
@@ -302,6 +338,14 @@ void main() {
     expect(find.text('当前 v2'), findsOneWidget);
     expect(find.text(revised), findsOneWidget);
     expect(find.text(local.content), findsNothing);
+    final disclosure = find.text('查看发送时版本').first;
+    await tester.ensureVisible(disclosure);
+    await tester.tap(disclosure);
+    await tester.pumpAndSettle();
+    expect(find.text('发送时节选'), findsOneWidget);
+    expect(find.text(fragment), findsOneWidget);
+    expect(find.text(local.content), findsNothing);
+    expect(find.text('发送时来源 · ${runtime.activeSession.title}'), findsOneWidget);
 
     expect(
       runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.session),
@@ -312,6 +356,7 @@ void main() {
     expect(find.text('发送时范围 · 当前 Agent'), findsOneWidget);
     expect(find.text(shared.content), findsNothing);
     expect(find.text(revised), findsOneWidget);
+    expect(find.text(fragment), findsOneWidget);
 
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
     providers.notifyMemoryChanged();
@@ -319,6 +364,7 @@ void main() {
     expect(find.text('当前无法查看记忆正文。'), findsOneWidget);
     expect(find.text(sentExcerpt), findsOneWidget);
     expect(find.text(revised), findsNothing);
+    expect(find.text(fragment), findsNothing);
 
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
     final current = store.recordsOf(owner).singleWhere((r) => r.id == local.id);
@@ -329,6 +375,7 @@ void main() {
     expect(find.text('已暂停召回'), findsOneWidget);
     expect(find.text('已删除或移出 L2'), findsOneWidget);
     expect(find.text(revised), findsNothing);
+    expect(find.text(fragment), findsNothing);
 
     expect(
       runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.off),

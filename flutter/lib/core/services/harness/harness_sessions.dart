@@ -1038,6 +1038,59 @@ class OxHarnessSessions {
     }
   });
 
+  Future<void> retireTerminalReplay(
+    OxHarnessReplay replay, {
+    required bool Function() stillCurrent,
+    required void Function() commit,
+  }) => _withTerminalOwner(replay.owner, replay.connection, () async {
+    void checkCurrent() {
+      final (active, key) = _terminalActivity(replay.owner);
+      if (!stillCurrent() || active.containsKey(key)) {
+        throw const OxHarnessException('这条回复的等待状态已改变。');
+      }
+    }
+
+    bool matches(OxHarnessConversation record) =>
+        record.owner == replay.owner &&
+        record.terminalAgent == replay.agent &&
+        record.terminalConnection == replay.connection &&
+        record.matchesReplay(replay);
+
+    checkCurrent();
+    final candidates = await _store
+        .terminalCandidates(replay.owner, replay.bridge)
+        .where(matches)
+        .toList();
+    checkCurrent();
+    if (candidates.isEmpty) {
+      commit();
+      return;
+    }
+    if (candidates.length != 1) {
+      throw const OxHarnessException('本机保存了多份原轮次记录。');
+    }
+    await _withBinding(replay.owner, candidates.single.binding, (record) async {
+      checkCurrent();
+      if (!matches(record)) {
+        commit();
+        return;
+      }
+      final pending = record.pending;
+      final added = record.retiredTerminalInputs.add(replay.user);
+      record.pending = null;
+      await _store.write(record);
+      try {
+        checkCurrent();
+        commit();
+      } catch (_) {
+        record.pending = pending;
+        if (added) record.retiredTerminalInputs.remove(replay.user);
+        await _store.write(record);
+        rethrow;
+      }
+    });
+  });
+
   /// 保存已完成正文的摘要并返回同一尝试的共享记忆回执。
   Future<OxHarnessMemoryReceipt?> generated({
     required String owner,

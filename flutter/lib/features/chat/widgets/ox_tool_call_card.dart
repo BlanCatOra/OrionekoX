@@ -395,7 +395,8 @@ class OxToolCallCard extends StatelessWidget {
         .where((step) => step.resolvedOutcome.isTerminal)
         .length;
     final outcomes = steps.map((step) => step.resolvedOutcome);
-    final failure = outcomes.where((outcome) => outcome.isFailure).firstOrNull;
+    final failures = outcomes.where((outcome) => outcome.isFailure).toList();
+    final failure = failures.firstOrNull;
     final (phase, label, tone) = switch ((
       waitingApproval,
       settled == steps.length,
@@ -415,7 +416,9 @@ class OxToolCallCard extends StatelessWidget {
         failure == OxToolCallOutcome.denied
             ? OxStatusPhase.blocked
             : OxStatusPhase.failure,
-        failure.label,
+        steps.length == 1 || outcomes.every((outcome) => outcome == failure)
+            ? failure.label
+            : '${failures.length} 步未完成',
         oxToolOutcomeColor(failure, c),
       ),
       (false, true) when outcomes.contains(OxToolCallOutcome.unconfirmed) => (
@@ -431,7 +434,9 @@ class OxToolCallCard extends StatelessWidget {
       (false, true) => (OxStatusPhase.success, '已完成', c.statusSuccess),
     };
     final durationMs = steps.length == 1 ? steps.single.durationMs : 0;
-    final progress = steps.length > 1 ? '$settled/${steps.length} 步已结束' : null;
+    final progress = steps.length > 1 && settled < steps.length
+        ? '$settled/${steps.length} 步已结束'
+        : null;
     final durationLabel = durationMs > 0 ? '${durationMs}ms' : null;
     final metadata = [?progress, ?durationLabel];
     final statusColor = highContrast ? c.contentPrimary : tone;
@@ -613,6 +618,21 @@ class OxToolCallCard extends StatelessWidget {
                     onPressed: onOpenTerminal,
                   ),
               ],
+            ),
+          ),
+          OxCollapsible(
+            expanded: progress != null,
+            child: Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.sm),
+              child: OxSpringProgressBar(
+                value: settled / steps.length,
+                trackColor: c.borderDefault,
+                fillColor: statusColor,
+                height: 3,
+                segments: steps.length <= 8 ? steps.length : 1,
+                segmentDividerColor: c.surface,
+                animated: animate,
+              ),
             ),
           ),
           OxAnimatedSize(

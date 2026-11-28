@@ -29,4 +29,6 @@ Agent 可以用 `pinch` 发送双指手势。`from` 与 `to` 各写两个 `{ "x"
 
 `view` 取得的画面随紧接着的请求发给当前模型，发送前会复核副屏前台和控制权。切换应用或执行操作后，Agent 可再次调用 `view` 获取新画面。聊天记录保留工具调用与结果摘要。应用内操作沿用应用原有的账号与数据。
 
+按副屏画面操作时，Agent 可把 `view` 返回的 `view_id` 原样传给点按、滑动、长按、双指缩放、返回和键盘动作。副屏应用、方向或控制权变化后，旧标识会失效，Agent 可以重新查看再操作。副屏页上的手势也会核对画面所属的应用。
+
 [Shizuku 启动指南](https://shizuku.rikka.app/guide/setup/) · [Android 多显示器启动规则](https://source.android.com/docs/core/display/multi_display/activity-launch)

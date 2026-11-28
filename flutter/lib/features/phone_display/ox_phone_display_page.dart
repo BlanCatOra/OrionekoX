@@ -563,11 +563,15 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
       await send();
     } catch (error) {
       if (mounted && _visible) {
-        OxToast.show(
-          context,
-          _displayError(error, '副屏未收到此次操作。'),
-          tone: OxToastTone.error,
-        );
+        if (error is PlatformException && error.code == 'foreground_changed') {
+          _replaceFrame(null);
+        } else {
+          OxToast.show(
+            context,
+            _displayError(error, '副屏未收到此次操作。'),
+            tone: OxToastTone.error,
+          );
+        }
       }
     } finally {
       _sendingInput = false;
@@ -668,6 +672,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                                     x: point.dx,
                                     y: point.dy,
                                     controlEpoch: session.controlEpoch,
+                                    foregroundEpoch: session.foregroundEpoch,
                                   ),
                                 ),
                               )
@@ -681,6 +686,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                                     x: point.dx,
                                     y: point.dy,
                                     controlEpoch: session.controlEpoch,
+                                    foregroundEpoch: session.foregroundEpoch,
                                   ),
                                 ),
                               )
@@ -696,6 +702,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                                     toX: to.dx,
                                     toY: to.dy,
                                     controlEpoch: session.controlEpoch,
+                                    foregroundEpoch: session.foregroundEpoch,
                                   ),
                                 ),
                               )
@@ -709,6 +716,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                                     from: from,
                                     to: to,
                                     controlEpoch: session.controlEpoch,
+                                    foregroundEpoch: session.foregroundEpoch,
                                   ),
                                 ),
                               )
@@ -862,6 +870,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                             () => _service.pressBack(
                               session.id,
                               controlEpoch: session.controlEpoch,
+                              foregroundEpoch: session.foregroundEpoch,
                             ),
                           ),
                         )

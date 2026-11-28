@@ -5,6 +5,69 @@ import 'package:crypto/crypto.dart';
 import 'ox_core_memory.dart';
 import 'ox_memory_record.dart';
 
+/// UTF-16 区间指向修剪了首尾空白的原文。回执保存区间和校验值。
+class OxMemoryExcerptRange {
+  const OxMemoryExcerptRange._(
+    this.start,
+    this.end,
+    this.digest,
+    this.leadingEllipsis,
+    this.trailingEllipsis,
+  );
+
+  OxMemoryExcerptRange.capture(
+    this.start,
+    this.end,
+    String text, {
+    this.leadingEllipsis = false,
+    this.trailingEllipsis = false,
+  }) : digest = OxCoreMemorySource.fingerprint(text);
+
+  final int start, end;
+  final String digest;
+  final bool leadingEllipsis, trailingEllipsis;
+
+  String? restore(String body) {
+    if (start < 0 || end <= start || end > body.length) return null;
+    bool splitsSurrogate(int index) =>
+        index > 0 &&
+        index < body.length &&
+        (body.codeUnitAt(index - 1) & 0xfc00) == 0xd800 &&
+        (body.codeUnitAt(index) & 0xfc00) == 0xdc00;
+    if (splitsSurrogate(start) || splitsSurrogate(end)) return null;
+    final excerpt =
+        '${leadingEllipsis ? '…' : ''}'
+        '${body.substring(start, end)}${trailingEllipsis ? '…' : ''}';
+    return OxCoreMemorySource.fingerprint(excerpt) == digest ? excerpt : null;
+  }
+
+  Map<String, Object> toJson() => {
+    'start': start,
+    'end': end,
+    'sha256': digest,
+    if (leadingEllipsis) 'leadingEllipsis': true,
+    if (trailingEllipsis) 'trailingEllipsis': true,
+  };
+
+  static OxMemoryExcerptRange? read(Object? raw) {
+    if (raw case {'start': int start, 'end': int end, 'sha256': String digest}
+        when start >= 0 &&
+            end > start &&
+            OxCoreMemorySource.isFingerprint(digest) &&
+            (raw['leadingEllipsis'] ?? false) is bool &&
+            (raw['trailingEllipsis'] ?? false) is bool) {
+      return OxMemoryExcerptRange._(
+        start,
+        end,
+        digest,
+        raw['leadingEllipsis'] == true,
+        raw['trailingEllipsis'] == true,
+      );
+    }
+    return null;
+  }
+}
+
 class OxCoreMemorySource {
   const OxCoreMemorySource(
     this.id,
@@ -13,22 +76,71 @@ class OxCoreMemorySource {
     this.layer = OxMemoryLayer.l3,
     this.excerpt = false,
     this.semantic = false,
+    this.range,
+    this.sourceDigest,
   });
+
+  factory OxCoreMemorySource.capture(
+    OxMemoryRecord record, {
+    OxMemoryExcerptRange? range,
+    bool semantic = false,
+  }) => OxCoreMemorySource(
+    record.id,
+    record.version,
+    fingerprint(record.content),
+    layer: record.layer,
+    excerpt: range != null,
+    semantic: semantic,
+    range: range,
+    sourceDigest: fingerprintSource(record.currentVersion),
+  );
+
   final String id;
   final int version;
   final String digest;
   final OxMemoryLayer layer;
   final bool excerpt;
   final bool semantic;
+  final OxMemoryExcerptRange? range;
+  final String? sourceDigest;
+
+  static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
+  static bool isFingerprint(Object? value) =>
+      value is String && value.length == 64 && _sha256.hasMatch(value);
 
   static String fingerprint(String content) =>
       sha256.convert(utf8.encode(content)).toString();
+
+  static String fingerprintSource(OxMemoryVersion version) => fingerprint(
+    jsonEncode([
+      version.sourceSession,
+      version.sourceTurnId,
+      if (version.dreaming case final provenance?) provenance.toJson(),
+    ]),
+  );
 
   bool matches(OxMemoryRecord record) =>
       record.id == id &&
       record.layer == layer &&
       record.version == version &&
       fingerprint(record.content) == digest;
+
+  OxMemoryVersion? versionIn(OxMemoryRecord record) {
+    if (record.id != id || record.layer != layer) return null;
+    final candidate = record.version == version
+        ? record.currentVersion
+        : record.history.where((row) => row.number == version).singleOrNull;
+    if (candidate == null || fingerprint(candidate.content) != digest) {
+      return null;
+    }
+    return candidate;
+  }
+
+  String? sentText(OxMemoryVersion verified) {
+    final body = verified.content.trim();
+    if (body.isEmpty) return null;
+    return excerpt ? range?.restore(body) : body;
+  }
 
   Map<String, Object> toJson() => {
     'id': id,
@@ -37,6 +149,8 @@ class OxCoreMemorySource {
     'sha256': digest,
     if (excerpt) 'excerpt': true,
     if (semantic) 'semantic': true,
+    'excerptRange': ?range?.toJson(),
+    'sourceSha256': ?sourceDigest,
   };
 }
 
@@ -70,7 +184,7 @@ class OxCoreMemoryReceipt {
             }
             when id.isNotEmpty &&
                 v > 0 &&
-                RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+                OxCoreMemorySource.isFingerprint(digest)) {
           final layer = switch ((recall, key)) {
             (true, 'L1') => OxMemoryLayer.l1,
             (true, 'L2') => OxMemoryLayer.l2,
@@ -79,18 +193,25 @@ class OxCoreMemoryReceipt {
           };
           if (layer == null ||
               !seen.add((layer, id)) ||
+              (row.containsKey('sourceSha256') &&
+                  !OxCoreMemorySource.isFingerprint(row['sourceSha256'])) ||
               (recall &&
                   row.containsKey('excerpt') &&
                   row['excerpt'] is! bool)) {
             return null;
           }
+          final excerpt = recall && row['excerpt'] == true;
           refs.add(
             OxCoreMemorySource(
               id,
               v,
               digest,
               layer: layer,
-              excerpt: recall && row['excerpt'] == true,
+              excerpt: excerpt,
+              range: excerpt
+                  ? OxMemoryExcerptRange.read(row['excerptRange'])
+                  : null,
+              sourceDigest: row['sourceSha256'] as String?,
             ),
           );
         } else {
@@ -156,7 +277,12 @@ class OxCoreMemoryPlacement {
     List<Map<String, dynamic>> original,
     List<Map<String, dynamic>> sent,
   ) {
-    final confirmed = {for (final m in sent) ...?_origins[m]};
+    final confirmed = {
+      for (final m in sent)
+        if (m['content'] case final String text)
+          for (final row in _origins[m] ?? const <OxMemoryRecord>[])
+            if (_hasLine(text, '- ${row.content.trim()}')) row,
+    };
     final previous = Set<Map<String, dynamic>>.identity()..addAll(original);
     final rewritten = sent.where((m) => !previous.contains(m));
     final uncertain = selection.records.any(
@@ -170,12 +296,7 @@ class OxCoreMemoryPlacement {
     );
     return OxCoreMemoryReceipt(owner, [
       for (final row in selection.records)
-        if (confirmed.contains(row))
-          OxCoreMemorySource(
-            row.id,
-            row.version,
-            OxCoreMemorySource.fingerprint(row.content),
-          ),
+        if (confirmed.contains(row)) OxCoreMemorySource.capture(row),
     ], uncertain: uncertain);
   }
 }

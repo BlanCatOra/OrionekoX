@@ -289,8 +289,14 @@ class OxPhoneDisplayService {
     required double y,
     String? agentId,
     int? controlEpoch,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>('tap', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
     'x': x,
     'y': y,
   });
@@ -301,8 +307,14 @@ class OxPhoneDisplayService {
     required double y,
     required int controlEpoch,
     String? agentId,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>('longPress', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
     'x': x,
     'y': y,
   });
@@ -315,8 +327,14 @@ class OxPhoneDisplayService {
     required double toY,
     String? agentId,
     int? controlEpoch,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>('swipe', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
     'x': x,
     'y': y,
     'toX': toX,
@@ -329,8 +347,14 @@ class OxPhoneDisplayService {
     required OxPhoneDisplayContacts to,
     required int controlEpoch,
     String? agentId,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>('pinch', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
     'from': [from.first.dx, from.first.dy, from.second.dx, from.second.dy],
     'to': [to.first.dx, to.first.dy, to.second.dx, to.second.dy],
   });
@@ -339,9 +363,15 @@ class OxPhoneDisplayService {
     String sessionId, {
     String? agentId,
     int? controlEpoch,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>(
     'pressBack',
-    _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    _sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
   );
 
   Future<void> pressKey(

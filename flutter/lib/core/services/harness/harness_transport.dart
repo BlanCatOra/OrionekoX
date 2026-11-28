@@ -666,7 +666,7 @@ class OxHarnessTransport {
     if (info == null) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
     if (record.terminalHostKey.isNotEmpty &&
         info.continuityKey != record.terminalHostKey) {
-      throw OxHarnessException('当前地址未通过原电脑的身份验证。');
+      throw const _HarnessReplayDisconnected('当前地址未通过原电脑的身份验证。');
     }
     return record.nativeAdopted
         ? OxHarnessTerminalSettings.fromNative(config, info)
@@ -714,7 +714,7 @@ class OxHarnessTransport {
           when _verifiesHostSignature(expectedKey, proof, message)) {
         return;
       }
-      throw OxHarnessException('新地址的 Host 身份与原电脑不同。');
+      throw const _HarnessReplayDisconnected('新地址的 Host 身份与原电脑不同。');
     } finally {
       client.close(force: true);
     }
@@ -1219,7 +1219,7 @@ class OxHarnessTransport {
         if (terminal &&
             (await readBoundSettings(config, record, call: call)).receipt !=
                 record.terminalReceipt) {
-          throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
+          throw const _HarnessReplayDisconnected('电脑会话设置已改变，请核验原连接。');
         }
         if (!stillOwned()) throw OxHarnessCancelledException();
         verified = true;

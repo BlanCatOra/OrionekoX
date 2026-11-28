@@ -155,6 +155,14 @@ void main() {
     expect(receipt.toJson().toString(), isNot(contains('清单')));
     final decoded = OxCoreMemoryReceipt.read(receipt.toJson(), recall: true)!;
     expect(decoded.toJson(), receipt.toJson());
+    expect(decoded.sources.first.sentText(first.currentVersion), '青岛\n周五');
+    expect(decoded.sources.last.sentText(second.currentVersion), '清');
+    final range = decoded.sources.last.range!;
+    expect(
+      OxMemoryExcerptRange.read({...range.toJson(), 'end': range.end + 1})
+          ?.restore(second.content),
+      isNull,
+    );
     expect(OxCoreMemoryReceipt.read(receipt.toJson()), isNull);
   });
 
@@ -182,9 +190,11 @@ void main() {
       final inlineOnly = [plan.messages.first, plan.messages.last];
       final clipped = placement.receipt('owner', plan.messages, inlineOnly);
       expect(clipped.sources.single.excerpt, isTrue);
+      expect(clipped.sources.single.sentText(record.currentVersion), '青');
       expect(clipped.uncertain, isFalse);
       final complete = placement.receipt('owner', plan.messages, plan.messages);
       expect(complete.sources.single.excerpt, isFalse);
+      expect(complete.sources.single.sentText(record.currentVersion), record.content);
     }
 
     final literal = compose(const [

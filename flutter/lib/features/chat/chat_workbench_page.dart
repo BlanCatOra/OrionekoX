@@ -30,10 +30,12 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
+import 'package:orionekox/features/cross_platform/terminal_reconnect_sheet.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
@@ -668,7 +670,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _handleSend() async {
     _pasteEpoch++;
-    if (_requestInFlight || _assistantInputBlockReason != null) return;
+    if (_requestInFlight || _assistantInputBlockReason != null ||
+        _runtime.hasParkedTerminalReply) {
+      return;
+    }
     final raw = _inputCtrl.text;
     final session = _runtime.activeSessionId;
     await _runtime.sendComposerDraft(raw, onAccepted: () {
@@ -1738,6 +1743,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final thinkingOpen = _expandedThinking.contains(m.id);
     final toolOpen = _expandedToolCards.contains(m.id);
     final isStreaming = m.deliveryState == 'streaming';
+    final parkedTerminalReply = _runtime.parkedTerminalReplyFor(m);
     final hasReply =
         !m.isImageGenerationReply &&
         !m.holdsStreamingText &&
@@ -1962,8 +1968,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     )
                   : hasReply
                   ? _buildReply(t, m, m.text, streaming: isStreaming)
-                  : _buildReplyStatus(t, m),
+                  : _buildReplyStatus(t, m, parkedTerminalReply),
             ),
+            if (hasReply && parkedTerminalReply != null) ...[
+              SizedBox(height: t.spacing.sm),
+              _buildReplyStatus(t, m, parkedTerminalReply)!,
+            ],
             if (hasReply && isStreaming && !_runtime.multiSelect)
               OxButton(
                 label: 'Markdown 预览',
@@ -2022,7 +2032,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
-                statusLabel: _replyEndLabel(m),
+                statusLabel: parkedTerminalReply == null ? _replyEndLabel(m) : null,
                 metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
@@ -2031,7 +2041,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 labelStyle: t.typography.label,
                 monoStyle: t.typography.mono,
                 actions: <OxMessageQuickAction>[
-                  if (m.isModelHistory)
+                  if (m.isModelHistory && parkedTerminalReply == null)
                     OxMessageQuickAction(
                       icon: Icons.refresh_rounded,
                       label: resendImplementation ? '重新发送' : '重生成',
@@ -2180,6 +2190,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
+      buildPlanQuestionnaire: (questions) {
+        final handoff = streaming || !widget.chatVisible
+            ? null
+            : _runtime.planClarificationFor(message, questions);
+        return OxPlanAskCard(
+          key: ValueKey((message.id, _runtime.sessionSelectionRevision, questions.source)),
+          questions: questions,
+          streaming: streaming,
+          onSubmit: handoff == null
+              ? null
+              : (answers, onConfirmed) =>
+                  _confirmPlanClarification(handoff, questions, answers, onConfirmed),
+        );
+      },
       wrapPlanBlock: (body, markdown) {
         final handoff = streaming
             ? null
@@ -2215,6 +2239,45 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  Future<bool?> _confirmPlanClarification(
+    OxChatPlanClarification handoff,
+    OxPlanQuestionnaire questions,
+    Map<String, String> answers,
+    VoidCallback onConfirmed,
+  ) async {
+    bool isCurrent() => mounted && widget.chatVisible && handoff.isCurrent(_runtime);
+    if (!isCurrent()) return false;
+    final payload = questions.answerMessage(answers);
+    if (payload == null) return false;
+    final changes = Listenable.merge([
+      _runtime, widget.providers, widget.providers.operitPromptPipeline?.grants,
+    ]);
+    var current = true;
+    void checkTarget() => current = current && isCurrent();
+    changes.addListener(checkTarget);
+    final bool confirmed;
+    try {
+      confirmed = await OxDialog.confirm(
+        context,
+        title: '确认发送答复',
+        message: payload,
+        confirmLabel: '发送答复',
+      );
+    } finally {
+      changes.removeListener(checkTarget);
+    }
+    if (!confirmed) return null;
+    if (!current || !isCurrent()) return false;
+    final revision = _runtime.sessionSelectionRevision;
+    onConfirmed();
+    final sent = await _runtime.submitPlanClarification(handoff, answers);
+    if (sent && mounted && widget.chatVisible &&
+        _runtime.sessionSelectionRevision == revision) {
+      OxToast.show(context, '答复已发送', tone: OxToastTone.success);
+    }
+    return sent;
+  }
+
   Future<void> _confirmPlanImplementation(OxChatPlanImplementation handoff) async {
     if (!widget.chatVisible || !handoff.isCurrent(_runtime)) return;
     final session = _runtime.activeSessionId;
@@ -2244,7 +2307,44 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     }
   }
 
-  Widget? _buildReplyStatus(OxThemeTokens t, OxChatMessage message) {
+  Widget? _buildReplyStatus(
+    OxThemeTokens t,
+    OxChatMessage message,
+    OxParkedTerminalReply? parked,
+  ) {
+    if (parked != null) {
+      return Column(
+        key: const ValueKey('parked-terminal-reply'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text('电脑回复待续收', style: t.typography.bodyMuted),
+          ),
+          if (!_runtime.multiSelect)
+            OxButton(
+              label: '继续接收',
+              icon: Icons.sync_rounded,
+              tone: OxButtonTone.secondary,
+              size: OxButtonSize.compact,
+              onPressed: () {
+                if (!widget.chatVisible ||
+                    !_runtime.isParkedTerminalReplyCurrent(parked)) {
+                  return;
+                }
+                _inputFocusNode.unfocus();
+                unawaited(showTerminalReconnect(
+                  context,
+                  widget.providers,
+                  _runtime,
+                  parked.session,
+                  pending: parked,
+                ));
+              },
+            ),
+        ],
+      );
+    }
     final label = _replyEndLabel(message) ??
         (message.deliveryState == 'sent' &&
                 message.thinkingText.trim().isEmpty &&
@@ -2253,7 +2353,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             : null);
     if (label == null) return null;
     final status = Text(label, style: t.typography.bodyMuted);
-    final action = _emptyReplyRecovery(message);
+    final action = message.terminalWaitEnded ? null : _emptyReplyRecovery(message);
     return KeyedSubtree(
       key: ValueKey(label),
       child: action == null
@@ -2265,12 +2365,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  String? _replyEndLabel(OxChatMessage message) =>
-      message.providerEndLabel ?? switch (message.deliveryState) {
+  String? _replyEndLabel(OxChatMessage message) {
+    if (message.terminalWaitEnded) return '已结束本机等待';
+    if (_runtime.activeSession.usesDesktopSettings &&
+        message.deliveryState == 'interrupted' &&
+        message.harnessError.isNotEmpty) {
+      return message.harnessError;
+    }
+    return message.providerEndLabel ?? switch (message.deliveryState) {
         'interrupted' => '已停止生成',
         'failed' => '回复失败',
         _ => null,
       };
+  }
 
   Widget? _emptyReplyRecovery(OxChatMessage message) {
     if (_runtime.multiSelect ||
@@ -2611,6 +2718,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               final canSend =
                   !_requestInFlight &&
                   assistantBlock == null &&
+                  !_runtime.hasParkedTerminalReply &&
                   (_inputCtrl.text.trim().isNotEmpty ||
                       _runtime.pendingAttachments.isNotEmpty);
               final VoidCallback? action = streaming
@@ -3898,7 +4006,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 _openEditMessageSheet(m);
               },
             ),
-          if (!m.isUser && m.isModelHistory)
+          if (!m.isUser && m.isModelHistory && _runtime.parkedTerminalReplyFor(m) == null)
             OxListTile(
               leading: Icon(
                 Icons.refresh_rounded,

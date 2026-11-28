@@ -17,6 +17,7 @@ dependencies:
     path: ../ox_glass
   ox_motion:
     path: ../ox_motion
+  xml: ^7.0.1
 
 dev_dependencies:
   flutter_test:

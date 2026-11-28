@@ -42,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(9)
+        .processNameSuffix("secondary_display").daemon(false).version(10)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -686,10 +686,10 @@ internal class OxSecondaryDisplayBridge(
                     when (call.method) {
                         "typeText" -> session.service.typeText(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(text))
                         "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(key))
-                        "pressBack" -> session.service.pressBack(session.id, actor, control.epoch)
-                        "longPress" -> session.service.longPress(session.id, actor, control.epoch, x, y, pressTimeout)
-                        "pinch" -> session.service.pinch(session.id, actor, control.epoch, requireNotNull(from), requireNotNull(to))
-                        else -> session.service.touch(session.id, actor, control.epoch, x, y, toX, toY, swipe)
+                        "pressBack" -> session.service.pressBack(session.id, actor, control.epoch, foregroundEpoch)
+                        "longPress" -> session.service.longPress(session.id, actor, control.epoch, foregroundEpoch, x, y, pressTimeout)
+                        "pinch" -> session.service.pinch(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(from), requireNotNull(to))
+                        else -> session.service.touch(session.id, actor, control.epoch, foregroundEpoch, x, y, toX, toY, swipe)
                     }.requireDisplaySuccess()
                     session.inputApplied(inputStarted)
                     null

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -26,7 +27,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上 view 返回的 view_id，切换应用或方向后先重新取图。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -52,6 +53,10 @@ abstract final class OxPhoneDisplayTools {
         'y': _coordinate,
         'to_x': _coordinate,
         'to_y': _coordinate,
+        'view_id': {
+          'type': 'string',
+          'description': '根据副屏画面输入时，原样传入该次 view 返回的标识。',
+        },
         'from': _contacts,
         'to': _contacts,
         'app_id': {
@@ -79,10 +84,10 @@ abstract final class OxPhoneDisplayTools {
     OxPhoneDisplayService display = const OxPhoneDisplayService(),
   }) {
     executor.registerLocalHandler(spec.name, (args, context) async {
-      final agent = context?.agentId;
-      if (agent == null || agent.isEmpty) {
+      if (context == null || context.agentId.isEmpty) {
         throw const OxToolExecutionError('请在 Agent 对话中使用手机副屏。');
       }
+      final agent = context.agentId;
       final status = await display.status();
       final session = status.session;
       if (session == null ||
@@ -118,6 +123,10 @@ abstract final class OxPhoneDisplayTools {
           action != 'apps' &&
           action != 'switch_app') {
         throw const OxToolExecutionError('副屏暂未打开应用。');
+      }
+      final reference = args['view_id'];
+      if (reference != null && reference != _viewId(session, context)) {
+        throw const OxToolExecutionError('副屏画面已变更。请先调用 view 查看当前应用。');
       }
       String operation;
       try {
@@ -179,12 +188,15 @@ abstract final class OxPhoneDisplayTools {
             if (image == null || image.isEmpty) {
               throw const OxToolExecutionError('副屏画面还未就绪。');
             }
+            final summary =
+                '副屏 ${session.label} · ${session.width}×${session.height}';
             return (
-              text: '副屏 ${session.label} · ${session.width}×${session.height}',
+              text: '$summary\nview_id: ${_viewId(session, context)}',
               memorySources: null,
               image: OxToolImage(
                 bytes: image,
                 mime: 'image/jpeg',
+                traceSummary: summary,
                 stillAuthorized: () async {
                   final live = (await display.status()).session;
                   return live?.id == session.id &&
@@ -203,6 +215,7 @@ abstract final class OxPhoneDisplayTools {
               y: coordinate(args['y']),
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             operation = '点按';
           case 'long_press':
@@ -212,6 +225,7 @@ abstract final class OxPhoneDisplayTools {
               y: coordinate(args['y']),
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             operation = '长按';
           case 'swipe':
@@ -223,6 +237,7 @@ abstract final class OxPhoneDisplayTools {
               toY: coordinate(args['to_y']),
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             operation = '滑动';
           case 'pinch':
@@ -232,6 +247,7 @@ abstract final class OxPhoneDisplayTools {
               to: contacts(args['to']),
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             operation = '双指缩放';
           case 'back':
@@ -239,6 +255,7 @@ abstract final class OxPhoneDisplayTools {
               session.id,
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             operation = '返回';
           case 'type':
@@ -297,5 +314,19 @@ abstract final class OxPhoneDisplayTools {
         image: null,
       );
     });
+  }
+
+  static String _viewId(OxPhoneDisplaySession session, OxToolContext context) {
+    final target = jsonEncode([
+      context.agentId,
+      context.sessionId,
+      session.id,
+      session.controlEpoch,
+      session.foregroundEpoch,
+      session.width,
+      session.height,
+    ]);
+    final digest = sha256.convert(utf8.encode(target));
+    return base64UrlEncode(digest.bytes.take(15).toList());
   }
 }

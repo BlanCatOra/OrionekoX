@@ -7,6 +7,7 @@ import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_skeleton.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:ox_chat/ox_chat.dart';
 
@@ -419,6 +420,12 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                               theme: buildOxReplyMarkdownTheme(t),
                               wrapPlanBlock: widget.showPlanBlocks
                                   ? (body, _) => OxPlanBlock(body)
+                                  : null,
+                              buildPlanQuestionnaire: widget.showPlanBlocks
+                                  ? (questions) => OxPlanAskCard(
+                                      questions: questions,
+                                      streaming: generating,
+                                    )
                                   : null,
                               canOpenLink: widget.canOpenLink,
                               onTapLink: onTapLink == null

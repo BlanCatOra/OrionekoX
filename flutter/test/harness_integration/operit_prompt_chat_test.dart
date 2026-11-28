@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -23,16 +24,59 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
+import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
-import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar;
+import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar, OxPlanQuestionnaire;
 
 class _Loopback extends HttpOverrides {}
+
+class _PauseHttpWrite extends HttpOverrides {
+  final opened = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _PausedHttpClient(super.createHttpClient(context), this);
+}
+
+class _PausedHttpClient implements HttpClient {
+  _PausedHttpClient(this.client, this.gate);
+
+  final HttpClient client;
+  final _PauseHttpWrite gate;
+
+  @override
+  set connectionTimeout(Duration? value) => client.connectionTimeout = value;
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) async {
+    final request = await client.postUrl(url);
+    gate.opened.complete();
+    await gate.resume.future;
+    return request;
+  }
+
+  @override
+  void close({bool force = false}) => client.close(force: force);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _planAsk = '''
+<planask>
+<title>整理方案确认</title>
+<description>请确定整理顺序和结果存放位置。</description>
+<question id="order"><title>整理顺序</title><option id="review">先核对条目</option><option id="group">先按主题分组</option></question>
+<question id="destination"><title>结果存放位置</title><option id="notes">本地笔记</option><option id="shared">共享文档</option></question>
+</planask>''';
 
 typedef _Json = Map<String, dynamic>;
 const _first = 'before_finalize_prompt';
@@ -267,6 +311,221 @@ void main() {
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
   final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+
+  Future<_Chat> planChat() async {
+    final f = await _Chat.open(worker: linuxWorker!);
+    f.app.ensureBuiltinTools();
+    f.installed = await f.installArchive(File(planArchive!));
+    final pipeline = f.app.operitPromptPipeline!;
+    for (final hook in [OxOperitPlanSession.composeHook, OxOperitPlanSession.catalogHook]) {
+      pipeline.grants.setEnabled(
+        'a', f.installed, hook.id, family: hook.family, enabled: true,
+      );
+    }
+    pipeline.captureAuthorization('a', f.session).plan!.setEnabled(true);
+    f.response = (_) => {'content': _planAsk};
+    return f;
+  }
+
+  test(
+    '原版问答在 HTTP 已连接且未写正文时撤权会撤回本地待发轮次',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = await planChat();
+      f.app.updateReplyMode(OxReplyMode.short);
+      f.response = (_) => {'content': '拟订计划前需要确认。\n$_planAsk\n确认后继续。'};
+      expect(await f.send('拟定整理方案'), isTrue);
+      final question = f.chat.messages.last;
+      expect(question.replySegments, hasLength(greaterThan(1)));
+      expect(
+        question.replySegments.any((segment) => segment.text.contains(_planAsk)),
+        isTrue,
+      );
+      final handoff = f.chat.planClarificationFor(
+        question, OxPlanQuestionnaire.parse(_planAsk)!,
+      );
+      expect(handoff, isNotNull);
+
+      final gate = _PauseHttpWrite();
+      final submitted = HttpOverrides.runWithHttpOverrides(
+        () => f.chat.submitPlanClarification(
+          handoff!, {'order': '先核对条目', 'destination': '本地笔记'},
+        ),
+        gate,
+      );
+      try {
+        await gate.opened.future.timeout(const Duration(seconds: 10));
+        expect(f.chat.messages.last.deliveryState, 'streaming');
+        expect(f.bodies, hasLength(1));
+        const catalog = OxOperitPlanSession.catalogHook;
+        f.app.operitPromptPipeline!.grants.setEnabled(
+          'a', f.installed, catalog.id, family: catalog.family, enabled: false,
+        );
+      } finally {
+        gate.resume.complete();
+      }
+      expect(await submitted, isFalse);
+      expect(f.bodies, hasLength(1));
+      expect(f.chat.messages, hasLength(2));
+      expect(f.chat.messages.last, same(question));
+      expect(f.chat.retryableFailedMessage, isNull);
+      expect(f.chat.planClarificationFor(
+        question, OxPlanQuestionnaire.parse(_planAsk)!,
+      ), isNull);
+    }, _Loopback()),
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
+
+  testWidgets(
+    '窄屏大字号确认原版问答，经 API 继续计划并保留输入区',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 800);
+      addTearDown(tester.view.reset);
+      final f = (await tester.runAsync(planChat))!;
+      final plan = f.app.operitPromptPipeline!;
+      Future<void> waitFor(bool Function() ready) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (!ready() && DateTime.now().isBefore(deadline)) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        expect(ready(), isTrue, reason: f.chat.lastErrorMessage);
+      }
+
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.8),
+          ),
+          child: child!,
+        ),
+        home: OxThemeHost(
+          controller: f.app.themeController,
+          child: Scaffold(
+            body: ChatWorkbenchPage(
+              providers: f.app, runtime: f.chat, showTopBar: false,
+            ),
+          ),
+        ),
+      ));
+      final card = find.byType(OxPlanAskCard);
+      Finder action(String label) => find.widgetWithText(OxButton, label);
+      final composer = find.byType(TextField).last;
+      final custom = find.descendant(of: card, matching: find.byType(TextField));
+      Future<void> tap(Finder target) async {
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(target), alignment: 0.18);
+        await tester.pump();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final releaseStream = Completer<void>();
+      f.responseEnd = releaseStream.future;
+      late Future<bool> asking;
+      await tester.runAsync(() => HttpOverrides.runWithHttpOverrides(() async {
+        asking = f.send('拟定整理方案');
+        await waitFor(() => f.chat.messages.last.text == _planAsk);
+      }, _Loopback()));
+      await tester.pump();
+      expect(tester.widget<OxPlanAskCard>(card).onSubmit, isNull);
+      expect(find.text('回复完成后可作答'), findsOneWidget);
+      expect(custom, findsNothing);
+      releaseStream.complete();
+      f.responseEnd = null;
+      expect(await tester.runAsync(() => asking), isTrue);
+      await tester.pumpAndSettle();
+      final question = f.chat.messages.last;
+      final originalFingerprint = question.firstOperitPrompt!.planModeFingerprint;
+      expect(originalFingerprint, isNotNull);
+
+      const draft = '待编辑的独立消息';
+      await tester.ensureVisible(composer);
+      await tester.enterText(composer, draft);
+      const attachment = OxChatAttachment(
+        id: 'note', name: 'note.txt', kind: OxAttachmentKind.file, sizeLabel: '1 B',
+      );
+      f.chat.addPendingAttachment(attachment);
+      expect(f.chat.selectQuote(question), isNull);
+      final quote = f.chat.currentQuote!;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+
+      Future<void> selectAnswers() async {
+        expect(tester.widget<OxButton>(action('下一题')).onPressed, isNull);
+        await tap(find.text('先核对条目'));
+        await tap(action('下一题'));
+        expect(find.text('第 2 题，共 2 题'), findsOneWidget);
+        expect(tester.widget<OxButton>(action('提交答复')).onPressed, isNull);
+        await Scrollable.ensureVisible(tester.element(custom), alignment: 0.18);
+        await tester.pump();
+        await tester.enterText(custom, '归档目录\n按月分组');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+      }
+
+      await selectAnswers();
+      await tap(action('上一题'));
+      expect(find.byIcon(Icons.radio_button_checked_rounded), findsOneWidget);
+      await tap(action('下一题'));
+      expect(tester.widget<TextField>(custom).controller!.text, '归档目录\n按月分组');
+      await tap(action('提交答复'));
+      await tap(action('取消'));
+      expect(f.bodies, hasLength(1));
+
+      await tap(action('提交答复'));
+      f.chat.createSession('另一册', agentId: 'b');
+      f.chat.switchSession(f.session);
+      await tester.pumpAndSettle();
+      await tap(action('发送答复'));
+      expect(f.bodies, hasLength(1));
+      expect(f.chat.messages.last, same(question));
+
+      await selectAnswers();
+      await tap(action('提交答复'));
+      question.text = '更换了原始问题。';
+      await tap(action('发送答复'));
+      expect(f.bodies, hasLength(1));
+      question.text = _planAsk;
+
+      const finishedPlan = '<plantodo>\n1. 核对条目\n2. 整理归档目录\n</plantodo>';
+      f.response = (_) => {'content': finishedPlan};
+      await tester.runAsync(() => HttpOverrides.runWithHttpOverrides(() async {
+        await tap(action('提交答复'));
+        await tap(action('发送答复'));
+        await waitFor(() => f.chat.messages.last.text == finishedPlan &&
+            f.chat.messages.last.deliveryState == 'sent');
+      }, _Loopback()));
+      await tester.pumpAndSettle();
+      expect(f.bodies, hasLength(2));
+      expect(_userTexts(f.bodies.last).last, '计划确认答复：\n'
+          '主题：整理方案确认\n- 整理顺序：先核对条目\n- 结果存放位置：归档目录\n按月分组');
+      final outgoing = _rows(f.bodies.last, 'messages');
+      expect(outgoing.where((row) => row['role'] == 'assistant').last['content'], _planAsk);
+      expect(outgoing.where((row) => row['role'] == 'system').map((row) => row['content']).join('\n'),
+          contains('当前处于计划模式。'));
+      final tools = _rows(f.bodies.last, 'tools')
+          .map((tool) => (tool['function'] as _Json)['name']);
+      expect(tools, contains('workspace_read'));
+      expect(tools, isNot(contains('workspace_write')));
+      expect(plan.captureAuthorization('a', f.session).plan!.enabled, isTrue);
+      expect(f.chat.messages.last.firstOperitPrompt!.planModeFingerprint, originalFingerprint);
+      expect(find.byType(OxPlanBlock), findsOneWidget);
+      expect(action('开始实施'), findsOneWidget);
+      expect(find.text('答复已发送'), findsOneWidget);
+      expect(f.chat.currentDraft, draft);
+      expect(tester.widget<TextField>(composer).controller!.text, draft);
+      expect(f.chat.pendingAttachments, [attachment]);
+      expect(f.chat.currentQuote?.excerpt, quote.excerpt);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
+
   test(
     'Linux 原版 Operit 计划提示按会话控制实际 API 系统提示词与工具',
     () => HttpOverrides.runWithHttpOverrides(() async {

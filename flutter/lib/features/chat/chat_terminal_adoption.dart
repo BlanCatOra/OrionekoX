@@ -80,7 +80,113 @@ typedef OxTerminalReconnectTarget = ({
   bool connectionChanged,
 });
 
+class OxParkedTerminalReply {
+  const OxParkedTerminalReply._(
+    this.session,
+    this._reply,
+    this._replay,
+    this._selectionRevision,
+  );
+
+  final OxChatSessionMeta session;
+  final OxChatMessage _reply;
+  final OxHarnessReplay _replay;
+  final int _selectionRevision;
+}
+
 extension OxChatTerminalAdoption on OxChatRuntimeController {
+  bool get hasParkedTerminalReply => activeSession._parkedTerminalReplay != null;
+
+  OxParkedTerminalReply? parkedTerminalReplyFor(OxChatMessage message) {
+    final session = activeSession;
+    final replay = session._parkedTerminalReplay;
+    if (_disposed ||
+        replay == null ||
+        !session._ownsTerminalReplay(replay) ||
+        !identical(_savedReplayReply(replay), message)) {
+      return null;
+    }
+    return OxParkedTerminalReply._(
+      session, message, replay, _sessionSelectionRevision,
+    );
+  }
+
+  bool isParkedTerminalReplyCurrent(OxParkedTerminalReply pending) =>
+      !_disposed &&
+      _sessionSelectionRevision == pending._selectionRevision &&
+      identical(activeSession, pending.session) &&
+      identical(pending.session._parkedTerminalReplay, pending._replay) &&
+      pending.session._ownsTerminalReplay(pending._replay) &&
+      identical(_savedReplayReply(pending._replay), pending._reply);
+
+  void _requireParkedTerminalReply(OxParkedTerminalReply pending) {
+    if (!isParkedTerminalReplyCurrent(pending)) {
+      throw const OxHarnessException('这条回复的等待状态已改变。');
+    }
+    if (pending.session._endingTerminalReplay) {
+      throw const OxHarnessException('正在结束这条回复的本机等待。');
+    }
+  }
+
+  Future<void> resumeParkedTerminalReply(
+    OxParkedTerminalReply pending,
+    OxTerminalReconnectTarget target, {
+    required OxHarnessCall call,
+  }) async {
+    _requireParkedTerminalReply(pending);
+    if (target.owner != pending.session.id ||
+        terminalReconnectTarget(target.owner) != target) {
+      throw const OxHarnessException('所选连接已改变，请重新核验。');
+    }
+    if (target.connectionChanged) {
+      await confirmTerminalConnection(target, call: call, pending: pending);
+      return;
+    }
+    if (_desktopSaving || _activeOperationToken != null ||
+        isCompacting || syncingNativeHistory) {
+      throw const OxHarnessException('请在当前操作结束后继续接收。');
+    }
+
+    final replay = pending._replay;
+    _desktopSaving = true;
+    try {
+      if (pending.session._terminalTurnDrain case final drain?) await drain;
+      call.throwIfCancelled();
+      _requireParkedTerminalReply(pending);
+      if (terminalReconnectTarget(target.owner) != target ||
+          !_matchesReplayOwner(replay)) {
+        throw const OxHarnessException('所选连接已改变，请重新核验。');
+      }
+    } finally {
+      _desktopSaving = false;
+    }
+    _resumeSavedHarnessTurn(reconnected: replay);
+    _notifySafely();
+  }
+
+  Future<void> endParkedTerminalReply(
+    OxParkedTerminalReply pending, {
+    required OxHarnessCall call,
+  }) async {
+    _requireParkedTerminalReply(pending);
+    final session = pending.session;
+    bool current() => !call.isCancelled && isParkedTerminalReplyCurrent(pending);
+    session._endingTerminalReplay = true;
+    try {
+      if (session._terminalTurnDrain case final drain?) await drain;
+      call.throwIfCancelled();
+      if (!current()) throw const OxHarnessException('这条回复的等待状态已改变。');
+      await _harnessService.sessions.retireTerminalReplay(
+        pending._replay,
+        stillCurrent: current,
+        commit: () => _discardParkedTerminalReplay(session, endWaiting: true),
+      );
+    } finally {
+      session._endingTerminalReplay = false;
+      _notifySafely();
+    }
+  }
+
   OxHarnessConnectionConfig? _terminalConfig(
     String agentId, {
     bool allowDesktop = false,
@@ -169,11 +275,16 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
   Future<void> confirmTerminalConnection(
     OxTerminalReconnectTarget target, {
     required OxHarnessCall call,
+    OxParkedTerminalReply? pending,
   }) async {
     if (terminalReconnectTarget(target.owner) != target) {
       throw OxHarnessException('所选连接已改变，请重新核验。');
     }
     final session = sessions.firstWhere((row) => row.id == target.owner);
+    if (pending != null && (!identical(pending.session, session) ||
+        !isParkedTerminalReplyCurrent(pending))) {
+      throw const OxHarnessException('这条回复的等待状态已改变。');
+    }
     final link = session._terminalLink!;
     final config = _terminalConfig(target.agent)!;
     final messages = _sessionMessages[target.owner];
@@ -206,6 +317,8 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       throw OxHarnessException('本机保存的原轮次与电脑会话不匹配。');
     }
     bool current() => sourceCurrent() &&
+        !session._endingTerminalReplay &&
+        (pending == null || isParkedTerminalReplyCurrent(pending)) &&
         identical(session._parkedTerminalReplay, parked) &&
         (parked == null || identical(_savedReplayReply(parked), pendingReply));
     OxHarnessReplay? resumed;
