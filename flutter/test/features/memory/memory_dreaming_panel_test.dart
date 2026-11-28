@@ -204,7 +204,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('小屏审核可回查原文，陈旧目标需重新核对后才写入新版本', (tester) async {
+  testWidgets('小屏更新与回退都核对当前版本，并保留另一窗口的编辑', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 700);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -283,6 +283,26 @@ void main() {
     expect(store.dreamingReview('ox').pending, isEmpty);
     await tap('查看版本');
     expect(find.text('记忆版本'), findsOneWidget);
+    expect(find.text('更新前的版本'), findsOneWidget);
+    expect(find.text('另一窗口已核对的时间'), findsOneWidget);
+    expect(find.textContaining('L2 · 当前 · 第 3 版'), findsOneWidget);
+    await tap('回退此更新');
+    store.saveNote(saved.copyWith(content: '再次核对后的时间'), replacing: saved);
+    await tap('确认回退');
+    expect(find.text('原记忆已更改或删除。请重新打开记忆。'), findsOneWidget);
+    expect(find.text('再次核对后的时间'), findsOneWidget);
+    expect(find.text('回退此更新'), findsNothing);
+    expect(find.text('恢复此版本'), findsNothing);
+    expect(
+      store.recordsOf('ox').singleWhere((row) => row.isLongTerm).version,
+      4,
+    );
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+    await tap('查看版本');
+    expect(find.text('保存后记忆已更改，可查看版本和来源。'), findsOneWidget);
+    expect(find.text('另一窗口已核对的时间'), findsOneWidget);
+    expect(find.text('再次核对后的时间'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -520,7 +540,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从跨批队列选中非队首草稿，核对归档后保存为已有记忆的新版本', (tester) async {
+  testWidgets('非队首草稿更新后可回退常驻笔记，归档来源在历史版本可查', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 700);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
@@ -546,6 +566,8 @@ void main() {
       id: 'handoff',
       layer: OxMemoryLayer.l3,
       content: '按月复核交接记录。',
+      sourceSession: '手动登记',
+      recallPaused: true,
     );
     store.saveNote(target);
     store.configureBackgroundDreaming(
@@ -737,6 +759,39 @@ void main() {
     await tap('撤销此次保存');
     expect(store.recordsOf(owner).single.toJson(), saved.toJson());
     expect(store.dreamingReview(owner).background.drafts, isEmpty);
+
+    await tap('查看版本');
+    expect(find.text('更新前的版本'), findsOneWidget);
+    expect(find.text(target.content), findsOneWidget);
+    expect(find.text('来源 · 手动登记'), findsOneWidget);
+    expect(find.textContaining('L3 · 当前 · 第 2 版'), findsOneWidget);
+    await tap('核对 3 个整理来源');
+    final archived = find.widgetWithText(OxListTile, 'L0 · 归档记录').last;
+    expect(tester.widget<OxListTile>(archived).subtitle, '与审核时一致 · turn-55');
+    await tap('L0 · 归档记录');
+    expect(find.text('压缩前原文'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+    await tap('回退此更新');
+    expect(store.recordsOf(owner).single.version, 2);
+    await tap('确认回退');
+    final reverted = cold.readCurrentRecords(owner).single;
+    expect(reverted.id, target.id);
+    expect(reverted.layer, OxMemoryLayer.l3);
+    expect(reverted.version, 3);
+    expect(reverted.recallPaused, isTrue);
+    expect(reverted.content, target.content);
+    expect(reverted.sourceSession, target.sourceSession);
+    expect(reverted.dreaming, isNull);
+    expect(reverted.history.last, saved.currentVersion);
+    expect(find.text('回退此更新'), findsNothing);
+    await tester.ensureVisible(find.byType(DropdownButton<int>));
+    await tester.tap(find.byType(DropdownButton<int>));
+    await tester.pumpAndSettle();
+    await tap('第 2 版 · ${saved.updatedAt}');
+    await tap('核对第 2 版的 3 个来源');
+    await tap('L0 · 归档记录');
+    expect(find.text('压缩前原文'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

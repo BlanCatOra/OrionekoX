@@ -523,7 +523,11 @@ class OxHarnessTransport {
       final code = response.statusCode;
       if (code == 404) return null;
       if (code != 200) {
-        throw OxHarnessException('读取桥接会话失败 HTTP $code');
+        final message = '读取桥接会话失败 HTTP $code';
+        if (verifyContinuation && _replayRouteUnavailable(code)) {
+          throw _HarnessReplayDisconnected(message);
+        }
+        throw OxHarnessException(message);
       }
       final raw = await _readAll(response, requestReadTimeout, call: call, strict: verifyContinuation);
       final decoded = jsonDecode(raw);
@@ -695,10 +699,14 @@ class OxHarnessTransport {
         call: call, followRedirects: false,
       );
       if (response.statusCode == 401 || response.statusCode == 403) {
-        throw OxHarnessException('新地址拒绝此设备凭据。请重新配对。');
+        throw const _HarnessReplayDisconnected('新地址拒绝此设备凭据。请重新配对。');
       }
       if (response.statusCode != 200) {
-        throw OxHarnessException('新地址无法核验电脑身份（HTTP ${response.statusCode}）。');
+        final message = '新地址无法核验电脑身份（HTTP ${response.statusCode}）。';
+        if (_retryableTurnStatus(response.statusCode)) {
+          throw _HarnessReplayDisconnected(message);
+        }
+        throw OxHarnessException(message);
       }
       final raw = await _readAll(response, healthReadTimeout, call: call, maxBytes: 1024, strict: true);
       call.throwIfCancelled();
@@ -1050,6 +1058,7 @@ class OxHarnessTransport {
                 requestId: requestId,
                 binding: turnConnection!,
                 call: call,
+                reportFailure: adopted && durableRequestId != null,
               );
               if (recovered != null) {
                 client.close(force: true);
@@ -1174,7 +1183,7 @@ class OxHarnessTransport {
       return;
     } catch (error) {
       if (!call.isCancelled) {
-        callbacks.onError(_describe(error));
+        _reportTurnError(callbacks, error);
       }
     }
   }
@@ -1202,12 +1211,10 @@ class OxHarnessTransport {
         if (terminal && !record.hasTerminalSettings(config, replay.agent)) {
           throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
         }
-        final receiptField = requestId == null ? 'replayTurn' : 'replayRequest';
-        if (!record.matchesTurn(replay.bridge, replay.user, replay.attempt) ||
-            record.pending?[receiptField] != (requestId ?? turn)) {
+        if (!record.matchesReplay(replay)) {
           throw OxHarnessException('远端轮次与当前会话的记录不匹配。');
         }
-        verified = true;
+        verified = !terminal;
         call.throwIfCancelled();
         if (terminal &&
             (await readBoundSettings(config, record, call: call)).receipt !=
@@ -1215,6 +1222,7 @@ class OxHarnessTransport {
           throw OxHarnessException('电脑会话绑定已改变，无法恢复原轮次。');
         }
         if (!stillOwned()) throw OxHarnessCancelledException();
+        verified = true;
 
         HttpClientResponse? response;
         if (requestId != null) {
@@ -1265,7 +1273,7 @@ class OxHarnessTransport {
           callbacks: callbacks,
         );
       } catch (error) {
-        if (!call.isCancelled) callbacks.onError(_describe(error));
+        if (!call.isCancelled) _reportTurnError(callbacks, error);
       } finally {
         client.close(force: true);
         if (verified && call.shouldStopRemote) {
@@ -1408,6 +1416,9 @@ class OxHarnessTransport {
       return;
     }
     final failure = streamError ?? 'Harness 事件流在 done 之前结束';
+    if (replayId != null && stream.outcome == OxHarnessStreamOutcome.truncated) {
+      throw _HarnessReplayDisconnected(failure);
+    }
     callbacks.onError(failure);
     return;
   }
@@ -1481,8 +1492,11 @@ class OxHarnessTransport {
                   : '无法续接原远端轮次（HTTP $status）。',
             );
             if (_retryableTurnStatus(status)) {
-              connectionError = failure;
+              connectionError = _HarnessReplayDisconnected(failure.message);
               continue;
+            }
+            if (_replayRouteUnavailable(status)) {
+              throw _HarnessReplayDisconnected(failure.message);
             }
             throw failure;
           }
@@ -1532,6 +1546,11 @@ class OxHarnessTransport {
       status == HttpStatus.badGateway ||
       status == HttpStatus.serviceUnavailable ||
       status == HttpStatus.gatewayTimeout;
+
+  static bool _replayRouteUnavailable(int status) =>
+      _retryableTurnStatus(status) ||
+      status == HttpStatus.unauthorized ||
+      status == HttpStatus.forbidden;
 
   static String? _turnReplayId(HttpClientResponse response) {
     final id = response.headers.value('x-ox-turn-id');
@@ -1590,11 +1609,14 @@ class OxHarnessTransport {
         if (!_retryableTurnStatus(response.statusCode)) {
           if (reportFailure) {
             final status = response.statusCode;
+            if (_replayRouteUnavailable(status)) {
+              throw _HarnessReplayDisconnected(
+                '主机拒绝核对原提交（HTTP $status）。请检查连接授权。',
+              );
+            }
             throw OxHarnessException(switch (status) {
               HttpStatus.notFound => '主机未找到原提交（HTTP 404）。原消息已保留。',
               HttpStatus.conflict => '原轮次的早期事件已过期。原消息已保留。',
-              HttpStatus.unauthorized ||
-              HttpStatus.forbidden => '主机拒绝核对原提交（HTTP $status）。请检查连接授权。',
               HttpStatus.ok => '主机未返回有效的轮次回执。原消息已保留。',
               _ => '无法核对原提交（HTTP $status）。原消息已保留。',
             });
@@ -1610,7 +1632,7 @@ class OxHarnessTransport {
       }
     }
     if (reportFailure) {
-      throw const OxHarnessException('暂时无法向主机确认原提交。原消息已保留。');
+      throw const _HarnessReplayDisconnected('暂时无法向主机确认原提交。原消息已保留。');
     }
     return null;
   }
@@ -2215,6 +2237,16 @@ class OxHarnessTransport {
     }
   }
 
+  static void _reportTurnError(OxHarnessTurnCallbacks callbacks, Object error) {
+    final disconnected = error is _HarnessReplayDisconnected ||
+        error is SocketException || error is HttpException ||
+        error is TlsException || error is TimeoutException;
+    final notify = disconnected
+        ? callbacks.onReplayDisconnected ?? callbacks.onError
+        : callbacks.onError;
+    notify(_describe(error));
+  }
+
   static String _describe(Object error) {
     if (error is OxHarnessException) return error.message;
     if (error is TlsException) {
@@ -2237,4 +2269,8 @@ class OxHarnessTransport {
     }
     return error.toString();
   }
+}
+
+class _HarnessReplayDisconnected extends OxHarnessException {
+  const _HarnessReplayDisconnected(super.message);
 }

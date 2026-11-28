@@ -32,16 +32,23 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         var width: Int,
         var height: Int,
         val density: Int,
-        var app: App,
+        openedApp: App,
         appTask: Int,
     ) {
         val displayId: Int = display.display.displayId
-        val appTasks = mutableMapOf(app.entry to appTask)
+        val appTasks = mutableMapOf(openedApp.entry to OpenedTask(openedApp, appTask))
+        var foreground: ObservedForeground? = null
         var control = OxSecondaryDisplayControl(null, 0)
         var touch: Touch? = null
     }
 
-    private data class App(val entry: ComponentName, val target: ComponentName, val uid: Int)
+    private data class App(val entry: ComponentName, val target: ComponentName, val uid: Int, val label: String)
+    private data class OpenedTask(val app: App, val id: Int)
+    private data class ObservedForeground(
+        val target: Pair<Int, ComponentName>?,
+        val app: App?,
+        val state: OxSecondaryDisplayForeground,
+    )
 
     private data class Contact(val x: Float, val y: Float) {
         val isInBounds: Boolean get() = x in 0f..1f && y in 0f..1f
@@ -116,9 +123,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 platform.launch(displayId, app.entry, app.target)
             }
             requireSecondaryDisplayUnlocked(context)
-            active = Session(sessionId, name, created, surface, width, height, density, app, task)
+            val session = Session(sessionId, name, created, surface, width, height, density, app, task)
+            foreground(session).state.pack(this)
+            active = session
             putInt("displayId", displayId)
-            putBoolean("textInputAvailable", platform.isTextTarget(app.entry.packageName, app.uid))
             putBoolean("switchAppAvailable", platform.switchAppAvailable)
         } finally {
             if (active?.surface !== surface) {
@@ -132,18 +140,47 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     private fun resolveApp(component: ComponentName): App {
-        val info = secondaryDisplayLauncherApps(context, component.packageName)
-            .firstOrNull { secondaryDisplayComponent(it.activityInfo) == component }?.activityInfo
+        val launcher = secondaryDisplayLauncherApps(context, component.packageName)
+            .firstOrNull { secondaryDisplayComponent(it.activityInfo) == component }
             ?: OxSecondaryDisplayError.fail(
                 OxSecondaryDisplayError.LAUNCH_FAILED, "此应用没有可在副屏创建独立任务的入口。",
             )
-        return App(component, ComponentName(info.packageName, info.targetActivity ?: info.name), info.applicationInfo.uid)
+        val info = launcher.activityInfo
+        val label = launcher.loadLabel(context.packageManager).toString().ifBlank { info.packageName }
+        return App(component, ComponentName(info.packageName, info.targetActivity ?: info.name), info.applicationInfo.uid, label)
+    }
+
+    private fun foreground(session: Session, opening: OpenedTask? = null): ObservedForeground {
+        val task = platformCall(OxSecondaryDisplayError.DISPLAY_ERROR, "无法读取副屏当前应用。") {
+            platform.frontVisibleTask(session.displayId)
+        }
+        val top = task?.topActivity
+        val target = if (task != null && top != null) task.taskId to top else null
+        val app = if (task != null && top != null) {
+            fun matches(opened: OpenedTask): Boolean =
+                opened.id == task.taskId && opened.app.entry.packageName == top.packageName &&
+                    (task.baseIntent?.component == opened.app.entry || task.baseActivity == opened.app.target)
+            val opened = opening?.takeIf(::matches) ?: session.appTasks.values.firstOrNull(::matches)
+            opened?.app
+        } else null
+        val previous = session.foreground
+        if (previous != null && previous.target == target && previous.app == app) return previous
+        val label = app?.label ?: top?.packageName?.let { name ->
+            val packages = context.packageManager
+            runCatching { packages.getApplicationLabel(packages.getApplicationInfo(name, 0)).toString() }
+                .getOrNull()?.ifBlank { name } ?: name
+        } ?: "未打开应用"
+        val state = OxSecondaryDisplayForeground(
+            (previous?.state?.epoch ?: 0) + 1, target != null,
+            app?.entry?.flattenToShortString(), label,
+            app != null && platform.isTextTarget(app.entry.packageName, app.uid),
+        )
+        return ObservedForeground(target, app, state).also { session.foreground = it }
     }
 
     @Synchronized
-    override fun isLive(sessionId: String): Boolean = asClient {
-        val session = active
-        session?.id == sessionId && platform.isLive(session.display, session.name)
+    override fun inspectForeground(sessionId: String): Bundle = reply {
+        foreground(requireSession(sessionId)).state.pack(this)
     }
 
     @Synchronized
@@ -218,14 +255,14 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             }
             val selected = ComponentName.unflattenFromString(component)
                 ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏应用无效。")
-            val remembered = session.appTasks[selected]
+            val remembered = session.appTasks[selected]?.id
             if (agentId != null && (!session.control.canSwitchApps || remembered == null)) {
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "未授权 Agent 切换至此应用。")
             }
             val app = resolveApp(selected)
             cancelTouch(session)
             val previousTask = platform.frontTask(session.displayId)
-            val task = try {
+            val (task, current) = try {
                 platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未切换到所选副屏应用。") {
                     val task = if (remembered != null &&
                         platform.hasTask(session.displayId, remembered, app.entry, app.target)
@@ -240,9 +277,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                         platform.launch(session.displayId, app.entry, app.target)
                     }
                     requireSecondaryDisplayUnlocked(context)
+                    val observed = foreground(session, OpenedTask(app, task)).state
                     // 新读取队列从所选任务开始，旧帧随原缓冲区释放。
                     session.display.surface = surface
-                    task
+                    task to observed
                 }
             } catch (error: Exception) {
                 if (error is OxSecondaryDisplayFailure && error.errorCode == OxSecondaryDisplayError.DEVICE_LOCKED) {
@@ -265,11 +303,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             }
             val previousSurface = session.surface
             session.surface = surface
-            session.app = app
-            session.appTasks[selected] = task
+            session.appTasks[selected] = OpenedTask(app, task)
             session.control = session.control.afterDisplayChange()
             previousSurface.release()
-            putBoolean("textInputAvailable", platform.isTextTarget(app.entry.packageName, app.uid))
+            current.pack(this)
         } finally {
             if (active?.surface !== surface) surface.release()
         }
@@ -418,7 +455,9 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         }
     }
 
-    override fun typeText(sessionId: String, agentId: String?, controlEpoch: Long, text: String): Bundle = reply {
+    override fun typeText(
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, text: String,
+    ): Bundle = reply {
         synchronized(this) {
             requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
         }
@@ -433,20 +472,27 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             synchronized(this) {
                 val session = requireSession(sessionId)
                 session.control.requireMatch(agentId, controlEpoch)
-                sendTextKey(session, key.keyCode, key.metaState, key.scanCode)
+                sendTextKey(session, foregroundEpoch, key.keyCode, key.metaState, key.scanCode)
             }
         }
     }
 
     @Synchronized
-    override fun pressKey(sessionId: String, agentId: String?, controlEpoch: Long, key: String): Bundle = reply {
+    override fun pressKey(
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, key: String,
+    ): Bundle = reply {
         val session = requireSession(sessionId)
         session.control.requireMatch(agentId, controlEpoch)
-        sendTextKey(session, requireSecondaryDisplayKey(key))
+        sendTextKey(session, foregroundEpoch, requireSecondaryDisplayKey(key))
     }
 
-    private fun sendTextKey(session: Session, keyCode: Int, metaState: Int = 0, scanCode: Int = 0) {
-        if (!platform.isTextTarget(session.app.entry.packageName, session.app.uid)) {
+    private fun sendTextKey(
+        session: Session, foregroundEpoch: Long, keyCode: Int, metaState: Int = 0, scanCode: Int = 0,
+    ) {
+        val current = foreground(session)
+        if (current.state.epoch != foregroundEpoch) throw secondaryDisplayForegroundChanged()
+        val app = current.app
+        if (app == null || !platform.isTextTarget(app.entry.packageName, app.uid)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
         }
         val down = SystemClock.uptimeMillis()
@@ -456,7 +502,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 KeyCharacterMap.VIRTUAL_KEYBOARD, scanCode, 0, InputDevice.SOURCE_KEYBOARD,
             )
             platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
-                platform.injectTextKey(session.displayId, session.app.uid, event)
+                platform.injectTextKey(session.displayId, app.uid, event)
             }
         }
     }

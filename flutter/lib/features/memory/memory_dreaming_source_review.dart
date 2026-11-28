@@ -22,6 +22,8 @@ class MemoryDreamingSourceReview extends StatefulWidget {
     this.libraryScoped = false,
     this.showVersion = true,
     this.onOpenMessage,
+    this.chatSource,
+    this.allowRevision = true,
   }) : super(
          key: ValueKey((
            record.agentId,
@@ -38,10 +40,15 @@ class MemoryDreamingSourceReview extends StatefulWidget {
   final OxMemoryVersion? history;
   final bool libraryScoped;
   final bool showVersion;
+  final bool allowRevision;
+  final OxDreamingChatSource? Function()? chatSource;
   final void Function(String agent, String session, String message)?
   onOpenMessage;
 
   OxMemoryVersion get _version => history ?? record.currentVersion;
+
+  OxDreamingChatSource? get _chatSource =>
+      chatSource?.call() ?? runtime?.dreamingChatSource(record.agentId);
 
   @override
   State<MemoryDreamingSourceReview> createState() =>
@@ -128,10 +135,7 @@ class _MemoryDreamingSourceReviewState
               : !note.history.contains(version))) {
         return null;
       }
-      final evidence = OxDreamingEvidence(
-        rows,
-        opened.runtime?.dreamingChatSource(owner),
-      );
+      final evidence = OxDreamingEvidence(rows, opened._chatSource);
       return _sourceReading(
         opened,
         ref,
@@ -297,10 +301,7 @@ class _MemoryDreamingSourceReviewState
     final owner = opened.record.agentId;
     final t = OxThemeScope.of(context);
     final rows = opened.providers.memoryStore.recordsOf(owner);
-    final evidence = OxDreamingEvidence(
-      rows,
-      opened.runtime?.dreamingChatSource(owner),
-    );
+    final evidence = OxDreamingEvidence(rows, opened._chatSource);
     final current = opened.history == null;
     final verified =
         current &&
@@ -373,7 +374,8 @@ class _MemoryDreamingSourceReviewState
                 );
               },
             ),
-        if (current &&
+        if (opened.allowRevision &&
+            current &&
             opened.record.isLongTerm &&
             !opened.record.sourceDeleted &&
             !verified)

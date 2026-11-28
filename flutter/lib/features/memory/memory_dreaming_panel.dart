@@ -121,6 +121,49 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     widget.onReadConversation?.call(record);
   }
 
+  void _openReviewedSource(
+    String owner,
+    OxDreamingSuggestion item,
+    OxDreamingSource ref, {
+    required bool confirmed,
+  }) {
+    if (widget.agent != owner) return;
+    _write(() {
+      final latest = _store.dreamingReview(owner);
+      final saved = (confirmed ? latest.confirmed : latest.pending)
+          .where(
+            (entry) =>
+                entry.digest == item.digest &&
+                entry.update == item.update &&
+                entry.sources.contains(ref),
+          )
+          .singleOrNull;
+      final rows = _store.recordsOf(owner);
+      final source = OxDreamingEvidence(
+        rows,
+        widget.chatSource?.call(owner),
+      ).sourceFor(ref, owner: owner);
+      if (saved == null ||
+          source == null ||
+          oxDreamingDigest(source.text) != item.digest) {
+        throw const OxMemoryStorageException('此来源已变化，请重新查看。');
+      }
+      if (ref.fromChat) {
+        final read = widget.onReadConversation;
+        if (read != null) {
+          read(ref.chatRecord(owner).copyWith(content: source.text));
+        } else {
+          widget.onOpenChat?.call(owner, source.session, source.turn);
+        }
+      } else {
+        final record = rows
+            .where((row) => row.id == ref.id && row.layer == ref.layer)
+            .singleOrNull;
+        if (record != null) widget.onOpenSource?.call(record);
+      }
+    });
+  }
+
   void _write(VoidCallback task) {
     if (!_active) return;
     _error = null;
@@ -214,22 +257,27 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final rows = _store.recordsOf(widget.agent);
+    final owner = widget.agent;
+    final providers = widget.providers;
+    final rows = _store.recordsOf(owner);
     final records = {for (final r in rows) (r.id, r.layer): r};
-    final evidence = OxDreamingEvidence(rows, widget.chatSource?.call(widget.agent));
+    final evidence = OxDreamingEvidence(rows, widget.chatSource?.call(owner));
     final phase = _review.phase;
     final open =
         phase == OxDreamingPhase.scanning || phase == OxDreamingPhase.reviewing;
     final pending = _review.pending.firstOrNull;
     final original = pending == null
         ? null
-        : evidence.verifiedText(pending, owner: widget.agent);
+        : evidence.verifiedText(pending, owner: owner);
 
-    Widget sources(OxDreamingSuggestion item) => Column(
+    Widget sources(
+      OxDreamingSuggestion item, {
+      bool confirmed = false,
+    }) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextButton(
-          onPressed: () => setState(
+          onPressed: () => _write(
             () => _sources = _sources == item.digest ? null : item.digest,
           ),
           child: Text(
@@ -241,9 +289,13 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             Builder(
               builder: (context) {
                 final ref = item.sources[i];
-                final source = evidence.sourceFor(ref, owner: widget.agent);
-                if (source == null || oxDreamingDigest(source.text) != item.digest) {
-                  return OxListTile(title: '来源 ${i + 1} 当前不可用', subtitle: ref.session);
+                final source = evidence.sourceFor(ref, owner: owner);
+                if (source == null ||
+                    oxDreamingDigest(source.text) != item.digest) {
+                  return OxListTile(
+                    title: '来源 ${i + 1} 当前不可用',
+                    subtitle: ref.session,
+                  );
                 }
                 if (ref.fromChat) {
                   final read = widget.onReadConversation;
@@ -255,14 +307,12 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                     showChevron: read != null || openChat != null,
                     onTap: read == null && openChat == null
                         ? null
-                        : () {
-                            if (!_active) return;
-                            if (read != null) {
-                              read(ref.chatRecord(widget.agent).copyWith(content: source.text));
-                            } else {
-                              openChat!(widget.agent, source.session, source.turn);
-                            }
-                          },
+                        : () => _openReviewedSource(
+                            owner,
+                            item,
+                            ref,
+                            confirmed: confirmed,
+                          ),
                   );
                 }
                 final r = records[(ref.id, ref.layer)];
@@ -272,9 +322,12 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                   showChevron: r != null && widget.onOpenSource != null,
                   onTap: r == null || widget.onOpenSource == null
                       ? null
-                      : () {
-                          if (_active) widget.onOpenSource!(r);
-                        },
+                      : () => _openReviewedSource(
+                          owner,
+                          item,
+                          ref,
+                          confirmed: confirmed,
+                        ),
                 );
               },
             ),
@@ -394,14 +447,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             Builder(
               builder: (context) {
                 final update = item.update;
+                final reviewed = OxDreamingUpdateReview.find(owner, item, rows);
                 final record = update == null
                     ? records[(item.recordId, OxMemoryLayer.l2)]
-                    : records.values
-                          .where((row) => item.appliedVersionOf(row) != null)
-                          .singleOrNull;
-                final version = record == null
-                    ? null
-                    : item.appliedVersionOf(record);
+                    : reviewed?.record;
                 return OxCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -412,10 +461,20 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                           style: t.typography.label,
                         ),
                       Text(
-                        version?.content ?? record?.content ?? '原记忆已移动或删除',
+                        reviewed?.applied.content ??
+                            record?.content ??
+                            (update == null ? '原记忆已移动或删除' : '原记忆或此版本当前不可用'),
                         style: t.typography.body,
                       ),
-                      sources(item),
+                      if (update != null &&
+                          record != null &&
+                          (record.version != update.version ||
+                              record.layer != update.layer))
+                        Text(
+                          '当前 · ${record.layer.key} · 第 ${record.version} 版',
+                          style: t.typography.bodyMuted,
+                        ),
+                      sources(item, confirmed: true),
                       if (item.canUndo(record))
                         OxButton(
                           label: '撤销此次保存',
@@ -429,7 +488,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                             widget.providers.notifyMemoryChanged();
                           }),
                         )
-                      else if (update != null && record != null)
+                      else if (reviewed != null)
                         OxButton(
                           label: '查看版本',
                           tone: OxButtonTone.secondary,
@@ -437,13 +496,19 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                             if (!_active) return;
                             MemoryDiffPage.showRecord(
                               context,
-                              widget.providers,
-                              record,
+                              providers,
+                              reviewed.record,
                               runtime: widget.runtime,
                               libraryAgentId: widget.libraryScoped
                                   ? widget.agent
                                   : null,
                               onOpenMessage: widget.onOpenChat,
+                              dreamingUpdate: item,
+                              active: () =>
+                                  _active &&
+                                  widget.agent == owner &&
+                                  identical(widget.providers, providers),
+                              chatSource: () => widget.chatSource?.call(owner),
                             );
                           },
                         )

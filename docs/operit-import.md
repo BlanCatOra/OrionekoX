@@ -141,6 +141,8 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 模型回复中的 `<plantodo>…</plantodo>` 独立块闭合后，聊天正文和「Markdown 预览」会显示「实施计划」卡片。卡片按 Markdown 展示标题、步骤和缩进的子步骤。标签尚未闭合、内容为空或含 XML 子标签时，继续按普通 Markdown 展示。用「复制全文」或预览中的「复制 Markdown 原文」可取得包含标签的消息文本。[Operit 计划正文格式](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_i18n.ts#L95-L98)
 
-计划卡片在本机阅读。原版 `<planask>` 问答按普通消息显示，可在输入框作答。需要开始实施时，先关闭「本会话使用计划提示」，再发送后续指令。
+当前 API 会话的最新回复在计划提示开启期间生成并结束后，对话正文的计划卡片显示「开始实施」。点击后选择「发送实施指令」，Ox 会关闭本会话的计划提示，并把卡片的完整 Markdown 正文作为实施指令发送。工具调用沿用会话审批设置，输入框的草稿、引用和待发送附件保留。服务商请求失败时，可在回复下方选择「重新发送」。
+
+Ox 通过 API 消息正文交接计划。Operit 原版通过工作区的 `.operit/planmode.md` 交接。原版 `<planask>` 问答在 Ox 中按普通消息显示，可在输入框作答。[Operit 实施入口](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/plugin/plan_mode_plugin.ts#L105-L156) · [原版计划文件路径](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_constants.ts#L16-L17)
 
 回调中的 `ToolPkg.ipc.on`、`off`、`call` 可调用同一次运行中注册的通道。`Icons.Name` 返回同名字符串。工具声明和执行按当前 Agent 的授权检查。 [Operit IPC 文档](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/03_runtime/registry.md#ipc)

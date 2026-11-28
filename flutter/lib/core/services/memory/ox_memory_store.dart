@@ -202,7 +202,12 @@ class OxMemoryStore {
     bool createOnly = false,
   }) {
     if (record.id.isEmpty || record.content.trim().isEmpty) return;
-    _writeRecord(record, replacing: replacing, createOnly: createOnly);
+    _beforeWrite();
+    _writeRecordFromSnapshot(
+      record,
+      replacing: replacing,
+      createOnly: createOnly,
+    );
   }
 
   /// 保存同一条笔记并应用常驻层预算。被撤出的笔记回到 L2。
@@ -214,18 +219,21 @@ class OxMemoryStore {
     if (record.id.isEmpty || record.content.trim().isEmpty) {
       throw const OxMemoryStorageException('请填写记忆内容。');
     }
-    return _writeRecord(
-      record, replacing: replacing, createOnly: createOnly, applyCoreBudget: true,
+    _beforeWrite();
+    return _writeRecordFromSnapshot(
+      record,
+      replacing: replacing,
+      createOnly: createOnly,
+      applyCoreBudget: true,
     );
   }
 
-  OxMemorySaveResult _writeRecord(
+  OxMemorySaveResult _writeRecordFromSnapshot(
     OxMemoryRecord record, {
     required OxMemoryRecord? replacing,
     required bool createOnly,
     bool applyCoreBudget = false,
   }) {
-    _beforeWrite();
     final records = List<OxMemoryRecord>.of(
       _byAgent[record.agentId] ?? const [],
     );
@@ -358,9 +366,20 @@ class OxMemoryStore {
     if (chosen == null || !opened.isLongTerm) {
       throw const OxMemoryStorageException('该历史版本当前不可恢复。');
     }
+    _beforeWrite();
+    _restoreVersion(opened, chosen);
+  }
+
+  OxMemorySaveResult _restoreVersion(
+    OxMemoryRecord opened,
+    OxMemoryVersion chosen,
+  ) {
+    if (opened.id.isEmpty || chosen.content.trim().isEmpty) {
+      throw const OxMemoryStorageException('请填写记忆内容。');
+    }
     final restoreProvenance =
         chosen.dreaming != null || opened.dreaming != null;
-    saveNote(
+    return _writeRecordFromSnapshot(
       opened.copyWith(
         content: chosen.content,
         sourceSession: restoreProvenance ? chosen.sourceSession : null,
@@ -374,6 +393,8 @@ class OxMemoryStore {
             : DateTime.now().toIso8601String(),
       ),
       replacing: opened,
+      createOnly: false,
+      applyCoreBudget: true,
     );
   }
 

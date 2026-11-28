@@ -299,6 +299,9 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     final key = '${_desktopKey(target)}/${page.bridge}';
     final session = activeSession;
     if (automatic && session._desktopSync != key) return 0;
+    if (session._parkedTerminalReplay != null) {
+      throw const OxHarnessException(OxChatRuntimeController._terminalReplayPendingMessage);
+    }
     if (!page.supportsSync) return 0;
     final received = _matchDesktopAttachments(target, config, page, key);
     if (page.nextAfter <= page.after && received.isEmpty) return 0;
@@ -445,7 +448,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     );
   }
 
-  bool _persistDesktopAttachmentRepairs() {
+  bool _persistDesktopChat() {
     try {
       _persistence?.saveCompactedChatSync(_chatState(clearReplay: true));
       _releaseCommittedReplies();
@@ -606,7 +609,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     }
     final saved = repairs.isEmpty
         ? _persistSafely()
-        : _persistDesktopAttachmentRepairs();
+        : _persistDesktopChat();
     if (!saved) {
       for (final (:match, :file) in repairs) {
         match.row.attachments.remove(file);

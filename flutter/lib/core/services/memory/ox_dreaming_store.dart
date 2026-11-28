@@ -17,6 +17,68 @@ final class OxDreamingSourceRevision {
       : original;
 }
 
+/// 确认时的版本、更新前的版本以及当前保存的记忆。
+final class OxDreamingUpdateReview {
+  const OxDreamingUpdateReview._(
+    this._receipt,
+    this.record,
+    this.applied,
+    this.previous,
+  );
+
+  final OxDreamingSuggestion _receipt;
+  final OxMemoryRecord record;
+  final OxMemoryVersion applied;
+  final OxMemoryVersion? previous;
+
+  static OxDreamingUpdateReview? find(
+    String owner,
+    OxDreamingSuggestion receipt,
+    Iterable<OxMemoryRecord> rows,
+  ) {
+    if (owner.isEmpty || receipt.update == null) return null;
+    OxDreamingUpdateReview? found;
+    for (final row in rows) {
+      if (row.agentId != owner) continue;
+      final applied = receipt.appliedVersionOf(row);
+      if (applied == null) continue;
+      if (found != null) return null;
+      found = OxDreamingUpdateReview._(
+        receipt,
+        row,
+        applied,
+        row.history
+            .where((version) => version.number == applied.number - 1)
+            .singleOrNull,
+      );
+    }
+    return found;
+  }
+
+  String? revertBlocker(OxDreamingEvidence evidence) {
+    final primary = _receipt.sources.first;
+    final edited = _receipt.editedText;
+    if (record.version != applied.number ||
+        record.layer != _receipt.update!.layer ||
+        record.sourceDeleted ||
+        applied.updatedAt.isEmpty ||
+        applied.updatedAt != _receipt.confirmedAt ||
+        applied.sourceSession != primary.session ||
+        applied.sourceTurnId != primary.turn ||
+        (edited == null
+            ? oxDreamingDigest(applied.content) != _receipt.digest
+            : applied.content != edited)) {
+      return '保存后记忆已更改，可查看版本和来源。';
+    }
+    final before = previous;
+    if (before == null) return '上一版当前不可用。';
+    if (!evidence.verifiesVersion(before, owner: record.agentId)) {
+      return '上一版的整理来源当前不可用。请核对来源。';
+    }
+    return null;
+  }
+}
+
 /// 整理进度、来源与已确认的记忆在同一 Markdown 快照中提交。
 extension OxDreamingStore on OxMemoryStore {
   OxDreamingReview dreamingReview(String agent) {
@@ -493,5 +555,44 @@ extension OxDreamingStore on OxMemoryStore {
       saved.next(confirmed: saved.confirmed.where((s) => s != item).toList()),
       rows: rows.where((r) => r != record).toList(),
     );
+  }
+
+  OxDreamingUpdateReview? reviewDreamingUpdate(
+    String owner,
+    OxDreamingSuggestion receipt,
+  ) {
+    dreamingReview(owner);
+    return _confirmedDreamingUpdate(owner, receipt);
+  }
+
+  OxDreamingUpdateReview? _confirmedDreamingUpdate(
+    String owner,
+    OxDreamingSuggestion receipt,
+  ) {
+    final saved = _dreaming[owner]?.confirmed
+        .where(
+          (item) =>
+              item.digest == receipt.digest && item.update == receipt.update,
+        )
+        .singleOrNull;
+    return saved == null
+        ? null
+        : OxDreamingUpdateReview.find(owner, saved, recordsOf(owner));
+  }
+
+  /// 将更新前的正文和来源保存为新版本，沿用当前记忆的归属与召回状态。
+  OxMemorySaveResult revertDreamingUpdate(
+    OxDreamingUpdateReview opened, {
+    OxDreamingChatSource? chatSource,
+  }) {
+    _beforeWrite();
+    final owner = opened.record.agentId;
+    final current = _confirmedDreamingUpdate(owner, opened._receipt);
+    OxMemoryStore._verifyOpenedRecord(current?.record, opened.record);
+    final blocker = current!.revertBlocker(
+      OxDreamingEvidence(recordsOf(owner), chatSource),
+    );
+    if (blocker != null) throw OxMemoryStorageException(blocker);
+    return _restoreVersion(current.record, current.previous!);
   }
 }

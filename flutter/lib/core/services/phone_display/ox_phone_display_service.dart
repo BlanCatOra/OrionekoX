@@ -61,6 +61,8 @@ class OxPhoneDisplaySession {
     this.openedApps = const [],
     this.agentCanSwitchApps = false,
     this.changing = false,
+    this.foregroundEpoch,
+    this.hasForegroundApp = true,
   });
 
   final String id;
@@ -76,6 +78,8 @@ class OxPhoneDisplaySession {
   final List<OxPhoneDisplayApp> openedApps;
   final bool agentCanSwitchApps;
   final bool changing;
+  final int? foregroundEpoch;
+  final bool hasForegroundApp;
 
   bool get landscape => width > height;
 
@@ -119,6 +123,8 @@ class OxPhoneDisplaySession {
         ),
         agentCanSwitchApps: value['agentCanSwitchApps'] == true,
         changing: value['changing'] == true,
+        foregroundEpoch: value['foregroundEpoch'] as int?,
+        hasForegroundApp: value['hasForegroundApp'] != false,
       );
     }
     throw const FormatException('副屏会话格式无效。');
@@ -266,9 +272,15 @@ class OxPhoneDisplayService {
     String sessionId, {
     String? agentId,
     int? controlEpoch,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<Uint8List>(
     'capture',
-    _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    _sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
   );
 
   Future<void> tap(
@@ -337,8 +349,14 @@ class OxPhoneDisplayService {
     required OxPhoneDisplayKey key,
     required int controlEpoch,
     String? agentId,
+    int? foregroundEpoch,
   }) => channel.invokeMethod<void>('pressKey', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(
+      sessionId,
+      agentId,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+    ),
     'key': key.name,
   });
 
@@ -347,12 +365,18 @@ class OxPhoneDisplayService {
     required String text,
     required int controlEpoch,
     String? agentId,
+    int? foregroundEpoch,
   }) {
     if (text.isEmpty || text.length > maxTextLength) {
       throw const FormatException('请输入文字，较长的内容可以分段发送。');
     }
     return channel.invokeMethod<void>('typeText', {
-      ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+      ..._sessionArguments(
+        sessionId,
+        agentId,
+        controlEpoch: controlEpoch,
+        foregroundEpoch: foregroundEpoch,
+      ),
       'text': text,
     });
   }
@@ -372,9 +396,11 @@ class OxPhoneDisplayService {
     String sessionId,
     String? agentId, {
     int? controlEpoch,
+    int? foregroundEpoch,
   }) => {
     'sessionId': sessionId,
     'agentId': ?agentId,
     'controlEpoch': ?controlEpoch,
+    'foregroundEpoch': ?foregroundEpoch,
   };
 }

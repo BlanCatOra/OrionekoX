@@ -2,8 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 part 'ox_operit_plan_session.dart';
@@ -30,13 +33,15 @@ class OxOperitPromptGrant {
 }
 
 /// 授权只属于本机的应用资料。没有授权时，聊天只检查文件是否存在。
-class OxOperitPromptGrants {
+class OxOperitPromptGrants extends ChangeNotifier {
   OxOperitPromptGrants(String statePath)
     : _file = File('$statePath.operit-prompt.sqlite3'),
       _packages = OxOperitPackageStore(statePath: statePath);
 
   final File _file;
   final OxOperitPackageStore _packages;
+
+  void _notifyChanged() => notifyListeners();
 
   static const _identity =
       'agent=? AND package_key=? AND installation=? AND digest=?';
@@ -142,6 +147,7 @@ class OxOperitPromptGrants {
       return;
     }
     final db = sqlite3.open(_file.path);
+    var changed = false;
     try {
       db.execute('PRAGMA busy_timeout=1000');
       db.execute('BEGIN IMMEDIATE');
@@ -177,10 +183,12 @@ class OxOperitPromptGrants {
           throw const FormatException('授权已更改，请查看当前选择后重试。');
         }
       }
+      changed = db.updatedRows != 0;
       db.execute('COMMIT');
     } finally {
       db.close(); // 未完成的写事务由 SQLite 回滚。
     }
+    if (changed) _notifyChanged();
   }
 
   static String _newToken() {

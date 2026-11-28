@@ -80,8 +80,8 @@ class OxEditorialMarkdown extends StatelessWidget {
   /// 打开 Markdown 文档时传递围栏在消息中的零基序号。
   final ValueChanged<int>? onOpenMarkdown;
 
-  /// 提供计划容器时，把完整的 Operit 计划正文交给容器展示。
-  final Widget Function(Widget body)? wrapPlanBlock;
+  /// 提供计划容器时，交付完整的 Operit 计划正文及其 Markdown 原文。
+  final Widget Function(Widget body, String markdown)? wrapPlanBlock;
 
   /// 从当前正文读取指定 Markdown 围栏。序号包含其他语言的围栏。
   static ({String text, bool closed})? markdownFenceAt(
@@ -181,13 +181,14 @@ class OxEditorialMarkdown extends StatelessWidget {
 
       final plan = planAt(i, line);
       if (plan != null) {
+        final markdown = lines.planBody(i, plan);
         final body = _parseBlocks(
-          lines.planBody(i, plan),
+          markdown,
           insidePlan: true,
           firstFenceOrdinal: fenceOrdinal,
         );
         fenceOrdinal += body.whereType<_MdCodeBlock>().length;
-        blocks.add(_MdPlanBlock(i, body));
+        blocks.add(_MdPlanBlock(i, body, markdown));
         i = plan.nextLine;
         continue;
       }
@@ -419,6 +420,7 @@ class OxEditorialMarkdown extends StatelessWidget {
           RepaintBoundary(
             child: wrapPlanBlock!(
               _buildBlocks(context, block.body, showCaret: false),
+              block.markdown,
             ),
           ),
           if (attachCaret)
@@ -1287,9 +1289,10 @@ class _MdDividerBlock extends _MdBlock {
 }
 
 class _MdPlanBlock extends _MdBlock {
-  const _MdPlanBlock(this.startLine, this.body);
+  const _MdPlanBlock(this.startLine, this.body, this.markdown);
   final int startLine;
   final List<_MdBlock> body;
+  final String markdown;
 }
 
 class _MdListItem {

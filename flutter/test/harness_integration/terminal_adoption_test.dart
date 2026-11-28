@@ -16,6 +16,19 @@ class _Binding extends AutomatedTestWidgetsFlutterBinding {
   bool get overrideHttpClient => false;
 }
 
+class _ConnectionPersistence extends OxPersistenceService {
+  _ConnectionPersistence(String path)
+    : super(filePath: path, vaultClient: SyntheticKeyedVault());
+
+  bool failChatWrite = false;
+
+  @override
+  void saveCompactedChatSync(Map<String, dynamic> chat) {
+    if (failChatWrite) throw const FileSystemException('Fixture write failed');
+    super.saveCompactedChatSync(chat);
+  }
+}
+
 bool opensslAvailable() {
   try {
     return Process.runSync('openssl', ['version']).exitCode == 0;
@@ -31,18 +44,18 @@ void main() {
   late HttpServer server;
   late OxAppProviders providers;
   late OxChatRuntimeController chat;
+  late _ConnectionPersistence persistence;
   late OxAgentSummary agent;
   late List<String> writes;
   late bool hasHostIdentity;
   late String hostKey;
+  Future<bool> Function(HttpRequest)? sourceRequest;
   Completer<void>? entered, release;
 
   Future<void> open() async {
+    persistence = _ConnectionPersistence('${dir.path}/state.json');
     providers = OxAppProviders(
-      persistence: OxPersistenceService(
-        filePath: '${dir.path}/state.json',
-        vaultClient: SyntheticKeyedVault(),
-      ),
+      persistence: persistence,
       harnessService: OxHarnessService.withRoot(dir),
     )..ensureBuiltinTools();
     await providers.restoreFromDiskAsync();
@@ -52,13 +65,44 @@ void main() {
     );
   }
 
+  Future<String> createHostIdentity() async {
+    final key = '${dir.path}/identity.pem';
+    final generated = await Process.run('openssl', [
+      'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', key,
+    ]);
+    expect(generated.exitCode, 0);
+    final public = await Process.run('openssl', ['rsa', '-in', key, '-modulus', '-noout']);
+    hostKey = (public.stdout as String).trim().split('=').last.toLowerCase();
+    return key;
+  }
+
+  Future<String> signed(String key, String message) async {
+    final process = await Process.start('openssl', ['dgst', '-sha256', '-sign', key]);
+    final result = process.stdout.expand((chunk) => chunk)
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    process.stdin.add(utf8.encode(message));
+    await process.stdin.close();
+    expect(await process.exitCode, 0);
+    return result;
+  }
+
+  Future<void> waitFor(String description, bool Function() condition) async {
+    final watch = Stopwatch()..start();
+    while (!condition() && watch.elapsed < const Duration(seconds: 5)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(condition(), isTrue, reason: description);
+  }
+
   setUp(() async {
     entered = release = null;
+    sourceRequest = null;
     hasHostIdentity = false;
     dir = await Directory.systemTemp.createTemp('ox_adopt_');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     writes = [];
     server.listen((req) async {
+      if (await sourceRequest?.call(req) == true) return;
       final response = req.response;
       response.headers.contentType = ContentType.json;
       if (req.method != 'GET') {
@@ -233,26 +277,43 @@ void main() {
     expect(writes, isEmpty);
   });
 
+  test('读取电脑身份期间替换同名会话，迟到结果不再打开旧设置', () async {
+    await createHostIdentity();
+    final preview = await chat.previewTerminalConversation(agent.id, bridge);
+    final owner = await chat.acceptTerminalConversation(agent.id, preview);
+    final target = chat.terminalReconnectTarget(owner)!;
+    expect(target.connectionChanged, isFalse);
+
+    hasHostIdentity = true;
+    final identityRead = Completer<void>(), finishIdentityRead = Completer<void>();
+    addTearDown(() {
+      if (!finishIdentityRead.isCompleted) finishIdentityRead.complete();
+    });
+    sourceRequest = (request) async {
+      if (request.uri.path == '/v1/sessions/$bridge' && !identityRead.isCompleted) {
+        identityRead.complete();
+        await finishIdentityRead.future;
+      }
+      return false;
+    };
+    final confirmation = chat.confirmTerminalConnection(target, call: OxHarnessCall());
+    final rejected = expectLater(
+      confirmation,
+      throwsA(isA<OxHarnessException>().having(
+        (error) => error.message, 'message', '所选连接已改变，请重新核验。',
+      )),
+    );
+    await identityRead.future.timeout(const Duration(seconds: 5));
+    chat.deleteSession(owner);
+    final replacement = await chat.previewTerminalConversation(agent.id, bridge);
+    expect(await chat.acceptTerminalConversation(agent.id, replacement), owner);
+    expect(chat.terminalReconnectTarget(owner), target);
+    finishIdentityRead.complete();
+    await rejected;
+  }, skip: !opensslAvailable());
+
   test('新地址核验原 Host 和项目后保留同一聊天，旧请求不会续发', () async {
-    final key = '${dir.path}/identity.pem';
-    final generated = await Process.run('openssl', [
-      'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', key,
-    ]);
-    expect(generated.exitCode, 0);
-    final public = await Process.run('openssl', ['rsa', '-in', key, '-modulus', '-noout']);
-    expect(public.exitCode, 0);
-    hostKey = (public.stdout as String).trim().split('=').last.toLowerCase();
-
-    Future<String> signed(String message) async {
-      final process = await Process.start('openssl', ['dgst', '-sha256', '-sign', key]);
-      final result = process.stdout.expand((chunk) => chunk)
-          .map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-      process.stdin.add(utf8.encode(message));
-      await process.stdin.close();
-      expect(await process.exitCode, 0);
-      return result;
-    }
-
+    final key = await createHostIdentity();
     final oldToken = 'oxdt_${'a' * 43}', newToken = 'oxdt_${'b' * 43}';
     agent = await providers.saveHarnessConnection(
       agent,
@@ -288,7 +349,7 @@ void main() {
       if (path == '/v1/host-identity') {
         final nonce = req.uri.queryParameters['nonce']!;
         final proof = sameHost
-            ? await signed('ox-host-continuity-v1:$nonce:$newToken:$endpoint')
+            ? await signed(key, 'ox-host-continuity-v1:$nonce:$newToken:$endpoint')
             : '0' * 512;
         response.write(jsonEncode({'ok': true, 'proof': proof}));
       } else if (path == '/v1/sessions/$bridge') {
@@ -402,4 +463,199 @@ void main() {
     });
     expect(chat.activeSessionId, owner);
   }, skip: !opensslAvailable());
+
+  for (final stopAfterRebind in [false, true]) {
+    test(
+      stopAfterRebind
+          ? '续收后停止使用新地址撤销原轮次，重启后保留中断'
+          : '核验失败和保存失败都保留原轮次，重新核验后续收正文和工具',
+      () async {
+        final key = await createHostIdentity();
+        hasHostIdentity = true;
+        final oldToken = 'oxdt_${'a' * 43}', newToken = 'oxdt_${'b' * 43}';
+        agent = await providers.saveHarnessConnection(
+          agent, agent.copyWith(harnessToken: oldToken),
+        );
+        final oldConfig = providers.resolveHarnessConfig(agent);
+        final preview = await chat.previewTerminalConversation(agent.id, bridge);
+        final owner = await chat.acceptTerminalConversation(agent.id, preview);
+        chat.switchSession(owner);
+
+        final turn = 'e' * 32;
+        final submissions = <String>[];
+        final sourceEnded = Completer<void>();
+        final destinationEntered = Completer<void>();
+        final destinationEnded = Completer<void>();
+        void unblock(Completer<void> signal) {
+          if (!signal.isCompleted) signal.complete();
+        }
+        addTearDown(() {
+          unblock(sourceEnded);
+          unblock(destinationEnded);
+        });
+
+        final initial = [
+          {'type': 'text', 'text': 'Existing part. '},
+          {'type': 'tool_call', 'name': 'read', 'id': 'read-1', 'arguments': '{}'},
+        ];
+        void event(HttpResponse response, int sequence, Map<String, Object> data) {
+          response.writeln(jsonEncode({
+            ...data, 'session_id': bridge, 'event_seq': sequence,
+          }));
+        }
+        void startTurn(HttpResponse response) {
+          response.bufferOutput = false;
+          response.headers.contentType =
+              ContentType('application', 'x-ndjson', charset: 'utf-8');
+          response.headers.set('x-ox-turn-id', turn);
+          for (final (i, item) in initial.indexed) {
+            event(response, i + 1, item);
+          }
+        }
+
+        sourceRequest = (req) async {
+          if (req.method == 'POST' && req.uri.path.endsWith('/turns')) {
+            final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+            submissions.add(body['text'] as String);
+            startTurn(req.response);
+            await req.response.flush();
+            await sourceEnded.future;
+          } else if (req.uri.path.endsWith('/turns/$turn')) {
+            req.response.statusCode = HttpStatus.unauthorized;
+          } else {
+            return false;
+          }
+          await req.response.close();
+          return true;
+        };
+
+        const question = 'Read the example.';
+        expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+        await waitFor('收到原始工具事件', () => chat.messages.lastOrNull?.toolChain.isNotEmpty == true);
+        final replyId = chat.messages.last.id;
+        final traceId = chat.messages.last.toolChain.single.id;
+        chat.saveDraft('A separate local draft.');
+        chat.flushDraftNow();
+        final source = chat.terminalReconnectTarget(owner)!;
+        expect(source.connectionChanged, isFalse);
+        await chat.confirmTerminalConnection(source, call: OxHarnessCall());
+        expect(chat.messages.last.deliveryState, 'streaming');
+        sourceEnded.complete();
+        await waitFor('原地址停挂', () => chat.messages.last.deliveryState == 'interrupted');
+        expect(chat.messages.last.text, 'Existing part. ');
+        expect(chat.messages.last.toolChain.single.id, traceId);
+        expect(await chat.sendMessageWithActiveConfig('Another question.'), isFalse);
+
+        final alias = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => alias.close(force: true));
+        final address = 'http://127.0.0.1:${alias.port}';
+        final routes = <String>[];
+        var validProof = stopAfterRebind;
+        alias.listen((request) async {
+          expect(request.headers.value(HttpHeaders.authorizationHeader), 'Bearer $newToken');
+          final response = request.response;
+          final path = request.uri.path;
+          routes.add('${request.method} $path');
+          if (path == '/v1/host-identity') {
+            final nonce = request.uri.queryParameters['nonce']!;
+            final proof = validProof
+                ? await signed(key, 'ox-host-continuity-v1:$nonce:$newToken:$address')
+                : '0' * 512;
+            response.write(jsonEncode({'ok': true, 'proof': proof}));
+          } else if (path == '/v1/sessions/$bridge') {
+            response.write(jsonEncode({
+              'ok': true,
+              'session': {
+                'session_id': bridge, 'native_session': 'pi-test-session',
+                'harness': 'pi', 'cwd': '/project', 'model': 'sample', 'agent': '',
+                'terminal_sync': true, 'continuity_public_key': hostKey,
+                'terminal_settings': {
+                  'ready': true, 'system_empty': true, 'default_cwd': true,
+                  'busy': true, 'transport': 'pi-json',
+                  'interactive_permissions': false, 'receipt': 'a' * 64,
+                },
+              },
+            }));
+          } else if (path == '/v1/sessions/$bridge/turns/$turn') {
+            if (request.method == 'GET') {
+              expect(request.uri.queryParameters['after'], '0');
+              startTurn(response);
+              await response.flush();
+              destinationEntered.complete();
+              await destinationEnded.future;
+              if (!stopAfterRebind) {
+                event(response, 3, {
+                  'type': 'tool_result', 'name': 'read', 'id': 'read-1',
+                  'content': 'fixture read',
+                });
+                event(response, 4, {
+                  'type': 'done', 'native_session': 'pi-test-session',
+                  'text': 'Existing part. Finished.',
+                });
+              }
+            }
+          } else {
+            response.statusCode = HttpStatus.notFound;
+          }
+          await response.close();
+        });
+
+        agent = await providers.saveHarnessConnection(
+          agent, agent.copyWith(harnessEndpoint: address, harnessToken: newToken),
+        );
+        final newConfig = providers.resolveHarnessConfig(agent);
+        final service = providers.harnessService;
+        Future<void> confirm() => chat.confirmTerminalConnection(
+          chat.terminalReconnectTarget(owner)!, call: OxHarnessCall(),
+        );
+        if (!stopAfterRebind) {
+          await expectLater(confirm(), throwsA(isA<OxHarnessException>()));
+          expect(routes, ['GET /v1/host-identity']);
+          validProof = true;
+          persistence.failChatWrite = true;
+          await expectLater(
+            confirm(),
+            throwsA(isA<OxHarnessException>().having(
+              (e) => e.message, 'message', '无法保存电脑连接，请重试。',
+            )),
+          );
+          expect((await service.sessions.read(owner, oldConfig)).pending?['replayTurn'], turn);
+          expect((await service.sessions.read(owner, newConfig)).pending, isNull);
+          expect(chat.desktopTarget, isNull);
+          expect(chat.messages.last.text, 'Existing part. ');
+          expect(destinationEntered.isCompleted, isFalse);
+          persistence.failChatWrite = false;
+        }
+
+        await confirm();
+        await destinationEntered.future.timeout(const Duration(seconds: 5));
+        expect(await chat.sendMessageWithActiveConfig('Stop duplicate input.'), isFalse);
+        final rebound = await service.sessions.read(owner, newConfig);
+        expect(rebound.pending?['replayTurn'], turn);
+        expect(rebound.continuationAfter, 1);
+        if (stopAfterRebind) {
+          chat.stopStream();
+          await waitFor('新地址收到停止请求', () => routes.contains('DELETE /v1/sessions/$bridge/turns/$turn'));
+        }
+        destinationEnded.complete();
+        final finalState = stopAfterRebind ? 'interrupted' : 'sent';
+        await waitFor('原回复达到终态', () => chat.messages.last.deliveryState == finalState);
+        expect(chat.messages.last.id, replyId);
+        expect(chat.messages.last.toolChain.single.id, traceId);
+        expect(chat.messages.last.toolChain.single.callId, 'read-1');
+        expect(chat.messages.last.text, stopAfterRebind ? 'Existing part. ' : 'Existing part. Finished.');
+        await providers.persistence!.flush(throwOnError: true);
+        chat.dispose();
+        providers.dispose();
+        await open();
+        expect(chat.activeSessionId, owner);
+        expect(chat.currentDraft, 'A separate local draft.');
+        expect(chat.messages.last.deliveryState, finalState);
+        expect(chat.messages.where((row) => row.isUser).map((row) => row.text), ['Terminal history', question]);
+        expect(routes.where((route) => route == 'GET /v1/sessions/$bridge/turns/$turn'), hasLength(1));
+        expect(submissions, [question]);
+      },
+      skip: !opensslAvailable(),
+    );
+  }
 }

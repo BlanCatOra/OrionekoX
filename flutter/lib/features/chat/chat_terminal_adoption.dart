@@ -173,27 +173,47 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     if (terminalReconnectTarget(target.owner) != target) {
       throw OxHarnessException('所选连接已改变，请重新核验。');
     }
-    if (_desktopSaving || _activeOperationToken != null || isCompacting || syncingNativeHistory) {
-      throw OxHarnessException('请在当前操作结束后核验电脑连接。');
-    }
     final session = sessions.firstWhere((row) => row.id == target.owner);
     final link = session._terminalLink!;
     final config = _terminalConfig(target.agent)!;
     final messages = _sessionMessages[target.owner];
     if (messages == null) throw OxHarnessException('本机未找到这条电脑会话的记录。');
-    bool current() => !_disposed &&
+    bool sourceCurrent() => !_disposed &&
+        sessions.contains(session) &&
         identical(session._terminalLink, link) &&
         identical(_sessionMessages[target.owner], messages) &&
         terminalReconnectTarget(target.owner) == target;
+    if (!target.connectionChanged) {
+      call.throwIfCancelled();
+      await _harnessService.rememberTerminalHost(config,
+        owner: target.owner, agentId: target.agent, call: call,
+      );
+      call.throwIfCancelled();
+      if (!sourceCurrent()) {
+        throw OxHarnessException('所选连接已改变，请重新核验。');
+      }
+      return;
+    }
+    if (_desktopSaving || _activeOperationToken != null || isCompacting || syncingNativeHistory) {
+      throw OxHarnessException('请在当前操作结束后核验电脑连接。');
+    }
+    final parked = session._parkedTerminalReplay;
+    final pendingReply = parked == null ? null : _savedReplayReply(parked);
+    final pendingUser = parked == null ? null : messages
+        .where((row) => row.isUser && row.id == parked.user)
+        .firstOrNull;
+    if (parked != null && (pendingReply == null || pendingUser == null)) {
+      throw OxHarnessException('本机保存的原轮次与电脑会话不匹配。');
+    }
+    bool current() => sourceCurrent() &&
+        identical(session._parkedTerminalReplay, parked) &&
+        (parked == null || identical(_savedReplayReply(parked), pendingReply));
+    OxHarnessReplay? resumed;
     _desktopSaving = true;
     try {
-      if (!target.connectionChanged) {
-        await _harnessService.rememberTerminalHost(config,
-          owner: target.owner, agentId: target.agent, call: call,
-        );
-        if (!current()) throw OxHarnessException('所选连接已改变，请重新核验。');
-        return;
-      }
+      if (session._terminalTurnDrain case final drain?) await drain;
+      call.throwIfCancelled();
+      if (!current()) throw OxHarnessException('所选连接已改变，请重新核验。');
       await _harnessService.reconnectTerminalSession(config,
         owner: target.owner,
         agentId: target.agent,
@@ -203,59 +223,85 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
         cwd: link.cwd,
         model: link.model,
         nativeAdopted: link.nativeAdopted,
-        completedRows: [
+        historyRows: [
+          if (pendingUser != null)
+            OxHarnessHistoryRow(id: pendingUser.id, role: 'user', content: pendingUser.text),
           for (final row in messages)
             if (!row.isUser && row.deliveryState == 'sent' && row.isModelHistory && row.text.trim().isNotEmpty)
               OxHarnessHistoryRow(id: row.id, role: 'assistant', content: row.text, turn: row.turnId, finalRow: true),
         ],
+        replay: parked,
         stillCurrent: current,
+        commit: (rebound) {
+          _commitTerminalConnection(session, link, target, messages,
+              rebound: rebound, pendingReply: pendingReply);
+          resumed = rebound;
+        },
         call: call,
       );
-      call.throwIfCancelled();
-      if (!current()) throw OxHarnessException('所选连接已改变，请重新核验。');
-
-      String desktopKey(String binding) => '${_desktopKey((
-        owner: session.id,
-        agent: link.agent,
-        binding: binding,
-        native: link.native,
-        endpoint: target.endpoint,
-        harness: link.harness,
-      ))}/${link.bridge}';
-      final oldKey = desktopKey(link.binding), newKey = desktopKey(target.binding);
-      final oldSync = session._desktopSync, oldReceipt = session._desktopReceipt;
-      final sources = {
-        for (final row in messages)
-          if (row._desktopSource case final source? when source.owner == session.id &&
-              source.binding == link.binding && source.bridge == link.bridge)
-            row: source,
-      };
-      session._terminalLink = link.reconnect(target.binding);
-      if (oldSync == oldKey) session._desktopSync = newKey;
-      if (oldReceipt == oldKey) session._desktopReceipt = newKey;
-      for (final entry in sources.entries) {
-        final source = entry.value;
-        entry.key._desktopSource = (
-          owner: source.owner,
-          binding: target.binding,
-          bridge: source.bridge,
-          digest: source.digest,
-        );
-      }
-      if (!_persistSafely()) {
-        session._terminalLink = link;
-        session._desktopSync = oldSync;
-        session._desktopReceipt = oldReceipt;
-        for (final entry in sources.entries) {
-          entry.key._desktopSource = entry.value;
-        }
-        throw OxHarnessException('无法保存电脑连接，请重试。');
-      }
-      _sessionErrors.remove(session.id);
     } finally {
       _desktopSaving = false;
+      if (resumed case final replay? when !call.isCancelled && !_disposed) {
+        _resumeSavedHarnessTurn(reconnected: replay);
+      }
       _notifySafely();
     }
+  }
+
+  void _commitTerminalConnection(
+    OxChatSessionMeta session,
+    _TerminalLink link,
+    OxTerminalReconnectTarget target,
+    List<OxChatMessage> messages, {
+    required OxHarnessReplay? rebound,
+    required OxChatMessage? pendingReply,
+  }) {
+    String desktopKey(String binding) => '${_desktopKey((
+      owner: session.id,
+      agent: link.agent,
+      binding: binding,
+      native: link.native,
+      endpoint: target.endpoint,
+      harness: link.harness,
+    ))}/${link.bridge}';
+    final oldKey = desktopKey(link.binding), newKey = desktopKey(target.binding);
+    final oldSync = session._desktopSync, oldReceipt = session._desktopReceipt;
+    final parked = session._parkedTerminalReplay;
+    final oldOrigin = pendingReply?.remoteOrigin;
+    final sources = {
+      for (final row in messages)
+        if (row._desktopSource case final source? when source.owner == session.id &&
+            source.binding == link.binding && source.bridge == link.bridge)
+          row: source,
+    };
+    session._terminalLink = link.reconnect(target.binding);
+    session._parkedTerminalReplay = rebound;
+    if (pendingReply != null) {
+      pendingReply.remoteOrigin = OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
+    }
+    if (oldSync == oldKey) session._desktopSync = newKey;
+    if (oldReceipt == oldKey) session._desktopReceipt = newKey;
+    for (final entry in sources.entries) {
+      final source = entry.value;
+      entry.key._desktopSource = (
+        owner: source.owner,
+        binding: target.binding,
+        bridge: source.bridge,
+        digest: source.digest,
+      );
+    }
+    if (!_persistDesktopChat()) {
+      session._terminalLink = link;
+      session._parkedTerminalReplay = parked;
+      if (pendingReply != null) pendingReply.remoteOrigin = oldOrigin!;
+      session._desktopSync = oldSync;
+      session._desktopReceipt = oldReceipt;
+      for (final entry in sources.entries) {
+        entry.key._desktopSource = entry.value;
+      }
+      throw OxHarnessException('无法保存电脑连接，请重试。');
+    }
+    _sessionErrors.remove(session.id);
   }
 
   Future<OxHarnessTerminalPreview> previewTerminalConversation(

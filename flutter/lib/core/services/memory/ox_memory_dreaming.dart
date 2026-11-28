@@ -300,13 +300,18 @@ class OxDreamingEvidence {
   }
 
   bool verifiesRecord(OxMemoryRecord record) {
-    final provenance = record.dreaming;
+    return record.dreaming == null ||
+        record.isLongTerm &&
+            verifiesVersion(record.currentVersion, owner: record.agentId);
+  }
+
+  bool verifiesVersion(OxMemoryVersion version, {required String owner}) {
+    final provenance = version.dreaming;
     if (provenance == null) return true;
     final primary = provenance.sources.firstOrNull;
-    return record.isLongTerm &&
-        primary?.session == record.sourceSession &&
-        primary?.turn == record.sourceTurnId &&
-        verifiedProvenance(provenance, owner: record.agentId) != null;
+    return primary?.session == version.sourceSession &&
+        primary?.turn == version.sourceTurnId &&
+        verifiedProvenance(provenance, owner: owner) != null;
   }
 
   bool _matches((String, String, String) key, String text) =>

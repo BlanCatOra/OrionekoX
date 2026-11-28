@@ -16,11 +16,14 @@ class OxOperitPromptReceipt {
     Iterable<OxOperitPromptHook> hooks,
     this.changes, {
     this.tools,
+    this.planModeFingerprint,
   }) : hooks = List.unmodifiable(hooks);
 
   final List<OxOperitPromptHook> hooks;
   final OxOperitPromptChanges changes;
   final OxOperitToolPromptChanges? tools;
+  final String? planModeFingerprint;
+  static final _fingerprint = RegExp(r'^[a-f0-9]{64}$');
 
   Map<String, Object> toJson() => {
     'hooks': [
@@ -38,6 +41,7 @@ class OxOperitPromptReceipt {
     'removed': changes.removed,
     'added': changes.added,
     'reordered': changes.reordered,
+    'planMode': ?planModeFingerprint,
     if (tools case final tools?)
       'tools': {
         'kept': tools.kept,
@@ -102,7 +106,12 @@ class OxOperitPromptReceipt {
           added: added,
           reordered: reordered,
         ),
-        tools: switch ((value as Map)['tools']) {
+        planModeFingerprint: switch ((value as Map)['planMode']) {
+          final String fingerprint when _fingerprint.hasMatch(fingerprint) =>
+            fingerprint,
+          _ => null,
+        },
+        tools: switch (value['tools']) {
           {
             'kept': final int kept,
             'rewritten': final int rewritten,

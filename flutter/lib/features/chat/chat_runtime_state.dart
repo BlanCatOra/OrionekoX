@@ -40,6 +40,7 @@ import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
@@ -55,6 +56,7 @@ part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
+part 'chat_plan_handoff.dart';
 part 'chat_api_attachments.dart';
 part 'chat_image_generation.dart';
 part 'chat_local_compaction.dart';
@@ -352,7 +354,7 @@ class _SseConversation {
   });
 
   final List<Map<String, dynamic>> messages;
-  final toolImages = <String, OxToolImage>{};
+  ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
   final OxTurnPromptBuilder? turnPrompt;
@@ -614,6 +616,8 @@ class OxChatSessionMeta {
   final String transcriptDigest;
   _ReplyFork? _fork;
   _TerminalLink? _terminalLink;
+  OxHarnessReplay? _parkedTerminalReplay;
+  Future<void>? _terminalTurnDrain;
   bool get usesDesktopSettings => OxHarnessTerminalPreview.isTerminalOwner(id);
   String get desktopHarness => _terminalLink?.harness ?? '';
   String get desktopModel => _terminalLink?.model ?? '';
@@ -635,6 +639,8 @@ class OxChatSessionMeta {
     if (transcriptDigest.isNotEmpty) 'transcriptDigest': transcriptDigest,
     if (_fork != null) 'replyFork': _fork!.toJson(),
     if (usesDesktopSettings && _terminalLink != null) 'terminalSession': _terminalLink!.toJson(),
+    if (_parkedTerminalReplay case final replay?)
+      'terminalReplay': replay.toJson(),
     if (_desktopSync.isNotEmpty) 'desktopSync': _desktopSync,
     if (_desktopReceipt.isNotEmpty) 'desktopReceipt': [_desktopReceipt, _desktopThrough],
     if (_nativeHistoryPrefix case final prefix?)
@@ -655,7 +661,13 @@ class OxChatSessionMeta {
           ? json['memoryBinding'] as String
           : '',
     ).._fork = _ReplyFork.read(json['replyFork']);
-    if (meta.usesDesktopSettings) meta._terminalLink = _TerminalLink.read(json['terminalSession']);
+    if (meta.usesDesktopSettings) {
+      meta._terminalLink = _TerminalLink.read(json['terminalSession']);
+      final replay = OxHarnessReplay.fromJson(json['terminalReplay']);
+      if (replay != null && meta._ownsTerminalReplay(replay)) {
+        meta._parkedTerminalReplay = replay;
+      }
+    }
     if (json['desktopSync'] case final String key) meta._desktopSync = key;
     if (json['desktopReceipt'] case [final String key, final int seq] when seq > 0) {
       meta._desktopReceipt = key;
@@ -668,10 +680,20 @@ class OxChatSessionMeta {
     }
     return meta;
   }
+
+  bool _ownsTerminalReplay(OxHarnessReplay replay) {
+    final link = _terminalLink;
+    return link != null &&
+        id == replay.owner &&
+        agentId == link.agent &&
+        link.agent == replay.agent &&
+        link.binding == replay.connection &&
+        link.bridge == replay.bridge;
+  }
 }
 
 enum OxChatInputSource {
-  chat, voice, workflow, desktopPet;
+  chat, voice, workflow, desktopPet, planImplementation;
 
   bool get isBackground => this == workflow || this == desktopPet;
 }
@@ -1230,9 +1252,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void Function(String agent)? onHumanTurnAccepted;
-  bool get hasSavedHarnessTurn => _harnessReplay != null;
+  bool get hasSavedHarnessTurn =>
+      _harnessReplay != null || _routableTerminalReplay != null;
   void resumeRetainedHarnessTurn() {
-    if (_activeOperationToken == null && hasSavedHarnessTurn) _resumeSavedHarnessTurn();
+    _resumeSavedHarnessTurn();
   }
   static const int maxDraftChars = 8000;
 
@@ -1520,8 +1543,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxChatMessage? get retryableFailedMessage {
     if (_activeOperationToken != null ||
         _activeCompactToken != null ||
-        currentDraft.trim().isNotEmpty ||
-        pendingAttachments.isNotEmpty) {
+        activeSession._parkedTerminalReplay != null) {
       return null;
     }
     final failure = _sessionErrors[activeSessionId];
@@ -1534,10 +1556,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         providers != null &&
         providers.agentUsesHarness(agent) &&
         failure!.attachmentOwner == (agent.id, providers.resolveHarnessConfig(agent).binding);
+    final hasDraft = currentDraft.trim().isNotEmpty || pendingAttachments.isNotEmpty;
     return messages
         .where((row) =>
             row.id == id &&
             row.isUser && row.imageGenerationRequest == null && row.inputSource != OxChatInputSource.desktopPet &&
+            (!hasDraft || row.inputSource == OxChatInputSource.planImplementation) &&
             (row.attachments.isEmpty ||
                 canRetryFiles && row.attachments.every((a) => a.hasLocalFile && a.sha256.isNotEmpty)) &&
             row.text.trim().isNotEmpty)
@@ -1597,6 +1621,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
           _sessionMessages[entry.key] = rows;
         }
+      }
+    }
+    for (final session in sessions) {
+      final replay = session._parkedTerminalReplay;
+      if (replay != null && _savedReplayReply(replay) == null) {
+        session._parkedTerminalReplay = null;
       }
     }
 
@@ -2937,6 +2967,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   String? inputBusyReason(String session) {
     if (hasPendingApproval(session)) return '此会话有待审批的工具调用。';
     if (_desktopSaving) return '正在保存电脑消息。';
+    if (sessions.any((row) => row.id == session && row._parkedTerminalReplay != null)) {
+      return _terminalReplayPendingMessage;
+    }
     if (isCompacting) return '正在压缩上下文。';
     if (_activeOperationToken != null ||
         phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) {
@@ -2991,6 +3024,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String prompt, {
     OxChatInputSource source = OxChatInputSource.chat,
     OxChatComposerTurn? composer,
+    OxChatPlanImplementation? planImplementation,
     OxChatMessage? retry,
     OxChatSessionMeta? target,
     OxChatTaskRef? backgroundTask,
@@ -3031,6 +3065,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
 
+    if (session._parkedTerminalReplay != null) {
+      _setSessionError(session.id, _terminalReplayPendingMessage);
+      _notifySafely();
+      return false;
+    }
     if (session.usesDesktopSettings && (_terminalTarget(session) == null ||
         inputSource.isBackground || activeSessionId != session.id)) {
       _setSessionError(session.id, '请通过接入时的 Agent 和 Host 在电脑会话中发送。');
@@ -3064,6 +3103,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     // Harness 分流必须在 Provider 校验之前：Harness 后端不需要本地
     // Provider，也不需要本地 model。
     if (providersState.agentUsesHarness(agent)) {
+      if (inputSource == OxChatInputSource.planImplementation) {
+        _setSessionError(session.id, '请在原 API 会话中发送实施指令。');
+        _notifySafely();
+        return false;
+      }
       if (inputSource == OxChatInputSource.desktopPet) {
         _setSessionError(session.id, '桌宠互动需要使用 API 服务商的 Agent。');
         _notifySafely();
@@ -3159,6 +3203,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     });
     return sendLiveSse(
       composer: composer,
+      planImplementation: planImplementation,
       consumePending: retry == null && pendingNow.isNotEmpty,
       supportsImages: provider.capabilitiesForModel(model).supportsVision,
       imageRecipient: provider,
@@ -3766,6 +3811,19 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (visible) notifyListeners();
     }
 
+    void failed(String message) {
+      if (!isCurrent()) return;
+      _failHarnessTurn(
+        originSessionId,
+        visible ? reply : prior!,
+        message,
+        reqToken,
+        attachmentOwner: (agentId, config.binding),
+        interrupted: prior != null && (_harnessReplay?.requestId != null ||
+            OxHarnessTerminalPreview.isTerminalOwner(originSessionId)),
+      );
+    }
+
     final startedContent = <String>{};
     void saveContainerProgress(String kind, String piece) {
       if (!config.usesManagedHost || _persistence == null || piece.isEmpty) return;
@@ -4091,16 +4149,16 @@ class OxChatRuntimeController extends ChangeNotifier {
         reply.nativeSession = native;
         changed();
       },
-      onError: (message) {
+      onError: failed,
+      onReplayDisconnected: (message) {
         if (!isCurrent()) return;
-        _failHarnessTurn(
-          originSessionId,
-          visible ? reply : prior!,
-          message,
-          reqToken,
-          attachmentOwner: (agentId, config.binding),
-          interrupted: prior != null && _harnessReplay?.requestId != null,
-        );
+        if (_parkTerminalReplay()) {
+          _clearHarnessTurn(reqToken);
+          _dirtyHarnessTerminal = !_persistSafely();
+          _notifySafely();
+        } else {
+          failed(message);
+        }
       },
       onDone: (text, native) {
         if (!isCurrent()) return;
@@ -4171,6 +4229,28 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   static const _reboundHarnessMessage =
       '会话的 Agent 或桥接连接已更改，原轮次的结果未确认。';
+  static const _terminalReplayPendingMessage =
+      '原电脑回复待续收。请在「设备 → 远程会话」核验电脑连接。';
+
+  bool _parkTerminalReplay() {
+    final replay = _harnessReplay;
+    if (replay == null) return false;
+    final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
+    final reply = _savedReplayReply(replay);
+    if (session == null || reply == null || !session._ownsTerminalReplay(replay) ||
+        reply.backend != session.desktopHarness ||
+        (reply.nativeSession.isNotEmpty && reply.nativeSession != session._terminalLink?.native)) {
+      return false;
+    }
+    session._parkedTerminalReplay = replay;
+    session._terminalTurnDrain = _activeHarnessCall?.done;
+    reply.deliveryState = 'interrupted';
+    reply.harnessError = _terminalReplayPendingMessage;
+    _closeHarnessApproval(reply, null);
+    reply._closePendingToolResults();
+    _setSessionError(replay.owner, _terminalReplayPendingMessage);
+    return true;
+  }
 
   void _interruptReboundHarnessTurn(String owner) {
     _activeHarnessCall?.detach();
@@ -4180,12 +4260,14 @@ class OxChatRuntimeController extends ChangeNotifier {
       _forgetReplay();
       return;
     }
-    const reason = _reboundHarnessMessage;
-    reply.deliveryState = 'interrupted';
-    reply.harnessError = reason;
-    reply._closePendingToolResults();
-    _setSessionError(owner, reason);
-    _forgetReplay(invalidate: true);
+    if (!_parkTerminalReplay()) {
+      const reason = _reboundHarnessMessage;
+      reply.deliveryState = 'interrupted';
+      reply.harnessError = reason;
+      reply._closePendingToolResults();
+      _setSessionError(owner, reason);
+      _forgetReplay(invalidate: true);
+    }
     _clearHarnessTurn(token);
     _dirtyHarnessTerminal = !_persistSafely();
     _notifySafely();
@@ -4223,31 +4305,57 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  void _resumeSavedHarnessTurn() {
-    final replay = _harnessReplay;
-    if (replay == null) return;
+  OxChatMessage? _savedReplayReply(OxHarnessReplay replay) {
     final rows = _sessionMessages[replay.owner];
     if (rows == null ||
         rows.length < 2 ||
         rows.last.isUser ||
+        !const {'streaming', 'interrupted'}.contains(rows.last.deliveryState) ||
         rows.last.id != replay.reply ||
         rows.last.turnId != replay.user ||
-        rows.lastIndexWhere((m) => m.isUser) < 0 ||
-        rows.lastWhere((m) => m.isUser).id != replay.user) {
-      _forgetReplay();
+        rows.reversed.where((m) => m.isUser).firstOrNull?.id != replay.user) {
+      return null;
+    }
+    return rows.last;
+  }
+
+  OxHarnessReplay? get _routableTerminalReplay {
+    for (final session in sessions) {
+      final replay = session._parkedTerminalReplay;
+      if (replay != null && _matchesReplayOwner(replay)) return replay;
+    }
+    return null;
+  }
+
+  void _resumeSavedHarnessTurn({OxHarnessReplay? reconnected}) {
+    if (_activeOperationToken != null || isCompacting || _desktopSaving) return;
+    final replay = reconnected ?? _harnessReplay ?? _routableTerminalReplay;
+    if (replay == null) return;
+    final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
+    if (reconnected != null && !identical(session?._parkedTerminalReplay, replay)) {
+      return;
+    }
+    final prior = _savedReplayReply(replay);
+    if (session == null || prior == null) {
+      if (identical(session?._parkedTerminalReplay, replay)) {
+        session!._parkedTerminalReplay = null;
+      }
+      if (identical(_harnessReplay, replay)) _forgetReplay();
       _persistSafely();
       return;
     }
-    final prior = rows.last;
     final providers = _appProviders;
     final agent = providers?.activeAgentById(replay.agent);
     final config = agent == null ? null : providers!.resolveHarnessConfig(agent);
     if (config == null ||
         !_matchesReplayOwner(replay) ||
         prior.backend != config.harness) {
-      prior.deliveryState = 'interrupted';
-      prior.harnessError = _reboundHarnessMessage;
-      _setSessionError(replay.owner, _reboundHarnessMessage);
+      if (!identical(_harnessReplay, replay)) return;
+      if (!_parkTerminalReplay()) {
+        prior.deliveryState = 'interrupted';
+        prior.harnessError = _reboundHarnessMessage;
+        _setSessionError(replay.owner, _reboundHarnessMessage);
+      }
       _forgetReplay();
       _persistSafely();
       return;
@@ -4258,15 +4366,21 @@ class OxChatRuntimeController extends ChangeNotifier {
       isUser: false,
       text: '',
       turnId: prior.turnId,
+      inputSource: prior.inputSource,
       backend: prior.backend,
       remoteOrigin: prior.remoteOrigin,
+      nativeSession: prior.nativeSession,
       model: prior.model,
       characterBookSources: prior.characterBookSources,
       timestampLabel: prior.timestampLabel,
       createdAtMs: prior.createdAtMs,
       deliveryState: 'streaming',
     );
+    session._parkedTerminalReplay = null;
+    session._terminalTurnDrain = null;
     prior.deliveryState = 'streaming';
+    prior.harnessError = '';
+    _sessionErrors.remove(replay.owner);
     _trackReplay(replay, config);
     final token = ++_streamTokenCounter;
     _activeOperationToken = Object();
@@ -4533,6 +4647,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (activeSession.usesDesktopSettings && _terminalTarget(activeSession) == null) {
       return '请恢复接入电脑会话时的 Agent 和 Host 配置。';
     }
+    if (activeSession._parkedTerminalReplay != null) return _terminalReplayPendingMessage;
     // 发送进行中不允许压缩（含准备阶段）。
     if (_desktopSaving) return '正在保存电脑消息，请稍后压缩';
     if (_activeOperationToken != null) return '本轮仍在进行，请等待结束或先停止';
@@ -4753,6 +4868,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 发起真实 SSE 流式请求，晚回或切会话后的增量按原 sessionId 归档。
   Future<bool> sendLiveSse({
     OxChatComposerTurn? composer,
+    OxChatPlanImplementation? planImplementation,
     OxChatInputSource inputSource = OxChatInputSource.chat,
     OxChatSessionMeta? target,
     OxChatTaskRef? workflow,
@@ -4895,6 +5011,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     } else {
       initialMessages = [for (final row in rows) _apiMessage(row, '', const [])];
     }
+    if (planImplementation != null && !planImplementation.isCurrent(this)) {
+      _setSessionError(originSessionId, '会话或计划已更改，请重新确认。');
+      _releaseOperation(operation);
+      _notifySafely();
+      return false;
+    }
     if (voiceCurrent?.call() == false) {
       _releaseOperation(operation);
       _notifySafely();
@@ -4957,8 +5079,26 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     // 聊天记录和本次消费的引用一并落盘。
-    if (!_commitComposer(consumePending ? null : composer)) {
-      if (composer != null) {
+    String? planError;
+    var persistedPlanTurn = false;
+    bool commitTurn() {
+      if (planImplementation == null) {
+        return _commitComposer(consumePending ? null : composer);
+      }
+      try {
+        return planImplementation._plan.disableForImplementation(
+          () => persistedPlanTurn = _persistSafely(),
+        );
+      } on FormatException catch (error) {
+        planError = error.message;
+      } on Exception {
+        planError = '无法关闭计划提示，实施指令未发送。';
+      }
+      return false;
+    }
+
+    if (!commitTurn()) {
+      if (composer != null || planImplementation != null) {
         list.remove(reply);
         list.remove(userMsg);
         if (draftAtSend != null) _drafts.putIfAbsent(originSessionId, () => draftAtSend);
@@ -4969,10 +5109,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         operation: operation,
         reqToken: reqToken,
         reply: reply,
-        message: '本地存储暂时不可写，本轮未发送。存储恢复后可直接重发。',
+        message: planError ?? '本地存储暂时不可写，本轮未发送。存储恢复后可直接重发。',
         sessionId: originSessionId,
         restoreAttachments: userAttachments,
       );
+      if (persistedPlanTurn) _persistSafely();
       return false;
     }
     if (!consumePending) composer?.onAccepted();
@@ -5237,7 +5378,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           );
           return;
         }
-        final promptSource = depth == 0 ? conversation.inputSource.name : 'tool';
+        final inputSource = conversation.inputSource;
+        final promptSource = depth == 0
+            ? (inputSource == OxChatInputSource.planImplementation ? 'chat' : inputSource.name)
+            : 'tool';
         final pipeline = conversation.inputSource.isBackground || agent == null
             ? null : providers?.operitPromptPipeline;
         final authorization = agent == null
@@ -5339,9 +5483,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         final outgoing = adjusted?.messages ?? originalMessages;
-        final observed = conversation.toolImages.entries.singleOrNull;
+        final observed = conversation.toolFrame;
         final frame = observed != null && outgoing.any((message) =>
-          message['role'] == 'tool' && message['tool_call_id'] == observed.key,
+          message['role'] == 'tool' && message['tool_call_id'] == observed.callId,
         ) ? observed : null;
         final firstInteractive =
             depth == 0 && !conversation.inputSource.isBackground;
@@ -5362,8 +5506,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             ...outgoing,
             {
               'role': 'user',
-              'content': '手机副屏画面，来自工具调用 ${frame.key}。',
-              'images': [{'mime': frame.value.mime, 'data': base64Encode(frame.value.bytes)}],
+              'content': '手机副屏画面，来自工具调用 ${frame.callId}。',
+              'images': [{'mime': frame.image.mime, 'data': base64Encode(frame.image.bytes)}],
             },
           ],
           tools: outgoingTools,
@@ -5421,7 +5565,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               ? null
               : () async {
                   if (frame != null) {
-                    final allowed = await frame.value.stillAuthorized().timeout(
+                    final allowed = await frame.image.stillAuthorized().timeout(
                       const Duration(seconds: 3), onTimeout: () => false,
                     );
                     final current = providers?.activeAgentById(toolContext.agentId);
@@ -5731,11 +5875,11 @@ class OxChatRuntimeController extends ChangeNotifier {
             },
         ],
       });
+      conversation.toolFrame = null;
       for (final r in roundResults) {
-        if (r.image case final image?) {
-          conversation.toolImages
-            ..clear()
-            ..[r.callId] = image;
+        if (r.toolName == OxPhoneDisplayTools.spec.name) {
+          final image = r.image;
+          conversation.toolFrame = image == null ? null : (callId: r.callId, image: image);
         }
         messages.add(<String, dynamic>{
           'role': 'tool',
@@ -6431,6 +6575,11 @@ class OxChatRuntimeController extends ChangeNotifier {
   void stopStream() => _stopStream();
 
   void _stopStream({OxChatMessage? onlyReply}) {
+    final discardingParkedReplay = onlyReply == null && streamingSessionId == null &&
+        activeSession._parkedTerminalReplay != null;
+    if (discardingParkedReplay) {
+      _discardParkedTerminalReplay(activeSession);
+    }
     final streamReply =
         onlyReply == null || identical(_streamingTarget, onlyReply)
         ? _streamingTarget
@@ -6445,7 +6594,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _cancelContainerReplySave();
     streamReply?._endRequest();
-    final wasReplay = _harnessReplay != null;
+    final wasReplay = _harnessReplay != null || discardingParkedReplay;
     _forgetReplay(invalidate: true);
     _streamTimer?.cancel();
     final harnessCall = _activeHarnessCall;
@@ -6733,6 +6882,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void editMessage(String msgId, String newText) {
+    final live = _liveWatchReplay;
+    final replay = live?.owner == activeSessionId ? live : activeSession._parkedTerminalReplay;
+    if (replay != null &&
+        activeSession.usesDesktopSettings &&
+        (replay.user == msgId || replay.reply == msgId)) {
+      return;
+    }
     final idx = messages.indexWhere((m) => m.id == msgId);
     if (idx == -1 || newText.trim().isEmpty || messages[idx].imageGenerationRequest != null) return;
     if (messages[idx].isCardGreeting && messages[idx].text != newText.trim()) {
@@ -6957,6 +7113,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _stopDeletedTurn(Set<String> ids) {
+    final parked = activeSession._parkedTerminalReplay;
+    if (parked != null && (ids.contains(parked.user) || ids.contains(parked.reply))) {
+      _discardParkedTerminalReplay(activeSession);
+    }
     final imageReply = _streamingTarget;
     if (_activeImageGeneration != null &&
         streamingSessionId == activeSessionId &&
@@ -6971,6 +7131,18 @@ class OxChatRuntimeController extends ChangeNotifier {
         (ids.contains(replay.user) || ids.contains(replay.reply))) {
       stopStream();
     }
+  }
+
+  void _discardParkedTerminalReplay(OxChatSessionMeta session) {
+    final replay = session._parkedTerminalReplay;
+    if (replay == null) return;
+    session._parkedTerminalReplay = null;
+    _forgetFinishedWatch((replay.owner, replay.reply));
+    if (_savedReplayReply(replay) case final reply?) {
+      reply.harnessError = '';
+      _markInFlightToolsCancelled(reply);
+    }
+    _sessionErrors.remove(session.id);
   }
 
   void deleteMessage(String msgId) {

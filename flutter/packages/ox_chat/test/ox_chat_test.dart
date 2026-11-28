@@ -142,7 +142,7 @@ class SampleCard {
 
   group('OxEditorialMarkdown & 组件', () {
     testWidgets('计划块保留正文与代码围栏，错误标签回到 Markdown', (tester) async {
-      Widget plan(Widget body) =>
+      Widget plan(Widget body, String markdown) =>
           KeyedSubtree(key: const ValueKey('rendered-plan'), child: body);
       int? openedFence;
       Future<void> render(String text) => tester.pumpWidget(

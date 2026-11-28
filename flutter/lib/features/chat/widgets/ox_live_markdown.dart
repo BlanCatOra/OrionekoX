@@ -418,7 +418,7 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                               streaming: generating,
                               theme: buildOxReplyMarkdownTheme(t),
                               wrapPlanBlock: widget.showPlanBlocks
-                                  ? OxPlanBlock.new
+                                  ? (body, _) => OxPlanBlock(body)
                                   : null,
                               canOpenLink: widget.canOpenLink,
                               onTapLink: onTapLink == null

@@ -151,12 +151,15 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
 
     fun frontTask(displayId: Int): Int? = displayTasks(displayId).firstOrNull()?.taskId
 
+    fun frontVisibleTask(displayId: Int): ActivityManager.RunningTaskInfo? =
+        displayTasks(displayId).firstOrNull { it.isVisible && it.isRunning && it.topActivity != null }
+
     fun hasTask(displayId: Int, taskId: Int, component: ComponentName, target: ComponentName) =
         displayTasks(displayId).any { it.taskId == taskId && it.matches(component, target) }
 
     fun revealTask(displayId: Int, taskId: Int) {
         val tasks = displayTasks(displayId)
-        if (tasks.firstOrNull()?.taskId == taskId) return
+        if (tasks.firstOrNull { it.isVisible && it.topActivity != null }?.taskId == taskId) return
         val move = moveTaskToFront
         if (move == null || !switchAppAvailable || tasks.none { it.taskId == taskId }) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "此副屏任务当前不可用。")
@@ -175,7 +178,7 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
     ): Int {
         val deadline = SystemClock.uptimeMillis() + 1000
         do {
-            val front = displayTasks(displayId).firstOrNull()
+            val front = frontVisibleTask(displayId)
             if (front != null && front.topActivity != null && matches(front)) return front.taskId
             SystemClock.sleep(40)
         } while (SystemClock.uptimeMillis() < deadline)

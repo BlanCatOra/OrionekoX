@@ -289,15 +289,170 @@ void main() {
       );
     }
 
-    store.restoreVersion(note(), 2);
+    final older = store.reviewDreamingUpdate('a', confirmed.first)!;
+    expect(older.applied, second.currentVersion);
+    expect(older.record.currentVersion, third.currentVersion);
+    expect(older.previous, original.currentVersion);
+    expect(
+      () => store.revertDreamingUpdate(older),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(store.reviewDreamingUpdate('b', confirmed.last), isNull);
+
+    final latest = store.reviewDreamingUpdate('a', confirmed.last)!;
+    expect(latest.previous, second.currentVersion);
+    final previousSource = second.dreaming!.sources.first;
+    final peer = open();
+    addTearDown(peer.dispose);
+    final evidence = peer
+        .recordsForLink(
+          'a',
+          id: previousSource.id,
+          layer: previousSource.layer.key,
+        )
+        .single;
+    final paused = peer.setRecallPaused(evidence, paused: true);
+    expect(
+      () => store.revertDreamingUpdate(latest),
+      throwsA(
+        isA<OxMemoryStorageException>().having(
+          (error) => error.message,
+          'message',
+          '上一版的整理来源当前不可用。请核对来源。',
+        ),
+      ),
+    );
+    expect(note().currentVersion, third.currentVersion);
+    peer.setRecallPaused(paused, paused: false);
+
+    store.setRecallPaused(note(), paused: true);
+    expect(
+      () => store.revertDreamingUpdate(latest),
+      throwsA(isA<OxMemoryEditConflict>()),
+    );
+    final reopened = store.reviewDreamingUpdate('a', confirmed.last)!;
+    final reverted = store.revertDreamingUpdate(reopened).saved;
+    expect(reverted.id, original.id);
+    expect(reverted.agentId, original.agentId);
+    expect(reverted.version, 4);
+    expect(reverted.history.last, third.currentVersion);
+    expect(reverted.recallPaused, true);
+    expect(reverted.effectiveSection, original.effectiveSection);
     expect(note().dreaming, second.dreaming);
     expect(note().sourceSession, second.sourceSession);
+    expect(note().sourceTurnId, second.sourceTurnId);
+    expect(
+      OxDreamingEvidence(store.recordsOf('a'), null).verifiesRecord(note()),
+      isTrue,
+    );
+    expect(store.dreamingReview('a').confirmed, hasLength(2));
+    restart();
+    expect(note().toJson(), reverted.toJson());
+    final resultAfterRestart = store.reviewDreamingUpdate('a', confirmed.last)!;
+    expect(resultAfterRestart.applied, third.currentVersion);
+    expect(resultAfterRestart.record.version, 4);
+    expect(
+      () => store.revertDreamingUpdate(resultAfterRestart),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
     store.restoreVersion(note(), 1);
     expect(note().content, original.content);
     expect(note().sourceSession, original.sourceSession);
     expect(note().sourceTurnId, original.sourceTurnId);
     expect(note().dreaming, isNull);
     expect(note().history.map((version) => version.number), [1, 2, 3, 4]);
+  });
+
+  test('回退保留常驻笔记和手动来源，并重新应用常驻预算', () async {
+    final original = OxMemoryRecord(
+      id: 'catalog',
+      agentId: 'a',
+      layer: OxMemoryLayer.l3,
+      content: '目录' * 500,
+      sourceSession: '手动登记',
+      recallPaused: true,
+    );
+    store.saveNote(original);
+    repeat('a', '更新目录登记时间。');
+    final review = await scan('a');
+    final updated = store
+        .decideDreaming(
+          'a',
+          review,
+          review.pending.single.digest,
+          accept: true,
+          replacing: original,
+        )!
+        .saved;
+    expect(updated.recallPaused, isTrue);
+    final later = OxMemoryRecord(
+      id: 'reading',
+      agentId: 'a',
+      layer: OxMemoryLayer.l3,
+      content: '阅读 ' * 750,
+    );
+    store.saveNote(later);
+
+    final confirmed = store.dreamingReview('a').confirmed.single;
+    final opened = store.reviewDreamingUpdate('a', confirmed)!;
+    final result = store.revertDreamingUpdate(opened);
+    final restored = result.saved;
+    expect(restored.id, original.id);
+    expect(restored.layer, OxMemoryLayer.l3);
+    expect(restored.recallPaused, isTrue);
+    expect(restored.version, 3);
+    expect(restored.content, original.content);
+    expect(restored.sourceSession, original.sourceSession);
+    expect(restored.dreaming, isNull);
+    expect(restored.history, [original.currentVersion, updated.currentVersion]);
+    final moved = result.movedToLongTerm.single;
+    expect(moved.id, later.id);
+    expect(moved.layer, OxMemoryLayer.l2);
+    expect(moved.content, later.content);
+    expect(store.search('a', '阅读').single.layer, 'L2');
+  });
+
+  test('已移动的更新可回查历史，已删除的更新不能关联其他 Agent', () async {
+    record('a', 'target', '原始笔记', layer: OxMemoryLayer.l2);
+    final original = store
+        .recordsForLink('a', id: 'target', layer: 'L2')
+        .single;
+    repeat('a', '整理后的笔记');
+    final review = await scan('a');
+    final updated = store
+        .decideDreaming(
+          'a',
+          review,
+          review.pending.single.digest,
+          accept: true,
+          replacing: original,
+        )!
+        .saved;
+    final confirmed = store.dreamingReview('a').confirmed.single;
+    final opened = store.reviewDreamingUpdate('a', confirmed)!;
+    store.rebuildFromMarkdown('b', store.exportMarkdown('a'));
+
+    final moved = store
+        .saveNote(updated.copyWith(layer: OxMemoryLayer.l3), replacing: updated)
+        .saved;
+    expect(
+      () => store.revertDreamingUpdate(opened),
+      throwsA(isA<OxMemoryEditConflict>()),
+    );
+    final movedReview = store.reviewDreamingUpdate('a', confirmed)!;
+    expect(movedReview.record.layer, OxMemoryLayer.l3);
+    expect(movedReview.previous, original.currentVersion);
+    expect(
+      () => store.revertDreamingUpdate(movedReview),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+
+    store.remove('a', moved.id, moved.layer, opened: moved);
+    expect(store.reviewDreamingUpdate('a', confirmed), isNull);
+    expect(
+      store.recordsForLink('b', id: 'target', layer: 'L2').single.content,
+      updated.content,
+    );
   });
 
   test('并发修改、移动和删除目标时保留候选和当前记忆', () async {

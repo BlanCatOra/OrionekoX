@@ -321,6 +321,9 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     required OxHarnessCall call,
   }) async {
     call.throwIfCancelled();
+    if (activeSession._parkedTerminalReplay != null) {
+      throw const OxHarnessException(OxChatRuntimeController._terminalReplayPendingMessage);
+    }
     if (syncingNativeHistory ||
         _activeOperationToken != null ||
         isCompacting ||

@@ -710,6 +710,21 @@ class OxHarnessReplay {
   final OxPromptProfileReceipt? promptProfile;
   int seen;
 
+  /// 保留远端轮次和本机位置，更新已核验的连接指纹。
+  OxHarnessReplay rebind(String connection) => OxHarnessReplay(
+    owner: owner,
+    agent: agent,
+    user: user,
+    reply: reply,
+    bridge: bridge,
+    turn: turn,
+    requestId: requestId,
+    attempt: attempt,
+    connection: connection,
+    seen: seen,
+    promptProfile: promptProfile,
+  );
+
   Map<String, dynamic> toJson() => {
     'owner': owner,
     'agent': agent,
@@ -804,7 +819,7 @@ typedef OxHarnessAttachmentProgress = ({
 
 /// 一轮 Harness 请求的回调。
 ///
-/// 回调按事件到达顺序同步触发；[onDone] 与 [onError] 至多触发一个。
+/// 回调按事件到达顺序同步触发，每轮至多触发一个终态回调。
 class OxHarnessTurnCallbacks {
   const OxHarnessTurnCallbacks({
     required this.onError,
@@ -813,6 +828,7 @@ class OxHarnessTurnCallbacks {
     this.onEvent,
     this.onStatus,
     this.onReconnectingChanged,
+    this.onReplayDisconnected,
     this.onSubmissionChanged,
     this.onReplayConfirmed,
     this.onSequence,
@@ -858,6 +874,9 @@ class OxHarnessTurnCallbacks {
 
   /// 远端事件流断开或成功续接。
   final void Function(bool reconnecting)? onReconnectingChanged;
+
+  /// 传输中断后仍可用已保存的回执查询原轮次。未指定时使用 [onError]。
+  final void Function(String message)? onReplayDisconnected;
 
   /// 发出正文前保存待确认的提交编号。无回放标识的响应传入 null。
   final void Function(

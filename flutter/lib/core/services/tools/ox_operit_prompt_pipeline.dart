@@ -311,6 +311,7 @@ class OxOperitPromptPipeline {
           );
 
     String? composedPrompt;
+    String? planPrompt;
     final composeMetadata = <String, dynamic>{};
     OxOperitToolPromptResult? composedTools;
     Future<void> dispatch(
@@ -336,6 +337,7 @@ class OxOperitPromptPipeline {
           ),
         );
         if (family == composeFamily) {
+          final previous = composedPrompt ?? history.systemPrompt;
           switch (result) {
             case String prompt:
               composedPrompt = prompt;
@@ -347,6 +349,14 @@ class OxOperitPromptPipeline {
               if (mutation['metadata'] case Map<String, dynamic> extra) {
                 composeMetadata.addAll(extra);
               }
+          }
+          if (composedPrompt case final String prompt
+              when plan?.seeds(grant) == true && prompt != previous) {
+            final base = previous.trim();
+            final added = prompt.startsWith(base)
+                ? prompt.substring(base.length).trim()
+                : prompt.trim();
+            if (added.isNotEmpty) planPrompt = added;
           }
         } else if (family != historyFamily || result is Map || result is List) {
           history = history.apply(result, beforePreparation: beforePreparation);
@@ -442,6 +452,7 @@ class OxOperitPromptPipeline {
         await dispatch(finalizeFamily, stage);
       }
     }
+    final addedPlan = planPrompt;
     final receipt = recordReceipt
         ? OxOperitPromptReceipt(
             ordered.map((grant) {
@@ -460,6 +471,10 @@ class OxOperitPromptPipeline {
               rewrittenFrom!,
             ).changes,
             tools: composedTools?.changes,
+            planModeFingerprint:
+                addedPlan != null && history.systemPrompt.contains(addedPlan)
+                ? plan?.requestFingerprint
+                : null,
           )
         : null;
     return OxOperitPreparedMessages(

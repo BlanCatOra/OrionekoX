@@ -12,6 +12,115 @@ import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('副屏返回后采用实际应用，任务结束后仍可在原副屏打开应用', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(OxPhoneDisplayService.channelName);
+    const note = 'sample.notes/.Main';
+    const board = 'sample.board/.Main';
+    String? component = board;
+    var foreground = 8;
+    final keys = <Object?>[];
+    final switches = <Object?>[];
+    Map<String, Object?> status() => {
+      'supported': true,
+      'connection': 'ready',
+      'switchAppAvailable': true,
+      'textInputAvailable': component != null,
+      'session': {
+        'id': 'display-back',
+        'displayId': 15,
+        'width': 720,
+        'height': 1280,
+        'label': switch (component) {
+          note => '记事',
+          board => '画板',
+          _ => '未打开应用',
+        },
+        'owner': 'user',
+        'controlEpoch': 5,
+        'foregroundEpoch': foreground,
+        'component': component,
+        'hasForegroundApp': component != null,
+      },
+    };
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return status();
+        case 'capture':
+          return null;
+        case 'pressBack':
+          component = component == board ? note : null;
+          foreground++;
+          return null;
+        case 'pressKey':
+          keys.add(call.arguments);
+          return null;
+        case 'listApps':
+          return [
+            {'component': board, 'label': '画板'},
+          ];
+        case 'switchApp':
+          switches.add(call.arguments);
+          component = board;
+          foreground++;
+          return status();
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: OxPhoneDisplayPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final back = find.byTooltip('副屏返回');
+    expect(find.text('画板'), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('记事'), findsOneWidget);
+    expect(find.text('画板'), findsNothing);
+
+    final enter = find.byTooltip('回车');
+    await tester.ensureVisible(enter);
+    await tester.tap(enter);
+    await tester.pumpAndSettle();
+    expect(keys.single, {
+      'sessionId': 'display-back',
+      'controlEpoch': 5,
+      'foregroundEpoch': 9,
+      'key': 'enter',
+    });
+    await tester.ensureVisible(back);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('未打开应用'), findsOneWidget);
+    expect(enter, findsNothing);
+    expect(find.byTooltip('切换为横屏'), findsNothing);
+    await tester.tap(find.text('选择应用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('画板'));
+    await tester.pumpAndSettle();
+    expect(switches.single, {
+      'sessionId': 'display-back',
+      'controlEpoch': 5,
+      'component': board,
+    });
+    expect(find.text('画板'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('授权面板默认关闭应用切换，切换中仍可收回控制', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

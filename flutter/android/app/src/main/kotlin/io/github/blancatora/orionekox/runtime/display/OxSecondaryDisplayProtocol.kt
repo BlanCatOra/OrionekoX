@@ -40,6 +40,7 @@ internal object OxSecondaryDisplayError {
     const val TEXT_TARGET_UNAVAILABLE = 11
     const val TEXT_UNMAPPABLE = 12
     const val TEXT_INPUT_FAILED = 13
+    const val FOREGROUND_CHANGED = 14
 
     fun fail(code: Int, message: String): Nothing = throw OxSecondaryDisplayFailure(code, message)
 
@@ -56,6 +57,7 @@ internal object OxSecondaryDisplayError {
         TEXT_TARGET_UNAVAILABLE -> "text_target_unavailable"
         TEXT_UNMAPPABLE -> "text_unmappable"
         TEXT_INPUT_FAILED -> "text_input_failed"
+        FOREGROUND_CHANGED -> "foreground_changed"
         else -> "display_error"
     }
 }
@@ -81,6 +83,33 @@ internal data class OxSecondaryDisplayControl(
         }
     }
 }
+
+internal data class OxSecondaryDisplayForeground(
+    val epoch: Long,
+    val hasApp: Boolean,
+    val component: String?,
+    val label: String,
+    val textInputAvailable: Boolean,
+) {
+    fun pack(bundle: Bundle) {
+        bundle.putLong("foregroundEpoch", epoch)
+        bundle.putBoolean("hasForegroundApp", hasApp)
+        bundle.putString("component", component)
+        bundle.putString("label", label)
+        bundle.putBoolean("textInputAvailable", textInputAvailable)
+    }
+}
+
+internal fun Bundle.displayForeground() = OxSecondaryDisplayForeground(
+    getLong("foregroundEpoch"),
+    getBoolean("hasForegroundApp"),
+    getString("component"),
+    getString("label") ?: "未打开应用",
+    getBoolean("textInputAvailable"),
+)
+
+internal fun secondaryDisplayForegroundChanged() =
+    OxSecondaryDisplayFailure(OxSecondaryDisplayError.FOREGROUND_CHANGED, "副屏应用已变化，请确认当前画面。")
 
 internal fun secondaryDisplayUnsupported(context: Context): String? = when {
     Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->

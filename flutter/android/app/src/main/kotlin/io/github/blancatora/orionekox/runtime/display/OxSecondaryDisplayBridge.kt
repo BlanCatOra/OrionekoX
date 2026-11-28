@@ -42,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(8)
+        .processNameSuffix("secondary_display").daemon(false).version(9)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -214,11 +214,39 @@ internal class OxSecondaryDisplayBridge(
             return
         }
         controls.execute {
-            val live = runCatching { session.service.isLive(session.id) }.getOrDefault(false)
+            val checked = runCatching { inspectForeground(session) }
             main.post {
-                if (active === session && !live) retire(session)
+                if (active !== session) return@post result.success(snapshot())
+                val error = checked.exceptionOrNull()
+                if (error != null) {
+                    if (error is RemoteException || error is OxSecondaryDisplayFailure &&
+                        error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
+                    ) {
+                        retire(session)
+                    } else return@post sendError(result, error)
+                } else {
+                    updateForeground(session, checked.getOrThrow())
+                }
                 result.success(snapshot())
             }
+        }
+    }
+
+    private fun inspectForeground(session: Session): OxSecondaryDisplayForeground =
+        session.service.inspectForeground(session.id).requireDisplaySuccess().displayForeground()
+
+    private fun refreshForeground(session: Session): OxSecondaryDisplayForeground =
+        inspectForeground(session).also { current ->
+            main.post { updateForeground(session, current) }
+        }
+
+    private fun updateForeground(session: Session, current: OxSecondaryDisplayForeground, notify: Boolean = true) {
+        if (active !== session || current.epoch < session.foreground.epoch) return
+        val previous = session.foreground
+        session.foreground = current
+        val control = session.control
+        if (notify && current.label != previous.label && control.agentId != null) {
+            notice.show(session.id, control.ownerEpoch, current.label)
         }
     }
 
@@ -330,7 +358,7 @@ internal class OxSecondaryDisplayBridge(
                     }
                     Session(
                         id, displayId, component, app.getValue("label"), service, reader,
-                        opened.getBoolean("textInputAvailable"), opened.getBoolean("switchAppAvailable"),
+                        opened.displayForeground(), opened.getBoolean("switchAppAvailable"),
                     )
                 } catch (error: Exception) {
                     runCatching { service.stop(id) }
@@ -424,7 +452,9 @@ internal class OxSecondaryDisplayBridge(
         if (active !== session || !hasPermission() ||
             runCatching { requireSecondaryDisplayUnlocked(context) }.isFailure
         ) return null
-        return OxSecondaryDisplayMonitorActivity.Picture(session.width, session.height, session.control)
+        return OxSecondaryDisplayMonitorActivity.Picture(
+            session.width, session.height, session.control, foregroundEpoch = session.foreground.epoch,
+        )
     }
 
     private fun captureMonitor(session: Session, deliver: (OxSecondaryDisplayMonitorActivity.Picture?) -> Unit) {
@@ -439,8 +469,8 @@ internal class OxSecondaryDisplayBridge(
                     if (session.control != before.control) throw ownerChanged()
                 }
                 verify()
-                if (!session.service.isLive(session.id)) throw expired()
-                session.capture(waitForInputFrame = false, checkCurrent = ::verify)
+                val current = refreshForeground(session)
+                session.capture(current.epoch, waitForInputFrame = false, checkCurrent = ::verify)
             }
             main.post {
                 val current = monitorPicture(session)
@@ -504,10 +534,8 @@ internal class OxSecondaryDisplayBridge(
             session, session.width, session.height, result,
             apply = { epoch, surface -> session.service.switchApp(session.id, actor, epoch, component, surface) },
             onSuccess = { applied ->
-                session.component = component
-                session.label = label
                 session.openedApps[component] = label
-                session.textInputAvailable = applied.getBoolean("textInputAvailable")
+                updateForeground(session, applied.displayForeground(), notify = false)
             },
         )
     }
@@ -610,6 +638,8 @@ internal class OxSecondaryDisplayBridge(
         val longPress = call.method == "longPress"
         val pinch = call.method == "pinch"
         val userPreview = call.method == "capture" && actor == null
+        val requestedForeground = call.argument<Number>("foregroundEpoch")?.toLong()
+        val foregroundEpoch = requestedForeground ?: session.foreground.epoch
         if (!userPreview) {
             val epoch = call.controlEpoch() ?: control.epoch.takeIf {
                 call.argument<Any>("controlEpoch") == null && actor == null && !typing && !keyPress && !longPress && !pinch
@@ -642,13 +672,20 @@ internal class OxSecondaryDisplayBridge(
             val performed = runCatching {
                 verify()
                 if (call.method == "capture") {
-                    if (!session.service.isLive(session.id)) throw expired()
-                    session.capture(waitForInputFrame = actor != null, checkCurrent = ::verify)
+                    val before = refreshForeground(session)
+                    if ((!userPreview || requestedForeground != null) && before.epoch != foregroundEpoch) {
+                        throw secondaryDisplayForegroundChanged()
+                    }
+                    val jpeg = session.capture(before.epoch, waitForInputFrame = actor != null, checkCurrent = ::verify)
+                    if (!userPreview && refreshForeground(session).epoch != before.epoch) {
+                        throw secondaryDisplayForegroundChanged()
+                    }
+                    jpeg
                 } else {
                     val inputStarted = System.nanoTime()
                     when (call.method) {
-                        "typeText" -> session.service.typeText(session.id, actor, control.epoch, requireNotNull(text))
-                        "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, requireNotNull(key))
+                        "typeText" -> session.service.typeText(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(text))
+                        "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(key))
                         "pressBack" -> session.service.pressBack(session.id, actor, control.epoch)
                         "longPress" -> session.service.longPress(session.id, actor, control.epoch, x, y, pressTimeout)
                         "pinch" -> session.service.pinch(session.id, actor, control.epoch, requireNotNull(from), requireNotNull(to))
@@ -661,6 +698,11 @@ internal class OxSecondaryDisplayBridge(
             main.post {
                 val accepted = performed.mapCatching { value ->
                     verify()
+                    if (call.method == "capture" && (!userPreview || requestedForeground != null) &&
+                        session.foreground.epoch != foregroundEpoch
+                    ) {
+                        throw secondaryDisplayForegroundChanged()
+                    }
                     value
                 }
                 val error = accepted.exceptionOrNull()
@@ -783,19 +825,22 @@ internal class OxSecondaryDisplayBridge(
     private class Session(
         val id: String,
         val displayId: Int,
-        var component: String,
-        var label: String,
+        initialComponent: String,
+        initialLabel: String,
         val service: IOxSecondaryDisplayService,
         var reader: ImageReader,
-        var textInputAvailable: Boolean,
+        @Volatile var foreground: OxSecondaryDisplayForeground,
         val switchAppAvailable: Boolean,
     ) {
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
         @Volatile var changing = false
-        val openedApps = linkedMapOf(component to label)
+        val openedApps = linkedMapOf(initialComponent to initialLabel)
+        val label get() = foreground.label
+        val textInputAvailable get() = foreground.textInputAvailable
         var width = reader.width
         var height = reader.height
         private var jpeg: ByteArray? = null
+        private var jpegEpoch: Long? = null
         private var inputTime = 0L
         private var settleUntil = 0L
 
@@ -811,7 +856,9 @@ internal class OxSecondaryDisplayBridge(
             "agentCanSwitchApps" to control.canSwitchApps,
             "changing" to changing,
             "label" to label,
-            "component" to component,
+            "component" to foreground.component,
+            "foregroundEpoch" to foreground.epoch,
+            "hasForegroundApp" to foreground.hasApp,
             "openedApps" to openedApps.entries.mapIndexed { index, app ->
                 mapOf("id" to (index + 1).toString(), "component" to app.key, "label" to app.value)
             },
@@ -838,7 +885,11 @@ internal class OxSecondaryDisplayBridge(
             settleUntil = SystemClock.uptimeMillis() + 35
         }
 
-        fun capture(waitForInputFrame: Boolean, checkCurrent: () -> Unit): ByteArray? {
+        fun capture(epoch: Long, waitForInputFrame: Boolean, checkCurrent: () -> Unit): ByteArray? {
+            if (jpegEpoch != epoch) {
+                jpeg = null
+                jpegEpoch = epoch
+            }
             val pending = inputTime
             if (pending == 0L) {
                 readFrame(0)

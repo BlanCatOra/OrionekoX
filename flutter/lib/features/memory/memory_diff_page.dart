@@ -41,6 +41,9 @@ class MemoryDiffPage extends StatefulWidget {
     String? libraryAgentId,
     OxChatRuntimeController? runtime,
     void Function(String agent, String session, String message)? onOpenMessage,
+    OxDreamingSuggestion? dreamingUpdate,
+    bool Function()? active,
+    OxDreamingChatSource? Function()? chatSource,
   }) async {
     await OxSheet.show<void>(
       context,
@@ -52,15 +55,28 @@ class MemoryDiffPage extends StatefulWidget {
           final ownsRecord = scoped
               ? providers.activeAgentById(record.agentId) != null
               : providers.currentAgentId == record.agentId;
-          final current = ownsRecord
-              ? providers.memoryStore
-                    .recordsForLink(
-                      record.agentId,
-                      id: record.id,
-                      layer: record.layer.key,
-                    )
-                    .singleOrNull
-              : null;
+          if (!ownsRecord || active?.call() == false) {
+            return const Text('这条记忆当前不可用。');
+          }
+          final store = providers.memoryStore;
+          final OxDreamingUpdateReview? update;
+          final OxMemoryRecord? current;
+          try {
+            update = dreamingUpdate == null
+                ? null
+                : store.reviewDreamingUpdate(record.agentId, dreamingUpdate);
+            current = dreamingUpdate != null
+                ? update?.record
+                : store
+                      .recordsForLink(
+                        record.agentId,
+                        id: record.id,
+                        layer: record.layer.key,
+                      )
+                      .singleOrNull;
+          } on OxMemoryStorageException catch (error) {
+            return Text(error.message);
+          }
           return current == null
               ? const Text('这条记忆当前不可用。')
               : _MemoryVersions(
@@ -68,11 +84,19 @@ class MemoryDiffPage extends StatefulWidget {
                   runtime: runtime,
                   record: current,
                   libraryScoped: scoped,
-                  onOpenMessage: onOpenMessage == null ? null : (agent, session, message) {
-                    if (!context.mounted || ModalRoute.isCurrentOf(sheet) != true) return;
-                    Navigator.of(sheet).pop();
-                    onOpenMessage(agent, session, message);
-                  },
+                  dreamingUpdate: update,
+                  active: active,
+                  chatSource: chatSource,
+                  onOpenMessage: onOpenMessage == null
+                      ? null
+                      : (agent, session, message) {
+                          if (!context.mounted ||
+                              ModalRoute.isCurrentOf(sheet) != true) {
+                            return;
+                          }
+                          Navigator.of(sheet).pop();
+                          onOpenMessage(agent, session, message);
+                        },
                 );
         },
       ),
@@ -167,14 +191,20 @@ class _MemoryVersions extends StatefulWidget {
     this.runtime,
     this.libraryScoped = false,
     this.onOpenMessage,
-  })
-    : super(key: ValueKey((record.agentId, record.layer, record.id)));
+    this.dreamingUpdate,
+    this.active,
+    this.chatSource,
+  }) : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
   final OxAppProviders providers;
   final OxChatRuntimeController? runtime;
   final OxMemoryRecord record;
   final bool libraryScoped;
-  final void Function(String agent, String session, String message)? onOpenMessage;
+  final void Function(String agent, String session, String message)?
+  onOpenMessage;
+  final OxDreamingUpdateReview? dreamingUpdate;
+  final bool Function()? active;
+  final OxDreamingChatSource? Function()? chatSource;
 
   @override
   State<_MemoryVersions> createState() => _MemoryVersionsState();
@@ -185,6 +215,10 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
   String? _error;
   bool _showChanges = false;
   String? _oldBody, _newBody, _difference;
+
+  OxDreamingChatSource? _chatSource() =>
+      widget.chatSource?.call() ??
+      widget.runtime?.dreamingChatSource(widget.record.agentId);
 
   String? _compare(String previous, String current) {
     if (!identical(_oldBody, previous) || !identical(_newBody, current)) {
@@ -197,24 +231,48 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
 
   Future<void> _restore(OxMemoryVersion version) async {
     final opened = widget.record;
+    final update = widget.dreamingUpdate;
     final providers = widget.providers;
     final hadProfile = providers.activeAgentById(opened.agentId) != null;
     final confirmed = await OxDialog.confirm(
       context,
-      title: '恢复第 ${version.number} 版？',
-      message: '恢复后，当前正文仍可从历史版本找回。',
-      confirmLabel: '恢复',
+      title: update == null ? '恢复第 ${version.number} 版？' : '回退此次更新？',
+      message: update == null
+          ? '恢复后，当前正文仍可从历史版本找回。'
+          : '第 ${version.number} 版的正文和来源将保存为新版本，当前正文仍可从历史版本找回。',
+      confirmLabel: update == null ? '恢复' : '确认回退',
     );
     if (!confirmed || !mounted || !identical(providers, widget.providers)) {
       return;
     }
-    if (!widget.libraryScoped && providers.currentAgentId != opened.agentId) return;
-    if (!providers.canEditAgentMemory(opened.agentId, requireProfile: hadProfile || widget.libraryScoped)) {
+    if (widget.active?.call() == false) return;
+    if (!widget.libraryScoped && providers.currentAgentId != opened.agentId) {
+      return;
+    }
+    if (!providers.canEditAgentMemory(
+      opened.agentId,
+      requireProfile: hadProfile || widget.libraryScoped,
+    )) {
       setState(() => _error = '此 Agent 已不可用。');
       return;
     }
     try {
-      providers.memoryStore.restoreVersion(opened, version.number);
+      final store = providers.memoryStore;
+      if (update == null) {
+        store.restoreVersion(opened, version.number);
+      } else {
+        final result = store.revertDreamingUpdate(
+          update,
+          chatSource: _chatSource(),
+        );
+        final moved = result.movedToLongTerm.length;
+        OxToast.show(
+          context,
+          moved == 0
+              ? '已保存为第 ${result.saved.version} 版。'
+              : '已保存为第 ${result.saved.version} 版，$moved 条常驻记忆已移至 L2。',
+        );
+      }
     } on OxMemoryStorageException catch (error) {
       setState(() => _error = error.message);
       providers.notifyMemoryChanged();
@@ -233,14 +291,22 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     final t = OxThemeScope.of(context);
     final record = widget.record;
     final versions = record.history;
+    final update = widget.dreamingUpdate;
     final selected =
         versions.where((v) => v.number == _selected).firstOrNull ??
+        update?.previous ??
         versions.lastOrNull;
+    final revertBlocker = update?.revertBlocker(
+      OxDreamingEvidence(
+        widget.providers.memoryStore.recordsOf(record.agentId),
+        _chatSource(),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _CurrentMemoryVersion(record: record),
+        _CurrentMemoryVersion(record: record, showLayer: update != null),
         SizedBox(height: t.spacing.md),
         if (record.dreaming != null)
           MemoryDreamingSourceReview(
@@ -250,11 +316,16 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
             libraryScoped: widget.libraryScoped,
             showVersion: false,
             onOpenMessage: widget.onOpenMessage,
+            chatSource: widget.chatSource,
+            allowRevision: update == null,
           ),
         if (!record.isLongTerm || selected == null)
           Text('无历史版本', style: t.typography.bodyMuted)
         else ...[
-          Text('历史版本', style: t.typography.cardTitle),
+          Text(
+            selected.number == update?.previous?.number ? '更新前的版本' : '历史版本',
+            style: t.typography.cardTitle,
+          ),
           DropdownButton<int>(
             isExpanded: true,
             value: selected.number,
@@ -324,6 +395,7 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               history: selected,
               libraryScoped: widget.libraryScoped,
               onOpenMessage: widget.onOpenMessage,
+              chatSource: widget.chatSource,
             ),
           SizedBox(height: t.spacing.sm),
           Wrap(
@@ -336,40 +408,58 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                 size: OxButtonSize.compact,
                 onPressed: () => setState(() => _showChanges = !_showChanges),
               ),
-              OxButton(
-                label: '恢复此版本',
-                tone: OxButtonTone.ghost,
-                size: OxButtonSize.compact,
-                onPressed:
-                    selected.content == record.content &&
-                        selected.dreaming == record.dreaming
-                    ? null
-                    : () => _restore(selected),
-              ),
+              if (update == null)
+                OxButton(
+                  label: '恢复此版本',
+                  tone: OxButtonTone.ghost,
+                  size: OxButtonSize.compact,
+                  onPressed:
+                      selected.content == record.content &&
+                          selected.dreaming == record.dreaming
+                      ? null
+                      : () => _restore(selected),
+                )
+              else if (revertBlocker == null && selected == update.previous)
+                OxButton(
+                  label: '回退此更新',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => _restore(selected),
+                ),
             ],
           ),
-          if (_error != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _error!,
-                style: t.typography.body.copyWith(color: t.colors.statusError),
-              ),
-            ),
         ],
+        if (_error ?? revertBlocker case final message?)
+          Semantics(
+            liveRegion: _error != null,
+            child: Text(
+              message,
+              style: _error == null
+                  ? t.typography.bodyMuted
+                  : t.typography.body.copyWith(color: t.colors.statusError),
+            ),
+          ),
       ],
     );
   }
 }
 
 class _CurrentMemoryVersion extends StatelessWidget {
-  const _CurrentMemoryVersion({required this.record});
+  const _CurrentMemoryVersion({required this.record, this.showLayer = false});
   final OxMemoryRecord record;
+  final bool showLayer;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
+    final label = [
+      if (showLayer) record.layer.key,
+      '当前',
+      if (record.isLongTerm && (showLayer || record.history.isNotEmpty))
+        '第 ${record.version} 版',
+      record.updatedAt.isEmpty ? '时间未知' : record.updatedAt,
+    ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -379,8 +469,7 @@ class _CurrentMemoryVersion extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: OxBadge(
-                  label:
-                      '${record.isLongTerm && record.history.isNotEmpty ? '当前 · 第 ${record.version} 版' : '当前'} · ${record.updatedAt.isEmpty ? '时间未知' : record.updatedAt}',
+                  label: label,
                   tone: OxBadgeTone.success,
                 ),
               ),

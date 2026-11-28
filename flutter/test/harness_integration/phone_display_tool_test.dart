@@ -32,6 +32,7 @@ void main() {
     final calls = <MethodCall>[];
     var component = notes;
     var epoch = 16;
+    var foregroundEpoch = 23;
     var allow = false;
     var controlled = true;
     Map<String, Object?> status() => {
@@ -47,6 +48,7 @@ void main() {
         'owner': controlled ? 'agent' : 'user',
         'controlEpoch': epoch,
         'ownerEpoch': 16,
+        'foregroundEpoch': foregroundEpoch,
         'agentCanSwitchApps': allow,
         if (controlled) 'agentId': agent,
         'openedApps': [
@@ -64,8 +66,10 @@ void main() {
           calls.add(call);
           component = board;
           epoch++;
+          foregroundEpoch++;
           return status();
         case 'capture':
+          expect((call.arguments as Map)['foregroundEpoch'], foregroundEpoch);
           return pixels;
         default:
           fail('未预期的副屏调用 ${call.method}');
@@ -96,6 +100,8 @@ void main() {
     );
     final firstFrame = await execute({'action': 'view'});
     expect(await firstFrame.image!.stillAuthorized(), isTrue);
+    foregroundEpoch++;
+    expect(await firstFrame.image!.stillAuthorized(), isFalse);
     expect((await execute(switchToBoard)).output, '副屏已切换至「画板」。');
     expect(calls.single.arguments, {
       'sessionId': screen,
@@ -339,10 +345,12 @@ void main() {
   });
 
   for (final takeBack in [false, true]) {
-    test(takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏工具结果携带当前帧且聊天记录只保留摘要', () async {
+    test(takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏画面随紧接的请求发送，返回后叙述继续且只保留摘要', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       var controlled = true;
+      var foregroundEpoch = 9;
+      var backCount = 0;
       final captures = <Map<Object?, Object?>>[];
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -360,6 +368,7 @@ void main() {
                 'label': '副屏样本',
                 'owner': controlled ? 'agent' : 'user',
                 'controlEpoch': controlled ? 4 : 5,
+                'foregroundEpoch': foregroundEpoch,
                 if (controlled) 'agentId': agent,
               },
             };
@@ -367,6 +376,10 @@ void main() {
             captures.add(Map<Object?, Object?>.from(call.arguments as Map));
             if (takeBack) controlled = false;
             return pixels;
+          case 'pressBack':
+            foregroundEpoch++;
+            backCount++;
+            return null;
           default:
             fail('未预期的副屏调用 ${call.method}');
         }
@@ -382,21 +395,26 @@ void main() {
             jsonDecode(await utf8.decoder.bind(request).join())
                 as Map<String, dynamic>,
           );
-          final delta = received.length == 1
-              ? {
+          final action = switch (received.length) {
+            1 => 'view',
+            2 => 'back',
+            _ => null,
+          };
+          final delta = action == null
+              ? {'content': '已返回上一个应用。'}
+              : {
                   'tool_calls': [
                     {
                       'index': 0,
-                      'id': 'screen-view',
+                      'id': 'screen-$action',
                       'type': 'function',
                       'function': {
                         'name': 'phone_display',
-                        'arguments': '{"action":"view"}',
+                        'arguments': jsonEncode({'action': action}),
                       },
                     },
                   ],
-                }
-              : {'content': '已看到副屏画面。'};
+                };
           request.response.headers.contentType = ContentType(
             'text',
             'event-stream',
@@ -440,18 +458,21 @@ void main() {
           'sessionId': screen,
           'agentId': agent,
           'controlEpoch': 4,
+          'foregroundEpoch': 9,
         });
         final reply = chat.messages.last;
         final encoded = base64Encode(pixels);
         expect(jsonEncode(reply.toJson()), isNot(contains(encoded)));
         if (takeBack) {
           expect(received, hasLength(1));
+          expect(backCount, 0);
           expect(reply.deliveryState, 'failed');
           expect(chat.lastErrorMessage, contains('画面未发送'));
         } else {
-          expect(received, hasLength(2));
-          expect(reply.text, '已看到副屏画面。');
-          final messages = received.last['messages'] as List;
+          expect(received, hasLength(3));
+          expect(backCount, 1);
+          expect(reply.text, '已返回上一个应用。');
+          final messages = received[1]['messages'] as List;
           final result = messages[messages.length - 2] as Map;
           expect(result['role'], 'tool');
           expect(result['tool_call_id'], 'screen-view');
@@ -459,6 +480,9 @@ void main() {
             jsonEncode(messages.last),
             contains('data:image/jpeg;base64,$encoded'),
           );
+          final finalMessages = received.last['messages'] as List;
+          expect(jsonEncode(finalMessages), isNot(contains('data:image/jpeg')));
+          expect(finalMessages.last['tool_call_id'], 'screen-back');
         }
       }, _Loopback());
     });

@@ -257,6 +257,7 @@ class OxHarnessConversation {
           pendingUser == userId || retiredTerminalInputs.contains(userId) || userRow.continuationBridge.isNotEmpty) {
         throw OxHarnessException('这条输入已经交给电脑会话。请发送新的消息。');
       }
+      if (pendingUser.isNotEmpty) retiredTerminalInputs.add(pendingUser);
       inputRows = [userId];
       turnMemory = const [];
       pending = {'attempt': _newAttemptId(), 'user': userId, 'rows': current, 'system': '', 'system_revision': ''};
@@ -403,6 +404,13 @@ class OxHarnessConversation {
       pending != null &&
       pendingUser == userId &&
       pendingAttempt == attempt;
+
+  bool matchesReplay(OxHarnessReplay replay) {
+    final field = replay.requestId == null ? 'replayTurn' : 'replayRequest';
+    return owner == replay.owner &&
+        matchesTurn(replay.bridge, replay.user, replay.attempt) &&
+        pending?[field] == (replay.requestId ?? replay.turn);
+  }
 
   /// 本轮用户行标识。
   String get pendingUser => pending?['user']?.toString() ?? '';
@@ -772,9 +780,11 @@ class OxHarnessSessions {
     required String bridge,
     required String native,
     required bool nativeAdopted,
-    required List<OxHarnessHistoryRow> completedRows,
-    required Future<void> Function(OxHarnessConversation) verify,
+    required List<OxHarnessHistoryRow> historyRows,
+    required OxHarnessReplay? replay,
+    required Future<void> Function(OxHarnessConversation, bool resuming) verify,
     required bool Function() stillCurrent,
+    required void Function(OxHarnessReplay? rebound) commit,
   }) => _withTerminalOwner(owner, config.binding, () async {
     final (active, key) = _terminalActivity(owner);
     if (!stillCurrent() || active.containsKey(key)) {
@@ -799,12 +809,24 @@ class OxHarnessSessions {
         throw OxHarnessException('本机保存的电脑会话已改变。');
       }
       if (!stillCurrent()) throw OxHarnessException('所选连接已改变，请重新核验。');
-      await verify(previous);
+      previous._settlePending(historyRows);
+      final stagedRows = previous.pending?['rows'];
+      if (replay != null &&
+          (replay.agent != agentId ||
+              replay.connection != oldConnection ||
+              !previous.matchesReplay(replay) ||
+              stagedRows is! Map ||
+              !historyRows.any((row) =>
+                  row.id == replay.user &&
+                  row.role == 'user' &&
+                  row.digest == stagedRows[row.id]))) {
+        throw OxHarnessException('本机保存的原轮次与电脑会话不匹配。');
+      }
+      await verify(previous, replay != null);
       await _withRecord(owner, config, (target) async {
         if (!stillCurrent() || active.containsKey(key)) {
           throw OxHarnessException('所选连接或电脑会话已改变，请重新核验。');
         }
-        previous._settlePending(completedRows);
         final next = OxHarnessConversation(owner: owner, binding: config.binding)
           ..bridge = previous.bridge
           ..nativeSession = previous.nativeSession
@@ -815,11 +837,12 @@ class OxHarnessSessions {
           ..terminalConnection = config.memoryBinding
           ..terminalReceipt = previous.terminalReceipt
           ..terminalHostKey = previous.terminalHostKey
-          ..terminalCredentials = _credentialDigests(config)
+          ..terminalCredentials = {...previous.terminalCredentials, ..._credentialDigests(config)}
           ..terminalReconnected = true
+          ..pending = replay == null ? null : Map.of(previous.pending!)
           ..retiredTerminalInputs = {
             ...previous.retiredTerminalInputs,
-            if (previous.pendingUser.isNotEmpty) previous.pendingUser,
+            if (replay == null && previous.pendingUser.isNotEmpty) previous.pendingUser,
           };
         final targetJson = jsonEncode(target.toJson());
         final same = targetJson == jsonEncode(next.toJson());
@@ -827,6 +850,15 @@ class OxHarnessSessions {
           throw OxHarnessException('该地址上的本机绑定已有记录。请重新配对。');
         }
         if (!same) await _store.write(next);
+        try {
+          if (!stillCurrent()) {
+            throw OxHarnessException('所选连接已改变，请重新核验。');
+          }
+          commit(replay?.rebind(config.memoryBinding));
+        } catch (_) {
+          if (!same) await _store.write(target);
+          rethrow;
+        }
       });
     });
   });
@@ -998,9 +1030,7 @@ class OxHarnessSessions {
     OxHarnessConnectionConfig config,
     OxHarnessReplay replay,
   ) => _withRecord(replay.owner, config, (record) async {
-    final field = replay.requestId == null ? 'replayTurn' : 'replayRequest';
-    if (record.matchesTurn(replay.bridge, replay.user, replay.attempt) &&
-        record.pending?[field] == (replay.requestId ?? replay.turn)) {
+    if (record.matchesReplay(replay)) {
       record.pending!
         ..remove('replayTurn')
         ..remove('replayRequest');

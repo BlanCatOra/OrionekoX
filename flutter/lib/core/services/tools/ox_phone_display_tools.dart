@@ -114,6 +114,11 @@ abstract final class OxPhoneDisplayTools {
       }
 
       final action = args['action'];
+      if (!session.hasForegroundApp &&
+          action != 'apps' &&
+          action != 'switch_app') {
+        throw const OxToolExecutionError('副屏暂未打开应用。');
+      }
       String operation;
       try {
         switch (action) {
@@ -169,6 +174,7 @@ abstract final class OxPhoneDisplayTools {
               session.id,
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             if (image == null || image.isEmpty) {
               throw const OxToolExecutionError('副屏画面还未就绪。');
@@ -185,7 +191,8 @@ abstract final class OxPhoneDisplayTools {
                       live?.displayId == session.displayId &&
                       live?.owner == OxPhoneDisplayOwner.agent &&
                       live?.agentId == agent &&
-                      live?.controlEpoch == epoch;
+                      live?.controlEpoch == epoch &&
+                      live?.foregroundEpoch == session.foregroundEpoch;
                 },
               ),
             );
@@ -249,6 +256,7 @@ abstract final class OxPhoneDisplayTools {
               text: text,
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             return (
               text: '已向副屏「${session.label}」发送文字按键。',
@@ -270,6 +278,7 @@ abstract final class OxPhoneDisplayTools {
               key: key,
               agentId: agent,
               controlEpoch: epoch,
+              foregroundEpoch: session.foregroundEpoch,
             );
             return (
               text: '已向副屏「${session.label}」发送${key.label}。',

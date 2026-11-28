@@ -31,6 +31,7 @@ internal class OxSecondaryDisplayMonitorActivity : Activity() {
         val height: Int,
         val control: OxSecondaryDisplayControl,
         val jpeg: ByteArray? = null,
+        val foregroundEpoch: Long = 0,
     )
 
     interface Source {

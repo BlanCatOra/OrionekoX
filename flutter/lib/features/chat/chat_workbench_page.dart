@@ -886,7 +886,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     // 默认一行约 46 个全角字，大字号在宽窗格内可以用更多空间。
     final readingWidth = (scaledSize * 46).clamp(640.0, 920.0).toDouble();
     final content = AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[_runtime, widget.providers]),
+      animation: Listenable.merge([
+        _runtime,
+        widget.providers,
+        widget.providers.operitPromptPipeline?.grants,
+      ]),
       builder: (context, _) {
         _syncDraftInputOnSessionChange();
         final msgs = _runtime.messages;
@@ -1739,6 +1743,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         !m.holdsStreamingText &&
         !m.awaitingSegmentCommit &&
         m.text.trim().isNotEmpty;
+    final failedInput = identical(_runtime.messages.lastOrNull, m) &&
+            (m.deliveryState == 'failed' || m.deliveryState == 'interrupted')
+        ? _runtime.retryableFailedMessage
+        : null;
+    final resendImplementation =
+        failedInput?.inputSource == OxChatInputSource.planImplementation &&
+        failedInput?.id == m.turnId;
     final messageModel = m.modelLabel;
     final hasThinking = m.thinkingText.trim().isNotEmpty;
     final isThinkingActive = hasThinking && m.receivingThought;
@@ -2023,9 +2034,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   if (m.isModelHistory)
                     OxMessageQuickAction(
                       icon: Icons.refresh_rounded,
-                      label: '重生成',
+                      label: resendImplementation ? '重新发送' : '重生成',
                       onTap: _requestInFlight
                           ? null
+                          : resendImplementation
+                          ? _runtime.resendFailedMessage
                           : () => _runtime.regenerateMessage(m.id),
                     ),
                   OxMessageQuickAction(
@@ -2167,7 +2180,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
-      wrapPlanBlock: OxPlanBlock.new,
+      wrapPlanBlock: (body, markdown) {
+        final handoff = streaming
+            ? null
+            : _runtime.planImplementationFor(message, markdown);
+        return OxPlanBlock(
+          body,
+          onStart: handoff == null
+              ? null
+              : () => _confirmPlanImplementation(handoff),
+        );
+      },
       canOpenLink: (target) => _webAddress(target) != null,
       onTapLink: _runtime.multiSelect ? null : _openReplyLink,
       onOpenMarkdown: _runtime.multiSelect ? null : (ordinal) =>
@@ -2190,6 +2213,35 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       streaming: streaming,
       theme: buildOxReplyMarkdownTheme(t),
     );
+  }
+
+  Future<void> _confirmPlanImplementation(OxChatPlanImplementation handoff) async {
+    if (!widget.chatVisible || !handoff.isCurrent(_runtime)) return;
+    final session = _runtime.activeSessionId;
+    final changes = Listenable.merge([_runtime, widget.providers]);
+    var current = true;
+    void checkTarget() => current = current && handoff.isCurrent(_runtime);
+    changes.addListener(checkTarget);
+    final bool confirmed;
+    try {
+      confirmed = await OxDialog.confirm(
+        context,
+        title: '确认开始实施',
+        message: '关闭本会话的计划提示，并发送卡片中的完整计划正文。输入框草稿会保留，工具调用沿用会话审批设置。',
+        confirmLabel: '发送实施指令',
+      );
+    } finally {
+      changes.removeListener(checkTarget);
+    }
+    if (!confirmed || !mounted || !widget.chatVisible) return;
+    if (!current || !handoff.isCurrent(_runtime)) {
+      OxToast.show(context, '会话或计划已更改，请重新确认。');
+      return;
+    }
+    final accepted = await _runtime.startPlanImplementation(handoff);
+    if (!accepted && mounted && _runtime.activeSessionId == session) {
+      OxToast.show(context, _runtime.errorForSession(session) ?? '实施指令未发送。');
+    }
   }
 
   Widget? _buildReplyStatus(OxThemeTokens t, OxChatMessage message) {

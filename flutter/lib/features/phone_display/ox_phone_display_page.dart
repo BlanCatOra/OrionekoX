@@ -171,6 +171,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
       final session = _status?.session;
       if (session == null ||
           session.changing ||
+          !session.hasForegroundApp ||
           _status?.connection != OxPhoneDisplayConnection.ready) {
         return;
       }
@@ -206,6 +207,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         status.connection != OxPhoneDisplayConnection.ready ||
         next?.changing == true ||
         previous?.component != next?.component ||
+        previous?.foregroundEpoch != next?.foregroundEpoch ||
         controlChanged ||
         geometryChanged;
     if (resetFrame) _replaceFrame(null);
@@ -222,7 +224,10 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     int generation,
   ) async {
     try {
-      final bytes = await _service.capture(session.id);
+      final bytes = await _service.capture(
+        session.id,
+        foregroundEpoch: session.foregroundEpoch,
+      );
       if (!_acceptPoll(generation)) return false;
       if (bytes == null || bytes.isEmpty) {
         _replaceFrame(null);
@@ -256,6 +261,10 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     } catch (error) {
       if (_acceptPoll(generation)) {
         _replaceFrame(null);
+        if (error is PlatformException && error.code == 'foreground_changed') {
+          _requestStatus();
+          return false;
+        }
         final problem = _displayError(error, '暂时无法读取副屏画面。');
         if (problem != _previewProblem) {
           setState(() => _previewProblem = problem);
@@ -506,6 +515,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                 current == null ||
                 current.id != session.id ||
                 current.controlEpoch != session.controlEpoch ||
+                current.foregroundEpoch != session.foregroundEpoch ||
                 !_canTouch(current)) {
               throw PlatformException(
                 code: 'owner_changed',
@@ -518,6 +528,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                 session.id,
                 text: text,
                 controlEpoch: session.controlEpoch,
+                foregroundEpoch: session.foregroundEpoch,
               );
               _textDraft = '';
             } finally {
@@ -540,9 +551,11 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     if (!_visible ||
         _sendingInput ||
         current == null ||
+        !current.hasForegroundApp ||
         !_canTouch(current) ||
         current.id != session.id ||
-        current.controlEpoch != session.controlEpoch) {
+        current.controlEpoch != session.controlEpoch ||
+        current.foregroundEpoch != session.foregroundEpoch) {
       return;
     }
     _sendingInput = true;
@@ -568,10 +581,17 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   Widget build(BuildContext context) {
     final spacing = OxThemeScope.of(context).spacing;
     final session = _status?.session;
-    final canTouchPreview = session != null && _canTouch(session);
+    final canTouchPreview =
+        session != null && session.hasForegroundApp && _canTouch(session);
+    final showPreview =
+        session?.hasForegroundApp == true ||
+        session?.changing == true ||
+        _action == _DisplayAction.switchApp;
     final rotationLabel = session?.landscape == true ? '切换为竖屏' : '切换为横屏';
     final actions = [
-      if (session != null && _status?.monitorAvailable == true)
+      if (session != null &&
+          session.hasForegroundApp &&
+          _status?.monitorAvailable == true)
         OxIconButton(
           icon: Icons.picture_in_picture_alt_outlined,
           semanticLabel: '在小窗查看副屏',
@@ -580,7 +600,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
               ? () => unawaited(_openMonitor(session))
               : null,
         ),
-      if (session != null && session.owner == OxPhoneDisplayOwner.user)
+      if (session != null &&
+          session.hasForegroundApp &&
+          session.owner == OxPhoneDisplayOwner.user)
         OxIconButton(
           icon: Icons.screen_rotation_outlined,
           semanticLabel: rotationLabel,
@@ -617,97 +639,115 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
             listenable: widget.providers,
             builder: (context, _) => _sessionControls(context, session),
           ),
-          SizedBox(height: spacing.lg),
-          _PhoneDisplayPreview(
-            key: ValueKey(session.id),
-            session: session,
-            frame: _frame,
-            problem: _action == _DisplayAction.switchApp || session.changing
-                ? '正在切换副屏应用'
-                : _statusProblem == null
-                ? _previewProblem
-                : '副屏预览已暂停',
-            reserveShortcuts: _status?.textInputAvailable == true,
-            onTap: canTouchPreview
-                ? (point) => unawaited(
-                    _input(
-                      session,
-                      () => _service.tap(
-                        session.id,
-                        x: point.dx,
-                        y: point.dy,
-                        controlEpoch: session.controlEpoch,
+          OxAnimatedSize(
+            duration: OxMotionSpec.expandCollapseDuration,
+            curve: OxMotionSpec.expandCollapseCurve,
+            child: showPreview
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(height: spacing.lg),
+                      _PhoneDisplayPreview(
+                        key: ValueKey((session.id, session.foregroundEpoch)),
+                        session: session,
+                        frame: _frame,
+                        problem:
+                            _action == _DisplayAction.switchApp ||
+                                session.changing
+                            ? '正在切换副屏应用'
+                            : _statusProblem == null
+                            ? _previewProblem
+                            : '副屏预览已暂停',
+                        reserveShortcuts: _status?.textInputAvailable == true,
+                        onTap: canTouchPreview
+                            ? (point) => unawaited(
+                                _input(
+                                  session,
+                                  () => _service.tap(
+                                    session.id,
+                                    x: point.dx,
+                                    y: point.dy,
+                                    controlEpoch: session.controlEpoch,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        onLongPress: canTouchPreview
+                            ? (point) => unawaited(
+                                _input(
+                                  session,
+                                  () => _service.longPress(
+                                    session.id,
+                                    x: point.dx,
+                                    y: point.dy,
+                                    controlEpoch: session.controlEpoch,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        onSwipe: canTouchPreview
+                            ? (from, to) => unawaited(
+                                _input(
+                                  session,
+                                  () => _service.swipe(
+                                    session.id,
+                                    x: from.dx,
+                                    y: from.dy,
+                                    toX: to.dx,
+                                    toY: to.dy,
+                                    controlEpoch: session.controlEpoch,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        onPinch: canTouchPreview
+                            ? (from, to) => unawaited(
+                                _input(
+                                  session,
+                                  () => _service.pinch(
+                                    session.id,
+                                    from: from,
+                                    to: to,
+                                    controlEpoch: session.controlEpoch,
+                                  ),
+                                ),
+                              )
+                            : null,
                       ),
-                    ),
-                  )
-                : null,
-            onLongPress: canTouchPreview
-                ? (point) => unawaited(
-                    _input(
-                      session,
-                      () => _service.longPress(
-                        session.id,
-                        x: point.dx,
-                        y: point.dy,
-                        controlEpoch: session.controlEpoch,
-                      ),
-                    ),
-                  )
-                : null,
-            onSwipe: canTouchPreview
-                ? (from, to) => unawaited(
-                    _input(
-                      session,
-                      () => _service.swipe(
-                        session.id,
-                        x: from.dx,
-                        y: from.dy,
-                        toX: to.dx,
-                        toY: to.dy,
-                        controlEpoch: session.controlEpoch,
-                      ),
-                    ),
-                  )
-                : null,
-            onPinch: canTouchPreview
-                ? (from, to) => unawaited(
-                    _input(
-                      session,
-                      () => _service.pinch(
-                        session.id,
-                        from: from,
-                        to: to,
-                        controlEpoch: session.controlEpoch,
-                      ),
-                    ),
-                  )
-                : null,
-          ),
-          OxCollapsible(
-            expanded:
-                (canTouchPreview ||
-                    _action == _DisplayAction.rotate ||
-                    _action == _DisplayAction.switchApp ||
-                    (_action == _DisplayAction.monitor &&
-                        session.owner == OxPhoneDisplayOwner.user)) &&
-                _status?.textInputAvailable == true,
-            child: Padding(
-              padding: EdgeInsets.only(top: spacing.md),
-              child: _PhoneDisplayKeys(
-                onPress: canTouchPreview && _status?.textInputAvailable == true
-                    ? (key) => unawaited(
-                        _input(
-                          session,
-                          () => _service.pressKey(
-                            session.id,
-                            key: key,
-                            controlEpoch: session.controlEpoch,
+                      OxCollapsible(
+                        expanded:
+                            (canTouchPreview ||
+                                _action == _DisplayAction.rotate ||
+                                _action == _DisplayAction.switchApp ||
+                                (_action == _DisplayAction.monitor &&
+                                    session.owner ==
+                                        OxPhoneDisplayOwner.user)) &&
+                            _status?.textInputAvailable == true,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: spacing.md),
+                          child: _PhoneDisplayKeys(
+                            onPress:
+                                canTouchPreview &&
+                                    _status?.textInputAvailable == true
+                                ? (key) => unawaited(
+                                    _input(
+                                      session,
+                                      () => _service.pressKey(
+                                        session.id,
+                                        key: key,
+                                        controlEpoch: session.controlEpoch,
+                                        foregroundEpoch:
+                                            session.foregroundEpoch,
+                                      ),
+                                    ),
+                                  )
+                                : null,
                           ),
                         ),
-                      )
-                    : null,
-              ),
-            ),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
           ),
         ] else if (_statusProblem == null)
           _setupContent(),
@@ -747,7 +787,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                   maxLines: 2,
                 ),
               ),
-              if (!agentOwns && _status?.switchAppAvailable == true)
+              if (!agentOwns &&
+                  session.hasForegroundApp &&
+                  _status?.switchAppAvailable == true)
                 OxIconButton(
                   icon: Icons.apps_rounded,
                   semanticLabel: '切换副屏应用',
@@ -778,7 +820,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                       ? () => unawaited(_takeover(session))
                       : null,
                 )
-              else
+              else if (session.hasForegroundApp)
                 OxButton(
                   label: '交给 Agent',
                   size: OxButtonSize.compact,
@@ -786,8 +828,16 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                   onPressed: _canTouch(session) && restriction == null
                       ? () => unawaited(_handoff(session))
                       : null,
+                )
+              else if (_status?.switchAppAvailable == true)
+                OxButton(
+                  label: '选择应用',
+                  size: OxButtonSize.compact,
+                  onPressed: _canTouch(session)
+                      ? () => unawaited(_pickApp(session))
+                      : null,
                 ),
-              if (!agentOwns) ...[
+              if (!agentOwns && session.hasForegroundApp) ...[
                 if (_status?.textInputAvailable == true)
                   Builder(
                     builder: (trigger) => OxIconButton(

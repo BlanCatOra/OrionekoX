@@ -40,6 +40,12 @@ class OxOperitPlanSession {
 
   bool get enabled => _token != null;
   Set<String> get excludedTools => enabled ? _excludedTools : const {};
+  late final String? requestFingerprint = _token == null
+      ? null
+      : sha256.convert(utf8.encode(_token)).toString();
+
+  bool ownsRequest(OxOperitPromptReceipt? receipt) =>
+      enabled && requestFingerprint == receipt?.planModeFingerprint;
 
   bool seeds(OxOperitPromptGrant grant) =>
       enabled &&
@@ -69,7 +75,15 @@ class OxOperitPlanSession {
     }
   }
 
-  void setEnabled(bool value) {
+  void setEnabled(bool value) => _write(value);
+
+  /// 聊天轮次落盘失败时回滚会话开关。
+  bool disableForImplementation(bool Function() saveTurn) {
+    if (!enabled) throw const FormatException('此会话的计划提示已关闭。');
+    return _write(false, saveTurn: saveTurn);
+  }
+
+  bool _write(bool value, {bool Function()? saveTurn}) {
     final db = sqlite3.open(_grants._file.path);
     try {
       db.execute('PRAGMA busy_timeout=1000');
@@ -86,10 +100,13 @@ class OxOperitPlanSession {
           db.execute('DELETE FROM plan_session WHERE $_where', _identity);
         }
       }
+      if (saveTurn?.call() == false) return false;
       db.execute('COMMIT');
     } finally {
       db.close();
     }
+    if (value != enabled) _grants._notifyChanged();
+    return true;
   }
 }
 

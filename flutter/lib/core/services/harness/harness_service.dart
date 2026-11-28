@@ -606,8 +606,10 @@ class OxHarnessService {
     required String cwd,
     required String model,
     required bool nativeAdopted,
-    required List<OxHarnessHistoryRow> completedRows,
+    required List<OxHarnessHistoryRow> historyRows,
+    required OxHarnessReplay? replay,
     required bool Function() stillCurrent,
+    required void Function(OxHarnessReplay? rebound) commit,
     required OxHarnessCall call,
   }) async {
     try {
@@ -618,9 +620,11 @@ class OxHarnessService {
         bridge: bridge,
         native: native,
         nativeAdopted: nativeAdopted,
-        completedRows: completedRows,
+        historyRows: historyRows,
+        replay: replay,
         stillCurrent: () => !call.isCancelled && stillCurrent(),
-        verify: (previous) async {
+        commit: commit,
+        verify: (previous, resuming) async {
           await _transport.verifyTerminalHost(config, previous.requireReconnectionHost(config), call: call);
           call.throwIfCancelled();
           if (!stillCurrent()) throw OxHarnessException('所选连接已改变，请重新核验。');
@@ -636,14 +640,16 @@ class OxHarnessService {
               info.nativeAdopted != nativeAdopted) {
             throw OxHarnessException('新地址未确认原项目和原生会话。');
           }
-          if (info.terminalSettings?['busy'] == true) {
+          if (!resuming && info.terminalSettings?['busy'] == true) {
             throw OxHarnessException('电脑仍在处理原会话，请在本轮结束后接续。');
           }
           if (nativeAdopted) {
             if (config.cwd.trim().isNotEmpty && config.cwd.trim() != cwd) {
               throw OxHarnessException('所选 Agent 的工作目录与原会话不同。');
             }
-            await _findNativeSession(config, cwd: cwd, native: native, call: call);
+            if (!resuming) {
+              await _findNativeSession(config, cwd: cwd, native: native, call: call);
+            }
           }
         },
       );
