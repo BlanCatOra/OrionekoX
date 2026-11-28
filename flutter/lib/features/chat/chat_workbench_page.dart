@@ -814,6 +814,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     const composerReserve = 96.0;
 
     final sp = t.spacing;
+    final bodySize = t.typography.resolvedBodyReading.fontSize ?? 16.0;
+    final scaledSize = MediaQuery.textScalerOf(context).scale(bodySize);
+    // 默认一行约 46 个全角字，大字号在宽窗格内可以用更多空间。
+    final readingWidth = (scaledSize * 46).clamp(640.0, 920.0).toDouble();
     final content = AnimatedBuilder(
       animation: Listenable.merge(<Listenable>[_runtime, widget.providers]),
       builder: (context, _) {
@@ -915,6 +919,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                           : _buildMessageList(
                               t,
                               msgs,
+                              readingWidth,
                               EdgeInsets.fromLTRB(
                                 sp.pageHorizontal,
                                 0,
@@ -974,7 +979,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     right: 0,
                     bottom: 0,
                     child: RepaintBoundary(
-                      child: _buildFloatingComposerWrap(t),
+                      child: _buildFloatingComposerWrap(t, readingWidth),
                     ),
                   ),
                 ],
@@ -1423,9 +1428,17 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  // 页边距由窗格负责，短消息和输入框也占据同一条居中的阅读轴。
+  Widget _onReadingAxis(double width, Widget child) => Align(
+    alignment: Alignment.topCenter,
+    heightFactor: 1,
+    child: SizedBox(width: width, child: child),
+  );
+
   Widget _buildMessageList(
     OxThemeTokens tokens,
     List<OxChatMessage> messages,
+    double readingWidth,
     EdgeInsets padding,
   ) {
     Widget messageAt(BuildContext context, int index) {
@@ -1446,12 +1459,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         key: _ChatRowKey(index - 1),
         child: Padding(
           padding: EdgeInsets.only(bottom: gap),
-          child: _initialMessageIds.contains(message.id)
-              ? item
-              : _ChatMessageEntrance(
-                  key: ValueKey<String>('enter_${message.id}'),
-                  child: item,
-                ),
+          child: _onReadingAxis(
+            readingWidth,
+            _initialMessageIds.contains(message.id)
+                ? item
+                : _ChatMessageEntrance(
+                    key: ValueKey<String>('enter_${message.id}'),
+                    child: item,
+                  ),
+          ),
         ),
       );
     }
@@ -2273,7 +2289,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildFloatingComposerWrap(OxThemeTokens t) {
+  Widget _buildFloatingComposerWrap(OxThemeTokens t, double readingWidth) {
     final c = t.colors;
     final isLight = t.brightness == Brightness.light;
     final streaming = _streamingThisSession;
@@ -2297,6 +2313,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final capsuleRadius = BorderRadius.circular(radius);
 
     final capsuleContent = AnimatedContainer(
+      key: const ValueKey('chat_composer'),
       duration: OxMotionScope.of(context)
           .scale(const Duration(milliseconds: 180)),
       curve: Curves.easeOutCubic,
@@ -2512,6 +2529,101 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final charCount = _inputCtrl.text.trim().length;
     final quote = _pendingQuote;
 
+    final composer = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (assistantBlock != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: Text('$assistantBlock可先编辑草稿。', style: t.typography.bodyMuted),
+            ),
+          ),
+        if (slashMatches.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _buildSlashCommandTray(t, slashMatches),
+          ),
+        if (quote != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OxQuoteBanner(
+              excerpt: quote.excerpt,
+              author: '引用 ${quote.author}',
+              metaLabel: quote.timestamp,
+              surfaceColor: c.surfaceElevated,
+              borderColor: c.borderDefault,
+              accentColor: c.brandPrimary,
+              textColor: c.contentPrimary,
+              mutedColor: c.inkMuted,
+              labelStyle: t.typography.label,
+              bodyStyle: t.typography.bodyMuted,
+              maxLines: 2,
+              onDismiss: () {
+                final error = _runtime.dismissQuote();
+                if (error != null) OxToast.show(context, error);
+              },
+            ),
+          ),
+        if (charCount > 120)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 5, right: 10),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.glassFallback.withAlpha(255),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  child: Text(
+                    '$charCount 字',
+                    style: t.typography.mono.copyWith(
+                      color: c.inkMuted,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (followUpAction != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8, right: 4),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _buildFollowUpActionPill(t, followUpAction),
+            ),
+          ),
+        if (_runtime.pendingAttachments.isNotEmpty && !_runtime.activeAgentUsesHarness)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 4),
+            child: Text('UTF-8 文本 64 KiB/份 · 图片 12 MiB/张 · 合计 16 MiB',
+                style: t.typography.resolvedTimestamp.copyWith(color: c.contentSecondary)),
+          ),
+        if (_runtime.pendingAttachments.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8, left: 2, right: 2),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final att in _runtime.pendingAttachments) ...[
+                    _buildPendingAttachmentChip(t, att),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        glassCapsule,
+      ],
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
         t.spacing.pageHorizontal,
@@ -2524,95 +2636,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.desktopContinuation case final notice?) notice,
-          if (assistantBlock != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Semantics(
-                liveRegion: true,
-                child: Text('$assistantBlock可先编辑草稿。', style: t.typography.bodyMuted),
-              ),
-            ),
-          if (slashMatches.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _buildSlashCommandTray(t, slashMatches),
-            ),
-          if (quote != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: OxQuoteBanner(
-                excerpt: quote.excerpt,
-                author: '引用 ${quote.author}',
-                metaLabel: quote.timestamp,
-                surfaceColor: c.surfaceElevated,
-                borderColor: c.borderDefault,
-                accentColor: c.brandPrimary,
-                textColor: c.contentPrimary,
-                mutedColor: c.inkMuted,
-                labelStyle: t.typography.label,
-                bodyStyle: t.typography.bodyMuted,
-                maxLines: 2,
-                onDismiss: () {
-                  final error = _runtime.dismissQuote();
-                  if (error != null) OxToast.show(context, error);
-                },
-              ),
-            ),
-          if (charCount > 120)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 5, right: 10),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.glassFallback.withAlpha(255),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    child: Text(
-                      '$charCount 字',
-                      style: t.typography.mono.copyWith(
-                        color: c.inkMuted,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (followUpAction != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8, right: 4),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: _buildFollowUpActionPill(t, followUpAction),
-              ),
-            ),
-          if (_runtime.pendingAttachments.isNotEmpty && !_runtime.activeAgentUsesHarness)
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 4),
-              child: Text('UTF-8 文本 64 KiB/份 · 图片 12 MiB/张 · 合计 16 MiB',
-                  style: t.typography.resolvedTimestamp.copyWith(color: c.contentSecondary)),
-            ),
-          if (_runtime.pendingAttachments.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8, left: 2, right: 2),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final att in _runtime.pendingAttachments) ...[
-                      _buildPendingAttachmentChip(t, att),
-                      const SizedBox(width: 8),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          glassCapsule,
+          _onReadingAxis(readingWidth, composer),
         ],
       ),
     );
