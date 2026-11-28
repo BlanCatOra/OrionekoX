@@ -10,11 +10,14 @@ import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/settings/tutorial_page.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/onboarding/first_setup_page.dart';
+import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:orionekox/main.dart';
 
 void main() {
@@ -59,16 +62,12 @@ void main() {
 
   Future<void> toConnection(WidgetTester tester) async {
     await tapText(tester, '现在配置');
-    await tester.drag(find.byType(ListView).first, const Offset(0, -1050));
-    await tester.pumpAndSettle();
-    await tapText(tester, '我已阅读并理解开源协议与 AI 编码说明');
-    await tapText(tester, '继续');
-    await tester.drag(find.byType(ListView).first, const Offset(0, -1050));
-    await tester.pumpAndSettle();
-    final consent = find.bySemanticsLabel('我已阅读并同意');
+    final consent = find.bySemanticsLabel('我已阅读开源协议与法律声明');
     expect(consent, findsOneWidget);
-    expect(tester.getSemantics(consent).label, '我已阅读并同意');
-    await tapText(tester, '我已阅读并同意');
+    expect(tester.getSemantics(consent).label, '我已阅读开源协议与法律声明');
+    await tapText(tester, '我已阅读开源协议与法律声明');
+    await tapText(tester, '继续');
+    expect(find.text('权限申请与等级'), findsOneWidget);
     await tapText(tester, '继续');
   }
 
@@ -92,6 +91,88 @@ void main() {
     expect(find.byType(OxShell), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('新安装按五段配置权限、资料和工作区，完成后仍可从设置查阅教程', (tester) async {
+    const permissions = MethodChannel('orionekox/chat_notifications');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var requested = 0;
+    messenger.setMockMethodCallHandler(permissions, (call) async {
+      if (call.method == 'requestPermission') {
+        requested++;
+        return 'allowed';
+      }
+      return call.method == 'permission' ? (requested == 0 ? 'ask' : 'allowed') : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
+    await launch(tester);
+    await tapText(tester, '现在配置');
+    expect(find.text('开源与法律声明'), findsOneWidget);
+    expect(find.text('免责声明'), findsOneWidget);
+    await tapText(tester, '我已阅读开源协议与法律声明');
+    await tapText(tester, '继续');
+    expect(requested, 0);
+    await tapText(tester, '申请通知权限');
+    expect(requested, 1);
+    expect(find.text('通知已允许'), findsOneWidget);
+    await tapText(tester, '工具权限等级');
+    expect(find.byType(PermissionsPage), findsOneWidget);
+    await tapText(tester, '工作区内完全');
+    expect(providers.toolPermissionMode, OxToolPermissionMode.workspaceFull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapText(tester, '继续');
+    expect(find.text('API Key'), findsOneWidget);
+    expect(find.text('Ox Linux'), findsOneWidget);
+    expect(find.text('设备'), findsOneWidget);
+    await tapText(tester, '继续');
+    await tapText(tester, '稍后配置模型');
+    await tapText(tester, '个人资料');
+    final nickname = find.descendant(
+      of: find.byWidgetPredicate((w) => w is OxTextField && w.label == '昵称'),
+      matching: find.byType(EditableText),
+    );
+    await tester.ensureVisible(nickname);
+    await tester.enterText(nickname, '书房读者');
+    await tapText(tester, '保存');
+    expect(providers.userNickname, '书房读者');
+    await tapText(tester, '工作区');
+    expect(find.byType(WorkspacePage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapText(tester, '继续');
+    await tapText(tester, '使用教程');
+    expect(find.byType(OxTutorialPage), findsOneWidget);
+    await tapText(tester, '连接模型');
+    expect(find.textContaining('Base URL'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tapText(tester, '完成并进入首页');
+    expect(providers.onboardingCompleted, isTrue);
+    expect(storage.loadSync()['firstSetupProgress'], isNull);
+
+    router.switchTab(OxMainTab.settings);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('使用教程'), 280);
+    await tapText(tester, '使用教程');
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.guide);
+    expect(find.byType(OxTutorialPage), findsOneWidget);
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tapText(tester, '复制教程地址');
+    expect(copied, oxTutorialUrl);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final old in [
     {'defaultStartupRoot': 'life'},
@@ -234,7 +315,7 @@ void main() {
   testWidgets('局域网模型 API 在进程重启后保留选择与配置位置', (tester) async {
     await launch(tester);
     await toConnection(tester);
-    await tapText(tester, '局域网服务');
+    await tapText(tester, '设备');
     await tapText(tester, '继续');
     await tapText(tester, '模型 API');
     await tapText(tester, 'Provider');
@@ -391,7 +472,7 @@ void main() {
   testWidgets('Linux 首装从本机 CLI 进入 Agent 配置，保存后可继续引导', (tester) async {
     await launch(tester);
     await toConnection(tester);
-    await tapText(tester, '本机 Linux');
+    await tapText(tester, 'Ox Linux');
     await tapText(tester, '继续');
     expect(find.text('现在安装'), findsNothing);
     expect(find.text('稍后连接'), findsOneWidget);
@@ -455,7 +536,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await launch(tester);
     await toConnection(tester);
-    await tapText(tester, '本地容器运行时');
+    await tapText(tester, 'Ox Linux');
     await tapText(tester, '继续');
     expect(installs, 0);
     await tapText(tester, '稍后到设置安装');

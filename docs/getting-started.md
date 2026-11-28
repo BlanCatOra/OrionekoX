@@ -1,0 +1,55 @@
+# OrionekoX 入门
+
+在应用内打开「设置 → 使用教程」，可以离线查阅模型、权限、人物资料、对话、终端、记忆、跨端和备份。首次打开应用时，点「现在配置」进入引导。点「稍后」即可进入应用，之后在设置中补齐。
+
+## 1. 开源与法律声明
+
+OrionekoX 采用 AGPL-3.0-or-later。软件按现状提供，担保与责任范围见许可协议第 15、16 节。使用外部模型、工具和资料时，遵守适用法律及相关服务条款。 [完整许可](../LICENSE) · [组件许可](LICENSING.md)
+
+对话和配置保存在设备上。发送消息时，当前模型服务或 Ox Host 会接收本轮输入、选中的附件以及用于生成回复的上下文。使用工具时，连接的服务按已授予的权限处理对应操作。
+
+## 2. 权限申请与等级
+
+Android 可在引导里申请通知权限，用于接收后台回复完成和待审批提醒。开启语音时，系统会询问麦克风权限。可以稍后在系统设置调整。
+
+| 工具等级 | 常用场景 |
+| --- | --- |
+| 只读 | 查看资料与对话 |
+| 工作区内完全 | 在工作区编辑文档和使用联网工具 |
+| 完全 | 增加命令执行能力 |
+| 自定义 | 按任务选择具体能力 |
+
+打开「权限与系统通道」调整 Ox 的权限等级。工具卡会显示需要确认的动作。CLI 的工作目录和权限在所用 Harness 的设置中管理。
+
+<img src="../flutter/assets/tutorial/android-permissions.png" width="280" alt="Android 首次配置的通知与工具权限">
+
+## 3. 连接模型
+
+| 入口 | 操作顺序 |
+| --- | --- |
+| API Key | Provider → 添加服务 → 协议、Base URL 和 API Key → 测试连接 → 选择模型 → 保存 |
+| Ox Linux | 本机 Linux 或 Android Ubuntu → 安装并登录 CLI → Agent 的 Harness 连接 → 选用 CLI 和模型 → 保存 |
+| 设备 | 另一台设备启动 Ox Host → 生成配对码 → Harness 连接选择远端主机 → 选择工作目录和模型 → 保存 |
+
+Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装」。设备也可连接局域网内兼容的模型 API。选择接入方式后，根据页面的就绪状态继续。 [CLI 安装、Host 和配对说明](HARNESS.md)
+
+<img src="../flutter/assets/tutorial/android-model-entry.png" width="280" alt="API Key、Ox Linux 与设备三种模型接入入口">
+
+## 4. 人物资料与工作区
+
+- 在「个人资料」保存自己的昵称和头像。
+- 在「Agent」选择或新建角色，然后修改名称、人设和模型。 [提示词配置](prompt-profiles.md) · [角色卡](character-cards.md)
+- API Agent 可在应用工作区新建或导入资料。CLI Agent 在 Harness 连接中选择它执行命令的工作目录。
+- 在「默认权限等级」确认工具访问范围。后续可从「权限与系统通道」调整。
+
+<img src="../flutter/assets/tutorial/android-profile-workspace.png" width="280" alt="首次配置中的人物资料、Agent、工作区和默认权限">
+
+## 5. 开始对话
+
+点左上角 OrionekoX 打开导航。选择一个 Agent，新建会话，在输入区发送第一条消息。点加号添加附件，展开消息中的工具卡查看动作和结果。
+
+- [终端与 CLI](HARNESS.md) · [MCP 与工具](MCP.md) · [Operit 工具包](operit-import.md)
+- [提示词与 Skills](prompt-profiles.md) · [记忆与来源](memory.md) · [语音对话](VOICE.md)
+- [手机接续桌面聊天](HARNESS.md#从手机继续桌面聊天) · [导入与迁移](operit-import.md)
+
+在设置的「使用教程」可以复制本文地址。主题、壁纸和字号在「外观与主题」里调整，备份入口位于「数据、备份与隐私」。

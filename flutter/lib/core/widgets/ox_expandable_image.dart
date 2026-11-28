@@ -24,6 +24,7 @@ class OxExpandableImage extends StatelessWidget {
     this.width = 136.0,
     this.height = 96.0,
     this.borderRadius,
+    this.insetFullscreenImage = false,
   });
 
   final String title;
@@ -40,6 +41,9 @@ class OxExpandableImage extends StatelessWidget {
   final double height;
   final BorderRadius? borderRadius;
 
+  /// 在预览控件之间完整显示截图。
+  final bool insetFullscreenImage;
+
   bool get _hasRealFile =>
       imagePath != null &&
       imagePath!.trim().isNotEmpty &&
@@ -55,7 +59,8 @@ class OxExpandableImage extends StatelessWidget {
       sourceBorderRadius: radius,
       scrimColor: c.surfaceOverlay,
       semanticLabel: '展开查看图片：$title',
-      thumbnailBuilder: thumbnailBuilder ??
+      thumbnailBuilder:
+          thumbnailBuilder ??
           (ctx) {
             return Container(
               width: width,
@@ -85,11 +90,16 @@ class OxExpandableImage extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              InteractiveViewer(
-                minScale: 0.85,
-                maxScale: 4.0,
-                child: Center(
-                  child: _buildPreviewVisual(ctx, fullscreen: true),
+              Padding(
+                padding: insetFullscreenImage
+                    ? EdgeInsets.fromLTRB(14, topPad + 68, 14, bottomPad + 64)
+                    : EdgeInsets.zero,
+                child: InteractiveViewer(
+                  minScale: 0.85,
+                  maxScale: 4.0,
+                  child: Center(
+                    child: _buildPreviewVisual(ctx, fullscreen: true),
+                  ),
                 ),
               ),
               Positioned(
@@ -118,7 +128,10 @@ class OxExpandableImage extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: fullTokens.typography.body.copyWith(
-                                fontSize: fullTokens.typography.sp(13.5, max: 18.6),
+                                fontSize: fullTokens.typography.sp(
+                                  13.5,
+                                  max: 18.6,
+                                ),
                                 fontWeight: FontWeight.w600,
                                 color: fc.contentPrimary,
                               ),
@@ -237,10 +250,7 @@ class OxExpandableImage extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: <Color>[
-            c.surfaceTinted,
-            c.surfaceSubtle,
-          ],
+          colors: <Color>[c.surfaceTinted, c.surfaceSubtle],
         ),
         borderRadius: fullscreen ? t.radius.cardBorderRadius : null,
         border: fullscreen ? Border.all(color: c.borderDefault) : null,

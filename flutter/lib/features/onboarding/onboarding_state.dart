@@ -29,7 +29,8 @@ class OnboardingDraft {
   final bool acceptedLegal;
   final ConnectionMode connectionMode;
   final bool lanModelApi;
-  bool get usesModelApi => connectionMode == ConnectionMode.apiKeyDirect ||
+  bool get usesModelApi =>
+      connectionMode == ConnectionMode.apiKeyDirect ||
       (connectionMode == ConnectionMode.lanService && lanModelApi);
   final String apiProvider;
   final String apiKey;
@@ -116,14 +117,15 @@ class OnboardingDraft {
       apiKey: (json['apiKey'] as String?) ?? '',
       apiBaseUrl: (json['apiBaseUrl'] as String?) ?? '',
       containerEndpoint:
-          (json['containerEndpoint'] as String?) ?? 'unix:///var/run/docker.sock',
-      containerImage: (json['containerImage'] as String?) ??
+          (json['containerEndpoint'] as String?) ??
+          'unix:///var/run/docker.sock',
+      containerImage:
+          (json['containerImage'] as String?) ??
           'ghcr.io/orionekox/runtime:latest',
       lanHost: (json['lanHost'] as String?) ?? 'http://10.0.2.2:8080',
       lanToken: (json['lanToken'] as String?) ?? '',
       agentName: (json['agentName'] as String?) ?? '默认助手',
-      agentPrompt: (json['agentPrompt'] as String?) ??
-          '保持简洁、诚实，优先核验本地与已授权上下文。',
+      agentPrompt: (json['agentPrompt'] as String?) ?? '保持简洁、诚实，优先核验本地与已授权上下文。',
       resumedFromDisk: true,
     );
   }
@@ -133,24 +135,50 @@ class OnboardingController extends ChangeNotifier {
   OnboardingController({
     Map<String, dynamic>? initialSnapshot,
     this.onPersist,
+    this.guided = false,
   }) : _draft = initialSnapshot != null
-            ? OnboardingDraft.fromJson(initialSnapshot)
-            : const OnboardingDraft();
+           ? OnboardingDraft.fromJson(initialSnapshot)
+           : const OnboardingDraft() {
+    if (!steps.contains(_draft.currentStep)) {
+      _draft = _draft.copyWith(currentStep: OnboardingStep.openSourceNotice);
+    }
+  }
 
   OnboardingDraft _draft;
   final void Function(Map<String, dynamic> snapshot)? onPersist;
+  final bool guided;
+
+  List<OnboardingStep> get steps => guided
+      ? const [
+          OnboardingStep.openSourceNotice,
+          OnboardingStep.permissions,
+          OnboardingStep.connectionMode,
+          OnboardingStep.credentials,
+          OnboardingStep.firstAgent,
+          OnboardingStep.ready,
+        ]
+      : const [
+          OnboardingStep.openSourceNotice,
+          OnboardingStep.legalDisclaimer,
+          OnboardingStep.connectionMode,
+          OnboardingStep.credentials,
+          OnboardingStep.firstAgent,
+          OnboardingStep.ready,
+        ];
 
   OnboardingDraft get draft => _draft;
 
-  bool get canGoBack => _draft.currentStep.index > 0;
+  int get stepIndex => steps.indexOf(_draft.currentStep);
+  bool get canGoBack => stepIndex > 0;
 
   bool get canProceed {
     switch (_draft.currentStep) {
       case OnboardingStep.openSourceNotice:
-        return _draft.acceptedOpenSource;
+        return _draft.acceptedOpenSource && (!guided || _draft.acceptedLegal);
       case OnboardingStep.legalDisclaimer:
         return _draft.acceptedLegal;
       case OnboardingStep.connectionMode:
+      case OnboardingStep.permissions:
         return true;
       case OnboardingStep.credentials:
         switch (_draft.connectionMode) {
@@ -176,20 +204,21 @@ class OnboardingController extends ChangeNotifier {
 
   void next() {
     if (!canProceed) return;
-    final nextIndex = _draft.currentStep.index + 1;
-    if (nextIndex < OnboardingStep.values.length) {
-      update((d) => d.copyWith(currentStep: OnboardingStep.values[nextIndex]));
+    final nextIndex = stepIndex + 1;
+    if (nextIndex < steps.length) {
+      update((d) => d.copyWith(currentStep: steps[nextIndex]));
     }
   }
 
   void back() {
-    final prevIndex = _draft.currentStep.index - 1;
+    final prevIndex = stepIndex - 1;
     if (prevIndex >= 0) {
-      update((d) => d.copyWith(currentStep: OnboardingStep.values[prevIndex]));
+      update((d) => d.copyWith(currentStep: steps[prevIndex]));
     }
   }
 
   void jumpTo(OnboardingStep step) {
+    if (!steps.contains(step)) return;
     update((d) => d.copyWith(currentStep: step));
   }
 }

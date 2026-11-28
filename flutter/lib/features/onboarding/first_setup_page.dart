@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
 import 'package:orionekox/features/onboarding/onboarding_step_transition.dart';
@@ -88,6 +89,58 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ExcludeSemantics(
+                    child: ClipRRect(
+                      borderRadius: t.radius.cardBorderRadius,
+                      child: SizedBox(
+                        height: 96,
+                        child: ColoredBox(
+                          color: t.colors.surfaceTinted,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              OxFlutedTexture(
+                                highlight: t.colors.rimHighlight.withValues(
+                                  alpha: 0.32,
+                                ),
+                                shadow: t.colors.borderSubtle.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceEvenly,
+                                children: [
+                                  for (final glyph in const [
+                                    Icons.key_rounded,
+                                    Icons.terminal_rounded,
+                                    Icons.devices_rounded,
+                                  ])
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: t.colors.surfaceElevated
+                                            .withValues(alpha: 0.82),
+                                        borderRadius:
+                                            t.radius.controlBorderRadius,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Icon(
+                                          glyph,
+                                          size: 28,
+                                          color: t.colors.accentInk,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: t.spacing.xl),
                   Text(
                     'OrionekoX',
                     style: t.typography.display.copyWith(
@@ -96,7 +149,7 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                     ),
                   ),
                   SizedBox(height: t.spacing.md),
-                  Text('配置模型和 Agent，开始第一次对话。', style: t.typography.body),
+                  Text('了解权限，连接模型，开始第一次对话。', style: t.typography.body),
                   SizedBox(height: t.spacing.xl),
                   OxButton(
                     label: '现在配置',

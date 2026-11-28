@@ -46,7 +46,7 @@ void main() {
     await launch(tester);
     await tester.tap(find.text('现在配置'));
     await tester.pump();
-    final title = find.text('开源协议与 AI 编码说明');
+    final title = find.text('开源与法律声明');
     final enterX = tester.getTopLeft(title).dx;
     expect(find.text('现在配置'), findsNothing);
     await tester.pump(const Duration(milliseconds: 90));
@@ -55,14 +55,14 @@ void main() {
     final settledX = tester.getTopLeft(title).dx;
     expect(enterX, greaterThan(movingX + 1));
     expect(movingX, greaterThan(settledX + 1));
-    final check = find.bySemanticsLabel('我已阅读并理解开源协议与 AI 编码说明');
+    final check = find.bySemanticsLabel('我已阅读开源协议与法律声明');
     await tester.ensureVisible(check);
     await tester.tap(check);
     await tester.pump();
     expect(tester.getTopLeft(title).dx, settledX);
     await tester.tap(find.text('继续'));
     await tester.pump();
-    final second = find.text('数据留存与执行边界');
+    final second = find.text('权限申请与等级');
     final secondStart = tester.getTopLeft(second).dx;
     expect(title, findsNothing);
     expect(check, findsNothing);
@@ -81,7 +81,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(find.text('开源协议与 AI 编码说明'), findsOneWidget);
+    expect(find.text('开源与法律声明'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await launch(
       tester,
@@ -161,7 +161,7 @@ void main() {
     await launch(tester, reduced: true);
     await tester.tap(find.text('现在配置'));
     await tester.pump();
-    final title = find.text('开源协议与 AI 编码说明');
+    final title = find.text('开源与法律声明');
     final start = tester.getTopLeft(title);
     await tester.pump(const Duration(milliseconds: 75));
     expect((tester.getTopLeft(title) - start).distance, lessThan(.01));

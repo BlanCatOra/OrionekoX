@@ -50,6 +50,7 @@ class _TerminalMonoOnboardingPageState
       case OnboardingStep.openSourceNotice:
         return 'STEP_01 // LICENSE_AND_AI';
       case OnboardingStep.legalDisclaimer:
+      case OnboardingStep.permissions:
         return 'STEP_02 // DATA_AND_RISK';
       case OnboardingStep.connectionMode:
         return 'STEP_03 // TRANSPORT';
@@ -87,9 +88,9 @@ class _TerminalMonoOnboardingPageState
                   ),
                   child: OxSpringProgressBar(
                     value: (draft.currentStep.index + 1) /
-                        OnboardingStep.values.length,
+                        _controller.steps.length,
                     height: 3.5,
-                    segments: OnboardingStep.values.length,
+                    segments: _controller.steps.length,
                     trackColor: c.surfaceMuted,
                     fillColor: c.accent,
                   ),
@@ -216,6 +217,7 @@ class _TerminalMonoOnboardingPageState
           ],
         );
       case OnboardingStep.legalDisclaimer:
+      case OnboardingStep.permissions:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

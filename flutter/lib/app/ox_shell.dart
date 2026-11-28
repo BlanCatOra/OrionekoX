@@ -92,6 +92,7 @@ import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/search/search_page.dart';
 import 'package:orionekox/features/settings/searchable_settings.dart';
+import 'package:orionekox/features/settings/tutorial_page.dart';
 import 'package:orionekox/features/settings/system_assistant_page.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
@@ -3081,6 +3082,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: [
+                      OxListTile(
+                        leading: _settingsIcon(t, Icons.menu_book_outlined),
+                        title: OxSearchSetting.guide.title,
+                        showChevron: true,
+                        onTap: () => widget.router.pushSubRoute(OxSubRouteId.guide),
+                      ),
                       if (OxSystemAssistant.isAndroid)
                         OxListTile(
                           leading: _settingsIcon(t, Icons.assistant_outlined),
@@ -3592,6 +3599,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return SkillsManagePage(providers: widget.providers);
       case OxSubRouteId.about:
         return const AboutPage();
+      case OxSubRouteId.guide:
+        return OxTutorialPage(
+          openSettings: (route) => widget.router.pushSubRoute(
+            route,
+            params: route == OxSubRouteId.crossPlatform
+                ? const {'v4': 'devices'}
+                : const {},
+          ),
+        );
       case OxSubRouteId.agentTemplate:
         return AgentTemplatePage(providers: widget.providers);
       case OxSubRouteId.appearanceThemeEditor:

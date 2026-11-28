@@ -5,11 +5,17 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
     show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
+import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
+import 'package:orionekox/features/chat/chat_task_notifications.dart';
+import 'package:orionekox/features/data_security/permissions_page.dart';
 import 'package:orionekox/features/providers/providers_page.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/settings/tutorial_page.dart';
+import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -40,12 +46,28 @@ class PaperInkOnboardingPage extends StatefulWidget {
   State<PaperInkOnboardingPage> createState() => _PaperInkOnboardingPageState();
 }
 
-class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
+class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
+    with WidgetsBindingObserver {
   late final OnboardingController _controller;
   bool _submitting = false;
   bool _opening = false;
+  bool _requestingNotification = false;
+  String? _notificationPermission;
 
   bool get _desktopLocal => oxAvailableLocalHarness == oxDesktopHarnessEndpoint;
+  bool get _guided => widget.providers != null;
+  bool get _androidPermissions => _guided && OxSystemAssistant.isAndroid;
+  int get _sectionCount => _guided ? 5 : _controller.steps.length;
+  int get _sectionNumber => !_guided
+      ? _controller.stepIndex + 1
+      : switch (_controller.draft.currentStep) {
+          OnboardingStep.openSourceNotice ||
+          OnboardingStep.legalDisclaimer => 1,
+          OnboardingStep.permissions => 2,
+          OnboardingStep.connectionMode || OnboardingStep.credentials => 3,
+          OnboardingStep.firstAgent => 4,
+          OnboardingStep.ready => 5,
+        };
 
   @override
   void initState() {
@@ -53,13 +75,28 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     _controller = OnboardingController(
       initialSnapshot: widget.initialSnapshot,
       onPersist: widget.onPersist,
+      guided: _guided,
     );
+    if (_androidPermissions) {
+      WidgetsBinding.instance.addObserver(this);
+      _controller.addListener(_readPermissionOnEntry);
+      _readPermissionOnEntry();
+    }
   }
 
   @override
   void dispose() {
+    if (_androidPermissions) WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _controller.draft.currentStep == OnboardingStep.permissions) {
+      unawaited(_readNotificationPermission());
+    }
   }
 
   TextStyle _heading(OxThemeTokens t) => widget.providers == null
@@ -109,7 +146,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             body: SafeArea(
               child: Column(
                 children: [
-                  _buildTopBar(t, draft),
+                  _buildTopBar(t),
                   Padding(
                     padding: EdgeInsets.fromLTRB(
                       sp.pageHorizontal,
@@ -118,11 +155,9 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                       2,
                     ),
                     child: OxSpringProgressBar(
-                      value:
-                          (draft.currentStep.index + 1) /
-                          OnboardingStep.values.length,
+                      value: _sectionNumber / _sectionCount,
                       height: 3.5,
-                      segments: OnboardingStep.values.length,
+                      segments: _sectionCount,
                       trackColor: c.surfaceMuted,
                       fillColor: c.accent,
                     ),
@@ -136,7 +171,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                   ),
                   Expanded(
                     child: OnboardingStepTransition(
-                      step: draft.currentStep.index,
+                      step: _controller.stepIndex,
                       onBack:
                           _controller.canGoBack ||
                               widget.onReturnToWelcome != null
@@ -169,7 +204,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
     );
   }
 
-  Widget _buildTopBar(OxThemeTokens t, OnboardingDraft draft) {
+  Widget _buildTopBar(OxThemeTokens t) {
     final c = t.colors;
     final sp = t.spacing;
     final ty = t.typography;
@@ -197,10 +232,9 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           ),
           SizedBox(width: sp.xs),
           Text(
-            '${draft.currentStep.index + 1} / ${OnboardingStep.values.length}',
+            '$_sectionNumber / $_sectionCount',
             style: ty.label,
-            semanticsLabel:
-                '第 ${draft.currentStep.index + 1} 步，共 ${OnboardingStep.values.length} 步',
+            semanticsLabel: '第 $_sectionNumber 段，共 $_sectionCount 段',
           ),
           TextButton(
             onPressed: _submitting ? null : widget.onSkip,
@@ -245,9 +279,11 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
   Widget _buildStepBody(OxThemeTokens t, OnboardingDraft draft) {
     switch (draft.currentStep) {
       case OnboardingStep.openSourceNotice:
-        return _buildOpenSourceStep(t, draft);
+        return _guided ? _buildTerms(t, draft) : _buildOpenSourceStep(t, draft);
       case OnboardingStep.legalDisclaimer:
         return _buildLegalStep(t, draft);
+      case OnboardingStep.permissions:
+        return _buildPermissions(t, widget.providers!);
       case OnboardingStep.connectionMode:
         return _buildConnectionStep(t, draft);
       case OnboardingStep.credentials:
@@ -256,23 +292,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
             : _buildConnectionSettings(t, draft);
       case OnboardingStep.firstAgent:
         if (widget.providers case final providers?) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Agent', style: _heading(t)),
-              SizedBox(height: t.spacing.md),
-              OxCard(
-                padding: EdgeInsets.zero,
-                child: OxListTile(
-                  title: providers.currentAgent.name,
-                  showChevron: true,
-                  showDivider: false,
-                  onTap: () =>
-                      _openSettings(AgentWorkspacePage(providers: providers)),
-                ),
-              ),
-            ],
-          );
+          return _buildProfile(t, providers);
         }
         return _buildFirstAgentStep(t, draft);
       case OnboardingStep.ready:
@@ -281,43 +301,289 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           final model = providers.resolveEffectiveModel(agentId: agent.id);
           final harness = providers.agentUsesHarness(agent);
           final configured = _connectionReady(providers, draft);
-          final deferred =
-              !configured &&
-              draft.connectionMode == ConnectionMode.localContainer;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                configured ? '配置已保存' : (deferred ? (_desktopLocal ? '稍后连接 CLI' : '稍后配置 Ubuntu') : '待配置连接'),
-                style: _heading(t),
-              ),
+              Text('从这里开始', style: _heading(t)),
               SizedBox(height: t.spacing.md),
               Text(
-                deferred
-                    ? (_desktopLocal ? '可在设置中打开当前 Agent 的 Harness 连接。' : '可从设置继续安装 Ubuntu 和连接 Harness。')
-                    : [
+                configured
+                    ? [
                         agent.name,
                         if (harness)
                           agent.harness
                         else if (model.isNotEmpty)
                           model,
-                      ].join(' · '),
+                      ].join(' · ')
+                    : '${agent.name} · 模型待配置',
                 style: t.typography.body,
               ),
-              if (!configured && !deferred) ...[
-                SizedBox(height: t.spacing.md),
+              SizedBox(height: t.spacing.md),
+              OxCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    OxListTile(
+                      leading: const Icon(Icons.menu_book_outlined),
+                      title: '使用教程',
+                      showChevron: true,
+                      onTap: () => _openSettings(const OxTutorialPage()),
+                    ),
+                    OxListTile(
+                      leading: const Icon(Icons.open_in_new_rounded),
+                      title: '在浏览器阅读教程',
+                      showDivider: false,
+                      onTap: () => openOxHelpLink(context, oxTutorialUrl),
+                    ),
+                  ],
+                ),
+              ),
+              if (!configured)
                 OxButton(
                   label: '返回连接设置',
-                  tone: OxButtonTone.secondary,
+                  tone: OxButtonTone.ghost,
                   onPressed: () =>
                       _controller.jumpTo(OnboardingStep.credentials),
                 ),
-              ],
             ],
           );
         }
         return _buildReadyStep(t, draft);
     }
+  }
+
+  Widget _buildTerms(OxThemeTokens t, OnboardingDraft draft) {
+    final reviewed = draft.acceptedOpenSource && draft.acceptedLegal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('开源与法律声明', style: _heading(t)),
+        SizedBox(height: t.spacing.md),
+        _buildPaperCard(
+          t,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('AGPL-3.0-or-later', style: t.typography.sectionTitle),
+              SizedBox(height: t.spacing.xs),
+              Text(
+                'OrionekoX 采用 GNU Affero General Public License 第 3 版或更高版本。',
+                style: t.typography.body,
+              ),
+              OxButton(
+                label: '查看完整许可',
+                tone: OxButtonTone.ghost,
+                onPressed: () => openOxHelpLink(context, oxLicenseUrl),
+              ),
+              Divider(color: t.colors.borderSubtle),
+              SizedBox(height: t.spacing.sm),
+              Text('免责声明', style: t.typography.sectionTitle),
+              SizedBox(height: t.spacing.xs),
+              Text(
+                '软件按现状提供。担保和责任范围见许可协议第 15、16 节。使用模型、工具和外部资料时，请遵守适用法律及相关服务条款。',
+                style: t.typography.body,
+              ),
+              SizedBox(height: t.spacing.md),
+              Text('数据与执行', style: t.typography.sectionTitle),
+              SizedBox(height: t.spacing.xs),
+              Text(
+                '对话与配置保存在设备上。发送时，你选用的模型服务或 Host 会接收本轮输入与配置所需的上下文。启用的工具按所授予的权限执行。',
+                style: t.typography.body,
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: t.spacing.md),
+        _buildCheckCard(
+          t,
+          title: '我已阅读开源协议与法律声明',
+          checked: reviewed,
+          onToggle: () => _controller.update(
+            (d) => d.copyWith(
+              acceptedOpenSource: !reviewed,
+              acceptedLegal: !reviewed,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _requestNotifications() async {
+    if (_requestingNotification) return;
+    setState(() => _requestingNotification = true);
+    final permission = await OxChatTaskNotifications.permission(request: true);
+    if (!mounted) return;
+    setState(() {
+      _requestingNotification = false;
+      _notificationPermission = permission;
+    });
+  }
+
+  void _readPermissionOnEntry() {
+    if (_notificationPermission == null &&
+        _controller.draft.currentStep == OnboardingStep.permissions) {
+      unawaited(_readNotificationPermission());
+    }
+  }
+
+  Future<void> _readNotificationPermission() async {
+    if (_requestingNotification) return;
+    final permission = await OxChatTaskNotifications.permission();
+    if (mounted &&
+        !_requestingNotification &&
+        permission != _notificationPermission) {
+      setState(() => _notificationPermission = permission);
+    }
+  }
+
+  String _permissionLabel(OxToolPermissionMode mode) => switch (mode) {
+    OxToolPermissionMode.readOnly => '只读',
+    OxToolPermissionMode.workspaceFull => '工作区内完全',
+    OxToolPermissionMode.full => '完全',
+    OxToolPermissionMode.custom => '自定义',
+  };
+
+  Widget _buildPermissions(OxThemeTokens t, OxAppProviders providers) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('权限申请与等级', style: _heading(t)),
+        SizedBox(height: t.spacing.md),
+        if (OxSystemAssistant.isAndroid) ...[
+          _buildPaperCard(
+            t,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('通知', style: t.typography.sectionTitle),
+                SizedBox(height: t.spacing.xs),
+                Text('离开应用后可收到回复完成与待审批提醒。', style: t.typography.body),
+                SizedBox(height: t.spacing.sm),
+                if (_notificationPermission == 'allowed')
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('通知已允许', style: t.typography.label),
+                  )
+                else ...[
+                  OxButton(
+                    label: _notificationPermission == 'settings'
+                        ? '打开通知设置'
+                        : '申请通知权限',
+                    tone: OxButtonTone.secondary,
+                    busy: _requestingNotification,
+                    onPressed: _requestingNotification
+                        ? null
+                        : _requestNotifications,
+                  ),
+                  if (_notificationPermission == 'unavailable')
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        '请在系统的应用通知设置中查看权限。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    ),
+                ],
+                Divider(height: t.spacing.lg, color: t.colors.borderSubtle),
+                Text('麦克风', style: t.typography.sectionTitle),
+                SizedBox(height: t.spacing.xs),
+                Text('开启语音或录音时，系统会询问麦克风权限。', style: t.typography.body),
+              ],
+            ),
+          ),
+          SizedBox(height: t.spacing.md),
+        ],
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                leading: const Icon(Icons.shield_outlined),
+                title: '工具权限等级',
+                subtitle: _permissionLabel(providers.toolPermissionMode),
+                showChevron: true,
+                showDivider: false,
+                onTap: () =>
+                    _openSettings(PermissionsPage(providers: providers)),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: t.spacing.sm),
+        Text(
+          '工具等级决定 Ox 的 Agent 可以读取、写入或执行哪些操作。CLI 的权限在对应的 Harness 中管理。',
+          style: t.typography.bodyMuted,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProfile(OxThemeTokens t, OxAppProviders providers) {
+    final agent = providers.currentAgent;
+    final useHarness = providers.agentUsesHarness(agent);
+    final cwd = useHarness
+        ? providers.resolveHarnessConfig(agent).cwd.trim()
+        : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('人物资料与工作区', style: _heading(t)),
+        SizedBox(height: t.spacing.md),
+        OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              OxListTile(
+                leading: const Icon(Icons.person_outline_rounded),
+                title: '个人资料',
+                subtitle: providers.userNickname.trim().isEmpty
+                    ? null
+                    : providers.userNickname,
+                showChevron: true,
+                onTap: () async {
+                  await OxUserProfileSheet.show(context, providers);
+                  if (mounted) setState(() {});
+                },
+              ),
+              OxListTile(
+                leading: const Icon(Icons.badge_outlined),
+                title: 'Agent',
+                subtitle: agent.name,
+                showChevron: true,
+                onTap: () =>
+                    _openSettings(AgentWorkspacePage(providers: providers)),
+              ),
+              OxListTile(
+                leading: const Icon(Icons.folder_open_outlined),
+                title: '工作区',
+                subtitle: useHarness
+                    ? (cwd.isEmpty ? '选择运行目录' : cwd)
+                    : '新建或导入文档',
+                showChevron: true,
+                onTap: () => _openSettings(
+                  useHarness
+                      ? HarnessConnectionPage(
+                          providers: providers,
+                          agentId: agent.id,
+                        )
+                      : WorkspacePage(providers: providers),
+                ),
+              ),
+              OxListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: '默认权限等级',
+                subtitle: _permissionLabel(providers.toolPermissionMode),
+                showChevron: true,
+                showDivider: false,
+                onTap: () =>
+                    _openSettings(PermissionsPage(providers: providers)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildOpenSourceStep(OxThemeTokens t, OnboardingDraft draft) {
@@ -425,8 +691,8 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         _buildModeOption(
           t,
           mode: ConnectionMode.apiKeyDirect,
-          title: widget.providers == null ? 'API Key 直连' : '模型 API',
-          subtitle: '连接本机或在线模型服务。',
+          title: _guided ? 'API Key' : 'API Key 直连',
+          subtitle: '连接模型服务，选择要用的模型。',
           selected: draft.connectionMode == ConnectionMode.apiKeyDirect,
         ),
         if (oxAvailableLocalHarness != null) ...[
@@ -434,8 +700,12 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           _buildModeOption(
             t,
             mode: ConnectionMode.localContainer,
-            title: _desktopLocal ? '本机 Linux' : '本地容器运行时',
-            subtitle: _desktopLocal ? '使用电脑上已安装的 CLI。' : '在设备的 Ubuntu 环境中运行命令行工具。',
+            title: _guided
+                ? 'Ox Linux'
+                : (_desktopLocal ? '本机 Linux' : '本地容器运行时'),
+            subtitle: _desktopLocal
+                ? '使用本机已安装的 CLI。'
+                : '在手机的 Ubuntu 里安装和运行 CLI。',
             selected: draft.connectionMode == ConnectionMode.localContainer,
           ),
         ],
@@ -443,10 +713,10 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
         _buildModeOption(
           t,
           mode: ConnectionMode.lanService,
-          title: '局域网服务',
+          title: _guided ? '设备' : '局域网服务',
           subtitle: widget.providers == null
               ? '连接同一内网中的自建推理节点或家庭服务器。'
-              : '使用局域网中的模型 API 或 Harness Host。',
+              : '配对另一台设备的 Host，或连接它的模型 API。',
           selected: draft.connectionMode == ConnectionMode.lanService,
         ),
       ],
@@ -484,6 +754,15 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           step: draft.lanModelApi ? 1 : 0,
           child: _connectionActions(t, draft, providers),
         ),
+        if (draft.connectionMode != ConnectionMode.localContainer &&
+            !_connectionReady(providers, draft)) ...[
+          SizedBox(height: sp.sm),
+          OxButton(
+            label: '稍后配置模型',
+            tone: OxButtonTone.ghost,
+            onPressed: () => _controller.jumpTo(OnboardingStep.firstAgent),
+          ),
+        ],
       ],
     );
   }
@@ -537,7 +816,10 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                   ? '管理 Ubuntu'
                   : '现在安装',
               onPressed: () => _openSettings(
-                ContainerManagePage(providers: providers, installIfMissing: true),
+                ContainerManagePage(
+                  providers: providers,
+                  installIfMissing: true,
+                ),
               ),
             ),
             SizedBox(height: sp.sm),
@@ -555,13 +837,16 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
           ),
           SizedBox(height: sp.sm),
           OxButton(
-            label: _desktopLocal || providers.containerService.state.usable ? '稍后连接' : '稍后到设置安装',
+            label: _desktopLocal || providers.containerService.state.usable
+                ? '稍后连接'
+                : '稍后到设置安装',
             tone: OxButtonTone.secondary,
             onPressed: () => _controller.jumpTo(OnboardingStep.firstAgent),
           ),
         ] else
           OxButton(
             label: '配置 Host 连接',
+            icon: Icons.devices_rounded,
             onPressed: () => _openSettings(
               HarnessConnectionPage(
                 providers: providers,
@@ -837,11 +1122,18 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
               child: Row(
                 children: [
                   Icon(
-                    selected
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
-                    size: 20,
-                    color: selected ? c.accent : c.inkMuted,
+                    _guided
+                        ? switch (mode) {
+                            ConnectionMode.apiKeyDirect => Icons.key_rounded,
+                            ConnectionMode.localContainer =>
+                              Icons.terminal_rounded,
+                            ConnectionMode.lanService => Icons.devices_rounded,
+                          }
+                        : (selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off),
+                    size: 22,
+                    color: selected ? c.accentInk : c.inkMuted,
                   ),
                   SizedBox(width: sp.sm),
                   Expanded(
@@ -854,6 +1146,8 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage> {
                       ],
                     ),
                   ),
+                  if (_guided && selected)
+                    Icon(Icons.check_rounded, size: 18, color: c.accentInk),
                 ],
               ),
             ),

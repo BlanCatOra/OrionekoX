@@ -179,10 +179,32 @@ void main() {
       );
     });
 
-    test('六个引导步骤按顺序', () {
-      expect(OnboardingStep.values, hasLength(6));
-      expect(OnboardingStep.values.first, OnboardingStep.openSourceNotice);
-      expect(OnboardingStep.values.last, OnboardingStep.ready);
+    test('正式流程在开源与法律声明之后处理权限，预览保留原有六步', () {
+      final preview = OnboardingController();
+      final guided = OnboardingController(guided: true);
+      addTearDown(preview.dispose);
+      addTearDown(guided.dispose);
+      expect(preview.steps, [
+        OnboardingStep.openSourceNotice,
+        OnboardingStep.legalDisclaimer,
+        OnboardingStep.connectionMode,
+        OnboardingStep.credentials,
+        OnboardingStep.firstAgent,
+        OnboardingStep.ready,
+      ]);
+      expect(guided.steps, [
+        OnboardingStep.openSourceNotice,
+        OnboardingStep.permissions,
+        OnboardingStep.connectionMode,
+        OnboardingStep.credentials,
+        OnboardingStep.firstAgent,
+        OnboardingStep.ready,
+      ]);
+      guided.update((draft) => draft.copyWith(acceptedOpenSource: true));
+      expect(guided.canProceed, isFalse);
+      guided.update((draft) => draft.copyWith(acceptedLegal: true));
+      guided.next();
+      expect(guided.draft.currentStep, OnboardingStep.permissions);
     });
   });
 }

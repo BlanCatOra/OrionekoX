@@ -51,6 +51,7 @@ class _ObsidianGlassOnboardingPageState
       case OnboardingStep.openSourceNotice:
         return '开源协议与 AI 说明';
       case OnboardingStep.legalDisclaimer:
+      case OnboardingStep.permissions:
         return '数据留存与风险边界';
       case OnboardingStep.connectionMode:
         return '选择接入方式';
@@ -96,9 +97,9 @@ class _ObsidianGlassOnboardingPageState
                       ),
                       child: OxSpringProgressBar(
                         value: (draft.currentStep.index + 1) /
-                            OnboardingStep.values.length,
+                            _controller.steps.length,
                         height: 3.5,
-                        segments: OnboardingStep.values.length,
+                        segments: _controller.steps.length,
                         trackColor: c.surfaceMuted,
                         fillColor: c.accent,
                       ),
@@ -241,6 +242,7 @@ class _ObsidianGlassOnboardingPageState
           ],
         );
       case OnboardingStep.legalDisclaimer:
+      case OnboardingStep.permissions:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -5,6 +5,7 @@ enum OnboardingStep {
   credentials,
   firstAgent,
   ready,
+  permissions,
 }
 
 enum ConnectionMode { apiKeyDirect, localContainer, lanService }

@@ -2098,13 +2098,16 @@ class OxAppProviders extends ChangeNotifier {
 
   bool saveFirstSetupProgress(OxFirstSetupProgress? value) {
     if (!firstSetupPending) return false;
+    final previous = _firstSetupProgress;
     _firstSetupProgress = value;
     try {
       persistence?.saveSync(_composeStateMap());
       return true;
     } on FileSystemException {
+      _firstSetupProgress = previous;
       return false;
     } on OxVaultException {
+      _firstSetupProgress = previous;
       return false;
     }
   }

@@ -26,6 +26,7 @@ enum OxSearchSetting {
   systemAssistant('Android 助手', '系统', OxSubRouteId.systemAssistant, '默认数字助理 语音助手 assistant 快捷设置 磁贴'),
   accessibility('无障碍', '系统', OxSubRouteId.accessibility, 'accessibility 辅助功能'),
   diagnostics('开发者诊断', '系统', OxSubRouteId.diagnostics, 'diagnostics 调试 日志'),
+  guide('使用教程', '系统', OxSubRouteId.guide, '入门 帮助 首次配置 guide tutorial'),
   about('关于 OrionekoX', '系统', OxSubRouteId.about, 'about 版本号');
 
   const OxSearchSetting(this.title, this.group, this.route, this.aliases);

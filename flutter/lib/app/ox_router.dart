@@ -62,6 +62,7 @@ enum OxSubRouteId {
   systemAssistant,
   search,
   lifeHub,
+  guide,
 }
 
 @immutable
@@ -272,6 +273,8 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.skillsManage;
       case 'about':
         return OxSubRouteId.about;
+      case 'guide':
+        return OxSubRouteId.guide;
       case 'agent_template':
         return OxSubRouteId.agentTemplate;
       case 'appearance_center':

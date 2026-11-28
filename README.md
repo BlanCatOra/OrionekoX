@@ -8,6 +8,8 @@ OrionekoX 是一款本地优先的 AI Agent 客户端，提供 Android 安装包
 
 下列入口对应当前源码。已发布 APK 的功能见[版本记录](CHANGELOG.md)。
 
+首次启动可按引导配置。之后可从「设置 → 使用教程」查阅图文说明。 [入门教程](docs/getting-started.md)
+
 1. 打开 [Releases](https://github.com/BlanCatOra/OrionekoX/releases/latest)，为大多数 Android 手机选择文件名以 `arm64-v8a.apk` 结尾的正式包。x86_64 模拟器使用双架构包。
 2. 选择 Agent 的连接方式。使用 API 时，在「Provider」填写地址和 API Key，选择模型。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini。使用 CLI 时，在「Harness 连接」选择运行位置：Linux 桌面选「本机 Linux」，Android 容器选「本机 Ubuntu」，连接另一台电脑选「远端主机」。选择工作目录，读取已安装的 CLI，测试并保存。[连接 CLI 助手](docs/HARNESS.md)
 3. 新建对话，发送第一条消息。回复中的工具卡可以展开查看输入和结果。
