@@ -65,6 +65,33 @@ internal object OxOperitCommonJs {
           let collecting = false;
           const ignore = () => {};
           const registrations = Object.create(null);
+          const localHandlers = new Map();
+          const channelName = channel => String(channel ?? '').trim();
+          const copy = value => value === undefined ? undefined : parse(stringify(value));
+          function off(channel, handler) {
+            const key = channelName(channel);
+            if (handler !== undefined && localHandlers.get(key) !== handler) return false;
+            return localHandlers.delete(key);
+          }
+          const ipc = Object.freeze({
+            on(channel, handler) {
+              const key = channelName(channel);
+              if (!key || typeof handler !== 'function') throw new Error('Invalid IPC handler');
+              localHandlers.set(key, handler);
+              return () => off(key, handler);
+            },
+            off,
+            async call(channel, payload, options) {
+              const key = channelName(channel);
+              const local = options == null || (typeof options === 'object' &&
+                (options.targetRuntime == null || options.targetRuntime === 'main') &&
+                options.targetContextKey == null);
+              const handler = localHandlers.get(key);
+              if (!local || !handler) throw new Error('IPC handler unavailable');
+              return copy(await handler(copy(payload), {channel: key, currentRuntime: 'main'}));
+            }
+          });
+          registrations.ipc = ipc;
           for (const name of [
             '_m', 'registerToolboxUiModule', 'registerUiRoute', 'registerNavigationEntry',
             'registerDesktopWidget', 'registerAppLifecycleHook', 'registerMessageProcessingPlugin',
@@ -82,6 +109,9 @@ internal object OxOperitCommonJs {
             if (!hooks.has(id)) hooks.set(id, spec.function);
           };
           globalThis.ToolPkg = Object.freeze(registrations);
+          globalThis.Icons = new Proxy(Object.create(null), {
+            get: (_, key) => typeof key === 'string' ? key : undefined
+          });
           globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
           const readEnv = globalThis.__oxReadEnv;
           globalThis.getEnv = key => typeof key === 'string' ? readEnv(key) : '';

@@ -685,9 +685,7 @@ class OxHarnessTransport {
             (address == null || !(address.isLoopback || isOxPrivateHarnessAddress(address))))) {
       throw OxHarnessException('请选择可信局域网 IP 或有效的 HTTPS 地址。');
     }
-    final random = Random.secure();
-    final nonce = List.generate(32, (_) => random.nextInt(256))
-        .map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final nonce = _secureHex(32);
     final endpoint = '${uri.origin}${uri.path}';
     final message = 'ox-host-continuity-v1:$nonce:$token:$endpoint';
     final client = HttpClient()..connectionTimeout = connectTimeout;
@@ -906,6 +904,7 @@ class OxHarnessTransport {
         }
 
         final interactive = terminal?.interactivePermissions ?? const {'agy', 'grok', 'codex', 'opencode'}.contains(config.harness);
+        final requestId = config.usesContainer ? null : _secureHex(16);
         final body = <String, dynamic>{
           'text': prepared.prompt,
           'terminal_receipt': ?terminal?.wireReceipt,
@@ -968,9 +967,10 @@ class OxHarnessTransport {
           };
         }
 
-        final client = HttpClient()..connectionTimeout = connectTimeout;
+        var client = HttpClient()..connectionTimeout = connectTimeout;
         String? replayId;
         String? turnConnection;
+        var submissionStarted = false;
         try {
           Future<HttpClientResponse> submit() => _open(
             client,
@@ -979,6 +979,7 @@ class OxHarnessTransport {
             'POST',
             turnReadTimeout,
             body: body,
+            headers: {'X-Ox-Turn-Request-Id': ?requestId},
             call: call,
             onConnection: (binding) {
               if (turnConnection != null && binding != turnConnection) {
@@ -987,27 +988,65 @@ class OxHarnessTransport {
               turnConnection = binding;
             },
             followRedirects: !adopted && !interactive && prepared.memory.isEmpty,
-            beforeBody: adopted ? (_) => verifyOwner() : memory == null
-                ? null
-                : (binding) {
-                    if (prepared.memory.isNotEmpty &&
-                        binding != memoryConnection) {
-                      throw OxHarnessException(
-                        '桥接连接已更改，本轮未共享记忆。请重新发送。',
-                      );
-                    }
-                    final current = readMemory!.call();
-                    final effective = memorySupported
-                        ? current
-                        : current.withoutSharing();
-                    if (!memory.matches(effective)) {
-                      throw OxHarnessException(
-                        '会话记忆授权或内容已变更，请重新发送。',
-                      );
-                    }
-                  },
+            beforeBody: (binding) {
+              if (adopted) {
+                verifyOwner();
+              } else if (memory != null) {
+                if (prepared.memory.isNotEmpty && binding != memoryConnection) {
+                  throw OxHarnessException(
+                    '桥接连接已更改，本轮未共享记忆。请重新发送。',
+                  );
+                }
+                final current = readMemory!.call();
+                final effective = memorySupported
+                    ? current
+                    : current.withoutSharing();
+                if (!memory.matches(effective)) {
+                  throw OxHarnessException(
+                    '会话记忆授权或内容已变更，请重新发送。',
+                  );
+                }
+              }
+              submissionStarted = true;
+            },
           );
-          var response = await submit();
+          HttpClientResponse? submitted;
+          Object? submissionError;
+          try {
+            submitted = await submit();
+          } on IOException catch (error) {
+            submissionError = error;
+          } on TimeoutException catch (error) {
+            submissionError = error;
+          }
+          if (requestId != null &&
+              submissionStarted &&
+              (submissionError != null ||
+                  (submitted!.redirects.isEmpty &&
+                      _retryableTurnStatus(submitted.statusCode)))) {
+            if (submissionError != null) client.close(force: true);
+            callbacks.onReconnectingChanged?.call(true);
+            try {
+              final recovered = await _recoverTurnReceipt(
+                config,
+                bridge: bridge,
+                requestId: requestId,
+                binding: turnConnection!,
+                call: call,
+              );
+              if (recovered != null) {
+                client.close(force: true);
+                client = recovered.client;
+                submitted = recovered.response;
+                submissionError = null;
+                verifyOwner();
+              }
+            } finally {
+              callbacks.onReconnectingChanged?.call(false);
+            }
+          }
+          if (submissionError != null) throw submissionError;
+          var response = submitted!;
           String? conflictDetail;
           if (config.usesContainer && prepared.bridge.isNotEmpty) {
             // 上一轮关闭连接后，CLI 可能仍在释放会话。只重试明确拒收的请求。
@@ -1055,12 +1094,7 @@ class OxHarnessTransport {
             );
           }
 
-          final advertised = response.headers.value('x-ox-turn-id');
-          if (advertised != null &&
-              response.redirects.isEmpty &&
-              RegExp(r'^[a-f0-9]{32}$').hasMatch(advertised)) {
-            replayId = advertised;
-          }
+          replayId = _turnReplayId(response);
 
           final onReplay = callbacks.onReplayConfirmed;
           if (replayId != null && onReplay != null && !config.usesContainer) {
@@ -1100,9 +1134,16 @@ class OxHarnessTransport {
           return;
         } finally {
           client.close(force: true);
-          if (call.shouldStopRemote && replayId != null) {
+          final stopId = replayId ?? (submissionStarted ? requestId : null);
+          if (call.shouldStopRemote && stopId != null) {
             unawaited(
-              _stopRemoteTurn(config, bridge, replayId, turnConnection),
+              _stopRemoteTurn(
+                config,
+                bridge,
+                stopId,
+                turnConnection,
+                byRequest: replayId == null,
+              ),
             );
           }
         }
@@ -1324,8 +1365,6 @@ class OxHarnessTransport {
     HttpClientResponse? response = initial;
     Object? connectionError;
     const heartbeatTimeout = Duration(seconds: 8);
-    const reconnectWindow = Duration(seconds: 30);
-    const reconnectTimeout = Duration(seconds: 4);
     final readTimeout = replayId != null && turnReadTimeout > heartbeatTimeout
         ? heartbeatTimeout
         : turnReadTimeout;
@@ -1345,18 +1384,14 @@ class OxHarnessTransport {
             delay = Duration.zero;
             onReconnectingChanged?.call(true);
           }
-          if (delay >= reconnectWindow - outage.elapsed) break;
+          if (delay >= _reconnectWindow - outage.elapsed) break;
           await _waitToRetry(delay, call);
-          delay = switch (delay) {
-            Duration.zero => const Duration(milliseconds: 350),
-            const Duration(milliseconds: 350) => const Duration(seconds: 1),
-            _ => const Duration(seconds: 2),
-          };
-          final remaining = reconnectWindow - outage.elapsed;
+          delay = _nextReplayDelay(delay);
+          final remaining = _reconnectWindow - outage.elapsed;
           if (remaining <= Duration.zero) break;
-          final timeout = remaining < reconnectTimeout
+          final timeout = remaining < _reconnectTimeout
               ? remaining
-              : reconnectTimeout;
+              : _reconnectTimeout;
           final reconnectClient = HttpClient()..connectionTimeout = timeout;
           client = reconnectClient;
           reconnectDeadline = Timer(
@@ -1384,16 +1419,11 @@ class OxHarnessTransport {
                   ? '远端轮次或早期事件已过期，无法续接。'
                   : '无法续接原远端轮次（HTTP $status）。',
             );
-            switch (status) {
-              case HttpStatus.requestTimeout ||
-                    HttpStatus.badGateway ||
-                    HttpStatus.serviceUnavailable ||
-                    HttpStatus.gatewayTimeout:
-                connectionError = failure;
-                continue;
-              default:
-                throw failure;
+            if (_retryableTurnStatus(status)) {
+              connectionError = failure;
+              continue;
             }
+            throw failure;
           }
         }
         connectionError = null;
@@ -1427,6 +1457,86 @@ class OxHarnessTransport {
     if (connectionError != null) throw connectionError;
   }
 
+  static const _reconnectWindow = Duration(seconds: 30);
+  static const _reconnectTimeout = Duration(seconds: 4);
+
+  static Duration _nextReplayDelay(Duration delay) => switch (delay) {
+    Duration.zero => const Duration(milliseconds: 350),
+    const Duration(milliseconds: 350) => const Duration(seconds: 1),
+    _ => const Duration(seconds: 2),
+  };
+
+  static bool _retryableTurnStatus(int status) =>
+      status == HttpStatus.requestTimeout ||
+      status == HttpStatus.badGateway ||
+      status == HttpStatus.serviceUnavailable ||
+      status == HttpStatus.gatewayTimeout;
+
+  static String? _turnReplayId(HttpClientResponse response) {
+    final id = response.headers.value('x-ox-turn-id');
+    return id != null &&
+            response.redirects.isEmpty &&
+            RegExp(r'^[a-f0-9]{32}$').hasMatch(id)
+        ? id
+        : null;
+  }
+
+  static String _secureHex(int bytes) {
+    final random = Random.secure();
+    return List.generate(
+      bytes,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  // POST 结果不明时，只查询 Host 已受理的轮次。
+  Future<({HttpClient client, HttpClientResponse response})?> _recoverTurnReceipt(
+    OxHarnessConnectionConfig config, {
+    required String bridge,
+    required String requestId,
+    required String binding,
+    required OxHarnessCall call,
+  }) async {
+    final outage = Stopwatch()..start();
+    var delay = Duration.zero;
+    while (delay < _reconnectWindow - outage.elapsed) {
+      await _waitToRetry(delay, call);
+      delay = _nextReplayDelay(delay);
+      final remaining = _reconnectWindow - outage.elapsed;
+      if (remaining <= Duration.zero) break;
+      final timeout = remaining < _reconnectTimeout
+          ? remaining
+          : _reconnectTimeout;
+      final client = HttpClient()..connectionTimeout = timeout;
+      var accepted = false;
+      try {
+        final response = await _open(
+          client,
+          config,
+          '/v1/sessions/$bridge/turn-requests/$requestId?after=0',
+          'GET',
+          timeout,
+          call: call,
+          followRedirects: false,
+          onConnection: (current) => _checkReplayConnection(binding, current),
+        ).timeout(timeout);
+        if (response.statusCode == HttpStatus.ok &&
+            _turnReplayId(response) != null) {
+          accepted = true;
+          return (client: client, response: response);
+        }
+        if (!_retryableTurnStatus(response.statusCode)) return null;
+      } on IOException {
+        continue;
+      } on TimeoutException {
+        continue;
+      } finally {
+        if (!accepted) client.close(force: true);
+      }
+    }
+    return null;
+  }
+
   static Future<void> _waitToRetry(
     Duration delay,
     OxHarnessCall call,
@@ -1455,14 +1565,15 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config,
     String bridge,
     String replayId,
-    String? binding,
-  ) async {
+    String? binding, {
+    bool byRequest = false,
+  }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
       final response = await _open(
         client,
         config,
-        '/v1/sessions/$bridge/turns/$replayId',
+        '/v1/sessions/$bridge/${byRequest ? 'turn-requests' : 'turns'}/$replayId',
         'DELETE',
         const Duration(seconds: 4),
         followRedirects: false,

@@ -952,7 +952,9 @@ class OxAgentSummary {
 typedef OxTurnPromptBuilder = OxProfileDelivery Function(
   OxAgentSummary current,
   String source,
-  List<Map<String, dynamic>> messages,
+  List<Map<String, dynamic>> messages, {
+  Set<String>? excludedTools,
+  }
 );
 
 class OxAppProviders extends ChangeNotifier {
@@ -1934,7 +1936,7 @@ class OxAppProviders extends ChangeNotifier {
           destination == null;
     }
 
-    return (current, source, history) {
+    return (current, source, history, {excludedTools}) {
       final match = activeProfiles.select((
         provider: startContext.provider,
         model: startContext.model,
@@ -1955,9 +1957,9 @@ class OxAppProviders extends ChangeNotifier {
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
           ? toolsForAgent(current).where(
-                (tool) => desktopPet
+                (tool) => excludedTools?.contains(tool.name) != true && (desktopPet
                     ? tool.availableToDesktopPet
-                    : (!workflowTools && source != 'workflow') || tool.availableToWorkflow,
+                    : (!workflowTools && source != 'workflow') || tool.availableToWorkflow),
               )
           : const <OxToolSpec>[];
       final hasDesktopTools = tools.any(

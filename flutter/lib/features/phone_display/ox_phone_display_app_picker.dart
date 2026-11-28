@@ -1,9 +1,13 @@
 part of 'ox_phone_display_page.dart';
 
 class _PhoneDisplayAppPicker extends StatefulWidget {
-  const _PhoneDisplayAppPicker({required this.loadApps});
+  const _PhoneDisplayAppPicker({
+    required this.loadApps,
+    this.selectedComponent,
+  });
 
   final Future<List<OxPhoneDisplayApp>> Function() loadApps;
+  final String? selectedComponent;
 
   @override
   State<_PhoneDisplayAppPicker> createState() => _PhoneDisplayAppPickerState();
@@ -49,6 +53,10 @@ class _PhoneDisplayAppPickerState extends State<_PhoneDisplayAppPicker> {
                   app.packageName.toLowerCase().contains(_query),
             )
             .toList();
+        final selected = matches.indexWhere(
+          (app) => app.component == widget.selectedComponent,
+        );
+        if (selected > 0) matches.insert(0, matches.removeAt(selected));
         final labelCounts = <String, int>{};
         for (final app in matches) {
           labelCounts.update(
@@ -90,6 +98,10 @@ class _PhoneDisplayAppPickerState extends State<_PhoneDisplayAppPicker> {
                           ? app.packageName
                           : null,
                       matchQuery: _query,
+                      selected: index == 0 && selected >= 0,
+                      trailing: index == 0 && selected >= 0
+                          ? const Icon(Icons.check_rounded)
+                          : null,
                       showDivider: index < matches.length - 1,
                       onTap: () => Navigator.of(context).pop(app),
                     );

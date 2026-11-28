@@ -360,6 +360,70 @@ void main() {
       expect(inStep(secondStep, '读取完成'), findsOneWidget);
     });
 
+    testWidgets('多步工具标题跟随待完成操作，耗时保留在各步骤内', (tester) async {
+      const read = OxToolCallTrace(
+        id: 'read', toolName: 'file_read', argsSummary: '',
+        outputSummary: '', durationMs: 0, success: false,
+      );
+      const search = OxToolCallTrace(
+        id: 'search', toolName: 'memory_search', argsSummary: '',
+        outputSummary: '', durationMs: 0, success: false,
+      );
+      final message = OxChatMessage(
+        id: 'parallel-tools',
+        isUser: false,
+        text: '',
+        deliveryState: 'streaming',
+        toolChain: [read, search],
+      );
+      late StateSetter update;
+      var expanded = false;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: StatefulBuilder(builder: (context, setState) {
+              update = setState;
+              return OxToolCallCard(
+                message: message,
+                expanded: expanded,
+                highlighted: false,
+                onToggle: () => setState(() => expanded = !expanded),
+              );
+            }),
+          ),
+        ),
+      ));
+      final reading = find.text('读取文件 等 2 步');
+      final searching = find.text('检索记忆 等 2 步');
+      expect(reading, findsOneWidget);
+
+      update(() {
+        message.toolChain[0] = read.copyWith(
+          durationMs: 45, outcome: OxToolCallOutcome.success,
+        );
+      });
+      await tester.pump();
+      expect(reading, findsOneWidget);
+      expect(searching, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(reading, findsNothing);
+      expect(find.text('1/2 步已结束'), findsOneWidget);
+      expect(find.text('45ms'), findsNothing);
+
+      await tester.tap(searching);
+      await tester.pumpAndSettle();
+      update(() {
+        message.toolChain[1] = search.copyWith(
+          durationMs: 65, outcome: OxToolCallOutcome.success,
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('45ms'), findsOneWidget);
+      expect(find.text('65ms'), findsOneWidget);
+      expect(find.text('110ms'), findsNothing);
+      expect(find.text('2/2 步已结束'), findsOneWidget);
+    });
+
     testWidgets('窄屏大字号可以换行阅读 JSON 并复制原文', (tester) async {
       tester.view.physicalSize = const Size(320, 680);
       tester.view.devicePixelRatio = 1;

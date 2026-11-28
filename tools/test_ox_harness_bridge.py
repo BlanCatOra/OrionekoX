@@ -2033,6 +2033,69 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                 conn.close()
                 release.touch()
 
+    def test_turn_request_lookup_uses_same_session_receipt_and_rejects_duplicate_submission(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        request_id = "4" * 32
+        lookup = f"/v1/sessions/{sid}/turn-requests/{request_id}?after=0"
+        body = {"text": "recover this request", "resume_event_stream": True}
+        with self.assertRaises(urllib.error.HTTPError) as malformed:
+            self.request("POST", path, body, headers={"X-Ox-Turn-Request-Id": "invalid"})
+        self.assertEqual(malformed.exception.code, 400)
+        malformed.exception.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with closing(conn):
+            conn.request("POST", path, json.dumps(body), {
+                "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                "X-Ox-Turn-Request-Id": request_id,
+            })
+            with conn.getresponse() as response:
+                actual_id = response.getheader("X-Ox-Turn-Id")
+                self.assertEqual(response.status, 200)
+        self.assertRegex(actual_id, r"^[a-f0-9]{32}$")
+        self.assertNotEqual(actual_id, request_id)
+
+        for url, token, status in ((lookup, "invalid", 401),
+                                   (lookup.replace(sid, self.create()["session_id"]), self.token, 404),
+                                   (f"{path}/{request_id}?after=0", self.token, 404)):
+            with self.assertRaises(urllib.error.HTTPError) as refused:
+                self.request("GET", url, token=token)
+            self.assertEqual(refused.exception.code, status)
+            refused.exception.close()
+        code, events = self.request("GET", lookup, raw=True)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(events.splitlines()[-1])["text"], "fake:recover this request")
+        self.assertEqual(self.request("GET", f"{path}/{actual_id}?after=0", raw=True), (200, events))
+
+        with self.assertRaises(urllib.error.HTTPError) as duplicate:
+            self.request("POST", path, body, headers={"X-Ox-Turn-Request-Id": request_id})
+        self.assertEqual(duplicate.exception.code, 409)
+        with duplicate.exception as response:
+            self.assertEqual(json.load(response)["code"], "turn_request_conflict")
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+
+    def test_turn_request_can_be_stopped_before_client_learns_replay_id(self):
+        sid = self.create()["session_id"]
+        path = f"/v1/sessions/{sid}/turns"
+        request_id = "5" * 32
+        lookup = f"/v1/sessions/{sid}/turn-requests/{request_id}"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with closing(conn):
+            conn.request("POST", path, json.dumps({"text": "slow", "resume_event_stream": True}), {
+                "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                "X-Ox-Turn-Request-Id": request_id,
+            })
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(self.request("DELETE", lookup), (200, {"ok": True}))
+        status, stopped = self.request("GET", lookup + "?after=0", raw=True)
+        self.assertEqual(status, 200)
+        events = [json.loads(line) for line in stopped.splitlines() if line]
+        self.assertEqual((events[-1]["type"], events[-1]["message"]), ("error", "turn stopped"))
+        self.assertNotIn("text", [event["type"] for event in events])
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+
     def test_terminal_chat_shares_one_reply_and_resumes_without_resending_history(self):
         cli = [sys.executable, str(ROOT / "ox-harness-bridge.py")]
         endpoint = f"http://127.0.0.1:{self.port}"
@@ -2118,19 +2181,25 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
         self.assertEqual(requests, [("POST", path)] + [("GET", replay)] * 3)
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
 
-    def test_terminal_chat_retries_unconfirmed_submission_only_with_handoff_id(self):
+    def test_terminal_chat_recovers_unconfirmed_receipts_using_the_original_turn(self):
         endpoint = f"http://127.0.0.1:{self.port}"
         request = bridge.terminal_request
-        for synced in (False, True):
-            with self.subTest(synced=synced):
+        for mode in ("plain", "sync", "legacy"):
+            with self.subTest(mode=mode):
                 sid = self.create()["session_id"]
                 submissions = []
+                lookups = []
 
                 @contextmanager
-                def lose_receipt(uri, token, method, path, body=None):
-                    with request(uri, token, method, path, body) as response:
+                def lose_receipt(uri, token, method, path, body=None, **options):
+                    if method == "GET":
+                        lookups.append(path)
+                    request_id = options.get("request_id")
+                    if mode == "legacy":
+                        options.pop("request_id", None)
+                    with request(uri, token, method, path, body, **options) as response:
                         if method == "POST":
-                            submissions.append(body)
+                            submissions.append((body, request_id))
                             if len(submissions) == 1:
                                 self.assertEqual(response.status, 200)
                                 self.assertEqual(list(bridge.terminal_events(response))[-1]["type"], "done")
@@ -2139,24 +2208,26 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
                         yield response
 
                 args = bridge.parse_args(["--chat", endpoint, "--resume", sid,
-                                          *(["--sync"] if synced else [])])
+                                          *(["--sync"] if mode == "sync" else [])])
                 output, status = io.StringIO(), io.StringIO()
                 with mock.patch.object(bridge, "terminal_request", lose_receipt):
-                    if synced:
-                        bridge.chat_from_terminal(args, self.token, io.StringIO("查阅清单"), output, status)
-                    else:
+                    if mode == "legacy":
                         with self.assertRaisesRegex(ValueError, "主机未确认收件"):
                             bridge.chat_from_terminal(args, self.token, io.StringIO("查阅清单"), output, status)
+                    else:
+                        bridge.chat_from_terminal(args, self.token, io.StringIO("查阅清单"), output, status)
 
                 self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
-                if synced:
+                self.assertEqual(output.getvalue(), "" if mode == "legacy" else "fake:查阅清单\n")
+                if mode == "sync":
                     self.assertEqual(submissions, [submissions[0]] * 2)
-                    self.assertEqual(output.getvalue(), "fake:查阅清单\n")
+                    self.assertEqual(lookups, [])
                     row, = self.request("GET", f"/v1/sessions/{sid}/continuations?after=0")[1]["continuations"]
-                    self.assertEqual((row["turn_id"], row["status"]), (submissions[0]["turn_id"], "completed"))
+                    self.assertEqual((row["turn_id"], row["status"]), (submissions[0][0]["turn_id"], "completed"))
                 else:
                     self.assertEqual(len(submissions), 1)
-                    self.assertEqual(output.getvalue(), "")
+                    self.assertRegex(submissions[0][1], r"^[a-f0-9]{32}$")
+                    self.assertEqual(lookups, [f"/v1/sessions/{sid}/turn-requests/{submissions[0][1]}?after=0"])
 
     def test_terminal_watch_recovers_from_temporary_gateway_errors_at_last_event(self):
         def stream(*records):

@@ -6,9 +6,102 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('副屏应用列表选中当前项，切换沿用会话并使用新控制代次', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const channel = MethodChannel(OxPhoneDisplayService.channelName);
+    const note = 'sample.notes/.Main';
+    const album = 'sample.album/.Gallery';
+    var component = note;
+    var epoch = 5;
+    var agentOwns = false;
+    final switches = <Map<Object?, Object?>>[];
+    Map<String, Object?> snapshot() => {
+      'supported': true,
+      'connection': 'ready',
+      'switchAppAvailable': true,
+      'session': {
+        'id': 'phone-screen',
+        'displayId': 9,
+        'width': 720,
+        'height': 1280,
+        'owner': agentOwns ? 'agent' : 'user',
+        if (agentOwns) 'agentId': 'reader',
+        'controlEpoch': epoch,
+        'component': component,
+        'label': component == note ? '记事' : '相册',
+      },
+    };
+
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return snapshot();
+        case 'capture':
+          return null;
+        case 'listApps':
+          return [
+            {'component': album, 'label': '相册'},
+            {'component': note, 'label': '记事'},
+          ];
+        case 'switchApp':
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          switches.add(args);
+          component = args['component']! as String;
+          epoch++;
+          return snapshot();
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: OxPhoneDisplayPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final switchButton = find.byTooltip('切换副屏应用');
+    Future<void> choose(String current, String next) async {
+      await tester.tap(switchButton);
+      await tester.pumpAndSettle();
+      final rows = tester.widgetList<OxListTile>(find.byType(OxListTile));
+      expect(rows.where((tile) => tile.selected).single.title, current);
+      await tester.tap(find.text(next).last);
+      await tester.pumpAndSettle();
+      expect(find.text(next), findsOneWidget);
+      expect(find.text(current), findsNothing);
+    }
+
+    await choose('记事', '相册');
+    await choose('相册', '记事');
+    expect(switches, [
+      {'sessionId': 'phone-screen', 'controlEpoch': 5, 'component': album},
+      {'sessionId': 'phone-screen', 'controlEpoch': 6, 'component': note},
+    ]);
+    agentOwns = true;
+    epoch++;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(switchButton, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('预览双指只发一次缩放，取消和第三根手指不触发操作', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 810);

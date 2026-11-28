@@ -153,12 +153,18 @@ void main() {
     for (var i = 50; i < 54; i++) {
       rows[i]['text'] = '低端设备保留原始记录';
     }
+    rows[54]['text'] = rows[55]['text'] = rows[0]['text'];
     for (var s = 0; s < 6; s++) {
       expect(await step(next, tier: 'minimal'), isTrue);
     }
     final saved = memory.dreamingReview('a');
     final bg = saved.background;
     expect(bg.lastReports.where((r) => r.contains('跳过')), hasLength(3));
+    expect(bg.processedEvidence, hasLength(50));
+    expect(
+      bg.processedEvidence,
+      isNot(contains(OxDreamingInput.keyOf('s', 'u0'))),
+    );
     expect(bg.topics.single.sources, hasLength(4));
     final item = bg.drafts.single;
     rows[50]['text'] = '已改';
@@ -487,6 +493,7 @@ void main() {
     }
     final bg = store.dreamingReview('caption').background;
     expect(bg.processed, hasLength(50));
+    expect(bg.processedEvidence, hasLength(47));
     expect(bg.drafts, isEmpty);
     expect(bg.topics, isEmpty);
   });

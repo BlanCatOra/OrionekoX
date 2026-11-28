@@ -18,6 +18,8 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     POST   /v1/sessions/<id>/turns      {text, attachments, memory_context}  -> NDJSON
     GET    /v1/sessions/<id>/turns/<turn>?after=<sequence>
     DELETE /v1/sessions/<id>/turns/<turn>
+    GET    /v1/sessions/<id>/turn-requests/<request>?after=<sequence>
+    DELETE /v1/sessions/<id>/turn-requests/<request>
     POST / DELETE /v1/sessions/<id>/turns/<turn>/watch   create or revoke a viewing code
     POST   /v1/watch                       {code, after}  -> public turn events
     GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
@@ -80,7 +82,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.42"
+BRIDGE_VERSION = "0.61.43"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -137,6 +139,7 @@ MAX_SYSTEM = 64_000
 MAX_BODY = 64 * 1024 * 1024
 SESSION_ID_RE = re.compile(r"^oxs_[0-9a-f]{16}$")
 SESSION_ROUTE = re.compile(r"^/v1/sessions/(oxs_[0-9a-f]{16})(?:/|\?|$)")
+TURN_REPLAY_ROUTE = re.compile(r"/v1/sessions/([^/]+)/(turns|turn-requests)/([a-f0-9]{32})")
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
 GUI_SHARED_SESSION_PATH = re.compile(
@@ -4628,8 +4631,9 @@ class TurnReplay:
     disconnect_grace = 30
     byte_limit = 4 * 1024 * 1024
 
-    def __init__(self, *, keep_running=False, gui_approval=None):
+    def __init__(self, *, keep_running=False, gui_approval=None, request_id=None):
         self.id = uuid.uuid4().hex
+        self.request_id = request_id
         self.changed = threading.Condition()
         self.lines = deque()
         self.sequence = 0
@@ -5140,7 +5144,8 @@ class Bridge:
             return self.start_replay(sid, body, (turn_id, after, fingerprint), gui_share=gui_share,
                                      gui_attachment=gui_attachment, gui_scope=gui_scope)
 
-    def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None, gui_scope=None):
+    def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None,
+                     gui_scope=None, request_id=None):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
@@ -5157,6 +5162,10 @@ class Bridge:
                 for key, value in list(self.replays.items()):
                     if value.finished_at is not None and now - value.finished_at > value.retention:
                         self.replays.pop(key).revoke_watch()
+                if request_id is not None and any(
+                        owner == sid and turn.request_id == request_id
+                        for (owner, _), turn in self.replays.items()):
+                    raise SessionOperationError(409, "turn_request_conflict", "turn request ID already in use")
                 if len(self.replays) >= 24:
                     finished = [key for key, turn in self.replays.items()
                                 if turn.finished_at is not None]
@@ -5164,7 +5173,8 @@ class Bridge:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
                     self.replays.pop(finished[0]).revoke_watch()
-                replay = TurnReplay(keep_running=gui_share is not None, gui_approval=gui_scope)
+                replay = TurnReplay(keep_running=gui_share is not None, gui_approval=gui_scope,
+                                    request_id=request_id)
                 if sync is not None:
                     turn_id, after, fingerprint = sync
                     if (sid, turn_id) in self.replays:
@@ -5200,8 +5210,11 @@ class Bridge:
             raise
         return replay
 
-    def replay(self, sid, turn_id):
+    def replay(self, sid, turn_id, *, by_request=False):
         with self.replay_lock:
+            if by_request:
+                turn_id = next((key for (owner, key), turn in self.replays.items()
+                                if owner == sid and turn.request_id == turn_id), None)
             result = self.replays.get((sid, turn_id))
             if result is not None and (
                     self.registry.get(sid) is None or
@@ -6271,7 +6284,7 @@ class TerminalReply:
 
 
 @contextmanager
-def terminal_request(uri, token, method, path, body=None, *, upload_headers=None, timeout=15):
+def terminal_request(uri, token, method, path, body=None, *, upload_headers=None, request_id=None, timeout=15):
     connect = http.client.HTTPSConnection if uri.scheme == "https" else http.client.HTTPConnection
     headers = {"Authorization": "Bearer " + token, "Connection": "close"}
     if upload_headers is None:
@@ -6279,6 +6292,8 @@ def terminal_request(uri, token, method, path, body=None, *, upload_headers=None
         body = json.dumps(body) if body is not None else None
     else:
         headers.update(upload_headers)
+    if request_id is not None:
+        headers["X-Ox-Turn-Request-Id"] = request_id
     with closing(connect(uri.hostname, uri.port, timeout=timeout)) as connection:
         connection.request(method, uri.path.rstrip("/") + path, body, headers)
         with connection.getresponse() as response:
@@ -6558,13 +6573,17 @@ def terminal_sync_result(uri, token, sid, turn_id, after, reply):
 def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, status, attachments=(), sync_after=None, live_view=False):
     sync_id = uuid.uuid4().hex if sync_after is not None else None
     route = f"/v1/sessions/{sid}/turns"
+    request_id = uuid.uuid4().hex if sync_id is None else None
+    request_route = f"/v1/sessions/{sid}/turn-requests/{request_id}" if request_id else None
+    submitted = False
     turn = None
     cursor = retries = 0
     reconnect_until = None
     reply = TerminalReply(output, status)
     try:
         while True:
-            if turn is None:
+            recovering = turn is not None or (request_route is not None and submitted)
+            if not recovering:
                 body = {
                     "text": prompt, "resume_event_stream": True, "interactive_permissions": True,
                 }
@@ -6576,17 +6595,21 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                     if live_view:
                         body["live_view"] = True
                     submission = f"/v1/sessions/{sid}/continuations"
-                request = terminal_request(uri, token, "POST", submission, body)
+                request = terminal_request(uri, token, "POST", submission, body, request_id=request_id)
+                submitted = True
             else:
                 remaining = reconnect_until - time.monotonic()
                 if remaining <= 0:
                     raise ValueError("回复连接已中断")
-                request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}",
+                replay_route = f"{route}/{turn}" if turn else request_route
+                request = terminal_request(uri, token, "GET", f"{replay_route}?after={cursor}",
                                            timeout=min(4, remaining))
             try:
                 with request as response:
                     if sync_id and (response.status == 410 or (turn and response.status in (404, 409))):
                         return terminal_sync_result(uri, token, sid, sync_id, sync_after, reply)
+                    if recovering and turn is None and response.status == 404:
+                        raise ValueError("主机未确认收件，请核对原会话后再发送")
                     check_chat_response(response, 200, retry_transient=True)
                     received = response.getheader("X-Ox-Turn-Id", "")
                     if (not re.fullmatch(r"[0-9a-f]{32}", received) or (turn and turn != received)
@@ -6627,12 +6650,11 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             except BrokenPipeError:
                 raise
             except (OSError, http.client.HTTPException):
-                if not turn and not sync_id:
-                    raise ValueError("主机未确认收件，请核对原会话后再发送") from None
-            if turn and reconnect_until is None:
+                pass
+            if (turn or request_route) and reconnect_until is None:
                 reconnect_until = time.monotonic() + TurnReplay.disconnect_grace
                 retries = 0
-            elif not turn and retries >= 3:
+            elif sync_id and not turn and retries >= 3:
                 raise ValueError("回复连接已中断")
             if retries == 0:
                 print("连接中断，正在重新连接主机", file=status, flush=True)
@@ -6642,9 +6664,10 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 raise ValueError("回复连接已中断")
             time.sleep(delay)
     except KeyboardInterrupt:
-        if turn:
+        stop_route = f"{route}/{turn}" if turn else request_route if submitted else None
+        if stop_route:
             try:
-                terminal_json(uri, token, "DELETE", f"{route}/{turn}")
+                terminal_json(uri, token, "DELETE", stop_route)
             except (ValueError, OSError, http.client.HTTPException):
                 print("主机未确认停止，请检查原会话", file=status)
         raise
@@ -6930,12 +6953,12 @@ class Handler(BaseHTTPRequestHandler):
                 except SessionOperationError as error:
                     self.send_json(error.status, {"ok": False, "code": error.code, "error": str(error)})
             return
-        turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", url.path)
+        turn = TURN_REPLAY_ROUTE.fullmatch(url.path)
         if turn:
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            replay = self.bridge.replay(*turn.groups())
+            replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests")
             if replay is None:
                 self.send_json(404, {"ok": False, "error": "turn not found"})
                 return
@@ -7186,7 +7209,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body()
             if (action == "turns" and (self.server.sharing or body.get("resume_event_stream") is True) and
                     body.get("text") is not None and str(body["text"]).strip()):
-                replay = self.bridge.start_replay(sid, body)
+                request_ids = self.headers.get_all("X-Ox-Turn-Request-Id", [])
+                if request_ids and (len(request_ids) != 1 or not re.fullmatch(r"[a-f0-9]{32}", request_ids[0])):
+                    raise ValueError("invalid turn request ID")
+                request_id = request_ids[0] if request_ids else None
+                replay = self.bridge.start_replay(sid, body, request_id=request_id)
                 self.stream_replay(replay, 0)
                 return
             with self.bridge.session_operation(sid) as sess:
@@ -7302,9 +7329,9 @@ class Handler(BaseHTTPRequestHandler):
                 replay.revoke_watch()
                 self.send_json(200, {"ok": True})
             return
-        turn = re.fullmatch(r"/v1/sessions/([^/]+)/turns/([a-f0-9]{32})", self.path)
+        turn = TURN_REPLAY_ROUTE.fullmatch(self.path)
         if turn:
-            replay = self.bridge.replay(*turn.groups())
+            replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests")
             if replay is None:
                 self.send_json(404, {"ok": False, "error": "turn not found"})
                 return

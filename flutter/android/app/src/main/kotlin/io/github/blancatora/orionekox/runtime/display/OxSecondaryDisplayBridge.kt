@@ -11,12 +11,14 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.os.Binder
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemClock
 import android.view.Display
+import android.view.Surface
 import android.view.ViewConfiguration
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -40,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(6)
+        .processNameSuffix("secondary_display").daemon(false).version(7)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -109,6 +111,7 @@ internal class OxSecondaryDisplayBridge(
                 "start" -> start(call, result)
                 "setOwner" -> setOwner(call, result)
                 "rotate" -> rotate(call, result)
+                "switchApp" -> switchApp(call, result)
                 "openMonitor" -> openMonitor(call, result)
                 "capture", "tap", "swipe", "pinch", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
                 "stop" -> stop(call, result)
@@ -261,6 +264,7 @@ internal class OxSecondaryDisplayBridge(
             "textInputAvailable" to (state == "ready" && message == null &&
                 (session?.textInputAvailable ?: connection?.textInputAvailable ?: false)),
             "monitorAvailable" to (session != null && OxSecondaryDisplayMonitorActivity.supported(context)),
+            "switchAppAvailable" to (session?.switchAppAvailable == true),
             "session" to session?.describe(),
         )
     }
@@ -324,7 +328,10 @@ internal class OxSecondaryDisplayBridge(
                     if (displayId <= Display.DEFAULT_DISPLAY) {
                         OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统返回的副屏无效。")
                     }
-                    Session(id, displayId, app.getValue("label"), service, reader, opened.getBoolean("textInputAvailable"))
+                    Session(
+                        id, displayId, component, app.getValue("label"), service, reader,
+                        opened.getBoolean("textInputAvailable"), opened.getBoolean("switchAppAvailable"),
+                    )
                 } catch (error: Exception) {
                     runCatching { service.stop(id) }
                     reader.close()
@@ -362,7 +369,7 @@ internal class OxSecondaryDisplayBridge(
 
     private fun setOwner(call: MethodCall, result: MethodChannel.Result) {
         val session = requireSession(call)
-        session.requireStableGeometry()
+        session.requireStableDisplay()
         requireSecondaryDisplayUnlocked(context)
         val owner = call.required("owner")
         val actor = call.optionalActor()
@@ -377,7 +384,7 @@ internal class OxSecondaryDisplayBridge(
 
     private fun openMonitor(call: MethodCall, result: MethodChannel.Result) {
         val session = requireSession(call)
-        session.requireStableGeometry()
+        session.requireStableDisplay()
         if (!OxSecondaryDisplayMonitorActivity.supported(context)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.UNSUPPORTED, "当前设备不支持画中画。")
         }
@@ -389,7 +396,7 @@ internal class OxSecondaryDisplayBridge(
 
             override fun takeOver(epoch: Long): Boolean {
                 val current = monitorPicture(session) ?: return false
-                if (session.resizing || current.control.agentId == null || current.control.epoch != epoch) {
+                if (session.changing || current.control.agentId == null || current.control.epoch != epoch) {
                     return false
                 }
                 changeOwner(session, null)
@@ -417,13 +424,13 @@ internal class OxSecondaryDisplayBridge(
 
     private fun captureMonitor(session: Session, deliver: (OxSecondaryDisplayMonitorActivity.Picture?) -> Unit) {
         val before = monitorPicture(session) ?: return deliver(null)
-        if (session.resizing) return deliver(before)
+        if (session.changing) return deliver(before)
         actions.execute {
             val sampled = runCatching {
                 fun verify() {
                     if (active !== session || !hasPermission()) throw expired()
                     requireSecondaryDisplayUnlocked(context)
-                    session.requireStableGeometry()
+                    session.requireStableDisplay()
                     if (session.control != before.control) throw ownerChanged()
                 }
                 verify()
@@ -434,7 +441,7 @@ internal class OxSecondaryDisplayBridge(
                 val current = monitorPicture(session)
                 deliver(when {
                     current == null -> null
-                    session.resizing || current != before -> current
+                    session.changing || current != before -> current
                     sampled.isFailure -> null
                     else -> current.copy(jpeg = sampled.getOrNull())
                 })
@@ -442,39 +449,77 @@ internal class OxSecondaryDisplayBridge(
         }
     }
 
-    private fun rotate(call: MethodCall, result: MethodChannel.Result) {
+    private fun requireUserSession(call: MethodCall): Session {
         val session = requireSession(call)
         requireSecondaryDisplayUnlocked(context)
-        session.requireStableGeometry()
-        val control = session.control
+        session.requireStableDisplay()
         if (call.optionalActor() != null) throw ownerChanged()
-        control.requireMatch(null, call.controlEpoch() ?: -1)
+        session.control.requireMatch(null, call.controlEpoch() ?: -1)
+        return session
+    }
+
+    private fun rotate(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireUserSession(call)
         val width = session.height
         val height = session.width
         if (width == height) return result.success(snapshot())
-        session.resizing = true
+        updateDisplay(session, width, height, result, apply = { epoch, surface ->
+            session.service.rotate(session.id, epoch, surface)
+        })
+    }
+
+    private fun switchApp(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireUserSession(call)
+        if (!session.switchAppAvailable) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "当前设备无法切换副屏应用。")
+        }
+        val component = call.required("component")
+        val app = listApps().firstOrNull { it["component"] == component }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
+        updateDisplay(
+            session, session.width, session.height, result,
+            apply = { epoch, surface -> session.service.switchApp(session.id, epoch, component, surface) },
+            onSuccess = { applied ->
+                session.component = component
+                session.label = app.getValue("label")
+                session.textInputAvailable = applied.getBoolean("textInputAvailable")
+            },
+        )
+    }
+
+    private fun updateDisplay(
+        session: Session,
+        width: Int,
+        height: Int,
+        result: MethodChannel.Result,
+        apply: (Long, Surface) -> Bundle,
+        onSuccess: (Bundle) -> Unit = {},
+    ) {
+        val control = session.control
+        session.changing = true
         actions.execute {
-            val rotated = runCatching {
+            val updated = runCatching {
                 if (active !== session || !hasPermission()) throw expired()
                 requireSecondaryDisplayUnlocked(context)
                 val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-                try {
-                    session.service.rotate(session.id, control.epoch, reader.surface).requireDisplaySuccess()
+                val applied = try {
+                    apply(control.epoch, reader.surface).requireDisplaySuccess()
                 } catch (error: Exception) {
                     reader.close()
                     throw error
                 }
                 session.replaceReader(reader)
+                applied
             }
             main.post {
-                val error = rotated.exceptionOrNull()
+                val error = updated.exceptionOrNull()
                 if (active !== session) return@post sendError(result, error ?: expired())
                 if (!hasPermission()) {
                     retire(session)
                     return@post sendError(result, expired())
                 }
+                session.changing = false
                 if (error != null) {
-                    session.resizing = false
                     if (error is RemoteException || error is OxSecondaryDisplayFailure &&
                         error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
                     ) {
@@ -485,7 +530,7 @@ internal class OxSecondaryDisplayBridge(
                 session.width = width
                 session.height = height
                 session.control = OxSecondaryDisplayControl(null, control.epoch + 1)
-                session.resizing = false
+                onSuccess(updated.getOrThrow())
                 result.success(snapshot())
             }
         }
@@ -517,7 +562,7 @@ internal class OxSecondaryDisplayBridge(
 
     private fun useSession(call: MethodCall, result: MethodChannel.Result) {
         val session = requireSession(call)
-        session.requireStableGeometry()
+        session.requireStableDisplay()
         val actor = call.optionalActor()
         val control = session.control
         val typing = call.method == "typeText"
@@ -546,7 +591,7 @@ internal class OxSecondaryDisplayBridge(
         fun verify() {
             if (active !== session || !hasPermission()) throw expired()
             requireSecondaryDisplayUnlocked(context)
-            session.requireStableGeometry()
+            session.requireStableDisplay()
             if (userPreview) {
                 if (session.control.epoch != control.epoch) throw ownerChanged()
             } else {
@@ -698,13 +743,15 @@ internal class OxSecondaryDisplayBridge(
     private class Session(
         val id: String,
         val displayId: Int,
-        val label: String,
+        var component: String,
+        var label: String,
         val service: IOxSecondaryDisplayService,
         var reader: ImageReader,
-        val textInputAvailable: Boolean,
+        var textInputAvailable: Boolean,
+        val switchAppAvailable: Boolean,
     ) {
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
-        @Volatile var resizing = false
+        @Volatile var changing = false
         var width = reader.width
         var height = reader.height
         private var jpeg: ByteArray? = null
@@ -720,10 +767,11 @@ internal class OxSecondaryDisplayBridge(
             "agentId" to control.agentId,
             "controlEpoch" to control.epoch,
             "label" to label,
+            "component" to component,
         )
 
-        fun requireStableGeometry() {
-            if (resizing) {
+        fun requireStableDisplay() {
+            if (changing) {
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "正在调整副屏画面。")
             }
         }

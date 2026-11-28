@@ -5185,12 +5185,18 @@ class OxChatRuntimeController extends ChangeNotifier {
           return;
         }
         final promptSource = depth == 0 ? conversation.inputSource.name : 'tool';
+        final pipeline = conversation.inputSource.isBackground || agent == null
+            ? null : providers?.operitPromptPipeline;
+        final authorization = agent == null
+            ? null : pipeline?.captureAuthorization(agent.id, sessionId);
+        final excludedTools = authorization?.plan?.excludedTools;
         var prepared = agent == null
             ? null
             : conversation.turnPrompt?.call(
                 agent,
                 promptSource,
                 messages,
+                excludedTools: excludedTools,
               );
         final prompt = agent == null || prepared != null
             ? null
@@ -5217,14 +5223,17 @@ class OxChatRuntimeController extends ChangeNotifier {
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
             sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId) &&
             providers?.activeAgentById(toolContext.agentId) != null;
-        final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
+        final preprocessing = agent == null ? null : pipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
+          authorization: authorization,
           chatHistory: messages,
           currentInput: conversation.currentInput,
           separateCurrentInput: depth == 0,
           prepareHistory: (history) {
-            prepared = conversation.turnPrompt?.call(agent, promptSource, history);
+            prepared = conversation.turnPrompt?.call(
+              agent, promptSource, history, excludedTools: excludedTools,
+            );
             return placedMessages = placePrompt(history);
           },
           recordReceipt: depth == 0,

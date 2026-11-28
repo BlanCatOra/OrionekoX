@@ -379,15 +379,19 @@ class OxToolCallCard extends StatelessWidget {
         ? approval
         : null;
     final pendingTool = localApproval?.tool;
-    final first = pendingTool ?? steps.first;
-    final presentation = OxToolPresentation.forTrace(first);
+    final running = message.deliveryState == 'streaming';
+    final inProgress = running || waitingApproval
+        ? steps.where((step) => !step.resolvedOutcome.isTerminal).firstOrNull
+        : null;
+    final presentation = OxToolPresentation.forTrace(
+      pendingTool ?? inProgress ?? steps.first,
+    );
     final title = steps.length == 1 || pendingTool != null
         ? presentation.title
         : '${presentation.title} 等 ${steps.length} 步';
     final settled = steps
         .where((step) => step.resolvedOutcome.isTerminal)
         .length;
-    final running = message.deliveryState == 'streaming';
     final outcomes = steps.map((step) => step.resolvedOutcome);
     final failure = outcomes.where((outcome) => outcome.isFailure).firstOrNull;
     final (phase, label, tone) = switch ((
@@ -424,7 +428,7 @@ class OxToolCallCard extends StatelessWidget {
       ),
       (false, true) => (OxStatusPhase.success, '已完成', c.statusSuccess),
     };
-    final durationMs = steps.fold<int>(0, (sum, step) => sum + step.durationMs);
+    final durationMs = steps.length == 1 ? steps.single.durationMs : 0;
     final progress = steps.length > 1 ? '$settled/${steps.length} 步已结束' : null;
     final durationLabel = durationMs > 0 ? '${durationMs}ms' : null;
     final metadata = [?progress, ?durationLabel];
@@ -545,11 +549,11 @@ class OxToolCallCard extends StatelessWidget {
                                         CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(
-                                        title,
+                                      OxInlineTextMorph(
+                                        text: title,
                                         style: titleStyle,
                                         maxLines: expanded ? null : 2,
-                                        overflow: TextOverflow.ellipsis,
+                                        animated: animate,
                                       ),
                                       SizedBox(height: sp.xxs),
                                       Wrap(
@@ -670,6 +674,7 @@ class OxToolCallCard extends StatelessWidget {
                               index: steps.length == 1 ? null : index + 1,
                               showConnector: index < steps.length - 1,
                               awaitingApproval: pendingTool?.id == step.id,
+                              animate: expanded && animate,
                             ),
                           );
                         }),
@@ -721,6 +726,7 @@ class OxToolCallCard extends StatelessWidget {
     required int? index,
     required bool showConnector,
     required bool awaitingApproval,
+    required bool animate,
   }) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -795,8 +801,9 @@ class OxToolCallCard extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (index != null)
-                            Text(
-                              status,
+                            OxInlineTextMorph(
+                              text: status,
+                              animated: animate,
                               style: t.typography.label.copyWith(
                                 color: mutedInk,
                               ),

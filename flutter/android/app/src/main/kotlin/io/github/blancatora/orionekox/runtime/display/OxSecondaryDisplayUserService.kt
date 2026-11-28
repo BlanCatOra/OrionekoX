@@ -32,13 +32,16 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         var width: Int,
         var height: Int,
         val density: Int,
-        val packageName: String,
-        val packageUid: Int,
+        var app: App,
+        appTask: Int,
     ) {
         val displayId: Int = display.display.displayId
+        val appTasks = mutableMapOf(app.entry to appTask)
         var control = OxSecondaryDisplayControl(null, 0)
         var touch: Touch? = null
     }
+
+    private data class App(val entry: ComponentName, val target: ComponentName, val uid: Int)
 
     private data class Contact(val x: Float, val y: Float) {
         val isInBounds: Boolean get() = x in 0f..1f && y in 0f..1f
@@ -94,11 +97,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             ) {
                 OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏参数无效。")
             }
-            val info = secondaryDisplayLauncherApps(context, selected.packageName)
-                .firstOrNull { secondaryDisplayComponent(it.activityInfo) == selected }?.activityInfo
-                ?: OxSecondaryDisplayError.fail(
-                    OxSecondaryDisplayError.LAUNCH_FAILED, "此应用没有可在副屏创建独立任务的入口。",
-                )
+            val app = resolveApp(selected)
             val name = "OrionekoX-$sessionId"
             val created = platformCall(
                 OxSecondaryDisplayError.DISPLAY_ERROR, "系统未能创建独立副屏。请检查 Shizuku 后重试。",
@@ -112,15 +111,15 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 )
             }
             requireSecondaryDisplayUnlocked(context)
-            val target = ComponentName(info.packageName, info.targetActivity ?: info.name)
-            val session = Session(sessionId, name, created, surface, width, height, density, info.packageName, info.applicationInfo.uid)
-            platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
-                platform.launch(session.displayId, selected, target)
+            val displayId = created.display.displayId
+            val task = platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
+                platform.launch(displayId, app.entry, app.target)
             }
             requireSecondaryDisplayUnlocked(context)
-            active = session
-            putInt("displayId", session.displayId)
-            putBoolean("textInputAvailable", platform.isTextTarget(session.packageName, session.packageUid))
+            active = Session(sessionId, name, created, surface, width, height, density, app, task)
+            putInt("displayId", displayId)
+            putBoolean("textInputAvailable", platform.isTextTarget(app.entry.packageName, app.uid))
+            putBoolean("switchAppAvailable", platform.switchAppAvailable)
         } finally {
             if (active?.surface !== surface) {
                 try {
@@ -130,6 +129,15 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 }
             }
         }
+    }
+
+    private fun resolveApp(component: ComponentName): App {
+        val info = secondaryDisplayLauncherApps(context, component.packageName)
+            .firstOrNull { secondaryDisplayComponent(it.activityInfo) == component }?.activityInfo
+            ?: OxSecondaryDisplayError.fail(
+                OxSecondaryDisplayError.LAUNCH_FAILED, "此应用没有可在副屏创建独立任务的入口。",
+            )
+        return App(component, ComponentName(info.packageName, info.targetActivity ?: info.name), info.applicationInfo.uid)
     }
 
     @Synchronized
@@ -186,6 +194,66 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             session.height = height
             session.control = OxSecondaryDisplayControl(null, controlEpoch + 1)
             previousSurface.release()
+        } finally {
+            if (active?.surface !== surface) surface.release()
+        }
+    }
+
+    @Synchronized
+    override fun switchApp(sessionId: String, controlEpoch: Long, component: String, surface: Surface): Bundle = reply {
+        try {
+            val session = requireSession(sessionId)
+            session.control.requireMatch(null, controlEpoch)
+            if (!platform.switchAppAvailable || !surface.isValid) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "当前设备无法切换副屏应用。")
+            }
+            val selected = ComponentName.unflattenFromString(component)
+                ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏应用无效。")
+            val app = resolveApp(selected)
+            cancelTouch(session)
+            val previousTask = platform.frontTask(session.displayId)
+            val task = try {
+                platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未切换到所选副屏应用。") {
+                    val remembered = session.appTasks[selected]
+                    val task = if (remembered != null &&
+                        platform.hasTask(session.displayId, remembered, app.entry, app.target)
+                    ) {
+                        platform.revealTask(session.displayId, remembered)
+                        remembered
+                    } else {
+                        platform.launch(session.displayId, app.entry, app.target)
+                    }
+                    requireSecondaryDisplayUnlocked(context)
+                    // 新读取队列从所选任务开始，旧帧随原缓冲区释放。
+                    session.display.surface = surface
+                    task
+                }
+            } catch (error: Exception) {
+                if (error is OxSecondaryDisplayFailure && error.errorCode == OxSecondaryDisplayError.DEVICE_LOCKED) {
+                    releaseDisplay()
+                    throw error
+                }
+                val restored = runCatching {
+                    if (previousTask != null) {
+                        platform.revealTask(session.displayId, previousTask)
+                    } else {
+                        check(platform.frontTask(session.displayId) == null)
+                    }
+                    session.display.surface = session.surface
+                }.isSuccess
+                if (!restored) {
+                    releaseDisplay()
+                    OxSecondaryDisplayError.fail(OxSecondaryDisplayError.SESSION_EXPIRED, "无法恢复原副屏，请重新打开应用。")
+                }
+                throw error
+            }
+            val previousSurface = session.surface
+            session.surface = surface
+            session.app = app
+            session.appTasks[selected] = task
+            session.control = OxSecondaryDisplayControl(null, controlEpoch + 1)
+            previousSurface.release()
+            putBoolean("textInputAvailable", platform.isTextTarget(app.entry.packageName, app.uid))
         } finally {
             if (active?.surface !== surface) surface.release()
         }
@@ -362,7 +430,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     private fun sendTextKey(session: Session, keyCode: Int, metaState: Int = 0, scanCode: Int = 0) {
-        if (!platform.isTextTarget(session.packageName, session.packageUid)) {
+        if (!platform.isTextTarget(session.app.entry.packageName, session.app.uid)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
         }
         val down = SystemClock.uptimeMillis()
@@ -372,7 +440,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 KeyCharacterMap.VIRTUAL_KEYBOARD, scanCode, 0, InputDevice.SOURCE_KEYBOARD,
             )
             platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
-                platform.injectTextKey(session.displayId, session.packageUid, event)
+                platform.injectTextKey(session.displayId, session.app.uid, event)
             }
         }
     }

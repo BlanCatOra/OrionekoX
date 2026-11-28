@@ -23,6 +23,13 @@ typedef OxOperitProcessedInput = ({
   void Function() checkAuthorization,
 });
 
+typedef OxOperitTurnAuthorization = ({
+  String agentId,
+  String sessionId,
+  List<OxOperitPromptGrant> grants,
+  OxOperitPlanSession? plan,
+});
+
 class OxOperitPreparedMessages {
   const OxOperitPreparedMessages(
     this.messages,
@@ -43,6 +50,16 @@ class OxOperitPromptPipeline {
   final OxOperitPromptGrants grants;
   final OxOperitPromptRunner runner;
 
+  OxOperitTurnAuthorization captureAuthorization(String agentId, String sessionId) {
+    final authorized = grants.forAgent(agentId, prompt: true);
+    return (
+      agentId: agentId,
+      sessionId: sessionId,
+      grants: authorized,
+      plan: grants.planSession(sessionId, authorized),
+    );
+  }
+
   /// 没有启用预处理的 Agent 直接使用原有发送路径。
   Future<OxOperitPreparedMessages>? prepare({
     required String agentId,
@@ -58,9 +75,14 @@ class OxOperitPromptPipeline {
     bool recordReceipt = false,
     OxPromptTextReplacement? onTextReplaced,
     OxOperitPromptCancellation? cancellation,
+    OxOperitTurnAuthorization? authorization,
   }) {
+    final scope = authorization ?? captureAuthorization(agentId, sessionId);
+    if (scope.agentId != agentId || scope.sessionId != sessionId) {
+      throw const FormatException('对话预处理授权与当前会话不符。');
+    }
     final enabled = _applicableGrants(
-      grants.forAgent(agentId, prompt: true),
+      scope.grants,
       hasCurrentInput:
           separateCurrentInput &&
           (chatHistory ?? messages).lastOrNull?['role'] == 'user',
@@ -82,6 +104,7 @@ class OxOperitPromptPipeline {
       rewrittenFrom: recordReceipt ? Expando() : null,
       recordReceipt: recordReceipt,
       cancellation: cancellation,
+      plan: scope.plan,
     );
   }
 
@@ -156,6 +179,7 @@ class OxOperitPromptPipeline {
     Expando<Map<String, dynamic>>? rewrittenFrom,
     bool recordReceipt = false,
     OxOperitPromptCancellation? cancellation,
+    OxOperitPlanSession? plan,
   }) async {
     final modules = <String, OxOperitPromptModule>{};
     final installations = <String, OxInstalledOperitPackage>{};
@@ -176,6 +200,7 @@ class OxOperitPromptPipeline {
       }
       if (!ownsTurn()) throw const FormatException('本轮对话已结束');
       checkAuthorization(enabled);
+      plan?.checkCurrent();
     }
 
     for (final grant in enabled) {
@@ -213,6 +238,7 @@ class OxOperitPromptPipeline {
         family: grant.family,
         checkCurrent: checkCurrent,
         cancellation: cancellation,
+        planPrompt: plan?.seeds(grant) ?? false,
       );
       checkCurrent();
       return result;
@@ -402,8 +428,12 @@ class OxOperitPromptPipeline {
         } on Exception {
           // 继续使用已组合的声明。授权和安装发生变化时终止本轮。
           checkCurrent();
+          if (plan?.seeds(grant) == true) rethrow;
           toolPrompt.failed++;
         }
+      }
+      if (plan case final mode? when mode.enabled) {
+        toolPrompt.exclude(mode.excludedTools);
       }
       composedTools = toolPrompt.result;
     }

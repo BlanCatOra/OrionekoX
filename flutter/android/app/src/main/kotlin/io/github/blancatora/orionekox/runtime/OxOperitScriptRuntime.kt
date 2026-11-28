@@ -74,11 +74,14 @@ class OxOperitScriptRuntime(private val context: Context) {
         val environment = call.argument<String>("environment") ?: "{}"
         val archive = call.argument<ByteArray>("archive")
         val entry = call.argument<String>("entry")
+        val planPrompt = call.argument<Boolean>("planPrompt") == true
         val isMenu = OxOperitInputMenu.isMenu(action)
         val maxArguments = if (isHook && !isMenu) OxOperitHookFiles.MAX_BYTES else OxOperitScriptService.MAX_JSON
         if (source.length !in 1..OxOperitScriptService.MAX_SOURCE ||
             args.length > maxArguments || (!isHook && tool.length !in 1..64) ||
-            environment.length > OxOperitScriptService.MAX_SOURCE
+            environment.length > OxOperitScriptService.MAX_SOURCE ||
+            (planPrompt && action != OxOperitScriptService.RUN_COMPOSE &&
+                action != OxOperitScriptService.RUN_TOOL_COMPOSE)
         ) {
             result.error("INVALID_SCRIPT", "Operit 脚本或参数超过运行上限", null)
             return
@@ -107,6 +110,7 @@ class OxOperitScriptRuntime(private val context: Context) {
                 putString("source", source)
                 putString("environment", environment)
                 putString("entry", entry)
+                putBoolean("planPrompt", planPrompt)
                 putBinder("modules", files?.modules)
                 if (isHook) {
                     files?.hook?.attach(this)

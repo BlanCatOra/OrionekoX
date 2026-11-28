@@ -125,7 +125,10 @@ open class OxOperitScriptService : Service() {
             require(entry != null && input != null && output != null)
             OxOperitHookFiles.read(input)
         }
-        return evaluate(action, source, tool, arguments, entry, modules, JSONObject(environment), output)
+        return evaluate(
+            action, source, tool, arguments, entry, modules, JSONObject(environment), output,
+            planPrompt = args.getBoolean("planPrompt"),
+        )
     }
 
     private suspend fun evaluate(
@@ -137,6 +140,7 @@ open class OxOperitScriptService : Service() {
         modules: IBinder?,
         environment: JSONObject,
         hookOutput: ParcelFileDescriptor?,
+        planPrompt: Boolean,
     ): Bundle =
         withTimeout(EXECUTION_TIMEOUT) {
             QuickJs.create(Dispatchers.Default).use { engine ->
@@ -175,6 +179,7 @@ open class OxOperitScriptService : Service() {
                                     action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY ||
                                     action == DISCOVER_TOOL_COMPOSE ||
                                     action == DISCOVER_INPUT || action == DISCOVER_TOOL_LIFECYCLE,
+                                planPrompt = planPrompt,
                             ),
                         )
                     }

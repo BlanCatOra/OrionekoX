@@ -128,6 +128,13 @@ class OxOperitToolPrompt {
     'parametersStructured': parameterItems(function),
   };
 
+  void exclude(Set<String> names) {
+    _declarations = [
+      for (final tool in declarations)
+        if (!names.contains(nameOf(tool))) tool,
+    ];
+  }
+
   void apply(Object? result) {
     if (result is String) {
       _toolPrompt = result;

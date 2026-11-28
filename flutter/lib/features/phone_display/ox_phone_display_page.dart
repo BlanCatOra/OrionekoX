@@ -28,7 +28,16 @@ class OxPhoneDisplayPage extends StatefulWidget {
   State<OxPhoneDisplayPage> createState() => _OxPhoneDisplayPageState();
 }
 
-enum _DisplayAction { connect, start, handoff, takeover, rotate, monitor, stop }
+enum _DisplayAction {
+  connect,
+  start,
+  handoff,
+  takeover,
+  rotate,
+  switchApp,
+  monitor,
+  stop,
+}
 
 class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     with WidgetsBindingObserver {
@@ -194,6 +203,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         next.controlEpoch == previous.controlEpoch + 1;
     final resetFrame =
         status.connection != OxPhoneDisplayConnection.ready ||
+        previous?.component != next?.component ||
         controlChanged ||
         geometryChanged;
     if (resetFrame) _replaceFrame(null);
@@ -267,6 +277,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     if (_action != null) return;
     _pollGeneration++;
     _cancelPollTimer();
+    if (action == _DisplayAction.switchApp) _replaceFrame(null);
     setState(() {
       _action = action;
       _actionProblem = null;
@@ -291,21 +302,41 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     return _service.status();
   });
 
-  Future<void> _pickApp() async {
-    if (_openingPicker || _action != null) return;
+  Future<void> _pickApp([OxPhoneDisplaySession? source]) async {
+    if (_openingPicker || _action != null || _sendingInput) return;
+    if (source != null && !_canTouch(source)) return;
     _openingPicker = true;
     try {
       final app = await OxSheet.show<OxPhoneDisplayApp>(
         context,
-        title: '选择应用',
+        title: source == null ? '选择应用' : '切换副屏应用',
         bodyHandlesScroll: true,
-        child: _PhoneDisplayAppPicker(loadApps: _service.listApps),
+        child: _PhoneDisplayAppPicker(
+          loadApps: _service.listApps,
+          selectedComponent: source?.component,
+        ),
       );
-      if (!mounted || app == null || _status?.session != null) return;
-      await _runAction(
-        _DisplayAction.start,
-        () => _service.start(app.component),
-      );
+      if (!mounted || app == null || _sendingInput) return;
+      final current = _status?.session;
+      if (source == null) {
+        if (current != null) return;
+        await _runAction(
+          _DisplayAction.start,
+          () => _service.start(app.component),
+        );
+      } else if (current != null &&
+          current.id == source.id &&
+          current.controlEpoch == source.controlEpoch &&
+          _canTouch(current)) {
+        await _runAction(
+          _DisplayAction.switchApp,
+          () => _service.switchApp(
+            current.id,
+            controlEpoch: current.controlEpoch,
+            component: app.component,
+          ),
+        );
+      }
     } finally {
       _openingPicker = false;
     }
@@ -540,7 +571,11 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
             key: ValueKey(session.id),
             session: session,
             frame: _frame,
-            problem: _statusProblem == null ? _previewProblem : '副屏预览已暂停',
+            problem: _action == _DisplayAction.switchApp
+                ? '正在切换副屏应用'
+                : _statusProblem == null
+                ? _previewProblem
+                : '副屏预览已暂停',
             reserveShortcuts: _status?.textInputAvailable == true,
             onTap: canTouchPreview
                 ? (point) => unawaited(
@@ -601,6 +636,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
             expanded:
                 (canTouchPreview ||
                     _action == _DisplayAction.rotate ||
+                    _action == _DisplayAction.switchApp ||
                     (_action == _DisplayAction.monitor &&
                         session.owner == OxPhoneDisplayOwner.user)) &&
                 _status?.textInputAvailable == true,
@@ -653,7 +689,26 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(session.label, style: tokens.typography.sectionTitle),
+          Row(
+            children: [
+              Expanded(
+                child: OxInlineTextMorph(
+                  text: session.label,
+                  style: tokens.typography.sectionTitle,
+                  maxLines: 2,
+                ),
+              ),
+              if (!agentOwns && _status?.switchAppAvailable == true)
+                OxIconButton(
+                  icon: Icons.apps_rounded,
+                  semanticLabel: '切换副屏应用',
+                  tooltip: '切换副屏应用',
+                  onPressed: _canTouch(session)
+                      ? () => unawaited(_pickApp(session))
+                      : null,
+                ),
+            ],
+          ),
           SizedBox(height: tokens.spacing.xs),
           Semantics(
             liveRegion: true,

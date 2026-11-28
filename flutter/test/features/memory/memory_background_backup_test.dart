@@ -189,6 +189,73 @@ void main() {
       isFalse,
     );
   });
+
+  test('恢复的历史来源可参与进行中的重复聚类，旧备份保留原处理进度', () async {
+    final source = app('source');
+    final target = app('target');
+    final sourceEpoch = enroll(source.memoryStore);
+    final targetEpoch = enroll(target.memoryStore);
+    final saved = chat({'garden': sourceEpoch, 'porch': targetEpoch});
+    const original = '工具放回水槽旁。';
+    for (final session in ['garden', 'porch']) {
+      final rows = saved['chatMessages'][session] as List;
+      for (var i = 0; i < rows.length; i++) {
+        rows[i]['text'] = i < (session == 'garden' ? 2 : 1)
+            ? original
+            : '$session 记录 $i';
+      }
+    }
+    await advance(source.memoryStore, saved, 6);
+    expect(source.memoryStore.dreamingReview('ox').background.drafts, isEmpty);
+    await advance(target.memoryStore, saved, 5);
+    final store = target.memoryStore;
+    expect(
+      store.dreamingReview('ox').background.batch!.reports[2],
+      contains('0 组'),
+    );
+
+    final backup = source.backupService.exportJson(
+      OxBackupScope.selectedAgent,
+      agentId: 'ox',
+    );
+    final legacy = jsonDecode(backup);
+    final legacyBackground =
+        legacy['data']['memoryStore']['dreaming']['ox']['background'] as Map;
+    legacyBackground.remove('processedEvidence');
+    await target.importBackupJson(jsonEncode(legacy));
+    final old = store.dreamingReview('ox').background;
+    expect(old.processed, hasLength(50));
+    expect(old.processedEvidence, isEmpty);
+    expect(old.batch!.stage, 5);
+
+    final wrongEvidence = jsonDecode(backup);
+    final wrongBackground =
+        wrongEvidence['data']['memoryStore']['dreaming']['ox']['background'];
+    wrongBackground['processedEvidence'][0][1] = 'outside';
+    final before = store.backupSnapshot();
+    await expectLater(
+      target.importBackupJson(jsonEncode(wrongEvidence)),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(store.backupSnapshot(), before);
+
+    await target.importBackupJson(backup);
+    final imported = store.backupSnapshot();
+    await target.importBackupJson(backup);
+    expect(store.backupSnapshot(), imported);
+    final halfway = store.dreamingReview('ox').background;
+    expect(halfway.processedEvidence, hasLength(50));
+    expect(halfway.batch!.stage, 5);
+    await advance(store, saved, 1);
+    final combined = store.dreamingReview('ox').background;
+    expect(combined.processed, hasLength(100));
+    expect(combined.processedEvidence, hasLength(100));
+    expect(
+      combined.drafts.single.sources.map((ref) => (ref.session, ref.turn)),
+      [('garden', 'u0'), ('garden', 'u1'), ('porch', 'u0')],
+    );
+  });
+
   test('无效后台检查点在备份写入前返回可读错误', () async {
     final source = app('bad-source');
     final epoch = enroll(source.memoryStore);

@@ -47,6 +47,7 @@ class OxPhoneDisplaySession {
     required this.controlEpoch,
     required this.label,
     this.agentId,
+    this.component,
   });
 
   final String id;
@@ -57,6 +58,7 @@ class OxPhoneDisplaySession {
   final int controlEpoch;
   final String label;
   final String? agentId;
+  final String? component;
 
   bool get landscape => width > height;
 
@@ -91,6 +93,7 @@ class OxPhoneDisplaySession {
         controlEpoch: controlEpoch,
         label: label,
         agentId: agentId,
+        component: value['component'] as String?,
       );
     }
     throw const FormatException('副屏会话格式无效。');
@@ -105,6 +108,7 @@ class OxPhoneDisplayStatus {
     this.message,
     this.textInputAvailable = false,
     this.monitorAvailable = false,
+    this.switchAppAvailable = false,
   });
 
   final bool supported;
@@ -113,6 +117,7 @@ class OxPhoneDisplayStatus {
   final String? message;
   final bool textInputAvailable;
   final bool monitorAvailable;
+  final bool switchAppAvailable;
 
   factory OxPhoneDisplayStatus._fromPlatform(Object? value) {
     if (value case {
@@ -129,6 +134,7 @@ class OxPhoneDisplayStatus {
         message: value['message'] as String?,
         textInputAvailable: value['textInputAvailable'] == true,
         monitorAvailable: value['monitorAvailable'] == true,
+        switchAppAvailable: value['switchAppAvailable'] == true,
       );
     }
     throw const FormatException('副屏连接状态格式无效。');
@@ -186,6 +192,15 @@ class OxPhoneDisplayService {
     'rotate',
     _sessionArguments(sessionId, null, controlEpoch: controlEpoch),
   );
+
+  Future<OxPhoneDisplayStatus> switchApp(
+    String sessionId, {
+    required int controlEpoch,
+    required String component,
+  }) => _readStatus('switchApp', {
+    ..._sessionArguments(sessionId, null, controlEpoch: controlEpoch),
+    'component': component,
+  });
 
   Future<void> openMonitor(String sessionId) => channel.invokeMethod<void>(
     'openMonitor',

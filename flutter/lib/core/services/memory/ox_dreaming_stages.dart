@@ -2,10 +2,16 @@ import 'ox_dreaming_background.dart';
 import 'ox_memory_dreaming.dart';
 import 'ox_memory_record.dart';
 
-/// 每一阶段都从本批的来源地址重新核对原文；只有通过的草稿才能交给工作台。
+/// 每一阶段从原始地址核对正文，重复聚类可使用以前批次的来源。
 class OxDreamingStages {
-  OxDreamingStages(this.batch, this.chat, this.records, String deviceTier)
-    : minimal = deviceTier == 'minimal' || batch.tier == 'minimal' {
+  OxDreamingStages(
+    this.batch,
+    this.chat,
+    this.records,
+    String deviceTier, {
+    required this.paused,
+    required this.processedEvidence,
+  }) : minimal = deviceTier == 'minimal' || batch.tier == 'minimal' {
     for (final ref in batch.inputs) {
       final body = chat.verified(ref);
       if (body != null) verified[ref.key] = body;
@@ -14,8 +20,11 @@ class OxDreamingStages {
   final OxDreamingBatch batch;
   final OxDreamingChatSnapshot chat;
   final List<OxMemoryRecord> records;
+  final Set<String> paused;
+  final Map<String, OxDreamingInput> processedEvidence;
   final bool minimal;
   final verified = <String, String>{};
+  late final _sourceConflicts = _conflicts();
 
   static OxDreamingBatch? select(
     OxDreamingChatSnapshot chat,
@@ -34,20 +43,23 @@ class OxDreamingStages {
 
   Set<String> _conflicts() {
     final conflicts = <String>{};
+    final seenL0 = <String>{};
     for (final row in records) {
-      if (row.recallPaused ||
-          (row.layer != OxMemoryLayer.l0 && row.layer != OxMemoryLayer.l1)) {
+      if (row.layer != OxMemoryLayer.l0 && row.layer != OxMemoryLayer.l1) {
         continue;
       }
       final key = OxDreamingInput.keyOf(row.sourceSession, row.sourceTurnId);
-      if (verified[key] case final original? when original != row.content) {
+      final original = chat.raw[key]?.text;
+      if (original == null || original.isEmpty) continue;
+      final duplicate = row.layer == OxMemoryLayer.l0 && !seenL0.add(key);
+      if (duplicate || !row.canRecall || original != row.content) {
         conflicts.add(key);
       }
     }
     return conflicts;
   }
 
-  Map<String, List<OxDreamingInput>> _groups(Set<String> excluded) {
+  Map<String, List<OxDreamingInput>> _batchGroups(Set<String> excluded) {
     final groups = <String, List<OxDreamingInput>>{};
     for (final ref in batch.inputs) {
       if (verified.containsKey(ref.key) && !excluded.contains(ref.key)) {
@@ -57,9 +69,31 @@ class OxDreamingStages {
     return groups;
   }
 
+  Map<String, List<OxDreamingInput>> _repeatGroups(Set<String> blocked) {
+    final current = _batchGroups(blocked);
+    if (current.isEmpty || processedEvidence.isEmpty) return current;
+    final historical = <String, List<OxDreamingInput>>{};
+    for (final MapEntry(key: key, value: ref) in processedEvidence.entries) {
+      final group = current[ref.digest];
+      if (group == null ||
+          blocked.contains(key) ||
+          paused.contains(key) ||
+          verified.containsKey(key)) {
+        continue;
+      }
+      if (chat.verified(ref) == verified[group.first.key]) {
+        (historical[ref.digest] ??= []).add(ref);
+      }
+    }
+    return {
+      for (final entry in current.entries)
+        entry.key: [...?historical[entry.key], ...entry.value],
+    };
+  }
+
   OxDreamingBatch checkSources() {
     if (minimal) return batch.advance('来源纠错 · 设备采用精简计划，跳过。');
-    final conflicts = _conflicts();
+    final conflicts = verified.keys.where(_sourceConflicts.contains).toSet();
     return batch.advance(
       '来源纠错 · 对照 ${verified.length} 条原文，${conflicts.length} 处来源冲突已留待人工核对。',
       excluded: conflicts,
@@ -67,11 +101,13 @@ class OxDreamingStages {
   }
 
   OxDreamingBatch cluster() {
-    final repeats = _groups(batch.excluded).entries
-        .where((e) => e.value.length >= 3);
+    final groups = _repeatGroups({...batch.excluded, ..._sourceConflicts});
+    final count = groups.values
+        .where((refs) => refs.length >= OxDreamingProvenance.minimumSourceTurns)
+        .length;
     return batch.advance(
-      '重复聚类 · 得到 ${repeats.length} 组至少三处相同的原文。',
-      groups: repeats.map((e) => e.key).toList(),
+      '重复聚类 · 得到 $count 组至少三处相同的原文。',
+      groups: groups.keys.toList(),
     );
   }
 
@@ -103,7 +139,7 @@ class OxDreamingStages {
   OxDreamingBatch index() {
     final topics = minimal
         ? [
-            for (final group in _groups(batch.excluded).values)
+            for (final group in _batchGroups(batch.excluded).values)
               if (group.length >= 3)
                 OxDreamingTopic(
                   String.fromCharCodes(
@@ -121,8 +157,8 @@ class OxDreamingStages {
 
   OxBackgroundDreaming reviewLayers(OxDreamingReview saved) {
     final policy = saved.background;
-    final blocked = {...batch.excluded, ..._conflicts()};
-    final groups = _groups(blocked);
+    final blocked = {...batch.excluded, ..._sourceConflicts};
+    final groups = _repeatGroups(blocked);
     final savedBodies = oxDreamingSavedBodies(records);
     final currentBodies = records
         .where((record) => record.isLongTerm && !record.recallPaused)
@@ -137,8 +173,8 @@ class OxDreamingStages {
     for (final digest in batch.groups) {
       final refs = groups[digest];
       if (refs == null ||
-          refs.length < 3 ||
-          savedBodies.contains(verified[refs.first.key]) ||
+          refs.length < OxDreamingProvenance.minimumSourceTurns ||
+          savedBodies.contains(chat.raw[refs.first.key]!.text) ||
           known.contains(digest)) {
         continue;
       }
@@ -158,15 +194,22 @@ class OxDreamingStages {
     final report = minimal
         ? '层级评估 · 设备采用精简计划，跳过。'
         : '层级评估 · 已核对 ${currentBodies.length} 条既有长期原文。缺少使用频次和反馈，未计算升降级分数。';
+    final processed = {
+      ...policy.processed.where(chat.raw.containsKey),
+      ...batch.inputs.map((r) => r.key),
+    };
     return policy.next(
       finish: true,
       drafts: drafts,
       topics: topics,
       lastReports: [...batch.reports, report],
       conflicts: batch.inputs.where((r) => blocked.contains(r.key)).toList(),
-      processed: {
-        ...policy.processed.where(chat.raw.containsKey),
-        ...batch.inputs.map((r) => r.key),
+      processed: processed,
+      processedEvidence: {
+        for (final entry in processedEvidence.entries)
+          if (processed.contains(entry.key)) entry.key: entry.value,
+        for (final ref in batch.inputs)
+          if (verified.containsKey(ref.key)) ref.key: ref,
       },
     );
   }

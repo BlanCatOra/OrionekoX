@@ -91,7 +91,14 @@ extension OxBackgroundDreamingStore on OxMemoryStore {
       if (current == null && batch == null) return false;
       next = policy.next(batch: batch, finish: batch == null);
     } else {
-      final stages = OxDreamingStages(current, chat, records, tier);
+      final stages = OxDreamingStages(
+        current,
+        chat,
+        records,
+        tier,
+        paused: paused,
+        processedEvidence: policy.processedEvidence,
+      );
       next = switch (current.stage) {
         1 => policy.next(batch: stages.checkSources()),
         2 => policy.next(batch: stages.cluster()),

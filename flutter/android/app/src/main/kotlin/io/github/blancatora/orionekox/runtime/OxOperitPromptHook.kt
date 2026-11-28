@@ -9,14 +9,32 @@ internal enum class OxOperitPromptHook(private val registration: String) {
     INPUT("registerPromptInputHook"),
     TOOL_LIFECYCLE("registerToolLifecycleHook");
 
-    fun script(entry: String, source: String, discover: Boolean): String = """
+    fun script(entry: String, source: String, discover: Boolean, planPrompt: Boolean = false): String {
+        val planHook = when (this) {
+            COMPOSE -> "plan_mode_prompt"
+            TOOL_COMPOSE -> "plan_mode_tool_prompt"
+            else -> null
+        }
+        require(!planPrompt || (!discover && planHook != null))
+        val seedPlan = if (planPrompt) """
+          const chatId = event.eventPayload?.chatId;
+          if (event.toolPkgId !== 'com.operit.plan_mode_bundle' || event.hookId !== '$planHook' ||
+              typeof chatId !== 'string' || !chatId) throw new Error('Invalid planning request');
+          await ipc.call('plan_mode.enable', [chatId]);
+          if (await ipc.call('plan_mode.is_enabled', [chatId]) !== true) {
+            throw new Error('Planning state unavailable');
+          }
+        """.trimIndent() else ""
+        return """
         await (async function () {
           ${OxOperitCommonJs.registration(entry, source, registration)}
           if ($discover) return stringify(Array.from(hooks.keys()).sort());
           const event = parse(readEvent());
           const handler = hooks.get(event.hookId);
           if (!handler) throw new Error('Unknown ToolPkg hook');
+          $seedPlan
           return stringify(await handler(event)) ?? 'null';
         })();
-    """.trimIndent()
+        """.trimIndent()
+    }
 }

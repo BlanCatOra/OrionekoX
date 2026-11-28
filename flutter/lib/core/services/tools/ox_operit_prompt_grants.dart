@@ -6,6 +6,8 @@ import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+part 'ox_operit_plan_session.dart';
+
 /// 用户给一个 Agent 和一次包安装授予的单个预处理权限。
 class OxOperitPromptGrant {
   OxOperitPromptGrant._(Row row)
@@ -58,7 +60,7 @@ class OxOperitPromptGrants {
       if (version == 0) return const [];
       final table = switch (version) {
         1 => "(SELECT *, 'finalize' AS family FROM prompt_grant)",
-        2 => 'prompt_grant',
+        2 || 3 => 'prompt_grant',
         _ => throw const FormatException('此版本无法读取对话预处理授权。'),
       };
       return [
@@ -143,24 +145,7 @@ class OxOperitPromptGrants {
     try {
       db.execute('PRAGMA busy_timeout=1000');
       db.execute('BEGIN IMMEDIATE');
-      switch (db.userVersion) {
-        case 0:
-          db.execute(_schema);
-          db.userVersion = 2;
-        case 1:
-          db.execute('ALTER TABLE prompt_grant RENAME TO prompt_grant_v1');
-          db.execute(_schema);
-          db.execute('''
-            INSERT INTO prompt_grant (agent,package_key,installation,digest,family,hook,token)
-            SELECT agent,package_key,installation,digest,'finalize',hook,token FROM prompt_grant_v1
-          ''');
-          db.execute('DROP TABLE prompt_grant_v1');
-          db.userVersion = 2;
-        case 2:
-          break;
-        default:
-          throw const FormatException('此版本无法写入对话预处理授权。');
-      }
+      _migrate(db);
       final identity = [
         agentId,
         installed.key,
@@ -171,13 +156,9 @@ class OxOperitPromptGrants {
       ];
       if (enabled) {
         _packages.currentInstallation(installed);
-        final random = Random.secure();
-        final token = base64Url.encode(
-          List.generate(24, (_) => random.nextInt(256)),
-        );
         db.execute(
           'INSERT OR IGNORE INTO prompt_grant(agent,package_key,installation,digest,family,hook,token) VALUES(?,?,?,?,?,?,?)',
-          [...identity, token],
+          [...identity, _newToken()],
         );
       } else if (expectedToken == null) {
         db.execute('DELETE FROM prompt_grant WHERE $_hookIdentity', identity);
@@ -200,5 +181,44 @@ class OxOperitPromptGrants {
     } finally {
       db.close(); // 未完成的写事务由 SQLite 回滚。
     }
+  }
+
+  static String _newToken() {
+    final random = Random.secure();
+    return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
+  }
+
+  static void _migrate(Database db) {
+    switch (db.userVersion) {
+      case 0:
+        db.execute(_schema);
+      case 1:
+        db.execute('ALTER TABLE prompt_grant RENAME TO prompt_grant_v1');
+        db.execute(_schema);
+        db.execute('''
+          INSERT INTO prompt_grant (agent,package_key,installation,digest,family,hook,token)
+          SELECT agent,package_key,installation,digest,'finalize',hook,token FROM prompt_grant_v1
+        ''');
+        db.execute('DROP TABLE prompt_grant_v1');
+      case 2:
+        break;
+      case 3:
+        return;
+      default:
+        throw const FormatException('此版本无法写入对话预处理授权。');
+    }
+    db.execute('''
+      CREATE TABLE plan_session(
+        compose_token TEXT NOT NULL, catalog_token TEXT NOT NULL,
+        session TEXT NOT NULL, token TEXT NOT NULL,
+        PRIMARY KEY(compose_token, catalog_token, session)
+      ) WITHOUT ROWID
+    ''');
+    db.execute('''
+      CREATE TRIGGER clear_plan_session AFTER DELETE ON prompt_grant BEGIN
+        DELETE FROM plan_session WHERE compose_token=OLD.token OR catalog_token=OLD.token;
+      END
+    ''');
+    db.userVersion = 3;
   }
 }

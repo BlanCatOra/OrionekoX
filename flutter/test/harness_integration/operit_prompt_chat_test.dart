@@ -246,6 +246,125 @@ void main() {
 
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
+  final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+  test(
+    'Linux 原版 Operit 计划提示按会话控制实际 API 系统提示词与工具',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = await _Chat.open(worker: linuxWorker!);
+      f.app.ensureBuiltinTools();
+      final installed = await f.installArchive(File(planArchive!));
+      const compose = OxOperitPlanSession.composeHook;
+      const catalog = OxOperitPlanSession.catalogHook;
+      final runner = f.app.operitPromptPipeline!.runner;
+      expect(await runner.discover(installed), containsAll([compose, catalog]));
+
+      void grant(String agent, OxOperitPromptHookId hook, bool value) =>
+          f.grants.setEnabled(agent, installed, hook.id,
+            family: hook.family, enabled: value);
+      OxOperitPlanSession? state(String session, [String agent = 'a']) =>
+          OxOperitPromptGrants(f.app.persistence!.filePath).planSession(
+            session, f.grants.forInstallation(agent, installed));
+      List<String> tools(_Json body) => [
+        for (final declaration in _rows(body, 'tools'))
+          (declaration['function'] as _Json)['name'] as String,
+      ];
+      String system(_Json body) => _rows(body, 'messages')
+          .where((row) => row['role'] == 'system')
+          .map((row) => row['content'])
+          .join('\n');
+      const plan = '当前处于计划模式。';
+      grant('a', compose, true);
+      expect(state(f.session), isNull);
+      grant('a', catalog, true);
+      expect(state(f.session)!.enabled, isFalse);
+      expect(await f.send('查看资料'), isTrue);
+      final ordinaryTools = tools(f.bodies.last);
+      expect(ordinaryTools, containsAll(['workspace_read', 'workspace_write', 'shell_exec']));
+      expect(system(f.bodies.last), isNot(contains(plan)));
+
+      final unopened = state(f.session)!;
+      unopened.setEnabled(true);
+      expect(unopened.checkCurrent, throwsFormatException);
+      expect(state(f.session)!.enabled, isTrue);
+      expect(state(f.session, 'b'), isNull);
+      grant('b', compose, true);
+      grant('b', catalog, true);
+      expect(state(f.session, 'b')!.enabled, isFalse);
+
+      final module = (await runner.open(installed))!;
+      final filtered = await runner.run(
+        module,
+        oxOperitPromptEvent(
+          stage: catalog.family.stages.single,
+          packageId: installed.package.id,
+          hookId: catalog.id,
+          payload: {
+            'chatId': f.session,
+            'availableTools': [
+              {'name': 'create_file'}, {'name': 'read_file'},
+            ],
+          },
+        ),
+        family: catalog.family,
+        planPrompt: true,
+      );
+      expect(filtered, {'availableTools': [{'name': 'read_file'}]});
+
+      final attempted = f.bodies.length + 1;
+      f.response = (_) => f.bodies.length == attempted ? {
+        'tool_calls': [{
+          'index': 0, 'id': 'write-during-plan', 'type': 'function',
+          'function': {
+            'name': 'workspace_write',
+            'arguments': '{"path":"sample.txt","content":"sample"}',
+          },
+        }],
+      } : {'content': '计划草稿'};
+      expect(await f.send('安排资料整理'), isTrue);
+      final planned = f.bodies.skip(attempted - 1).toList();
+      expect(planned, hasLength(2));
+      for (final body in planned) {
+        expect(system(body), contains('目录 a 的工作说明。'));
+        expect(system(body), contains(plan));
+        expect(system(body), isNot(contains('- `workspace_write`')));
+        expect(system(body), isNot(contains('- `shell_exec`')));
+        expect(tools(body), contains('workspace_read'));
+        expect(tools(body), isNot(contains('workspace_write')));
+        expect(tools(body), isNot(contains('shell_exec')));
+      }
+      final toolResult = _rows(planned.last, 'messages')
+          .singleWhere((row) => row['role'] == 'tool');
+      expect(toolResult['content'], contains('此工具未列入本轮请求'));
+      expect(f.chat.messages.last.firstOperitPrompt!.tools!.removed, 2);
+      expect(f.chat.messages.where((message) => message.isUser).map((row) => row.text),
+        ['查看资料', '安排资料整理']);
+
+      f.chat.createSession('另一册', agentId: 'a');
+      expect(state(f.chat.activeSessionId)!.enabled, isFalse);
+      expect(await f.send('检查另一册资料'), isTrue);
+      expect(system(f.bodies.last), isNot(contains(plan)));
+      expect(tools(f.bodies.last), ordinaryTools);
+      f.chat.switchSession(f.session);
+      state(f.session)!.setEnabled(false);
+      expect(await f.send('关闭计划提示'), isTrue);
+      expect(system(f.bodies.last), isNot(contains(plan)));
+      expect(tools(f.bodies.last), ordinaryTools);
+
+      final active = state(f.session)!;
+      active.setEnabled(true);
+      grant('a', catalog, false);
+      expect(state(f.session), isNull);
+      grant('a', catalog, true);
+      expect(state(f.session)!.enabled, isFalse);
+      expect(() => active.setEnabled(true), throwsFormatException);
+      expect(await f.send('重新授权后的对话'), isTrue);
+      expect(system(f.bodies.last), isNot(contains(plan)));
+      expect(tools(f.bodies.last), ordinaryTools);
+    }, _Loopback()),
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
   test(
     'Linux 输入钩子处理首次 API 正文，附件与改写在工具审批续轮中保留',
     () => HttpOverrides.runWithHttpOverrides(() async {

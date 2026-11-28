@@ -127,12 +127,14 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
     bool notification = false,
+    bool planPrompt = false,
   }) => _invoke(
     notification ? 'runToolLifecycleNotification' : family.runMethod,
     module,
     event,
     checkCurrent: checkCurrent,
     cancellation: cancellation,
+    planPrompt: planPrompt,
   );
 
   Future<Object?> _invoke(
@@ -141,6 +143,7 @@ class OxOperitPromptRunner {
     Map<String, dynamic> event, {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
+    bool planPrompt = false,
   }) async {
     void validate() {
       if (cancellation?.cancelled == true) {
@@ -163,6 +166,7 @@ class OxOperitPromptRunner {
           arguments: event,
           environment: module.environment,
           checkCurrent: validate,
+          planPrompt: planPrompt,
           readModule: (name, remaining) async {
             final bytes = await reader.readLinuxTrialModule(
               module.archive,
@@ -195,6 +199,7 @@ class OxOperitPromptRunner {
         'environment': jsonEncode(module.environment),
         'arguments': jsonEncode(event),
         'requestId': ?id,
+        if (planPrompt) 'planPrompt': true,
       });
       validate();
       if (json == null) throw const FormatException('工具包没有返回结果');

@@ -132,3 +132,11 @@ Linux 在独立的 QuickJS 进程中发现并执行回调。回调可加载包�
 Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送 `create` 和当前会话 ID，点击时向对应回调发送 `toggle` 及选项 ID。确认过的配置改动保存在该工具包的安装记录中，菜单随后从插件重新读取。
 
 在 Linux 上，先在「工具包配置」保存所需值，并勾选「允许聊天工具读取」。菜单加载时读取这些配置，点击仍可用的菜单项时可更新相应字段。例如，先为「楼层限制器」保存保留楼层数和开关状态，即可在聊天插件菜单中调整它们。
+
+### 在 API 对话使用计划提示
+
+导入 Operit 的「计划模式」工具包（`com.operit.plan_mode_bundle` 0.1.0）。在「对话预处理」为目标 Agent 开启 `plan_mode_prompt` 和 `plan_mode_tool_prompt`。进入该 Agent 的对话，从「更多操作 → 聊天插件 → 计划模式」打开「本会话使用计划提示」。
+
+打开后，每次发送时执行包内的系统提示词和工具目录回调。模型收到计划提示，当前请求暂停工作区写入和 Shell 工具。关闭开关或撤回任一回调授权后，后续请求恢复原工具声明和提示词。开关按 Agent、会话及安装保存。[Operit 计划模式示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode)
+
+回调中的 `ToolPkg.ipc.on`、`off`、`call` 可调用同一次运行中注册的通道。`Icons.Name` 返回同名字符串。计划提示使用普通消息展示，工具声明和执行仍按当前 Agent 的授权检查。 [Operit IPC 文档](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/03_runtime/registry.md#ipc)

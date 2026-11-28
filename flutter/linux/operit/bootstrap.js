@@ -24,6 +24,35 @@
     constructor() { super('Linux 工具包配置仅支持读取'); }
   }
 
+  function localIpc() {
+    const handlers = new Map();
+    const name = channel => trim(String(channel ?? ''));
+    const copy = value => value === undefined ? undefined : parse(stringify(value));
+    function off(channel, handler) {
+      const key = name(channel);
+      if (handler !== undefined && handlers.get(key) !== handler) return false;
+      return handlers.delete(key);
+    }
+    return Object.freeze({
+      on(channel, handler) {
+        const key = name(channel);
+        if (!key || typeof handler !== 'function') throw new Error('Invalid IPC handler');
+        handlers.set(key, handler);
+        return () => off(key, handler);
+      },
+      off,
+      async call(channel, payload, options) {
+        const key = name(channel);
+        const local = options == null || (typeof options === 'object' &&
+          (options.targetRuntime == null || options.targetRuntime === 'main') &&
+          options.targetContextKey == null);
+        const handler = handlers.get(key);
+        if (!local || !handler) throw new Error('IPC handler unavailable');
+        return copy(await handler(copy(payload), {channel: key, currentRuntime: 'main'}));
+      }
+    });
+  }
+
   function requireFrom(directory, request) {
     if (typeof request !== 'string' || request.length > 384 ||
         (!request.startsWith('./') && !request.startsWith('../')) ||
@@ -84,6 +113,8 @@
     let collecting = false;
     const ignore = () => {};
     const registrations = Object.create(null);
+    const ipc = localIpc();
+    registrations.ipc = ipc;
     for (const name of [
       '_m', 'registerToolboxUiModule', 'registerUiRoute', 'registerNavigationEntry',
       'registerDesktopWidget', 'registerAppLifecycleHook', 'registerMessageProcessingPlugin',
@@ -101,6 +132,9 @@
       if (!hooks.has(id)) hooks.set(id, spec.function);
     };
     globalThis.ToolPkg = Object.freeze(registrations);
+    globalThis.Icons = new Proxy(Object.create(null), {
+      get: (_, key) => typeof key === 'string' ? key : undefined
+    });
     globalThis.console = Object.freeze({log: ignore, info: ignore, warn: ignore, error: ignore, debug: ignore});
     const menu = isMenu ? inputMenuHost() : null;
     try {
@@ -120,6 +154,19 @@
       }
       const handler = hooks.get(args.hookId);
       if (!handler) throw new Error('Hook unavailable');
+      if (request.planPrompt === true) {
+        const id = operation === '--run-compose' ? 'plan_mode_prompt'
+          : operation === '--run-tool-compose' ? 'plan_mode_tool_prompt' : null;
+        const chatId = args.eventPayload?.chatId;
+        if (!id || args.toolPkgId !== 'com.operit.plan_mode_bundle' ||
+            args.hookId !== id || typeof chatId !== 'string' || !chatId) {
+          throw new Error('Invalid planning request');
+        }
+        await ipc.call('plan_mode.enable', [chatId]);
+        if (await ipc.call('plan_mode.is_enabled', [chatId]) !== true) {
+          throw new Error('Planning state unavailable');
+        }
+      }
       if (menu) {
         return 'v' + await (operation === '--create-input-menu'
           ? menu.create(handler, args)

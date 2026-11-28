@@ -44,9 +44,11 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
     private val taskDisplayId = ActivityManager.RunningTaskInfo::class.java.getField("displayId")
     private val taskUserId = ActivityManager.RunningTaskInfo::class.java.getField("userId")
     private val activityTasks = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
-    private val startActivity = Class.forName("android.app.IActivityTaskManager").getMethod(
+    private val taskManager = Class.forName("android.app.IActivityTaskManager")
+    private val applicationThread = Class.forName("android.app.IApplicationThread")
+    private val startActivity = taskManager.getMethod(
         "startActivityAsUser",
-        Class.forName("android.app.IApplicationThread"),
+        applicationThread,
         String::class.java,
         String::class.java,
         Intent::class.java,
@@ -59,6 +61,12 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         Bundle::class.java,
         Int::class.javaPrimitiveType,
     )
+    private val moveTaskToFront = runCatching {
+        taskManager.getMethod(
+            "moveTaskToFront", applicationThread, String::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Bundle::class.java,
+        )
+    }.getOrNull()
 
     init {
         check(Process.myUid() == OX_SHELL_UID || Process.myUid() == 0)
@@ -72,6 +80,8 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
 
     val textInputAvailable = injectTargetedInput != null &&
         shellContext.checkSelfPermission("android.permission.QUERY_ALL_PACKAGES") == PackageManager.PERMISSION_GRANTED
+    val switchAppAvailable = moveTaskToFront != null &&
+        shellContext.checkSelfPermission("android.permission.REORDER_TASKS") == PackageManager.PERMISSION_GRANTED
 
     fun isTextTarget(packageName: String, uid: Int): Boolean =
         textInputAvailable && Process.isApplicationUid(uid) &&
@@ -108,8 +118,7 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
             current.flags and Display.FLAG_SECURE == 0 && removeMode.call(current) == REMOVE_CONTENT_DESTROY
     }
 
-    @Suppress("DEPRECATION")
-    fun launch(displayId: Int, component: ComponentName, target: ComponentName) {
+    fun launch(displayId: Int, component: ComponentName, target: ComponentName): Int {
         check(displayId > Display.DEFAULT_DISPLAY)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(component)
@@ -126,16 +135,51 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         if (started != START_SUCCESS) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未在副屏创建独立应用任务。")
         }
-        val deadline = SystemClock.uptimeMillis() + 800
+        return awaitFrontTask(displayId) { it.matches(component, target) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayTasks(displayId: Int): List<ActivityManager.RunningTaskInfo> {
+        check(displayId > Display.DEFAULT_DISPLAY)
+        return activities.getRunningTasks(64).filter {
+            taskDisplayId.getInt(it) == displayId && taskUserId.getInt(it) == userId
+        }
+    }
+
+    private fun ActivityManager.RunningTaskInfo.matches(component: ComponentName, target: ComponentName) =
+        baseIntent?.component == component || baseActivity == target
+
+    fun frontTask(displayId: Int): Int? = displayTasks(displayId).firstOrNull()?.taskId
+
+    fun hasTask(displayId: Int, taskId: Int, component: ComponentName, target: ComponentName) =
+        displayTasks(displayId).any { it.taskId == taskId && it.matches(component, target) }
+
+    fun revealTask(displayId: Int, taskId: Int) {
+        val tasks = displayTasks(displayId)
+        if (tasks.firstOrNull()?.taskId == taskId) return
+        val move = moveTaskToFront
+        if (move == null || !switchAppAvailable || tasks.none { it.taskId == taskId }) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "此副屏任务当前不可用。")
+        }
+        // Shizuku 用户服务使用 Shell UID，调用包由系统按此 UID 核对。
+        move.call(
+            activityTasks, null, SHELL_PACKAGE, taskId, ActivityManager.MOVE_TASK_NO_USER_ACTION,
+            ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle(),
+        )
+        awaitFrontTask(displayId) { it.taskId == taskId }
+    }
+
+    private fun awaitFrontTask(
+        displayId: Int,
+        matches: (ActivityManager.RunningTaskInfo) -> Boolean,
+    ): Int {
+        val deadline = SystemClock.uptimeMillis() + 1000
         do {
-            val running = activities.getRunningTasks(64).any { task ->
-                taskDisplayId.getInt(task) == displayId && taskUserId.getInt(task) == userId &&
-                    (task.baseIntent?.component == component || task.baseActivity == target)
-            }
-            if (running) return
+            val front = displayTasks(displayId).firstOrNull()
+            if (front != null && front.topActivity != null && matches(front)) return front.taskId
             SystemClock.sleep(40)
         } while (SystemClock.uptimeMillis() < deadline)
-        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "未在副屏找到该应用的任务。请换一个应用。")
+        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.LAUNCH_FAILED, "系统未让所选应用显示在副屏。")
     }
 
     fun inject(displayId: Int, event: InputEvent) {

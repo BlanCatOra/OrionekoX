@@ -9,6 +9,7 @@ import 'ox_memory_record.dart';
 /// 只保存来源地址及选取时的原文校验值。正文从当前聊天读取。
 class OxDreamingInput {
   const OxDreamingInput(this.session, this.turn, this.digest);
+  static final _digestFormat = RegExp(r'^[a-f0-9]{64}$');
   final String session;
   final String turn;
   final String digest;
@@ -20,7 +21,7 @@ class OxDreamingInput {
   List<String> toJson() => [session, turn, digest];
   static OxDreamingInput decode(Object? raw) {
     if (raw case [String s, String t, String h]
-        when s.isNotEmpty && t.isNotEmpty && h.length == 64) {
+        when s.isNotEmpty && t.isNotEmpty && _digestFormat.hasMatch(h)) {
       return OxDreamingInput(s, t, h);
     }
     throw const FormatException('后台整理来源无效。');
@@ -123,6 +124,7 @@ class OxBackgroundDreaming {
     this.enabled = false,
     this.epoch = '',
     this.processed = const {},
+    this.processedEvidence = const {},
     this.restoredEpochs = const {},
     this.batch,
     this.lastReports = const [],
@@ -133,6 +135,9 @@ class OxBackgroundDreaming {
   final bool enabled;
   final String epoch;
   final Set<String> processed;
+
+  /// 已处理的原始轮次各保留一份校验值，键与 processed 一致。
+  final Map<String, OxDreamingInput> processedEvidence;
   final Set<String> restoredEpochs;
   final OxDreamingBatch? batch;
   final List<String> lastReports;
@@ -144,6 +149,7 @@ class OxBackgroundDreaming {
     bool? enabled,
     String? epoch,
     Set<String>? processed,
+    Map<String, OxDreamingInput>? processedEvidence,
     OxDreamingBatch? batch,
     bool finish = false,
     List<String>? lastReports,
@@ -154,6 +160,7 @@ class OxBackgroundDreaming {
     enabled: enabled ?? this.enabled,
     epoch: epoch ?? this.epoch,
     processed: processed ?? this.processed,
+    processedEvidence: processedEvidence ?? this.processedEvidence,
     restoredEpochs: restoredEpochs,
     batch: finish ? null : batch ?? this.batch,
     lastReports: lastReports ?? this.lastReports,
@@ -165,6 +172,10 @@ class OxBackgroundDreaming {
     'enabled': enabled,
     'epoch': epoch,
     'processed': processed.toList(),
+    if (processedEvidence.isNotEmpty)
+      'processedEvidence': processedEvidence.values
+          .map((r) => r.toJson())
+          .toList(),
     if (restoredEpochs.isNotEmpty) 'restoredEpochs': restoredEpochs.toList(),
     if (batch != null) 'batch': batch!.toJson(),
     'lastReports': lastReports,
@@ -217,6 +228,11 @@ class OxBackgroundDreaming {
       epoch: primaryEpoch,
       restoredEpochs: enrollments,
       processed: processedKeys,
+      processedEvidence: {
+        ...processedEvidence,
+        for (final entry in incoming.processedEvidence.entries)
+          if (!processedEvidence.containsKey(entry.key)) entry.key: entry.value,
+      },
       batch: nextBatch,
       lastReports:
           lastReports.isEmpty ||
@@ -253,15 +269,28 @@ class OxBackgroundDreaming {
       final batch = (data as Map)['batch'];
       final epochs = data['restoredEpochs'] ?? const [];
       final conflicts = data['conflicts'] ?? const [];
+      final evidence = data['processedEvidence'] ?? const [];
       if (epochs is! List ||
           !epochs.every((e) => e is String && e.isNotEmpty) ||
-          conflicts is! List) {
+          conflicts is! List ||
+          evidence is! List) {
         throw const FormatException('后台整理备份的数据格式无效。');
+      }
+      final processedKeys = Set<String>.from(processed);
+      final sources = <String, OxDreamingInput>{};
+      for (final item in evidence) {
+        final ref = OxDreamingInput.decode(item);
+        final key = ref.key;
+        if (!processedKeys.contains(key) || sources.containsKey(key)) {
+          throw const FormatException('已整理的来源地址无效。');
+        }
+        sources[key] = ref;
       }
       return OxBackgroundDreaming(
         enabled: enabled,
         epoch: epoch,
-        processed: Set<String>.from(processed),
+        processed: processedKeys,
+        processedEvidence: sources,
         restoredEpochs: Set<String>.from(epochs)..remove(epoch),
         batch: batch == null ? null : OxDreamingBatch.decode(batch),
         lastReports: List<String>.from(reports),
@@ -363,10 +392,7 @@ class OxDreamingChatSnapshot {
     Iterable<OxDreamingSuggestion> confirmed,
   ) {
     final paused = records.where(
-      (r) =>
-          r.agentId == _agent &&
-          r.recallPaused &&
-          !r.hasImportedSource,
+      (r) => r.agentId == _agent && r.recallPaused && !r.hasImportedSource,
     );
     final pausedL2 = {
       for (final r in paused)

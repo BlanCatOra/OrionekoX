@@ -49,6 +49,11 @@ class _FaultBridge {
   final turnPrompts = <String>[];
   final replayStatuses = <int>[];
   final replayCursors = <int>[];
+  String? turnRequestId;
+  int? turnReceiptStatus;
+  bool resolveTurnRequest = false;
+  final turnLookupIds = <String>[];
+  final turnSubmitted = Completer<void>();
   final resumeRequested = Completer<void>();
   final remoteStopped = Completer<void>();
   static const turnId = '0123456789abcdef0123456789abcdef';
@@ -105,10 +110,24 @@ class _FaultBridge {
       }
       return;
     }
+    final lookup = RegExp(
+      r'^/v1/sessions/([^/]+)/turn-requests/([a-f0-9]{32})$',
+    ).firstMatch(path);
+    if (lookup != null && request.method == 'GET') {
+      turnLookupIds.add(lookup.group(2)!);
+      if (!resolveTurnRequest || lookup.group(2) != turnRequestId) {
+        _json(request, 404, {'ok': false, 'error': 'not found'});
+        return;
+      }
+    }
     final resumed = RegExp(
       '^/v1/sessions/([^/]+)/turns/$turnId\$',
-    ).firstMatch(path);
+    ).firstMatch(path) ?? lookup;
     if (resumed != null && request.method == 'DELETE') {
+      if (lookup != null && lookup.group(2) != turnRequestId) {
+        _json(request, 404, {'ok': false});
+        return;
+      }
       _json(request, 200, {'ok': true});
       if (!remoteStopped.isCompleted) remoteStopped.complete();
       return;
@@ -161,6 +180,12 @@ class _FaultBridge {
     if (turn != null) {
       turnPosts++;
       turnPrompts.add((jsonDecode(utf8.decode(body)) as Map)['text'] as String);
+      turnRequestId = request.headers.value('x-ox-turn-request-id');
+      if (!turnSubmitted.isCompleted) turnSubmitted.complete();
+      if (turnReceiptStatus case final status?) {
+        _json(request, status, {'ok': false});
+        return;
+      }
       if (sessionBusy) {
         _json(request, 409, <String, dynamic>{
           'ok': false,
@@ -602,6 +627,50 @@ void main() {
       ]);
     });
 
+    test('首个 POST 回执丢失时查询原提交并从事件 0 开始接收', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.turnReceiptStatus = 502;
+      bridge.resolveTurnRequest = true;
+      bridge.replayStatuses.add(503);
+      final finished = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messages.lastOrNull?.deliveryState == 'sent' &&
+            !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      expect(await runtime.sendMessageWithActiveConfig('读取示例'), isTrue);
+      await finished.future.timeout(const Duration(seconds: 8));
+
+      final reply = runtime.messages.last;
+      expect(reply.text, '首段续接正文');
+      expect(reply.nativeSession, 'n1');
+      expect(reply.toolChain.single.outputSummary, '已读');
+      expect(bridge.turnPosts, 1);
+      expect(bridge.turnRequestId, matches(RegExp(r'^[a-f0-9]{32}$')));
+      expect(bridge.turnLookupIds, [bridge.turnRequestId, bridge.turnRequestId]);
+      expect(bridge.replayCursors, [0, 0]);
+    });
+
+    test('旧版 Host 未提供收件查询时保留原错误和单次提交', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.turnReceiptStatus = 502;
+      final finished = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messages.lastOrNull?.deliveryState == 'failed' &&
+            !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      expect(await runtime.sendMessageWithActiveConfig('读取示例'), isTrue);
+      await finished.future.timeout(const Duration(seconds: 5));
+      expect(runtime.lastErrorMessage, contains('桥接 HTTP 502'));
+      expect(bridge.turnPosts, 1);
+      expect(bridge.turnLookupIds, [bridge.turnRequestId]);
+    });
+
     test('主机地址恢复监听后补收原轮次，连接中断期间保持重连', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
@@ -912,13 +981,14 @@ void main() {
       bridge.headerDelay = const Duration(seconds: 5);
 
       await runtime.sendMessageWithActiveConfig('等待响应头');
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await bridge.turnSubmitted.future.timeout(const Duration(seconds: 2));
       runtime.stopStream();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await bridge.remoteStopped.future.timeout(const Duration(seconds: 2));
 
       final reply = runtime.messages.firstWhere((m) => !m.isUser);
       expect(reply.deliveryState, 'interrupted');
       expect(runtime.phase, OxStreamPhase.idle);
+      expect(bridge.turnPosts, 1);
       await bridge.close();
     });
 

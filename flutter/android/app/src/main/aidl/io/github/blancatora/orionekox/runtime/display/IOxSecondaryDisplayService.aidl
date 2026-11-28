@@ -17,5 +17,6 @@ interface IOxSecondaryDisplayService {
     Bundle pressKey(String sessionId, @nullable String agentId, long controlEpoch, String key) = 10;
     Bundle rotate(String sessionId, long controlEpoch, in Surface surface) = 11;
     Bundle pinch(String sessionId, @nullable String agentId, long controlEpoch, in float[] from, in float[] to) = 12;
+    Bundle switchApp(String sessionId, long controlEpoch, String component, in Surface surface) = 13;
     void destroy() = 16777114;
 }

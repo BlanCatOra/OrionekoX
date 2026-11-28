@@ -279,4 +279,176 @@ void main() {
     );
     expect(File(path).readAsStringSync(), compacted);
   });
+
+  test('工作者跨批累计原文来源，并在采用和召回前核对压缩原文', () async {
+    final epoch = enable('a');
+    final file = File(path);
+    const original = '把温度计放在阴凉处。';
+    Map<String, dynamic> snapshot(int count) {
+      final data = chatState({'a': epoch}, count);
+      final messages = data['chatMessages']['a-chat'] as List;
+      messages.insert(1, messages.removeLast());
+      for (final row in messages.where((row) => row['isUser'] == true)) {
+        final id = row['id'];
+        row['text'] = ['u0', 'u1', 'u99'].contains(id) ? original : '记录 $id';
+      }
+      return data;
+    }
+
+    file.writeAsStringSync(jsonEncode(snapshot(50)));
+    final l0 = store.appendL0(
+      agentId: 'a',
+      turnId: 'baseline',
+      sourceSession: 'a-chat',
+      content: '保留原始记录。',
+    );
+    await runWorker();
+    expect(store.dreamingReview('a').background.processed, hasLength(50));
+    expect(store.dreamingReview('a').background.drafts, isEmpty);
+    store.dispose();
+    store = reopen();
+
+    file.writeAsStringSync(jsonEncode(snapshot(100)));
+    final persistence = OxPersistenceService(filePath: path);
+    OxChatRuntimeController openChat() => OxChatRuntimeController(
+      persistence: persistence,
+      seedInitialDemo: false,
+    );
+    final runtime = openChat();
+    addTearDown(runtime.dispose);
+    runtime.switchSession('a-chat');
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final compacted = file.readAsStringSync();
+    await runWorker();
+    final opened = store.dreamingReview('a');
+    expect(opened.background.processed, hasLength(100));
+    expect(opened.background.lastReports[2], contains('1 组'));
+    final draft = opened.background.drafts.single;
+    expect(draft.sources.map((ref) => (ref.session, ref.turn)), [
+      ('a-chat', 'u0'),
+      ('a-chat', 'u1'),
+      ('a-chat', 'u99'),
+    ]);
+    for (final ref in draft.sources.take(2)) {
+      final archived = runtime.locateMessageForReading(
+        agentId: 'a',
+        sessionId: ref.session,
+        messageId: ref.turn,
+      );
+      expect(archived?.archived, isTrue);
+      expect(archived?.message.text, original);
+    }
+    final note = store
+        .decideDreaming(
+          'a',
+          opened,
+          draft.digest,
+          background: true,
+          accept: true,
+          chatSource: runtime.dreamingChatSource('a', epoch: epoch),
+        )!
+        .saved;
+    expect(note.content, original);
+    expect(note.dreaming?.sources, draft.sources);
+    expect(runtime.memorySourceCheck('a', store.recordsOf('a'))(note), isTrue);
+    expect(store.recordsOf('a').first.toJson(), l0.toJson());
+    expect(file.readAsStringSync(), compacted);
+
+    final modified = readChat();
+    final archive =
+        modified['chatMessages']['a-chat'][0][OxLocalCompaction.key];
+    (archive['messages'] as List).singleWhere(
+      (row) => row['id'] == 'u0',
+    )['text'] = '把温度计放在日照处。';
+    persistence.saveCompactedChatSync(modified);
+    final changed = openChat();
+    addTearDown(changed.dispose);
+    expect(changed.memorySourceCheck('a', store.recordsOf('a'))(note), isFalse);
+    expect(store.recordsOf('a').last.dreaming?.sources, draft.sources);
+  });
+
+  test('层级评估重验历史来源的原文、暂停状态和 Markdown 冲突', () async {
+    final epoch = enable('a');
+    final file = File(path);
+    const shade = '把温度计放在阴凉处。';
+    const light = '把温度计放在日照处。';
+    const cabinet = '把记录交给前台。';
+    Map<String, dynamic> snapshot(int count) {
+      final data = chatState({'a': epoch}, count);
+      for (final row in (data['chatMessages']['a-chat'] as List).where(
+        (row) => row['isUser'] == true,
+      )) {
+        row['text'] = switch (row['id']) {
+          'u0' || 'u1' || 'u94' || 'u95' || 'u149' => shade,
+          'u96' || 'u97' => light,
+          'u2' || 'u98' || 'u99' => cabinet,
+          final id => '记录 $id',
+        };
+      }
+      return data;
+    }
+
+    file.writeAsStringSync(jsonEncode(snapshot(50)));
+    await runWorker();
+    expect(store.dreamingReview('a').background.drafts, isEmpty);
+    final second = snapshot(100);
+    file.writeAsStringSync(jsonEncode(second));
+    await prepareLayerReview();
+    expect(
+      store.dreamingReview('a').background.batch!.reports[2],
+      contains('2 组'),
+    );
+
+    second['chatMessages']['a-chat'][0]['text'] = light;
+    file.writeAsStringSync(jsonEncode(second));
+    const paused = OxMemoryRecord(
+      id: 'linked-note',
+      agentId: 'a',
+      layer: OxMemoryLayer.l2,
+      sourceSession: 'a-chat',
+      sourceTurnId: 'u1',
+      content: '保留这条手写笔记。',
+      recallPaused: true,
+    );
+    store.upsert(paused);
+    final conflict = store.appendL0(
+      agentId: 'a',
+      turnId: 'u2',
+      sourceSession: 'a-chat',
+      content: '把记录交给仓库。',
+    );
+    await runWorker();
+    var background = store.dreamingReview('a').background;
+    expect(background.drafts, isEmpty);
+    expect(background.processed, hasLength(100));
+    expect(
+      background
+          .processedEvidence[OxDreamingInput.keyOf('a-chat', 'u0')]
+          ?.digest,
+      oxDreamingDigest(shade),
+    );
+
+    store.setRecallPaused(paused, paused: false);
+    final third = jsonEncode(snapshot(150));
+    file.writeAsStringSync(third);
+    await runWorker();
+    background = store.dreamingReview('a').background;
+    expect(background.processed, hasLength(150));
+    expect(background.processedEvidence, hasLength(150));
+    final draft = background.drafts.single;
+    expect(draft.digest, oxDreamingDigest(shade));
+    expect(draft.sources.map((ref) => ref.turn), [
+      'u0',
+      'u1',
+      'u94',
+      'u95',
+      'u149',
+    ]);
+    expect(
+      store.recordsOf('a').first.toJson(),
+      paused.copyWith(recallPaused: false).toJson(),
+    );
+    expect(store.recordsOf('a').last.toJson(), conflict.toJson());
+    expect(file.readAsStringSync(), third);
+  });
 }

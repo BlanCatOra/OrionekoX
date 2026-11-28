@@ -6,10 +6,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 class OxOperitPromptFinalizeTest {
     private val entry = "dist/main.js"
@@ -158,6 +160,45 @@ class OxOperitPromptFinalizeTest {
                     "null",
                     engine.evaluate<String>(OxOperitPromptHook.FINALIZE.script(entry, source, false)),
                 )
+            }
+        }
+    }
+
+    @Test fun upstreamPlanModeUsesItsOwnHandlersInQuickJs() {
+        val archive = System.getenv("OX_TEST_OPERIT_PLAN_TOOLPKG")
+        assumeTrue("需要 Operit 原版计划模式归档和 QuickJS 宿主 JNI 库。",
+            archive != null && System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            ZipFile(archive).use { zip ->
+                fun read(path: String): String? = zip.getEntry(path)?.let { file ->
+                    zip.getInputStream(file).bufferedReader().use { it.readText() }
+                }
+                val main = requireNotNull(read(entry))
+                QuickJs.create(Dispatchers.Default).use { engine ->
+                    engine.memoryLimit = 16L * 1024L * 1024L
+                    engine.maxStackSize = 256L * 1024L
+                    engine.function("__oxReadModule") { args -> (args.firstOrNull() as? String)?.let(::read) }
+                    engine.function("__oxReadEnv") { "" }
+                    var event = """{
+                      "hookId":"plan_mode_prompt", "toolPkgId":"com.operit.plan_mode_bundle",
+                      "eventPayload":{"stage":"after_compose_system_prompt","chatId":"one","systemPrompt":"书目核对"}
+                    }"""
+                    engine.function("__oxFinalizeEvent") { event }
+                    val compose = OxOperitPromptHook.COMPOSE
+                    assertEquals("""["plan_mode_prompt"]""", engine.evaluate<String>(compose.script(entry, main, true)))
+                    assertEquals("null", engine.evaluate<String>(compose.script(entry, main, false)))
+                    val planned = engine.evaluate<String>(compose.script(entry, main, false, planPrompt = true))
+                    assertTrue(JSONObject(planned).getString("systemPrompt").contains("当前处于计划模式。"))
+                    assertEquals("null", engine.evaluate<String>(compose.script(entry, main, false)))
+                    event = """{
+                      "hookId":"plan_mode_tool_prompt", "toolPkgId":"com.operit.plan_mode_bundle",
+                      "eventPayload":{"stage":"filter_tool_call_tools","chatId":"one",
+                        "availableTools":[{"name":"create_file"},{"name":"read_file"}]}
+                    }"""
+                    assertEquals("""{"availableTools":[{"name":"read_file"}]}""", engine.evaluate<String>(
+                        OxOperitPromptHook.TOOL_COMPOSE.script(entry, main, false, planPrompt = true),
+                    ))
+                }
             }
         }
     }
