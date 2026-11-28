@@ -39,7 +39,8 @@ class OxCoreMemory {
     final seen = <String>{};
     var tokens = 0;
     for (final record in records) {
-      if (record.layer != OxMemoryLayer.l3 || record.agentId != agentId) {
+      if (record.layer != OxMemoryLayer.l3 ||
+          record.agentId != agentId || !record.canRecall) {
         continue;
       }
       final content = record.content.trim();

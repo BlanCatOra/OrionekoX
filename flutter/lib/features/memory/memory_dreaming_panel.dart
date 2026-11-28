@@ -12,12 +12,14 @@ class MemoryDreamingPanel extends StatefulWidget {
     super.key,
     required this.providers,
     required this.agent,
+    this.libraryScoped = false,
     this.chatSource,
     this.onOpenSource,
     this.onOpenChat,
   });
   final OxAppProviders providers;
   final String agent;
+  final bool libraryScoped;
   final OxDreamingChatSource Function(String agent, {String? epoch})? chatSource;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final void Function(String agent, String session, String turn)? onOpenChat;
@@ -38,10 +40,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
 
   bool get _active =>
       mounted &&
-      widget.providers.currentAgentId == widget.agent &&
+      (widget.libraryScoped || widget.providers.currentAgentId == widget.agent) &&
       widget.providers.canEditAgentMemory(
         widget.agent,
-        requireProfile: _hadProfile,
+        requireProfile: _hadProfile || widget.libraryScoped,
       );
 
   @override

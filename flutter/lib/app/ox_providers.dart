@@ -47,6 +47,7 @@ import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
@@ -1240,6 +1241,26 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   bool _builtinToolsEnabled = false;
+  ({Object owner, List<OxMemoryRecord> Function(String agent) read})? _chatMemory;
+
+  void bindChatMemory(
+    Object owner,
+    List<OxMemoryRecord> Function(String agent) readSummaries,
+  ) {
+    _chatMemory = (owner: owner, read: readSummaries);
+  }
+
+  void unbindChatMemory(Object owner) {
+    if (identical(_chatMemory?.owner, owner)) _chatMemory = null;
+  }
+
+  List<OxMemoryRecord> memorySessionSummaries(String agent) =>
+      activeAgentById(agent) == null ? const [] : _chatMemory?.read(agent) ?? const [];
+
+  OxMemoryRecord? memorySessionSummary(String agent, String id) =>
+      id.startsWith('chat:')
+      ? memorySessionSummaries(agent).where((row) => row.id == id).singleOrNull
+      : null;
 
   /// 是否已在运行态挂载内置本机工具与 `OX.md` 上下文清单。
   bool get builtinToolsEnabled => _builtinToolsEnabled;
@@ -1254,6 +1275,7 @@ class OxAppProviders extends ChangeNotifier {
       workspaceStore: workspaceStore,
       activeAgentId: () => _currentAgentId,
       embeddingModel: () => _embeddingModel,
+      readSessionSummaries: memorySessionSummaries,
       onMutated: () {
         persistNow();
         if (!_disposed) notifyListeners();
@@ -1816,6 +1838,7 @@ class OxAppProviders extends ChangeNotifier {
     bool Function(OxMemoryRecord)? sourceAvailable,
     String? model,
     String? recallQuery,
+    String? recallSessionId,
     bool workflowTools = false,
     bool desktopPet = false,
     List<String>? characterBookConversation,
@@ -1980,13 +2003,13 @@ class OxAppProviders extends ChangeNotifier {
             includePaused: false,
           );
           final records = {
-            for (final r in memoryStore.recordsForSharing(current.id))
+            for (final r in memoryStore.readCurrentRecords(current.id))
               (r.layer.key, r.id): r,
           };
           final rows = <OxMemoryRecord>[];
           for (final hit in hits) {
             final record = records[(hit.layer, hit.id)];
-            if (record == null ||
+            if (record == null || !record.canRecall ||
                 record.layer == OxMemoryLayer.l0 ||
                 record.layer == OxMemoryLayer.l3 ||
                 !OxCoreMemory.hasSource(record, sourceAvailable) ||
@@ -1995,6 +2018,19 @@ class OxAppProviders extends ChangeNotifier {
             }
             rows.add(record);
             if (rows.length == 3) break;
+          }
+          if (rows.length < 3) {
+            final term = OxSearchText.literal(query.trim());
+            for (final record in memorySessionSummaries(current.id)) {
+              if (record.sourceSession == recallSessionId ||
+                  records.containsKey((record.layer.key, record.id)) ||
+                  !term.hasMatch(record.content) ||
+                  !OxCoreMemory.hasSource(record, sourceAvailable)) {
+                continue;
+              }
+              rows.add(record);
+              if (rows.length == 3) break;
+            }
           }
           return rows;
         } on OxMemoryStorageException {

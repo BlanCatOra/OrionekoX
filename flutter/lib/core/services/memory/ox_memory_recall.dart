@@ -61,6 +61,7 @@ class _Request {
     this.path,
     this.expectFile,
     this.fallback,
+    this.sessionSummaries,
     this.rebuild,
     this.literalFallback,
     this.purpose,
@@ -72,6 +73,7 @@ class _Request {
   final String? path;
   final bool expectFile;
   final List<_Row> fallback;
+  final List<_Row> sessionSummaries;
   final bool rebuild, literalFallback;
   final OxMemoryRecallPurpose purpose;
   final Map<(String, String), String>? recordDigests;
@@ -96,6 +98,7 @@ class OxMemoryRecall {
     required String? path,
     required bool expectFile,
     required Iterable<OxMemoryRecord> fallback,
+    Iterable<OxMemoryRecord> sessionSummaries = const [],
     bool rebuild = false,
     bool literalFallback = false,
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
@@ -122,6 +125,11 @@ class OxMemoryRecall {
         path,
         expectFile,
         expectFile ? const [] : fallback.map(_row).toList(),
+        [
+          for (final record in sessionSummaries)
+            if (record.agentId == agent && record.layer == OxMemoryLayer.l1)
+              _row(record),
+        ],
         rebuild,
         literalFallback,
         purpose,
@@ -244,6 +252,17 @@ class _RecallIndex {
   final _neural = OxBgeIndex();
 
   List<_Row> _source(_Request r) {
+    final saved = _savedRows(r);
+    if (r.sessionSummaries.isEmpty) return saved;
+    final keys = {for (final row in saved) (row.layer, row.id)};
+    return [
+      ...saved,
+      for (final row in r.sessionSummaries)
+        if (keys.add((row.layer, row.id))) row,
+    ];
+  }
+
+  List<_Row> _savedRows(_Request r) {
     final path = r.path;
     if (path == null) return r.fallback;
     final file = File(path);

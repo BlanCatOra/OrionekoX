@@ -52,7 +52,7 @@ abstract final class OxBuiltinTools {
     ),
     OxToolSpec(
       name: 'memory_add',
-      description: '主动向本地记忆库写入一条长期或短期记忆（L1 短期事实 / L2 稳定偏好 / L3 长期画像）。',
+      description: '保存 L2 结构化笔记。需要常驻的内容可保存为 L3。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -64,8 +64,13 @@ abstract final class OxBuiltinTools {
           },
           'layer': <String, dynamic>{
             'type': 'string',
-            'enum': <String>['L1', 'L2', 'L3'],
-            'description': '记忆层级，默认 L1',
+            'enum': <String>['L2', 'L3'],
+            'description': '记忆层级，默认 L2',
+          },
+          'section': <String, dynamic>{
+            'type': 'string',
+            'enum': <String>['GENERAL', 'ABOUT_USER', 'ABOUT_AGENT', 'CURRENT'],
+            'description': '记忆分类，默认通用事实',
           },
         },
         'required': <String>['content'],
@@ -217,7 +222,7 @@ abstract final class OxBuiltinTools {
       if (saved == null) {
         registry.upsert(spec);
       } else if (saved.source == OxToolSource.builtin &&
-          saved.name == 'memory_search' &&
+          const {'memory_search', 'memory_add'}.contains(saved.name) &&
           !identical(saved.inputSchema, spec.inputSchema)) {
         registry.upsert(saved.copyWith(
           description: spec.description,
@@ -235,6 +240,7 @@ abstract final class OxBuiltinTools {
     required OxWorkspaceStore workspaceStore,
     required String Function() activeAgentId,
     String Function()? embeddingModel,
+    List<OxMemoryRecord> Function(String agent)? readSessionSummaries,
     required void Function() onMutated,
     void Function()? onMemoryMutated,
   }) {
@@ -243,20 +249,49 @@ abstract final class OxBuiltinTools {
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
+      List<OxMemoryRecord> summaries() => [
+        for (final record in readSessionSummaries?.call(agentId) ?? const <OxMemoryRecord>[])
+          if (record.agentId == agentId && record.layer == OxMemoryLayer.l1 && record.canRecall)
+            record,
+      ];
       if (args['record_id'] != null || args['layer'] != null || args['cursor'] != null) {
-        return OxMemoryToolReader.page(memoryStore.recordsForSharing(agentId), args);
+        final saved = memoryStore.readCurrentRecords(agentId);
+        final id = args['record_id'];
+        return OxMemoryToolReader.page([
+          ...saved.where((r) => r.canRecall),
+          if (args['layer'] == 'L1' && id is String && id.startsWith('chat:') &&
+              !saved.any((r) => r.layer == OxMemoryLayer.l1 && r.id == id))
+            ...summaries().where((r) => r.id == id),
+        ], args);
       }
       if (query.isEmpty) {
         return OxMemoryToolReader.recent(memoryStore.recordsForSharing(agentId), limit);
       }
-      final hits = (await memoryStore.recall(
+      final projected = summaries();
+      final projectedBodies = {for (final record in projected) record.id: record.content};
+      final response = await memoryStore.recall(
         agentId,
         query,
         limit: limit,
         model: embeddingModel?.call() ?? OxLocalLsa.model,
         literalFallback: true,
         purpose: OxMemoryRecallPurpose.modelTool,
-      )).hits;
+        sessionSummaries: projected,
+      );
+      bool isSummaryHit(String id, String layer) => layer == 'L1' && projectedBodies.containsKey(id);
+      var hits = response.hits;
+      if (hits.any((hit) => isSummaryHit(hit.id, hit.layer))) {
+        final current = {for (final record in summaries()) record.id: record.content};
+        final saved = {
+          for (final record in memoryStore.readCurrentRecords(agentId))
+            if (record.layer == OxMemoryLayer.l1) record.id: record,
+        };
+        hits = hits.where((hit) {
+          if (!isSummaryHit(hit.id, hit.layer)) return true;
+          final note = saved[hit.id];
+          return note?.canRecall ?? (current[hit.id] == projectedBodies[hit.id]);
+        }).toList();
+      }
       if (hits.isEmpty) {
         return (text: '未检索到匹配「$query」的记忆。', memorySources: null);
       }
@@ -279,11 +314,13 @@ abstract final class OxBuiltinTools {
       if (content.isEmpty) {
         throw ArgumentError('记忆内容不能为空。');
       }
-      final layerKey = (args['layer']?.toString() ?? 'L1').trim().toUpperCase();
-      final layer = OxMemoryLayer.fromKey(layerKey);
-      if (layer == OxMemoryLayer.l0) {
-        throw ArgumentError.value(layerKey, 'layer', '仅支持 L1、L2 和 L3');
-      }
+      final layerKey = (args['layer']?.toString() ?? 'L2').trim().toUpperCase();
+      final layer = switch (layerKey) {
+        'L1' || 'L2' => OxMemoryLayer.l2,
+        'L3' => OxMemoryLayer.l3,
+        _ => throw ArgumentError.value(layerKey, 'layer', '请选择 L2 或 L3'),
+      };
+      final section = OxMemorySection.read(args['section']);
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
       final now = DateTime.now();
@@ -291,7 +328,7 @@ abstract final class OxBuiltinTools {
       final stamp =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
           '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      memoryStore.upsert(
+      final result = memoryStore.saveNote(
         OxMemoryRecord(
           id: id,
           layer: layer,
@@ -299,10 +336,11 @@ abstract final class OxBuiltinTools {
           agentId: agentId,
           sourceSession: context?.sessionId ?? '',
           updatedAt: stamp,
+          section: section,
         ),
       );
       (onMemoryMutated ?? onMutated)();
-      return '已写入记忆 $id（${layer.key}）：$content';
+      return '已写入记忆 $id（${result.saved.layer.key}）：$content';
     });
 
     executor.registerHandler('desk_list', (_) async {

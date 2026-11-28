@@ -47,6 +47,7 @@ Future<bool> showMemoryEditor(
   return await OxSheet.show<bool>(
         context,
         title: existing != null ? '编辑记忆' : (source == null ? '新增记忆' : '存为记忆'),
+        bodyHandlesScroll: true,
         child: _MemoryEditor(
           providers: providers,
           agentId: agentId,
@@ -87,6 +88,7 @@ class _MemoryEditor extends StatefulWidget {
 class _MemoryEditorState extends State<_MemoryEditor> {
   late OxMemoryRecord? _opened = widget.existing;
   late OxMemoryLayer _layer = _opened?.layer ?? OxMemoryLayer.l2;
+  late OxMemorySection _section = _opened?.effectiveSection ?? OxMemorySection.general;
   late final _body = TextEditingController(
     text: _opened?.content ?? widget.source?.content ?? '',
   );
@@ -143,6 +145,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       setState(() {
         _opened = latest;
         _layer = latest.layer;
+        _section = latest.effectiveSection;
         _body.text = latest.content;
         _source.text = latest.sourceSession;
         _missingContent = false;
@@ -184,12 +187,13 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           !copy &&
           opened != null &&
           opened.layer == _layer &&
+          opened.effectiveSection == _section &&
           opened.content == content &&
           opened.sourceSession == session &&
           opened.sourceTurnId == turn;
       final now = DateTime.now();
       final existingId = copy ? null : opened?.id ?? widget.newId;
-      widget.providers?.memoryStore.upsert(
+      final result = widget.providers?.memoryStore.saveNote(
         OxMemoryRecord(
           id: existingId ?? 'mem_${now.microsecondsSinceEpoch}',
           agentId: widget.agentId,
@@ -198,6 +202,9 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           sourceSession: session,
           sourceTurnId: turn,
           recallPaused: opened?.recallPaused ?? false,
+          section: _layer.index < OxMemoryLayer.l2.index
+              ? null
+              : opened?.effectiveSection == _section ? opened?.section : _section,
           updatedAt: unchanged
               ? opened.updatedAt
               : now.toIso8601String().substring(0, 16).replaceFirst('T', ' '),
@@ -205,8 +212,37 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         replacing: copy ? null : opened,
         createOnly: copy || opened == null,
       );
+      if (result case (saved: final saved, movedToLongTerm: final moved)) {
+        if (_layer == OxMemoryLayer.l3 && saved.layer == OxMemoryLayer.l2) {
+          OxToast.show(context, '超出常驻预算，已保存为 L2。');
+        } else if (moved.isNotEmpty) {
+          OxToast.show(context, '已保存，${moved.length} 条记忆退回 L2。');
+        }
+      }
       _finish(true);
     });
+  }
+
+  Future<void> _chooseSection() async {
+    final chosen = await OxSheet.show<OxMemorySection>(
+      context,
+      title: '记忆分类',
+      child: Column(
+        children: [
+          for (final section in OxMemorySection.values)
+            if (section != OxMemorySection.core || _section == section)
+              Builder(
+                builder: (context) => OxListTile(
+                  title: section.label,
+                  trailing: section == _section ? const Icon(Icons.check_rounded) : null,
+                  showDivider: false,
+                  onTap: () => Navigator.of(context).pop(section),
+                ),
+              ),
+        ],
+      ),
+    );
+    if (mounted && chosen != null) setState(() => _section = chosen);
   }
 
   void _toggleRecall(OxMemoryRecord opened) {
@@ -421,68 +457,91 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     final sp = t.spacing;
     final opened = _opened;
     final source = widget.source;
-    final showL0 = source == null || opened?.layer == OxMemoryLayer.l0;
+    final showL0 = opened?.layer == OxMemoryLayer.l0;
+    final fields = <Widget>[
+      Text('记忆层级', style: t.typography.label),
+      SizedBox(height: sp.xs),
+      OxSegmentedControl<OxMemoryLayer>(
+        items: [
+          if (showL0)
+            const OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
+          if (opened != null && (showL0 || opened.layer == OxMemoryLayer.l1))
+            const OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
+          const OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
+          const OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
+        ],
+        selectedValue: _layer,
+        onChanged: (next) => setState(() {
+          _layer = next;
+          _error = null;
+        }),
+      ),
+      if (_layer == OxMemoryLayer.l3 && opened?.sourceDeleted != true) ...[
+        SizedBox(height: sp.sm),
+        Text('常驻核心 · 随此 Agent 的 API 对话发送', style: t.typography.bodyMuted),
+      ],
+      if (_layer.index >= OxMemoryLayer.l2.index)
+        OxListTile(
+          title: '分类',
+          trailing: Text(_section.label, style: t.typography.bodyMuted),
+          showDivider: false,
+          showChevron: true,
+          onTap: _chooseSection,
+        ),
+      SizedBox(height: sp.md),
+      OxTextField(
+        label: '记忆内容',
+        hint: '输入要长期保存的事实、偏好或要点',
+        controller: _body,
+        maxLines: 4,
+        errorText: _missingContent ? '请输入记忆内容。' : null,
+        onChanged: (text) {
+          if (_missingContent && text.trim().isNotEmpty) {
+            setState(() => _missingContent = false);
+          }
+        },
+      ),
+      SizedBox(height: sp.sm),
+      if (source == null)
+        Row(
+          children: [
+            Expanded(
+              child: OxTextField(label: '来源标注', controller: _source),
+            ),
+            if (opened != null &&
+                widget.providers != null &&
+                _conflict == null) ...[
+              SizedBox(width: sp.sm),
+              if (opened.sourceDeleted)
+                const OxBadge(label: memorySourceDeletedLabel)
+              else
+                OxButton(
+                  label: opened.recallPaused ? '恢复召回' : '暂停召回',
+                  size: OxButtonSize.compact,
+                  onPressed: () => _toggleRecall(opened),
+                ),
+            ],
+          ],
+        )
+      else
+        Text('来源会话 · ${source.title}', style: t.typography.bodyMuted),
+      if (_conflict case final conflict?) ...[
+        SizedBox(height: sp.md),
+        ..._conflictActions(conflict),
+      ],
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(showL0 ? '记忆层级（L0–L3）' : '记忆层级（L1–L3）', style: t.typography.label),
-        SizedBox(height: sp.xs),
-        OxSegmentedControl<OxMemoryLayer>(
-          items: [
-            if (showL0)
-              const OxSegmentItem(value: OxMemoryLayer.l0, label: 'L0'),
-            const OxSegmentItem(value: OxMemoryLayer.l1, label: 'L1'),
-            const OxSegmentItem(value: OxMemoryLayer.l2, label: 'L2'),
-            const OxSegmentItem(value: OxMemoryLayer.l3, label: 'L3'),
-          ],
-          selectedValue: _layer,
-          onChanged: (next) => setState(() {
-            _layer = next;
-            _error = null;
-          }),
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: fields,
+            ),
+          ),
         ),
-        if (_layer == OxMemoryLayer.l3 && opened?.sourceDeleted != true) ...[
-          SizedBox(height: sp.sm),
-          Text('可随此 Agent 的 API 对话发送。', style: t.typography.bodyMuted),
-        ],
-        SizedBox(height: sp.md),
-        OxTextField(
-          label: '记忆内容',
-          hint: '输入要长期保存的事实、偏好或要点',
-          controller: _body,
-          maxLines: 4,
-          errorText: _missingContent ? '请输入记忆内容。' : null,
-          onChanged: (text) {
-            if (_missingContent && text.trim().isNotEmpty) {
-              setState(() => _missingContent = false);
-            }
-          },
-        ),
-        SizedBox(height: sp.sm),
-        if (source == null)
-          Row(
-            children: [
-              Expanded(
-                child: OxTextField(label: '来源标注', controller: _source),
-              ),
-              if (opened != null &&
-                  widget.providers != null &&
-                  _conflict == null) ...[
-                SizedBox(width: sp.sm),
-                if (opened.sourceDeleted)
-                  const OxBadge(label: memorySourceDeletedLabel)
-                else
-                  OxButton(
-                    label: opened.recallPaused ? '恢复召回' : '暂停召回',
-                    size: OxButtonSize.compact,
-                    onPressed: () => _toggleRecall(opened),
-                  ),
-              ],
-            ],
-          )
-        else
-          Text('来源会话 · ${source.title}', style: t.typography.bodyMuted),
         if (_error != null) ...[
           SizedBox(height: sp.sm),
           Semantics(
@@ -493,10 +552,8 @@ class _MemoryEditorState extends State<_MemoryEditor> {
             ),
           ),
         ],
-        SizedBox(height: sp.md),
-        if (_conflict case final conflict?)
-          ..._conflictActions(conflict)
-        else
+        if (_conflict == null) ...[
+          SizedBox(height: sp.md),
           Row(
             children: [
               if (opened != null && source == null)
@@ -515,6 +572,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
               ),
             ],
           ),
+        ],
       ],
     );
   }

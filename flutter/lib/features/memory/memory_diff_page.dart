@@ -30,15 +30,20 @@ class MemoryDiffPage extends StatefulWidget {
   static Future<void> showRecord(
     BuildContext context,
     OxAppProviders providers,
-    OxMemoryRecord record,
-  ) async {
+    OxMemoryRecord record, {
+    String? libraryAgentId,
+  }) async {
     await OxSheet.show<void>(
       context,
       title: '记忆版本',
       child: ListenableBuilder(
         listenable: providers,
         builder: (context, _) {
-          final current = providers.currentAgentId == record.agentId
+          final scoped = libraryAgentId == record.agentId;
+          final ownsRecord = scoped
+              ? providers.activeAgentById(record.agentId) != null
+              : providers.currentAgentId == record.agentId;
+          final current = ownsRecord
               ? providers.memoryStore
                     .recordsForLink(
                       record.agentId,
@@ -49,7 +54,7 @@ class MemoryDiffPage extends StatefulWidget {
               : null;
           return current == null
               ? const Text('这条记忆当前不可用。')
-              : _MemoryVersions(providers: providers, record: current);
+              : _MemoryVersions(providers: providers, record: current, libraryScoped: scoped);
         },
       ),
     );
@@ -164,11 +169,12 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
 }
 
 class _MemoryVersions extends StatefulWidget {
-  _MemoryVersions({required this.providers, required this.record})
+  _MemoryVersions({required this.providers, required this.record, this.libraryScoped = false})
     : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
   final OxAppProviders providers;
   final OxMemoryRecord record;
+  final bool libraryScoped;
 
   @override
   State<_MemoryVersions> createState() => _MemoryVersionsState();
@@ -202,8 +208,8 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     if (!confirmed || !mounted || !identical(providers, widget.providers)) {
       return;
     }
-    if (providers.currentAgentId != opened.agentId) return;
-    if (!providers.canEditAgentMemory(opened.agentId, requireProfile: hadProfile)) {
+    if (!widget.libraryScoped && providers.currentAgentId != opened.agentId) return;
+    if (!providers.canEditAgentMemory(opened.agentId, requireProfile: hadProfile || widget.libraryScoped)) {
       setState(() => _error = '此 Agent 已不可用。');
       return;
     }

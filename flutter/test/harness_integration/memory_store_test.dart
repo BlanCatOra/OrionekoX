@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
@@ -15,6 +16,66 @@ import '../features/memory/memory_editor_finders.dart';
 
 void main() {
   group('记忆存储', () {
+    test('常驻预算超限按置信和时间退回 L2，原标识、分类与版本可恢复', () {
+      final folder = Directory.systemTemp.createTempSync('core-notes-');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final path = '${folder.path}/state.json';
+      final store = OxMemoryStore.withStateFile(path, () => {});
+      addTearDown(store.dispose);
+      final early = OxMemoryRecord(
+        id: 'weak',
+        agentId: 'a',
+        layer: OxMemoryLayer.l3,
+        content: '旧玄武岩登记',
+        section: OxMemorySection.current,
+        updatedAt: '2025-01-02',
+        javaSource: OxJavaMemorySource('a', 'memory.md', {
+          'id': 'weak', 'confidence': 0.35,
+        }),
+      );
+      store.upsert(early);
+      store.saveNote(early.copyWith(content: '玄武岩样本位于北柜'), replacing: early);
+      for (var i = 1; i < OxCoreMemory.maxEntries; i++) {
+        store.saveNote(OxMemoryRecord(
+          id: 'stable-$i',
+          agentId: 'a',
+          layer: OxMemoryLayer.l3,
+          content: '保留档案 $i',
+          updatedAt: '2025-01-01',
+        ));
+      }
+      const note = OxMemoryRecord(
+        id: 'direction',
+        agentId: 'a',
+        layer: OxMemoryLayer.l2,
+        content: '用北门进入档案室',
+        section: OxMemorySection.aboutUser,
+      );
+      store.saveNote(note, createOnly: true);
+      final moved = store.saveNote(
+        note.copyWith(layer: OxMemoryLayer.l3),
+        replacing: note,
+      );
+      expect(moved.saved.layer, OxMemoryLayer.l3);
+      expect(moved.movedToLongTerm.single.id, 'weak');
+      expect(moved.movedToLongTerm.single.version, 2);
+      expect(moved.movedToLongTerm.single.history.single.content, early.content);
+      expect(moved.movedToLongTerm.single.effectiveSection, OxMemorySection.current);
+      expect(store.search('a', '玄武岩').single.layer, 'L2');
+      final large = store.saveNote(note.copyWith(
+        id: 'large', layer: OxMemoryLayer.l3, content: '大' * 2100,
+      ));
+      expect(large.saved.layer, OxMemoryLayer.l2);
+      expect(large.movedToLongTerm.single.id, 'large');
+      final restored = OxMemoryStore.withStateFile(path, () => {});
+      addTearDown(restored.dispose);
+      final rows = restored.recordsOf('a');
+      expect(rows.where((row) => row.layer == OxMemoryLayer.l3), hasLength(20));
+      expect(rows.singleWhere((row) => row.id == 'direction').section, OxMemorySection.aboutUser);
+      expect(rows.singleWhere((row) => row.id == 'weak').sourceSession, early.sourceSession);
+      expect(rows.singleWhere((row) => row.id == 'large').content, '大' * 2100);
+    });
+
     test('写入与按 Agent 读取', () {
       final store = OxMemoryStore();
       addTearDown(store.dispose);
@@ -637,10 +698,10 @@ void main() {
       expect(store.search(original.agentId, 'orchard').single.layer, 'L2');
       expect(store.search(original.agentId, 'harbor').single.layer, 'L3');
 
-      await tester.tap(find.text('L1'));
+      await tester.tap(find.text('L2'));
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(other.search(original.agentId, 'ridge').single.layer, 'L1');
+      expect(other.search(original.agentId, 'ridge').single.layer, 'L2');
       expect(other.search(original.agentId, 'orchard'), isEmpty);
       expect(other.search(original.agentId, 'harbor').single.layer, 'L3');
     });

@@ -122,10 +122,10 @@ void main() {
     expect(find.text('预算内 1/20 条 · 约 3/2000 token'), findsOneWidget);
     await tester.tap(find.text('甲乙丙'));
     await tester.pumpAndSettle();
-    expect(find.text('可随此 Agent 的 API 对话发送。'), findsOneWidget);
+    expect(find.text('常驻核心 · 随此 Agent 的 API 对话发送'), findsOneWidget);
     await tester.tap(find.text('L2'));
     await tester.pumpAndSettle();
-    expect(find.text('可随此 Agent 的 API 对话发送。'), findsNothing);
+    expect(find.text('常驻核心 · 随此 Agent 的 API 对话发送'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

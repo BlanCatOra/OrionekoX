@@ -196,7 +196,9 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     if (!refresh()) return;
     OxMemoryRecord? locate(OxMemoryToolRef ref) => providers.memoryStore
         .recordsForLink(sources.agent, id: ref.id, layer: ref.layer)
-        .singleOrNull;
+        .singleOrNull ?? (ref.layer == 'L1'
+            ? providers.memorySessionSummary(sources.agent, ref.id)
+            : null);
     final ref = await OxSheet.show<OxMemoryToolRef>(
       context,
       title: '记忆来源',

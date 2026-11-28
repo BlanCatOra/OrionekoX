@@ -369,6 +369,20 @@ void main() {
         seedInitialDemo: false,
       );
       addTearDown(chat.dispose);
+      OxMemoryRecord? summary;
+      if (protocol == 'openai') {
+        chat.createSession('往期目录', agentId: id);
+        chat.messages.addAll([
+          for (var i = 0; i < 4; i++)
+            OxChatMessage(
+              id: 'archive-line-$i',
+              isUser: i.isEven,
+              text: i == 0 ? 'atlas 保管清单在蓝色夹册。' : '已记录 $i。',
+            ),
+        ]);
+        expect(chat.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+        summary = app.memorySessionSummaries(id).single;
+      }
       chat.createSession('馆藏', agentId: id);
       await _send(chat, 'atlas');
       final receipt = chat.messages.last.firstCoreMemory!;
@@ -405,6 +419,26 @@ void main() {
       }
       expect(frames.last, (role: 'user', text: 'atlas'));
       expect('获准的常驻偏好。'.allMatches(first), hasLength(1));
+      if (summary != null) {
+        expect(first, contains('atlas 保管清单在蓝色夹册。'));
+        final row = chat.inspectFirstRecallMemory(chat.messages.last)!
+            .singleWhere((row) => row.source.id == summary!.id);
+        expect(row.source.layer, OxMemoryLayer.l1);
+        expect(row.current?.sourceSession, summary.sourceSession);
+        final result = await app.toolExecutor.execute(
+          callId: 'search-previous-summary',
+          toolName: 'memory_search',
+          arguments: {'query': '蓝色夹册'},
+          context: (agentId: id, sessionId: chat.activeSessionId),
+        );
+        expect(result.ok, isTrue);
+        expect(result.memorySources?.records.single.id, summary.id);
+        chat.deleteSession(summary.sourceSession);
+        expect(app.memorySessionSummary(id, summary.id), isNull);
+        final after = chat.inspectFirstRecallMemory(chat.messages.last)!
+            .singleWhere((row) => row.source.id == summary!.id);
+        expect(after.current, isNull);
+      }
       final advanced = const OxPromptProfiles()
           .importText(
             jsonEncode({

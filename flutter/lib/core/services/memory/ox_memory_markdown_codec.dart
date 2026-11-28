@@ -60,6 +60,9 @@ abstract final class OxMemoryMarkdownCodec {
         output.writeln('- Updated: ${_encodeField(record.updatedAt)}');
       }
       if (record.recallPaused) output.writeln('- Recall: paused');
+      if (record.section case final section?) {
+        output.writeln('- Section: ${section.key}');
+      }
       if (record.javaSource != null) {
         output.writeln('- Java: ${jsonEncode(record.javaSource!.toJson())}');
       }
@@ -161,6 +164,7 @@ abstract final class OxMemoryMarkdownCodec {
     var sourceTurnId = '';
     var updatedAt = '';
     var recallPaused = false;
+    OxMemorySection? section;
     List<OxMemoryVersion> history = const [];
     OxJavaMemorySource? javaSource;
     var layer = OxMemoryLayer.l1;
@@ -178,6 +182,7 @@ abstract final class OxMemoryMarkdownCodec {
           agentId: recordAgent!,
           updatedAt: updatedAt,
           recallPaused: recallPaused,
+          section: section,
           history: history,
           javaSource: javaSource,
         ),
@@ -223,6 +228,7 @@ abstract final class OxMemoryMarkdownCodec {
         sourceTurnId = '';
         updatedAt = '';
         recallPaused = false;
+        section = null;
         history = const [];
         javaSource = null;
         layer = OxMemoryLayer.l1;
@@ -258,6 +264,8 @@ abstract final class OxMemoryMarkdownCodec {
               _ => throw const FormatException('记忆召回状态无效。'),
             };
           }
+        case 'Section':
+          if (versioned) section = OxMemorySection.read(value);
         case 'Java':
           if (versioned) {
             javaSource = OxJavaMemorySource.decode(jsonDecode(rawValue));

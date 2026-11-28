@@ -1183,6 +1183,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (initial.isNotEmpty) _persistSafely();
     }
     _syncSelectionToAppProviders(restoring: true);
+    _appProviders?.bindChatMemory(this, (agent) =>
+        memoryConversationRecords(agent, includeOriginals: false));
     _appProviders?.addListener(_checkPetAgents);
     if (resumeHarness) _resumeSavedHarnessTurn();
   }
@@ -1994,6 +1996,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       providers,
       receipt.owner,
       receipt.sources,
+      includeSessionSummaries: identical(receipt, reply.firstRecallMemory),
       unavailable: (record) =>
           OxCoreMemory.hasSource(record, memorySourceAvailable)
           ? null
@@ -2052,10 +2055,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     List<OxCoreMemorySource> sources, {
     required String? Function(OxMemoryRecord) unavailable,
     bool showPausedBody = true,
+    bool includeSessionSummaries = false,
   }) {
     final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
     try {
       records = {
+        if (includeSessionSummaries)
+          for (final r in providers.memorySessionSummaries(owner)) (r.layer, r.id): r,
         for (final r in providers.memoryStore.readCurrentRecords(owner))
           if (r.agentId == owner) (r.layer, r.id): r,
       };
@@ -2124,7 +2130,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
     try {
       records = {
-        for (final record in providers.memoryStore.recordsForSharing(owner))
+        if (selected.any((row) => row.layer == OxMemoryLayer.l1))
+          for (final row in providers.memorySessionSummaries(owner)) (row.layer, row.id): row,
+        for (final record in providers.memoryStore.readCurrentRecords(owner))
           (record.layer, record.id): record,
       };
     } on OxMemoryStorageException {
@@ -2132,7 +2140,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     for (final original in selected) {
       final current = records[(original.layer, original.id)];
-      if (current == null ||
+      if (current == null || !current.canRecall ||
           current.version != original.version ||
           current.content != original.content ||
           current.sourceSession != original.sourceSession ||
@@ -2145,19 +2153,18 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   bool memorySourceAvailable(OxMemoryRecord record) {
-    if (record.sourceSession.isEmpty && record.sourceTurnId.isNotEmpty) {
-      return sessions.where((session) =>
-          session.agentId == record.agentId &&
-          messagesOf(session.id).any((row) => row.id == record.sourceTurnId),
-      ).take(2).length == 1;
+    if (record.sourceTurnId.isNotEmpty) {
+      return locateMessageForReading(
+        agentId: record.agentId,
+        sessionId: record.sourceSession,
+        messageId: record.sourceTurnId,
+      ) != null;
     }
     final session = sessions.where((s) => s.id == record.sourceSession).firstOrNull;
     if (session == null) {
-      return record.sourceTurnId.isEmpty && !record.sourceSession.startsWith('s_');
+      return !record.sourceSession.startsWith('s_');
     }
-    return session.agentId == record.agentId &&
-        (record.sourceTurnId.isEmpty ||
-            messagesOf(session.id).any((row) => row.id == record.sourceTurnId));
+    return session.agentId == record.agentId;
   }
 
   OxChatSessionMeta get activeSession => sessions.firstWhere(
@@ -2502,8 +2509,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (session.agentId == origin.agentId &&
           (scope == OxHarnessMemoryScope.agent || session.id == origin.id))
         session.id: {
-          for (final row in messagesOf(session.id))
+          for (final row in messagesOf(session.id)) ...[
             if (row.isUser) row.id,
+            if (row._localCompaction case final archive?
+                when archive.agentId == session.agentId && archive.sessionId == session.id)
+              for (final message in archive.messages)
+                if (message case {'isUser': true, 'id': String id}) id,
+          ],
         },
   };
 
@@ -3027,6 +3039,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         agent,
         model: model,
         recallQuery: trimmed,
+        recallSessionId: session.id,
         characterBookConversation: _bookConversation(
           agent,
           session,
@@ -6654,6 +6667,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeOperitRun?.cancel();
     _nativeHistoryCall?.cancel();
     _disposed = true;
+    _appProviders?.unbindChatMemory(this);
     for (final item in _finishedWatches.values) {
       item.timer.cancel();
     }

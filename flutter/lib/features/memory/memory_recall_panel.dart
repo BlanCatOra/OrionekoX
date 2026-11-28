@@ -24,6 +24,8 @@ class MemoryRecallPanel extends StatelessWidget {
     this.chatTitles,
     this.onOpenMatch,
     this.onOpenSource,
+    this.onSearch,
+    this.openConversationHit,
   });
 
   final OxMemoryStore? store;
@@ -34,6 +36,8 @@ class MemoryRecallPanel extends StatelessWidget {
   final OxMemoryChatTitles? chatTitles;
   final MemoryRecallOpenMatch? onOpenMatch;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
+  final ValueChanged<String>? onSearch;
+  final bool Function(OxMemoryFtsHit hit, String query)? openConversationHit;
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +48,7 @@ class MemoryRecallPanel extends StatelessWidget {
     final titles = hits.isEmpty
         ? const <String, String>{}
         : chatTitles?.call(agent) ?? const <String, String>{};
-    final canOpen = onOpenMatch != null || onOpenSource != null;
+    final canOpen = onOpenMatch != null || onOpenSource != null || openConversationHit != null;
 
     if (hits.isNotEmpty && recall.returnOffset > 0) {
       final offset = recall.returnOffset;
@@ -62,7 +66,12 @@ class MemoryRecallPanel extends StatelessWidget {
 
     void search() {
       if (store != null && input.text.trim().isNotEmpty && !recall.loading) {
-        recall.search(store, agent, model, input.text);
+        final search = onSearch;
+        if (search != null) {
+          search(input.text);
+        } else {
+          recall.search(store, agent, model, input.text);
+        }
       }
     }
 
@@ -71,7 +80,9 @@ class MemoryRecallPanel extends StatelessWidget {
       try {
         final record = store?.resolveRecallHit(agent, hit);
         if (record == null) {
-          OxToast.show(context, '当前无法打开这条记忆。');
+          if (openConversationHit?.call(hit, query) != true) {
+            OxToast.show(context, '当前无法打开这条记忆。');
+          }
         } else if (onOpenMatch case final callback?) {
           callback(
             record,

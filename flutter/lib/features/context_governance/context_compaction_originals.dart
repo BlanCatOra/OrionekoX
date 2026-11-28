@@ -3,6 +3,26 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
+Future<void> showCompactionOriginals(
+  BuildContext context,
+  OxChatRuntimeController runtime,
+  OxChatSessionMeta session,
+  OxChatMessage summary, {
+  bool allowRestore = false,
+}) => OxSheet.show<void>(
+  context,
+  title: '压缩前原文',
+  bodyHandlesScroll: true,
+  child: _OriginalsSheet(
+    runtime: runtime,
+    sessionId: session.id,
+    agentId: session.agentId,
+    summary: summary,
+    count: summary.localOriginalCount,
+    allowRestore: allowRestore,
+  ),
+);
+
 class OxCompactionOriginalsTile extends StatelessWidget {
   const OxCompactionOriginalsTile({
     super.key,
@@ -28,21 +48,10 @@ class OxCompactionOriginalsTile extends StatelessWidget {
           showChevron: count > 0,
           onTap: count == 0
               ? null
-              : () {
-                  final session = runtime.activeSession;
-                  OxSheet.show<void>(
-                    context,
-                    title: '压缩前原文',
-                    bodyHandlesScroll: true,
-                    child: _OriginalsSheet(
-                      runtime: runtime,
-                      sessionId: session.id,
-                      agentId: session.agentId,
-                      summary: summary,
-                      count: count,
-                    ),
-                  );
-                },
+              : () => showCompactionOriginals(
+                  context, runtime, runtime.activeSession, summary,
+                  allowRestore: true,
+                ),
         ),
       ),
     );
@@ -56,12 +65,14 @@ class _OriginalsSheet extends StatefulWidget {
     required this.agentId,
     required this.summary,
     required this.count,
+    required this.allowRestore,
   });
 
   final OxChatRuntimeController runtime;
   final String sessionId, agentId;
   final OxChatMessage summary;
   final int count;
+  final bool allowRestore;
 
   @override
   State<_OriginalsSheet> createState() => _OriginalsSheetState();
@@ -95,18 +106,19 @@ class _OriginalsSheetState extends State<_OriginalsSheet> {
     return AnimatedBuilder(
       animation: widget.runtime,
       builder: (context, _) {
-        final row = !widget.runtime.messages.contains(widget.summary)
+        final row = widget.allowRestore && !widget.runtime.messages.contains(widget.summary)
             ? null
             : widget.runtime.localOriginalAt(
                 sessionId: widget.sessionId,
                 agentId: widget.agentId,
                 summaryId: widget.summary.id,
                 index: _index,
+                requireActiveSession: widget.allowRestore,
               );
         if (row == null) {
           return const Align(
             alignment: Alignment.topLeft,
-            child: Text('这份原文已不可用，请返回当前会话重新查看。'),
+            child: Text('此归档已更新，请重新打开摘要。'),
           );
         }
         final author =
@@ -170,17 +182,19 @@ class _OriginalsSheetState extends State<_OriginalsSheet> {
                 ),
               ],
             ),
-            SizedBox(height: theme.spacing.sm),
-            Text(
-              _error ?? '恢复后，原文会替换这份摘要。后续消息和草稿会保留。',
-              style: theme.typography.bodyMuted,
-            ),
-            SizedBox(height: theme.spacing.xs),
-            OxButton(
-              label: '恢复 ${widget.count} 条原文',
-              expanded: true,
-              onPressed: _restore,
-            ),
+            if (widget.allowRestore) ...[
+              SizedBox(height: theme.spacing.sm),
+              Text(
+                _error ?? '恢复后，原文会替换这份摘要。后续消息和草稿会保留。',
+                style: theme.typography.bodyMuted,
+              ),
+              SizedBox(height: theme.spacing.xs),
+              OxButton(
+                label: '恢复 ${widget.count} 条原文',
+                expanded: true,
+                onPressed: _restore,
+              ),
+            ],
           ],
         );
       },

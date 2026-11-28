@@ -200,8 +200,8 @@ void main() {
     expect(find.text(coreTitle), findsNothing);
     await expand(tester, recallTitle);
     expect(find.text(sentExcerpt), findsOneWidget);
-    expect(find.text('L1 · 短期事实'), findsNWidgets(2));
-    expect(find.text('L2 · 稳定偏好'), findsOneWidget);
+    expect(find.text('L1 · 会话摘要'), findsNWidgets(2));
+    expect(find.text('L2 · 结构化记忆'), findsOneWidget);
     expect(find.text(fact.content), findsOneWidget);
     expect(tester.takeException(), isNull);
 

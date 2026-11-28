@@ -7,10 +7,14 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'memory_recall_panel.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/context_governance/context_compaction_originals.dart';
 import 'package:orionekox/features/memory/memory_dreaming_panel.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
@@ -28,6 +32,9 @@ class MemoryWorkbenchPage extends StatefulWidget {
     super.key,
     this.onJumpToSession,
     this.providers,
+    this.runtime,
+    this.libraryAgentId,
+    this.onAgentSelected,
     this.onOpenSource,
     this.onOpenMatch,
     this.initialQuery = '',
@@ -43,6 +50,8 @@ class MemoryWorkbenchPage extends StatefulWidget {
   });
 
   final OxMemoryChatTitles? chatTitles;
+  final String? libraryAgentId;
+  final ValueChanged<String>? onAgentSelected;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final MemoryRecallOpenMatch? onOpenMatch;
   final OxMemoryLibraryView? initialLibraryView;
@@ -57,6 +66,7 @@ class MemoryWorkbenchPage extends StatefulWidget {
 
   final void Function(String sessionId)? onJumpToSession;
   final OxAppProviders? providers;
+  final OxChatRuntimeController? runtime;
 
   @override
   State<MemoryWorkbenchPage> createState() => _MemoryWorkbenchPageState();
@@ -101,6 +111,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   String _layerFilter = 'all';
   static const _libraryPage = 30;
   int _libraryLimit = _libraryPage;
+  int _conversationRevision = 0;
+  ({String agent, int revision, List<OxMemoryRecord> records})? _conversationLibrary;
   final _libraryCtrl = TextEditingController();
   String _fallbackEmbeddingModel = OxLocalLsa.model;
   String get _model =>
@@ -129,6 +141,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       _libraryLimit = saved.limit;
     }
     widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onConversationChanged);
     if (widget.initialQuery.isNotEmpty) {
       _tab = _MemoryViewTab.recall;
       _recallCtrl.text = widget.initialQuery;
@@ -140,9 +153,17 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   @override
   void didUpdateWidget(covariant MemoryWorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.providers, widget.providers)) return;
-    oldWidget.providers?.removeListener(_onChanged);
-    widget.providers?.addListener(_onChanged);
+    if (!identical(oldWidget.runtime, widget.runtime)) {
+      oldWidget.runtime?.removeListener(_onConversationChanged);
+      widget.runtime?.addListener(_onConversationChanged);
+      _conversationRevision++;
+    }
+    final providersChanged = !identical(oldWidget.providers, widget.providers);
+    if (providersChanged) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.addListener(_onChanged);
+    }
+    if (!providersChanged && _shownAgentId == _agentId) return;
     _resetRecall();
     if (_tab == _MemoryViewTab.embedding) _refreshBgeState();
   }
@@ -150,6 +171,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onConversationChanged);
     _recall.dispose();
     _rebuildJob?.cancel();
     _recallCtrl.dispose();
@@ -168,6 +190,14 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     }
   }
 
+  void _onConversationChanged() {
+    if (!mounted) return;
+    final phase = widget.runtime?.phase;
+    if (phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) return;
+    _conversationRevision++;
+    if (_tab == _MemoryViewTab.library) setState(() {});
+  }
+
   void _resetRecall() {
     _rebuildJob?.cancel();
     _rebuildJob = null;
@@ -183,7 +213,39 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }
 
   OxMemoryStore? get _store => widget.providers?.memoryStore;
-  String get _agentId => widget.providers?.currentAgentId ?? 'ox';
+  String get _agentId {
+    final providers = widget.providers;
+    final scoped = widget.libraryAgentId;
+    if (scoped != null && providers?.activeAgentById(scoped) != null) return scoped;
+    return providers?.currentAgentId ?? 'ox';
+  }
+
+  Future<void> _chooseAgent(OxAppProviders providers) async {
+    final choice = await OxSheet.show<String>(
+      context,
+      title: '选择记忆库',
+      bodyHandlesScroll: true,
+      child: ListenableBuilder(
+        listenable: providers,
+        builder: (context, _) => ListView(
+          shrinkWrap: true,
+          children: [
+            for (final agent in providers.agents)
+              OxListTile(
+                title: agent.name,
+                selected: agent.id == _agentId,
+                trailing: agent.id == _agentId ? const Icon(Icons.check_rounded) : null,
+                onTap: () => Navigator.of(context).pop(agent.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && identical(widget.providers, providers) && choice != null &&
+        providers.activeAgentById(choice) != null) {
+      widget.onAgentSelected?.call(choice);
+    }
+  }
 
   List<OxMemoryRecord> get _allRecords {
     final store = _store;
@@ -195,8 +257,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     return switch (_layerFilter) {
       'l0' => all.where((r) => r.layer == OxMemoryLayer.l0).toList(),
       'l1' => all.where((r) => r.layer == OxMemoryLayer.l1).toList(),
-      'l2' => all.where((r) => r.layer == OxMemoryLayer.l2).toList(),
-      'l3' => all.where((r) => r.layer == OxMemoryLayer.l3).toList(),
+      'l2' => OxMemoryRecord.newestFirst(all.where((r) => r.layer == OxMemoryLayer.l2)),
+      'l3' => OxMemoryRecord.newestFirst(all.where((r) => r.layer == OxMemoryLayer.l3)),
       _ => all,
     };
   }
@@ -219,13 +281,57 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     ));
   }
 
-  String _layerLabel(OxMemoryLayer layer) {
-    return switch (layer) {
-      OxMemoryLayer.l0 => 'L0 · 即时上下文',
-      OxMemoryLayer.l1 => 'L1 · 会话短期',
-      OxMemoryLayer.l2 => 'L2 · 跨会话长期',
-      OxMemoryLayer.l3 => 'L3 · 偏好与规则',
-    };
+  String _layerLabel(OxMemoryLayer layer) => '${layer.key} · ${layer.label}';
+
+  void _readConversationRecord(OxMemoryRecord record, String query) {
+    final runtime = widget.runtime;
+    if (runtime == null) return;
+    _rememberLibrary();
+    OxSheet.show<void>(
+      context,
+      title: record.layer == OxMemoryLayer.l0 ? '对话原文' : '会话摘要',
+      bodyHandlesScroll: true,
+      child: ListenableBuilder(
+        listenable: runtime,
+        builder: (context, _) {
+          final source = runtime.locateMessageForReading(
+            agentId: record.agentId,
+            sessionId: record.sourceSession,
+            messageId: record.sourceTurnId,
+          );
+          final t = OxThemeScope.of(context);
+          if (source == null || record.agentId != _agentId) {
+            return Text('此条来源已变化。', style: t.typography.bodyMuted);
+          }
+          final message = source.message;
+          final hasOriginals = record.layer == OxMemoryLayer.l1 && message.localOriginalCount > 0;
+          final canJump = !source.archived && widget.onOpenChat != null &&
+              record.agentId == widget.providers?.currentAgentId;
+          return OxExcerptReader(
+            text: message.text.isEmpty ? message.rawMarkdown : message.text,
+            searchLabel: '查找正文',
+            initialQuery: query,
+            style: t.typography.body,
+            footer: OxListTile(
+              title: source.session.title,
+              subtitle: hasOriginals
+                  ? '${message.localOriginalCount} 条压缩前原文'
+                  : source.archived ? '压缩前原文' : null,
+              showChevron: hasOriginals || canJump,
+              onTap: hasOriginals
+                  ? () => showCompactionOriginals(context, runtime, source.session, message)
+                  : !canJump
+                    ? null
+                    : () {
+                        Navigator.of(context).pop();
+                        widget.onOpenChat!(record.agentId, source.session.id, message.id);
+                      },
+              showDivider: false,
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _openAddMemorySheet({OxMemoryRecord? existing}) async {
@@ -250,8 +356,21 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     );
   }
 
-  Future<void> _runRecall(String q) =>
-      _recall.search(_store, _agentId, _model, q);
+  List<OxMemoryRecord> get _sessionSummaries => widget.runtime?.memoryConversationRecords(
+    _agentId, includeOriginals: false,
+  ) ?? const [];
+
+  Future<void> _runRecall(String q) => _recall.search(
+    _store, _agentId, _model, q, sessionSummaries: _sessionSummaries,
+  );
+
+  bool _openConversationHit(OxMemoryFtsHit hit, String query) {
+    if (hit.layer != OxMemoryLayer.l1.key) return false;
+    final summary = _sessionSummaries.where((record) => record.id == hit.id).singleOrNull;
+    if (summary == null) return false;
+    _readConversationRecord(summary, query);
+    return true;
+  }
 
   Future<void> _rebuildIndex() async {
     final store = _store;
@@ -278,6 +397,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         model: model,
         rebuild: true,
         job: job,
+        sessionSummaries: _sessionSummaries,
       );
       if (mounted && current()) {
         setState(
@@ -307,6 +427,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final storageError = _store?.storageError;
+    final providers = widget.providers;
 
     return OxPageScaffold(
       title: '记忆系统',
@@ -329,6 +450,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         ],
       ),
       children: [
+        if (widget.onAgentSelected != null && providers != null &&
+            providers.agents.length > 1) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OxButton(
+              label: providers.activeAgentById(_agentId)?.name ?? _agentId,
+              icon: Icons.unfold_more_rounded,
+              size: OxButtonSize.compact,
+              tone: OxButtonTone.secondary,
+              onPressed: () => _chooseAgent(providers),
+            ),
+          ),
+          SizedBox(height: sp.sm),
+        ],
         if (storageError != null) ...[
           OxCard(child: Text(storageError, style: t.typography.bodyMuted)),
           SizedBox(height: sp.md),
@@ -357,6 +492,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               store: _store, agent: _agentId, model: _model,
               recall: _recall, input: _recallCtrl, chatTitles: widget.chatTitles,
               onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
+              onSearch: _runRecall,
+              openConversationHit: widget.runtime == null ? null : _openConversationHit,
             ),
             _MemoryViewTab.embedding => _buildEmbeddingTab(t),
             _MemoryViewTab.dreaming =>
@@ -366,8 +503,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       key: ValueKey(_agentId),
                       providers: widget.providers!,
                       agent: _agentId,
+                      libraryScoped: widget.libraryAgentId != null,
                       chatSource: widget.dreamingChatSource,
-                      onOpenChat: widget.onOpenChat,
+                      onOpenChat: _agentId == providers?.currentAgentId ? widget.onOpenChat : null,
                       onOpenSource: widget.onOpenSource,
                     ),
           },
@@ -379,7 +517,22 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Widget _buildLibraryTab(OxThemeTokens t) {
     final sp = t.spacing;
     final titles = widget.chatTitles?.call(_agentId) ?? const <String, String>{};
-    final all = _allRecords;
+    final owner = _agentId;
+    var projected = _conversationLibrary;
+    if (projected == null || projected.agent != owner || projected.revision != _conversationRevision) {
+      projected = (
+        agent: owner,
+        revision: _conversationRevision,
+        records: widget.runtime?.memoryConversationRecords(owner) ?? const [],
+      );
+      _conversationLibrary = projected;
+    }
+    final conversationRecords = projected.records;
+    final fromConversation = Set<OxMemoryRecord>.identity()..addAll(conversationRecords);
+    final all = <OxMemoryRecord>[
+      ..._allRecords,
+      ...conversationRecords,
+    ];
     final records = _filteredRecords(all);
     final l0Count = all.where((r) => r.layer == OxMemoryLayer.l0).length;
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
@@ -429,6 +582,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           },
         ),
         SizedBox(height: sp.md),
+        if (_layerFilter != 'all') ...[
+          Text(
+            _layerLabel(OxMemoryLayer.fromKey(_layerFilter.toUpperCase())),
+            style: t.typography.sectionTitle,
+          ),
+          SizedBox(height: sp.xs),
+        ],
         if (core != null) ...[
           Text(
             '预算内 ${core.entries.length}/${OxCoreMemory.maxEntries} 条 · '
@@ -441,15 +601,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
           key: ValueKey(_agentId),
           records: records,
           titles: titles,
-          revision: _store?.revision ?? 0,
+          revision: Object.hash(_store?.revision, _conversationRevision),
           query: _libraryCtrl.text.trim(),
           layer: _layerFilter,
           limit: _libraryLimit,
           layerLabel: _layerLabel,
-          onEdit: (record) => _openAddMemorySheet(existing: record),
-          onSource: widget.onOpenSource == null && widget.onOpenLibraryMatch == null
+          onEdit: (record) => fromConversation.contains(record)
+              ? _readConversationRecord(record, _libraryCtrl.text.trim())
+              : _openAddMemorySheet(existing: record),
+          onSource: conversationRecords.isEmpty &&
+                  widget.onOpenSource == null && widget.onOpenLibraryMatch == null
               ? null
-              : _openLibrarySource,
+              : (record, query) => fromConversation.contains(record)
+                  ? _readConversationRecord(record, query)
+                  : _openLibrarySource(record, query),
           onShowMore: () {
             setState(() => _libraryLimit += _libraryPage);
             _rememberLibrary();
@@ -483,7 +648,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   Widget _buildEmbeddingTab(OxThemeTokens t) {
     final sp = t.spacing;
     final selectedModel = _model;
-    final count = _allRecords.length;
+    final count = _allRecords.length + _sessionSummaries.length;
     final last = _indexStatus;
     final indexStatus =
         last != null &&

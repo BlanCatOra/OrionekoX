@@ -196,20 +196,23 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
   ) {
     final source = _source(record, widget.titles);
     final open = widget.onSource;
+    final details = [
+      if (widget.layer == 'all') widget.layerLabel(record.layer),
+      if (record.isLongTerm && record.effectiveSection != OxMemorySection.general)
+        record.effectiveSection.label,
+      if (record.sourceDeleted)
+        memorySourceDeletedLabel
+      else if (record.recallPaused)
+        memoryRecallPausedLabel,
+      if (source.isNotEmpty) source,
+      if (record.updatedAt.isNotEmpty)
+        memoryDateLabel(context, record.updatedAt),
+    ].join(' · ');
     return OxListTile(
       key: ValueKey((record.layer, record.id)),
       title: hit?.excerpt ?? OxSearchText.snippet(record.content),
       matchQuery: hit == null ? '' : widget.query,
-      subtitle: [
-        widget.layerLabel(record.layer),
-        if (record.sourceDeleted)
-          memorySourceDeletedLabel
-        else if (record.recallPaused)
-          memoryRecallPausedLabel,
-        if (source.isNotEmpty) source,
-        if (record.updatedAt.isNotEmpty)
-          memoryDateLabel(context, record.updatedAt),
-      ].join(' · '),
+      subtitle: details.isEmpty ? null : details,
       showDivider: divider,
       showChevron: open == null,
       trailing: open == null

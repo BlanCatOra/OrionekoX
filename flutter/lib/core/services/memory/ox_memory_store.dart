@@ -6,6 +6,7 @@ import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../backup/ox_java_memory_import.dart';
+import 'ox_core_memory.dart';
 import 'ox_memory_dreaming.dart';
 import 'ox_dreaming_background.dart';
 import 'ox_dreaming_stages.dart';
@@ -41,6 +42,11 @@ class OxMemoryDeletionPlan {
   final List<OxMemoryRecord> related;
 }
 
+typedef OxMemorySaveResult = ({
+  OxMemoryRecord saved,
+  List<OxMemoryRecord> movedToLongTerm,
+});
+
 /// 应用私有 Markdown 存放正文，SQLite 索引可从正文重建。
 class OxMemoryStore {
   OxMemoryStore({OxMemoryFtsService? fts}) : this._(fts);
@@ -71,6 +77,7 @@ class OxMemoryStore {
     'agentId',
     'updatedAt',
     'recallPaused',
+    'section',
     'history',
     'javaSource',
   };
@@ -194,6 +201,29 @@ class OxMemoryStore {
     bool createOnly = false,
   }) {
     if (record.id.isEmpty || record.content.trim().isEmpty) return;
+    _writeRecord(record, replacing: replacing, createOnly: createOnly);
+  }
+
+  /// 保存同一条笔记并应用常驻层预算。被撤出的笔记回到 L2。
+  OxMemorySaveResult saveNote(
+    OxMemoryRecord record, {
+    OxMemoryRecord? replacing,
+    bool createOnly = false,
+  }) {
+    if (record.id.isEmpty || record.content.trim().isEmpty) {
+      throw const OxMemoryStorageException('请填写记忆内容。');
+    }
+    return _writeRecord(
+      record, replacing: replacing, createOnly: createOnly, applyCoreBudget: true,
+    );
+  }
+
+  OxMemorySaveResult _writeRecord(
+    OxMemoryRecord record, {
+    required OxMemoryRecord? replacing,
+    required bool createOnly,
+    bool applyCoreBudget = false,
+  }) {
     _beforeWrite();
     final records = List<OxMemoryRecord>.of(
       _byAgent[record.agentId] ?? const [],
@@ -220,6 +250,7 @@ class OxMemoryStore {
           (previous.isLongTerm || record.isLongTerm);
       record = record.copyWith(
         javaSource: previous.javaSource,
+        section: record.section ?? previous.section,
         recallPaused: previous.recallPaused,
         history: [
           ...previous.history,
@@ -230,14 +261,66 @@ class OxMemoryStore {
     } else {
       records.add(record.copyWith(history: const []));
     }
+    final position = index >= 0 ? index : records.length - 1;
+    final movedToLongTerm = applyCoreBudget && record.layer == OxMemoryLayer.l3
+        ? _fitCoreBudget(records, position)
+        : const <OxMemoryRecord>[];
+    final saved = records[position];
     _setAgentRecords(
       record.agentId,
       records,
       opened: replacing,
-      updateIndex: moving
+      updateIndex: moving || movedToLongTerm.isNotEmpty
           ? () => _fts.replaceAgentRecords(record.agentId, records)
-          : () => _indexRecord(record),
+          : () => _indexRecord(saved),
     );
+    return (saved: saved, movedToLongTerm: movedToLongTerm);
+  }
+
+  static List<OxMemoryRecord> _fitCoreBudget(
+    List<OxMemoryRecord> records,
+    int updated,
+  ) {
+    final core = <(int, int)>[
+      for (final (index, row) in records.indexed)
+        if (row.layer == OxMemoryLayer.l3 && !row.sourceDeleted)
+          (index, OxCoreMemory.estimateTokens(row.content.trim())),
+    ];
+    var count = core.length;
+    var tokens = core.fold<int>(0, (total, row) => total + row.$2);
+    final updatedTokens = OxCoreMemory.estimateTokens(records[updated].content.trim());
+    int priority(int index) =>
+        index == updated ? (updatedTokens > OxCoreMemory.maxTokens ? -1 : 1) : 0;
+    core.sort((first, second) {
+      final protect = priority(first.$1).compareTo(priority(second.$1));
+      if (protect != 0) return protect;
+      final a = records[first.$1], b = records[second.$1];
+      final confidence = a.promotionConfidence.compareTo(b.promotionConfidence);
+      if (confidence != 0) return confidence;
+      final byDate = a.updatedAt.compareTo(b.updatedAt);
+      return byDate != 0 ? byDate : first.$1.compareTo(second.$1);
+    });
+    final demoted = <OxMemoryRecord>[];
+    final longTermIds = {
+      for (final row in records)
+        if (row.layer == OxMemoryLayer.l2) row.id,
+    };
+    for (final (index, cost) in core) {
+      if (count <= OxCoreMemory.maxEntries && tokens <= OxCoreMemory.maxTokens) {
+        break;
+      }
+      final note = records[index];
+      if (!longTermIds.add(note.id)) continue;
+      final longTerm = note.copyWith(layer: OxMemoryLayer.l2);
+      records[index] = longTerm;
+      demoted.add(longTerm);
+      count--;
+      tokens -= cost;
+    }
+    if (count > OxCoreMemory.maxEntries || tokens > OxCoreMemory.maxTokens) {
+      throw const OxMemoryStorageException('常驻层预算已满。请先核对已有条目。');
+    }
+    return List.unmodifiable(demoted);
   }
 
   OxMemoryRecord setRecallPaused(
@@ -270,7 +353,7 @@ class OxMemoryStore {
     if (chosen == null || !opened.isLongTerm) {
       throw const OxMemoryStorageException('该历史版本当前不可恢复。');
     }
-    upsert(
+    saveNote(
       opened.copyWith(
         content: chosen.content,
         updatedAt: chosen.content == opened.content
@@ -422,6 +505,7 @@ class OxMemoryStore {
       first.sourceTurnId == second.sourceTurnId &&
       first.updatedAt == second.updatedAt &&
       first.recallPaused == second.recallPaused &&
+      first.section == second.section &&
       first.version == second.version &&
       (first.javaSource == null
           ? second.javaSource == null
@@ -676,6 +760,7 @@ class OxMemoryStore {
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
     Map<(String, String), String>? recordDigests,
+    Iterable<OxMemoryRecord> sessionSummaries = const [],
   }) async {
     final path = _source?.path;
     // 尚未打开的 Markdown 也由后台读取。只有旧 JSON 需要沿用迁移入口。
@@ -696,6 +781,7 @@ class OxMemoryStore {
         path: path,
         expectFile: _sourceText != null || _expectsMarkdown,
         fallback: _byAgent[agentId] ?? const [],
+        sessionSummaries: sessionSummaries,
         rebuild: rebuild,
         literalFallback: literalFallback,
         purpose: purpose,

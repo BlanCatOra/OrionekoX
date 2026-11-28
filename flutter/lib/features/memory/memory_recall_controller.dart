@@ -37,8 +37,9 @@ class MemoryRecallController extends ChangeNotifier {
     OxMemoryStore? store,
     String agent,
     String model,
-    String text,
-  ) async {
+    String text, {
+    Iterable<OxMemoryRecord> sessionSummaries = const [],
+  }) async {
     _job?.cancel();
     query = text.trim();
     _model = model;
@@ -52,6 +53,7 @@ class MemoryRecallController extends ChangeNotifier {
     try {
       final response = await store.recall(
         agent, query, model: model, literalFallback: true, job: job,
+        sessionSummaries: sessionSummaries,
       );
       if (_job != job) return;
       result = response;

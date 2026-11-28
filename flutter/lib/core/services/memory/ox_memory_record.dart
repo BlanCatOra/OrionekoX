@@ -4,12 +4,12 @@ import 'dart:convert';
 ///
 /// 与原生 `OxMemoryLayers` 一致的四层：
 /// L0 是原始对话来源（只追加，不被派生记忆覆盖）；
-/// L1 是短期事实，L2 是稳定偏好，L3 是长期画像。
+/// L1 是会话摘要，L2 是结构化记忆，L3 是常驻核心。
 enum OxMemoryLayer {
   l0('L0', '原始对话'),
-  l1('L1', '短期事实'),
-  l2('L2', '稳定偏好'),
-  l3('L3', '长期画像');
+  l1('L1', '会话摘要'),
+  l2('L2', '结构化记忆'),
+  l3('L3', '常驻核心');
 
   const OxMemoryLayer(this.key, this.label);
 
@@ -22,6 +22,21 @@ enum OxMemoryLayer {
     }
     return OxMemoryLayer.l1;
   }
+}
+
+enum OxMemorySection {
+  general('GENERAL', '通用事实'),
+  aboutUser('ABOUT_USER', '关于用户'),
+  aboutAgent('ABOUT_AGENT', '关于助手'),
+  current('CURRENT', '当前事项'),
+  core('CORE', '核心指令');
+
+  const OxMemorySection(this.key, this.label);
+  final String key;
+  final String label;
+
+  static OxMemorySection? read(Object? key) =>
+      values.where((section) => section.key == key).firstOrNull;
 }
 
 /// 编辑前保留的正文、来源与原更新时间。
@@ -108,6 +123,7 @@ class OxMemoryRecord {
     this.agentId = '',
     this.updatedAt = '',
     this.recallPaused = false,
+    this.section,
     this.history = const [],
     this.javaSource,
   });
@@ -153,6 +169,18 @@ class OxMemoryRecord {
   /// 暂停后仍可手动读取、编辑和导出。
   final bool recallPaused;
 
+  final OxMemorySection? section;
+  OxMemorySection get effectiveSection => section ??
+      OxMemorySection.read(javaSource?.metadata['section']) ??
+      OxMemorySection.general;
+
+  double get promotionConfidence {
+    final value = javaSource?.metadata['confidence'];
+    return value is num && value.isFinite
+        ? value.toDouble().clamp(0.0, 1.0)
+        : 0.90;
+  }
+
   final List<OxMemoryVersion> history;
 
   final OxJavaMemorySource? javaSource;
@@ -185,6 +213,7 @@ class OxMemoryRecord {
     String? agentId,
     String? updatedAt,
     bool? recallPaused,
+    OxMemorySection? section,
     List<OxMemoryVersion>? history,
     OxJavaMemorySource? javaSource,
   }) {
@@ -197,6 +226,7 @@ class OxMemoryRecord {
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
       recallPaused: recallPaused ?? this.recallPaused,
+      section: section ?? this.section,
       history: history == null ? this.history : List.unmodifiable(history),
       javaSource: javaSource ?? this.javaSource,
     );
@@ -211,6 +241,7 @@ class OxMemoryRecord {
     'agentId': agentId,
     'updatedAt': updatedAt,
     if (recallPaused) 'recallPaused': true,
+    if (section case final value?) 'section': value.key,
     if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
     if (javaSource != null) 'javaSource': javaSource!.toJson(),
   };
@@ -259,6 +290,7 @@ class OxMemoryRecord {
       agentId: json['agentId']?.toString() ?? '',
       updatedAt: json['updatedAt']?.toString() ?? '',
       recallPaused: json['recallPaused'] == true,
+      section: OxMemorySection.read(json['section']),
       history: decodeHistory(json['history']),
       javaSource: OxJavaMemorySource.decode(json['javaSource']),
     );

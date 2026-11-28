@@ -30,6 +30,87 @@ typedef OxChatReadingSource = ({
 });
 
 extension OxLocalChatCompaction on OxChatRuntimeController {
+  /// 从会话及其本机归档读取原文和摘要，不向记忆 Markdown 重复写入。
+  List<OxMemoryRecord> memoryConversationRecords(
+    String agentId, {
+    bool includeOriginals = true,
+  }) {
+    if (_disposed || agentId.isEmpty) return const [];
+    final records = <OxMemoryRecord>[];
+    final seen = <(String, String)>{};
+    void add(
+      OxChatSessionMeta session,
+      String id,
+      String body,
+      OxMemoryLayer layer,
+      int time,
+    ) {
+      if (id.isEmpty || body.trim().isEmpty || !seen.add((session.id, id))) {
+        return;
+      }
+      records.add(OxMemoryRecord(
+        id: 'chat:${Uri.encodeComponent(session.id)}:${Uri.encodeComponent(id)}',
+        layer: layer,
+        content: body,
+        agentId: agentId,
+        sourceSession: session.id,
+        sourceTurnId: id,
+        updatedAt: time > 0
+            ? DateTime.fromMillisecondsSinceEpoch(time).toIso8601String()
+            : '',
+      ));
+    }
+
+    for (final session in sessions) {
+      if (session.agentId != agentId) continue;
+      for (final message in messagesOf(session.id)) {
+        final archive = message._localCompaction;
+        if (archive != null &&
+            archive.agentId == agentId &&
+            archive.sessionId == session.id) {
+          add(session, message.id, message.text, OxMemoryLayer.l1, message.createdAtMs);
+          if (!includeOriginals) continue;
+          for (final original in archive.messages) {
+            if (original['activitySource'] != null ||
+                original['cardGreeting'] != null ||
+                original['transcriptSummary'] == true ||
+                original['imageGeneration'] != null ||
+                (original['deliveryState'] ?? 'sent') != 'sent' ||
+                const ['workflow', 'desktopPet'].contains(original['inputSource'])) {
+              continue;
+            }
+            final id = original['id'];
+            final text = original['text'];
+            final markdown = original['rawMarkdown'];
+            if (id is String && text is String) {
+              add(
+                session,
+                id,
+                text.isNotEmpty ? text : (markdown is String ? markdown : ''),
+                OxMemoryLayer.l0,
+                switch (original['createdAtMs']) { int time => time, _ => 0 },
+              );
+            }
+          }
+        } else if (message.isLocalSummary && archive == null) {
+          add(session, message.id, message.text, OxMemoryLayer.l1, message.createdAtMs);
+        } else if (includeOriginals && message.isModelHistory && !message.isLocalSummary &&
+            !message.inputSource.isBackground &&
+            message._activitySource == null &&
+            message.deliveryState == 'sent') {
+          add(
+            session,
+            message.id,
+            message.text.isEmpty ? message.rawMarkdown : message.text,
+            OxMemoryLayer.l0,
+            message.createdAtMs,
+          );
+        }
+      }
+    }
+    return OxMemoryRecord.newestFirst(records);
+  }
+
   void _mergeActiveLocalHistory(
     List<OxChatMessage> live,
     List incoming,
@@ -217,12 +298,16 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     required String agentId,
     required String summaryId,
     required int index,
+    bool requireActiveSession = true,
   }) {
-    final archive = _ownedSummary(
-      sessionId,
-      agentId,
-      summaryId,
-    )?._localCompaction;
+    final summary = requireActiveSession
+        ? _ownedSummary(sessionId, agentId, summaryId)
+        : locateMessageForReading(
+            sessionId: sessionId,
+            agentId: agentId,
+            messageId: summaryId,
+          )?.message;
+    final archive = summary?._localCompaction;
     if (archive == null ||
         archive.sessionId != sessionId ||
         archive.agentId != agentId ||

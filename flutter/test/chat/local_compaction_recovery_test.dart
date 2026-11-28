@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/context_governance/context_governance_page.dart';
@@ -82,7 +83,7 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  test('多次压缩和冷启动保留完整原文、工具配对、附件、最近消息和草稿', () {
+  test('多次压缩和冷启动保留完整原文、工具配对、附件、最近消息和草稿', () async {
     var runtime = openState(storage);
     final originals = List.generate(10, row);
     runtime.messages.addAll(originals.take(6));
@@ -94,6 +95,14 @@ void main() {
     expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
     final summary = runtime.messages.first;
     expect(summary.localOriginalCount, 6);
+    final layers = runtime.memoryConversationRecords('ox');
+    final raw = layers.where((m) => m.layer == OxMemoryLayer.l0);
+    expect(raw.map((m) => m.sourceTurnId), hasLength(8));
+    expect(raw.singleWhere((m) => m.sourceTurnId == 'paper_0').content, contains(hidden));
+    final summaries = layers.where((m) => m.layer == OxMemoryLayer.l1);
+    expect(summaries.single.sourceTurnId, summary.id);
+    expect(runtime.memorySourceAvailable(raw.last), isTrue);
+    expect(runtime.memoryConversationRecords('another-agent'), isEmpty);
     expect(restore(runtime, first).ok, isFalse);
     for (final format in OxExportFormat.values) {
       final visible = runtime.exportMessages(format);
@@ -108,6 +117,30 @@ void main() {
     runtime = openState(OxPersistenceService(filePath: stateFile.path));
     addTearDown(runtime.dispose);
     expect(runtime.messages.first.localOriginalCount, 6);
+    expect(
+      runtime.memoryConversationRecords('ox')
+          .singleWhere((m) => m.sourceTurnId == 'paper_0').content,
+      originals.first.text,
+    );
+    final store = OxMemoryStore.withStateFile(stateFile.path, () => {});
+    addTearDown(store.dispose);
+    store.saveNote(const OxMemoryRecord(
+      id: 'other', agentId: 'ox', layer: OxMemoryLayer.l2, content: 'Other note',
+    ));
+    final recall = await store.recall(
+      'ox',
+      '结构化上下文压缩摘要',
+      model: 'sqlite-fts5',
+      literalFallback: true,
+      sessionSummaries: [
+        ...runtime.memoryConversationRecords('ox'),
+        summaries.single.copyWith(agentId: 'cedar', id: 'other-agent-summary'),
+      ],
+    );
+    expect(recall.documents, 2);
+    expect(recall.hits.single.id, summaries.single.id);
+    expect(recall.hits.single.layer, 'L1');
+    expect(store.recordsOf('ox').single.id, 'other');
     final oldRow = runtime.localOriginalAt(
       sessionId: 's_main',
       agentId: 'ox',
@@ -133,6 +166,26 @@ void main() {
     final summary = runtime.messages.first;
     runtime.createSession('另一份手札', agentId: 'cedar');
     expect(restore(runtime, summary.id).ok, isFalse);
+    expect(
+      runtime.localOriginalAt(
+        sessionId: 's_main',
+        agentId: 'ox',
+        summaryId: summary.id,
+        index: 0,
+        requireActiveSession: false,
+      )?.text,
+      row(0).text,
+    );
+    expect(
+      runtime.localOriginalAt(
+        sessionId: 's_main',
+        agentId: 'cedar',
+        summaryId: summary.id,
+        index: 0,
+        requireActiveSession: false,
+      ),
+      isNull,
+    );
     expect(
       runtime.localOriginalAt(
         sessionId: 's_main',

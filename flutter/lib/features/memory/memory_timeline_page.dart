@@ -17,10 +17,12 @@ class MemoryTimelinePage extends StatefulWidget {
     this.providers,
     this.onOpenSource,
     this.chatTitles,
+    this.libraryAgentId,
   });
 
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final OxMemoryChatTitles? chatTitles;
+  final String? libraryAgentId;
 
   /// 共享状态；传入后读真实记忆。
   final OxAppProviders? providers;
@@ -38,6 +40,12 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   List<OxMemoryRecord> _dated = const [];
   final _months = <String, List<OxMemoryRecord>>{};
   final _monthDates = <String, DateTime>{};
+
+  String? _owner(OxAppProviders providers) {
+    final scoped = widget.libraryAgentId;
+    if (scoped == null) return providers.currentAgentId;
+    return providers.activeAgentById(scoped)?.id;
+  }
 
   void _index(OxMemoryStore store, String owner) {
     if (identical(store, _indexedStore) &&
@@ -91,7 +99,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
         builder: (context, _) {
           if (!mounted ||
               widget.providers != provider ||
-              owner != provider.currentAgentId ||
+              owner != _owner(provider) ||
               revision != provider.memoryStore.revision) {
             return const Text('时间线已更新，请重新选择月份。');
           }
@@ -113,7 +121,7 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     if (!mounted ||
         choice == null ||
         widget.providers != provider ||
-        owner != provider.currentAgentId ||
+        owner != _owner(provider) ||
         revision != provider.memoryStore.revision ||
         (choice.isNotEmpty && !_months.containsKey(choice))) {
       return;
@@ -250,7 +258,10 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     final sp = t.spacing;
     final providers = widget.providers;
     if (providers != null) {
-      final owner = providers.currentAgentId;
+      final owner = _owner(providers);
+      if (owner == null) {
+        return const OxPageScaffold(title: '记忆时间线', children: [Text('此 Agent 已不可用。')]);
+      }
       _index(providers.memoryStore, owner);
       final records = _months[_month] ?? _dated;
       final titles = widget.chatTitles?.call(owner) ?? const <String, String>{};

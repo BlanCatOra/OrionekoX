@@ -9,6 +9,7 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/context_governance/context_compaction_originals.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 import 'memory_labels.dart';
@@ -25,6 +26,7 @@ class MemorySourcePage extends StatefulWidget {
     this.runtime,
     this.memoryId,
     this.agentId,
+    this.libraryAgentId,
     this.layer,
     this.query = '',
     this.onOpenMessage,
@@ -33,6 +35,7 @@ class MemorySourcePage extends StatefulWidget {
 
   final OxChatRuntimeController? runtime;
   final String? agentId;
+  final String? libraryAgentId;
   final String? layer;
   final String query;
   final void Function(String agent, String session, String message)? onOpenMessage;
@@ -115,9 +118,16 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
 
   void _onChanged() => setState(() {});
 
+  bool _ownsRecord(String agent) {
+    final providers = widget.providers;
+    if (providers == null || _owner != agent) return false;
+    if (widget.libraryAgentId == agent) return providers.activeAgentById(agent) != null;
+    return providers.currentAgentId == agent;
+  }
+
   void _toggleRecall(OxMemoryRecord opened) {
     final providers = widget.providers;
-    if (providers == null || providers.currentAgentId != opened.agentId) return;
+    if (providers == null || !_ownsRecord(opened.agentId)) return;
     try {
       providers.memoryStore.setRecallPaused(
         opened,
@@ -155,14 +165,14 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     return source;
   }
 
-  void _readArchivedSource(OxMemoryRecord record, OxChatReadingSource opened) {
+  void _readSourceMessage(OxMemoryRecord record, OxChatReadingSource opened) {
     final providers = widget.providers!;
     final runtime = widget.runtime!;
     final sessionId = opened.session.id;
     final messageId = opened.message.id;
     OxSheet.show<void>(
       context,
-      title: '压缩前的来源消息',
+      title: opened.archived ? '压缩前的来源消息' : '来源消息',
       bodyHandlesScroll: true,
       child: ListenableBuilder(
         listenable: Listenable.merge([providers, runtime]),
@@ -171,8 +181,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
           final sameOwner = mounted &&
               identical(widget.providers, providers) &&
               identical(widget.runtime, runtime) &&
-              _owner == record.agentId &&
-              providers.currentAgentId == record.agentId;
+              _ownsRecord(record.agentId);
           final current = sameOwner
               ? store.recordsForLink(
                   record.agentId,
@@ -184,7 +193,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               ? null
               : _findMessage(current, store.sourceOf(current.agentId, current));
           if (source == null ||
-              !source.archived ||
               source.session.id != sessionId ||
               source.message.id != messageId) {
             return const Text('此来源已变化，请返回记忆详情查看。');
@@ -210,18 +218,22 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final hasLive = widget.providers != null;
     final owner = _owner;
     final store = widget.providers?.memoryStore;
-    final records = store != null && owner != null && owner == widget.providers?.currentAgentId
-        ? store.recordsForLink(owner, id: widget.memoryId, layer: widget.layer ?? _chosenLayer)
+    final records = store != null && owner != null && _ownsRecord(owner)
+        ? store.recordsForLink(owner, id: widget.memoryId, layer: widget.layer ?? _chosenLayer).toList()
         : const <OxMemoryRecord>[];
-    final record = records.singleOrNull;
-    final original = record == null ? null : store!.sourceOf(record.agentId, record);
+    final summary = records.isEmpty && owner != null && _ownsRecord(owner) &&
+            widget.layer == 'L1' && widget.memoryId != null
+        ? widget.providers?.memorySessionSummary(owner, widget.memoryId!)
+        : null;
+    final record = records.singleOrNull ?? summary;
+    final original = record == null || summary != null ? null : store!.sourceOf(record.agentId, record);
     final chat = record == null ? null : _findMessage(record, original);
     final sessionKey = record != null && record.sourceSession.isNotEmpty
         ? record.sourceSession : original?.sourceSession ?? '';
     final sourceLabel = chat?.session.title ?? record?.javaSource?.file ??
         widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ?? sessionKey;
     final sourceBody =
-        chat != null && !chat.archived
+        chat != null && !chat.archived && summary == null
             ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
             : original?.content;
     final excerpt = identical(original, record) && sourceBody == record?.content
@@ -261,7 +273,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             ),
           )
         else if (record != null) ...[
-          if (!record.sourceDeleted)
+          if (!record.sourceDeleted && summary == null)
             OxCard(
               padding: EdgeInsets.zero,
               child: OxListTile(
@@ -405,13 +417,21 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   OxMemoryPassage(
                     text: excerpt, query: widget.query, style: t.typography.body,
                   ),
-                if (chat?.archived == true)
+                if (summary != null && chat != null && chat.message.localOriginalCount > 0)
                   OxListTile(
-                    title: '阅读压缩前原文',
-                    subtitle: chat!.session.title,
+                    title: '查看压缩前原文',
+                    subtitle: '${chat.session.title} · ${chat.message.localOriginalCount} 条',
                     showDivider: false,
                     showChevron: true,
-                    onTap: () => _readArchivedSource(record, chat),
+                    onTap: () => showCompactionOriginals(context, widget.runtime!, chat.session, chat.message),
+                  )
+                else if (chat != null && (chat.archived || record.agentId != widget.providers?.currentAgentId))
+                  OxListTile(
+                    title: chat.archived ? '阅读压缩前原文' : '阅读来源消息',
+                    subtitle: chat.session.title,
+                    showDivider: false,
+                    showChevron: true,
+                    onTap: () => _readSourceMessage(record, chat),
                   )
                 else if (chat != null)
                   OxListTile(
@@ -433,7 +453,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               ],
             ),
           ),
-          if (widget.onOpenVersions != null) ...[
+          if (widget.onOpenVersions != null && summary == null) ...[
             SizedBox(height: sp.sm),
             OxListTile(
               title: '查看版本',
