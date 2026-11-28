@@ -11,6 +11,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:ox_chat/ox_chat.dart' show OxQuoteBanner;
 
 class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
@@ -199,6 +200,39 @@ void main() {
     expect(position.extentAfter, closeTo(0, 0.5));
     await tester.pumpAndSettle();
     expect(_latest, findsNothing);
+  });
+
+  testWidgets('键盘上方的长草稿和引用保留阅读位置，回到最新后末条回复可见', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    _streamReply(runtime);
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+    await tester.pumpAndSettle();
+    final position = _listPosition(tester);
+    await _wheel(tester, -90);
+    await tester.pumpAndSettle();
+    final reading = position.pixels;
+    expect(position.extentAfter, greaterThan(60));
+
+    expect(runtime.selectQuote(runtime.messages.first), isNull);
+    await tester.enterText(
+      find.byType(TextField),
+      List.filled(8, '逐条核对档案室的观测样本和处置记录。').join('\n'),
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 255);
+    await tester.pumpAndSettle();
+
+    expect(position.pixels, closeTo(reading, 0.5));
+    final quote = find.byType(OxQuoteBanner);
+    expect(tester.getRect(_latest).bottom, lessThan(tester.getRect(quote).top));
+    await tester.tap(_latest);
+    await tester.pumpAndSettle();
+    expect(position.extentAfter, closeTo(0, 0.5));
+    expect(tester.getRect(_replySlot).bottom, lessThan(tester.getRect(quote).top));
+    expect(tester.takeException(), isNull);
   });
 
   for (final stopped in [false, true]) {

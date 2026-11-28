@@ -801,8 +801,20 @@ void main() {
       runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
       isTrue,
     );
+    final progress = <({int indexed, int total})>[];
+    runtime.addListener(() {
+      if (runtime.activeStreamingReply?.memoryRecallProgress case final step?) {
+        progress.add(step);
+      }
+    });
     await send(question);
     expect(records(turns.single.body), isEmpty);
+    expect(progress, containsAllInOrder([
+      (indexed: 0, total: 0),
+      (indexed: 2, total: 2),
+    ]));
+    expect(runtime.activeStreamingReply, isNull);
+    expect(runtime.messages.last.memoryRecallProgress, isNull);
 
     expect(
       runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),

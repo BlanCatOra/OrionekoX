@@ -13,7 +13,7 @@ import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
-import 'package:orionekox/features/chat/widgets/ox_attachment_transfer_indicator.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 import 'remote_gui_attachment_preview.dart';
@@ -1208,7 +1208,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
             if (reply.isNotEmpty)
               _message(context, '电脑回复', reply, live: true)
             else if (transfer != null && !hasProgress)
-              OxAttachmentTransferIndicator.harness(transfer)
+              OxChatTurnStatus.harness(transfer)
             else if (!hasProgress && _busy && !_sent && !_attachmentUnavailable)
               _status(context, switch (_turnStatus) {
                 'thinking' => '正在思考…',
@@ -1255,7 +1255,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (submission == null && transfer != null)
-          OxAttachmentTransferIndicator.harness(transfer)
+          OxChatTurnStatus.harness(transfer)
         else if (_busy && (submission == null || _sent))
           _status(
             context,

@@ -159,10 +159,17 @@ void main() {
 
         await tester.enterText(find.byType(TextField), '检查项目记录');
         await tester.pump();
+        final composer = find.byKey(const ValueKey('chat_composer'));
+        final sendBaseline = tester.getRect(composer).bottom;
         await tester.tap(find.bySemanticsLabel('发送'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.text('等待回复'), findsOneWidget);
+        expect(
+          tester.getRect(find.text('等待回复')).bottom,
+          lessThan(tester.getRect(composer).top),
+        );
+        expect(tester.getRect(composer).bottom, closeTo(sendBaseline, 0.5));
         expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
             isEmpty);
         expect(find.bySemanticsLabel('停止生成'), findsOneWidget);

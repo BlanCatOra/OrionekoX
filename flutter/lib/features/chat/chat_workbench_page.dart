@@ -30,8 +30,8 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
-import 'package:orionekox/features/chat/widgets/ox_attachment_transfer_indicator.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
+import 'package:orionekox/features/chat/widgets/ox_chat_turn_status.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
@@ -109,6 +109,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
   final FocusNode _inputFocusNode = FocusNode();
+  final GlobalKey _composerLayoutKey = GlobalKey();
   late final TextEditingController _inputCtrl;
   final Set<String> _expandedThinking = <String>{};
   final Set<String> _expandedToolCards = <String>{};
@@ -124,6 +125,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   double _observedKeyboardInset = 0;
   _ChatScrollMode _scrollMode = _ChatScrollMode.following;
   bool _scrollFollowScheduled = false;
+  bool _composerMeasurementScheduled = false;
+  double _composerExtent = 78.0;
   int _scrollReturnEpoch = 0;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
@@ -185,6 +188,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _runtime.addListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.addListener(_handleTrayChange);
     _inputFocusNode.addListener(_handleFocusChange);
+    _scheduleComposerMeasurement();
     if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
   }
 
@@ -310,6 +314,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       widget.chatVisible &&
       _scrollMode == _ChatScrollMode.following &&
       widget.toolCardOriginMessageId == null;
+
+  void _scheduleComposerMeasurement() {
+    if (_composerMeasurementScheduled) return;
+    _composerMeasurementScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _composerMeasurementScheduled = false;
+      if (!mounted) return;
+      final height = _composerLayoutKey.currentContext?.size?.height;
+      if (height == null || (height - _composerExtent).abs() < 0.5) return;
+      setState(() => _composerExtent = height);
+      _scheduleFollowLatest();
+    });
+  }
 
   @override
   void didUpdateWidget(covariant ChatWorkbenchPage oldWidget) {
@@ -861,9 +878,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    const composerReserve = 96.0;
-
     final sp = t.spacing;
+    final composerReserve = _composerExtent + sp.md;
     final bodySize = t.typography.resolvedBodyReading.fontSize ?? 16.0;
     final scaledSize = MediaQuery.textScalerOf(context).scale(bodySize);
     // 默认一行约 46 个全角字，大字号在宽窗格内可以用更多空间。
@@ -877,14 +893,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           children: [
             if (widget.showTopBar) _buildTopBar(t),
             if (_runtime.multiSelect) _buildBatchBar(t),
-            OxAnimatedSize(
-              duration: OxMotionSpec.microDuration,
-              curve: OxMotionSpec.microCurve,
-              alignment: Alignment.topCenter,
-              child: _streamingThisSession && _runtime.isHarnessReconnecting
-                  ? _buildHarnessReconnectStatus(t)
-                  : const SizedBox.shrink(),
-            ),
             Expanded(
               child: Stack(
                 children: [
@@ -920,11 +928,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         child: msgs.isEmpty
                           ? LayoutBuilder(
                               builder: (ctx, constraints) {
-                                final bottomPad = composerReserve +
-                                    (_runtime.pendingAttachments.isNotEmpty
-                                        ? 48
-                                        : 0) +
-                                    (_resolveFollowUpAction() != null ? 52 : 0);
                                 return SingleChildScrollView(
                                   controller: _scrollCtrl,
                                   keyboardDismissBehavior:
@@ -933,13 +936,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                     sp.pageHorizontal,
                                     0,
                                     sp.pageHorizontal,
-                                    bottomPad,
+                                    composerReserve,
                                   ),
                                   child: ConstrainedBox(
                                     constraints: BoxConstraints(
                                       minHeight: math.max(
                                         0.0,
-                                        constraints.maxHeight - bottomPad,
+                                        constraints.maxHeight - composerReserve,
                                       ),
                                     ),
                                     child: Column(
@@ -978,12 +981,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                                 sp.pageHorizontal,
                                 0,
                                 sp.pageHorizontal,
-                                composerReserve +
-                                    (_runtime.pendingAttachments.isNotEmpty
-                                        ? 48
-                                        : 0) +
-                                    (_pendingQuote != null ? 76 : 0) +
-                                    (_resolveFollowUpAction() != null ? 52 : 0),
+                                composerReserve,
                               ),
                             ),
                       ),
@@ -1026,13 +1024,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         ),
                       ),
                     ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: RepaintBoundary(
-                      child: _buildFloatingComposerWrap(t, readingWidth),
-                    ),
+                  Positioned.fill(
+                    child: _buildComposerOverlay(t, readingWidth),
                   ),
                 ],
               ),
@@ -1204,13 +1197,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         (hasMessages || !showProviderSetup),
                   ),
                 ),
-              if (_streamingThisSession &&
-                  _runtime.phase == OxStreamPhase.reconnecting &&
-                  !_runtime.isHarnessReconnecting)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _buildReconnectBanner(t),
-                ),
             ],
           ),
         ),
@@ -1301,8 +1287,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final currentLabel = _runtime.activeModelLabel;
     final modelLabel = currentLabel.isEmpty ? '未配置模型' : currentLabel;
     return Container(
-      height: sp.topBarHeight,
-      padding: EdgeInsets.symmetric(horizontal: sp.pageHorizontal),
+      constraints: BoxConstraints(minHeight: sp.topBarHeight),
+      padding: EdgeInsets.symmetric(
+        horizontal: sp.pageHorizontal,
+        vertical: sp.xs,
+      ),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.border)),
@@ -1420,60 +1409,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 },
               ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHarnessReconnectStatus(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: sp.pageHorizontal,
-        vertical: sp.xs,
-      ),
-      child: Semantics(
-        liveRegion: true,
-        child: Row(
-          children: [
-            Icon(Icons.sync_rounded, size: 16, color: t.colors.contentSecondary),
-            SizedBox(width: sp.xs),
-            Expanded(
-              child: Text('正在重连远端…', style: t.typography.bodyMuted),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildReconnectBanner(OxThemeTokens t) {
-    final sp = t.spacing;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.symmetric(horizontal: sp.md, vertical: sp.sm),
-      decoration: BoxDecoration(
-        color: t.colors.accentSoft,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              '流式连接已中断，已保留已生成文本',
-              style: t.typography.bodyMuted.copyWith(
-                color: t.colors.danger,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          SizedBox(width: sp.sm),
-          OxButton(
-            label: '断线重连',
-            size: OxButtonSize.compact,
-            onPressed: _runtime.reconnectStream,
           ),
         ],
       ),
@@ -1806,9 +1741,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final messageModel = m.modelLabel;
     final hasThinking = m.thinkingText.trim().isNotEmpty;
     final isThinkingActive = hasThinking && m.receivingThought;
-    final toolIsBusy = m.toolChain.any(
-      (step) => !step.resolvedOutcome.isTerminal,
-    );
     final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
         m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
@@ -1830,8 +1762,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             onReject: () => approval.decide(OxApprovalStatus.rejected),
           )
         : null;
-    final harnessTransfer = m.harnessAttachmentProgress;
-    final providerTransfer = m.providerAttachmentProgress;
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final versions = _runtime.versionsForReply(m);
@@ -1991,19 +1921,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             : () => _openImageGenerationSheet(source: m),
                       ),
                     )
-                  : harnessTransfer != null
-                  ? OxAttachmentTransferIndicator.harness(
-                      harnessTransfer,
-                      key: const ValueKey('harness-attachment-transfer'),
-                      motionVisible: widget.chatVisible,
-                    )
-                  : providerTransfer != null
-                  ? OxAttachmentTransferIndicator.provider(
-                      key: const ValueKey('provider-attachment-transfer'),
-                      sentBytes: providerTransfer.sentBytes,
-                      totalBytes: providerTransfer.totalBytes,
-                      motionVisible: widget.chatVisible,
-                    )
                   : m.awaitingSegmentCommit
                   ? OxButton(
                       label: '重试保存回复',
@@ -2033,15 +1950,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     )
                   : hasReply
                   ? _buildReply(t, m, m.text, streaming: isStreaming)
-                  : _buildReplyStatus(
-                      t,
-                      m,
-                      waiting:
-                          isStreaming &&
-                          !isThinkingActive &&
-                          !toolIsBusy &&
-                          !approvalPending,
-                    ),
+                  : _buildReplyStatus(t, m),
             ),
             if (hasReply && isStreaming && !_runtime.multiSelect)
               OxButton(
@@ -2280,26 +2189,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget? _buildReplyStatus(
-    OxThemeTokens t,
-    OxChatMessage message, {
-    required bool waiting,
-  }) {
-    final c = t.colors;
-    if (waiting) {
-      return Semantics(
-        key: const ValueKey('waiting'),
-        liveRegion: true,
-        child: OxStreamingStatusPill(
-          statusLabel: '等待回复',
-          backgroundColor: c.surfaceSubtle,
-          borderColor: c.borderSubtle,
-          accentColor: c.brandPrimary,
-          textColor: c.contentSecondary,
-          labelStyle: t.typography.label,
-        ),
-      );
-    }
+  Widget? _buildReplyStatus(OxThemeTokens t, OxChatMessage message) {
     final label = _replyEndLabel(message) ??
         (message.deliveryState == 'sent' &&
                 message.thinkingText.trim().isEmpty &&
@@ -2444,11 +2334,103 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
+  Widget _buildComposerOverlay(OxThemeTokens t, double readingWidth) {
+    return LayoutBuilder(
+      builder: (context, area) {
+        final readingSpace = math.min(72.0, area.maxHeight / 3);
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: NotificationListener<SizeChangedLayoutNotification>(
+            onNotification: (_) {
+              _scheduleComposerMeasurement();
+              return true;
+            },
+            child: SizeChangedLayoutNotifier(
+              key: _composerLayoutKey,
+              child: RepaintBoundary(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: area.maxHeight - readingSpace,
+                  ),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    reverse: true,
+                    child: _buildFloatingComposerWrap(t, readingWidth),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget? _buildComposerStatus(OxChatMessage? reply) {
+    final visible = widget.chatVisible;
+    if (_preparingThisSession) {
+      return OxChatTurnStatus(
+        label: '正在读取附件',
+        icon: Icons.attach_file_rounded,
+        motionVisible: visible,
+      );
+    }
+    if (!_streamingThisSession || reply?.isImageGenerationReply == true) {
+      return null;
+    }
+    if (_runtime.phase == OxStreamPhase.reconnecting) {
+      final harness = _runtime.isHarnessReconnecting;
+      return OxChatTurnStatus(
+        label: harness ? '正在重连远端…' : '连接已中断',
+        icon: harness ? Icons.sync_rounded : Icons.sync_problem_rounded,
+        onReconnect: harness ? null : _runtime.reconnectStream,
+        motionVisible: visible,
+      );
+    }
+    if (reply?.memoryRecallProgress
+        case (indexed: final indexed, total: final total)) {
+      return OxChatTurnStatus(
+        label: total > 0 ? '正在建立记忆索引' : '正在检索记忆',
+        icon: Icons.manage_search_rounded,
+        detail: total > 0 ? '$indexed / $total' : null,
+        progress: total > 0 ? indexed / total : null,
+        showTrack: total > 0,
+        motionVisible: visible,
+      );
+    }
+    if (reply?.harnessAttachmentProgress case final progress?) {
+      return OxChatTurnStatus.harness(progress, motionVisible: visible);
+    }
+    if (reply?.providerAttachmentProgress
+        case (sentBytes: final sent, totalBytes: final total)) {
+      return OxChatTurnStatus.provider(
+        sentBytes: sent,
+        totalBytes: total,
+        motionVisible: visible,
+      );
+    }
+    if (reply != null &&
+        (reply.awaitingSegmentCommit ||
+            (!reply.holdsStreamingText && reply.text.trim().isNotEmpty) ||
+            (reply.receivingThought && reply.thinkingText.trim().isNotEmpty) ||
+            reply.approvalStatus == OxApprovalStatus.pending ||
+            reply.toolChain.any((step) => !step.resolvedOutcome.isTerminal))) {
+      return null;
+    }
+    return OxChatTurnStatus(
+      label: '等待回复',
+      icon: Icons.more_horiz_rounded,
+      motionVisible: visible,
+    );
+  }
+
   Widget _buildFloatingComposerWrap(OxThemeTokens t, double readingWidth) {
     final c = t.colors;
     final isLight = t.brightness == Brightness.light;
     final preparing = _preparingThisSession;
     final streaming = _streamingThisSession || preparing;
+    final reply = _runtime.activeStreamingReply;
+    final preparingLocally = preparing || reply?.memoryRecallProgress != null;
     final assistantBlock = _assistantInputBlockReason;
     const hint = '输入消息…';
 
@@ -2602,7 +2584,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               final control = Semantics(
                 button: true,
                 enabled: action != null,
-                label: preparing ? '停止发送' : (streaming ? '停止生成' : '发送'),
+                label: preparingLocally ? '停止发送' : (streaming ? '停止生成' : '发送'),
                 onTap: action,
                 child: InkWell(
                   excludeFromSemantics: true,
@@ -2786,13 +2768,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               ),
             ),
           ),
-        if (preparing)
+        if (_buildComposerStatus(reply) case final status?)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Semantics(
-              liveRegion: true,
-              child: Text('正在读取附件', style: t.typography.label),
-            ),
+            child: status,
           ),
         glassCapsule,
       ],
@@ -2808,7 +2787,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (widget.desktopContinuation case final notice?) notice,
+          ?widget.desktopContinuation,
           _onReadingAxis(readingWidth, composer),
         ],
       ),

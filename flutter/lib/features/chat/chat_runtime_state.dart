@@ -707,12 +707,16 @@ class OxChatMessage {
   bool _boundToVoice = false;
   OxHarnessAttachmentProgress? _harnessAttachmentProgress;
   ({int sentBytes, int totalBytes})? _providerAttachmentProgress;
+  ({int indexed, int total})? _memoryRecallProgress;
 
   OxHarnessAttachmentProgress? get harnessAttachmentProgress =>
       deliveryState == 'streaming' ? _harnessAttachmentProgress : null;
 
   ({int sentBytes, int totalBytes})? get providerAttachmentProgress =>
       deliveryState == 'streaming' ? _providerAttachmentProgress : null;
+
+  ({int indexed, int total})? get memoryRecallProgress =>
+      deliveryState == 'streaming' ? _memoryRecallProgress : null;
 
   final bool isUser;
   final OxChatInputSource inputSource;
@@ -1380,6 +1384,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     _sessionSelectionRevision++;
   }
   String? streamingSessionId;
+
+  OxChatMessage? get activeStreamingReply {
+    if (streamingSessionId != activeSessionId) return null;
+    final reply = _harnessReply ?? _streamingTarget ?? messages.lastOrNull;
+    return reply != null && !reply.isUser && reply.deliveryState == 'streaming'
+        ? reply
+        : null;
+  }
+
   ({Object operation, String session})? _attachmentPreparation;
 
   String? get preparingAttachmentSession {
@@ -3449,9 +3462,24 @@ class OxChatRuntimeController extends ChangeNotifier {
             layer: record.layer,
           ),
       };
-      final job = OxMemoryRecallJob();
+      void updateProgress(({int indexed, int total}) progress) {
+        if (!isCurrent() ||
+            reply.deliveryState != 'streaming' ||
+            reply._memoryRecallProgress == progress) {
+          return;
+        }
+        reply._memoryRecallProgress = progress;
+        _notifySafely();
+      }
+
+      final job = OxMemoryRecallJob(
+        onProgress: (indexed, total) =>
+            updateProgress((indexed: indexed, total: total)),
+      );
       final cancel = call.attachCancelHook(job.cancel);
       try {
+        call.throwIfCancelled();
+        updateProgress((indexed: 0, total: 0));
         final result = await providersState.memoryStore.recall(
           originAgentId,
           prompt,
@@ -3472,6 +3500,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         call.throwIfCancelled();
       } finally {
         call.detachCancelHook(cancel);
+        reply._memoryRecallProgress = null;
+        if (isCurrent()) _notifySafely();
       }
     }
 
