@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 
 class _Loopback extends HttpOverrides {}
 
@@ -19,6 +20,92 @@ void main() {
   const agent = 'display-reader';
   const screen = 'display-fixture';
   final pixels = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
+
+  test('长按和按键沿用当前副屏授权，工具记录展示实际动作', () async {
+    final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
+    final executor = OxToolExecutor(registry: registry);
+    OxPhoneDisplayTools.bind(executor);
+    final calls = <MethodCall>[];
+    var controlled = true;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'status') {
+        return {
+          'supported': true,
+          'connection': 'ready',
+          'textInputAvailable': true,
+          'session': {
+            'id': screen,
+            'displayId': 9,
+            'width': 720,
+            'height': 1280,
+            'label': '副屏样本',
+            'owner': controlled ? 'agent' : 'user',
+            'controlEpoch': controlled ? 31 : 32,
+            if (controlled) 'agentId': agent,
+          },
+        };
+      }
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<OxToolExecutionResult> execute(Map<String, Object> arguments) =>
+        executor.execute(
+          callId: 'action-${calls.length}',
+          toolName: 'phone_display',
+          arguments: arguments,
+          context: (agentId: agent, sessionId: 'thread'),
+        );
+
+    expect((await execute({'action': 'press_key', 'key': 'home'})).ok, isFalse);
+    expect(
+      (await execute({'action': 'long_press', 'x': 1.1, 'y': 0})).ok,
+      isFalse,
+    );
+    final hold = await execute({'action': 'long_press', 'x': .4, 'y': .6});
+    expect(hold.ok, isTrue);
+    expect(hold.output, contains('长按'));
+    final key = await execute({'action': 'press_key', 'key': 'backspace'});
+    expect(key.ok, isTrue);
+    expect(key.output, contains('发送退格'));
+    expect(calls.map((call) => call.method), ['longPress', 'pressKey']);
+    expect(calls.first.arguments, {
+      'sessionId': screen,
+      'agentId': agent,
+      'controlEpoch': 31,
+      'x': .4,
+      'y': .6,
+    });
+    expect(calls.last.arguments, {
+      'sessionId': screen,
+      'agentId': agent,
+      'controlEpoch': 31,
+      'key': 'backspace',
+    });
+    controlled = false;
+    expect(
+      (await execute({'action': 'press_key', 'key': 'enter'})).ok,
+      isFalse,
+    );
+    expect(calls, hasLength(2));
+
+    String title(String arguments) => OxToolPresentation.forTrace(
+      OxToolCallTrace(
+        id: 'display-action',
+        toolName: 'phone_display',
+        argsSummary: arguments,
+        outputSummary: '',
+        durationMs: 0,
+        success: false,
+      ),
+    ).title;
+    expect(title('{"action":"long_press"}'), '长按副屏');
+    expect(title('{"action":"press_key","key":"backspace"}'), '副屏退格');
+    expect(title('{"action":"lo'), '操作手机副屏');
+  });
 
   test('副屏文字只交给获准 Agent 的当前控制代次', () async {
     const text = 'Paper shelf 42?';
@@ -74,8 +161,8 @@ void main() {
     );
 
     expect((await type(owner: 'other-agent')).ok, isFalse);
-        final tooLong = 'a' * (OxPhoneDisplayService.maxTextLength + 1);
-        expect((await type(input: tooLong)).ok, isFalse);
+    final tooLong = 'a' * (OxPhoneDisplayService.maxTextLength + 1);
+    expect((await type(input: tooLong)).ok, isFalse);
     textAvailable = false;
     expect((await type()).error, contains('暂不支持键盘输入'));
     expect(writes, isEmpty);

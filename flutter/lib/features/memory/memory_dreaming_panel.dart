@@ -8,12 +8,14 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class MemoryDreamingPanel extends StatefulWidget {
   const MemoryDreamingPanel({
     super.key,
     required this.providers,
     required this.agent,
+    this.runtime,
     this.libraryScoped = false,
     this.chatSource,
     this.conversationRecords,
@@ -23,6 +25,7 @@ class MemoryDreamingPanel extends StatefulWidget {
   });
   final OxAppProviders providers;
   final String agent;
+  final OxChatRuntimeController? runtime;
   final bool libraryScoped;
   final OxDreamingChatSource Function(String agent, {String? epoch})? chatSource;
   final Iterable<OxMemoryRecord> Function(String agent)? conversationRecords;
@@ -415,9 +418,11 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                               context,
                               widget.providers,
                               record,
+                              runtime: widget.runtime,
                               libraryAgentId: widget.libraryScoped
                                   ? widget.agent
                                   : null,
+                              onOpenMessage: widget.onOpenChat,
                             );
                           },
                         )

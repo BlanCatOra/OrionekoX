@@ -1206,7 +1206,7 @@ class OxHarnessTransport {
   }
 
   Future<void> _readTurnEvents(
-    HttpClient client,
+    HttpClient initialClient,
     OxHarnessConnectionConfig config,
     HttpClientResponse? initial, {
     required String bridge,
@@ -1218,42 +1218,61 @@ class OxHarnessTransport {
   }) async {
     HttpClientResponse? response = initial;
     Object? connectionError;
-    var reconnecting = false;
     const heartbeatTimeout = Duration(seconds: 8);
+    const reconnectWindow = Duration(seconds: 30);
+    const reconnectTimeout = Duration(seconds: 4);
     final readTimeout = replayId != null && turnReadTimeout > heartbeatTimeout
         ? heartbeatTimeout
         : turnReadTimeout;
-    const reconnectDelays = [
-      Duration.zero,
-      Duration(milliseconds: 350),
-      Duration(seconds: 1),
-      Duration(seconds: 2),
-      Duration(seconds: 4),
-      Duration(seconds: 6),
-    ];
-    for (final delay in reconnectDelays) {
+    final outage = Stopwatch();
+    var delay = Duration.zero;
+    while (true) {
       call.throwIfCancelled();
+      var client = initialClient;
+      Timer? reconnectDeadline;
       try {
         if (response == null) {
-          final after = stream.resetInputForReconnect();
+          if (replayId == null) break;
+          if (!outage.isRunning) {
+            outage
+              ..reset()
+              ..start();
+            delay = Duration.zero;
+            onReconnectingChanged?.call(true);
+          }
+          if (delay >= reconnectWindow - outage.elapsed) break;
           await _waitToReconnect(delay, call);
-          client.connectionTimeout = const Duration(seconds: 4);
+          delay = switch (delay) {
+            Duration.zero => const Duration(milliseconds: 350),
+            const Duration(milliseconds: 350) => const Duration(seconds: 1),
+            _ => const Duration(seconds: 2),
+          };
+          final remaining = reconnectWindow - outage.elapsed;
+          if (remaining <= Duration.zero) break;
+          final timeout = remaining < reconnectTimeout
+              ? remaining
+              : reconnectTimeout;
+          final reconnectClient = HttpClient()..connectionTimeout = timeout;
+          client = reconnectClient;
+          reconnectDeadline = Timer(
+            remaining,
+            () => reconnectClient.close(force: true),
+          );
+          final after = stream.resetInputForReconnect();
           final resumed = await _open(
             client,
             config,
             '/v1/sessions/$bridge/turns/$replayId?after=$after',
             'GET',
-            const Duration(seconds: 4),
+            timeout,
             call: call,
             followRedirects: false,
             onConnection: (current) => _checkReplayConnection(binding, current),
-          );
+          ).timeout(timeout);
           final status = resumed.statusCode;
           if (status == HttpStatus.ok &&
               resumed.headers.value('x-ox-turn-id') == replayId) {
             response = resumed;
-            reconnecting = false;
-            onReconnectingChanged?.call(false);
           } else {
             final failure = OxHarnessException(
               status == HttpStatus.notFound || status == HttpStatus.conflict
@@ -1265,36 +1284,39 @@ class OxHarnessTransport {
                     HttpStatus.badGateway ||
                     HttpStatus.serviceUnavailable ||
                     HttpStatus.gatewayTimeout:
-                await resumed.listen(null).cancel();
                 connectionError = failure;
+                continue;
               default:
                 throw failure;
             }
           }
         }
-        if (response != null) {
-          connectionError = null;
-          await _readStream(
-            response,
-            readTimeout,
-            call: call,
-            onChunk: (chunk) {
-              stream.addBytes(chunk);
-              return !stream.isFinished;
-            },
-          );
-          if (stream.isFinished || replayId == null) return;
-        }
+        connectionError = null;
+        await _readStream(
+          response,
+          readTimeout,
+          call: call,
+          onChunk: (chunk) {
+            stream.addBytes(chunk);
+            // 等到完整事件或心跳，才结束本次重连计时。
+            if (outage.isRunning && chunk.contains(0x0a)) {
+              reconnectDeadline?.cancel();
+              outage.stop();
+              onReconnectingChanged?.call(false);
+            }
+            return !stream.isFinished;
+          },
+        );
+        if (stream.isFinished || replayId == null) return;
       } on IOException catch (error) {
         connectionError = error;
       } on TimeoutException catch (error) {
         connectionError = error;
+      } finally {
+        reconnectDeadline?.cancel();
+        client.close(force: true);
       }
       if (replayId == null) break;
-      if (!reconnecting) {
-        reconnecting = true;
-        onReconnectingChanged?.call(true);
-      }
       response = null;
     }
     if (connectionError != null) throw connectionError;

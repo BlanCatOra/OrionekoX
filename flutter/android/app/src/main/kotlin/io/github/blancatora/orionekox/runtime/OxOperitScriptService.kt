@@ -40,6 +40,7 @@ class OxOperitScriptService : Service() {
         val isCompiler = action == COMPILE_TYPESCRIPT
         if (!isCompiler && action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
             action != DISCOVER_COMPOSE && action != RUN_COMPOSE &&
+            action != DISCOVER_HISTORY && action != RUN_HISTORY &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
@@ -154,11 +155,16 @@ class OxOperitScriptService : Service() {
                     val json = if (OxOperitInputMenu.isMenu(action)) {
                         OxOperitInputMenu.evaluate(engine, entry, source, action, environment)
                     } else {
+                        val hook = when (action) {
+                            DISCOVER_COMPOSE, RUN_COMPOSE -> OxOperitPromptHook.COMPOSE
+                            DISCOVER_HISTORY, RUN_HISTORY -> OxOperitPromptHook.HISTORY
+                            else -> OxOperitPromptHook.FINALIZE
+                        }
                         engine.evaluate<String>(
-                            OxOperitPromptFinalize.script(
+                            hook.script(
                                 entry, source,
-                                discover = action == DISCOVER_FINALIZE || action == DISCOVER_COMPOSE,
-                                compose = action == DISCOVER_COMPOSE || action == RUN_COMPOSE,
+                                discover = action == DISCOVER_FINALIZE ||
+                                    action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY,
                             ),
                         )
                     }
@@ -228,6 +234,8 @@ class OxOperitScriptService : Service() {
         const val COMPILE_TYPESCRIPT = 7
         const val DISCOVER_COMPOSE = 8
         const val RUN_COMPOSE = 9
+        const val DISCOVER_HISTORY = 10
+        const val RUN_HISTORY = 11
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L

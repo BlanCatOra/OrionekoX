@@ -21,17 +21,43 @@ class OxOperitPromptHistory {
          onTextReplaced,
        );
 
+  factory OxOperitPromptHistory.beforePreparation(
+    List<Map<String, dynamic>> messages, {
+    required bool separateCurrentInput,
+    OxPromptTextReplacement? onTextReplaced,
+    Expando<Map<String, dynamic>>? rewrittenFrom,
+  }) {
+    final current =
+        separateCurrentInput && messages.lastOrNull?['role'] == 'user'
+        ? messages.last
+        : null;
+    return OxOperitPromptHistory._(
+      const [],
+      current == null ? messages : messages.sublist(0, messages.length - 1),
+      _lastUser(messages),
+      const {},
+      _MessageReferences(rewrittenFrom),
+      onTextReplaced,
+      currentInput: current,
+      beforeInput: _lastUser(messages),
+    );
+  }
+
   OxOperitPromptHistory._(
     this.messages,
     this.chatMessages,
     this.rawInput,
     this.metadata,
     this._references,
-    this._onTextReplaced,
-  );
+    this._onTextReplaced, {
+    this._currentInput,
+    this._beforeInput,
+    this._inputReplacement,
+  });
   final List<Map<String, dynamic>> messages, chatMessages;
   final String rawInput;
-  String get processedInput => _lastUser(messages);
+  final Map<String, dynamic>? _currentInput;
+  final String? _beforeInput, _inputReplacement;
   String get systemPrompt => [
     for (final m in messages)
       if (_kind(m) == 'SYSTEM') textContent(m['content']),
@@ -39,6 +65,36 @@ class OxOperitPromptHistory {
   final Map<String, dynamic> metadata;
   final _MessageReferences _references;
   final OxPromptTextReplacement? _onTextReplaced;
+
+  List<Map<String, dynamic>> get messagesForPreparation {
+    final current = _currentInput;
+    final replacement = _inputReplacement;
+    if (current != null) {
+      return [
+        ...chatMessages,
+        replacement == null ? current : _withText(current, replacement),
+      ];
+    }
+    if (replacement == null) return chatMessages;
+    final next = [...chatMessages];
+    _replaceLastUser(next, replacement);
+    return next;
+  }
+
+  OxOperitPromptHistory withPreparedMessages(
+    List<Map<String, dynamic>> prepared,
+  ) {
+    if (prepared.isEmpty) throw const FormatException('对话预处理移除了全部消息');
+    _validateToolPairs(prepared);
+    return OxOperitPromptHistory._(
+      prepared,
+      chatMessages,
+      rawInput,
+      metadata,
+      _references,
+      _onTextReplaced,
+    );
+  }
 
   static String _lastUser(List<Map<String, dynamic>> messages) => textContent(
     messages.where((m) => m['role'] == 'user').lastOrNull?['content'],
@@ -91,9 +147,11 @@ class OxOperitPromptHistory {
     OxOperitPromptFamily family = OxOperitPromptFamily.finalize,
     String? composedPrompt,
     Map<String, dynamic> composeMetadata = const {},
+    bool beforePreparation = false,
   }) {
     final composing = family == OxOperitPromptFamily.compose;
     final turns = composing ? const [] : _turns(messages);
+    final system = composing ? composedPrompt : systemPrompt;
     return {
       'event': stage,
       'eventName': stage,
@@ -104,13 +162,17 @@ class OxOperitPromptHistory {
         'stage': stage,
         'chatId': sessionId,
         'rawInput': composing ? null : rawInput,
-        'processedInput': composing ? null : processedInput,
+        'processedInput': composing
+            ? null
+            : beforePreparation
+            ? _inputReplacement ?? _beforeInput
+            : _lastUser(messages),
         'preparedHistory': turns,
         'chatHistory': composing || identical(chatMessages, messages)
             ? turns
             : _turns(chatMessages),
         'metadata': composing ? composeMetadata : metadata,
-        'systemPrompt': composing ? composedPrompt : systemPrompt,
+        'systemPrompt': beforePreparation && system == '' ? null : system,
         'modelParameters': {if (!composing && model.isNotEmpty) 'model': model},
         'availableTools': composing ? const [] : tools,
       },
@@ -120,11 +182,14 @@ class OxOperitPromptHistory {
   OxOperitPromptHistory apply(
     Object? value, {
     bool allowEmptySystemPrompt = false,
+    bool beforePreparation = false,
   }) {
     if (value == null) return this;
     final mutation = switch (value) {
       String s => {'processedInput': s},
-      List turns => {'preparedHistory': turns},
+      List turns => {
+        beforePreparation ? 'chatHistory' : 'preparedHistory': turns,
+      },
       Map<String, dynamic> object => object,
       _ => throw const FormatException('对话预处理返回的内容格式无效'),
     };
@@ -169,16 +234,17 @@ class OxOperitPromptHistory {
       }
     }
     final processed = mutation['processedInput'];
-    if (processed is String && processed.trim().isNotEmpty) {
-      final index = next.lastIndexWhere((m) => m['role'] == 'user');
-      if (index < 0) {
-        next.add({'role': 'user', 'content': processed});
-      } else {
-        next[index] = _withText(next[index], processed);
-      }
+    final replacement = processed is String && processed.trim().isNotEmpty
+        ? processed
+        : null;
+    if (!beforePreparation && replacement != null) {
+      _replaceLastUser(next, replacement);
     }
-    if (next.isEmpty) throw const FormatException('对话预处理移除了全部消息');
+    if (!beforePreparation && next.isEmpty) {
+      throw const FormatException('对话预处理移除了全部消息');
+    }
     _validateToolPairs(next);
+    if (mutation['chatHistory'] != null) _validateToolPairs(chat);
     final raw = mutation['rawInput'];
     final extra = mutation['metadata'];
     return OxOperitPromptHistory._(
@@ -188,7 +254,24 @@ class OxOperitPromptHistory {
       {...metadata, if (extra is Map<String, dynamic>) ...extra},
       _references,
       _onTextReplaced,
+      currentInput: _currentInput,
+      beforeInput: _beforeInput,
+      inputReplacement: beforePreparation
+          ? replacement ?? _inputReplacement
+          : null,
     );
+  }
+
+  void _replaceLastUser(
+    List<Map<String, dynamic>> messages,
+    String replacement,
+  ) {
+    final index = messages.lastIndexWhere((m) => m['role'] == 'user');
+    if (index < 0) {
+      messages.add({'role': 'user', 'content': replacement});
+    } else {
+      messages[index] = _withText(messages[index], replacement);
+    }
   }
 
   Map<String, dynamic> _message(
@@ -218,7 +301,10 @@ class OxOperitPromptHistory {
       _ => throw const FormatException('预处理后的消息类型无效'),
     };
     if (matches.any(
-      (m) => m['content'] is List || m.containsKey('content_blocks'),
+      (m) =>
+          m['content'] is List ||
+          m.containsKey('images') ||
+          m.containsKey('content_blocks'),
     )) {
       throw const FormatException('预处理后的消息无法匹配原附件或签名区块');
     }

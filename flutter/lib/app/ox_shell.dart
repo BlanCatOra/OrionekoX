@@ -3484,6 +3484,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return MemoryDiffPage(
           providers: widget.providers, memoryId: entry.targetId,
           agentId: entry.params['agent'], layer: entry.params['layer'],
+          runtime: _chatRuntime,
+          onOpenMessage: (agent, session, message) =>
+              _revealMemoryMessage(agent, session, message, '记忆版本'),
         );
       case OxSubRouteId.memoryRecall:
         final recall = _recallViewFor(entry);
@@ -3502,8 +3505,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           libraryAgentId: owner,
           onOpenMessage: (agent, session, message) =>
               _revealMemoryMessage(agent, session, message, '记忆来源'),
-          onOpenVersions: (record) =>
-              MemoryDiffPage.showRecord(context, widget.providers, record, libraryAgentId: owner),
+          onOpenVersions: (record) => MemoryDiffPage.showRecord(
+            context,
+            widget.providers,
+            record,
+            libraryAgentId: owner,
+            runtime: _chatRuntime,
+            onOpenMessage: (agent, session, message) =>
+                _revealMemoryMessage(agent, session, message, '记忆来源'),
+          ),
         );
       case OxSubRouteId.contextGovernance:
         return ContextGovernancePage(runtime: _chatRuntime);

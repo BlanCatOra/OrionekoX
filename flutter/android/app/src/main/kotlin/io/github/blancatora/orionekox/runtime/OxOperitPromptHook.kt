@@ -1,11 +1,14 @@
 package io.github.blancatora.orionekox.runtime
 
 /** 在当前包的 CommonJS 模块内收集实际注册的回调，每次执行都使用新的引擎。 */
-internal object OxOperitPromptFinalize {
-    fun script(entry: String, source: String, discover: Boolean, compose: Boolean = false): String = """
+internal enum class OxOperitPromptHook(private val registration: String) {
+    FINALIZE("registerPromptFinalizeHook"),
+    COMPOSE("registerSystemPromptComposeHook"),
+    HISTORY("registerPromptHistoryHook");
+
+    fun script(entry: String, source: String, discover: Boolean): String = """
         await (async function () {
-          ${OxOperitCommonJs.registration(entry, source,
-              if (compose) "registerSystemPromptComposeHook" else "registerPromptFinalizeHook")}
+          ${OxOperitCommonJs.registration(entry, source, registration)}
           if ($discover) return stringify(Array.from(hooks.keys()).sort());
           const event = parse(readEvent());
           const handler = hooks.get(event.hookId);

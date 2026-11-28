@@ -171,9 +171,9 @@ void main() {
     expect(find.textContaining('时间未知'), findsOneWidget);
   });
 
-  testWidgets('未传 providers 时用演示数据', (tester) async {
+  testWidgets('缺少记忆数据时显示不可用状态', (tester) async {
     await pump(tester, const MemoryDiffPage());
-    expect(find.textContaining('OxGlassSurface'), findsWidgets);
+    expect(find.text('记忆版本当前不可用。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

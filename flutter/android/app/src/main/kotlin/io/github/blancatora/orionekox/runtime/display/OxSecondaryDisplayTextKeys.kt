@@ -6,6 +6,16 @@ import android.view.KeyEvent
 private const val MaxInputLength = 512
 private const val TypingModifiers = KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON
 
+internal fun requireSecondaryDisplayKey(key: String?): Int = when (key) {
+    "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+    "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+    "up" -> KeyEvent.KEYCODE_DPAD_UP
+    "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+    "backspace" -> KeyEvent.KEYCODE_DEL
+    "enter" -> KeyEvent.KEYCODE_ENTER
+    else -> OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可用的副屏按键。")
+}
+
 internal fun requireSecondaryDisplayText(value: String?): String {
     val hasControl = value?.any { it.isISOControl() || it == '\u2028' || it == '\u2029' } == true
     if (value.isNullOrEmpty() || value.length > MaxInputLength || hasControl ||

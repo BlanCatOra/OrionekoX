@@ -1,10 +1,25 @@
 package io.github.blancatora.orionekox.runtime.display
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class OxSecondaryDisplayTextKeysTest {
+    @Test
+    fun mapsOnlyTheExposedShortcutKeys() {
+        assertEquals(KeyEvent.KEYCODE_DPAD_LEFT, requireSecondaryDisplayKey("left"))
+        assertEquals(KeyEvent.KEYCODE_DPAD_RIGHT, requireSecondaryDisplayKey("right"))
+        assertEquals(KeyEvent.KEYCODE_DPAD_UP, requireSecondaryDisplayKey("up"))
+        assertEquals(KeyEvent.KEYCODE_DPAD_DOWN, requireSecondaryDisplayKey("down"))
+        assertEquals(KeyEvent.KEYCODE_DEL, requireSecondaryDisplayKey("backspace"))
+        assertEquals(KeyEvent.KEYCODE_ENTER, requireSecondaryDisplayKey("enter"))
+        for (key in listOf(null, "", "home", "power", "KEYCODE_ENTER", "66")) {
+            val failure = assertThrows(OxSecondaryDisplayFailure::class.java) { requireSecondaryDisplayKey(key) }
+            assertEquals(OxSecondaryDisplayError.INVALID_ARGUMENT, failure.errorCode)
+        }
+    }
+
     @Test
     fun preservesPrintableInputBeforeKeyboardMapping() {
         val value = " A1-# 😀 "

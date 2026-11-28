@@ -6202,7 +6202,7 @@ def terminal_request(uri, token, method, path, body=None, *, upload_headers=None
             yield response
 
 
-def terminal_events(response):
+def terminal_events(response, *, include_heartbeats=False):
     if response.getheader("Content-Type", "").split(";")[0].strip() != "application/x-ndjson":
         raise ValueError("响应缺少主机事件流")
     while True:
@@ -6216,6 +6216,8 @@ def terminal_events(response):
             if not isinstance(event, dict):
                 raise ValueError("主机事件格式无效")
             yield event
+        elif include_heartbeats:
+            yield None
 
 
 def watch_from_terminal(endpoint, token, code, output, status):
@@ -6475,6 +6477,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
     route = f"/v1/sessions/{sid}/turns"
     turn = None
     cursor = retries = 0
+    reconnect_until = None
     reply = TerminalReply(output, status)
     try:
         while True:
@@ -6492,7 +6495,11 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                     submission = f"/v1/sessions/{sid}/continuations"
                 request = terminal_request(uri, token, "POST", submission, body)
             else:
-                request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}")
+                remaining = reconnect_until - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("回复连接已中断")
+                request = terminal_request(uri, token, "GET", f"{route}/{turn}?after={cursor}",
+                                           timeout=min(4, remaining))
             try:
                 with request as response:
                     if sync_id and (response.status == 410 or (turn and response.status in (404, 409))):
@@ -6517,11 +6524,16 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                                     print(f"观看码 {code}", file=status, flush=True)
                                 if live_view:
                                     print("可在 Ox 原对话中观看本轮", file=status, flush=True)
-                    for event in terminal_events(response):
+                    for event in terminal_events(response, include_heartbeats=True):
+                        if event is None:
+                            retries = 0
+                            reconnect_until = None
+                            continue
                         seq = event.get("event_seq")
                         if event.get("session_id") != sid or type(seq) is not int or seq != cursor + 1:
                             raise ValueError("主机事件的会话或序号不匹配")
                         retries = 0
+                        reconnect_until = None
                         cursor = seq
                         if event.get("type") == "permission_request":
                             terminal_approval(uri, token, sid, event, input_stream, status)
@@ -6534,12 +6546,18 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             except (OSError, http.client.HTTPException):
                 if not turn and not sync_id:
                     raise ValueError("主机未确认收件，请核对原会话后再发送") from None
+            if turn and reconnect_until is None:
+                reconnect_until = time.monotonic() + TurnReplay.disconnect_grace
+                retries = 0
+            elif not turn and retries >= 3:
+                raise ValueError("回复连接已中断")
             if retries == 0:
                 print("连接中断，正在重新连接主机", file=status, flush=True)
             retries += 1
-            if retries > 3:
+            delay = min(0.25 * retries, 2)
+            if reconnect_until is not None and delay >= reconnect_until - time.monotonic():
                 raise ValueError("回复连接已中断")
-            time.sleep(0.25 * retries)
+            time.sleep(delay)
     except KeyboardInterrupt:
         if turn:
             try:

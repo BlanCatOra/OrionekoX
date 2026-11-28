@@ -158,9 +158,9 @@ void main() {
       expect(find.textContaining('s_gone'), findsNothing);
     });
 
-    testWidgets('未传 providers 时用演示数据', (tester) async {
+    testWidgets('缺少记忆数据时显示不可用状态', (tester) async {
       await pump(tester, const MemoryTimelinePage());
-      expect(find.textContaining('material_ui 导入规范'), findsOneWidget);
+      expect(find.text('记忆时间线当前不可用。'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -207,9 +207,9 @@ void main() {
       expect(find.textContaining('可能已被删除'), findsOneWidget);
     });
 
-    testWidgets('未传 providers 时用演示数据', (tester) async {
+    testWidgets('缺少记忆数据时显示不可用状态', (tester) async {
       await pump(tester, const MemorySourcePage());
-      expect(find.textContaining('原话摘录'), findsOneWidget);
+      expect(find.text('记忆来源当前不可用。'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

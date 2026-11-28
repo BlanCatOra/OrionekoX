@@ -315,7 +315,9 @@ int main(int argc, char **argv) {
     int is_prompt = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
                                 !strcmp(argv[1], "--run-finalize") ||
                                 !strcmp(argv[1], "--discover-compose") ||
-                                !strcmp(argv[1], "--run-compose"));
+                                !strcmp(argv[1], "--run-compose") ||
+                                !strcmp(argv[1], "--discover-history") ||
+                                !strcmp(argv[1], "--run-history"));
     int is_menu = argc == 2 && (!strcmp(argv[1], "--discover-input-menu") ||
                               !strcmp(argv[1], "--create-input-menu") ||
                               !strcmp(argv[1], "--toggle-input-menu"));

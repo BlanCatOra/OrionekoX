@@ -6,18 +6,21 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_chat/ox_chat.dart';
 
-import 'memory_dreaming_revision_sheet.dart';
+import 'memory_dreaming_source_review.dart';
 
 /// 记忆版本对比。
 class MemoryDiffPage extends StatefulWidget {
   const MemoryDiffPage({
     super.key,
     this.providers,
+    this.runtime,
     this.memoryId,
     this.agentId,
     this.layer,
+    this.onOpenMessage,
   });
 
   final String? agentId;
@@ -25,6 +28,8 @@ class MemoryDiffPage extends StatefulWidget {
 
   /// 共享状态；传入后读真实记忆。
   final OxAppProviders? providers;
+  final OxChatRuntimeController? runtime;
+  final void Function(String agent, String session, String message)? onOpenMessage;
 
   /// 要查看的记忆 id；为空时取当前 Agent 的第一条。
   final String? memoryId;
@@ -34,13 +39,15 @@ class MemoryDiffPage extends StatefulWidget {
     OxAppProviders providers,
     OxMemoryRecord record, {
     String? libraryAgentId,
+    OxChatRuntimeController? runtime,
+    void Function(String agent, String session, String message)? onOpenMessage,
   }) async {
     await OxSheet.show<void>(
       context,
       title: '记忆版本',
       child: ListenableBuilder(
-        listenable: providers,
-        builder: (context, _) {
+        listenable: Listenable.merge([providers, runtime]),
+        builder: (sheet, _) {
           final scoped = libraryAgentId == record.agentId;
           final ownsRecord = scoped
               ? providers.activeAgentById(record.agentId) != null
@@ -56,7 +63,17 @@ class MemoryDiffPage extends StatefulWidget {
               : null;
           return current == null
               ? const Text('这条记忆当前不可用。')
-              : _MemoryVersions(providers: providers, record: current, libraryScoped: scoped);
+              : _MemoryVersions(
+                  providers: providers,
+                  runtime: runtime,
+                  record: current,
+                  libraryScoped: scoped,
+                  onOpenMessage: onOpenMessage == null ? null : (agent, session, message) {
+                    if (!context.mounted || ModalRoute.isCurrentOf(sheet) != true) return;
+                    Navigator.of(sheet).pop();
+                    onOpenMessage(agent, session, message);
+                  },
+                );
         },
       ),
     );
@@ -71,19 +88,26 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
   void initState() {
     super.initState();
     widget.providers?.addListener(_onChanged);
+    widget.runtime?.addListener(_onChanged);
   }
 
   @override
   void didUpdateWidget(MemoryDiffPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.providers == oldWidget.providers) return;
-    oldWidget.providers?.removeListener(_onChanged);
-    widget.providers?.addListener(_onChanged);
+    if (widget.providers != oldWidget.providers) {
+      oldWidget.providers?.removeListener(_onChanged);
+      widget.providers?.addListener(_onChanged);
+    }
+    if (widget.runtime != oldWidget.runtime) {
+      oldWidget.runtime?.removeListener(_onChanged);
+      widget.runtime?.addListener(_onChanged);
+    }
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onChanged);
+    widget.runtime?.removeListener(_onChanged);
     super.dispose();
   }
 
@@ -105,63 +129,29 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
-    final hasLive = widget.providers != null;
     final record = _record;
 
     return OxPageScaffold(
       title: '记忆版本对比',
-      subtitle: !hasLive
-          ? 'm2 · 示例内容更新'
-          : (record == null ? '未找到该记忆' : '${record.layer.label} · 当前版本'),
       children: [
-        if (hasLive && record == null)
+        if (record == null)
           OxCard(
             child: Text(
-              widget.memoryId == null
+              widget.providers == null
+                  ? '记忆版本当前不可用。'
+                  : widget.memoryId == null
                   ? '当前 Agent 还没有记忆记录，无法对比版本。'
                   : '这条记忆当前不可用，无法对比版本。',
               style: t.typography.bodyMuted,
             ),
           )
-        else if (record != null) ...[
+        else ...[
           OxCard(
             child: _MemoryVersions(
               providers: widget.providers!,
+              runtime: widget.runtime,
               record: record,
-            ),
-          ),
-        ] else ...[
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: sp.xs,
-                  runSpacing: sp.xs,
-                  children: const [
-                    OxBadge(
-                      label: 'v1 · 3 个月前 · 置信 42%',
-                      tone: OxBadgeTone.warning,
-                    ),
-                    OxBadge(
-                      label: 'v2 · 当前 · 置信 98%',
-                      tone: OxBadgeTone.success,
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.sm),
-                OxCodeDiffView.fromUnified(
-                  '@@ -1,2 +1,2 @@\n'
-                  '-OxGlassSurface(tier: 2)\n'
-                  '+OxGlassSurface(tier: OxGlassBlurTier.live)',
-                  fileLabel: 'memory.md · m2',
-                  palette: OxCodeDiffPalette.resolve(
-                    themeId: t.id,
-                    brightness: t.brightness,
-                  ),
-                ),
-              ],
+              onOpenMessage: widget.onOpenMessage,
             ),
           ),
         ],
@@ -171,12 +161,20 @@ class _MemoryDiffPageState extends State<MemoryDiffPage> {
 }
 
 class _MemoryVersions extends StatefulWidget {
-  _MemoryVersions({required this.providers, required this.record, this.libraryScoped = false})
+  _MemoryVersions({
+    required this.providers,
+    required this.record,
+    this.runtime,
+    this.libraryScoped = false,
+    this.onOpenMessage,
+  })
     : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
   final OxAppProviders providers;
+  final OxChatRuntimeController? runtime;
   final OxMemoryRecord record;
   final bool libraryScoped;
+  final void Function(String agent, String session, String message)? onOpenMessage;
 
   @override
   State<_MemoryVersions> createState() => _MemoryVersionsState();
@@ -244,6 +242,15 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
       children: [
         _CurrentMemoryVersion(record: record),
         SizedBox(height: t.spacing.md),
+        if (record.dreaming != null)
+          MemoryDreamingSourceReview(
+            providers: widget.providers,
+            runtime: widget.runtime,
+            record: record,
+            libraryScoped: widget.libraryScoped,
+            showVersion: false,
+            onOpenMessage: widget.onOpenMessage,
+          ),
         if (!record.isLongTerm || selected == null)
           Text('无历史版本', style: t.typography.bodyMuted)
         else ...[
@@ -309,8 +316,15 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               ].join('  '),
               style: t.typography.bodyMuted,
             ),
-          if (selected.dreaming case final provenance?)
-            MemoryDreamingReferences(sources: provenance.sources),
+          if (selected.dreaming != null)
+            MemoryDreamingSourceReview(
+              providers: widget.providers,
+              runtime: widget.runtime,
+              record: record,
+              history: selected,
+              libraryScoped: widget.libraryScoped,
+              onOpenMessage: widget.onOpenMessage,
+            ),
           SizedBox(height: t.spacing.sm),
           Wrap(
             spacing: t.spacing.sm,

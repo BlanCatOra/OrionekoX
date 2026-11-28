@@ -63,6 +63,7 @@ class OxOperitPromptReceipt {
           final family = switch (row['family']) {
             null || 'finalize' => OxOperitPromptFamily.finalize,
             'compose' => OxOperitPromptFamily.compose,
+            'history' => OxOperitPromptFamily.history,
             _ => null,
           };
           if (family == null) return null;

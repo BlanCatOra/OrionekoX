@@ -18,8 +18,8 @@ class _FaultBridge {
     _server.listen(_handle);
   }
 
-  static Future<_FaultBridge> start() async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  static Future<_FaultBridge> start({int port = 0}) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     return _FaultBridge(server);
   }
 
@@ -206,6 +206,10 @@ class _FaultBridge {
         // 断在第 3 条事件的半行中。续接时应该丢掉半行并重读第 3 条。
         final partial = utf8.encode('{"type":"text","text":"续');
         request.response.add(partial.sublist(0, partial.length - 1));
+        if (holdStream) {
+          await request.response.flush();
+          await release.future;
+        }
         await request.response.close();
         return;
       }
@@ -596,6 +600,42 @@ void main() {
         OxStreamPhase.streaming,
         OxStreamPhase.idle,
       ]);
+    });
+
+    test('主机地址恢复监听后补收原轮次，连接中断期间保持重连', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      bridge.holdStream = true;
+      final port = Uri.parse(bridge.baseUrl).port;
+      final received = Completer<void>();
+      final finished = Completer<void>();
+      runtime.addListener(() {
+        final reply = runtime.messages.lastOrNull;
+        if (reply == null || reply.isUser) return;
+        if (reply.toolChain.isNotEmpty && !received.isCompleted) {
+          received.complete();
+        }
+        if (reply.deliveryState == 'sent' && !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+      await runtime.sendMessageWithActiveConfig('读取示例');
+      await received.future.timeout(const Duration(seconds: 4));
+      await bridge.close();
+      // 地址持续不可达 16 秒，仍在主机保留轮次的窗口内。
+      await Future<void>.delayed(const Duration(seconds: 16));
+      expect(runtime.isHarnessReconnecting, isTrue);
+      final recovered = await _FaultBridge.start(port: port);
+      addTearDown(recovered.close);
+      await finished.future.timeout(const Duration(seconds: 5));
+
+      final reply = runtime.messages.last;
+      expect(reply.text, '首段续接正文');
+      expect(reply.toolChain.single.outputSummary, '已读');
+      expect(bridge.turnPosts, 1);
+      expect(recovered.turnPosts, 0);
+      expect(recovered.replayCursors, [2]);
     });
 
     test('远端轮次过期时结束续接并保留已读正文', () async {

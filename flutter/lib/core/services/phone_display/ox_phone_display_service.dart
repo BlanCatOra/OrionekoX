@@ -4,6 +4,19 @@ enum OxPhoneDisplayConnection { unavailable, permission, connecting, ready }
 
 enum OxPhoneDisplayOwner { user, agent }
 
+enum OxPhoneDisplayKey {
+  left('左方向键'),
+  right('右方向键'),
+  up('上方向键'),
+  down('下方向键'),
+  backspace('退格'),
+  enter('回车');
+
+  const OxPhoneDisplayKey(this.label);
+
+  final String label;
+}
+
 class OxPhoneDisplayApp {
   const OxPhoneDisplayApp({required this.component, required this.label});
 
@@ -198,6 +211,18 @@ class OxPhoneDisplayService {
     'y': y,
   });
 
+  Future<void> longPress(
+    String sessionId, {
+    required double x,
+    required double y,
+    required int controlEpoch,
+    String? agentId,
+  }) => channel.invokeMethod<void>('longPress', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'x': x,
+    'y': y,
+  });
+
   Future<void> swipe(
     String sessionId, {
     required double x,
@@ -222,6 +247,16 @@ class OxPhoneDisplayService {
     'pressBack',
     _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
   );
+
+  Future<void> pressKey(
+    String sessionId, {
+    required OxPhoneDisplayKey key,
+    required int controlEpoch,
+    String? agentId,
+  }) => channel.invokeMethod<void>('pressKey', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'key': key.name,
+  });
 
   Future<void> typeText(
     String sessionId, {

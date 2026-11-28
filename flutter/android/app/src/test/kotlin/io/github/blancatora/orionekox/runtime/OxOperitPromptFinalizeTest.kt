@@ -22,6 +22,12 @@ class OxOperitPromptFinalizeTest {
           ToolPkg.registerPromptEstimateFinalizeHook({id: 'estimate', function: nested});
           ToolPkg.registerPromptFinalizeHook({id: 'alpha', function: () => null});
           ToolPkg.registerSystemPromptComposeHook({id: 'alpha', function: nested});
+          ToolPkg.registerPromptHistoryHook({id: 'alpha', function: async e => {
+            await Promise.resolve();
+            const p = e.eventPayload;
+            return p.stage === 'before_prepare_history' ? p.chatHistory : p.preparedHistory;
+          }});
+          ToolPkg.registerPromptEstimateHistoryHook({id: 'estimate-history', function: nested});
         };
     """.trimIndent()
 
@@ -53,13 +59,13 @@ class OxOperitPromptFinalizeTest {
     }
 
     @Test fun discoversOnlyActuallyRegisteredFinalizeCallbacksInOrder() {
-        assertEquals("""["alpha","zeta"]""", evaluate(OxOperitPromptFinalize.script(entry, source, true)))
+        assertEquals("""["alpha","zeta"]""", evaluate(OxOperitPromptHook.FINALIZE.script(entry, source, true)))
         val noRegistration = """exports.text = "registerPromptFinalizeHook";"""
-        assertEquals("[]", evaluate(OxOperitPromptFinalize.script(entry, noRegistration, true)))
+        assertEquals("[]", evaluate(OxOperitPromptHook.FINALIZE.script(entry, noRegistration, true)))
     }
 
     @Test fun invokesOnlyTheEventHookAndPreservesNullAndReadOnlyEnvironment() {
-        val script = OxOperitPromptFinalize.script(entry, source, false)
+        val script = OxOperitPromptHook.FINALIZE.script(entry, source, false)
         assertEquals("null", evaluate(script, """{"hookId":"alpha"}"""))
         assertEquals(
             """["before_send_to_model","只读","undefined","undefined"]""",
@@ -83,16 +89,37 @@ class OxOperitPromptFinalizeTest {
                 }
                 assertEquals(
                     """["alpha"]""",
-                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, true, compose = true)),
+                    engine.evaluate<String>(OxOperitPromptHook.COMPOSE.script(entry, source, true)),
                 )
                 assertEquals(
                     """"base / catalog"""",
-                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, false, compose = true)),
+                    engine.evaluate<String>(OxOperitPromptHook.COMPOSE.script(entry, source, false)),
                 )
                 assertEquals(
                     "null",
-                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, false)),
+                    engine.evaluate<String>(OxOperitPromptHook.FINALIZE.script(entry, source, false)),
                 )
+            }
+        }
+    }
+
+    @Test fun historyUsesItsOwnRegistryAndBothStagePayloadsInQuickJs() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                var stage = "before_prepare_history"
+                engine.function("__oxReadModule") { "module.exports = () => null;" }
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") {
+                    """{"hookId":"alpha","eventPayload":{"stage":"$stage","chatHistory":["raw"],"preparedHistory":["formatted"]}}"""
+                }
+                val hook = OxOperitPromptHook.HISTORY
+                assertEquals("""["alpha"]""", engine.evaluate<String>(hook.script(entry, source, true)))
+                val run = hook.script(entry, source, false)
+                assertEquals("""["raw"]""", engine.evaluate<String>(run))
+                stage = "after_prepare_history"
+                assertEquals("""["formatted"]""", engine.evaluate<String>(run))
             }
         }
     }

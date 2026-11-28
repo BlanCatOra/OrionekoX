@@ -68,6 +68,8 @@ class OxOperitLinuxTrial {
       'runFinalize' => '--run-finalize',
       'discoverCompose' => '--discover-compose',
       'runCompose' => '--run-compose',
+      'discoverHistory' => '--discover-history',
+      'runHistory' => '--run-history',
       'discoverInputMenu' => '--discover-input-menu',
       'createInputMenu' => '--create-input-menu',
       'toggleInputMenu' => '--toggle-input-menu',

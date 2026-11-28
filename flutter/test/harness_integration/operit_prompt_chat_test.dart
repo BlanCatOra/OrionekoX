@@ -19,6 +19,7 @@ import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -125,7 +126,6 @@ class _Chat {
       };
     });
     sample.messenger.setMockMethodCallHandler(_scripts, (call) async {
-      expect(call.method, 'runFinalize');
       final args = call.arguments as Map;
       expect(args['entry'], _entry);
       final source = ZipDecoder()
@@ -134,6 +134,12 @@ class _Chat {
       expect(args['source'], utf8.decode(source.content));
       final event = jsonDecode(args['arguments'] as String) as _Json;
       expect(event['event'], event['eventName']);
+      expect(
+        call.method,
+        OxOperitPromptFamily.history.stages.contains(event['event'])
+            ? 'runHistory'
+            : 'runFinalize',
+      );
       expect(event['hookId'], _hook);
       expect(event['toolPkgId'], 'shelf');
       sample.events.add(event);
@@ -184,7 +190,10 @@ class _Chat {
       )
       ..addFile(
         ArchiveFile.string(_entry, '''
-exports.registerToolPkg = () => ToolPkg.registerPromptFinalizeHook({id:'recent',function:exports.recent});
+exports.registerToolPkg = () => {
+  ToolPkg.registerPromptFinalizeHook({id:'recent',function:exports.recent});
+  ToolPkg.registerPromptHistoryHook({id:'recent',function:() => null});
+};
 exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
 '''),
       );
@@ -209,14 +218,17 @@ exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
     return store.find(store.keyFor(draft))!;
   }
 
-  void enable() => grants.setEnabled('a', installed, _hook, enabled: true);
-  void revoke() => grants.setEnabled(
-    'a',
-    installed,
-    _hook,
-    enabled: false,
-    expectedToken: grants.forAgent('a').single.token,
-  );
+  void enable([OxOperitPromptFamily family = OxOperitPromptFamily.finalize]) =>
+      grants.setEnabled('a', installed, _hook, enabled: true, family: family);
+  void revoke([OxOperitPromptFamily family = OxOperitPromptFamily.finalize]) =>
+      grants.setEnabled(
+        'a',
+        installed,
+        _hook,
+        enabled: false,
+        family: family,
+        expectedToken: grants.forAgent('a').single.token,
+      );
   Future<bool> send(String text) => chat.sendMessageWithActiveConfig(text);
   Future<void> close() async {
     chat.dispose();
@@ -233,6 +245,218 @@ void main() {
 
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
+  test(
+    'Linux 历史钩子在系统提示词组合前后处理实际 API 请求',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = await _Chat.open(worker: linuxWorker!);
+      f.response = (_) => {'content': '历史回信'};
+      expect(await f.send('历史条目'), isTrue);
+      f.chat.createSession('另一人的目录', agentId: 'b');
+      final other = f.chat.activeSessionId;
+      expect(await f.send('旁册专属条目'), isTrue);
+      f.chat.switchSession(f.session);
+
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile.string(
+            'manifest.json',
+            '{"toolpkg_id":"historyfixture","version":"1","main":"main.js"}',
+          ),
+        )
+        ..addFile(
+          ArchiveFile.string('main.js', r'''
+exports.registerToolPkg = () => {
+  ToolPkg.registerPromptHistoryHook({id: 'z-check', async function(e) {
+    await Promise.resolve();
+    const p = e.eventPayload;
+    if (p.stage === 'before_prepare_history') {
+      if (p.chatHistory.some(t => t.content.startsWith('历史'))) throw new Error('hook order');
+      return {metadata: {checked: true}};
+    }
+    if (!p.metadata.checked || !p.metadata.rewritten) throw new Error('history mutation lost');
+    return p.preparedHistory;
+  }});
+  ToolPkg.registerPromptHistoryHook({id: 'a-trim', function(e) {
+    const p = e.eventPayload;
+    if (/旁册专属条目|image\/png|base64/.test(JSON.stringify(p))) throw new Error('history scope');
+    if (e.eventName !== p.stage || e.chatId !== undefined) throw new Error('event envelope');
+    if (p.stage === 'before_prepare_history') {
+      if (p.preparedHistory.length !== 0 || p.systemPrompt !== null) throw new Error('early prompt');
+      if (p.processedInput === '查看封面' &&
+          p.chatHistory.some(t => t.content === p.processedInput) &&
+          !p.chatHistory.some(t => t.kind === 'TOOL_RESULT')) throw new Error('current input in past history');
+      return p.chatHistory.filter(t => !t.content.startsWith('历史'));
+    }
+    if (!p.metadata.checked || !p.systemPrompt.endsWith('核对版次。')) throw new Error('prompt order');
+    return {
+      preparedHistory: p.preparedHistory.map(t =>
+        t.content === '查看封面' ? {...t, content:'封面核对'} : t),
+      metadata: {rewritten: true}
+    };
+  }});
+  ToolPkg.registerSystemPromptComposeHook({id: 'a-trim', function(e) {
+    const p = e.eventPayload;
+    if (p.stage === 'after_compose_system_prompt') return p.systemPrompt + '\n核对版次。';
+    return null;
+  }});
+  ToolPkg.registerPromptFinalizeHook({id: 'a-trim', function(e) {
+    if (!e.eventPayload.metadata.rewritten) throw new Error('finalize order');
+    return null;
+  }});
+  ToolPkg.registerPromptEstimateHistoryHook({id: 'estimate', function() {
+    throw new Error('estimate history must use its own registry');
+  }});
+};
+'''),
+        );
+      final installed = await f.installArchive(
+        File('${f.root.path}/history.toolpkg')
+          ..writeAsBytesSync(ZipEncoder().encode(archive)),
+      );
+      final pipeline = f.app.operitPromptPipeline!;
+      final hooks = await pipeline.runner.discover(installed);
+      expect(hooks, [
+        (family: OxOperitPromptFamily.history, id: 'a-trim'),
+        (family: OxOperitPromptFamily.history, id: 'z-check'),
+        (family: OxOperitPromptFamily.compose, id: 'a-trim'),
+        (family: OxOperitPromptFamily.finalize, id: 'a-trim'),
+      ]);
+      for (final hook in hooks.reversed) {
+        f.grants.setEnabled(
+          'a',
+          installed,
+          hook.id,
+          family: hook.family,
+          enabled: true,
+        );
+      }
+      const tool = 'read_catalog';
+      final invoked = <Object?>[];
+      f.app.toolRegistry.upsert(
+        const OxToolSpec(
+          name: tool,
+          description: '读取目录',
+          source: OxToolSource.builtin,
+          policy: OxToolPolicy.auto,
+        ),
+      );
+      f.app.toolExecutor.registerHandler(tool, (args) async {
+        invoked.add(args['edition']);
+        return '目录已找到';
+      });
+      const png =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      final photo = File('${f.root.path}/cover.png')
+        ..writeAsBytesSync(base64Decode(png));
+      f.chat.addPendingAttachment(
+        OxChatAttachment(
+          id: 'cover',
+          name: 'cover.png',
+          kind: OxAttachmentKind.image,
+          sizeLabel: '1px',
+          mime: 'image/png',
+          path: photo.path,
+        ),
+      );
+      const function = {'name': tool, 'arguments': '{"edition":2}'};
+      f.response = (_) => f.bodies.length == 3
+          ? {
+              'tool_calls': [
+                {
+                  'id': 'catalog-call',
+                  'index': 0,
+                  'type': 'function',
+                  'function': function,
+                },
+              ],
+            }
+          : {'content': '已核对'};
+      expect(await f.send('查看封面'), isTrue);
+      expect(invoked, [2]);
+      expect(f.bodies, hasLength(4));
+      for (final body in f.bodies.skip(2)) {
+        final rows = _rows(body, 'messages');
+        expect(rows.first['content'], endsWith('核对版次。'));
+        final parts = _rows(
+          rows.singleWhere((row) => row['role'] == 'user'),
+          'content',
+        );
+        expect(parts, [
+          {'type': 'text', 'text': '封面核对'},
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:image/png;base64,$png'},
+          },
+        ]);
+        expect(jsonEncode(rows), isNot(contains('历史条目')));
+        expect(jsonEncode(rows), isNot(contains('旁册专属条目')));
+      }
+      final followup = _rows(f.bodies.last, 'messages');
+      final calls = followup.singleWhere((row) => row['tool_calls'] != null);
+      expect(calls['tool_calls'], [
+        {'id': 'catalog-call', 'type': 'function', 'function': function},
+      ]);
+      final result = followup.singleWhere((row) => row['role'] == 'tool');
+      expect(result['tool_call_id'], 'catalog-call');
+      expect(result['content'], contains('目录已找到'));
+      expect(
+        f.chat.messages.where((row) => row.isUser).map((row) => row.text),
+        ['历史条目', '查看封面'],
+      );
+      expect(
+        f.chat.messages.where((row) => row.isUser).last.attachments.single.id,
+        'cover',
+      );
+      final restored = OxChatMessage.fromJson(f.chat.messages.last.toJson());
+      final receipt = restored.firstOperitPrompt!;
+      expect(
+        receipt.hooks.map((hook) => (family: hook.family, id: hook.hookId)),
+        hooks,
+      );
+      expect(receipt.changes, (
+        kept: 0,
+        rewritten: 2,
+        removed: 2,
+        added: 0,
+        reordered: false,
+      ));
+
+      final preview = await pipeline.preview(
+        agentId: 'a',
+        installed: installed,
+        sample: OxOperitPromptSample.parse('''
+        [{"role":"system","content":"样本说明"},{"role":"user","content":"历史样本"},
+         {"role":"assistant","content":"历史样本回复"},{"role":"user","content":"查看封面"}]
+        ''', json: true),
+        defaultModel: 'catalog',
+        ownsPreview: () => true,
+        cancellation: OxOperitPromptCancellation(),
+      );
+      expect(preview.messages.last.message['content'], '封面核对');
+      expect(preview.changes.removed, 2);
+      expect(f.bodies, hasLength(4));
+
+      expect(
+        await f.chat.sendWorkflowMessage('独立工作流输入', (
+          agent: 'a',
+          session: f.session,
+          message: 'workflow-reply',
+          turn: 'workflow-turn',
+        )),
+        isTrue,
+      );
+      expect(_rows(f.bodies.last, 'messages').last['content'], '独立工作流输入');
+      expect(f.chat.messages.last.firstOperitPrompt, isNull);
+
+      f.chat.switchSession(other);
+      expect(await f.send('旁册新条目'), isTrue);
+      expect(_userTexts(f.bodies.last), ['旁册专属条目', '旁册新条目']);
+      expect(f.chat.messages.last.firstOperitPrompt, isNull);
+    }, _Loopback()),
+    skip: !Platform.isLinux || linuxWorker == null,
+  );
   testWidgets('Linux 组合插件与 Operit 原版楼层限制器共同处理实际 API 请求', (tester) async {
     final sample = (await tester.runAsync(
       () => HttpOverrides.runWithHttpOverrides(() async {
@@ -297,7 +521,10 @@ void main() {
         final runner = f.app.operitPromptPipeline!.runner;
         final catalog = await runner.discover(compose);
         expect(catalog, [
-          for (final family in OxOperitPromptFamily.values)
+          for (final family in [
+            OxOperitPromptFamily.compose,
+            OxOperitPromptFamily.finalize,
+          ])
             (family: family, id: 'catalog'),
         ]);
         final limiter = (await runner.discover(floor)).single;
@@ -685,6 +912,7 @@ void main() {
     () => HttpOverrides.runWithHttpOverrides(() async {
       final f = await _Chat.open();
       f.enable();
+      f.enable(OxOperitPromptFamily.history);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final turns = <_Json>[];
@@ -741,16 +969,24 @@ void main() {
     }, _Loopback()),
   );
 
-  for (final action in ['撤销再授权', '替换安装包', '停止']) {
+  for (final (action, family) in [
+    for (final action in ['撤销再授权', '替换安装包', '停止'])
+      for (final family in [
+        OxOperitPromptFamily.history,
+        OxOperitPromptFamily.finalize,
+      ])
+        (action, family),
+  ]) {
     test(
-      '$action 后迟到的预处理结果不能再次向模型发请求',
+      '${family.label}在$action后丢弃迟到的结果',
       () => HttpOverrides.runWithHttpOverrides(() async {
         final f = await _Chat.open();
-        f.enable();
+        f.enable(family);
+        final stages = family.stages;
         final entered = Completer<void>();
         final release = Completer<void>();
         f.onHook = (event) async {
-          if (event['event'] == (action == '停止' ? _first : _last)) {
+          if (event['event'] == (action == '停止' ? stages.first : stages.last)) {
             entered.complete();
             await release.future;
           }
@@ -762,8 +998,8 @@ void main() {
         try {
           switch (action) {
             case '撤销再授权':
-              f.revoke();
-              f.enable();
+              f.revoke(family);
+              f.enable(family);
             case '替换安装包':
               await f.install(2);
               expect(f.grants.forAgent('a'), isEmpty);
@@ -778,7 +1014,7 @@ void main() {
         await send;
         expect(
           f.events.map((e) => e['event']),
-          action == '停止' ? [_first] : [_first, _last],
+          action == '停止' ? [stages.first] : stages,
         );
         if (action == '停止') {
           expect(_userTexts(f.bodies.single), ['乙的新请求']);

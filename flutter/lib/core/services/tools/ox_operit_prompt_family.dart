@@ -1,4 +1,8 @@
 enum OxOperitPromptFamily {
+  history('历史处理', 'discoverHistory', 'runHistory', [
+    'before_prepare_history',
+    'after_prepare_history',
+  ]),
   compose('系统提示词组合', 'discoverCompose', 'runCompose', [
     'before_compose_system_prompt',
     'compose_system_prompt_sections',

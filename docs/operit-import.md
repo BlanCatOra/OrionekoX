@@ -105,7 +105,9 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 「系统提示词组合」识别归档入口注册的 `registerSystemPromptComposeHook`。它依次收到 `before_compose_system_prompt`、`compose_system_prompt_sections` 和 `after_compose_system_prompt`。首个阶段可返回基础提示词，后两个阶段可读到已组合的正文。返回字符串或 `systemPrompt` 字段可更新系统提示词，`metadata` 可传给同一次组合中的后续回调。组合使用包内模块与当前授权的配置。
 
-「发送前处理」识别 `registerPromptFinalizeHook`，在组合之后依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。两个类别的同名回调需要分别授权。完成发送后，在消息详情的「首次请求提示词配置」可查看调用的包、版本、回调类别和最终消息变更数量。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。
+「历史处理」识别 `registerPromptHistoryHook`。每次对话发起 API 请求时，`before_prepare_history` 先收到当前会话的 `chatHistory`。首个请求的本轮输入通过 `processedInput` 提供，并由宿主纳入排版。返回数组可替换 `chatHistory`。系统提示词组合完成后，`after_prepare_history` 收到可供发送的 `preparedHistory`，此时返回数组可替换 `preparedHistory`。对象返回可按字段提交历史和 `metadata`，同一阶段的回调按包 ID、回调 ID 依次处理。此处的历史处理覆盖正式请求和试跑。[Operit 提示词钩子](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/05_hooks/prompt_pipeline.md)
+
+「发送前处理」识别 `registerPromptFinalizeHook`，在历史准备完成后依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。各类别的同名回调需要分别授权。完成发送后，在消息详情的「首次请求提示词配置」可查看调用的包、版本、回调类别和最终消息变更数量。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。
 
 授权后，可在同一面板选择「试跑预处理」。文本每行一条，按用户、助手交替填写，末行为用户消息。也可粘贴带 `role` 和 `content` 的消息数组或包含 `messages` 的请求 JSON。请求可附带样本 `model` 和 `tools`。试跑用当前包对所选 Agent 已授权的回调处理样本，显示处理后的消息及保留、改写、移除和新增。运行在本机，样本留在当前面板。
 

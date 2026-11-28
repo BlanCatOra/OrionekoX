@@ -12,9 +12,9 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/context_governance/context_compaction_originals.dart';
 import 'package:ox_glass/ox_glass.dart';
 
+import 'memory_dreaming_source_review.dart';
 import 'memory_labels.dart';
 import 'memory_passage.dart';
-import 'memory_dreaming_revision_sheet.dart';
 
 /// 记忆来源追溯。
 ///
@@ -216,7 +216,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final hasLive = widget.providers != null;
     final owner = _owner;
     final store = widget.providers?.memoryStore;
     final records = store != null && owner != null && _ownsRecord(owner)
@@ -228,10 +227,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         : null;
     final record = records.singleOrNull ?? summary;
     final original = record == null || summary != null ? null : store!.sourceOf(record.agentId, record);
-    late final evidence = OxDreamingEvidence(
-      store!.recordsOf(record!.agentId),
-      widget.runtime?.dreamingChatSource(record.agentId),
-    );
     final chat = record == null ? null : _findMessage(record, original);
     final sessionKey = record != null && record.sourceSession.isNotEmpty
         ? record.sourceSession
@@ -253,9 +248,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
 
     return OxPageScaffold(
       title: '记忆来源追溯',
-      subtitle: !hasLive
-          ? 'm1 → 示例会话 · 项目资料'
-          : (record == null ? '未找到该记忆' : '${record.layer.label} · ${record.id}'),
       children: [
         if (records.length > 1) ...[
           Text('请选择要查看的记忆层级。', style: t.typography.bodyMuted),
@@ -274,22 +266,28 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               ],
             ),
           ),
-        ] else if (hasLive && record == null)
+        ] else if (record == null)
           OxCard(
             child: Text(
-              widget.memoryId == null || widget.memoryId!.isEmpty
+              widget.providers == null
+                  ? '记忆来源当前不可用。'
+                  : widget.memoryId == null || widget.memoryId!.isEmpty
                   ? '当前 Agent 还没有记忆记录，无法追溯来源。'
                   : '找不到 id 为 ${widget.memoryId} 的记忆，可能已被删除。',
               style: t.typography.bodyMuted,
             ),
           )
-        else if (record != null) ...[
+        else ...[
           if (!record.sourceDeleted && summary == null)
             OxCard(
               padding: EdgeInsets.zero,
               child: OxListTile(
-                title: record.recallPaused ? '恢复召回' : '暂停召回',
-                subtitle: record.recallPaused ? memoryRecallPausedLabel : null,
+                title: record.recallPaused
+                    ? (record.dreaming == null ? '恢复召回' : '解除暂停')
+                    : '暂停召回',
+                subtitle: record.recallPaused && record.dreaming == null
+                    ? memoryRecallPausedLabel
+                    : null,
                 onTap: () => _toggleRecall(record),
                 showDivider: false,
               ),
@@ -415,7 +413,17 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             ),
           ),
           SizedBox(height: sp.sm),
-          OxCard(
+          if (record.dreaming != null)
+            OxCard(
+              child: MemoryDreamingSourceReview(
+                providers: widget.providers!,
+                record: record,
+                runtime: widget.runtime,
+                libraryScoped: widget.libraryAgentId == record.agentId,
+                onOpenMessage: widget.onOpenMessage,
+              ),
+            )
+          else OxCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -461,25 +469,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                         : '这条记忆没有关联到具体消息。',
                     style: t.typography.bodyMuted,
                   ),
-                if (record.dreaming case final provenance?)
-                  ...[
-                    if (!evidence.verifiesRecord(record))
-                      Text(
-                        '部分整理来源已变更或不可用，已停止自动召回。',
-                        style: t.typography.bodyMuted,
-                      ),
-                    MemoryDreamingReferences(
-                      sources: provenance.sources,
-                      sourceStatus: (ref) {
-                        final matched = evidence.sourceFor(ref, owner: record.agentId);
-                        if (matched == null) return '来源当前不可用';
-                        if (oxDreamingDigest(matched.text) != provenance.digest) {
-                          return '原文已更改';
-                        }
-                        return null;
-                      },
-                    ),
-                  ],
               ],
             ),
           ),
@@ -492,80 +481,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               onTap: () => widget.onOpenVersions!(record),
             ),
           ],
-        ] else
-          OxCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const OxBadge(label: '原话摘录', tone: OxBadgeTone.accent),
-                    const Spacer(),
-                    OxCopyFeedbackButton.clipboard(
-                      textToCopy: '“不要用 package:material_ui/material_ui.dart，Flutter 3.50 已废弃。”',
-                      copiedLabel: '已复制摘录',
-                      badgeBackgroundColor: t.colors.contentPrimary,
-                      badgeTextColor: t.colors.surface,
-                      idleIcon: Icon(
-                        Icons.copy_rounded,
-                        size: 16,
-                        color: t.colors.contentSecondary,
-                      ),
-                      copiedIcon: Icon(
-                        Icons.check_rounded,
-                        size: 16,
-                        color: t.colors.statusSuccess,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: sp.sm),
-                OxMaterialBevelFrame(
-                  backgroundColor: t.colors.surfaceSubtle,
-                  borderRadius: 10,
-                  isDark: t.brightness == Brightness.dark,
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                  child: Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.only(left: sp.sm),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: t.colors.accentInk.withValues(alpha: 0.72),
-                          width: 2.5,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      '“不要用 package:material_ui/material_ui.dart，'
-                      'Flutter 3.50 已废弃。”',
-                      style: (t.typography.bodyReading ?? t.typography.body)
-                          .copyWith(height: 1.55),
-                    ),
-                  ),
-                ),
-                SizedBox(height: sp.sm),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.auto_stories_outlined,
-                      size: 14,
-                      color: t.colors.inkMuted,
-                    ),
-                    SizedBox(width: sp.xs),
-                    Expanded(
-                      child: Text(
-                        '来源文件：项目资料.md · 2026-11-14 17:26',
-                        style: t.typography.topBarSubtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        ],
       ],
     );
   }

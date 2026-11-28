@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemClock
 import android.view.Display
+import android.view.ViewConfiguration
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -39,7 +40,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(2)
+        .processNameSuffix("secondary_display").daemon(false).version(4)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -107,7 +108,7 @@ internal class OxSecondaryDisplayBridge(
                 "listApps" -> result.success(listApps())
                 "start" -> start(call, result)
                 "setOwner" -> setOwner(call, result)
-                "capture", "tap", "swipe", "pressBack", "typeText" -> useSession(call, result)
+                "capture", "tap", "swipe", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
                 "stop" -> stop(call, result)
                 "takePendingPreview" -> {
                     val requested = pendingPreview
@@ -399,22 +400,28 @@ internal class OxSecondaryDisplayBridge(
         val actor = call.optionalActor()
         val control = session.control
         val typing = call.method == "typeText"
+        val keyPress = call.method == "pressKey"
+        val longPress = call.method == "longPress"
         val userPreview = call.method == "capture" && actor == null
         if (!userPreview) {
-            val epoch = if (actor == null && !typing) control.epoch else when (val revision = call.argument<Any>("controlEpoch")) {
+            val epoch = when (val revision = call.argument<Any>("controlEpoch")) {
                 is Int -> revision.toLong()
                 is Long -> revision
+                null -> control.epoch.takeIf { actor == null && !typing && !keyPress && !longPress }
                 else -> null
             }
             control.requireMatch(actor, epoch ?: -1)
         }
-        val touch = call.method == "tap" || call.method == "swipe"
+        val touch = call.method == "tap" || call.method == "swipe" || longPress
         val swipe = call.method == "swipe"
         val x = if (touch) call.coordinate("x") else 0f
         val y = if (touch) call.coordinate("y") else 0f
         val toX = if (swipe) call.coordinate("toX") else x
         val toY = if (swipe) call.coordinate("toY") else y
         val text = if (typing) requireSecondaryDisplayText(call.argument("text")) else null
+        val key = if (keyPress) call.required("key").also { requireSecondaryDisplayKey(it) } else null
+        // 使用 Android 应用进程当前的触摸设置，副屏服务运行在独立进程中。
+        val pressTimeout = if (longPress) ViewConfiguration.getLongPressTimeout() else 0
         fun verify() {
             if (active !== session || !hasPermission()) throw expired()
             requireSecondaryDisplayUnlocked(context)
@@ -423,31 +430,20 @@ internal class OxSecondaryDisplayBridge(
         actions.execute {
             val performed = runCatching {
                 verify()
-                when (call.method) {
-                    "capture" -> {
-                        if (!session.service.isLive(session.id)) throw expired()
-                        session.capture(waitForInputFrame = actor != null, checkCurrent = ::verify)
-                    }
-                    "typeText" -> {
-                        val inputStarted = System.nanoTime()
-                        session.service.typeText(session.id, actor, control.epoch, requireNotNull(text))
-                            .requireDisplaySuccess()
-                        session.inputApplied(inputStarted)
-                        null
-                    }
-                    "pressBack" -> {
-                        val inputStarted = System.nanoTime()
-                        session.service.pressBack(session.id, actor, control.epoch).requireDisplaySuccess()
-                        session.inputApplied(inputStarted)
-                        null
-                    }
-                    else -> {
-                        val inputStarted = System.nanoTime()
-                        session.service.touch(session.id, actor, control.epoch, x, y, toX, toY, swipe)
-                            .requireDisplaySuccess()
-                        session.inputApplied(inputStarted)
-                        null
-                    }
+                if (call.method == "capture") {
+                    if (!session.service.isLive(session.id)) throw expired()
+                    session.capture(waitForInputFrame = actor != null, checkCurrent = ::verify)
+                } else {
+                    val inputStarted = System.nanoTime()
+                    when (call.method) {
+                        "typeText" -> session.service.typeText(session.id, actor, control.epoch, requireNotNull(text))
+                        "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, requireNotNull(key))
+                        "pressBack" -> session.service.pressBack(session.id, actor, control.epoch)
+                        "longPress" -> session.service.longPress(session.id, actor, control.epoch, x, y, pressTimeout)
+                        else -> session.service.touch(session.id, actor, control.epoch, x, y, toX, toY, swipe)
+                    }.requireDisplaySuccess()
+                    session.inputApplied(inputStarted)
+                    null
                 }
             }
             main.post {

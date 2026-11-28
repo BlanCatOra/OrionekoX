@@ -25,6 +25,7 @@ const script =
     '''
 ToolPkg.registerPromptFinalizeHook({id: "$hookA", function: () => null});
 ToolPkg.registerPromptFinalizeHook({id: "$hookB", function: () => null});
+ToolPkg.registerPromptHistoryHook({id: "$hookA", function: () => null});
 ''';
 
 void main() {
@@ -39,6 +40,7 @@ void main() {
   bool discoveryFails = false;
   List<String> declared = [hookA, hookB];
   List<String> composition = [];
+  List<String> history = [];
 
   File archive(String name, int version) {
     final archive = Archive()
@@ -91,6 +93,7 @@ void main() {
     discoveries = 0;
     declared = [hookA, hookB];
     composition = [];
+    history = [];
     gate = null;
     discoveryFails = false;
     final messenger =
@@ -107,6 +110,7 @@ void main() {
       };
     });
     messenger.setMockMethodCallHandler(scriptChannel, (call) async {
+      if (call.method == 'discoverHistory') return jsonEncode(history);
       if (call.method == 'discoverCompose') return jsonEncode(composition);
       expect(call.method, 'discoverFinalize');
       expect(call.arguments['source'], script);
@@ -195,7 +199,7 @@ void main() {
     expect(grants.forAgent('tea').single.hookId, hookB);
   });
 
-  test('升级前的发送前授权保留原令牌，同名组合回调需要独立授权', () async {
+  test('升级保留发送前处理的令牌，各类别同名回调分别授权', () async {
     final installed = await install(archive('books', 1));
     final db = sqlite3.open('$path.operit-prompt.sqlite3');
     try {
@@ -221,27 +225,30 @@ void main() {
     final old = grants.forAgent('ink').single;
     expect(old.hook, (family: OxOperitPromptFamily.finalize, id: hookA));
     expect(grants.isCurrent(old), isTrue);
-    grants.setEnabled(
-      'ink',
-      installed,
-      hookA,
-      family: OxOperitPromptFamily.compose,
-      enabled: true,
-    );
+    for (final family in [
+      OxOperitPromptFamily.compose,
+      OxOperitPromptFamily.history,
+    ]) {
+      grants.setEnabled('ink', installed, hookA, family: family, enabled: true);
+    }
     final reopened = OxOperitPromptGrants(path);
-    final both = reopened.forAgent('ink');
-    expect(both.map((grant) => grant.family), OxOperitPromptFamily.values);
-    expect(both.last.token, 'original-token');
+    final all = {
+      for (final grant in reopened.forAgent('ink')) grant.family: grant,
+    };
+    expect(all.keys, unorderedEquals(OxOperitPromptFamily.values));
+    expect(all[OxOperitPromptFamily.finalize]!.token, 'original-token');
     expect(reopened.isCurrent(old), isTrue);
+    final historyGrant = all[OxOperitPromptFamily.history]!;
     reopened.setEnabled(
       'ink',
       installed,
       hookA,
-      family: OxOperitPromptFamily.compose,
+      family: historyGrant.family,
       enabled: false,
-      expectedToken: both.first.token,
+      expectedToken: historyGrant.token,
     );
-    expect(grants.isCurrent(both.first), isFalse);
+    expect(grants.isCurrent(historyGrant), isFalse);
+    expect(grants.isCurrent(all[OxOperitPromptFamily.compose]!), isTrue);
     expect(grants.isCurrent(old), isTrue);
     expect(grants.forAgent('tea'), isEmpty);
   });
@@ -328,24 +335,31 @@ void main() {
     addTearDown(tester.view.reset);
     final saved = (await tester.runAsync(() => install(archive('books', 1))))!;
     composition = [hookA];
+    history = [hookA];
     await showPackage(tester);
     await until(tester, () => toggle(hookA).evaluate().isNotEmpty);
     expect(find.textContaining('所选 Agent 发给 API 的系统提示词或对话'), findsOneWidget);
     expect(discoveries, 1);
     final composeToggle = toggle(hookA, family: OxOperitPromptFamily.compose);
+    final historyToggle = toggle(hookA, family: OxOperitPromptFamily.history);
     await tap(tester, composeToggle);
     expect(grants.forAgent('ink').single.family, OxOperitPromptFamily.compose);
     expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
     await tap(tester, toggle(hookA));
+    await tap(tester, historyToggle);
     expect(
       grants.forAgent('ink').map((grant) => grant.family),
-      OxOperitPromptFamily.values,
+      unorderedEquals(OxOperitPromptFamily.values),
     );
     await tap(tester, composeToggle);
-    expect(grants.forAgent('ink').single.hookId, hookA);
+    expect(grants.forAgent('ink').map((grant) => grant.family), [
+      OxOperitPromptFamily.finalize,
+      OxOperitPromptFamily.history,
+    ]);
     expect(grants.forAgent('tea'), isEmpty);
     await tap(tester, find.text('茶室'));
     expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
+    expect(tester.widget<OxSwitch>(historyToggle).value, isFalse);
     await tap(tester, toggle(hookB));
     expect(grants.forInstallation('tea', saved).single.hookId, hookB);
     await tap(tester, find.text('书房'));
@@ -356,6 +370,8 @@ void main() {
     await tap(tester, find.text('对话预处理'));
     await until(tester, () => find.text('本次未发现，仍可撤销授权。').evaluate().isNotEmpty);
     await tap(tester, toggle(hookA));
+    expect(grants.forAgent('ink').single.family, OxOperitPromptFamily.history);
+    await tap(tester, historyToggle);
     expect(grants.forAgent('ink'), isEmpty);
     expect(grants.forAgent('tea').single.hookId, hookB);
     expect(tester.takeException(), isNull);

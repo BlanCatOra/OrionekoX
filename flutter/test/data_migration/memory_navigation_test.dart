@@ -7,6 +7,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
@@ -172,16 +173,15 @@ void main() {
       params: {'agent': target.agentId, 'layer': target.layer.key},
     );
     await tester.pumpAndSettle();
-    final summary = find.text('部分整理来源已变更或不可用，已停止自动召回。');
-    expect(summary, findsNothing);
+    expect(find.text('可参与自动召回'), findsOneWidget);
     final sources = find.text('核对 3 个整理来源');
     await tester.ensureVisible(sources);
     await tester.tap(sources);
     await tester.pumpAndSettle();
     runtime.editMessage('third-page', '原画册已换册。');
     await tester.pumpAndSettle();
-    expect(summary, findsOneWidget);
-    expect(find.text('原文已更改'), findsOneWidget);
+    expect(find.text('当前不可自动召回'), findsOneWidget);
+    expect(find.textContaining('原文已更改 · third-page'), findsOneWidget);
     expect(find.text(target.content), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -219,6 +219,129 @@ void main() {
     expect(runtime.activeSessionId, previous);
     expect(runtime.currentDraft, '未完成的旁注');
     expect(find.text('定位来源消息'), findsOneWidget);
+  });
+
+  testWidgets('已审核记忆可复核失效来源，并从历史版本回到原聊天', (tester) async {
+    final router = await open(tester, 'ox://chat');
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+    final runtime = chat.runtime!;
+    final providers = chat.providers;
+    final store = providers.memoryStore;
+    const owner = 'library';
+    const original = '画册原文';
+    runtime.createSession('整理归档', agentId: owner);
+    final archive = runtime.activeSessionId;
+    runtime.messages.addAll([
+      OxChatMessage(id: 'archive-page', isUser: true, text: original),
+      OxChatMessage(id: 'reply', isUser: false, text: '已收到。'),
+      OxChatMessage(id: 'next', isUser: true, text: '继续检查索引。'),
+    ]);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final offline = store.appendL0(
+      agentId: owner, turnId: 'offline-page', sourceSession: '纸本登记', content: original,
+    );
+    final scan = store.startDreaming(owner, store.dreamingReview(owner));
+    await tester.runAsync(() => store.scanDreaming(
+      owner,
+      scan,
+      chatSource: runtime.dreamingChatSource(owner),
+      conversationRecords: runtime.memoryConversationRecords(owner),
+      active: () => true,
+    ));
+    final review = store.dreamingReview(owner);
+    final suggestion = review.pending.single;
+    expect(suggestion.sources.map((ref) => ref.session).toSet(), {'reading', archive, '纸本登记'});
+    final approved = store.decideDreaming(
+      owner,
+      review,
+      suggestion.digest,
+      accept: true,
+      chatSource: runtime.dreamingChatSource(owner),
+      replacing: store.recordsForLink(owner, id: target.id, layer: 'L2').single,
+    )!.saved;
+    final current = store.saveNote(
+      approved.copyWith(content: '已核准的画册索引'), replacing: approved,
+    ).saved;
+    router.pushSubRoute(OxSubRouteId.memorySource,
+        targetId: current.id, params: {'agent': owner, 'layer': 'L2'});
+    await tester.pumpAndSettle();
+
+    Future<void> tap(String label) async {
+      final control = find.text(label).last;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> closeReader() async {
+      await tester.tap(find.bySemanticsLabel('关闭面板').last);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('第 ${current.version} 版'), findsOneWidget);
+    expect(find.text('可参与自动召回'), findsOneWidget);
+    await tap('暂停召回');
+    expect(find.text('已暂停召回'), findsOneWidget);
+    await tap('解除暂停');
+    expect(find.text('可参与自动召回'), findsOneWidget);
+    await tap('核对 3 个整理来源');
+    await tap('L0 · 整理归档');
+    expect(find.text('压缩前原文'), findsOneWidget);
+    expect(find.text(original), findsOneWidget);
+    expect(find.text('定位来源消息'), findsNothing);
+    await closeReader();
+
+    store.setRecallPaused(offline, paused: true);
+    providers.notifyMemoryChanged();
+    runtime.switchSession('reading');
+    runtime.editMessage('page', '现行画册原文');
+    runtime.switchSession(archive);
+    await tester.pumpAndSettle();
+    expect(find.text('当前不可自动召回'), findsOneWidget);
+    expect(find.textContaining('原文已更改 · page'), findsOneWidget);
+    expect(find.textContaining('已暂停召回 · offline-page'), findsOneWidget);
+    await tap('L0 · 纸本登记');
+    expect(find.text('来源记忆'), findsOneWidget);
+    expect(find.text(original), findsOneWidget);
+    await closeReader();
+
+    await tap('查看版本');
+    await tap('核对第 ${approved.version} 版的 3 个来源');
+    await tap('L0 · reading');
+    expect(find.text('现行画册原文'), findsOneWidget);
+    await tap('定位来源消息');
+    expect(router.memoryVisit?.sessionId, 'reading');
+    expect(runtime.highlightedMessageId, 'page');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+    expect(runtime.activeSessionId, archive);
+
+    await tap('L0 · reading');
+    final staleJump = tester.widget<OxListTile>(
+      find.widgetWithText(OxListTile, '定位来源消息'),
+    ).onTap!;
+    runtime.switchSession('reading');
+    runtime.deleteMessage('page');
+    runtime.switchSession(archive);
+    staleJump();
+    await tester.pumpAndSettle();
+    expect(router.memoryVisit, isNull);
+    expect(runtime.activeSessionId, archive);
+    expect(find.textContaining('来源当前不可用 · page'), findsOneWidget);
+
+    await tap('L0 · 整理归档');
+    expect(find.text(original), findsOneWidget);
+    runtime.switchSession('planting');
+    await tester.pumpAndSettle();
+    expect(find.text(original), findsNothing);
+    expect(find.text('这条来源当前不可用。'), findsOneWidget);
+    expect(router.memoryVisit, isNull);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('变高消息列表回到上次可见的同一行和坐标，Escape 优先关闭聊天操作面板', (tester) async {

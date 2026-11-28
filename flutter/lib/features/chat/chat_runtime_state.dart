@@ -5113,11 +5113,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           );
           return;
         }
-        final prepared = agent == null
+        final promptSource = depth == 0 ? conversation.inputSource.name : 'tool';
+        var prepared = agent == null
             ? null
             : conversation.turnPrompt?.call(
                 agent,
-                depth == 0 ? conversation.inputSource.name : 'tool',
+                promptSource,
                 messages,
               );
         final prompt = agent == null || prepared != null
@@ -5130,19 +5131,16 @@ class OxChatRuntimeController extends ChangeNotifier {
               if ((!workflow || tool.availableToWorkflow) && (conversation.pet == null || tool.availableToDesktopPet)) tool.name: tool,
         };
         var unsupportedToolCall = false;
-        final originalMessages = prepared?.messages ?? [
+        List<Map<String, dynamic>> placePrompt(List<Map<String, dynamic>> history) =>
+            prepared?.messages ?? [
           if (prompt != null && prompt.isNotEmpty) {'role': 'system', 'content': prompt},
-          ...messages,
+          ...history,
         ];
-        final corePlacement = prepared?.corePlacement;
-        final recallPlacement = prepared?.recallPlacement;
-        final memoryRecords = [
-          ...?corePlacement?.selection.records,
-          ...?recallPlacement?.records,
-        ];
-        final memoryRecipient = memoryRecords.isEmpty || agent == null
+        final originalMessages = placePrompt(messages);
+        var placedMessages = originalMessages;
+        final memoryRecipient = agent == null
             ? null
-            : providers?.resolveProviderForAgent(agent);
+            : conversation.imageRecipient ?? providers?.resolveProviderForAgent(agent);
         final declarations = _toolDeclarations(offeredTools.values);
         bool ownsTurn() =>
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
@@ -5151,15 +5149,26 @@ class OxChatRuntimeController extends ChangeNotifier {
         final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
+          chatHistory: messages,
+          separateCurrentInput: depth == 0,
+          prepareHistory: (history) {
+            prepared = conversation.turnPrompt?.call(agent, promptSource, history);
+            return placedMessages = placePrompt(history);
+          },
           recordReceipt: depth == 0,
-          onTextReplaced: corePlacement == null && recallPlacement == null
-              ? null
-              : (origins, updated, before) {
-                  corePlacement?.textReplaced(origins, updated, before);
-                  recallPlacement?.textReplaced(origins, updated, before);
-                },
+          onTextReplaced: (origins, updated, before) {
+            prepared?.corePlacement?.textReplaced(origins, updated, before);
+            prepared?.recallPlacement?.textReplaced(origins, updated, before);
+          },
         );
         final adjusted = preprocessing == null ? null : await preprocessing;
+        final requestPrompt = prepared;
+        final corePlacement = requestPrompt?.corePlacement;
+        final recallPlacement = requestPrompt?.recallPlacement;
+        final memoryRecords = [
+          ...?corePlacement?.selection.records,
+          ...?recallPlacement?.records,
+        ];
         if (adjusted != null) {
           if (!ownsTurn()) return;
           adjusted.checkCurrent();
@@ -5171,8 +5180,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             throw const FormatException('工具授权已更改，请重新发送');
           }
         }
-        if (prepared != null &&
-            prepared.characterBookSources.isNotEmpty &&
+        if (requestPrompt != null &&
+            requestPrompt.characterBookSources.isNotEmpty &&
             adjusted != null) {
           final current = providers?.activeAgentById(toolContext.agentId);
           if (current?.characterBookEnabled != true ||
@@ -5187,14 +5196,14 @@ class OxChatRuntimeController extends ChangeNotifier {
         ) ? observed : null;
         final firstInteractive =
             depth == 0 && !conversation.inputSource.isBackground;
-        final coreReceipt = firstInteractive && prepared != null
-            ? corePlacement?.receipt(toolContext.agentId, originalMessages, outgoing) ??
+        final coreReceipt = firstInteractive && requestPrompt != null
+            ? corePlacement?.receipt(toolContext.agentId, placedMessages, outgoing) ??
                 OxCoreMemoryReceipt(toolContext.agentId, const [])
             : null;
         final recallReceipt = firstInteractive
             ? recallPlacement?.receipt(
                 toolContext.agentId,
-                originalMessages,
+                placedMessages,
                 outgoing,
               )
             : null;
@@ -5225,10 +5234,10 @@ class OxChatRuntimeController extends ChangeNotifier {
               sessionId: sessionId,
               reply: reply,
             );
-        if (prepared != null && prepared.characterBookSources.isNotEmpty) {
+        if (requestPrompt != null && requestPrompt.characterBookSources.isNotEmpty) {
           reply.characterBookSources = {
             ...reply.characterBookSources,
-            ...prepared.characterBookSources,
+            ...requestPrompt.characterBookSources,
           }.toList();
         }
         reply._beginRequest();
@@ -5285,7 +5294,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                       selected: memoryRecords,
                       recallProfileId: recallPlacement == null
                           ? null
-                          : prepared!.profileReceipt.profile?.id ?? '',
+                          : requestPrompt!.profileReceipt.profile?.id ?? '',
                     );
                   }
                 },
@@ -5297,9 +5306,9 @@ class OxChatRuntimeController extends ChangeNotifier {
                   reply._firstCoreMemory = coreReceipt;
                   reply._firstRecallMemory = recallReceipt;
                   reply._firstOperitPrompt = adjusted?.receipt;
-                  final profile = prepared?.profileReceipt;
+                  final profile = requestPrompt?.profileReceipt;
                   reply._firstPromptProfile =
-                      listEquals(originalMessages, outgoing)
+                      listEquals(placedMessages, outgoing)
                       ? profile
                       : profile?.withoutVerifiedPlacements();
                   _persistSafely();

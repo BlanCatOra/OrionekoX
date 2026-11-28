@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
@@ -29,8 +30,36 @@ class OxToolPresentation {
 
   static final _mcpName = RegExp(r'^mcp_([A-Za-z0-9_-]+)_[0-9a-f]{24}$');
 
-  static OxToolPresentation forTrace(OxToolCallTrace trace) =>
-      resolve(trace.toolName, mcpLabel: trace.mcpLabel);
+  static OxToolPresentation forTrace(OxToolCallTrace trace) {
+    if (trace.toolName == 'phone_display' && trace.mcpLabel.isEmpty) {
+      try {
+        final args = jsonDecode(trace.argsSummary);
+        if (args is Map) {
+          final (title, icon) = switch (args['action']) {
+            'view' => ('查看手机副屏', Icons.visibility_outlined),
+            'tap' => ('点按副屏', Icons.touch_app_outlined),
+            'long_press' => ('长按副屏', Icons.touch_app_outlined),
+            'swipe' => ('滑动副屏', Icons.swipe_outlined),
+            'back' => ('副屏返回', Icons.arrow_back_rounded),
+            'type' => ('输入到副屏', Icons.keyboard_alt_outlined),
+            'press_key' => (
+              OxPhoneDisplayKey.values
+                      .where((key) => key.name == args['key'])
+                      .map((key) => '副屏${key.label}')
+                      .firstOrNull ??
+                  '发送副屏按键',
+              Icons.keyboard_alt_outlined,
+            ),
+            _ => ('操作手机副屏', Icons.smartphone_outlined),
+          };
+          return OxToolPresentation(title: title, icon: icon, category: '手机');
+        }
+      } on FormatException {
+        // 流式或旧记录可能只有部分参数，沿用工具级标题。
+      }
+    }
+    return resolve(trace.toolName, mcpLabel: trace.mcpLabel);
+  }
 
   static const _commandTools = {
     'shell_exec', 'run_command', 'terminal_exec', 'shell', 'shell_command',
@@ -126,6 +155,12 @@ class OxToolPresentation {
       );
     }
     switch (name) {
+      case 'phone_display':
+        return const OxToolPresentation(
+          title: '操作手机副屏',
+          icon: Icons.smartphone_outlined,
+          category: '手机',
+        );
       case 'memory_search':
       case 'search_memory':
         return const OxToolPresentation(

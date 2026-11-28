@@ -10,8 +10,10 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:ox_glass/ox_glass.dart';
 
 part 'ox_phone_display_app_picker.dart';
 part 'ox_phone_display_preview.dart';
@@ -113,10 +115,10 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     _pollTimer = null;
   }
 
-  void _requestStatus() {
+  void _requestStatus([Duration delay = Duration.zero]) {
     _statusRequested = true;
     _cancelPollTimer();
-    _schedulePoll(Duration.zero);
+    _schedulePoll(delay);
   }
 
   void _schedulePoll(Duration delay) {
@@ -448,10 +450,12 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           _displayError(error, '副屏未收到此次操作。'),
           tone: OxToastTone.error,
         );
-        _requestStatus();
       }
     } finally {
       _sendingInput = false;
+      if (mounted && _visible) {
+        _requestStatus(const Duration(milliseconds: 48));
+      }
     }
   }
 
@@ -492,11 +496,30 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
             session: session,
             frame: _frame,
             problem: _statusProblem == null ? _previewProblem : '副屏预览已暂停',
+            reserveShortcuts: _status?.textInputAvailable == true,
             onTap: canTouchPreview
                 ? (point) => unawaited(
                     _input(
                       session,
-                      () => _service.tap(session.id, x: point.dx, y: point.dy),
+                      () => _service.tap(
+                        session.id,
+                        x: point.dx,
+                        y: point.dy,
+                        controlEpoch: session.controlEpoch,
+                      ),
+                    ),
+                  )
+                : null,
+            onLongPress: canTouchPreview
+                ? (point) => unawaited(
+                    _input(
+                      session,
+                      () => _service.longPress(
+                        session.id,
+                        x: point.dx,
+                        y: point.dy,
+                        controlEpoch: session.controlEpoch,
+                      ),
                     ),
                   )
                 : null,
@@ -510,10 +533,31 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                         y: from.dy,
                         toX: to.dx,
                         toY: to.dy,
+                        controlEpoch: session.controlEpoch,
                       ),
                     ),
                   )
                 : null,
+          ),
+          OxCollapsible(
+            expanded: canTouchPreview && _status?.textInputAvailable == true,
+            child: Padding(
+              padding: EdgeInsets.only(top: spacing.md),
+              child: _PhoneDisplayKeys(
+                onPress: canTouchPreview && _status?.textInputAvailable == true
+                    ? (key) => unawaited(
+                        _input(
+                          session,
+                          () => _service.pressKey(
+                            session.id,
+                            key: key,
+                            controlEpoch: session.controlEpoch,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
           ),
         ] else if (_statusProblem == null)
           _setupContent(),
@@ -597,7 +641,13 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                   tone: OxIconButtonTone.bordered,
                   onPressed: _canTouch(session)
                       ? () => unawaited(
-                          _input(session, () => _service.pressBack(session.id)),
+                          _input(
+                            session,
+                            () => _service.pressBack(
+                              session.id,
+                              controlEpoch: session.controlEpoch,
+                            ),
+                          ),
                         )
                       : null,
                 ),

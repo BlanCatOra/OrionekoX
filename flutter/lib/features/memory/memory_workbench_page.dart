@@ -513,6 +513,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       key: ValueKey(_agentId),
                       providers: widget.providers!,
                       agent: _agentId,
+                      runtime: widget.runtime,
                       libraryScoped: widget.libraryAgentId != null,
                       chatSource: widget.dreamingChatSource ?? widget.runtime?.dreamingChatSource,
                       conversationRecords: widget.runtime?.memoryConversationRecords,

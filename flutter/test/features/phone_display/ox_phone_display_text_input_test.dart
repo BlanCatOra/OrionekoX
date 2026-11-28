@@ -18,8 +18,10 @@ void main() {
     const channel = MethodChannel(OxPhoneDisplayService.channelName);
     const draft = 'Draft 42!';
     var enabled = false;
+    var agentOwns = false;
     var hasFocusedInput = false;
     final writes = <Object?>[];
+    final keyPresses = <Object?>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
@@ -33,12 +35,16 @@ void main() {
               'displayId': 7,
               'width': 720,
               'height': 1280,
-              'owner': 'user',
-              'controlEpoch': 8,
+              'owner': agentOwns ? 'agent' : 'user',
+              'controlEpoch': agentOwns ? 9 : 8,
+              if (agentOwns) 'agentId': 'reader',
               'label': '绘图笔记',
             },
           };
         case 'capture':
+          return null;
+        case 'pressKey':
+          keyPresses.add(call.arguments);
           return null;
         case 'typeText':
           if (!hasFocusedInput) {
@@ -74,7 +80,9 @@ void main() {
     }
 
     final textAction = find.byTooltip('输入文字');
+    final deleteKey = find.byTooltip('退格');
     expect(textAction, findsNothing);
+    expect(deleteKey, findsNothing);
     enabled = true;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -102,6 +110,18 @@ void main() {
     });
     await tap(textAction);
     expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+    await tap(find.bySemanticsLabel('关闭面板'));
+    await tap(deleteKey);
+    expect(keyPresses.single, {
+      'sessionId': 'sample-display',
+      'controlEpoch': 8,
+      'key': 'backspace',
+    });
+    agentOwns = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(deleteKey, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();

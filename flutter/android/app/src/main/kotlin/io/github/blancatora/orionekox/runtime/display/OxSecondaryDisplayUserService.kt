@@ -36,8 +36,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     ) {
         val displayId: Int = display.display.displayId
         var control = OxSecondaryDisplayControl(null, 0)
-        var touching = false
+        var touch: Touch? = null
     }
+
+    private class Touch(val down: Long, var x: Float, var y: Float)
 
     @Synchronized
     override fun attach(clientLifetime: IBinder): Bundle = reply {
@@ -136,6 +138,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "副屏控制权已变更。")
         }
         session.control = OxSecondaryDisplayControl(agentId, controlEpoch)
+        cancelTouch(session)
     }
 
     override fun touch(
@@ -147,53 +150,89 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         toX: Float,
         toY: Float,
         swipe: Boolean,
+    ): Bundle = reply { gesture(sessionId, agentId, controlEpoch, x, y, toX, toY, swipe) }
+
+    override fun longPress(
+        sessionId: String,
+        agentId: String?,
+        controlEpoch: Long,
+        x: Float,
+        y: Float,
+        timeoutMs: Int,
     ): Bundle = reply {
+        val holdMs = timeoutMs.coerceIn(0, 2500) + 80L
+        gesture(sessionId, agentId, controlEpoch, x, y, x, y, swipe = false, holdMs = holdMs)
+    }
+
+    private fun gesture(
+        sessionId: String,
+        agentId: String?,
+        controlEpoch: Long,
+        x: Float,
+        y: Float,
+        toX: Float,
+        toY: Float,
+        swipe: Boolean,
+        holdMs: Long = 0,
+    ) {
         if (x !in 0f..1f || y !in 0f..1f || toX !in 0f..1f || toY !in 0f..1f) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "触点超出副屏范围。")
         }
-        val down = SystemClock.uptimeMillis()
+        val touch = Touch(SystemClock.uptimeMillis(), x, y)
         val session = synchronized(this) {
             requireSession(sessionId).also {
                 it.control.requireMatch(agentId, controlEpoch)
-                if (it.touching) {
+                if (it.touch != null) {
                     OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INPUT_FAILED, "副屏正在处理触摸。")
                 }
-                motion(it, down, MotionEvent.ACTION_DOWN, x, y)
-                it.touching = true
+                motion(it, touch.down, MotionEvent.ACTION_DOWN, x, y)
+                it.touch = touch
             }
         }
-        var lastX = x
-        var lastY = y
         try {
+            if (holdMs > 0) {
+                val deadline = SystemClock.uptimeMillis() + holdMs
+                while (SystemClock.uptimeMillis() < deadline) {
+                    SystemClock.sleep(minOf(24L, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L)))
+                    synchronized(this) {
+                        if (active !== session) {
+                            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.SESSION_EXPIRED, "副屏会话已结束。")
+                        }
+                        session.control.requireMatch(agentId, controlEpoch)
+                    }
+                }
+            }
             if (swipe) {
                 for (step in 1..12) {
                     SystemClock.sleep(20)
                     val fraction = step / 12f
                     synchronized(this) {
                         requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
-                        lastX = x + fraction * (toX - x)
-                        lastY = y + fraction * (toY - y)
-                        motion(session, down, MotionEvent.ACTION_MOVE, lastX, lastY)
+                        touch.x = x + fraction * (toX - x)
+                        touch.y = y + fraction * (toY - y)
+                        motion(session, touch.down, MotionEvent.ACTION_MOVE, touch.x, touch.y)
                     }
                 }
             }
             synchronized(this) {
                 requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
-                motion(session, down, MotionEvent.ACTION_UP, lastX, lastY)
-                session.touching = false
+                motion(session, touch.down, MotionEvent.ACTION_UP, touch.x, touch.y)
+                session.touch = null
             }
         } finally {
             synchronized(this) {
-                if (session.touching && active === session) {
-                    session.touching = false
-                    // 接管发生在滑动中间时，结束原副屏的手势。
-                    runCatching {
-                        requireSecondaryDisplayUnlocked(context)
-                        if (platform.isLive(session.display, session.name)) {
-                            motion(session, down, MotionEvent.ACTION_CANCEL, lastX, lastY)
-                        }
-                    }
-                }
+                if (active === session && session.touch === touch) cancelTouch(session)
+            }
+        }
+    }
+
+    private fun cancelTouch(session: Session) {
+        val touch = session.touch ?: return
+        session.touch = null
+        runCatching {
+            requireSecondaryDisplayUnlocked(context)
+            if (platform.isLive(session.display, session.name)) {
+                motion(session, touch.down, MotionEvent.ACTION_CANCEL, touch.x, touch.y)
             }
         }
     }
@@ -228,19 +267,30 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             synchronized(this) {
                 val session = requireSession(sessionId)
                 session.control.requireMatch(agentId, controlEpoch)
-                if (!platform.isTextTarget(session.packageName, session.packageUid)) {
-                    OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
-                }
-                val down = SystemClock.uptimeMillis()
-                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                    val event = KeyEvent(
-                        down, SystemClock.uptimeMillis(), action, key.keyCode, 0, key.metaState,
-                        KeyCharacterMap.VIRTUAL_KEYBOARD, key.scanCode, 0, InputDevice.SOURCE_KEYBOARD,
-                    )
-                    platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
-                        platform.injectTextKey(session.displayId, session.packageUid, event)
-                    }
-                }
+                sendTextKey(session, key.keyCode, key.metaState, key.scanCode)
+            }
+        }
+    }
+
+    @Synchronized
+    override fun pressKey(sessionId: String, agentId: String?, controlEpoch: Long, key: String): Bundle = reply {
+        val session = requireSession(sessionId)
+        session.control.requireMatch(agentId, controlEpoch)
+        sendTextKey(session, requireSecondaryDisplayKey(key))
+    }
+
+    private fun sendTextKey(session: Session, keyCode: Int, metaState: Int = 0, scanCode: Int = 0) {
+        if (!platform.isTextTarget(session.packageName, session.packageUid)) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
+        }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            val event = KeyEvent(
+                down, SystemClock.uptimeMillis(), action, keyCode, 0, metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, scanCode, 0, InputDevice.SOURCE_KEYBOARD,
+            )
+            platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
+                platform.injectTextKey(session.displayId, session.packageUid, event)
             }
         }
     }

@@ -9,8 +9,7 @@ import 'memory_labels.dart';
 
 /// 记忆时间线。
 ///
-/// 按更新时间倒序列出当前 Agent 的真实记忆记录；没有记录时显示空态，
-/// 不填演示条目。未传 providers 时保留原有演示数据。
+/// 按更新时间倒序列出当前 Agent 的记忆记录。
 class MemoryTimelinePage extends StatefulWidget {
   const MemoryTimelinePage({
     super.key,
@@ -158,14 +157,6 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     if (mounted) setState(() {});
   }
 
-  /// 演示数据：仅在没有 providers 时使用。
-  static const List<(String, String, String)> _demo =
-      <(String, String, String)>[
-        ('今天 19:00', '新增长期记忆', 'material_ui 导入规范（置信 98%）'),
-        ('昨天 21:15', '引用 4 次', '360dp 窄屏防溢出规则'),
-        ('上周', '标记过时', '旧版 OxGlassBlurTier 整数参数'),
-      ];
-
   static final _firstVisible = RegExp(r'\S');
   static final _whitespace = RegExp(r'\s+');
 
@@ -255,7 +246,6 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final sp = t.spacing;
     final providers = widget.providers;
     if (providers != null) {
       final owner = _owner(providers);
@@ -299,38 +289,8 @@ class _MemoryTimelinePageState extends State<MemoryTimelinePage> {
     return OxPageScaffold(
       title: '记忆时间线',
       children: [
-        ..._demo.map(
-          (e) => Padding(
-            padding: EdgeInsets.only(bottom: sp.sm),
-            child: OxCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: e.$2.contains('过时')
-                              ? t.colors.statusWarning
-                              : t.colors.brandPrimary,
-                        ),
-                      ),
-                      SizedBox(width: sp.xs + 2),
-                      Expanded(
-                        child: Text(e.$2, style: t.typography.cardTitle),
-                      ),
-                      OxBadge(label: e.$1, tone: OxBadgeTone.neutral),
-                    ],
-                  ),
-                  SizedBox(height: sp.xs),
-                  Text(e.$3, style: t.typography.bodyMuted),
-                ],
-              ),
-            ),
-          ),
+        OxCard(
+          child: Text('记忆时间线当前不可用。', style: t.typography.bodyMuted),
         ),
       ],
     );

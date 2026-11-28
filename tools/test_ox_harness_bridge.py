@@ -2834,20 +2834,43 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
     def test_terminal_sender_reconnects_from_last_event_without_a_second_turn(self):
         original = bridge.Handler.send_event_stream
         connections = []
+        requests = []
+        elapsed = 0.0
+
+        def advance(delay):
+            nonlocal elapsed
+            elapsed += delay
+
         def interrupt_first(handler, lines, turn_id=None):
             connections.append(handler.path)
             if len(connections) == 1:
                 lines = itertools.islice(lines, 1)
             original(handler, lines, turn_id)
 
+        terminal_request = bridge.terminal_request
+
+        @contextmanager
+        def unavailable_until_reconnected(uri, token, method, path, body=None, **options):
+            requests.append((method, path))
+            if method == "GET" and elapsed < 16:
+                raise ConnectionRefusedError
+            with terminal_request(uri, token, method, path, body, **options) as response:
+                yield response
+
         sid = self.create()["session_id"]
         args = bridge.parse_args(["--chat", f"http://127.0.0.1:{self.port}", "--resume", sid])
         answer = io.StringIO()
-        with mock.patch.object(bridge.Handler, "send_event_stream", interrupt_first):
+        clock = mock.Mock(wraps=time, monotonic=lambda: elapsed, sleep=advance)
+        with (mock.patch.object(bridge.Handler, "send_event_stream", interrupt_first),
+              mock.patch.object(bridge, "terminal_request", unavailable_until_reconnected),
+              mock.patch.object(bridge, "time", clock)):
             bridge.chat_from_terminal(args, self.token, io.StringIO("重连"), answer, io.StringIO())
         self.assertEqual(answer.getvalue(), "fake:重连\n")
         self.assertEqual(len(connections), 2)
         self.assertTrue(connections[1].endswith("?after=1"))
+        self.assertGreater(len(requests), 4)
+        self.assertEqual(requests[0], ("POST", connections[0]))
+        self.assertTrue(all(request == ("GET", connections[1]) for request in requests[1:]))
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
 
     def test_viewing_code_streams_one_turn_without_granting_actions(self):
