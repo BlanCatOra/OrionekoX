@@ -7,6 +7,7 @@ class _PromptTrial extends StatefulWidget {
     required this.installed,
     required this.pipeline,
     required this.defaultModel,
+    required this.hasToolCompose,
     required this.ownsPreview,
   });
 
@@ -14,6 +15,7 @@ class _PromptTrial extends StatefulWidget {
   final OxInstalledOperitPackage installed;
   final OxOperitPromptPipeline pipeline;
   final String defaultModel;
+  final bool hasToolCompose;
   final bool Function() ownsPreview;
 
   @override
@@ -28,6 +30,7 @@ class _PromptTrialState extends State<_PromptTrial> {
   String? _status;
   static const _pageSize = 20;
   int _shown = _pageSize;
+  int _shownTools = _pageSize;
 
   @override
   void dispose() {
@@ -40,6 +43,7 @@ class _PromptTrialState extends State<_PromptTrial> {
     _status = null;
     _result = null;
     _shown = _pageSize;
+    _shownTools = _pageSize;
   }
 
   void _collapse() {
@@ -168,8 +172,65 @@ class _PromptTrialState extends State<_PromptTrial> {
               tone: OxButtonTone.secondary,
               onPressed: () => setState(() => _shown += _pageSize),
             ),
+          if (result.tools case final tools?) _toolsOutput(tools),
         ],
       ),
+    );
+  }
+
+  Widget _toolsOutput(OxOperitToolPromptResult result) {
+    final t = OxThemeScope.of(context);
+    final changes = result.changes;
+    final tools = result.declarations
+        .map(OxOperitToolPrompt.function)
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(height: t.spacing.md),
+        Text('处理后工具', style: t.typography.cardTitle),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            [
+              '保留 ${changes.kept}',
+              '改写说明 ${changes.rewritten}',
+              '移除 ${changes.removed}',
+              if (changes.reordered) '顺序已调整',
+              if (changes.failed > 0) '${changes.failed} 个回调执行失败',
+            ].join(' · '),
+            style: t.typography.bodyMuted,
+          ),
+        ),
+        for (final tool in tools.take(_shownTools)) ...[
+          SizedBox(height: t.spacing.sm),
+          Text(tool['name'].toString(), style: t.typography.label),
+          if (tool['description'] case final String description
+              when description.isNotEmpty)
+            SelectableText(description, style: t.typography.body),
+          for (final parameter in OxOperitToolPrompt.parameterItems(tool))
+            if (parameter['description'] case final String description
+                when description.isNotEmpty)
+              SelectableText(
+                '${parameter['name']} · $description',
+                style: t.typography.bodyMuted,
+              ),
+        ],
+        if (result.removedNames.isNotEmpty) ...[
+          SizedBox(height: t.spacing.sm),
+          Text('已移除的工具', style: t.typography.label),
+          for (final name in result.removedNames.take(_shownTools))
+            Text(name, style: t.typography.bodyMuted),
+        ],
+        if (tools.length > _shownTools ||
+            result.removedNames.length > _shownTools)
+          OxButton(
+            label: '显示更多工具',
+            tone: OxButtonTone.secondary,
+            onPressed: () => setState(() => _shownTools += _pageSize),
+          ),
+      ],
     );
   }
 
@@ -214,7 +275,9 @@ class _PromptTrialState extends State<_PromptTrial> {
             label: '样本消息',
             hint: _json ? '[{"role":"user","content":"样本文字"}]' : null,
             helperText: _json
-                ? '可粘贴消息数组或包含 messages 的请求。'
+                ? widget.hasToolCompose
+                      ? '可粘贴请求的 messages 和 tools。'
+                      : '可粘贴消息数组或包含 messages 的请求。'
                 : '每行一条，按用户、助手交替填写，末行为用户消息。',
             controller: _input,
             enabled: !busy,

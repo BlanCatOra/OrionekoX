@@ -100,6 +100,24 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     }
   }
 
+  void _openBackgroundSource(OxMemoryRecord record) {
+    if (!_active || record.agentId != widget.agent) return;
+    final jump = widget.onOpenChat;
+    final runtime = widget.runtime;
+    if (jump != null) {
+      final source = runtime?.locateMessageForReading(
+        agentId: record.agentId,
+        sessionId: record.sourceSession,
+        messageId: record.sourceTurnId,
+      );
+      if (runtime == null || source?.archived == false) {
+        jump(record.agentId, record.sourceSession, record.sourceTurnId);
+        return;
+      }
+    }
+    widget.onReadConversation?.call(record);
+  }
+
   void _write(VoidCallback task) {
     if (!_active) return;
     _error = null;
@@ -447,7 +465,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             widget.agent,
             epoch: _review.background.epoch,
           ),
-          onOpenChat: widget.onOpenChat,
+          onReadConversation:
+              widget.onOpenChat != null || widget.onReadConversation != null
+              ? _openBackgroundSource
+              : null,
         ),
       ],
     );

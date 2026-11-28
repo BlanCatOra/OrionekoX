@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +9,100 @@ import 'package:orionekox/core/services/phone_display/ox_phone_display_service.d
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('预览双指只发一次缩放，取消和第三根手指不触发操作', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 810);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(OxPhoneDisplayService.channelName);
+    final pixel = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==',
+    );
+    final inputs = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return {
+            'supported': true,
+            'connection': 'ready',
+            'session': {
+              'id': 'display-1',
+              'displayId': 9,
+              'width': 720,
+              'height': 1280,
+              'owner': 'user',
+              'controlEpoch': 4,
+              'label': '照片',
+            },
+          };
+        case 'capture':
+          return pixel;
+        default:
+          inputs.add(call);
+          return null;
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: OxPhoneDisplayPage(providers: providers),
+        ),
+      ),
+    );
+    final preview = find.byType(RawImage);
+    for (var i = 0; i < 20 && preview.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    final bounds = tester.getRect(preview);
+    Offset point(double x) =>
+        Offset(bounds.left + bounds.width * x, bounds.center.dy);
+    Future<void> pinch({bool cancel = false, bool third = false}) async {
+      final one = await tester.startGesture(point(.4));
+      final two = await tester.startGesture(point(.6));
+      final extra = third ? await tester.startGesture(point(.5)) : null;
+      await one.moveTo(point(.25));
+      await two.moveTo(point(.75));
+      await tester.pump(const Duration(milliseconds: 28));
+      if (cancel) {
+        await one.cancel();
+      } else {
+        await one.up();
+      }
+      await two.up();
+      await extra?.up();
+      await tester.pumpAndSettle();
+    }
+
+    await pinch();
+    final sent = inputs.single.arguments as Map;
+    expect(inputs.single.method, 'pinch');
+    expect(sent['sessionId'], 'display-1');
+    expect(sent['controlEpoch'], 4);
+    expect(
+      sent['from'],
+      [.4, .5, .6, .5].map((n) => closeTo(n, .001)).toList(),
+    );
+    expect(
+      sent['to'],
+      [.25, .5, .75, .5].map((n) => closeTo(n, .001)).toList(),
+    );
+    await pinch(cancel: true);
+    await pinch(third: true);
+    expect(inputs, hasLength(1));
+    await tester.tapAt(bounds.center);
+    await tester.pumpAndSettle();
+    expect(inputs.map((call) => call.method), ['pinch', 'tap']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('副屏草稿在切换方向后可重试，按键使用新的控制代次', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 760);

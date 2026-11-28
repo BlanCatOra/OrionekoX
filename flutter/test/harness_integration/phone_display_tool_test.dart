@@ -21,7 +21,7 @@ void main() {
   const screen = 'display-fixture';
   final pixels = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
 
-  test('长按和按键沿用当前副屏授权，工具记录展示实际动作', () async {
+  test('长按、双指缩放和按键沿用当前副屏授权，工具记录展示实际动作', () async {
     final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
     final executor = OxToolExecutor(registry: registry);
     OxPhoneDisplayTools.bind(executor);
@@ -71,7 +71,41 @@ void main() {
     final key = await execute({'action': 'press_key', 'key': 'backspace'});
     expect(key.ok, isTrue);
     expect(key.output, contains('发送退格'));
-    expect(calls.map((call) => call.method), ['longPress', 'pressKey']);
+    const start = [
+      {'x': .4, 'y': .5},
+      {'x': .6, 'y': .5},
+    ];
+    const finish = [
+      {'x': .2, 'y': .5},
+      {'x': .8, 'y': .5},
+    ];
+    expect(
+      (await execute({
+        'action': 'pinch',
+        'from': [start.first],
+        'to': finish,
+      })).ok,
+      isFalse,
+    );
+    expect(
+      (await execute({
+        'action': 'pinch',
+        'from': start,
+        'to': [finish.first, finish.first],
+      })).ok,
+      isFalse,
+    );
+    final zoom = await execute({
+      'action': 'pinch',
+      'from': start,
+      'to': finish,
+    });
+    expect(zoom.output, contains('双指缩放'));
+    expect(calls.map((call) => call.method), [
+      'longPress',
+      'pressKey',
+      'pinch',
+    ]);
     expect(calls.first.arguments, {
       'sessionId': screen,
       'agentId': agent,
@@ -79,18 +113,29 @@ void main() {
       'x': .4,
       'y': .6,
     });
-    expect(calls.last.arguments, {
+    expect(calls[1].arguments, {
       'sessionId': screen,
       'agentId': agent,
       'controlEpoch': 31,
       'key': 'backspace',
+    });
+    expect(calls.last.arguments, {
+      'sessionId': screen,
+      'agentId': agent,
+      'controlEpoch': 31,
+      'from': [.4, .5, .6, .5],
+      'to': [.2, .5, .8, .5],
     });
     controlled = false;
     expect(
       (await execute({'action': 'press_key', 'key': 'enter'})).ok,
       isFalse,
     );
-    expect(calls, hasLength(2));
+    expect(
+      (await execute({'action': 'pinch', 'from': start, 'to': finish})).ok,
+      isFalse,
+    );
+    expect(calls, hasLength(3));
 
     String title(String arguments) => OxToolPresentation.forTrace(
       OxToolCallTrace(
@@ -103,8 +148,28 @@ void main() {
       ),
     ).title;
     expect(title('{"action":"long_press"}'), '长按副屏');
+    expect(title('{"action":"pinch"}'), '双指缩放副屏');
     expect(title('{"action":"press_key","key":"backspace"}'), '副屏退格');
     expect(title('{"action":"lo'), '操作手机副屏');
+  });
+
+  test('升级旧副屏工具的动作声明时保留授权和停用状态', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    providers.toolRegistry.upsert(
+      OxPhoneDisplayTools.spec.copyWith(
+        policy: OxToolPolicy.ask,
+        enabled: false,
+        inputSchema: const {'type': 'object'},
+      ),
+    );
+    providers.ensureBuiltinTools();
+    final restored = providers.toolRegistry.byName('phone_display')!;
+    expect(restored.inputSchema, OxPhoneDisplayTools.spec.inputSchema);
+    expect(restored.policy, OxToolPolicy.ask);
+    expect(restored.enabled, isFalse);
   });
 
   test('副屏文字只交给获准 Agent 的当前控制代次', () async {

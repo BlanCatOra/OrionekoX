@@ -1294,8 +1294,16 @@ class OxAppProviders extends ChangeNotifier {
       onMemoryMutated: notifyMemoryChanged,
     );
     if (OxPhoneDisplayTools.isAndroid) {
-      if (toolRegistry.byName(OxPhoneDisplayTools.spec.name) == null) {
-        toolRegistry.upsert(OxPhoneDisplayTools.spec);
+      const spec = OxPhoneDisplayTools.spec;
+      final saved = toolRegistry.byName(spec.name);
+      if (saved == null) {
+        toolRegistry.upsert(spec);
+      } else if (saved.source == OxToolSource.builtin &&
+          !identical(saved.inputSchema, spec.inputSchema)) {
+        toolRegistry.upsert(saved.copyWith(
+          description: spec.description,
+          inputSchema: spec.inputSchema,
+        ));
       }
       OxPhoneDisplayTools.bind(toolExecutor);
     }

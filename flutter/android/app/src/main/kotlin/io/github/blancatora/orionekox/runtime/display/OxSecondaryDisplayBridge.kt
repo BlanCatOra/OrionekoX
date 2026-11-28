@@ -40,7 +40,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(5)
+        .processNameSuffix("secondary_display").daemon(false).version(6)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -110,7 +110,7 @@ internal class OxSecondaryDisplayBridge(
                 "setOwner" -> setOwner(call, result)
                 "rotate" -> rotate(call, result)
                 "openMonitor" -> openMonitor(call, result)
-                "capture", "tap", "swipe", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
+                "capture", "tap", "swipe", "pinch", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
                 "stop" -> stop(call, result)
                 "takePendingPreview" -> {
                     val requested = pendingPreview
@@ -523,10 +523,11 @@ internal class OxSecondaryDisplayBridge(
         val typing = call.method == "typeText"
         val keyPress = call.method == "pressKey"
         val longPress = call.method == "longPress"
+        val pinch = call.method == "pinch"
         val userPreview = call.method == "capture" && actor == null
         if (!userPreview) {
             val epoch = call.controlEpoch() ?: control.epoch.takeIf {
-                call.argument<Any>("controlEpoch") == null && actor == null && !typing && !keyPress && !longPress
+                call.argument<Any>("controlEpoch") == null && actor == null && !typing && !keyPress && !longPress && !pinch
             }
             control.requireMatch(actor, epoch ?: -1)
         }
@@ -536,6 +537,8 @@ internal class OxSecondaryDisplayBridge(
         val y = if (touch) call.coordinate("y") else 0f
         val toX = if (swipe) call.coordinate("toX") else x
         val toY = if (swipe) call.coordinate("toY") else y
+        val from = if (pinch) call.pinchContacts("from") else null
+        val to = if (pinch) call.pinchContacts("to") else null
         val text = if (typing) requireSecondaryDisplayText(call.argument("text")) else null
         val key = if (keyPress) call.required("key").also { requireSecondaryDisplayKey(it) } else null
         // 使用 Android 应用进程当前的触摸设置，副屏服务运行在独立进程中。
@@ -563,6 +566,7 @@ internal class OxSecondaryDisplayBridge(
                         "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, requireNotNull(key))
                         "pressBack" -> session.service.pressBack(session.id, actor, control.epoch)
                         "longPress" -> session.service.longPress(session.id, actor, control.epoch, x, y, pressTimeout)
+                        "pinch" -> session.service.pinch(session.id, actor, control.epoch, requireNotNull(from), requireNotNull(to))
                         else -> session.service.touch(session.id, actor, control.epoch, x, y, toX, toY, swipe)
                     }.requireDisplaySuccess()
                     session.inputApplied(inputStarted)
@@ -664,8 +668,18 @@ internal class OxSecondaryDisplayBridge(
         return actor
     }
 
-    private fun MethodCall.coordinate(key: String): Float {
-        val number = argument<Number>(key)?.toDouble()
+    private fun MethodCall.coordinate(key: String): Float = coordinate(argument<Any>(key))
+
+    private fun MethodCall.pinchContacts(key: String): FloatArray {
+        val values = argument<Any>(key) as? List<*>
+        if (values?.size != 4) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请给出两个触点坐标。")
+        }
+        return FloatArray(4) { coordinate(values[it]) }
+    }
+
+    private fun coordinate(value: Any?): Float {
+        val number = (value as? Number)?.toDouble()
         if (number == null || number !in 0.0..1.0) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "触点超出副屏范围。")
         }

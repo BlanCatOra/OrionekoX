@@ -10,6 +10,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
     this.onTap,
     this.onLongPress,
     this.onSwipe,
+    this.onPinch,
   });
 
   final OxPhoneDisplaySession session;
@@ -19,6 +20,8 @@ class _PhoneDisplayPreview extends StatefulWidget {
   final ValueChanged<Offset>? onTap;
   final ValueChanged<Offset>? onLongPress;
   final void Function(Offset from, Offset to)? onSwipe;
+  final void Function(OxPhoneDisplayContacts from, OxPhoneDisplayContacts to)?
+  onPinch;
 
   @override
   State<_PhoneDisplayPreview> createState() => _PhoneDisplayPreviewState();
@@ -26,8 +29,11 @@ class _PhoneDisplayPreview extends StatefulWidget {
 
 class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
   Offset? _dragStart;
-  Offset? _holdPosition;
-  int _holdSequence = 0;
+  final _contacts = <int, Offset>{};
+  OxPhoneDisplayContacts? _pinchStart, _pinchEnd;
+  bool _multipleContacts = false;
+  List<Offset> _pulsePoints = const [];
+  int _pulseSequence = 0;
 
   Offset _normalize(Offset point, Size size) => Offset(
     (point.dx / size.width).clamp(0.0, 1.0),
@@ -41,19 +47,99 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
   void _onDragEnd(DragEndDetails details, Size size) {
     final start = _dragStart;
     _dragStart = null;
-    if (start == null || widget.frame.value == null) return;
+    if (_multipleContacts || start == null || widget.frame.value == null) {
+      return;
+    }
     widget.onSwipe?.call(
       _normalize(start, size),
       _normalize(details.localPosition, size),
     );
   }
 
+  OxPhoneDisplayContacts get _pair =>
+      (first: _contacts.values.first, second: _contacts.values.last);
+
+  void _pointerDown(PointerDownEvent event) {
+    if (_contacts.isEmpty) _multipleContacts = false;
+    if (event.kind != ui.PointerDeviceKind.touch || widget.onPinch == null) {
+      return;
+    }
+    _contacts[event.pointer] = event.localPosition;
+    if (_contacts.length < 2) return;
+    _pinchStart = !_multipleContacts && _contacts.length == 2 ? _pair : null;
+    _pinchEnd = null;
+    _multipleContacts = true;
+  }
+
+  void _pointerMove(PointerMoveEvent event) {
+    if (_contacts.containsKey(event.pointer)) {
+      _contacts[event.pointer] = event.localPosition;
+    }
+  }
+
+  void _pointerUp(PointerUpEvent event, Size size, OxMotionConfig motion) {
+    if (!_contacts.containsKey(event.pointer)) return;
+    _contacts[event.pointer] = event.localPosition;
+    if (_contacts.length == 2) _pinchEnd = _pair;
+    _contacts.remove(event.pointer);
+    if (_contacts.isNotEmpty) return;
+
+    final start = _pinchStart;
+    final end = _pinchEnd;
+    _pinchStart = _pinchEnd = null;
+    final pinch = widget.onPinch;
+    if (start == null ||
+        end == null ||
+        pinch == null ||
+        widget.frame.value == null) {
+      return;
+    }
+    final from = (
+      first: _normalize(start.first, size),
+      second: _normalize(start.second, size),
+    );
+    final to = (
+      first: _normalize(end.first, size),
+      second: _normalize(end.second, size),
+    );
+    final startSpan = (start.first - start.second).distance;
+    final endSpan = (end.first - end.second).distance;
+    if ((startSpan - endSpan).abs() < 8 ||
+        from.first == from.second ||
+        to.first == to.second) {
+      return;
+    }
+    _pulse([to.first, to.second], motion);
+    pinch(from, to);
+  }
+
+  void _pointerCancel(PointerCancelEvent event) {
+    if (_contacts.remove(event.pointer) == null) return;
+    _pinchStart = _pinchEnd = null;
+    _multipleContacts = true;
+  }
+
+  void _pulse(List<Offset> points, OxMotionConfig motion) {
+    if (!motion.isReduced) {
+      setState(() {
+        _pulsePoints = points;
+        _pulseSequence++;
+      });
+    }
+    OxHaptics.trigger(OxHapticKind.tap, enabled: motion.hapticsEnabled);
+  }
+
   @override
   void didUpdateWidget(_PhoneDisplayPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.session.controlEpoch != widget.session.controlEpoch) {
-      _holdPosition = null;
+    if (oldWidget.session.controlEpoch != widget.session.controlEpoch ||
+        oldWidget.session.width != widget.session.width ||
+        oldWidget.session.height != widget.session.height) {
+      _pulsePoints = const [];
       _dragStart = null;
+      _pinchStart = _pinchEnd = null;
+      _contacts.clear();
+      _multipleContacts = true;
     }
   }
 
@@ -115,84 +201,101 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
                         return Semantics(
                           image: true,
                           label: '手机副屏画面',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            excludeFromSemantics: true,
-                            dragStartBehavior: DragStartBehavior.down,
-                            onTapUp: onTap == null
-                                ? null
-                                : (details) => onTap(
-                                    _normalize(details.localPosition, size),
-                                  ),
-                            onLongPressStart: onLongPress == null
-                                ? null
-                                : (details) {
-                                    final point = _normalize(
-                                      details.localPosition,
-                                      size,
-                                    );
-                                    if (!motion.isReduced) {
-                                      setState(() {
-                                        _holdPosition = point;
-                                        _holdSequence++;
-                                      });
-                                    }
-                                    OxHaptics.trigger(
-                                      OxHapticKind.tap,
-                                      enabled: motion.hapticsEnabled,
-                                    );
-                                    onLongPress(point);
-                                  },
-                            onVerticalDragStart: onDragStart,
-                            onVerticalDragEnd: onDragEnd,
-                            onHorizontalDragStart: onDragStart,
-                            onHorizontalDragEnd: onDragEnd,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                RawImage(image: frame, fit: BoxFit.fill),
-                                if (_holdPosition case final point?
-                                    when !motion.isReduced &&
-                                        onLongPress != null)
-                                  Positioned(
-                                    left: point.dx * size.width - 20,
-                                    top: point.dy * size.height - 20,
-                                    child: IgnorePointer(
-                                      child: TweenAnimationBuilder<double>(
-                                        key: ValueKey(_holdSequence),
-                                        tween: Tween(begin: 0, end: 1),
-                                        duration: motion.scale(
-                                          OxMotionSpec.inPageMoveDuration,
-                                        ),
-                                        curve: OxMotionSpec.enterCurve,
-                                        onEnd: () => setState(
-                                          () => _holdPosition = null,
-                                        ),
-                                        builder: (context, progress, child) =>
-                                            Opacity(
-                                              opacity: 1 - progress,
-                                              child: Transform.scale(
-                                                scale: 0.55 + 0.45 * progress,
-                                                child: child,
-                                              ),
-                                            ),
-                                        child: SizedBox.square(
-                                          dimension: 40,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color:
-                                                    tokens.colors.brandPrimary,
-                                                width: 2,
-                                              ),
+                          child: Listener(
+                            onPointerDown: _pointerDown,
+                            onPointerMove: _pointerMove,
+                            onPointerCancel: _pointerCancel,
+                            onPointerUp: (event) =>
+                                _pointerUp(event, size, motion),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              excludeFromSemantics: true,
+                              dragStartBehavior: DragStartBehavior.down,
+                              onTapUp: onTap == null
+                                  ? null
+                                  : (details) {
+                                      if (_multipleContacts) return;
+                                      onTap(
+                                        _normalize(details.localPosition, size),
+                                      );
+                                    },
+                              onLongPressStart: onLongPress == null
+                                  ? null
+                                  : (details) {
+                                      if (_multipleContacts) return;
+                                      final point = _normalize(
+                                        details.localPosition,
+                                        size,
+                                      );
+                                      _pulse([point], motion);
+                                      onLongPress(point);
+                                    },
+                              onVerticalDragStart: onDragStart,
+                              onVerticalDragEnd: onDragEnd,
+                              onHorizontalDragStart: onDragStart,
+                              onHorizontalDragEnd: onDragEnd,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  RawImage(image: frame, fit: BoxFit.fill),
+                                  if (_pulsePoints.isNotEmpty &&
+                                      !motion.isReduced &&
+                                      (onLongPress != null ||
+                                          widget.onPinch != null))
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: TweenAnimationBuilder<double>(
+                                          key: ValueKey(_pulseSequence),
+                                          tween: Tween(begin: 0, end: 1),
+                                          duration: motion.scale(
+                                            OxMotionSpec.inPageMoveDuration,
+                                          ),
+                                          curve: OxMotionSpec.enterCurve,
+                                          onEnd: () => setState(
+                                            () => _pulsePoints = const [],
+                                          ),
+                                          builder: (context, progress, _) => Opacity(
+                                            opacity: 1 - progress,
+                                            child: Stack(
+                                              children: [
+                                                for (final point
+                                                    in _pulsePoints)
+                                                  Positioned(
+                                                    left:
+                                                        point.dx * size.width -
+                                                        20,
+                                                    top:
+                                                        point.dy * size.height -
+                                                        20,
+                                                    child: Transform.scale(
+                                                      scale:
+                                                          0.55 +
+                                                          0.45 * progress,
+                                                      child: SizedBox.square(
+                                                        dimension: 40,
+                                                        child: DecoratedBox(
+                                                          decoration: BoxDecoration(
+                                                            shape:
+                                                                BoxShape.circle,
+                                                            border: Border.all(
+                                                              color: tokens
+                                                                  .colors
+                                                                  .brandPrimary,
+                                                              width: 2,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         );

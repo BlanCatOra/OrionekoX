@@ -12,6 +12,9 @@ enum OxOperitPromptFamily {
     'compose_system_prompt_sections',
     'after_compose_system_prompt',
   ]),
+  toolCompose('工具提示词组合', 'discoverToolCompose', 'runToolCompose', [
+    'filter_tool_call_tools',
+  ]),
   finalize('发送前处理', 'discoverFinalize', 'runFinalize', [
     'before_finalize_prompt',
     'before_send_to_model',

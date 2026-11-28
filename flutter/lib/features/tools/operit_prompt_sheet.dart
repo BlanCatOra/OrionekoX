@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 part 'operit_prompt_trial.dart';
@@ -230,7 +231,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
         Text(
           widget.toolLifecycle
               ? '获准的回调可读取所选 Agent 在 API 对话中的工具名称、参数和文字结果，也可在审批前阻止调用。'
-              : '开启后，${widget.installed.package.name} 可以处理所选 Agent 发给 API 的系统提示词或对话。',
+              : '获准的回调可以处理所选 Agent 发给 API 的提示词、对话或工具声明。',
           style: t.typography.body,
         ),
         SizedBox(height: t.spacing.md),
@@ -286,6 +287,9 @@ class _PromptSettingsState extends State<_PromptSettings> {
             pipeline: widget.pipeline,
             defaultModel:
                 widget.providers.activeAgentById(owner)?.model.trim() ?? '',
+            hasToolCompose: _saved.keys.any(
+              (hook) => hook.family == OxOperitPromptFamily.toolCompose,
+            ),
             ownsPreview: () =>
                 mounted &&
                 _agent == owner &&

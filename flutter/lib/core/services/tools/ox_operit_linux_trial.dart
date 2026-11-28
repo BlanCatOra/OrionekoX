@@ -68,6 +68,8 @@ class OxOperitLinuxTrial {
       'runFinalize' => '--run-finalize',
       'discoverCompose' => '--discover-compose',
       'runCompose' => '--run-compose',
+      'discoverToolCompose' => '--discover-tool-compose',
+      'runToolCompose' => '--run-tool-compose',
       'discoverHistory' => '--discover-history',
       'runHistory' => '--run-history',
       'discoverInput' => '--discover-input',

@@ -41,6 +41,7 @@ import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
@@ -1988,16 +1989,43 @@ class OxChatRuntimeController extends ChangeNotifier {
       owned[session.id] = unique ? session : null;
     }
     final cache = <String, Map<String, OxChatMessage?>>{};
+    final archived = <String, Map<String, Map<String, dynamic>?>>{};
     final projected = <String, Map<String, String>>{};
     OxChatMessage? message(String session, String id) {
       if (owned[session]?.agentId != agentId) return null;
-      return cache.putIfAbsent(session, () {
+      final live = cache.putIfAbsent(session, () {
         final byId = <String, OxChatMessage?>{};
         for (final row in messagesOf(session)) {
           byId[row.id] = byId.containsKey(row.id) ? null : row;
         }
         return byId;
-      })[id];
+      });
+      if (epoch == null) return live[id];
+      final originals = archived.putIfAbsent(session, () {
+        final byId = <String, Map<String, dynamic>?>{};
+        for (final summary in messagesOf(session)) {
+          final archive = summary._localCompaction;
+          if (archive == null ||
+              archive.sessionId != session ||
+              archive.agentId != agentId ||
+              summary._activitySource != null) {
+            continue;
+          }
+          for (final row in archive.messages) {
+            final id = row['id'] as String;
+            byId[id] = byId.containsKey(id) ? null : row;
+          }
+        }
+        return byId;
+      });
+      if (!originals.containsKey(id)) return live[id];
+      final row = originals[id];
+      if (row == null || live.containsKey(id)) return null;
+      try {
+        return OxChatMessage.fromJson(row);
+      } catch (_) {
+        return null;
+      }
     }
     String? sourceText(String session, String id, OxChatMessage? live) {
       if (live != null) return live.text.isEmpty ? live.rawMarkdown : live.text;
@@ -2023,7 +2051,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         return null;
       }
       if (epoch != null) {
-        if (original == null) return null;
+        if (original == null ||
+            !original.isUser ||
+            original._activitySource != null) {
+          return null;
+        }
         final receipt = original._dreamingCompletion;
         if (receipt == null || receipt.$1 != agentId ||
             (receipt.$2 != epoch && !imported.contains(receipt.$2))) {
@@ -5164,7 +5196,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             ? null
             : renderPrompt?.call(agent);
         final supportsToolCalls = prepared?.supportsToolCalls ?? true;
-        final offeredTools = <String, OxToolSpec>{
+        final registeredTools = <String, OxToolSpec>{
           if (supportsToolCalls && agent != null && agent.allowsAppToolCalls)
             for (final tool in providers!.toolsForAgent(agent))
               if ((!workflow || tool.availableToWorkflow) && (conversation.pet == null || tool.availableToDesktopPet)) tool.name: tool,
@@ -5180,7 +5212,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final memoryRecipient = agent == null
             ? null
             : conversation.imageRecipient ?? providers?.resolveProviderForAgent(agent);
-        final declarations = _toolDeclarations(offeredTools.values);
+        final declarations = _toolDeclarations(registeredTools.values);
         bool ownsTurn() =>
             _ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply) &&
             sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId) &&
@@ -5202,6 +5234,26 @@ class OxChatRuntimeController extends ChangeNotifier {
           },
         );
         final adjusted = preprocessing == null ? null : await preprocessing;
+        final outgoingTools = adjusted?.tools?.declarations ?? declarations;
+        final offeredTools = adjusted?.tools == null
+            ? registeredTools
+            : {
+                for (final name
+                    in outgoingTools.map(OxOperitToolPrompt.nameOf).whereType<String>())
+                  name: registeredTools[name]!,
+              };
+        void checkOfferedTools() {
+          final currentAgent = providers!.activeAgentById(toolContext.agentId)!;
+          final currentTools = currentAgent.allowsAppToolCalls
+              ? providers.toolsForAgent(currentAgent)
+              : const <OxToolSpec>[];
+          final active = {for (final tool in currentTools) tool.name: tool};
+          if (offeredTools.entries.any(
+            (entry) => active[entry.key]?.registration != entry.value.registration,
+          )) {
+            throw const FormatException('工具授权已更改，请重新发送');
+          }
+        }
         final requestPrompt = prepared;
         final corePlacement = requestPrompt?.corePlacement;
         final recallPlacement = requestPrompt?.recallPlacement;
@@ -5213,12 +5265,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           if (!ownsTurn()) return;
           adjusted.checkCurrent();
           // 插件运行期间用户可能撤回工具授权，发送前再取一次当前可用工具。
-          final currentAgent = providers!.activeAgentById(agent!.id)!;
-          final currentTools = currentAgent.allowsAppToolCalls ? providers.toolsForAgent(currentAgent) : const <OxToolSpec>[];
-          final active = {for (final t in currentTools) t.name: t};
-          if (offeredTools.entries.any((e) => active[e.key]?.server != e.value.server || !active.containsKey(e.key))) {
-            throw const FormatException('工具授权已更改，请重新发送');
-          }
+          checkOfferedTools();
         }
         if (requestPrompt != null &&
             requestPrompt.characterBookSources.isNotEmpty &&
@@ -5257,7 +5304,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               'images': [{'mime': frame.value.mime, 'data': base64Encode(frame.value.bytes)}],
             },
           ],
-          tools: declarations,
+          tools: outgoingTools,
           stream: true,
           options: requestOptions,
         );
@@ -5327,6 +5374,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                     }
                   }
                   adjusted?.checkCurrent();
+                  if (adjusted?.tools != null) checkOfferedTools();
                   if (checkInputAuthorization != null) {
                     if (!ownsTurn()) {
                       throw const FormatException('本轮对话已结束');

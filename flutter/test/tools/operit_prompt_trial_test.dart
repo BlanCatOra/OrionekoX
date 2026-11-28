@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 
@@ -57,13 +58,24 @@ void main() {
         return '[]';
       }
       if (call.method == 'discoverFinalize') return '["recent"]';
-      expect(call.method, 'runFinalize');
+      if (call.method == 'discoverToolCompose') return '["catalog"]';
       final args = call.arguments as Map;
       final event = jsonDecode(args['arguments'] as String) as _Json;
       expect(event['toolPkgId'], 'trialfixture');
-      expect(event['hookId'], 'recent');
       final payload = event['eventPayload'] as _Json;
       expect(payload['chatId'], 'ox-preview');
+      if (call.method == 'runToolCompose') {
+        expect(event['hookId'], 'catalog');
+        expect(payload['stage'], 'filter_tool_call_tools');
+        final tools = payload['availableTools'] as List;
+        return jsonEncode({
+          'availableTools': [
+            {...tools.first as Map, 'description': '查看工具目录。'},
+          ],
+        });
+      }
+      expect(call.method, 'runFinalize');
+      expect(event['hookId'], 'recent');
       seen.add(payload);
       if (hookGate case final gate?) return jsonEncode(await gate.future);
       if (reject) return '{"preparedHistory":[]}';
@@ -88,10 +100,12 @@ void main() {
         ),
       )
       ..addFile(
-        ArchiveFile.string(
-          'main.js',
-          "exports.registerToolPkg = () => ToolPkg.registerPromptFinalizeHook({id:'recent', function: () => null});",
-        ),
+        ArchiveFile.string('main.js', """
+          exports.registerToolPkg = () => {
+            ToolPkg.registerPromptFinalizeHook({id:'recent', function: () => null});
+            ToolPkg.registerToolPromptComposeHook({id:'catalog', function: () => null});
+          };
+          """),
       );
     final bytes = ZipEncoder().encode(archive);
     final file = File('${root.path}/trial.toolpkg')..writeAsBytesSync(bytes);
@@ -116,7 +130,17 @@ void main() {
       return store.find(store.keyFor(draft))!;
     }))!;
     grants.setEnabled('allowed', installed, 'recent', enabled: true);
-    final token = grants.forInstallation('allowed', installed).single.token;
+    grants.setEnabled(
+      'allowed',
+      installed,
+      'catalog',
+      enabled: true,
+      family: OxOperitPromptFamily.toolCompose,
+    );
+    final tokens = grants
+        .forInstallation('allowed', installed)
+        .map((grant) => grant.token)
+        .toList();
 
     Future<void> waitFor(bool Function() ready) async {
       for (var i = 0; i < 100 && !ready(); i++) {
@@ -135,7 +159,9 @@ void main() {
     }
 
     Future<void> tapText(String label) => tap(find.text(label).last);
-    final sample = find.byType(EditableText);
+    final sample = find.byWidgetPredicate(
+      (widget) => widget is EditableText && !widget.readOnly,
+    );
     final run = find.text('运行预处理');
     final expand = find.text('试跑预处理');
     final output = find.text('处理后消息');
@@ -201,6 +227,28 @@ void main() {
     expect(find.text('旧回答'), findsOneWidget);
 
     await tapText('消息 JSON');
+    await enter(
+      jsonEncode({
+        'messages': [
+          {'role': 'user', 'content': '目录'},
+        ],
+        'tools': [
+          for (final name in ['catalog_lookup', 'catalog_edit'])
+            {
+              'type': 'function',
+              'function': {'name': name, 'description': name},
+            },
+        ],
+      }),
+    );
+    await tap(run);
+    final toolsOutput = find.text('处理后工具');
+    await waitFor(() => toolsOutput.evaluate().isNotEmpty);
+    expect(find.text('保留 0 · 改写说明 1 · 移除 1'), findsOneWidget);
+    expect(find.text('查看工具目录。'), findsOneWidget);
+    expect(find.text('已移除的工具'), findsOneWidget);
+    expect(find.text('catalog_edit'), findsOneWidget);
+
     await enter('[{"role":"user","content":"不要发送样本"}]');
     expect(output, findsNothing);
     seen.clear();
@@ -209,7 +257,7 @@ void main() {
     await waitFor(() => seen.isNotEmpty);
     await tapText('取消试跑');
     expect(find.text('已取消试跑。'), findsOneWidget);
-      hookGate.complete('已取消的结果');
+    hookGate.complete('已取消的结果');
     await waitFor(() => run.evaluate().isNotEmpty);
     expect(seen, hasLength(1));
     expect(output, findsNothing);
@@ -219,11 +267,14 @@ void main() {
     await tap(run);
     await waitFor(() => seen.isNotEmpty);
     await tap(find.bySemanticsLabel('关闭面板'));
-      hookGate.complete('已关闭的结果');
+    hookGate.complete('已关闭的结果');
     await tester.pumpAndSettle();
     expect(seen, hasLength(1));
     expect(find.text('已关闭的结果'), findsNothing);
-    expect(grants.forInstallation('allowed', installed).single.token, token);
+    expect(
+      grants.forInstallation('allowed', installed).map((grant) => grant.token),
+      tokens,
+    );
     expect(grants.forInstallation('blocked', installed), isEmpty);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

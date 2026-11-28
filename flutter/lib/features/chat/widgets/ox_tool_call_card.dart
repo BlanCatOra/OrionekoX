@@ -41,6 +41,7 @@ class OxToolPresentation {
             'tap' => ('点按副屏', Icons.touch_app_outlined),
             'long_press' => ('长按副屏', Icons.touch_app_outlined),
             'swipe' => ('滑动副屏', Icons.swipe_outlined),
+            'pinch' => ('双指缩放副屏', Icons.pinch_rounded),
             'back' => ('副屏返回', Icons.arrow_back_rounded),
             'type' => ('输入到副屏', Icons.keyboard_alt_outlined),
             'press_key' => (

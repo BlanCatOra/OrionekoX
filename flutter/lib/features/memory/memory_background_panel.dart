@@ -16,14 +16,14 @@ class MemoryBackgroundPanel extends StatefulWidget {
     required this.active,
     required this.refresh,
     this.chatSource,
-    this.onOpenChat,
+    this.onReadConversation,
   });
   final OxAppProviders providers;
   final OxDreamingReview review;
   final bool Function() active;
   final VoidCallback refresh;
   final OxDreamingChatSource? Function()? chatSource;
-  final void Function(String agent, String session, String turn)? onOpenChat;
+  final ValueChanged<OxMemoryRecord>? onReadConversation;
 
   @override
   State<MemoryBackgroundPanel> createState() => _MemoryBackgroundPanelState();
@@ -158,7 +158,19 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     final reports = bg.batch?.reports ?? bg.lastReports;
     final draft = bg.drafts.firstOrNull;
     final chatSource = widget.chatSource?.call();
-    Widget links(String key, List<OxDreamingSource> sources) => Column(
+    OxDreamingTurn? sourceFor(OxDreamingSource ref, {String? digest}) {
+      final source = chatSource?.call(ref.chatRecord(owner));
+      return source != null &&
+              (digest == null || oxDreamingDigest(source.text) == digest)
+          ? source
+          : null;
+    }
+
+    Widget links(
+      String key,
+      List<OxDreamingSource> sources, {
+      String? digest,
+    }) => Column(
       children: [
         OxListTile(
           horizontalPadding: 0,
@@ -176,17 +188,25 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
             Builder(
               builder: (context) {
                 final ref = sources[i];
-                final row = chatSource?.call(ref.chatRecord(owner));
+                final record = ref.chatRecord(owner);
+                final row = sourceFor(ref, digest: digest);
+                final read = widget.onReadConversation;
                 return OxListTile(
-                  title: row == null ? '来源 ${i + 1} 已移除' : '来源 ${i + 1}',
+                  title: row == null ? '来源 ${i + 1} 当前不可用' : '来源 ${i + 1}',
                   subtitle: row?.text ?? ref.session,
-                  showChevron: row != null && widget.onOpenChat != null,
-                  onTap: row == null || widget.onOpenChat == null
+                  showChevron: row != null && read != null,
+                  onTap: row == null || read == null
                       ? null
                       : () {
-                          if (widget.active()) {
-                            widget.onOpenChat!(owner, row.session, row.turn);
+                          if (!widget.active() || widget.review.owner != owner) {
+                            return;
                           }
+                          if (widget.chatSource?.call()?.call(record) != row) {
+                            widget.refresh();
+                            OxToast.show(context, '此来源已变化，请重新查看。');
+                            return;
+                          }
+                          read(record.copyWith(content: row.text));
                         },
                 );
               },
@@ -195,7 +215,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     );
     final original = draft == null
         ? null
-        : chatSource?.call(draft.sources.first.chatRecord(owner));
+        : sourceFor(draft.sources.first, digest: draft.digest);
     return Padding(
       padding: EdgeInsets.only(top: t.spacing.lg),
       child: Column(
@@ -257,10 +277,10 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                   ),
                   SizedBox(height: t.spacing.sm),
                   Text(
-                    draft.editedText ?? original?.text ?? '原文已移除',
+                    draft.editedText ?? original?.text ?? '原文当前不可用',
                     style: t.typography.body,
                   ),
-                  links(draft.digest, draft.sources),
+                  links(draft.digest, draft.sources, digest: draft.digest),
                   SizedBox(height: t.spacing.sm),
                   OxButton(
                     label: '采用草稿并存为 L2',
@@ -296,7 +316,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                                     widget.active() &&
                                     widget.review.owner == owner,
                                 chatSource: () => widget.chatSource?.call(),
-                                onOpenChat: widget.onOpenChat,
+                                onReadConversation: widget.onReadConversation,
                                 background: true,
                               ),
                             ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../chat_features/ox_attachment_prompt.dart';
+import '../chat_features/ox_local_compaction.dart';
 
 import 'ox_memory_dreaming.dart';
 import 'ox_memory_record.dart';
@@ -290,21 +291,47 @@ class OxDreamingChatSnapshot {
     final sessions = state['chatSessions'];
     final messages = state['chatMessages'];
     if (!activeOwner || sessions is! List || messages is! Map) return;
+    final owners = <String, String?>{};
     for (final entry in sessions.whereType<Map>()) {
       final session = entry['id'];
-      final rows = messages[session];
-      if (session is! String || entry['agentId'] != _agent || rows is! List) {
-        continue;
+      final owner = entry['agentId'];
+      if (session is String && session.isNotEmpty) {
+        owners[session] = owners.containsKey(session) || owner is! String
+            ? null
+            : owner;
       }
-      _ownedMessages[session] = rows;
-      for (final row in rows.whereType<Map>()) {
+    }
+    for (final MapEntry(key: session, value: owner) in owners.entries) {
+      final rows = messages[session];
+      if (owner != _agent || rows is! List) continue;
+      final byId = <String, Map?>{};
+      void add(Map row) {
         final id = row['id'];
+        if (id is String && id.isNotEmpty) {
+          byId[id] = byId.containsKey(id) ? null : row;
+        }
+      }
+
+      for (final row in rows.whereType<Map>()) {
+        add(row);
+        if (row.containsKey(OxLocalCompaction.key) &&
+            row['activitySource'] == null) {
+          final archive = OxLocalCompaction.read(
+            row,
+            session: session,
+            agent: _agent,
+          );
+          archive?.messages.forEach(add);
+        }
+      }
+      _ownedMessages[session] = byId;
+      for (final MapEntry(key: id, value: row) in byId.entries) {
+        if (row == null) continue;
         final body = row['text'];
         final attachments = row['attachments'];
         final hasAttachments = attachments is List && attachments.isNotEmpty;
         if (row['isUser'] != true ||
             row['activitySource'] != null ||
-            id is! String ||
             body is! String ||
             (body.trim().isEmpty && !hasAttachments)) {
           continue;
@@ -326,7 +353,7 @@ class OxDreamingChatSnapshot {
     }
   }
   final String _agent;
-  final _ownedMessages = <String, List>{};
+  final _ownedMessages = <String, Map<String, Map?>>{};
   late final bool activeOwner;
   final raw = <String, OxDreamingTurn>{};
 
@@ -356,12 +383,8 @@ class OxDreamingChatSnapshot {
         if (item.canUndo(pausedL2[item.recordId]))
           for (final ref in item.sources) (ref.session, ref.turn),
     };
-    final cache = <String, Map<String, Map>>{};
-    Map? message((String, String) address) => (cache[address.$1] ??= {
-      for (final row
-          in (_ownedMessages[address.$1] ?? const []).whereType<Map>())
-        if (row['id'] is String) row['id'] as String: row,
-    })[address.$2];
+    Map? message((String, String) address) =>
+        _ownedMessages[address.$1]?[address.$2];
     (String, String) original((String, String) address) =>
         switch (message(address)?['activitySource']) {
           [String session, String id] => (session, id),

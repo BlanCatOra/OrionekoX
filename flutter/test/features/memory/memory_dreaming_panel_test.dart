@@ -270,6 +270,145 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('采用后台草稿前可查看已压缩的原文，保存后保留原始地址', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('ox-dreaming-archive-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final path = '${root.path}/state.json';
+    final disk = OxPersistenceService(filePath: path);
+    final providers = OxAppProviders(persistence: disk)..restoreFromDisk();
+    addTearDown(providers.dispose);
+    final store = providers.memoryStore;
+    store.configureBackgroundDreaming(
+      'ox',
+      store.dreamingReview('ox'),
+      enabled: true,
+    );
+    final epoch = store.dreamingRegistration('ox')!;
+    const body = '资料放在北侧的架子上。';
+    disk.saveSync({
+      ...disk.loadSync(),
+      'agents': [const OxAgentSummary(id: 'ox', name: 'Ox').toJson()],
+      'activeChatSessionId': 'archive',
+      'chatSessions': [
+        OxChatSessionMeta(
+          id: 'archive',
+          agentId: 'ox',
+          title: '资料室',
+          updatedAt: '',
+        ).toJson(),
+      ],
+      'chatMessages': {
+        'archive': [
+          for (var i = 0; i < 50; i++)
+            {
+              ...OxChatMessage(
+                id: 'turn-$i',
+                isUser: true,
+                text: i < 3 ? body : '登记第 $i 份资料',
+              ).toJson(),
+              'dreamingCompletion': ['ox', epoch],
+            },
+        ],
+      },
+    });
+    final runtime = OxChatRuntimeController(
+      persistence: disk,
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    expect(runtime.messagesOf('archive'), hasLength(3));
+    final compacted = disk.loadSync()['chatMessages'];
+    store.appendL0(
+      agentId: 'ox',
+      turnId: 'keep',
+      sourceSession: 'other',
+      content: '保留原始日志。',
+    );
+    final originalLog = store.recordsOf('ox').single.toJson();
+
+    for (var stage = 1; stage <= 6; stage++) {
+      expect(
+        await store.advanceBackgroundDreaming(
+          'ox',
+          tier: 'standard',
+          readChat: disk.loadSync,
+          allowed: () async => true,
+        ),
+        isTrue,
+        reason: '后台整理阶段 $stage',
+      );
+    }
+    final checked = store.dreamingReview('ox').background;
+    expect(checked.processed, hasLength(50));
+    final draft = checked.drafts.single;
+    expect(draft.sources.map((ref) => ref.turn), [
+      'turn-0',
+      'turn-1',
+      'turn-2',
+    ]);
+    expect(store.recordsOf('ox').single.toJson(), originalLog);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: MemoryWorkbenchPage(providers: providers, runtime: runtime),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final control = find.text(label).first;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('整理');
+    await tap('查看 3 个对话来源');
+    await tap('来源 1');
+    expect(find.text('对话原文'), findsOneWidget);
+    expect(find.text('压缩前原文'), findsOneWidget);
+    expect(find.text('资料室'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+    await tap('采用草稿并存为 L2');
+    expect(store.dreamingReview('ox').background.drafts, isEmpty);
+    final cold = OxMemoryStore.withStateFile(path, disk.loadSync);
+    addTearDown(cold.dispose);
+    final rows = cold.recordsOf('ox');
+    final saved = rows.singleWhere((row) => row.layer == OxMemoryLayer.l2);
+    expect(saved.content, body);
+    expect(saved.dreaming?.sources, draft.sources);
+    expect(
+      rows.singleWhere((row) => row.layer == OxMemoryLayer.l0).toJson(),
+      originalLog,
+    );
+    expect(disk.loadSync()['chatMessages'], compacted);
+    final restored = runtime.restoreLocalCompaction(
+      sessionId: 'archive',
+      agentId: 'ox',
+      summaryId: runtime.messagesOf('archive').first.id,
+    );
+    expect(restored.ok, isTrue);
+    expect(
+      await store.advanceBackgroundDreaming(
+        'ox',
+        tier: 'standard',
+        readChat: disk.loadSync,
+        allowed: () async => true,
+      ),
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('用普通聊天和压缩归档的三处原文更新同一条记忆', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 720);

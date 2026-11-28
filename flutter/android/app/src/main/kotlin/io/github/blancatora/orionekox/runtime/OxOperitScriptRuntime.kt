@@ -53,6 +53,8 @@ class OxOperitScriptRuntime(private val context: Context) {
             "runFinalize" -> OxOperitScriptService.RUN_FINALIZE
             "discoverCompose" -> OxOperitScriptService.DISCOVER_COMPOSE
             "runCompose" -> OxOperitScriptService.RUN_COMPOSE
+            "discoverToolCompose" -> OxOperitScriptService.DISCOVER_TOOL_COMPOSE
+            "runToolCompose" -> OxOperitScriptService.RUN_TOOL_COMPOSE
             "discoverHistory" -> OxOperitScriptService.DISCOVER_HISTORY
             "runHistory" -> OxOperitScriptService.RUN_HISTORY
             "discoverInput" -> OxOperitScriptService.DISCOVER_INPUT

@@ -4,6 +4,8 @@ enum OxPhoneDisplayConnection { unavailable, permission, connecting, ready }
 
 enum OxPhoneDisplayOwner { user, agent }
 
+typedef OxPhoneDisplayContacts = ({Offset first, Offset second});
+
 enum OxPhoneDisplayKey {
   left('左方向键'),
   right('右方向键'),
@@ -255,6 +257,18 @@ class OxPhoneDisplayService {
     'y': y,
     'toX': toX,
     'toY': toY,
+  });
+
+  Future<void> pinch(
+    String sessionId, {
+    required OxPhoneDisplayContacts from,
+    required OxPhoneDisplayContacts to,
+    required int controlEpoch,
+    String? agentId,
+  }) => channel.invokeMethod<void>('pinch', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'from': [from.first.dx, from.first.dy, from.second.dx, from.second.dy],
+    'to': [to.first.dx, to.first.dy, to.second.dx, to.second.dy],
   });
 
   Future<void> pressBack(

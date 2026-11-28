@@ -111,7 +111,11 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 「发送前处理」识别 `registerPromptFinalizeHook`，在历史准备完成后依次触发 `before_finalize_prompt` 和 `before_send_to_model`。保留原消息的回调也会保留它的附件与工具调用关系。用楼层限制器时，可先在「工具包配置」设置保留轮数，再为需要的 Agent 开启对话预处理。各类别的同名回调需要分别授权。完成发送后，在消息详情的「首次请求提示词配置」可查看调用的包、版本、回调类别和最终消息变更数量。工作流使用自己的运行策略，外部 Harness 由所选 CLI 管理历史。
 
+「工具提示词组合」识别 `registerToolPromptComposeHook`。普通 API 对话准备好历史后，通过 `filter_tool_call_tools` 传入本轮可用的工具。回调返回的 `availableTools` 可以筛选和重排工具，也可以修改工具和参数的说明。调用使用原工具名称、参数定义和审批策略。首次请求回执会显示保留、改写、移除的数量以及执行失败数。Ox 的 API 对话使用原生工具声明。[Operit 原生工具声明调用点](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/app/src/main/java/com/ai/assistance/operit/api/chat/EnhancedAIService.kt#L2719-L2737)
+
 授权后，可在同一面板选择「试跑预处理」。文本每行一条，按用户、助手交替填写，末行为用户消息。也可粘贴带 `role` 和 `content` 的消息数组或包含 `messages` 的请求 JSON。请求可附带样本 `model` 和 `tools`。试跑用当前包对所选 Agent 已授权的回调处理样本，显示处理后的消息及保留、改写、移除和新增。运行在本机，样本留在当前面板。
+
+试跑工具提示词组合时，在「消息 JSON」中提供含 `messages` 和 `tools` 的请求。试跑结果会显示处理后的工具顺序、说明和移除项。
 
 Linux 在独立的 QuickJS 进程中发现并执行回调。回调可加载包内模块，并读取主入口声明、已保存且勾选「允许聊天工具读取」的配置项。脚本执行限时 1.5 秒，解释器内存上限为 16 MiB，预处理的请求和结果各以 4 MiB 为上限。
 

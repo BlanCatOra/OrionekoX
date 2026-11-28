@@ -583,6 +583,19 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                     ),
                   )
                 : null,
+            onPinch: canTouchPreview
+                ? (from, to) => unawaited(
+                    _input(
+                      session,
+                      () => _service.pinch(
+                        session.id,
+                        from: from,
+                        to: to,
+                        controlEpoch: session.controlEpoch,
+                      ),
+                    ),
+                  )
+                : null,
           ),
           OxCollapsible(
             expanded:

@@ -1,5 +1,6 @@
 import 'ox_operit_prompt_family.dart';
 import 'ox_operit_prompt_preview.dart';
+import 'ox_operit_tool_prompt.dart';
 
 typedef OxOperitPromptHook = ({
   String packageId,
@@ -11,11 +12,15 @@ typedef OxOperitPromptHook = ({
 
 /// 首次请求实际使用的预处理回调和最终消息差异。
 class OxOperitPromptReceipt {
-  OxOperitPromptReceipt(Iterable<OxOperitPromptHook> hooks, this.changes)
-    : hooks = List.unmodifiable(hooks);
+  OxOperitPromptReceipt(
+    Iterable<OxOperitPromptHook> hooks,
+    this.changes, {
+    this.tools,
+  }) : hooks = List.unmodifiable(hooks);
 
   final List<OxOperitPromptHook> hooks;
   final OxOperitPromptChanges changes;
+  final OxOperitToolPromptChanges? tools;
 
   Map<String, Object> toJson() => {
     'hooks': [
@@ -33,6 +38,14 @@ class OxOperitPromptReceipt {
     'removed': changes.removed,
     'added': changes.added,
     'reordered': changes.reordered,
+    if (tools case final tools?)
+      'tools': {
+        'kept': tools.kept,
+        'rewritten': tools.rewritten,
+        'removed': tools.removed,
+        'reordered': tools.reordered,
+        'failed': tools.failed,
+      },
   };
 
   static OxOperitPromptReceipt? read(Object? value) {
@@ -65,6 +78,7 @@ class OxOperitPromptReceipt {
             'input' => OxOperitPromptFamily.input,
             'compose' => OxOperitPromptFamily.compose,
             'history' => OxOperitPromptFamily.history,
+            'toolCompose' => OxOperitPromptFamily.toolCompose,
             _ => null,
           };
           if (family == null) return null;
@@ -79,13 +93,34 @@ class OxOperitPromptReceipt {
           return null;
         }
       }
-      return OxOperitPromptReceipt(hooks, (
-        kept: kept,
-        rewritten: rewritten,
-        removed: removed,
-        added: added,
-        reordered: reordered,
-      ));
+      return OxOperitPromptReceipt(
+        hooks,
+        (
+          kept: kept,
+          rewritten: rewritten,
+          removed: removed,
+          added: added,
+          reordered: reordered,
+        ),
+        tools: switch ((value as Map)['tools']) {
+          {
+            'kept': final int kept,
+            'rewritten': final int rewritten,
+            'removed': final int removed,
+            'reordered': final bool reordered,
+            'failed': final int failed,
+          }
+              when kept >= 0 && rewritten >= 0 && removed >= 0 && failed >= 0 =>
+            (
+              kept: kept,
+              rewritten: rewritten,
+              removed: removed,
+              reordered: reordered,
+              failed: failed,
+            ),
+          _ => null,
+        },
+      );
     }
     return null;
   }

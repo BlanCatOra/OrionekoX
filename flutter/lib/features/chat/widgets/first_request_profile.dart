@@ -109,6 +109,17 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
             ].join(' · '),
             style: t.typography.bodyMuted,
           ),
+          if (operit.tools case final tools?)
+            Text(
+              [
+                '工具保留 ${tools.kept}',
+                if (tools.rewritten > 0) '改写说明 ${tools.rewritten}',
+                if (tools.removed > 0) '移除 ${tools.removed}',
+                if (tools.reordered) '顺序已调整',
+                if (tools.failed > 0) '${tools.failed} 个回调执行失败',
+              ].join(' · '),
+              style: t.typography.bodyMuted,
+            ),
         ],
       ],
     );

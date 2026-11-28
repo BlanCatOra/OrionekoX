@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "toolpkg_id": "catalog_filter",
+  "api_version": "1.0.0",
+  "display_name": "工具目录示例",
+  "version": "1.0.0",
+  "main": "main.js",
+  "subpackages": []
+}

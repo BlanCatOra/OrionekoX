@@ -374,8 +374,27 @@ void main() {
     await send;
     final finished = OxDreamingChatSnapshot(persistence.loadSync(), 'a', epoch);
     expect(finished.raw.values.map((r) => r.text), ['正式回答']);
-    expect(finished.raw.values.single.session, source);
-    expect(requests, 6);
+    final completed = finished.raw.values.single;
+    expect(completed.session, source);
+    chat.switchSession(source);
+    mode = 'truncated';
+    await chat.sendMessageWithActiveConfig('压缩前的下一轮');
+    expect(chat.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    expect(chat.messages.any((row) => row.id == completed.turn), isFalse);
+    final compacted = OxDreamingChatSnapshot(
+      persistence.loadSync(),
+      'a',
+      epoch,
+    );
+    expect(compacted.raw, finished.raw);
+    final sourceRecord = OxDreamingSource(
+      '',
+      OxMemoryLayer.l0,
+      completed.session,
+      completed.turn,
+    ).chatRecord('a');
+    expect(chat.dreamingChatSource('a', epoch: epoch)(sourceRecord), completed);
+    expect(requests, 7);
   });
   test('纯附件轮次参与排队，通用请求文案不生成记忆或索引', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

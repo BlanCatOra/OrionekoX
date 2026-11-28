@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'ox_operit_tool_prompt.dart';
+
 class OxOperitPromptSample {
   const OxOperitPromptSample._(this.messages, this.model, this.tools);
 
@@ -86,8 +88,9 @@ class OxOperitPromptPreview {
   OxOperitPromptPreview(
     List<Map<String, dynamic>> input,
     List<Map<String, dynamic>> output,
-    Expando<Map<String, dynamic>> rewrittenFrom,
-  ) {
+    Expando<Map<String, dynamic>> rewrittenFrom, {
+    this.tools,
+  }) {
     final remaining = Map<Map<String, dynamic>, int>.identity();
     for (final (index, row) in input.indexed) {
       remaining[row] = index;
@@ -130,4 +133,5 @@ class OxOperitPromptPreview {
   late final List<OxOperitPromptPreviewMessage> messages;
   late final List<Map<String, dynamic>> removed;
   late final OxOperitPromptChanges changes;
+  final OxOperitToolPromptResult? tools;
 }

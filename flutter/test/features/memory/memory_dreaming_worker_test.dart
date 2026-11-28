@@ -3,8 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 const repeated = '四次核对同一段会议原文';
 const linkedReply = OxMemoryRecord(
@@ -193,11 +196,35 @@ void main() {
     expect(restored.toJson(), linkedReply.toJson());
   });
 
-  test('另一进程暂停后旧阶段重试，草稿采用也会重新核对来源', () async {
+  test('压缩后的检查点可续跑，分支回复暂停后草稿采用也会重验来源', () async {
     final epoch = enable('a');
     final image = chatState({'a': epoch}, 50);
+    final messages = image['chatMessages']['a-chat'] as List;
+    messages.insert(1, messages.removeLast());
     File(path).writeAsStringSync(jsonEncode(image));
     await prepareLayerReview();
+    final persistence = OxPersistenceService(filePath: path);
+    final runtime = OxChatRuntimeController(
+      persistence: persistence,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    runtime.switchSession('a-chat');
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    expect(runtime.messagesOf('a-chat').any((row) => row.id == 'u0'), isFalse);
+    expect(
+      runtime.messagesOf('a-chat').any((row) => row.id == 'reply'),
+      isFalse,
+    );
+    final compacted = File(path).readAsStringSync();
+    final duplicate = readChat();
+    final live = duplicate['chatMessages']['a-chat'] as List;
+    final archive = live.first[OxLocalCompaction.key] as Map;
+    live.add((archive['messages'] as List).first);
+    expect(OxDreamingChatSnapshot(duplicate, 'a', epoch).raw, hasLength(49));
+    final rebound = readChat();
+    rebound['chatSessions'][0]['agentId'] = 'another';
+    expect(OxDreamingChatSnapshot(rebound, 'a', epoch).raw, isEmpty);
     store.upsert(linkedReply);
     await runWorker(
       retry: true,
@@ -223,7 +250,7 @@ void main() {
     review = store.dreamingReview('a');
     final item = review.background.drafts.single;
     expect(item.sources.map((r) => r.turn), ['u0', 'u1', 'u2', 'u3']);
-    final chat = OxDreamingChatSnapshot(image, 'a', epoch);
+    final chat = OxDreamingChatSnapshot(readChat(), 'a', epoch);
     void accept() => store.decideDreaming(
       'a',
       review,
@@ -250,5 +277,6 @@ void main() {
           .content,
       repeated,
     );
+    expect(File(path).readAsStringSync(), compacted);
   });
 }

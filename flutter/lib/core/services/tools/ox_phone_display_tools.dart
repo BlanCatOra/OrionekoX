@@ -10,9 +10,21 @@ abstract final class OxPhoneDisplayTools {
   static bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  static const _coordinate = {'type': 'number', 'minimum': 0, 'maximum': 1};
+  static const _contacts = {
+    'type': 'array',
+    'minItems': 2,
+    'maxItems': 2,
+    'items': {
+      'type': 'object',
+      'properties': {'x': _coordinate, 'y': _coordinate},
+      'required': ['x', 'y'],
+    },
+  };
+
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，back 返回。type 输入可映射的普通键盘字符，press_key 向所选应用发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -26,15 +38,18 @@ abstract final class OxPhoneDisplayTools {
             'tap',
             'long_press',
             'swipe',
+            'pinch',
             'back',
             'type',
             'press_key',
           ],
         },
-        'x': {'type': 'number', 'minimum': 0, 'maximum': 1},
-        'y': {'type': 'number', 'minimum': 0, 'maximum': 1},
-        'to_x': {'type': 'number', 'minimum': 0, 'maximum': 1},
-        'to_y': {'type': 'number', 'minimum': 0, 'maximum': 1},
+        'x': _coordinate,
+        'y': _coordinate,
+        'to_x': _coordinate,
+        'to_y': _coordinate,
+        'from': _contacts,
+        'to': _contacts,
         'text': {
           'type': 'string',
           'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
@@ -68,12 +83,23 @@ abstract final class OxPhoneDisplayTools {
         throw const OxToolExecutionError('请在「手机副屏」中打开应用并交给当前 Agent。');
       }
       final epoch = session.controlEpoch;
-      double coordinate(String key) {
-        final value = args[key];
+      double coordinate(Object? value) {
         if (value is! num || !value.isFinite || value < 0 || value > 1) {
           throw const OxToolExecutionError('请给出 0 到 1 之间的画面坐标。');
         }
         return value.toDouble();
+      }
+
+      OxPhoneDisplayContacts contacts(Object? value) {
+        if (value case [
+          {'x': final x, 'y': final y},
+          {'x': final secondX, 'y': final secondY},
+        ]) {
+          final first = Offset(coordinate(x), coordinate(y));
+          final second = Offset(coordinate(secondX), coordinate(secondY));
+          if (first != second) return (first: first, second: second);
+        }
+        throw const OxToolExecutionError('请给出两个分开的触点坐标。');
       }
 
       final action = args['action'];
@@ -108,8 +134,8 @@ abstract final class OxPhoneDisplayTools {
           case 'tap':
             await display.tap(
               session.id,
-              x: coordinate('x'),
-              y: coordinate('y'),
+              x: coordinate(args['x']),
+              y: coordinate(args['y']),
               agentId: agent,
               controlEpoch: epoch,
             );
@@ -117,8 +143,8 @@ abstract final class OxPhoneDisplayTools {
           case 'long_press':
             await display.longPress(
               session.id,
-              x: coordinate('x'),
-              y: coordinate('y'),
+              x: coordinate(args['x']),
+              y: coordinate(args['y']),
               agentId: agent,
               controlEpoch: epoch,
             );
@@ -126,14 +152,23 @@ abstract final class OxPhoneDisplayTools {
           case 'swipe':
             await display.swipe(
               session.id,
-              x: coordinate('x'),
-              y: coordinate('y'),
-              toX: coordinate('to_x'),
-              toY: coordinate('to_y'),
+              x: coordinate(args['x']),
+              y: coordinate(args['y']),
+              toX: coordinate(args['to_x']),
+              toY: coordinate(args['to_y']),
               agentId: agent,
               controlEpoch: epoch,
             );
             operation = '滑动';
+          case 'pinch':
+            await display.pinch(
+              session.id,
+              from: contacts(args['from']),
+              to: contacts(args['to']),
+              agentId: agent,
+              controlEpoch: epoch,
+            );
+            operation = '双指缩放';
           case 'back':
             await display.pressBack(
               session.id,

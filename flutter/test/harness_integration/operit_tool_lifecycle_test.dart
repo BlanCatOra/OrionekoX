@@ -13,6 +13,7 @@ import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
@@ -51,6 +52,13 @@ class _Chat {
 
   static Future<_Chat> open(
     String worker, {
+    String fixtureDirectory = 'lifecycle',
+    List<String> fixtureFiles = const [
+      'manifest.json',
+      'main.js',
+      'messages.json',
+      'echo.js',
+    ],
     String Function(String)? editSource,
   }) async {
     final dir = await Directory.systemTemp.createTemp('ox-tool-lifecycle-');
@@ -120,13 +128,8 @@ class _Chat {
     runtime.createSession('工具调用', agentId: 'a');
     app.toolRegistry.setPolicy('desk_note_add', OxToolPolicy.ask);
     final archive = Archive();
-    for (final name in [
-      'manifest.json',
-      'main.js',
-      'messages.json',
-      'echo.js',
-    ]) {
-      final source = await File('test/fixtures/operit/lifecycle/$name')
+    for (final name in fixtureFiles) {
+      final source = await File('test/fixtures/operit/$fixtureDirectory/$name')
           .readAsString();
       archive.addFile(
         ArchiveFile.string(
@@ -201,6 +204,142 @@ void main() {
   final hasWorker = Platform.isLinux && worker.existsSync();
   setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.linux);
   tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+  test(
+    '原生工具组合进入真实 API 请求，筛除项不能执行，保留项沿用审批',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(
+        worker.path,
+        fixtureDirectory: 'tool_prompt',
+        fixtureFiles: const ['manifest.json', 'main.js', 'labels.json'],
+        editSource: (source) =>
+            '''
+          $source
+          const register = exports.registerToolPkg;
+          exports.registerToolPkg = () => {
+            register();
+            ToolPkg.registerToolPromptComposeHook({id: 'a-error', function() {
+              throw new Error('example failure');
+            }});
+            ToolPkg.registerToolPromptComposeHook({id: 'z-schema', function(e) {
+              const tools = e.eventPayload.availableTools;
+              return {availableTools: [
+                ...tools.map(tool => tool.name !== 'memory_search' ? tool : {
+                  ...tool, parametersStructured: tool.parametersStructured.map(
+                    param => ({...param, required: true, type: 'integer'}),
+                  ),
+                }),
+                {...tools[0]},
+                {name: 'unregistered_fixture', description: '不可用的工具'},
+              ]};
+            }});
+          };
+        ''',
+      );
+      const family = OxOperitPromptFamily.toolCompose;
+      final hooks = await f.runner.discover(f.installed);
+      expect(hooks, [
+        for (final id in ['a-error', 'catalog-display', 'z-schema'])
+          (family: family, id: id),
+      ]);
+      List<Map<String, dynamic>> tools(Map<String, dynamic> request) => [
+        for (final declaration in request['tools'] as List)
+          declaration['function'] as Map<String, dynamic>,
+      ];
+      Map<String, dynamic> byName(
+        List<Map<String, dynamic>> tools,
+        String name,
+      ) => tools.singleWhere((tool) => tool['name'] == name);
+
+      await f.runtime.sendMessageWithActiveConfig('读取目录');
+      final baseline = tools(f.requests.single);
+      expect(baseline.map((tool) => tool['name']), contains('desk_note_add'));
+      expect(f.reply.firstOperitPrompt, isNull);
+      for (final hook in hooks) {
+        f.grants.setEnabled(
+          'a',
+          f.installed,
+          hook.id,
+          enabled: true,
+          family: family,
+        );
+      }
+      f.app.toolRegistry.setPolicy('desk_list', OxToolPolicy.ask);
+      await f.send('未声明的便签');
+      expect(f.reply.text, '处理完成');
+      expect(
+        f.reply.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.denied,
+      );
+      expect(f.modelResult['tool_call_id'], 'sample-call-1');
+      expect(f.modelResult['content'], contains('未列入本轮请求'));
+      expect(f.notes, isEmpty);
+      final selected = tools(f.requests[1]);
+      expect(tools(f.requests[2]), selected);
+      expect(selected.first['name'], 'memory_search');
+      expect(byName(selected, 'desk_list')['description'], '查看桌面卡片目录。');
+      expect(selected.map((tool) => tool['name']), [
+        'memory_search',
+        for (final tool in baseline)
+          if (!const {'memory_search', 'desk_note_add'}.contains(tool['name']))
+            tool['name'],
+      ]);
+      final originalSearch =
+          byName(baseline, 'memory_search')['parameters'] as Map;
+      final search = byName(selected, 'memory_search')['parameters'] as Map;
+      expect(search, {
+        ...originalSearch,
+        'properties': {
+          ...originalSearch['properties'] as Map,
+          'query': {
+            ...originalSearch['properties']['query'] as Map,
+            'description': '用关键词查找当前 Agent 的记录。',
+          },
+        },
+      });
+      final receipt = f.reply.firstOperitPrompt!;
+      expect(receipt.tools, (
+        kept: selected.length - 2,
+        rewritten: 2,
+        removed: 1,
+        reordered: true,
+        failed: 1,
+      ));
+      expect(
+        OxOperitPromptReceipt.read(receipt.toJson())?.tools,
+        receipt.tools,
+      );
+      expect(jsonEncode(receipt.toJson()), isNot(contains('查看桌面卡片目录')));
+      expect(
+        f.runtime.messages.where((message) => message.isUser).last.text,
+        '执行样本工具',
+      );
+
+      await f.send('核对审批', name: 'desk_list');
+      final approval = f.reply;
+      expect(approval.approvalStatus, OxApprovalStatus.pending);
+      f.runtime.resolveApproval(approval.id, OxApprovalStatus.approved);
+      await _until(() => approval.text == '处理完成');
+      expect(
+        approval.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.success,
+      );
+      expect(f.modelResult['tool_call_id'], 'sample-call-3');
+
+      f.runtime.createSession('独立会话', agentId: 'b');
+      await f.runtime.sendMessageWithActiveConfig('读取相同目录');
+      expect(tools(f.requests.last), baseline);
+      expect(f.reply.firstOperitPrompt, isNull);
+
+      await f.store.remove(f.installed);
+      await f.store.install(f.draft);
+      f.runtime.createSession('新安装', agentId: 'a');
+      await f.runtime.sendMessageWithActiveConfig('读取相同目录');
+      expect(tools(f.requests.last), baseline);
+      expect(f.reply.firstOperitPrompt, isNull);
+    }, _Loopback()),
+    skip: !hasWorker,
+  );
 
   test(
     '真实 QuickJS 拦截只执行一次，审批保留原参数和模型调用 ID',

@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_input.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
+import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 
 typedef OxOperitHistoryPreparation = List<Map<String, dynamic>> Function(
   List<Map<String, dynamic>> chatHistory,
@@ -28,11 +29,13 @@ class OxOperitPreparedMessages {
     this.checkCurrent,
     this.receipt, {
     this.processedInput,
+    this.tools,
   });
   final List<Map<String, dynamic>> messages;
   final void Function() checkCurrent;
   final OxOperitPromptReceipt? receipt;
   final OxOperitProcessedInput? processedInput;
+  final OxOperitToolPromptResult? tools;
 }
 
 class OxOperitPromptPipeline {
@@ -58,8 +61,10 @@ class OxOperitPromptPipeline {
   }) {
     final enabled = _applicableGrants(
       grants.forAgent(agentId, prompt: true),
-      separateCurrentInput &&
+      hasCurrentInput:
+          separateCurrentInput &&
           (chatHistory ?? messages).lastOrNull?['role'] == 'user',
+      hasTools: tools.isNotEmpty,
     );
     if (enabled.isEmpty) return null;
     return _prepare(
@@ -101,7 +106,11 @@ class OxOperitPromptPipeline {
     }
     final rewrites = Expando<Map<String, dynamic>>();
     final prepared = await _prepare(
-      _applicableGrants(enabled, sample.messages.last['role'] == 'user'),
+      _applicableGrants(
+        enabled,
+        hasCurrentInput: sample.messages.last['role'] == 'user',
+        hasTools: sample.tools.isNotEmpty,
+      ),
       'ox-preview',
       sample.model ?? defaultModel,
       sample.messages,
@@ -113,17 +122,24 @@ class OxOperitPromptPipeline {
       cancellation: cancellation,
     );
     prepared.checkCurrent();
-    return OxOperitPromptPreview(sample.messages, prepared.messages, rewrites);
+    return OxOperitPromptPreview(
+      sample.messages,
+      prepared.messages,
+      rewrites,
+      tools: prepared.tools,
+    );
   }
 
   static List<OxOperitPromptGrant> _applicableGrants(
-    List<OxOperitPromptGrant> enabled,
-    bool hasCurrentInput,
-  ) => hasCurrentInput
-      ? enabled
-      : enabled
-            .where((grant) => grant.family != OxOperitPromptFamily.input)
-            .toList();
+    List<OxOperitPromptGrant> enabled, {
+    required bool hasCurrentInput,
+    required bool hasTools,
+  }) => [
+    for (final grant in enabled)
+      if ((hasCurrentInput || grant.family != OxOperitPromptFamily.input) &&
+          (hasTools || grant.family != OxOperitPromptFamily.toolCompose))
+        grant,
+  ];
 
   Future<OxOperitPreparedMessages> _prepare(
     List<OxOperitPromptGrant> enabled,
@@ -205,6 +221,7 @@ class OxOperitPromptPipeline {
     const inputFamily = OxOperitPromptFamily.input;
     const historyFamily = OxOperitPromptFamily.history;
     const composeFamily = OxOperitPromptFamily.compose;
+    const toolComposeFamily = OxOperitPromptFamily.toolCompose;
     const finalizeFamily = OxOperitPromptFamily.finalize;
     final processHistory = ordered.any(
       (grant) => grant.family == historyFamily,
@@ -269,6 +286,7 @@ class OxOperitPromptPipeline {
 
     String? composedPrompt;
     final composeMetadata = <String, dynamic>{};
+    OxOperitToolPromptResult? composedTools;
     Future<void> dispatch(
       OxOperitPromptFamily family,
       String stage, {
@@ -284,7 +302,7 @@ class OxOperitPromptPipeline {
             hookId: grant.hookId,
             packageId: module.installed.package.id,
             model: model,
-            tools: tools,
+            tools: composedTools?.declarations ?? tools,
             family: family,
             composedPrompt: composedPrompt,
             composeMetadata: composeMetadata,
@@ -364,6 +382,31 @@ class OxOperitPromptPipeline {
     if (processHistory) {
       await dispatch(historyFamily, historyFamily.stages.last);
     }
+    final toolHooks = ordered.where(
+      (grant) => grant.family == toolComposeFamily,
+    );
+    if (toolHooks.isNotEmpty) {
+      final toolPrompt = OxOperitToolPrompt(tools);
+      for (final grant in toolHooks) {
+        try {
+          toolPrompt.apply(
+            await runHook(
+              grant,
+              toolPrompt.event(
+                sessionId: sessionId,
+                packageId: modules[grant.packageKey]!.installed.package.id,
+                hookId: grant.hookId,
+              ),
+            ),
+          );
+        } on Exception {
+          // 继续使用已组合的声明。授权和安装发生变化时终止本轮。
+          checkCurrent();
+          toolPrompt.failed++;
+        }
+      }
+      composedTools = toolPrompt.result;
+    }
     if (ordered.any((grant) => grant.family == finalizeFamily)) {
       for (final stage in finalizeFamily.stages) {
         await dispatch(finalizeFamily, stage);
@@ -386,6 +429,7 @@ class OxOperitPromptPipeline {
               history.messages,
               rewrittenFrom!,
             ).changes,
+            tools: composedTools?.changes,
           )
         : null;
     return OxOperitPreparedMessages(
@@ -393,6 +437,7 @@ class OxOperitPromptPipeline {
       checkCurrent,
       receipt,
       processedInput: processedInput,
+      tools: composedTools,
     );
   }
 }

@@ -22,6 +22,12 @@ class OxOperitPromptFinalizeTest {
           ToolPkg.registerPromptEstimateFinalizeHook({id: 'estimate', function: nested});
           ToolPkg.registerPromptFinalizeHook({id: 'alpha', function: () => null});
           ToolPkg.registerSystemPromptComposeHook({id: 'alpha', function: nested});
+          ToolPkg.registerToolPromptComposeHook({id: 'alpha', function: async e => {
+            await Promise.resolve();
+            if (e.eventName !== 'filter_tool_call_tools') return null;
+            const {availableTools} = e.eventPayload;
+            return {availableTools: availableTools.filter(tool => tool.name === 'catalog')};
+          }});
           ToolPkg.registerPromptHistoryHook({id: 'alpha', function: async e => {
             await Promise.resolve();
             const p = e.eventPayload;
@@ -128,6 +134,30 @@ class OxOperitPromptFinalizeTest {
                 assertEquals("""["raw"]""", engine.evaluate<String>(run))
                 stage = "after_prepare_history"
                 assertEquals("""["formatted"]""", engine.evaluate<String>(run))
+            }
+        }
+    }
+
+    @Test fun nativeToolPromptFiltersOnlyItsOwnRegistryInQuickJs() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                engine.function("__oxReadModule") { "module.exports = () => null;" }
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") {
+                    """{"eventName":"filter_tool_call_tools","hookId":"alpha","eventPayload":{"availableTools":[{"name":"internal"},{"name":"catalog"}]}}"""
+                }
+                val hook = OxOperitPromptHook.TOOL_COMPOSE
+                assertEquals("""["alpha"]""", engine.evaluate<String>(hook.script(entry, source, true)))
+                assertEquals(
+                    """{"availableTools":[{"name":"catalog"}]}""",
+                    engine.evaluate<String>(hook.script(entry, source, false)),
+                )
+                assertEquals(
+                    "null",
+                    engine.evaluate<String>(OxOperitPromptHook.FINALIZE.script(entry, source, false)),
+                )
             }
         }
     }

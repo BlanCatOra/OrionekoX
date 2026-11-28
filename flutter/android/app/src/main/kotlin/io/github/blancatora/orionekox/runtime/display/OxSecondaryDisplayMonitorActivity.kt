@@ -4,6 +4,7 @@ import android.annotation.TargetApi
 import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
 import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
@@ -60,6 +61,7 @@ internal class OxSecondaryDisplayMonitorActivity : Activity() {
     private var entered = false
     private var started = false
     private var readPending = false
+    private var stashed = false
     private val poll = Runnable { capture() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,6 +138,14 @@ internal class OxSecondaryDisplayMonitorActivity : Activity() {
         super.onStop()
     }
 
+    @TargetApi(Build.VERSION_CODES.S)
+    override fun onPictureInPictureUiStateChanged(state: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(state)
+        if (stashed == state.isStashed) return
+        stashed = state.isStashed
+        scheduleCapture(if (stashed) 1500 else 0)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(poll)
         launch?.complete(false)
@@ -167,7 +177,7 @@ internal class OxSecondaryDisplayMonitorActivity : Activity() {
                 finishAndRemoveTask()
             } else {
                 show(next)
-                scheduleCapture(500)
+                scheduleCapture(if (stashed) 1500 else 500)
             }
         }
     }

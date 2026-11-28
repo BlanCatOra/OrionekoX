@@ -4,6 +4,7 @@ package io.github.blancatora.orionekox.runtime
 internal enum class OxOperitPromptHook(private val registration: String) {
     FINALIZE("registerPromptFinalizeHook"),
     COMPOSE("registerSystemPromptComposeHook"),
+    TOOL_COMPOSE("registerToolPromptComposeHook"),
     HISTORY("registerPromptHistoryHook"),
     INPUT("registerPromptInputHook"),
     TOOL_LIFECYCLE("registerToolLifecycleHook");

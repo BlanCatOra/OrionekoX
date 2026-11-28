@@ -40,7 +40,15 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         var touch: Touch? = null
     }
 
-    private class Touch(val down: Long, var x: Float, var y: Float)
+    private data class Contact(val x: Float, val y: Float) {
+        val isInBounds: Boolean get() = x in 0f..1f && y in 0f..1f
+
+        fun toward(end: Contact, fraction: Float) = Contact(
+            x + fraction * (end.x - x), y + fraction * (end.y - y),
+        )
+    }
+
+    private class Touch(val down: Long, var first: Contact, var second: Contact? = null)
 
     @Synchronized
     override fun attach(clientLifetime: IBinder): Bundle = reply {
@@ -192,7 +200,12 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         toX: Float,
         toY: Float,
         swipe: Boolean,
-    ): Bundle = reply { gesture(sessionId, agentId, controlEpoch, x, y, toX, toY, swipe) }
+    ): Bundle = reply {
+        val from = Contact(x, y)
+        val to = Contact(toX, toY)
+        if (!to.isInBounds) invalidContact()
+        gesture(sessionId, agentId, controlEpoch, from, end = to.takeIf { swipe })
+    }
 
     override fun longPress(
         sessionId: String,
@@ -203,35 +216,58 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         timeoutMs: Int,
     ): Bundle = reply {
         val holdMs = timeoutMs.coerceIn(0, 2500) + 80L
-        gesture(sessionId, agentId, controlEpoch, x, y, x, y, swipe = false, holdMs = holdMs)
+        gesture(sessionId, agentId, controlEpoch, Contact(x, y), holdMs = holdMs)
+    }
+
+    override fun pinch(
+        sessionId: String,
+        agentId: String?,
+        controlEpoch: Long,
+        from: FloatArray,
+        to: FloatArray,
+    ): Bundle = reply {
+        if (from.size != 4 || to.size != 4) invalidContact()
+        val start = Contact(from[0], from[1])
+        val secondStart = Contact(from[2], from[3])
+        val end = Contact(to[0], to[1])
+        val secondEnd = Contact(to[2], to[3])
+        if (start == secondStart || end == secondEnd) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "两个触点需要分开。")
+        }
+        gesture(sessionId, agentId, controlEpoch, start, end, secondStart to secondEnd)
     }
 
     private fun gesture(
         sessionId: String,
         agentId: String?,
         controlEpoch: Long,
-        x: Float,
-        y: Float,
-        toX: Float,
-        toY: Float,
-        swipe: Boolean,
+        start: Contact,
+        end: Contact? = null,
+        secondPath: Pair<Contact, Contact>? = null,
         holdMs: Long = 0,
     ) {
-        if (x !in 0f..1f || y !in 0f..1f || toX !in 0f..1f || toY !in 0f..1f) {
-            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "触点超出副屏范围。")
+        if (listOfNotNull(start, end, secondPath?.first, secondPath?.second).any { !it.isInBounds }) {
+            invalidContact()
         }
-        val touch = Touch(SystemClock.uptimeMillis(), x, y)
+        val touch = Touch(SystemClock.uptimeMillis(), start)
         val session = synchronized(this) {
             requireSession(sessionId).also {
                 it.control.requireMatch(agentId, controlEpoch)
                 if (it.touch != null) {
                     OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INPUT_FAILED, "副屏正在处理触摸。")
                 }
-                motion(it, touch.down, MotionEvent.ACTION_DOWN, x, y)
+                motion(it, touch, MotionEvent.ACTION_DOWN)
                 it.touch = touch
             }
         }
         try {
+            if (secondPath != null) {
+                synchronized(this) {
+                    requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
+                    touch.second = secondPath.first
+                    motion(session, touch, MotionEvent.ACTION_POINTER_DOWN or SecondPointer)
+                }
+            }
             if (holdMs > 0) {
                 val deadline = SystemClock.uptimeMillis() + holdMs
                 while (SystemClock.uptimeMillis() < deadline) {
@@ -244,21 +280,25 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                     }
                 }
             }
-            if (swipe) {
+            if (end != null) {
                 for (step in 1..12) {
                     SystemClock.sleep(20)
                     val fraction = step / 12f
                     synchronized(this) {
                         requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
-                        touch.x = x + fraction * (toX - x)
-                        touch.y = y + fraction * (toY - y)
-                        motion(session, touch.down, MotionEvent.ACTION_MOVE, touch.x, touch.y)
+                        touch.first = start.toward(end, fraction)
+                        touch.second = secondPath?.let { (from, to) -> from.toward(to, fraction) }
+                        motion(session, touch, MotionEvent.ACTION_MOVE)
                     }
                 }
             }
             synchronized(this) {
                 requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
-                motion(session, touch.down, MotionEvent.ACTION_UP, touch.x, touch.y)
+                if (touch.second != null) {
+                    motion(session, touch, MotionEvent.ACTION_POINTER_UP or SecondPointer)
+                    touch.second = null
+                }
+                motion(session, touch, MotionEvent.ACTION_UP)
                 session.touch = null
             }
         } finally {
@@ -274,7 +314,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         runCatching {
             requireSecondaryDisplayUnlocked(context)
             if (platform.isLive(session.display, session.name)) {
-                motion(session, touch.down, MotionEvent.ACTION_CANCEL, touch.x, touch.y)
+                motion(session, touch, MotionEvent.ACTION_CANCEL)
             }
         }
     }
@@ -354,12 +394,30 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         }
     }
 
-    private fun motion(session: Session, down: Long, action: Int, x: Float, y: Float) {
+    private fun invalidContact(): Nothing =
+        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "触点超出副屏范围。")
+
+    private fun motion(session: Session, touch: Touch, action: Int) {
+        val contacts = listOfNotNull(touch.first, touch.second)
+        val properties = Array(contacts.size) { index ->
+            MotionEvent.PointerProperties().apply {
+                id = index
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(contacts.size) { index ->
+            MotionEvent.PointerCoords().apply {
+                x = contacts[index].x * (session.width - 1)
+                y = contacts[index].y * (session.height - 1)
+                pressure = 1f
+                size = 1f
+            }
+        }
         val event = MotionEvent.obtain(
-            down, SystemClock.uptimeMillis(), action, x * (session.width - 1), y * (session.height - 1), 0,
+            touch.down, SystemClock.uptimeMillis(), action, contacts.size, properties, coords,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
         )
         try {
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
             sendInput(session, event)
         } finally {
             event.recycle()
@@ -430,5 +488,9 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         } finally {
             session.surface.release()
         }
+    }
+
+    private companion object {
+        const val SecondPointer = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
     }
 }

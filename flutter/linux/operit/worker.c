@@ -316,6 +316,8 @@ int main(int argc, char **argv) {
                                 !strcmp(argv[1], "--run-finalize") ||
                                 !strcmp(argv[1], "--discover-compose") ||
                                 !strcmp(argv[1], "--run-compose") ||
+                                !strcmp(argv[1], "--discover-tool-compose") ||
+                                !strcmp(argv[1], "--run-tool-compose") ||
                                 !strcmp(argv[1], "--discover-history") ||
                                 !strcmp(argv[1], "--run-history") ||
                                 !strcmp(argv[1], "--discover-input") ||
