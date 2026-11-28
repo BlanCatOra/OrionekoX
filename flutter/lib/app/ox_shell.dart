@@ -153,6 +153,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final GlobalKey _sheetBackdropStageKey = GlobalKey();
   final _chatPageKey = GlobalKey<ChatWorkbenchPageState>();
   final OxPopGuardController _popGuardCtrl = OxPopGuardController();
+  final _drawerTitleFocus = FocusNode(debugLabel: 'OrionekoX');
+  final _drawerFocus = FocusScopeNode(debugLabel: '主导航');
   final ValueNotifier<bool> _navOverlayVisible = ValueNotifier(false);
   final ValueNotifier<bool> _chatAttachmentTrayOpen = ValueNotifier(false);
   final ValueNotifier<bool> _runningFromRoot = ValueNotifier(false);
@@ -162,6 +164,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   final _desktopGuiSharing = OxDesktopGuiSharing();
   Future<List<OxInstalledOperitPackage>>? _chatMenuPackages;
   bool _drawerRequestedOpen = false;
+  FocusNode? _drawerReturnFocus;
+  double _drawerDragProgress = 0.0;
   bool _devicesInPairMode = false;
   final int _focusChatEpoch = 0;
   double _dragStartX = 0.0;
@@ -222,10 +226,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.providers.addListener(_syncTerminalSettings);
     widget.router.addListener(_handleRouterChanged);
 
-    _drawerCtrl = AnimationController.unbounded(
-      vsync: this,
-      value: 0.0,
-    )..addListener(_updateNavOverlayVisibility);
+    _drawerCtrl = AnimationController(vsync: this)
+      ..addListener(_updateDrawerProgress);
     _wasOverlaySecondary = _isOverlaySecondaryView;
     _subRouteCtrl = AnimationController.unbounded(
       vsync: this,
@@ -363,6 +365,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     widget.router.removeListener(_handleRouterChanged);
     widget.providers.removeListener(_syncTerminalSettings);
     _drawerCtrl.dispose();
+    _drawerTitleFocus.dispose();
+    _drawerFocus.dispose();
     _subRouteCtrl.dispose();
     _destFadeCtrl.dispose();
     _moreMenuCtrl.dispose();
@@ -403,7 +407,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   bool get _isDrawerVisible =>
-      _drawerRequestedOpen || _drawerCtrl.value > 0.001;
+      _drawerRequestedOpen || _draggingDrawer || _drawerCtrl.isAnimating;
   bool get _isMoreMenuVisible => _moreMenuOpen || _moreMenuCtrl.value > 0.001;
   bool get _isChatRoot =>
       widget.router.tab == OxMainTab.chat && !widget.router.hasSubRoute;
@@ -457,59 +461,122 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
   }
 
-  void _openDrawer({double normalizedVelocity = 0.0}) {
-    FocusManager.instance.primaryFocus?.unfocus();
+  void _openDrawer() {
+    _drawerReturnFocus = _drawerTitleFocus;
     _closeMoreMenu();
-    _settleDrawer(open: true, velocity: normalizedVelocity);
+    _settleDrawer(open: true, velocity: _drawerCtrl.velocity);
   }
 
-  void _closeDrawer({double normalizedVelocity = 0.0}) {
-    if (!_isDrawerVisible) return;
-    FocusManager.instance.primaryFocus?.unfocus();
-    _settleDrawer(open: false, velocity: normalizedVelocity);
+  void _closeDrawer({bool restoreFocus = true}) {
+    if (!restoreFocus) _drawerReturnFocus = null;
+    if (!_drawerRequestedOpen && !_draggingDrawer) return;
+    _settleDrawer(open: false, velocity: _drawerCtrl.velocity);
   }
 
   void _settleDrawer({required bool open, required double velocity}) {
+    if (open && !_drawerRequestedOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _drawerRequestedOpen &&
+            ModalRoute.isCurrentOf(context) == true) {
+          _drawerFocus.requestFocus();
+        }
+      });
+    }
     _drawerRequestedOpen = open;
-    _updateNavOverlayVisibility();
+    _draggingDrawer = false;
     final motion = _effectiveMotion;
     final target = open ? 1.0 : 0.0;
     if (!motion.physicsEnabled || (_drawerCtrl.value - target).abs() < 0.001) {
       _drawerCtrl.value = target;
       return;
     }
-    _drawerCtrl.animateWith(
-      ScrollSpringSimulation(
-        motion.scaleSpring(OxMotionSpec.softSpring),
-        _drawerCtrl.value.clamp(0.0, 1.0),
-        target,
-        velocity.clamp(-6.0, 6.0),
-      ),
+    final spring = ScrollSpringSimulation(
+      motion.scaleSpring(OxMotionSpec.softSpring),
+      _drawerCtrl.value,
+      target,
+      velocity.clamp(-6.0, 6.0),
     );
+    if (open) {
+      _drawerCtrl.animateWith(spring);
+    } else {
+      _drawerCtrl.animateBackWith(spring);
+    }
+    _updateDrawerProgress();
   }
 
-  void _finishDrawerDrag(double velocity, double drawerWidth) {
-    final open = velocity.abs() >= 280
+  void _updateDrawerProgress() {
+    final previousFocus = _drawerReturnFocus;
+    if (!_isDrawerVisible && previousFocus != null) {
+      _drawerReturnFocus = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _navOverlayVisible.value ||
+            ModalRoute.isCurrentOf(context) != true) {
+          return;
+        }
+        for (final node in [previousFocus, _drawerTitleFocus]) {
+          if (node.parent != null &&
+              node.context?.mounted == true &&
+              node.canRequestFocus) {
+            node.requestFocus();
+            break;
+          }
+        }
+      });
+    }
+    _updateNavOverlayVisibility();
+  }
+
+  void _beginDrawerDrag(DragStartDetails _) {
+    if (!_isDrawerVisible) {
+      _drawerReturnFocus = FocusManager.instance.primaryFocus;
+      _closeMoreMenu();
+    }
+    _draggingDrawer = true;
+    _drawerDragProgress = _drawerCtrl.value;
+    _drawerCtrl.stop();
+    _updateNavOverlayVisibility();
+  }
+
+  void _updateDrawerDrag(DragUpdateDetails details, double drawerWidth) {
+    if (!_draggingDrawer) return;
+    final delta = details.primaryDelta ?? 0;
+    _drawerDragProgress = (_drawerDragProgress + delta / drawerWidth).clamp(
+      0.0,
+      1.0,
+    );
+    if (_effectiveMotion.physicsEnabled) _drawerCtrl.value = _drawerDragProgress;
+  }
+
+  void _endDrawerDrag(DragEndDetails details, double drawerWidth) {
+    if (!_draggingDrawer) return;
+    final velocity = details.primaryVelocity ?? 0;
+    final open = velocity.abs() >= OxMotionSpec.swipeCommitVelocity
         ? velocity > 0
-        : _drawerCtrl.value > (_drawerRequestedOpen ? 0.65 : 0.35);
-    if (open) {
-      _openDrawer(normalizedVelocity: velocity / drawerWidth);
-    } else {
-      _closeDrawer(normalizedVelocity: velocity / drawerWidth);
+        : _drawerDragProgress >= OxMotionSpec.swipeCommitFraction;
+    _settleDrawer(open: open, velocity: velocity / drawerWidth);
+  }
+
+  void _cancelDrawerDrag() {
+    if (_draggingDrawer) {
+      _settleDrawer(open: _drawerRequestedOpen, velocity: 0);
     }
   }
 
   void _beginEdgeDrag(DragStartDetails details) {
-    _dragStartX = details.globalPosition.dx;
     _draggingBack =
         widget.router.memoryVisit != null ||
         _isTerminalFromToolCard ||
         _isDevicesPairSubView ||
         _isOverlaySecondaryView;
-    _draggingDrawer = !_draggingBack;
-    final controller = _draggingBack ? _subRouteCtrl : _drawerCtrl;
-    _dragStartProgress = controller.value.clamp(0.0, 1.0);
-    controller.stop();
+    if (_draggingBack) {
+      _dragStartX = details.globalPosition.dx;
+      _dragStartProgress = _subRouteCtrl.value.clamp(0.0, 1.0);
+      _subRouteCtrl.stop();
+    } else {
+      _beginDrawerDrag(details);
+    }
   }
 
   void _updateEdgeDrag(
@@ -528,10 +595,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         1.0,
       );
     } else if (_draggingDrawer) {
-      _drawerCtrl.value = (_dragStartProgress + delta / drawerWidth).clamp(
-        0.0,
-        1.0,
-      );
+      _updateDrawerDrag(details, drawerWidth);
     }
   }
 
@@ -540,13 +604,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     double screenWidth,
     double drawerWidth,
   ) async {
-    final velocity = details.primaryVelocity ?? 0;
     if (_draggingDrawer) {
-      _draggingDrawer = false;
-      _finishDrawerDrag(velocity, drawerWidth);
+      _endDrawerDrag(details, drawerWidth);
       return;
     }
     if (!_draggingBack) return;
+    final velocity = details.primaryVelocity ?? 0;
     _draggingBack = false;
     final delta = details.globalPosition.dx - _dragStartX;
     final shouldPop =
@@ -566,13 +629,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     } else if (_draggingBack && _isOverlaySecondaryView) {
       _springBackOverlay();
     }
-    if (_draggingDrawer) _cancelDrawerDrag();
+    _cancelDrawerDrag();
     _draggingBack = false;
-    _draggingDrawer = false;
   }
-
-  void _cancelDrawerDrag() =>
-      _settleDrawer(open: _drawerRequestedOpen, velocity: 0);
 
   OxV4NavDestination get _activeDestination {
     final activeSub = widget.router.activeSubEntry;
@@ -692,7 +751,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     OxV4NavDestination dest, {
     bool openInitialTerminal = true,
   }) {
-    _closeDrawer();
+    _closeDrawer(restoreFocus: false);
     _closeMoreMenu();
     if (dest != OxV4NavDestination.devices && _devicesInPairMode) {
       _devicesInPairMode = false;
@@ -732,7 +791,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   }
 
   void _openDevicePairing() {
-    _closeDrawer();
+    _closeDrawer(restoreFocus: false);
     _closeMoreMenu();
     if (_activeDestination == OxV4NavDestination.devices &&
         _devicesPageKey.currentState != null) {
@@ -1305,12 +1364,12 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                           !backgroundTurn,
                       onPopInvokedWithResult: (didPop, _) {
                         if (didPop) return;
-                        if (_isMoreMenuVisible) {
-                          _closeMoreMenu();
-                          return;
-                        }
                         if (_isDrawerVisible) {
                           _closeDrawer();
+                          return;
+                        }
+                        if (_isMoreMenuVisible) {
+                          _closeMoreMenu();
                           return;
                         }
                         if (_isChatRoot && _chatAttachmentTrayOpen.value) {
@@ -1421,30 +1480,29 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                             children: [
                               AnimatedBuilder(
                                 animation: Listenable.merge(<Listenable>[
+                                  _navOverlayVisible,
                                   _drawerCtrl,
                                   _moreMenuCtrl,
                                   _subRouteCtrl,
                                 ]),
                                 builder: (context, rootChild) {
-                                  final modalOpen =
-                                      _isDrawerVisible || _isMoreMenuVisible;
+                                  final modalOpen = _navOverlayVisible.value;
                                   final motion = OxMotionScope.of(context);
                                   final p = _subRouteCtrl.value.clamp(0.0, 1.0);
                                   // _subRouteCtrl 已由物理弹簧或 1:1 跟手拖动直接驱动，禁止再叠加二次缓动。
                                   final double visualP = p;
-                                  final double drawerP =
-                                      _drawerCtrl.value.clamp(0.0, 1.0);
+                                  final drawerP = _drawerCtrl.value;
                                   final bool fadeOnly = !motion.physicsEnabled;
                                   final overlaySettled =
                                       overlaySecondary && p >= 0.999;
                                   final showOverlay =
                                       overlaySecondary || p > 0.001;
                                   final double drawerShiftX =
-                                      (!motion.reduceMotion && !isWide)
+                                      (motion.physicsEnabled && !isWide)
                                           ? drawerMaxW * 0.055 * drawerP
                                           : 0.0;
                                   final double drawerScale =
-                                      (!motion.reduceMotion && !isWide)
+                                      (motion.physicsEnabled && !isWide)
                                           ? (1.0 - 0.012 * drawerP)
                                           : 1.0;
                                   return ExcludeFocus(
@@ -1452,15 +1510,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                     child: ExcludeSemantics(
                                       excluding: modalOpen,
                                       child: Transform.translate(
-                                      offset: Offset(drawerShiftX, 0),
-                                      child: Transform.scale(
-                                        scale: drawerScale,
-                                        alignment: Alignment.centerRight,
-                                        child: Row(
-                                      children: [
-                                        if (isWide)
-                                          _buildWideSideRail(themedContext, t),
-                                        Expanded(
+                                        offset: Offset(drawerShiftX, 0),
+                                        child: Transform.scale(
+                                          scale: drawerScale,
+                                          alignment: Alignment.centerRight,
                                           child: Stack(
                                             fit: StackFit.expand,
                                             children: [
@@ -1603,9 +1656,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                             ],
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                      ),
                                       ),
                                     ),
                                   );
@@ -1838,80 +1888,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                                     onHorizontalDragCancel: _cancelEdgeDrag,
                                   ),
                                 ),
-                              AnimatedBuilder(
-                                animation: _drawerCtrl,
-                                builder: (context, child) {
-                                  if (_drawerCtrl.value <= 0.001) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  final progress = _drawerCtrl.value.clamp(0.0, 1.0);
-                                  return Positioned.fill(
-                                    child: GestureDetector(
-                                      excludeFromSemantics: true,
-                                      onHorizontalDragStart: (_) => _drawerCtrl.stop(),
-                                      onHorizontalDragUpdate: (details) {
-                                        final delta = (details.primaryDelta ?? 0) /
-                                            drawerMaxW;
-                                        _drawerCtrl.value =
-                                            (_drawerCtrl.value + delta).clamp(0.0, 1.0);
-                                      },
-                                      onHorizontalDragEnd: (details) => _finishDrawerDrag(
-                                        details.primaryVelocity ?? 0,
-                                        drawerMaxW,
-                                      ),
-                                      onHorizontalDragCancel: _cancelDrawerDrag,
-                                      child: Stack(
-                                        children: [
-                                          Positioned.fill(
-                                            child: GestureDetector(
-                                              behavior: HitTestBehavior.opaque,
-                                              excludeFromSemantics: true,
-                                              onTap: _closeDrawer,
-                                              child: ColoredBox(
-                                                color: t.colors.surfaceOverlay.withValues(
-                                                  alpha: progress *
-                                                      (t.brightness == Brightness.dark
-                                                          ? 0.57
-                                                          : 0.38),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          Transform.translate(
-                                            offset: Offset(-drawerMaxW * (1 - progress), 0),
-                                            child: child,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                                child: RepaintBoundary(
-                                  child: Semantics(
-                                    scopesRoute: true,
-                                    namesRoute: true,
-                                    explicitChildNodes: true,
-                                    label: '主导航',
-                                    child: OxV4DrawerPanel(
-                                      activeDestination: _activeDestination,
-                                      chatRuntime: _chatRuntime,
-                                      terminalController: _terminalController,
-                                      providers: widget.providers,
-                                      onSelectAgent: _selectAgent,
-                                      onManageAgents: () {
-                                        _closeDrawer();
-                                        widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
-                                      },
-                                      onSelectDestination: _selectDestination,
-                                      onSelectChatSession: _selectChatSession,
-                                      onCreateNewChat: _createNewChat,
-                                      onSelectTerminalSession: _selectTerminalSession,
-                                      onCreateNewTerminal: _createNewTerminal,
-                                      onClose: _closeDrawer,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              _buildDrawerOverlay(t, drawerMaxW),
                             ],
                           ),
                         ),
@@ -1928,6 +1905,83 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildDrawerOverlay(OxThemeTokens t, double width) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_drawerCtrl, _navOverlayVisible]),
+      builder: (context, panel) {
+        if (!_isDrawerVisible) return const SizedBox.shrink();
+        final progress = _drawerCtrl.value;
+        return Positioned.fill(
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            onHorizontalDragStart: _beginDrawerDrag,
+            onHorizontalDragUpdate: (details) =>
+                _updateDrawerDrag(details, width),
+            onHorizontalDragEnd: (details) => _endDrawerDrag(details, width),
+            onHorizontalDragCancel: _cancelDrawerDrag,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ModalBarrier(
+                  color: t.colors.surfaceOverlay.withValues(
+                    alpha: progress *
+                        (t.brightness == Brightness.dark ? 0.57 : 0.38),
+                  ),
+                  barrierSemanticsDismissible: false,
+                  onDismiss: _closeDrawer,
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Transform.translate(
+                    offset: Offset(-width * (1 - progress), 0),
+                    child: IgnorePointer(
+                      ignoring: !_drawerRequestedOpen,
+                      child: ExcludeSemantics(
+                        excluding: !_drawerRequestedOpen,
+                        child: FocusScope(
+                          node: _drawerFocus,
+                          canRequestFocus: _drawerRequestedOpen,
+                          includeSemantics: false,
+                          child: panel!,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+      child: RepaintBoundary(
+        child: Semantics(
+          scopesRoute: true,
+          namesRoute: true,
+          explicitChildNodes: true,
+          label: '主导航',
+          onDismiss: _closeDrawer,
+          child: OxV4DrawerPanel(
+            activeDestination: _activeDestination,
+            chatRuntime: _chatRuntime,
+            terminalController: _terminalController,
+            providers: widget.providers,
+            onSelectAgent: _selectAgent,
+            onManageAgents: () {
+              _closeDrawer(restoreFocus: false);
+              widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
+            },
+            onSelectDestination: _selectDestination,
+            onSelectChatSession: _selectChatSession,
+            onCreateNewChat: _createNewChat,
+            onSelectTerminalSession: _selectTerminalSession,
+            onCreateNewTerminal: _createNewTerminal,
+            onClose: _closeDrawer,
+          ),
+        ),
+      ),
     );
   }
 
@@ -1995,55 +2049,46 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
         ),
       );
-    } else if (!isWide) {
-      final brandColor = isDarkTerminal ? fgColor : c.contentPrimary;
-      leftControl = Semantics(
-        button: true,
-        onTap: _openDrawer,
-        label: '打开 OrionekoX 导航面板',
-        child: OxPressScale(
-          pressedScale: 0.968,
-          onTap: _openDrawer,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.only(right: 12),
-            alignment: Alignment.centerLeft,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'OrionekoX',
-                maxLines: 1,
-                style: t.typography.topBarTitle.copyWith(
-                  fontFamily:
-                      t.id == 'paper_ink' ? 'Cormorant Garamond' : uiFontFamily,
-                  fontFamilyFallback:
-                      t.id == 'paper_ink' ? serifCjkFallback : cjkFontFallback,
-                  fontSize: t.typography.sp(18.0, max: 21.5),
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.35,
-                  color: brandColor,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
     } else {
       leftControl = Semantics(
+        container: true,
         button: true,
-        label: '展开会话抽屉',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _openDrawer,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _activeDestination.label,
-              style: t.typography.topBarTitle.copyWith(
-                fontSize: t.typography.sp(17.0, max: 20.0),
-                color: fgColor,
+        label: '打开 OrionekoX 导航面板',
+        child: Tooltip(
+          message: '打开导航',
+          excludeFromSemantics: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              focusNode: _drawerTitleFocus,
+              borderRadius: t.radius.controlBorderRadius,
+              focusColor: fgColor.withValues(alpha: 0.15),
+              onTap: _openDrawer,
+              child: ExcludeSemantics(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  padding: const EdgeInsets.only(right: 12),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'OrionekoX',
+                      maxLines: 1,
+                      style: t.typography.topBarTitle.copyWith(
+                        fontFamily: t.id == 'paper_ink'
+                            ? 'Cormorant Garamond'
+                            : uiFontFamily,
+                        fontFamilyFallback: t.id == 'paper_ink'
+                            ? serifCjkFallback
+                            : cjkFontFallback,
+                        fontSize: t.typography.sp(18.0, max: 21.5),
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.35,
+                        color: fgColor,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -2709,102 +2754,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildWideSideRail(BuildContext context, OxThemeTokens t) {
-    final c = t.colors;
-    final railBg = c.railSurface;
-    final activeDest = _activeDestination;
-
-    const entries = OxV4NavDestination.values;
-
-    return Container(
-      width: 72,
-      decoration: BoxDecoration(
-        color: railBg,
-        border: Border(right: BorderSide(color: c.border)),
-      ),
-      child: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 12),
-            Semantics(
-              button: true,
-              label: '展开会话抽屉',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: _openDrawer,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                  child: Text(
-                    'Ox',
-                    style: t.typography.topBarTitle.copyWith(
-                      fontSize: t.typography.sp(22, max: 26),
-                      fontWeight: FontWeight.w700,
-                      color: c.inkPrimary,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const Spacer(),
-            for (var i = 0; i < entries.length; i++) ...[
-              if (i == 3)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Container(
-                    width: 32,
-                    height: 1,
-                    color: c.borderStrong.withValues(alpha: 0.45),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
-                child: Material(
-                  color: activeDest == entries[i]
-                      ? c.surfaceTinted
-                      : const Color(0x00000000),
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _selectDestination(entries[i]),
-                    child: SizedBox(
-                      width: 56,
-                      height: 54,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          OxIcon(
-                            entries[i].icon,
-                            size: 18,
-                            color: activeDest == entries[i]
-                                ? c.accent
-                                : c.inkSecondary,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            entries[i].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.typography.label.copyWith(
-                              fontSize: t.typography.sp(11, max: 13),
-                              color: activeDest == entries[i]
-                                  ? c.accent
-                                  : c.inkSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _settingsSectionHeader(OxThemeTokens t, String label) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
@@ -3284,6 +3233,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     }
     final key = event.logicalKey;
     final keyboard = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.escape && _isDrawerVisible) {
+      _closeDrawer();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyK && _desktopSearchShortcut != null) {
       final primaryModifier = defaultTargetPlatform == TargetPlatform.macOS
           ? keyboard.isMetaPressed && !keyboard.isControlPressed

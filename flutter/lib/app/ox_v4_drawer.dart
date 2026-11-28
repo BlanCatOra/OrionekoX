@@ -10,6 +10,7 @@ import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
+import 'package:orionekox/core/widgets/ox_keyboard_action.dart';
 import 'package:orionekox/core/widgets/ox_list_tile.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
@@ -73,8 +74,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _sessionsScroll = ScrollController();
   String _query = '';
-  OxV4NavDestination? _hoveredDestination;
-  OxV4NavDestination? _focusedDestination;
 
   @override
   void dispose() {
@@ -144,8 +143,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
 
     final railBg = c.railSurface;
     final dividerColor = c.railDivider;
-    final activePillDest =
-        _hoveredDestination ?? _focusedDestination ?? widget.activeDestination;
 
     return Container(
       width: 72,
@@ -163,10 +160,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 child: _RailItemsStack(
                   availableHeight: constraints.maxHeight,
                   activeDestination: widget.activeDestination,
-                  pillDestination: activePillDest,
                   dividerColor: dividerColor,
-                  onHover: (d) => setState(() => _hoveredDestination = d),
-                  onFocus: (d) => setState(() => _focusedDestination = d),
                   onTap: widget.onSelectDestination,
                 ),
               ),
@@ -193,13 +187,16 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         builder: (context, constraints) {
           final compact = constraints.maxHeight < 230;
           final search = _buildSearch(t, showIcon: constraints.maxWidth >= 162);
-          final close = OxIconButton(
-            icon: Icons.close_rounded,
-            semanticLabel: '关闭导航',
-            tooltip: '关闭导航',
-            tone: OxIconButtonTone.bordered,
-            visualSize: 40,
-            onPressed: widget.onClose,
+          final close = OxKeyboardAction(
+            onActivate: widget.onClose,
+            child: OxIconButton(
+              icon: Icons.close_rounded,
+              semanticLabel: '关闭导航',
+              tooltip: '关闭导航',
+              tone: OxIconButtonTone.bordered,
+              visualSize: 40,
+              onPressed: widget.onClose,
+            ),
           );
           final newChat = OxButton(
             size: OxButtonSize.compact,
@@ -283,18 +280,23 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
         hintStyle: t.typography.bodyMuted,
         suffixIcon: _query.isEmpty
             ? null
-            : OxIconButton(
-                icon: Icons.close_rounded,
-                iconSize: 16,
-                visualSize: 26,
-                semanticLabel: '清除搜索',
-                onPressed: () {
-                  _searchCtrl.clear();
-                  _setQuery('');
-                },
+            : OxKeyboardAction(
+                onActivate: _clearSearch,
+                child: OxIconButton(
+                  icon: Icons.close_rounded,
+                  iconSize: 16,
+                  visualSize: 26,
+                  semanticLabel: '清除搜索',
+                  onPressed: _clearSearch,
+                ),
               ),
       ),
     );
+  }
+
+  void _clearSearch() {
+    _searchCtrl.clear();
+    _setQuery('');
   }
 
   Widget _buildHistory(OxThemeTokens t, {OxButton? newChat}) {
@@ -361,7 +363,6 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     OxAppProviders providers,
     String activeAgentId,
   ) {
-    final c = t.colors;
     final agents = providers.agents;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -370,13 +371,16 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           children: [
             Expanded(child: _groupHeader(t, 'Agent', '${agents.length}')),
             if (widget.onManageAgents != null)
-              OxIconButton(
-                icon: Icons.add_rounded,
-                semanticLabel: '管理或新建 Agent',
-                tone: OxIconButtonTone.bordered,
-                visualSize: 32,
-                iconSize: 17,
-                onPressed: widget.onManageAgents,
+              OxKeyboardAction(
+                onActivate: widget.onManageAgents,
+                child: OxIconButton(
+                  icon: Icons.add_rounded,
+                  semanticLabel: '管理或新建 Agent',
+                  tone: OxIconButtonTone.bordered,
+                  visualSize: 32,
+                  iconSize: 17,
+                  onPressed: widget.onManageAgents,
+                ),
               ),
           ],
         ),
@@ -385,53 +389,73 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            for (final ag in agents)
-              OxPressScale(
-                pressedScale: 0.95,
-                onTap: () => widget.onSelectAgent?.call(ag.id),
-                child: AnimatedContainer(
-                  duration: OxMotionScope.of(context).microDuration,
-                  padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
-                  decoration: BoxDecoration(
-                    color: ag.id == activeAgentId ? c.surfaceTinted : c.surface,
-                    borderRadius: t.radius.controlBorderRadius,
-                    border: Border.all(
-                      color: ag.id == activeAgentId
-                          ? c.brandPrimary.withValues(alpha: 0.50)
-                          : c.borderDefault,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OxAvatar(
-                        name: ag.name,
-                        avatarSpec: ag.avatar,
-                        size: 20,
-                        isAssistant: true,
-                        circular: true,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          ag.name,
-                          style: t.typography.label.copyWith(
-                            fontWeight: ag.id == activeAgentId
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: ag.id == activeAgentId
-                                ? c.accentInk
-                                : c.contentPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+            for (final agent in agents)
+              _buildAgentChip(
+                t,
+                agent: agent,
+                selected: agent.id == activeAgentId,
               ),
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildAgentChip(
+    OxThemeTokens t, {
+    required OxAgentSummary agent,
+    required bool selected,
+  }) {
+    final c = t.colors;
+    final select = widget.onSelectAgent;
+    final onActivate = select == null ? null : () => select(agent.id);
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: onActivate != null,
+      child: OxKeyboardAction(
+        onActivate: onActivate,
+        child: OxPressScale(
+          pressedScale: 0.95,
+          onTap: onActivate,
+          child: AnimatedContainer(
+            duration: OxMotionScope.of(context).microDuration,
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
+            decoration: BoxDecoration(
+              color: selected ? c.surfaceTinted : c.surface,
+              borderRadius: t.radius.controlBorderRadius,
+              border: Border.all(
+                color: selected
+                    ? c.brandPrimary.withValues(alpha: 0.50)
+                    : c.borderDefault,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OxAvatar(
+                  name: agent.name,
+                  avatarSpec: agent.avatar,
+                  size: 20,
+                  isAssistant: true,
+                  circular: true,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    agent.name,
+                    style: t.typography.label.copyWith(
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? c.accentInk : c.contentPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -569,14 +593,17 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 ),
               ),
               if (canCreate)
-                OxIconButton(
-                  icon: Icons.add_rounded,
-                  iconSize: 17,
-                  visualSize: 30,
-                  tone: OxIconButtonTone.bordered,
-                  semanticLabel: '新建终端会话',
-                  tooltip: '新建终端会话',
-                  onPressed: widget.onCreateNewTerminal,
+                OxKeyboardAction(
+                  onActivate: widget.onCreateNewTerminal,
+                  child: OxIconButton(
+                    icon: Icons.add_rounded,
+                    iconSize: 17,
+                    visualSize: 30,
+                    tone: OxIconButtonTone.bordered,
+                    semanticLabel: '新建终端会话',
+                    tooltip: '新建终端会话',
+                    onPressed: widget.onCreateNewTerminal,
+                  ),
                 ),
             ],
           ),
@@ -756,19 +783,13 @@ class _RailItemsStack extends StatelessWidget {
   const _RailItemsStack({
     required this.availableHeight,
     required this.activeDestination,
-    required this.pillDestination,
     required this.dividerColor,
-    required this.onHover,
-    required this.onFocus,
     required this.onTap,
   });
 
   final double availableHeight;
   final OxV4NavDestination activeDestination;
-  final OxV4NavDestination pillDestination;
   final Color dividerColor;
-  final ValueChanged<OxV4NavDestination?> onHover;
-  final ValueChanged<OxV4NavDestination?> onFocus;
   final ValueChanged<OxV4NavDestination> onTap;
 
   static const double _itemH = 54.0;
@@ -814,7 +835,7 @@ class _RailItemsStack extends StatelessWidget {
         children: [
           OxLiquidIndicator(
             axis: Axis.vertical,
-            targetStart: _topFor(pillDestination),
+            targetStart: _topFor(activeDestination),
             baseExtent: _itemH,
             minBound: 0.0,
             maxBound: totalHeight,
@@ -858,8 +879,6 @@ class _RailItemsStack extends StatelessWidget {
                 label: item.label,
                 icon: item.icon,
                 selected: activeDestination == item,
-                onHover: (hovering) => onHover(hovering ? item : null),
-                onFocusChange: (focused) => onFocus(focused ? item : null),
                 onTap: () => onTap(item),
               ),
             ),
@@ -874,16 +893,12 @@ class _RailItemButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.selected,
-    required this.onHover,
-    required this.onFocusChange,
     required this.onTap,
   });
 
   final String label;
   final OxIconGlyph icon;
   final bool selected;
-  final ValueChanged<bool> onHover;
-  final ValueChanged<bool> onFocusChange;
   final VoidCallback onTap;
 
   @override
@@ -896,35 +911,32 @@ class _RailItemButton extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
-      child: MouseRegion(
-        onEnter: (_) => onHover(true),
-        onExit: (_) => onHover(false),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: t.radius.controlBorderRadius,
-            onFocusChange: onFocusChange,
-            onTap: onTap,
-            child: ExcludeSemantics(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  OxIcon(icon, size: 24, color: fg),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.label.copyWith(
-                      fontSize: t.typography.sp(12.0, max: 13.5),
-                      height: 1.2,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: fg,
-                      letterSpacing: 0.1,
-                    ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: t.radius.controlBorderRadius,
+          focusColor: c.contentPrimary.withValues(alpha: 0.15),
+          hoverColor: c.contentPrimary.withValues(alpha: 0.06),
+          onTap: onTap,
+          child: ExcludeSemantics(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                OxIcon(icon, size: 24, color: fg),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.label.copyWith(
+                    fontSize: t.typography.sp(12.0, max: 13.5),
+                    height: 1.2,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                    letterSpacing: 0.1,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
