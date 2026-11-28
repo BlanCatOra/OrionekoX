@@ -64,6 +64,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.onTapLink,
     this.canOpenLink,
     this.onOpenCode,
+    this.onOpenMarkdown,
   });
 
   final String text;
@@ -74,6 +75,33 @@ class OxEditorialMarkdown extends StatelessWidget {
 
   /// 提供全文入口后，普通长代码块只在消息中排版开头的片段。
   final void Function(String language, String code)? onOpenCode;
+
+  /// 打开 Markdown 文档时传递围栏在消息中的零基序号。
+  final ValueChanged<int>? onOpenMarkdown;
+
+  /// 从当前正文读取指定 Markdown 围栏。序号包含其他语言的围栏。
+  static ({String text, bool closed})? markdownFenceAt(
+    String source,
+    int ordinal,
+  ) {
+    final lines = _MarkdownLines(source);
+    var current = 0;
+    for (var i = 0; i < lines.length;) {
+      final block = lines.fenceAt(i, current);
+      if (block == null) {
+        i++;
+        continue;
+      }
+      if (current == ordinal) {
+        return block.isMarkdown
+            ? (text: block.code, closed: block.closed)
+            : null;
+      }
+      current++;
+      i = block.nextLine;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +125,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     final blocks = <_MdBlock>[];
     final lines = _MarkdownLines(source);
     var i = 0;
+    var fenceOrdinal = 0;
 
     while (i < lines.length) {
       final line = lines[i];
@@ -108,14 +137,11 @@ class OxEditorialMarkdown extends StatelessWidget {
       }
 
       // 围栏代码块（支持未闭合流式输出）
-      final fence = OxMarkdownFence.open(line);
-      if (fence != null) {
-        final first = ++i;
-        while (i < lines.length && !lines.closes(fence, i)) {
-          i++;
-        }
-        blocks.add(lines.code(fence.info, first, i));
-        if (i < lines.length) i++;
+      final code = lines.fenceAt(i, fenceOrdinal, openingLine: line);
+      if (code != null) {
+        blocks.add(code);
+        fenceOrdinal++;
+        i = code.nextLine;
         continue;
       }
 
@@ -191,6 +217,7 @@ class OxEditorialMarkdown extends StatelessWidget {
       if (RegExp(r'^[^｜|\n]{2,10}\s*｜\s*.+$').hasMatch(trimmed)) {
         final kvLines = <String>[];
         while (i < lines.length &&
+            OxMarkdownFence.open(lines[i]) == null &&
             RegExp(r'^[^｜|\n]{2,10}\s*｜\s*.+$').hasMatch(lines[i].trim())) {
           kvLines.add(lines[i].trim());
           i++;
@@ -319,7 +346,10 @@ class OxEditorialMarkdown extends StatelessWidget {
     required bool attachCaret,
   }) {
     if (block is _MdCodeBlock) {
-      return _buildCodeFence(block, attachCaret: attachCaret);
+      return KeyedSubtree(
+        key: ValueKey(block.ordinal),
+        child: _buildCodeFence(block, attachCaret: attachCaret),
+      );
     }
     if (block is _MdDividerBlock) {
       return Column(
@@ -354,7 +384,11 @@ class OxEditorialMarkdown extends StatelessWidget {
         height: 1.35,
         letterSpacing: block.level <= 2 ? -0.2 : 0.0,
       );
-      return _richText(block.text, style, attachCaret: attachCaret);
+      return Semantics(
+        header: true,
+        headingLevel: block.level,
+        child: _richText(block.text, style, attachCaret: attachCaret),
+      );
     }
     if (block is _MdQuoteBlock) {
       final callout = _tryParseCallout(block.lines);
@@ -795,7 +829,8 @@ class OxEditorialMarkdown extends StatelessWidget {
       );
     }
 
-    final limited = onOpenCode != null && block.hasMore;
+    final opensMarkdown = block.isMarkdown && onOpenMarkdown != null;
+    final limited = (opensMarkdown || onOpenCode != null) && block.hasMore;
     final displayed = (limited ? block.preview : block.code)
         .replaceAll('\r\n', '\n');
     final visibleLines = limited
@@ -807,7 +842,9 @@ class OxEditorialMarkdown extends StatelessWidget {
       height: 1.52,
       color: theme.codeFg,
     );
-    final displayLang = OxSyntaxHighlighter.displayLanguage(lang);
+    final displayLang = block.isMarkdown
+        ? 'Markdown'
+        : OxSyntaxHighlighter.displayLanguage(lang);
 
     return Container(
       width: double.infinity,
@@ -950,14 +987,16 @@ class OxEditorialMarkdown extends StatelessWidget {
               ],
             ),
           ),
-          if (limited)
+          if (opensMarkdown || limited)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
                 style: TextButton.styleFrom(foregroundColor: theme.accentColor),
                 icon: const Icon(Icons.article_outlined, size: 16),
-                label: const Text('查看完整代码'),
-                onPressed: () => onOpenCode!(displayLang, block.code),
+                label: Text(opensMarkdown ? '预览 Markdown' : '查看完整代码'),
+                onPressed: opensMarkdown
+                    ? () => onOpenMarkdown!(block.ordinal)
+                    : () => onOpenCode!(displayLang, block.code),
               ),
             ),
         ],

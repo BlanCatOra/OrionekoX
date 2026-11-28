@@ -29,6 +29,8 @@ import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
+import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
+import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:orionekox/features/chat/widgets/ox_lunar_horizon_watermark.dart';
 import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
@@ -1747,6 +1749,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final toolOpen = _expandedToolCards.contains(m.id);
     final isStreaming = m.deliveryState == 'streaming';
     final hasReply =
+        !m.isImageGenerationReply &&
         !m.holdsStreamingText &&
         !m.awaitingSegmentCommit &&
         m.text.trim().isNotEmpty;
@@ -1899,7 +1902,24 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         current,
                       ],
                     ),
-              child: m.awaitingSegmentCommit
+              child: m.isImageGenerationReply
+                  ? IgnorePointer(
+                      key: ValueKey('generated_image_${m.id}'),
+                      ignoring: _runtime.multiSelect,
+                      child: OxImageGenerationCard(
+                        message: m,
+                        motionVisible: widget.chatVisible,
+                        onCancel:
+                            _streamingThisSession ? _runtime.stopStream : null,
+                        onRetry: _requestInFlight ? null : () {
+                          unawaited(_runtime.retryImageGeneration(
+                            m.id,
+                            sessionId: _runtime.activeSessionId,
+                          ));
+                        },
+                      ),
+                    )
+                  : m.awaitingSegmentCommit
                   ? OxButton(
                       label: '重试保存回复',
                       tone: OxButtonTone.secondary,
@@ -1920,12 +1940,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             horizontal: 12,
                             vertical: 8,
                           ),
-                          child: _buildReply(t, text, streaming: false),
+                          child: _buildReply(
+                            t, m, text, streaming: false, segmentIndex: index,
+                          ),
                         ),
                       ),
                     )
                   : hasReply
-                  ? _buildReply(t, m.text, streaming: isStreaming)
+                  ? _buildReply(t, m, m.text, streaming: isStreaming)
                   : _buildReplyStatus(
                       t,
                       m,
@@ -1936,7 +1958,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                           !approvalPending,
                     ),
             ),
-            if (m.attachments.isNotEmpty) ...[
+            if (hasReply && isStreaming && !_runtime.multiSelect)
+              OxButton(
+                label: 'Markdown 预览',
+                icon: Icons.article_outlined,
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () => _openMarkdownPreview(m),
+              ),
+            if (!m.isImageGenerationReply && m.attachments.isNotEmpty) ...[
               const SizedBox(height: 8),
               _buildAttachmentsWrap(t, m),
             ],
@@ -2106,11 +2136,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (_invalidWebTarget.hasMatch(target)) return null;
     final uri = Uri.tryParse(target);
     if (uri == null || !uri.isScheme('https') && !uri.isScheme('http') ||
-        uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return null;
+    }
     return uri;
   }
 
-  Future<void> _openReplyLink(String target) async {
+  Future<void> _openReplyLink(String target, {BuildContext? source}) async {
     final uri = _webAddress(target);
     if (uri == null || _runtime.multiSelect) return;
     final session = _runtime.activeSessionId;
@@ -2119,10 +2151,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     } on Exception {
       // 系统没有可用的网页处理程序时，仍可复制地址。
     }
-    if (!mounted || session != _runtime.activeSessionId ||
-        ModalRoute.isCurrentOf(context) == false) return;
+    if (!mounted || session != _runtime.activeSessionId) return;
+    final routeContext = source ?? context;
+    if (!routeContext.mounted || ModalRoute.isCurrentOf(routeContext) == false) {
+      return;
+    }
     await OxSheet.show<void>(
-      context,
+      routeContext,
       title: '无法打开网页',
       child: Builder(builder: (sheet) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -2148,13 +2183,80 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Widget _buildReply(OxThemeTokens t, String text, {required bool streaming}) {
-    final c = t.colors;
+  Future<void> _openMarkdownPreview(
+    OxChatMessage message, {
+    int? fenceOrdinal,
+    ({String text, int index})? segment,
+  }) async {
+    if (_runtime.multiSelect) return;
+    final owner = _runtime.activeSession;
+    final agent = owner.agentId;
+    final revision = _runtime.sessionSelectionRevision;
+    final replySegments = message.replySegments;
+    await showOxLiveMarkdown(
+      context,
+      listenable: Listenable.merge([_runtime, widget.providers]),
+      readSnapshot: () {
+        if (!mounted ||
+            _runtime.sessionSelectionRevision != revision ||
+            _runtime.activeSessionId != owner.id ||
+            _runtime.activeSession.agentId != agent) {
+          return null;
+        }
+        final current = _runtime.messagesOf(owner.id)
+            .where((row) => row.id == message.id).firstOrNull;
+        if (current == null) return null;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (segment != null &&
+            (!identical(current.replySegments, replySegments) ||
+                current.replySegments[segment.index].availableAt > now)) {
+          return null;
+        }
+        final source = segment?.text ?? current.visibleTextAt(now);
+        final fence = fenceOrdinal == null
+            ? null
+            : OxEditorialMarkdown.markdownFenceAt(source, fenceOrdinal);
+        if (fenceOrdinal != null && fence == null) return null;
+        final nextUpdate = segment == null
+            ? current.replySegments
+                .where((item) => item.availableAt > now)
+                .firstOrNull?.availableAt
+            : null;
+        return OxLiveMarkdownSnapshot(
+          text: fence?.text ?? source,
+          nextUpdateAt: nextUpdate,
+          status: switch (current.deliveryState) {
+            'streaming' when fence?.closed == true => OxLiveMarkdownStatus.done,
+            'streaming' => OxLiveMarkdownStatus.generating,
+            'interrupted' => OxLiveMarkdownStatus.interrupted,
+            'failed' => OxLiveMarkdownStatus.failed,
+            _ => OxLiveMarkdownStatus.done,
+          },
+        );
+      },
+      canOpenLink: (target) => _webAddress(target) != null,
+      onTapLink: (source, target) => _openReplyLink(target, source: source),
+    );
+  }
+
+  Widget _buildReply(
+    OxThemeTokens t,
+    OxChatMessage message,
+    String text, {
+    required bool streaming,
+    int? segmentIndex,
+  }) {
     return OxEditorialMarkdown(
       key: const ValueKey('reply-text'),
       text: text,
       canOpenLink: (target) => _webAddress(target) != null,
       onTapLink: _runtime.multiSelect ? null : _openReplyLink,
+      onOpenMarkdown: _runtime.multiSelect ? null : (ordinal) =>
+          _openMarkdownPreview(
+            message,
+            fenceOrdinal: ordinal,
+            segment: segmentIndex == null ? null : (text: text, index: segmentIndex),
+          ),
       onOpenCode: (language, code) => OxSheet.show<void>(
         context,
         title: language,
@@ -2167,26 +2269,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         ),
       ),
       streaming: streaming,
-      theme: OxEditorialMarkdownTheme(
-        bodyStyle: t.typography.resolvedBodyReading.copyWith(
-          color: c.contentPrimary,
-        ),
-        monoStyle: t.typography.mono,
-        codeBg: c.surfaceMuted,
-        codeHeaderBg: c.surfaceSubtle,
-        codeFg: c.contentPrimary,
-        borderColor: c.border,
-        mutedColor: c.inkMuted,
-        accentColor: c.brandPrimary,
-        quoteBg: c.surfaceSubtle.withValues(alpha: 0.72),
-        copyBadgeBg: c.contentPrimary,
-        copyBadgeFg: c.surface,
-        successColor: c.statusSuccess,
-        syntaxPalette: OxSyntaxPalette.resolve(
-          brightness: t.brightness,
-          themeId: t.id,
-        ),
-      ),
+      theme: buildOxReplyMarkdownTheme(t),
     );
   }
 
@@ -2710,6 +2793,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         tint: c.statusInfo,
         onTap: _pickAttachment,
       ),
+      (
+        label: '生成图片',
+        icon: Icons.auto_awesome_outlined,
+        tint: c.brandPrimary,
+        onTap: _openImageGenerationSheet,
+      ),
       if (widget.onOpenAttachments case final open?)
         (
           label: '会话附件',
@@ -2832,6 +2921,69 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _openImageGenerationSheet() async {
+    final session = _runtime.activeSession;
+    if (session.usesDesktopSettings) {
+      OxToast.show(context, '请在本机会话中生成图片');
+      return;
+    }
+    if (_requestInFlight || _assistantInputBlockReason != null) {
+      OxToast.show(context, _assistantInputBlockReason ?? '当前请求结束后可生成图片');
+      return;
+    }
+    final revision = _runtime.sessionSelectionRevision;
+    final agent = session.agentId;
+    final providers = _runtime.imageGenerationProvidersFor(session.id);
+    final previousRequest = _runtime.messages.reversed
+        .where((row) => row.isImageGenerationReply).firstOrNull
+        ?.imageGenerationRequest;
+    setState(() => _attachmentTrayOpen = false);
+    _inputFocusNode.unfocus();
+
+    final openProviders = await OxSheet.show<bool>(
+      context,
+      title: '生成图片',
+      child: providers.isEmpty
+          ? Builder(
+              builder: (sheet) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '请先配置支持图片生成的 Provider',
+                    style: OxThemeScope.of(sheet).typography.body,
+                  ),
+                  if (widget.onOpenProviders != null)
+                    OxButton(
+                      label: '配置 Provider',
+                      tone: OxButtonTone.secondary,
+                      onPressed: () => Navigator.pop(sheet, true),
+                    ),
+                ],
+              ),
+            )
+          : OxImageGenerationComposer(
+              providers: providers,
+              initialRequest: previousRequest,
+              onGenerate: (request) async {
+                if (!mounted || revision != _runtime.sessionSelectionRevision ||
+                    _runtime.activeSessionId != session.id ||
+                    _runtime.activeSession.agentId != agent) {
+                  return '会话已切换，请重新打开生成面板';
+                }
+                final accepted = await _runtime.generateImage(
+                  request, sessionId: session.id,
+                );
+                if (accepted) return null;
+                return _runtime.activeSessionId == session.id
+                    ? _runtime.lastErrorMessage ?? '无法开始生成，请重试'
+                    : '会话已切换，请重新打开生成面板';
+              },
+            ),
+    );
+    if (mounted && openProviders == true) widget.onOpenProviders?.call();
   }
 
   List<({String cmd, String label, String desc, IconData icon})>
@@ -3539,6 +3691,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               OxToast.show(context, '已复制消息内容', tone: OxToastTone.success);
             },
           ),
+          if (canRead && !m.isUser)
+            OxListTile(
+              leading: Icon(Icons.article_outlined, size: 18, color: c.contentPrimary),
+              title: 'Markdown 预览',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openMarkdownPreview(m);
+              },
+            ),
           OxListTile(
             leading: Icon(
               Icons.format_quote_rounded,
@@ -3577,18 +3738,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               _openMessageDetailSheet(m);
             },
           ),
-          OxListTile(
-            leading: Icon(
-              Icons.edit_outlined,
-              size: 18,
-              color: c.contentPrimary,
+          if (m.imageGenerationRequest == null)
+            OxListTile(
+              leading: Icon(
+                Icons.edit_outlined,
+                size: 18,
+                color: c.contentPrimary,
+              ),
+              title: '编辑内容',
+              onTap: () {
+                Navigator.of(context).pop();
+                _openEditMessageSheet(m);
+              },
             ),
-            title: '编辑内容',
-            onTap: () {
-              Navigator.of(context).pop();
-              _openEditMessageSheet(m);
-            },
-          ),
           if (!m.isUser && m.isModelHistory)
             OxListTile(
               leading: Icon(

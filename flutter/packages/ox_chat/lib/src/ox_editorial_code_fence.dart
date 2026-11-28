@@ -30,12 +30,20 @@ class _MarkdownLines {
     return false;
   }
 
-  _MdCodeBlock code(String language, int first, int stop) {
+  _MdCodeBlock? fenceAt(int index, int ordinal, {String? openingLine}) {
+    final fence = OxMarkdownFence.open(openingLine ?? this[index]);
+    if (fence == null) return null;
+    final first = index + 1;
+    var stop = first;
+    while (stop < length && !closes(fence, stop)) {
+      stop++;
+    }
+    final closed = stop < length;
     final start = first < length ? _starts[first] : source.length;
     final end = stop > first ? _end(stop - 1) : start;
     final lines = stop > first ? stop - first : 1;
     return _MdCodeBlock(
-      language,
+      fence.info,
       source,
       start,
       end,
@@ -43,6 +51,9 @@ class _MarkdownLines {
       lines > _MdCodeBlock.previewLines
           ? _end(first + _MdCodeBlock.previewLines - 1)
           : end,
+      ordinal: ordinal,
+      closed: closed,
+      nextLine: closed ? stop + 1 : stop,
     );
   }
 }
@@ -54,11 +65,21 @@ class _MdCodeBlock extends _MdBlock {
     this.start,
     this.end,
     this.lineCount,
-    this.lineLimit,
-  );
+    this.lineLimit, {
+    required this.ordinal,
+    required this.closed,
+    required this.nextLine,
+  });
   static const previewLines = 12, previewUnits = 1600;
+  static final _markdownInfo = RegExp(
+    r'^(?:md|markdown)(?:\s|$)',
+    caseSensitive: false,
+  );
   final String language, source;
   final int start, end, lineCount, lineLimit;
+  final int ordinal, nextLine;
+  final bool closed;
+  bool get isMarkdown => _markdownInfo.hasMatch(language);
   String get code => source.substring(start, end);
   bool get hasMore => lineCount > previewLines || end - start > previewUnits;
   String get preview {

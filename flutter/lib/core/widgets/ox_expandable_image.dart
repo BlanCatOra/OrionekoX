@@ -135,10 +135,14 @@ class OxExpandableImage extends StatelessWidget {
                     ),
                     const SizedBox(width: 10),
                     Semantics(
+                      container: true,
                       button: true,
                       label: '关闭全屏预览',
+                      onTap: close,
+                      excludeSemantics: true,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
+                        excludeFromSemantics: true,
                         onTap: close,
                         child: Container(
                           width: 44,

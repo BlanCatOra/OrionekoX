@@ -30,6 +30,7 @@ import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart'
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/services/providers/ox_image_generation.dart';
 import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
@@ -39,12 +40,15 @@ import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
+export 'package:orionekox/core/services/providers/ox_image_generation.dart'
+    show OxImageGenerationRequest, OxImageGenerationSize;
 
 part 'chat_desktop_pet.dart';
 part 'chat_watch.dart';
 part 'chat_shared_draft.dart';
 part 'chat_quote_draft.dart';
 part 'chat_api_attachments.dart';
+part 'chat_image_generation.dart';
 part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
 part 'chat_terminal_adoption.dart';
@@ -673,6 +677,7 @@ class OxChatMessage {
     this.backend = '',
     this.remoteOrigin = '',
     this.model = '',
+    this.imageGenerationRequest,
     List<Map<String, dynamic>>? harnessEvents,
     List<Map<String, dynamic>>? replayContentBlocks,
     this.replyRules,
@@ -704,7 +709,12 @@ class OxChatMessage {
   final bool fromTranscript;
   final String? transcriptAuthor;
   final bool isTranscriptSummary;
-  bool get isModelHistory => !isCardGreeting && !isTranscriptSummary;
+  final OxImageGenerationRequest? imageGenerationRequest;
+  bool get isImageGenerationReply => !isUser && imageGenerationRequest != null;
+  String _imageGenerationError = '';
+  String get imageGenerationError => _imageGenerationError;
+  bool get isModelHistory =>
+      !isCardGreeting && !isTranscriptSummary && imageGenerationRequest == null;
   OxLocalCompaction? _localCompaction;
   bool get isLocalSummary => _localCompaction != null ||
       (!isUser && !fromTranscript && !isTranscriptSummary &&
@@ -771,6 +781,7 @@ class OxChatMessage {
   bool get _isApiReply =>
       !isUser &&
       !isCardGreeting &&
+      !isImageGenerationReply &&
       !fromTranscript &&
       backend.isEmpty &&
       nativeSession.isEmpty &&
@@ -935,6 +946,10 @@ class OxChatMessage {
     if (backend.isNotEmpty) 'backend': backend,
     if (remoteOrigin.isNotEmpty) 'remoteOrigin': remoteOrigin,
     if (model.isNotEmpty) 'model': model,
+    if (imageGenerationRequest case final request?)
+      'imageGeneration': request.toJson(),
+    if (_imageGenerationError.isNotEmpty)
+      'imageGenerationError': _imageGenerationError,
     if (_firstCoreMemory case final receipt?) 'firstCoreMemory': receipt.toJson(),
     if (_firstRecallMemory case final receipt?)
       'firstRecallMemory': receipt.toJson(),
@@ -1019,6 +1034,7 @@ class OxChatMessage {
           ? OxAppProviders.harnessEndpointOrigin(json['remoteOrigin'] as String) ?? ''
           : '',
       model: json['model'] is String ? json['model'] as String : '',
+      imageGenerationRequest: OxImageGenerationRequest.read(json['imageGeneration']),
       harnessEvents:
           (json['harnessEvents'] as List<dynamic>?)
               ?.whereType<Map>()
@@ -1034,6 +1050,13 @@ class OxChatMessage {
               .toList() ??
           <Map<String, dynamic>>[],
     );
+    if (message.isImageGenerationReply) {
+      message._imageGenerationError = switch (json['imageGenerationError']) {
+        _ when rawDelivery == 'streaming' => '上次图片生成已中断。',
+        final String error => error,
+        _ => '',
+      };
+    }
     if (message._isApiReply) {
       message._firstRequest = OxRequestParameters.read(json['firstRequest']);
       message._firstPromptProfile = OxPromptProfileReceipt.read(
@@ -1156,6 +1179,25 @@ class OxChatRuntimeController extends ChangeNotifier {
   final _uncommittedReplies = <OxChatMessage>{};
   final OxChatStreamService _streamService;
   final OxHarnessService _harnessService;
+  OxImageGenerationCall? _activeImageGeneration;
+
+  List<OxProviderConfig> imageGenerationProvidersFor(String sessionId) =>
+      _imageGenerationProvidersFor(sessionId);
+
+  OxProviderConfig? imageGenerationProviderFor(String sessionId) =>
+      imageGenerationProvidersFor(sessionId).firstOrNull;
+
+  /// 将请求记入原会话后，异步生成并保存图片。
+  Future<bool> generateImage(
+    OxImageGenerationRequest request, {
+    required String sessionId,
+  }) async => _startImageGeneration(request, sessionId);
+
+  /// 使用已保存的请求重试失败或中断的图片，沿用原回复位置。
+  Future<bool> retryImageGeneration(
+    String assistantMessageId, {
+    required String sessionId,
+  }) async => _retryImageGeneration(assistantMessageId, sessionId);
 
   /// 等待用户确认的工具链上下文，键为回复消息 ID。
   final Map<String, _PendingToolApproval> _pendingApprovals =
@@ -1397,7 +1439,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     return messages
         .where((row) =>
             row.id == id &&
-            row.isUser && row.inputSource != OxChatInputSource.desktopPet &&
+            row.isUser && row.imageGenerationRequest == null && row.inputSource != OxChatInputSource.desktopPet &&
             (row.attachments.isEmpty ||
                 canRetryFiles && row.attachments.every((a) => a.hasLocalFile && a.sha256.isNotEmpty)) &&
             row.text.trim().isNotEmpty)
@@ -2519,7 +2561,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void sendStreaming(String prompt) {
-    if (activeSession.usesDesktopSettings) return;
+    if (activeSession.usesDesktopSettings || _activeImageGeneration != null) return;
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
     _streamTokenCounter++;
@@ -2594,7 +2636,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void simulateDisconnect() {
-    if (phase != OxStreamPhase.streaming) return;
+    if (phase != OxStreamPhase.streaming || _activeImageGeneration != null) return;
     _streamTimer?.cancel();
     phase = OxStreamPhase.reconnecting;
     notifyListeners();
@@ -4382,7 +4424,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty && userAttachments.isEmpty) return false;
     if (retryUser != null &&
-        (!retryUser.isUser || !messagesOf(originSession.id).contains(retryUser))) {
+        (!retryUser.isUser || !retryUser.isModelHistory ||
+            !messagesOf(originSession.id).contains(retryUser))) {
       return false;
     }
     final providers = _appProviders;
@@ -5819,7 +5862,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 停止当前轮次。
   ///
-  /// 覆盖 SSE 与 Harness 两条链路：Harness 的取消句柄在建立连接之前就已
+  /// SSE、图片生成和 Harness 共用取消入口。Harness 的取消句柄在建立连接之前就已
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() => _stopStream();
@@ -5840,6 +5883,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _forgetReplay(invalidate: true);
     _streamTimer?.cancel();
     final harnessCall = _activeHarnessCall;
+    final imageCall = _activeImageGeneration;
+    _activeImageGeneration = null;
     // Harness 轮次：取消句柄会断开当前阶段的连接。
     // 准备阶段还没有句柄，因此同时清掉操作令牌——准备中的每个 await
     // 返回后会发现令牌已不属于自己，不会再发起请求。
@@ -5862,6 +5907,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeStreamToken = null;
     if (streamReply != null) {
       streamReply.deliveryState = 'interrupted';
+      if (streamReply.isImageGenerationReply) {
+        streamReply._imageGenerationError = '图片生成已停止。';
+      }
       _markInFlightToolsCancelled(streamReply);
     }
     if (onlyReply == null && streamingSessionId != null) {
@@ -5879,6 +5927,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _clearContentBlockBuffers();
     // 先结束本轮所有权，再断开连接；断流引发的同步收尾只读取已取消状态。
     _streamService.stop();
+    imageCall?.cancel();
     harnessCall?.cancel();
     // 停止时存储可能也不可写：写盘失败不应让停止本身抛出。
     final saved = _persistSafely();
@@ -6113,7 +6162,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void editMessage(String msgId, String newText) {
     final idx = messages.indexWhere((m) => m.id == msgId);
-    if (idx == -1 || newText.trim().isEmpty) return;
+    if (idx == -1 || newText.trim().isEmpty || messages[idx].imageGenerationRequest != null) return;
     if (messages[idx].isCardGreeting && messages[idx].text != newText.trim()) {
       messages[idx]._greetingLocked = true;
     }
@@ -6146,7 +6195,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   List<OxReplyVersion> versionsForReply(OxChatMessage current) {
-    if (current.isUser) return const [];
+    if (current.isUser || current.isImageGenerationReply) return const [];
     final session = activeSession;
     final origin = _forkFor(session, current);
     final rootSession = origin?.sourceSession ?? session.id;
@@ -6222,7 +6271,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         .take(idx)
         .toList()
         .lastIndexWhere(
-          (m) => m.isUser && (target.turnId.isEmpty || target.turnId == m.id),
+          (m) => m.isUser && m.isModelHistory && (target.turnId.isEmpty || target.turnId == m.id),
         );
     if (questionIndex < 0) return reject('这条回复的原始提问已移除。');
     if (messages[questionIndex].inputSource == OxChatInputSource.desktopPet) {
@@ -6335,7 +6384,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     selectReplyVersion(activeSessionId, msgId, versions[index]);
   }
 
-  void _stopDeletedHarnessTurn(Set<String> ids) {
+  void _stopDeletedTurn(Set<String> ids) {
+    final imageReply = _streamingTarget;
+    if (_activeImageGeneration != null &&
+        streamingSessionId == activeSessionId &&
+        imageReply != null &&
+        (ids.contains(imageReply.id) || ids.contains(imageReply.turnId))) {
+      stopStream();
+      return;
+    }
     final replay = _liveWatchReplay;
     if (replay != null &&
         replay.owner == activeSessionId &&
@@ -6345,7 +6402,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void deleteMessage(String msgId) {
-    _stopDeletedHarnessTurn({msgId});
+    _stopDeletedTurn({msgId});
     messages.removeWhere((m) => m.id == msgId);
     selectedIds.remove(msgId);
     _discardInvalidQuotes();
@@ -6376,7 +6433,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void deleteSelected() {
-    _stopDeletedHarnessTurn(selectedIds);
+    _stopDeletedTurn(selectedIds);
     messages.removeWhere((m) => selectedIds.contains(m.id));
     clearMultiSelect();
     _discardInvalidQuotes();
@@ -6430,6 +6487,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     _draftPersistTimer?.cancel();
     _streamTimer?.cancel();
     _streamService.stop();
+    _activeImageGeneration?.cancel();
+    _activeImageGeneration = null;
     if (_harnessReplay != null ||
         _containerReplySave != null ||
         _dirtyHarnessTerminal ||

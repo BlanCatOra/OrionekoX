@@ -1,0 +1,287 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:ox_chat/ox_chat.dart';
+
+class _PreviewSource extends ValueNotifier<OxLiveMarkdownSnapshot?> {
+  _PreviewSource(super.value);
+
+  bool get subscribed => hasListeners;
+}
+
+Future<void> _openPreview(
+  WidgetTester tester,
+  Listenable source,
+  OxLiveMarkdownSnapshot? Function() readSnapshot,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: OxMotionScope(
+          config: const OxMotionConfig(reduceMotion: true),
+          child: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showOxLiveMarkdown(
+                context,
+                listenable: source,
+                readSnapshot: readSnapshot,
+              ),
+              child: const Text('打开文档'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('打开文档'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('Markdown 预览随流式正文更新并保留停止时的正文', (tester) async {
+    final source = _PreviewSource(
+      const OxLiveMarkdownSnapshot(
+        text: '',
+        status: OxLiveMarkdownStatus.generating,
+      ),
+    );
+    addTearDown(source.dispose);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await _openPreview(tester, source, () => source.value);
+    expect(find.text('等待正文'), findsOneWidget);
+    expect(find.text('生成中'), findsOneWidget);
+    expect(find.bySemanticsLabel('复制 Markdown 原文'), findsNothing);
+    expect(source.subscribed, isTrue);
+
+    source.value = const OxLiveMarkdownSnapshot(
+      text: '# 交付报告',
+      status: OxLiveMarkdownStatus.generating,
+    );
+    await tester.pumpAndSettle();
+    final renderer = find.byType(OxEditorialMarkdown);
+    final firstElement = tester.element(renderer);
+    expect(find.textContaining('交付报告', findRichText: true), findsWidgets);
+    expect(find.byType(OxStreamingCaret), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(OxStreamingCaret),
+        matching: find.byType(FadeTransition),
+      ),
+      findsNothing,
+    );
+
+    const body = '''
+# 交付报告
+
+| 工作项 | 状态 |
+| --- | --- |
+| 核对文档 | 完成 |
+
+```dart
+final ready = true;''';
+    source.value = const OxLiveMarkdownSnapshot(
+      text: body,
+      status: OxLiveMarkdownStatus.generating,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.element(renderer), same(firstElement));
+    expect(find.byType(Table), findsOneWidget);
+    expect(find.text('核对文档', findRichText: true), findsOneWidget);
+    expect(find.text('Dart'), findsOneWidget);
+    expect(
+      find.textContaining('final ready = true;', findRichText: true),
+      findsWidgets,
+    );
+
+    source.value = const OxLiveMarkdownSnapshot(
+      text: body,
+      status: OxLiveMarkdownStatus.interrupted,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已停止生成'), findsOneWidget);
+    expect(find.byType(OxStreamingCaret), findsNothing);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).text, body);
+    await tester.tap(find.bySemanticsLabel('复制 Markdown 原文'));
+    await tester.pump();
+    expect(copied, body);
+
+    source.value = const OxLiveMarkdownSnapshot(
+      text: body,
+      status: OxLiveMarkdownStatus.failed,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('生成失败'), findsOneWidget);
+    expect(find.byType(Table), findsOneWidget);
+
+    source.value = null;
+    await tester.pumpAndSettle();
+    expect(find.text('原消息已不可用'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).text, body);
+
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(source.subscribed, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('阅读旧段落时保留位置，回到底部后继续跟随生成', (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final paragraphs = List.generate(30, (index) => '校对记录 ${index + 1}');
+    OxLiveMarkdownSnapshot snapshot(OxLiveMarkdownStatus status) =>
+        OxLiveMarkdownSnapshot(text: paragraphs.join('\n\n'), status: status);
+    final source = _PreviewSource(snapshot(OxLiveMarkdownStatus.generating));
+    addTearDown(source.dispose);
+    await _openPreview(tester, source, () => source.value);
+
+    final scroll = tester
+        .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+        .controller!;
+    expect(scroll.position.maxScrollExtent, greaterThan(100));
+    expect(scroll.offset, 0);
+    scroll.jumpTo(100);
+    paragraphs.add('补充记录');
+    source.value = snapshot(OxLiveMarkdownStatus.generating);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('补充记录', findRichText: true), findsOneWidget);
+    expect(scroll.offset, closeTo(100, 0.5));
+
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    final previousEnd = scroll.position.maxScrollExtent;
+    paragraphs.add('最后一条记录');
+    source.value = snapshot(OxLiveMarkdownStatus.done);
+    await tester.pump();
+    await tester.pump();
+    expect(scroll.position.maxScrollExtent, greaterThan(previousEnd));
+    expect(scroll.position.extentAfter, lessThanOrEqualTo(0.5));
+    expect(find.text('生成完成'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('定时显露正文时面板按下一段时间读取最新内容', (tester) async {
+    final source = ChangeNotifier();
+    addTearDown(source.dispose);
+    final revealAt = DateTime.now().millisecondsSinceEpoch + 1000;
+    var revealed = false;
+    await _openPreview(
+      tester,
+      source,
+      () => OxLiveMarkdownSnapshot(
+        text: revealed ? '# 第一段\n\n第二段' : '# 第一段',
+        status: OxLiveMarkdownStatus.done,
+        nextUpdateAt: revealed ? null : revealAt,
+      ),
+    );
+    expect(find.text('第二段', findRichText: true), findsNothing);
+    revealed = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('第二段', findRichText: true), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('多个围栏保留序号，选中的 Markdown 围栏开合前后持续更新', (tester) async {
+    const before =
+        '地点｜松林\r\n数量｜两份\r\n'
+        '```dart x｜备注\r\nfinal ready = true;\r\n```\r\n'
+        '~~~~Markdown title=report\r\n# 第一份\r\n'
+        '```dart\r\nprint(1);\r\n```\r\n~~~~\r\n';
+    const next = '```md\r\n# 第二份';
+    final source = ValueNotifier(before + next);
+    addTearDown(source.dispose);
+    int? openedOrdinal;
+    expect(OxEditorialMarkdown.markdownFenceAt(source.value, 0), isNull);
+    expect(OxEditorialMarkdown.markdownFenceAt(source.value, 1), (
+      text: '# 第一份\r\n```dart\r\nprint(1);\r\n```',
+      closed: true,
+    ));
+    expect(OxEditorialMarkdown.markdownFenceAt(source.value, 2), (
+      text: '# 第二份',
+      closed: false,
+    ));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OxMotionScope(
+            config: const OxMotionConfig(reduceMotion: true),
+            child: ValueListenableBuilder(
+              valueListenable: source,
+              builder: (context, text, child) => SingleChildScrollView(
+                child: OxEditorialMarkdown(
+                  text: text,
+                  theme: buildOxReplyMarkdownTheme(OxThemes.paperInk),
+                  onOpenMarkdown: (ordinal) {
+                    openedOrdinal = ordinal;
+                    showOxLiveMarkdown(
+                      context,
+                      listenable: source,
+                      readSnapshot: () {
+                        final fence = OxEditorialMarkdown.markdownFenceAt(
+                          source.value,
+                          ordinal,
+                        );
+                        return fence == null
+                            ? null
+                            : OxLiveMarkdownSnapshot(
+                                text: fence.text,
+                                status: fence.closed
+                                    ? OxLiveMarkdownStatus.done
+                                    : OxLiveMarkdownStatus.generating,
+                              );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final previewButtons = find.text('预览 Markdown');
+    expect(previewButtons, findsNWidgets(2));
+    final secondButton = tester.element(previewButtons.last);
+    source.value += '\r\n\r\n正文';
+    await tester.pump();
+    expect(tester.element(previewButtons.last), same(secondButton));
+    await tester.ensureVisible(previewButtons.last);
+    await tester.tap(previewButtons.last);
+    await tester.pumpAndSettle();
+    expect(openedOrdinal, 2);
+    expect(find.text('第二份', findRichText: true), findsOneWidget);
+    expect(find.text('生成中'), findsOneWidget);
+
+    source.value += '后续\r\n```\r\n围栏后的文字';
+    await tester.pump();
+    expect(find.text('正文后续', findRichText: true), findsOneWidget);
+    expect(find.text('生成完成'), findsOneWidget);
+    expect(OxEditorialMarkdown.markdownFenceAt(source.value, 2), (
+      text: '# 第二份\r\n\r\n正文后续',
+      closed: true,
+    ));
+    final preview = find.byWidgetPredicate(
+      (widget) =>
+          widget is OxEditorialMarkdown && widget.text.startsWith('# 第二份'),
+    );
+    expect(
+      tester.widget<OxEditorialMarkdown>(preview).text,
+      '# 第二份\r\n\r\n正文后续',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
