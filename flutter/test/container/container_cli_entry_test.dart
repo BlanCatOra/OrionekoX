@@ -23,7 +23,7 @@ void main() {
   const terminal = MethodChannel('orionekox/terminal');
   const terminalEvents = MethodChannel('orionekox/terminal_events');
 
-  testWidgets('Ubuntu 检测实际清单，启动和登录只写入新建标签', (tester) async {
+  testWidgets('Ubuntu 在独立标签安装 Codex，并通过检测打开和登录 CLI', (tester) async {
     const credential = 'fixture-container-token';
     const path = "/root/workspace/Team O'Brien";
     final requests = <(String, String, String?)>[];
@@ -126,6 +126,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('安装容器'), findsOneWidget);
     expect(find.text('已安装 CLI'), findsNothing);
+    expect(find.text('安装 Codex 与 Python 3'), findsNothing);
     expect(bridgeStarts, 0);
 
     state = 'ready';
@@ -135,30 +136,6 @@ void main() {
     expect(find.text('打开 Ubuntu 终端'), findsOneWidget);
     expect(find.text('打开 CLI'), findsNothing);
     expect(requests, isEmpty);
-    expect(terminalCalls, isEmpty);
-
-    Future<void> detect() async {
-      final button = find.widgetWithText(OxButton, '检测 CLI');
-      await tester.ensureVisible(button);
-      final action = tester.widget<OxButton>(button).onPressed!;
-      await tester.runAsync(action as Future<void> Function());
-      await tester.pumpAndSettle();
-    }
-
-    await detect();
-    expect(find.textContaining('未找到支持的 CLI'), findsOneWidget);
-    expect(find.text('打开 CLI'), findsNothing);
-    discovered = ['codex', 'fake', 'unknown'];
-    await detect();
-    expect(find.text('Codex'), findsOneWidget);
-    expect(find.text('Fake (tests)'), findsNothing);
-    expect(find.text('unknown'), findsNothing);
-    expect(find.text('工作目录 $path'), findsOneWidget);
-    expect(bridgeStarts, 2);
-    expect(
-      requests,
-      List.filled(2, ('GET', '/v1/backends', 'Bearer $credential')),
-    );
     expect(terminalCalls, isEmpty);
 
     Future<void> openTerminal(String label) async {
@@ -176,6 +153,42 @@ void main() {
 
     Iterable<MethodCall> calls(String method) =>
         terminalCalls.where((call) => call.method == method);
+
+    await openTerminal('安装 Codex 与 Python 3');
+    expect(requests, isEmpty);
+    final install = calls('createSession').single.arguments as Map;
+    expect(install, containsPair('owner', 'ubuntu'));
+    expect(install, containsPair('shell', 'ox-container-install-codex'));
+    expect(install['sessionId'], isNot('pty_ubuntu_existing'));
+    expect(calls('writeText'), isEmpty);
+    await back();
+    expect(calls('closeSession'), isEmpty);
+    terminalCalls.clear();
+
+    Future<void> detect() async {
+      final button = find.widgetWithText(OxButton, '检测 CLI');
+      await tester.ensureVisible(button);
+      final action = tester.widget<OxButton>(button).onPressed!;
+      await tester.runAsync(action as Future<void> Function());
+      await tester.pumpAndSettle();
+    }
+
+    await detect();
+    expect(find.textContaining('未找到支持的 CLI'), findsOneWidget);
+    expect(find.text('打开 CLI'), findsNothing);
+    discovered = ['codex', 'fake', 'unknown'];
+    await detect();
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('安装 Codex 与 Python 3'), findsNothing);
+    expect(find.text('Fake (tests)'), findsNothing);
+    expect(find.text('unknown'), findsNothing);
+    expect(find.text('工作目录 $path'), findsOneWidget);
+    expect(bridgeStarts, 2);
+    expect(
+      requests,
+      List.filled(2, ('GET', '/v1/backends', 'Bearer $credential')),
+    );
+    expect(terminalCalls, isEmpty);
 
     await openTerminal('打开 Ubuntu 终端');
     expect(calls('createSession'), isEmpty);

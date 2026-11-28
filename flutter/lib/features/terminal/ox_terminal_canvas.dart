@@ -294,12 +294,12 @@ class _OxTerminalCanvasState extends State<OxTerminalCanvas> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final isV4 = widget.v4FullBleed;
-    final fgColor = isV4 ? const Color(0xFFE8E5DC) : t.colors.inkPrimary;
-    final bgColor = isV4 ? OxPalette.ptyCanvas : t.colors.readingSurface;
+    const fgColor = Color(0xFFE8E5DC);
+    const bgColor = OxPalette.ptyCanvas;
     final surfaceColor = widget.wallpaperBehind
         ? (isV4 ? Colors.transparent : bgColor.withValues(alpha: 0.78))
         : bgColor;
-    final cursorColor = isV4 ? const Color(0xFFE8D9B5) : t.colors.accent;
+    const cursorColor = Color(0xFFE8D9B5);
 
     final canvas = AnimatedBuilder(
       animation: widget.controller,

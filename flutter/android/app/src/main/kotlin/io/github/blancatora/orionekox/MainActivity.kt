@@ -150,7 +150,7 @@ class MainActivity : FlutterActivity() {
 
         terminalConnection = OxInteractiveTerminals.Connection(
             applicationContext, flutterEngine.dartExecutor.binaryMessenger,
-        ) { containerRuntime?.ubuntuTerminalBuilder() }
+        ) { installCodex -> containerRuntime?.ubuntuTerminalBuilder(installCodex) }
 
         // 局域网设备发现：NSD 有界扫描。
         //

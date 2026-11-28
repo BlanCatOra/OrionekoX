@@ -21,10 +21,19 @@ class OxUbuntuCliLaunch {
     required this.backend,
     required this.directory,
     this.login = false,
-  });
+  }) : install = false;
+
+  const OxUbuntuCliLaunch.installCodex()
+    : backend = 'codex',
+      directory = '',
+      login = false,
+      install = true;
 
   final String backend, directory;
   final bool login;
+  final bool install;
+
+  static const installLabel = '安装 Codex 与 Python 3';
 
   static const _loginArguments = {
     'codex': ' login --device-auth',
@@ -38,7 +47,8 @@ class OxUbuntuCliLaunch {
 
   String? get shellCommand {
     final arguments = login ? _loginArguments[backend] : '';
-    if (!canOpen(backend) ||
+    if (install ||
+        !canOpen(backend) ||
         arguments == null ||
         !directory.startsWith('/') ||
         directory.codeUnits.any((c) => c < 32 || c >= 127 && c <= 159)) {
@@ -112,13 +122,16 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
 
   Future<void> _openUbuntuCli(OxUbuntuCliLaunch cli) async {
     final command = cli.shellCommand;
-    if (command == null) return;
+    if (command == null && !cli.install) return;
     final label = oxHarnessLabel(cli.backend);
+    final cliTitle = cli.login ? '$label 登录' : label;
     try {
       final session = await _controller.createNewSession(
-        name: cli.login ? '$label 登录' : label,
+        name: cli.install ? OxUbuntuCliLaunch.installLabel : cliTitle,
+        shell: cli.install ? 'ox-container-install-codex' : null,
       );
-      if (session == null ||
+      if (command == null ||
+          session == null ||
           !session.alive ||
           !mounted ||
           ModalRoute.isCurrentOf(context) == false) {

@@ -230,7 +230,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
         _terminalOpen) {
       return;
     }
-    if (cli != null) {
+    if (cli != null && !cli.install) {
       if (_installedClis?.contains(cli.backend) != true) return;
       if (cli.directory != _cliDirectory(providers)) {
         setState(() {});
@@ -270,7 +270,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
         _cliMessage ??
         switch (installed) {
           null => null,
-          [] => 'Ubuntu 的 PATH 中未找到支持的 CLI。可在终端安装后重新检测。',
+          [] => 'Ubuntu 的 PATH 中未找到支持的 CLI。',
           _ => '工作目录 $directory',
         };
     return OxCard(
@@ -321,12 +321,29 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             ),
           ],
           SizedBox(height: t.spacing.sm),
-          OxButton(
-            label: checking ? '检测中…' : '检测 CLI',
-            icon: Icons.refresh_rounded,
-            tone: OxButtonTone.secondary,
-            busy: checking,
-            onPressed: checking || _busy ? null : _detectClis,
+          Wrap(
+            spacing: t.spacing.sm,
+            runSpacing: t.spacing.xs,
+            children: [
+              if (installed?.contains('codex') != true)
+                OxButton(
+                  label: OxUbuntuCliLaunch.installLabel,
+                  icon: Icons.download_rounded,
+                  tone: OxButtonTone.secondary,
+                  onPressed: _busy || checking
+                      ? null
+                      : () => _openUbuntuTerminal(
+                          cli: const OxUbuntuCliLaunch.installCodex(),
+                        ),
+                ),
+              OxButton(
+                label: checking ? '检测中…' : '检测 CLI',
+                icon: Icons.refresh_rounded,
+                tone: OxButtonTone.secondary,
+                busy: checking,
+                onPressed: checking || _busy ? null : _detectClis,
+              ),
+            ],
           ),
         ],
       ),

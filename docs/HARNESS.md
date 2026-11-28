@@ -62,9 +62,11 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 
 ## 本机 Ubuntu
 
-在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。安装容器后，进入「打开 Ubuntu 终端」。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
+在「终端设置 → Ubuntu 容器」安装 Ubuntu，也可以从 Agent 的 Harness 设置选择「本机 Ubuntu」后进入。桥接从 Ubuntu 的 PATH 查找 `python3` 和所选 CLI，包括 `/root/.local/bin` 与 `/usr/local/bin`。留空工作目录时使用 `/root/workspace`。
 
-在「Ubuntu 容器」点「检测 CLI」查看已安装的工具。选择「打开 CLI」或「登录」会新建终端标签，并进入当前 Ubuntu Agent 的工作目录。
+在 ARM64 或 x86_64 设备上安装容器后，点「安装 Codex 与 Python 3」。安装在独立的 Ubuntu 终端标签运行，显示从 Ubuntu 软件源安装所需依赖、下载归档和 SHA-256 校验的进度。应用沿用 PATH 中已有的 Codex。首次安装会下载约 200 MB 的 Codex CLI 0.172.0 官方归档，校验后在 `/root/.local/bin` 添加 `codex`。[Codex 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.172.0)
+
+终端显示「已就绪」后，返回「Ubuntu 容器」并点「检测 CLI」。选择「打开 CLI」或「登录」会新建终端标签，并进入当前 Ubuntu Agent 的工作目录。安装中可用 `Ctrl+C` 或「结束会话」中断。再次点安装会重新检查依赖并下载 Codex。若中断发生在 `dpkg` 写入期间，按终端中的 `dpkg` 提示检查包状态后再重试。
 
 离线安装时，先将官方 Ubuntu Base 22.04.5 压缩包保存到设备。ARM64 设备选 `ubuntu-base-22.04.5-base-arm64.tar.gz`，x86_64 设备选 `ubuntu-base-22.04.5-base-amd64.tar.gz`。在「Ubuntu 容器」点「从文件安装」，通过系统文件选择器选包。应用校验本机架构对应的 SHA-256，确认文件后点「安装」。校验失败可直接重选。[Ubuntu Base 发行文件](https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/)
 
@@ -86,7 +88,7 @@ App 退出后本机桥接会停止。重新打开 App 发消息或测试连接�
 
 在 Ubuntu 终端点文件夹图标，或从「文件传输」点「加入聊天附件」。选取 `/mnt/ox` 中的文件和目标会话，附件副本会出现在该会话的输入区。可继续编辑草稿、移除附件或点发送。单个文件上限为 16 MiB。
 
-### 在 Ubuntu 终端安装 Codex
+### 在 Ubuntu 终端手动安装 Codex
 
 在容器内安装下载工具和 Python，并查看 Ubuntu 的架构。
 
@@ -105,7 +107,7 @@ curl -fL "https://github.com/openai/codex/releases/download/rust-v0.172.0/$name.
 sha256sum "$name.tar.gz"
 ```
 
-确认摘要一致后安装到桥接能找到的位置。
+确认摘要一致、`command -v codex` 未找到命令且 `/usr/local/bin/codex` 空闲后，安装到桥接能找到的位置。
 
 ```sh
 tar -xzf "$name.tar.gz" "$name"

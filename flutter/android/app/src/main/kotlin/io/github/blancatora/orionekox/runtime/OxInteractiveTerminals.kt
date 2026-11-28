@@ -18,6 +18,7 @@ internal object OxInteractiveTerminals {
     private val selected = mutableMapOf<String, String>()
     private val finalUbuntuFrames = LinkedHashMap<String, TerminalPty.Frame>()
     private const val MAX_FINAL_FRAMES = 4
+    private const val CODEX_INSTALL_SHELL = "ox-container-install-codex"
     private var order = 0L
     private var connection: Any? = null
     @Volatile private var sink: EventChannel.EventSink? = null
@@ -32,7 +33,9 @@ internal object OxInteractiveTerminals {
 
     private fun owner(call: MethodCall) = if (call.argument<String>("owner") == "ubuntu") "ubuntu" else "main"
 
-    class Connection(app: Context, messenger: BinaryMessenger, guest: () -> ProcessBuilder?) {
+    private fun isUbuntuShell(shell: String?) = shell == "ox-container" || shell == CODEX_INSTALL_SHELL
+
+    class Connection(app: Context, messenger: BinaryMessenger, guest: (Boolean) -> ProcessBuilder?) {
         private val token = Any()
         private val commands = MethodChannel(messenger, "orionekox/terminal")
         private val events = EventChannel(messenger, "orionekox/terminal_events")
@@ -52,8 +55,14 @@ internal object OxInteractiveTerminals {
                 if (connection !== token) {
                     result.error("DETACHED", "终端界面已关闭。", null)
                 } else {
-                    val ubuntu = call.method == "createSession" && call.argument<String>("shell") == "ox-container"
-                    handle(app, if (ubuntu) guest() else null, call, result)
+                    val shell = if (call.method == "createSession") call.argument<String>("shell") else null
+                    val builder = try {
+                        if (isUbuntuShell(shell)) guest(shell == CODEX_INSTALL_SHELL) else null
+                    } catch (error: Exception) {
+                        result.error("PTY_SPAWN_FAILED", error.message ?: "无法准备 Ubuntu 终端。", null)
+                        return@setMethodCallHandler
+                    }
+                    handle(app, builder, call, result)
                 }
             }
         }
@@ -83,7 +92,7 @@ internal object OxInteractiveTerminals {
                     return
                 }
                 val shellArg = call.argument<String>("shell")
-                val ubuntu = shellArg == "ox-container"
+                val ubuntu = isUbuntuShell(shellArg)
                 if (ubuntu && guest == null) {
                     result.error("CONTAINER_NOT_READY", "请先安装 Ubuntu 容器", null)
                     return

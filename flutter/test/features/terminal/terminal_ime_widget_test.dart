@@ -249,6 +249,36 @@ void main() {
     await verify(false, false, false);
   });
 
+  testWidgets('Ubuntu 终端在浅色外壳中保持深色画布', (tester) async {
+    final bridge = _WidgetFakeTerminalBridge();
+    final controller = OxTerminalController(bridge: bridge);
+    final theme = OxThemeController();
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    addTearDown(theme.dispose);
+    await controller.createNewSession();
+    await tester.pumpWidget(OxThemeHost(
+      controller: theme,
+      child: MaterialApp(
+        home: TerminalSessionPage(controller: controller, ubuntu: true),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final viewport = find.descendant(
+      of: find.byType(OxTerminalCanvas),
+      matching: find.byType(DecoratedBox),
+    );
+    expect(
+      tester
+          .widgetList<DecoratedBox>(viewport)
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((decoration) => decoration.color),
+      contains(OxPalette.ptyCanvas),
+    );
+  });
+
   testWidgets('终端快捷键单次播报名称，辅助操作可启用修饰键和展开按键栏', (tester) async {
     final bridge = _WidgetFakeTerminalBridge();
     final controller = OxTerminalController(bridge: bridge);
