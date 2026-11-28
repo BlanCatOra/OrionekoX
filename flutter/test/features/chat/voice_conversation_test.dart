@@ -12,6 +12,7 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_voice_chain_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
 import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
@@ -220,6 +221,60 @@ class _ReplyStream extends OxChatStreamService {
     void Function(String, OxStreamToolCallDelta)? onToolCall,
   }) async {
     onDelta(sessionId, 'First sentence. Second sentence.');
+    await onDone(sessionId);
+  }
+}
+
+class _ToolReplyStream extends OxChatStreamService {
+  static const toolName = 'catalog_lookup';
+  final continuation = Completer<void>();
+  final executed = <String>[];
+  int requests = 0;
+
+  void registerTool(OxAppProviders providers) {
+    providers.toolRegistry.upsert(
+      const OxToolSpec(
+        name: toolName,
+        description: '查询目录条目',
+        source: OxToolSource.builtin,
+        policy: OxToolPolicy.ask,
+      ),
+    );
+    providers.toolExecutor.registerHandler(toolName, (args) async {
+      executed.add(args['entry'] as String);
+      return '找到目录条目';
+    });
+  }
+
+  @override
+  Future<void> streamCompletion({
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required Map<String, dynamic> body,
+    required String sessionId,
+    required void Function(String, String) onDelta,
+    required FutureOr<void> Function(String) onDone,
+    required void Function(String, String) onError,
+    void Function(String, String)? onThinking,
+    void Function(String, OxStreamToolCallDelta)? onToolCall,
+  }) async {
+    if (++requests == 1) {
+      onDelta(sessionId, '正在查询。');
+      for (final (index, entry) in ['first', 'second'].indexed) {
+        onToolCall!(
+          sessionId,
+          OxStreamToolCallDelta(
+            index: index,
+            id: entry,
+            name: toolName,
+            arguments: jsonEncode({'entry': entry}),
+          ),
+        );
+      }
+    } else {
+      await continuation.future;
+      onDelta(sessionId, '目录查询完成。');
+    }
     await onDone(sessionId);
   }
 }
@@ -1017,10 +1072,11 @@ void main() {
       WidgetTester tester, {
       required bool continuous,
       OxVoiceAudio? channelAudio,
+      OxChatStreamService? streamService,
     }) async {
       room = _Room(
         'http://127.0.0.1:8020/v1',
-        streamService: _ReplyStream(),
+        streamService: streamService ?? _ReplyStream(),
         channelAudio: channelAudio,
       );
       navigator = GlobalKey<NavigatorState>();
@@ -1047,11 +1103,12 @@ void main() {
       }
     }
 
-    Future<void> startTurn(
+    Future<_Speech> startTurn(
       WidgetTester tester, {
       required bool holdPlayback,
     }) async {
-      room.speech.add(_Speech());
+      final speech = _Speech();
+      room.speech.add(speech);
       if (holdPlayback) room.audio.playback = Completer<void>();
       await tester.tap(find.text('开始录音'));
       await tester.pumpAndSettle();
@@ -1063,6 +1120,7 @@ void main() {
       room.audio.frames.last(_samples(1600));
       await tester.tap(find.text('结束录音并发送'));
       await tester.pumpAndSettle();
+      return speech;
     }
 
     Future<void> close(WidgetTester tester) async {
@@ -1094,6 +1152,87 @@ void main() {
         'voice question',
         'First sentence. Second sentence.',
       ]);
+      await close(tester);
+    });
+
+    testWidgets('同一语音回复依次确认工具，完成后才朗读并续听', (tester) async {
+      tester.view.devicePixelRatio = 1.75;
+      tester.view.physicalSize = const Size(720, 1520);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final stream = _ToolReplyStream();
+      await open(tester, continuous: true, streamService: stream);
+      stream.registerTool(room.providers);
+      final speech = await startTurn(tester, holdPlayback: false);
+      final reply = room.chat.messages.last;
+      final firstApproval = room.conversation.toolApproval!;
+      expect(reply.deliveryState, 'sent');
+      expect(find.text('等待工具确认'), findsOneWidget);
+      expect(find.text(_ToolReplyStream.toolName), findsOneWidget);
+      expect(find.text('{"entry":"first"}'), findsOneWidget);
+      expect(find.text('允许一次').hitTestable(), findsOneWidget);
+      expect(find.text('拒绝').hitTestable(), findsOneWidget);
+      expect(speech.words, isEmpty);
+      expect(room.audio.frames, hasLength(1));
+
+      await tester.tap(find.text('允许一次'));
+      await tester.pumpAndSettle();
+      expect(find.text('等待工具确认'), findsOneWidget);
+      expect(find.text('{"entry":"second"}'), findsOneWidget);
+      expect(speech.words, isEmpty);
+      firstApproval.decide(OxApprovalStatus.approved);
+      expect(stream.executed, ['first']);
+
+      await tester.tap(find.text('拒绝'));
+      await tester.pumpAndSettle();
+      expect(find.text('等待工具确认'), findsNothing);
+      expect(stream.requests, 2);
+      expect(speech.words, isEmpty);
+      expect(room.audio.frames, hasLength(1));
+
+      stream.continuation.complete();
+      await tester.pumpAndSettle();
+      expect(stream.executed, ['first']);
+      expect(speech.words, ['目录查询完成。']);
+      expect(reply.toolChain.last.resolvedOutcome, OxToolCallOutcome.rejected);
+      expect(room.chat.messages, [room.chat.messages.first, same(reply)]);
+      expect(
+        room.conversation.lastTurnEnd?.replyRevision,
+        room.chat.requestRevision,
+      );
+      expect(room.audio.frames, hasLength(2));
+      expect(room.conversation.phase, OxVoicePhase.recording);
+      await close(tester);
+    });
+
+    testWidgets('停止语音会撤销续跑后再次等待的工具确认', (tester) async {
+      final stream = _ToolReplyStream();
+      await open(tester, continuous: true, streamService: stream);
+      stream.registerTool(room.providers);
+      final speech = await startTurn(tester, holdPlayback: false);
+      final reply = room.chat.messages.last;
+      final initialRevision = room.chat.requestRevision;
+      await tester.tap(find.text('允许一次'));
+      await tester.pumpAndSettle();
+      final paused = room.conversation.toolApproval!;
+      expect(room.chat.requestRevision, greaterThan(initialRevision));
+      expect(reply.deliveryState, 'sent');
+      expect(paused.detail, '{"entry":"second"}');
+
+      await tester.ensureVisible(find.text('停止语音'));
+      await tester.tap(find.text('停止语音'));
+      await tester.pumpAndSettle();
+      paused.decide(OxApprovalStatus.approved);
+      expect(find.text('等待工具确认'), findsNothing);
+      expect(find.text('允许一次'), findsNothing);
+      expect(room.chat.approvalFor(reply.id), isNull);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.toolChain.last.resolvedOutcome, OxToolCallOutcome.cancelled);
+      expect(stream.requests, 1);
+      expect(stream.executed, ['first']);
+      expect(speech.words, isEmpty);
+      expect(room.audio.frames, hasLength(1));
+      expect(tester.widget<OxSwitch>(toggle).value, isFalse);
       await close(tester);
     });
 

@@ -17,6 +17,17 @@ import 'chat_runtime_state.dart';
 /// 回复完成且音频释放后记录回复轮次。结束于取消或失败时没有回复轮次。
 typedef OxVoiceTurnEnd = ({String ticket, int? replyRevision});
 
+typedef OxVoiceToolApproval = ({
+  String id,
+  String title,
+  String detail,
+  bool submitting,
+  String? error,
+  void Function(OxApprovalStatus) decide,
+});
+
+enum _ApprovalWait { streaming, paused }
+
 /// 先保留完整句子。很长的段落或代码块按空白和字形拆成服务可接收的片段。
 Iterable<String> splitForSpeech(String reply) sync* {
   const limit = 2000;
@@ -93,7 +104,8 @@ class OxVoiceConversation extends OxVoiceChainService {
   ({String model, String harness, OxProviderConfig? provider})?
   _chatDestination;
   OxChatMessage? _reply;
-  Object? _chatOperation;
+  int? _replyRevision;
+  _ApprovalWait? _approvalWait;
   Completer<bool>? _answer;
   ({String ticket, Future<void> done})? _closing;
   bool _disposed = false, _opening = false, _ending = false;
@@ -111,6 +123,38 @@ class OxVoiceConversation extends OxVoiceChainService {
   String? get chatBusy => chat.inputBusyReason(session);
   bool get localTranscription =>
       providers.activeAgentById(agent)?.voiceProfile?.localTranscription == true;
+
+  bool get waitingForToolConfirmation =>
+      _approvalWait != null && phase == OxVoicePhase.thinking && ownsSession;
+
+  @override
+  String get statusLabel =>
+      waitingForToolConfirmation ? '等待工具确认' : super.statusLabel;
+
+  OxVoiceToolApproval? get toolApproval {
+    final reply = _reply;
+    if (reply == null || !waitingForToolConfirmation) return null;
+    final approval = chat.approvalFor(reply.id);
+    if (approval == null) return null;
+    final tool = approval.tool;
+    final harness = chat.harnessApprovalFor(reply.id);
+    final id = tool?.id ?? harness?.id;
+    if (id == null) return null;
+    return (
+      id: id,
+      title: tool?.toolName ?? harness!.title,
+      detail: tool?.argsSummary ?? harness!.detail,
+      submitting: harness?.submitting ?? false,
+      error: tool == null ? harness?.error : chat.errorForSession(session),
+      decide: (status) {
+        if (waitingForToolConfirmation &&
+            identical(_reply, reply) &&
+            _destinationsCurrent(_settings)) {
+          approval.decide(status);
+        }
+      },
+    );
+  }
 
   Future<OxLocalSpeechStatus> refreshLocalSpeech() async {
     final revision = ++_localStatusRevision;
@@ -200,12 +244,32 @@ class OxVoiceConversation extends OxVoiceChainService {
       return;
     }
     final bound = _reply, answer = _answer;
-    if (bound != null &&
-        answer != null &&
-        !answer.isCompleted &&
-        bound.deliveryState != 'streaming') {
-      answer.complete(bound.deliveryState == 'sent');
+    if (bound == null || answer == null || answer.isCompleted) return;
+    if (!chat.messagesOf(session).contains(bound)) {
+      unawaited(cancel('本轮回复已移除。'));
+      return;
     }
+    final streaming = bound.deliveryState == 'streaming';
+    final sent = bound.deliveryState == 'sent';
+    if (streaming && chat.requestRevision != _replyRevision) {
+      final task = chat.runningNotificationTask;
+      if (task != null &&
+          task.session == session &&
+          identical(chat.notificationMessage(task), bound)) {
+        _replyRevision = chat.requestRevision;
+      }
+    }
+    final previousWait = _approvalWait;
+    _approvalWait = switch ((bound.approvalStatus, bound.deliveryState)) {
+      (OxApprovalStatus.pending, 'streaming') => _ApprovalWait.streaming,
+      (OxApprovalStatus.pending, 'sent') => _ApprovalWait.paused,
+      _ => null,
+    };
+    if (!streaming && _approvalWait == null) {
+      // 本地审批被撤销时，回复仍可能保留挂起时的正文和交付状态。
+      answer.complete(sent && previousWait != _ApprovalWait.paused);
+    }
+    if (_approvalWait != null || previousWait != null) _update();
   }
 
   Future<void> start(
@@ -305,17 +369,19 @@ class OxVoiceConversation extends OxVoiceChainService {
       transitionTo(OxVoicePhase.thinking);
       if (!_live(t)) return;
       final answer = Completer<bool>();
-      int? replyRevision;
       _answer = answer;
       final accepted = await chat.sendVoiceMessage(
         transcript,
         sessionId: session,
         agentId: agent,
-        onBound: (reply, op) {
-          if (!_live(t)) return;
+        isCurrent: () => _live(t),
+        onBound: (reply, _) {
+          if (!_live(t)) {
+            chat.cancelVoiceReply(session, reply);
+            return;
+          }
           _reply = reply;
-          _chatOperation = op;
-          replyRevision = chat.requestRevision;
+          _replyRevision = chat.requestRevision;
         },
       );
       if (!_live(t)) return;
@@ -328,6 +394,7 @@ class OxVoiceConversation extends OxVoiceChainService {
         return;
       }
       final reply = _reply!.text.trim();
+      final replyRevision = _replyRevision;
       replyText = reply;
       if (settings != null) {
         if (reply.isEmpty) {
@@ -425,15 +492,17 @@ class OxVoiceConversation extends OxVoiceChainService {
     _ending = false;
     _http?.close();
     _http = null;
-    if (_answer != null && !_answer!.isCompleted) _answer!.complete(false);
+    final answer = _answer;
     _answer = null;
+    final reply = _reply;
     _reply = null;
-    final operation = _chatOperation;
-    _chatOperation = null;
+    _replyRevision = null;
+    _approvalWait = null;
     final closing = _closeTurn(t);
     meter.value = (0, const []);
-    if (operation != null && identical(chat.activeOperationToken, operation)) {
-      chat.stopStream();
+    if (answer != null && !answer.isCompleted) {
+      answer.complete(false);
+      if (reply != null) chat.cancelVoiceReply(session, reply);
     }
     _update();
     return closing;

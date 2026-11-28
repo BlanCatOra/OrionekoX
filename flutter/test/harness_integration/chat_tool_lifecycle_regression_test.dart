@@ -102,15 +102,16 @@ void main() {
       harnessAuthType: 'none',
     );
 
-    void writeLookup(HttpResponse response, int index) {
+    void writeLookup(HttpResponse response, int index, {int count = 1}) {
       writeSseDelta(response, {
         'tool_calls': [
-          {
-            'index': 0,
-            'id': 'lookup-$index',
-            'type': 'function',
-            'function': {'name': toolName, 'arguments': '{}'},
-          },
+          for (var slot = 0; slot < count; slot++)
+            {
+              'index': slot,
+              'id': 'lookup-${index + slot}',
+              'type': 'function',
+              'function': {'name': toolName, 'arguments': '{}'},
+            },
         ],
       });
     }
@@ -228,6 +229,201 @@ void main() {
       expect(owners, ['agent_a', 'agent_a']);
       expect(reply.toolChain.every((t) => t.durationMs >= 50), isTrue);
       expect(OxChatMessage.fromJson(reply.toJson()).toolChain.last.durationMs, reply.toolChain.last.durationMs);
+    });
+
+    test('切换会话后仅取消原语音回复的审批和排队工具', () async {
+      final otherReceived = Completer<void>();
+      final releaseOther = Completer<void>();
+      final owners = <String>[];
+      final h = await createHarness((request, index, _) async {
+        final response = request.response;
+        response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        if (index == 1) {
+          writeSseDelta(response, {'content': '需要确认。'});
+          writeLookup(response, 1, count: 2);
+        } else {
+          if (index == 2) otherReceived.complete();
+          await releaseOther.future;
+          writeSseDelta(response, {'content': '另一会话回复'});
+        }
+        response.write('data: [DONE]\n\n');
+        await response.close();
+      });
+      register(h.providers, OxToolPolicy.ask, owners);
+      final runtime = h.runtime;
+      final session = runtime.activeSessionId;
+      late OxChatMessage reply;
+      expect(
+        await runtime.sendVoiceMessage(
+          '检查目录',
+          sessionId: session,
+          agentId: 'agent_a',
+          onBound: (row, _) {
+            reply = row;
+          },
+        ),
+        isTrue,
+      );
+      final stale = runtime.approvalFor(reply.id)!;
+      expect(stale.tool!.callId, 'lookup-1');
+
+      runtime.createSession('另一个会话', agentId: 'agent_a');
+      final otherSession = runtime.activeSessionId;
+      final other = runtime.sendMessageWithActiveConfig('另一轮对话');
+      try {
+        await otherReceived.future.timeout(const Duration(seconds: 5));
+        final otherReply = runtime.messages.last;
+        final otherOperation = runtime.activeOperationToken;
+        expect(otherOperation, isNotNull);
+        expect(runtime.cancelVoiceReply(otherSession, otherReply), isFalse);
+        expect(runtime.cancelVoiceReply(otherSession, reply), isFalse);
+        expect(runtime.cancelVoiceReply(session, reply), isTrue);
+        expect(runtime.cancelVoiceReply(session, reply), isFalse);
+        expect(runtime.activeOperationToken, same(otherOperation));
+        expect(otherReply.deliveryState, 'streaming');
+        expect(reply.approvalStatus, isNull);
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.text, '需要确认。');
+        expect(
+          reply.toolChain.map((trace) => trace.resolvedOutcome),
+          [OxToolCallOutcome.cancelled, OxToolCallOutcome.cancelled],
+        );
+        final saved = h.providers.persistence!.loadSync()['chatMessages'] as Map;
+        final savedReply = (saved[session] as List).last as Map<String, dynamic>;
+        expect(savedReply['deliveryState'], 'interrupted');
+        expect(savedReply['approvalStatus'], isNull);
+      } finally {
+        releaseOther.complete();
+      }
+      expect(await other, isTrue);
+      expect(runtime.messages.last.text, '另一会话回复');
+      runtime.switchSession(session);
+      stale.decide(OxApprovalStatus.approved);
+      expect(owners, isEmpty);
+      expect(runtime.approvalFor(reply.id), isNull);
+      expect(runtime.hasPendingApproval(session), isFalse);
+    });
+
+    test('停止审批后续跑会取消等待中的调用并忽略迟到的执行结果', () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final returned = Completer<void>();
+      final owners = <String>[];
+      var requests = 0;
+      final h = await createHarness((request, index, body) async {
+        requests++;
+        if (index == 1) {
+          request.response.headers.contentType = ContentType('text', 'event-stream');
+          writeLookup(request.response, 1, count: 2);
+          request.response.write('data: [DONE]\n\n');
+          await request.response.close();
+        } else {
+          await replyToTurn(request, index, body);
+        }
+      });
+      register(h.providers, OxToolPolicy.ask, owners, duringCall: () async {
+        if (entered.isCompleted) return;
+        entered.complete();
+        await release.future;
+        returned.complete();
+      });
+      final runtime = h.runtime;
+      final session = runtime.activeSessionId;
+      late OxChatMessage reply;
+      late Object initialOperation;
+      expect(
+        await runtime.sendVoiceMessage(
+          '检查目录',
+          sessionId: session,
+          agentId: 'agent_a',
+          onBound: (row, operation) {
+            reply = row;
+            initialOperation = operation;
+          },
+        ),
+        isTrue,
+      );
+      final decision = runtime.approvalFor(reply.id)!;
+      decision.decide(OxApprovalStatus.approved);
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        expect(runtime.activeOperationToken, isNotNull);
+        expect(runtime.activeOperationToken, isNot(same(initialOperation)));
+        expect(runtime.cancelVoiceReply(session, reply), isTrue);
+      } finally {
+        release.complete();
+      }
+      await returned.future.timeout(const Duration(seconds: 5));
+      decision.decide(OxApprovalStatus.approved);
+      await Future<void>.delayed(Duration.zero);
+      expect(owners, ['agent_a']);
+      expect(requests, 1);
+      expect(reply.deliveryState, 'interrupted');
+      expect(
+        reply.toolChain.map((trace) => trace.resolvedOutcome),
+        [OxToolCallOutcome.cancelled, OxToolCallOutcome.cancelled],
+      );
+      expect(runtime.approvalFor(reply.id), isNull);
+      expect(runtime.activeOperationToken, isNull);
+    });
+
+    test('准备历史附件时停止语音不会绑定回复或发出请求', () async {
+      var requests = 0;
+      final h = await createHarness((request, _, _) async {
+        requests++;
+        final response = request.response;
+        response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        writeSseDelta(response, {'content': '已收到附件'});
+        response.write('data: [DONE]\n\n');
+        await response.close();
+      });
+      final file = await File('${h.dir.path}/note.txt').writeAsString('Alpha');
+      final runtime = h.runtime;
+      runtime.addPendingAttachment(
+        OxChatAttachment.local(
+          id: 'note',
+          name: 'note.txt',
+          path: file.path,
+          bytes: 5,
+        ),
+      );
+      expect(await runtime.sendMessageWithActiveConfig('保存附件'), isTrue);
+      final previous = List<OxChatMessage>.of(runtime.messages);
+      expect(
+        previous.firstWhere((row) => row.isUser).attachments.single.sha256,
+        isNotEmpty,
+      );
+      runtime.lastErrorMessage = '此前提示';
+      runtime.saveDraft('原草稿');
+
+      var current = true;
+      var bound = false;
+      final turn = runtime.sendVoiceMessage(
+        '继续聊天',
+        sessionId: runtime.activeSessionId,
+        agentId: 'agent_a',
+        onBound: (_, _) {
+          bound = true;
+        },
+        isCurrent: () => current,
+      );
+      expect(runtime.activeOperationToken, isNotNull);
+      current = false;
+      expect(await turn, isFalse);
+      expect(bound, isFalse);
+      expect(requests, 1);
+      expect(runtime.messages, previous);
+      expect(runtime.activeOperationToken, isNull);
+      expect(runtime.lastErrorMessage, '此前提示');
+      expect(runtime.currentDraft, '原草稿');
     });
 
     test('切句保持工具调用参数与回执，下一轮普通回复只记录一份', () async {

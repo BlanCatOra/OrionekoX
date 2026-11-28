@@ -310,6 +310,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final compact = height < 560 || scale > 1.35;
     final motion = OxMotionScope.of(context);
     final reduced = motion.isReduced || MediaQuery.disableAnimationsOf(context);
+    final approval = _leaving ? null : call.toolApproval;
     final setupDetail =
         unavailable ??
         busy ??
@@ -438,6 +439,16 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       ),
                     ),
                     SizedBox(height: space.md),
+                    if (approval != null) ...[
+                      _VoiceToolApprovalCard(
+                        key: ValueKey(approval.id),
+                        approval: approval,
+                        onDecision: (decision) {
+                          if (_foreground) approval.decide(decision);
+                        },
+                      ),
+                      SizedBox(height: space.md),
+                    ],
                     Center(
                       child: Wrap(
                         alignment: WrapAlignment.center,
@@ -577,13 +588,107 @@ class _VoiceCallPageState extends State<VoiceCallPage>
         ),
       ),
     );
-    if (!canReturnToCaller) return page;
     return PopScope<void>(
-      canPop: false,
+      canPop: !canReturnToCaller,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_leaveAssistant(returnToCaller: true));
+        if (didPop && !_leaving) {
+          _leaving = true;
+          _clearAutoStart();
+          unawaited(call.cancel());
+        } else if (!didPop && canReturnToCaller) {
+          unawaited(_leaveAssistant(returnToCaller: true));
+        }
       },
       child: page,
+    );
+  }
+}
+
+class _VoiceToolApprovalCard extends StatelessWidget {
+  const _VoiceToolApprovalCard({
+    super.key,
+    required this.approval,
+    required this.onDecision,
+  });
+
+  final OxVoiceToolApproval approval;
+  final ValueChanged<OxApprovalStatus> onDecision;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final space = t.spacing;
+    final feedback = approval.error ?? (approval.submitting ? '正在提交…' : null);
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            approval.title,
+            style: t.typography.label.copyWith(fontWeight: FontWeight.w600),
+          ),
+          if (approval.detail.isNotEmpty) ...[
+            SizedBox(height: space.sm),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: c.surfaceSubtle,
+                borderRadius: t.radius.controlBorderRadius,
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(space.sm),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: space.xxl * 4),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: SelectableText(
+                      approval.detail,
+                      style: t.typography.mono,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (feedback != null) ...[
+            SizedBox(height: space.sm),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                feedback,
+                style: t.typography.bodyMuted.copyWith(
+                  color: approval.error == null ? c.contentSecondary : c.danger,
+                ),
+              ),
+            ),
+          ],
+          SizedBox(height: space.sm),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: space.sm,
+            runSpacing: space.xs,
+            children: [
+              OxButton(
+                label: '拒绝',
+                icon: Icons.close_rounded,
+                tone: OxButtonTone.secondary,
+                size: OxButtonSize.compact,
+                onPressed: approval.submitting
+                    ? null
+                    : () => onDecision(OxApprovalStatus.rejected),
+              ),
+              OxButton(
+                label: '允许一次',
+                icon: Icons.check_rounded,
+                size: OxButtonSize.compact,
+                onPressed: approval.submitting
+                    ? null
+                    : () => onDecision(OxApprovalStatus.approved),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
