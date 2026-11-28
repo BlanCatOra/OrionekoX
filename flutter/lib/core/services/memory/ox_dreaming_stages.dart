@@ -123,13 +123,11 @@ class OxDreamingStages {
     final policy = saved.background;
     final blocked = {...batch.excluded, ..._conflicts()};
     final groups = _groups(blocked);
-    final existing = <String>{};
-    final pausedDuplicates = <String>{};
-    for (final record in records) {
-      if (record.isLongTerm) {
-        (record.recallPaused ? pausedDuplicates : existing).add(record.content);
-      }
-    }
+    final savedBodies = oxDreamingSavedBodies(records);
+    final currentBodies = records
+        .where((record) => record.isLongTerm && !record.recallPaused)
+        .map((record) => record.content)
+        .toSet();
     final drafts = [...policy.drafts];
     final known = {
       ...saved.confirmed.map((s) => s.digest),
@@ -140,8 +138,7 @@ class OxDreamingStages {
       final refs = groups[digest];
       if (refs == null ||
           refs.length < 3 ||
-          existing.contains(verified[refs.first.key]) ||
-          pausedDuplicates.contains(verified[refs.first.key]) ||
+          savedBodies.contains(verified[refs.first.key]) ||
           known.contains(digest)) {
         continue;
       }
@@ -160,7 +157,7 @@ class OxDreamingStages {
     }
     final report = minimal
         ? '层级评估 · 设备采用精简计划，跳过。'
-        : '层级评估 · 已核对 ${existing.length} 条既有长期原文。缺少使用频次和反馈，未计算升降级分数。';
+        : '层级评估 · 已核对 ${currentBodies.length} 条既有长期原文。缺少使用频次和反馈，未计算升降级分数。';
     return policy.next(
       finish: true,
       drafts: drafts,

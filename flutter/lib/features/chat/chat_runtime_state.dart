@@ -1954,29 +1954,43 @@ class OxChatRuntimeController extends ChangeNotifier {
         : _appProviders?.memoryStore.dreamingReview(agentId).background.restoredEpochs ?? const <String>{};
     final owned = {for (final session in sessions) if (session.agentId == agentId) session.id};
     final cache = <String, Map<String, OxChatMessage>>{};
+    late final projected = {
+      for (final record in memoryConversationRecords(agentId))
+        (record.sourceSession, record.sourceTurnId): record.content,
+    };
     OxChatMessage? message(String session, String id) {
       if (!owned.contains(session)) return null;
       return (cache[session] ??= {for (final row in messagesOf(session)) row.id: row})[id];
     }
+    String? sourceText(String session, String id, OxChatMessage? live) {
+      if (live != null) return live.text.isEmpty ? live.rawMarkdown : live.text;
+      return epoch == null ? projected[(session, id)] : null;
+    }
     return (record) {
       if (record.agentId != agentId) return null;
       final row = message(record.sourceSession, record.sourceTurnId);
-      if (row == null) return null;
-      final (session, turn) = row._activitySource ?? (record.sourceSession, row.id);
+      final (session, turn) = row?._activitySource ?? (record.sourceSession, record.sourceTurnId);
       final original = message(session, turn);
-      if (original == null || original.text != row.text) return null;
+      final text = sourceText(session, turn, original);
+      if (text == null || text != sourceText(record.sourceSession, record.sourceTurnId, row)) {
+        return null;
+      }
       if (epoch != null) {
+        if (original == null) return null;
         final receipt = original._dreamingCompletion;
         if (receipt == null || receipt.$1 != agentId ||
             (receipt.$2 != epoch && !imported.contains(receipt.$2))) {
           return null;
         }
+        if (!oxHasAuthoredPrompt(
+          text,
+          hasAttachments: original.attachments.isNotEmpty,
+          suppliedCaption: original._suppliedAttachmentCaption,
+        )) {
+          return null;
+        }
       }
-      if (epoch != null && !oxHasAuthoredPrompt(original.text, hasAttachments: original.attachments.isNotEmpty,
-          suppliedCaption: original._suppliedAttachmentCaption)) {
-        return null;
-      }
-      return (session: session, turn: turn, text: original.text);
+      return (session: session, turn: turn, text: text);
     };
   }
 

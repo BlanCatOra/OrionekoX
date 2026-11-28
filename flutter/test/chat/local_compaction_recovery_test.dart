@@ -101,6 +101,13 @@ void main() {
     expect(raw.singleWhere((m) => m.sourceTurnId == 'paper_0').content, contains(hidden));
     final summaries = layers.where((m) => m.layer == OxMemoryLayer.l1);
     expect(summaries.single.sourceTurnId, summary.id);
+    final archived = raw.singleWhere((m) => m.sourceTurnId == 'paper_0');
+    final readDreaming = runtime.dreamingChatSource('ox');
+    expect(readDreaming(archived), (
+      session: 's_main', turn: 'paper_0', text: originals.first.text,
+    ));
+    expect(readDreaming(summaries.single)?.text, summary.text);
+    expect(readDreaming(archived.copyWith(agentId: 'cedar')), isNull);
     expect(runtime.memorySourceAvailable(raw.last), isTrue);
     expect(runtime.memoryConversationRecords('another-agent'), isEmpty);
     expect(restore(runtime, first).ok, isFalse);
@@ -117,6 +124,7 @@ void main() {
     runtime = openState(OxPersistenceService(filePath: stateFile.path));
     addTearDown(runtime.dispose);
     expect(runtime.messages.first.localOriginalCount, 6);
+    expect(runtime.dreamingChatSource('ox')(archived)?.text, originals.first.text);
     expect(
       runtime.memoryConversationRecords('ox')
           .singleWhere((m) => m.sourceTurnId == 'paper_0').content,

@@ -156,7 +156,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
   }
 
   bool get _detachCopySource =>
-      _layer == OxMemoryLayer.l0 || _opened?.javaSource != null;
+      _layer == OxMemoryLayer.l0 || _opened?.hasImportedSource == true;
 
   ({String session, String turn}) _draftSource({required bool copy}) {
     final message = widget.source;
@@ -201,6 +201,10 @@ class _MemoryEditorState extends State<_MemoryEditor> {
           content: content,
           sourceSession: session,
           sourceTurnId: turn,
+          dreaming:
+              opened?.sourceSession == session && opened?.sourceTurnId == turn
+              ? opened?.dreaming
+              : null,
           recallPaused: opened?.recallPaused ?? false,
           section: _layer.index < OxMemoryLayer.l2.index
               ? null

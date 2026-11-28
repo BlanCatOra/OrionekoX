@@ -14,6 +14,7 @@ import 'package:ox_glass/ox_glass.dart';
 
 import 'memory_labels.dart';
 import 'memory_passage.dart';
+import 'memory_dreaming_revision_sheet.dart';
 
 /// 记忆来源追溯。
 ///
@@ -148,7 +149,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final sessionId = record.sourceSession.isNotEmpty ? record.sourceSession : original?.sourceSession ?? '';
     final turn = record.sourceTurnId.isNotEmpty ? record.sourceTurnId : original?.sourceTurnId ?? '';
     if (runtime == null ||
-        record.javaSource != null ||
+        record.hasImportedSource ||
         turn.isEmpty ||
         widget.providers?.activeAgentById(record.agentId) == null) {
       return null;
@@ -229,13 +230,19 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final original = record == null || summary != null ? null : store!.sourceOf(record.agentId, record);
     final chat = record == null ? null : _findMessage(record, original);
     final sessionKey = record != null && record.sourceSession.isNotEmpty
-        ? record.sourceSession : original?.sourceSession ?? '';
-    final sourceLabel = chat?.session.title ?? record?.javaSource?.file ??
-        widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ?? sessionKey;
-    final sourceBody =
-        chat != null && !chat.archived && summary == null
-            ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
-            : original?.content;
+        ? record.sourceSession
+        : original?.sourceSession ?? '';
+    final importedLabel = record?.hasImportedSource == true
+        ? record?.javaSource?.file
+        : null;
+    final sourceLabel =
+        chat?.session.title ??
+        importedLabel ??
+        widget.runtime?.memoryChatTitles(owner ?? '')[sessionKey] ??
+        sessionKey;
+    final sourceBody = chat != null && !chat.archived && summary == null
+        ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
+        : original?.content;
     final excerpt = identical(original, record) && sourceBody == record?.content
         ? null
         : sourceBody;
@@ -450,6 +457,8 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                         : '这条记忆没有关联到具体消息。',
                     style: t.typography.bodyMuted,
                   ),
+                if (record.dreaming case final provenance?)
+                  MemoryDreamingReferences(sources: provenance.sources),
               ],
             ),
           ),

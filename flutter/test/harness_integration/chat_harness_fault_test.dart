@@ -47,7 +47,8 @@ class _FaultBridge {
   final finishPrefix = Completer<void>();
   int turnPosts = 0;
   final turnPrompts = <String>[];
-  int? resumedAfter;
+  final replayStatuses = <int>[];
+  final replayCursors = <int>[];
   final resumeRequested = Completer<void>();
   final remoteStopped = Completer<void>();
   static const turnId = '0123456789abcdef0123456789abcdef';
@@ -113,8 +114,13 @@ class _FaultBridge {
       return;
     }
     if (resumed != null && request.method == 'GET') {
-      resumedAfter = int.parse(request.uri.queryParameters['after']!);
+      final resumedAfter = int.parse(request.uri.queryParameters['after']!);
+      replayCursors.add(resumedAfter);
       if (!resumeRequested.isCompleted) resumeRequested.complete();
+      if (replayStatuses.isNotEmpty) {
+        _json(request, replayStatuses.removeAt(0), {'ok': false});
+        return;
+      }
       if (holdResume) {
         await remoteStopped.future;
         await request.response.close();
@@ -559,10 +565,11 @@ void main() {
       expect(runtime.lastErrorMessage, '另一条会话的提示');
     });
 
-    test('同一远端轮次续接正文和工具回执，只发送一次请求', () async {
+    test('网关短时不可用后续接同一远端轮次的正文和工具回执', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
       bridge.resumeEvents = true;
+      bridge.replayStatuses.addAll([502, 503]);
       final finished = Completer<void>();
       final phases = <OxStreamPhase>[];
       runtime.addListener(() {
@@ -575,20 +582,42 @@ void main() {
         }
       });
       await runtime.sendMessageWithActiveConfig('读取示例');
-      await finished.future.timeout(const Duration(seconds: 4));
+      await finished.future.timeout(const Duration(seconds: 7));
 
       final reply = runtime.messages.firstWhere((m) => !m.isUser);
       expect(reply.text, '首段续接正文');
       expect(reply.toolChain.single.outputSummary, '已读');
       expect(reply.toolChain.single.callId, 'call1');
       expect(bridge.turnPosts, 1);
-      expect(bridge.resumedAfter, 2);
+      expect(bridge.replayCursors, [2, 2, 2]);
       expect(phases, [
         OxStreamPhase.streaming,
         OxStreamPhase.reconnecting,
         OxStreamPhase.streaming,
         OxStreamPhase.idle,
       ]);
+    });
+
+    test('远端轮次过期时结束续接并保留已读正文', () async {
+      final bridge = await setUpBridge();
+      addTearDown(bridge.close);
+      bridge.resumeEvents = true;
+      bridge.replayStatuses.add(409);
+      final finished = Completer<void>();
+      runtime.addListener(() {
+        if (runtime.messages.any((m) => m.deliveryState == 'failed') &&
+            !finished.isCompleted) {
+          finished.complete();
+        }
+      });
+
+      await runtime.sendMessageWithActiveConfig('读取示例');
+      await finished.future.timeout(const Duration(seconds: 4));
+
+      expect(runtime.messages.firstWhere((m) => !m.isUser).text, '首段');
+      expect(runtime.lastErrorMessage, contains('已过期'));
+      expect(bridge.turnPosts, 1);
+      expect(bridge.replayCursors, [2]);
     });
 
     test('等待重连时仍能停止原远端轮次', () async {
@@ -740,7 +769,7 @@ void main() {
         rows.last.toolChain.single.resolvedOutcome,
         OxToolCallOutcome.success,
       );
-      expect(bridge.resumedAfter, 0);
+      expect(bridge.replayCursors, [2, 0]);
       expect(bridge.turnPosts, 1);
       expect(persistence.loadSync()['chatHarnessReplay'], isNull);
     });

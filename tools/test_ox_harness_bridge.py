@@ -1975,6 +1975,106 @@ print(json.dumps({'type':'result','subtype':'success','result':'resumed'}), flus
         self.assertNotEqual(invalid.returncode, 0)
         self.assertEqual(self.bridge.registry.get(sid).turn_count, 2)
 
+    def test_terminal_chat_resumes_after_temporary_gateway_errors(self):
+        paired = self.bridge.device_pairing.redeem({
+            "code": self.bridge.device_pairing.issue(), "name": "Terminal",
+        })
+        self.addCleanup(self.bridge.device_pairing.revoke, paired["device"]["id"])
+        sid = self.create()["session_id"]
+        upstream_port = self.port
+        requests = []
+        failures = [502, 503]
+        checkpoint = {}
+
+        class Gateway(bridge.BaseHTTPRequestHandler):
+            def relay(self):
+                requests.append((self.command, self.path))
+                if self.command == "GET" and failures:
+                    self.send_response_only(failures.pop(0))
+                    self.end_headers()
+                    return
+                headers = {"Authorization": self.headers["Authorization"],
+                           "Content-Type": "application/json"}
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                with closing(http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=4)) as origin:
+                    origin.request(self.command, self.path, body, headers)
+                    with origin.getresponse() as response:
+                        self.send_response_only(response.status)
+                        for name in ("Content-Type", "X-Ox-Turn-Id"):
+                            self.send_header(name, response.getheader(name))
+                        self.end_headers()
+                        if self.command == "POST":
+                            checkpoint["turn"] = response.getheader("X-Ox-Turn-Id")
+                            for line in response:
+                                self.wfile.write(line)
+                                if line.strip() and (event := json.loads(line))["type"] == "tool_call":
+                                    checkpoint["seq"] = event["event_seq"]
+                                    self.wfile.write(b'{"type":')
+                                    return
+                        else:
+                            self.wfile.write(response.read())
+
+            do_POST = do_GET = relay
+
+        with bridge.ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as gateway:
+            serving = threading.Thread(target=gateway.serve_forever, daemon=True)
+            serving.start()
+            try:
+                result = subprocess.run([
+                    sys.executable, str(ROOT / "ox-harness-bridge.py"),
+                    "--chat", f"http://127.0.0.1:{gateway.server_port}", "--resume", sid,
+                ], input="整理目录", capture_output=True, text=True, timeout=10,
+                   env={**os.environ, "OX_BRIDGE_TOKEN": paired["token"]})
+            finally:
+                gateway.shutdown()
+        self.assertEqual((result.returncode, result.stdout), (0, "fake:整理目录\n"), result.stderr)
+        self.assertEqual(result.stderr.count("[工具调用] echo"), 1)
+        self.assertEqual(result.stderr.count("[工具完成] echo"), 1)
+        path = f"/v1/sessions/{sid}/turns"
+        replay = f"{path}/{checkpoint['turn']}?after={checkpoint['seq']}"
+        self.assertEqual(requests, [("POST", path)] + [("GET", replay)] * 3)
+        self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+
+    def test_terminal_chat_retries_unconfirmed_submission_only_with_handoff_id(self):
+        endpoint = f"http://127.0.0.1:{self.port}"
+        request = bridge.terminal_request
+        for synced in (False, True):
+            with self.subTest(synced=synced):
+                sid = self.create()["session_id"]
+                submissions = []
+
+                @contextmanager
+                def lose_receipt(uri, token, method, path, body=None):
+                    with request(uri, token, method, path, body) as response:
+                        if method == "POST":
+                            submissions.append(body)
+                            if len(submissions) == 1:
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(list(bridge.terminal_events(response))[-1]["type"], "done")
+                                yield mock.Mock(status=504)
+                                return
+                        yield response
+
+                args = bridge.parse_args(["--chat", endpoint, "--resume", sid,
+                                          *(["--sync"] if synced else [])])
+                output, status = io.StringIO(), io.StringIO()
+                with mock.patch.object(bridge, "terminal_request", lose_receipt):
+                    if synced:
+                        bridge.chat_from_terminal(args, self.token, io.StringIO("查阅清单"), output, status)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "主机未确认收件"):
+                            bridge.chat_from_terminal(args, self.token, io.StringIO("查阅清单"), output, status)
+
+                self.assertEqual(self.bridge.registry.get(sid).turn_count, 1)
+                if synced:
+                    self.assertEqual(submissions, [submissions[0]] * 2)
+                    self.assertEqual(output.getvalue(), "fake:查阅清单\n")
+                    row, = self.request("GET", f"/v1/sessions/{sid}/continuations?after=0")[1]["continuations"]
+                    self.assertEqual((row["turn_id"], row["status"]), (submissions[0]["turn_id"], "completed"))
+                else:
+                    self.assertEqual(len(submissions), 1)
+                    self.assertEqual(output.getvalue(), "")
+
     def test_terminal_watch_recovers_from_temporary_gateway_errors_at_last_event(self):
         def stream(*records):
             body = io.BytesIO(b"".join(json.dumps(r).encode() + b"\n" for r in records))

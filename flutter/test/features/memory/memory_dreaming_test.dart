@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -109,6 +110,263 @@ void main() {
     expect((await scan('a')).pending, isEmpty);
     store.setRecallPaused(paused, paused: false);
     expect((await scan('a')).pending, hasLength(1));
+  });
+
+  test('投影和已保存来源按原消息合并，暂停及其他 Agent 的记录不计数', () async {
+    const body = '每周五核对日历';
+    record('a', 'stored', body, session: 'one', turn: 'first');
+    record('a', 'paused', body, session: 'alias', turn: 'paused', layer: OxMemoryLayer.l1);
+    store.setRecallPaused(
+      store.recordsForLink('a', id: 'paused', layer: 'L1').single,
+      paused: true,
+    );
+    var summaryText = body;
+    OxDreamingTurn? chat(OxMemoryRecord r) {
+      final key = (r.sourceSession, r.sourceTurnId);
+      final (session, turn) = switch (key) {
+        ('fork', 'copy') => ('one', 'first'),
+        ('alias', 'paused') => ('pause', 'origin'),
+        _ => key,
+      };
+      return (session: session, turn: turn, text: session == 'two' ? summaryText : body);
+    }
+
+    OxMemoryRecord projection(String session, String turn, {
+      OxMemoryLayer layer = OxMemoryLayer.l0,
+      String agent = 'a',
+    }) => OxMemoryRecord(
+      id: 'chat:$session:$turn',
+      layer: layer,
+      agentId: agent,
+      content: body,
+      sourceSession: session,
+      sourceTurnId: turn,
+    );
+    final seen = [
+      projection('one', 'first'),
+      projection('fork', 'copy'),
+      projection('two', 'summary', layer: OxMemoryLayer.l1),
+      projection('pause', 'origin'),
+      projection('foreign', 'text', agent: 'b'),
+    ];
+    Future<OxDreamingReview> scanChat(List<OxMemoryRecord> records) async {
+      await store.scanDreaming(
+        'a',
+        store.startDreaming('a', store.dreamingReview('a')),
+        chatSource: chat,
+        conversationRecords: records,
+        active: () => true,
+      );
+      return store.dreamingReview('a');
+    }
+
+    expect((await scanChat(seen)).pending, isEmpty);
+    final ready = await scanChat([...seen, projection('three', 'last')]);
+    final suggestion = ready.pending.single;
+    expect(suggestion.sources.map((ref) => ref.session), ['one', 'two', 'three']);
+    expect(suggestion.sources.map((ref) => ref.fromChat), [false, true, true]);
+    expect(suggestion.sources[1].layer, OxMemoryLayer.l1);
+    restart();
+    final restored = store.dreamingReview('a');
+    expect(restored.pending.single.sources, suggestion.sources);
+    summaryText = '摘要已更新';
+    expect(
+      () => store.decideDreaming(
+        'a', restored, suggestion.digest, accept: true, chatSource: chat,
+      ),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    expect(store.dreamingReview('a').pending, hasLength(1));
+    expect(store.recordsOf('a'), hasLength(2));
+  });
+
+  test('审核更新原笔记并保留正文和多轮来源，历史随 Markdown 与备份恢复', () async {
+    const original = OxMemoryRecord(
+      id: 'field-note',
+      agentId: 'a',
+      layer: OxMemoryLayer.l2,
+      section: OxMemorySection.current,
+      content: 'Amber 档案\n\n    ## 旧正文\n',
+      sourceSession: 'archive',
+      sourceTurnId: 'entry',
+      updatedAt: '2024-02-01',
+    );
+    store.saveNote(original, createOnly: true);
+    final sibling = original.copyWith(
+      content: '无关常驻记忆',
+      layer: OxMemoryLayer.l3,
+    );
+    store.saveNote(sibling);
+    OxMemoryRecord note() =>
+        store.recordsForLink('a', id: original.id, layer: 'L2').single;
+    Future<OxMemoryRecord> update(String text, OxMemoryRecord opened) async {
+      repeat('a', text);
+      final review = await scan('a');
+      final suggestion = review.pending.single;
+      final preview = store.previewDreamingUpdate(
+        'a',
+        review,
+        suggestion.digest,
+      );
+      expect(preview.body, text);
+      expect(
+        preview.targets.map((row) => row.layer),
+        containsAll([OxMemoryLayer.l2, OxMemoryLayer.l3]),
+      );
+      final accepted = store
+          .decideDreaming(
+            'a',
+            review,
+            suggestion.digest,
+            accept: true,
+            replacing: opened,
+          )!
+          .saved;
+      expect(accepted.id, original.id);
+      expect(accepted.layer, OxMemoryLayer.l2);
+      expect(accepted.content, text);
+      expect(accepted.effectiveSection, OxMemorySection.current);
+      expect(accepted.dreaming?.sources, suggestion.sources);
+      expect(accepted.dreaming?.digest, suggestion.digest);
+      return accepted;
+    }
+
+    final second = await update('Indigo 档案', note());
+    final third = await update('Cobalt 档案', note());
+    expect(third.version, 3);
+    expect(third.history, [original.currentVersion, second.currentVersion]);
+    expect(
+      store.recordsForLink('a', id: original.id, layer: 'L3').single.content,
+      sibling.content,
+    );
+    expect(store.search('a', 'Amber'), isEmpty);
+    expect(
+      store.search('a', 'Indigo').map((hit) => hit.layer),
+      everyElement('L0'),
+    );
+    final scoped = OxHarnessMemory.select(
+      agentId: 'a',
+      sessionId: third.sourceSession,
+      scope: OxHarnessMemoryScope.agent,
+      query: 'Amber',
+      records: store.recordsForSharing('a'),
+      allowedTurns: {
+        third.sourceSession: {third.sourceTurnId},
+      },
+      conversationText: const {},
+    );
+    expect(scoped.excerpts, isEmpty);
+
+    restart();
+    expect(note().toJson(), third.toJson());
+    final confirmed = store.dreamingReview('a').confirmed;
+    expect(confirmed.map((item) => item.appliedVersionOf(note())?.content), [
+      second.content,
+      third.content,
+    ]);
+    expect(
+      () => store.undoDreaming(
+        'a',
+        store.dreamingReview('a'),
+        confirmed.last.digest,
+      ),
+      throwsA(isA<OxMemoryStorageException>()),
+    );
+    final portable = OxMemoryStore();
+    final backedUp = OxMemoryStore();
+    addTearDown(portable.dispose);
+    addTearDown(backedUp.dispose);
+    portable.rebuildFromMarkdown('a', store.exportMarkdown('a'));
+    backedUp.restore(store.backupSnapshot());
+    for (final restored in [portable, backedUp]) {
+      expect(
+        restored
+            .recordsForLink('a', id: original.id, layer: 'L2')
+            .single
+            .toJson(),
+        third.toJson(),
+      );
+    }
+
+    store.restoreVersion(note(), 2);
+    expect(note().dreaming, second.dreaming);
+    expect(note().sourceSession, second.sourceSession);
+    store.restoreVersion(note(), 1);
+    expect(note().content, original.content);
+    expect(note().sourceSession, original.sourceSession);
+    expect(note().sourceTurnId, original.sourceTurnId);
+    expect(note().dreaming, isNull);
+    expect(note().history.map((version) => version.number), [1, 2, 3, 4]);
+  });
+
+  test('并发修改、移动和删除目标时保留候选和当前记忆', () async {
+    record('a', 'target', '需要更新的笔记', layer: OxMemoryLayer.l2);
+    record('b', 'target', '其他 Agent 的笔记', layer: OxMemoryLayer.l2);
+    repeat('a', '审核过的新事实');
+    final review = await scan('a');
+    final digest = review.pending.single.digest;
+    OxMemoryRecord target() =>
+        store.previewDreamingUpdate('a', review, digest).targets.single;
+    void confirm(OxMemoryRecord opened) => store.decideDreaming(
+      'a',
+      review,
+      digest,
+      accept: true,
+      replacing: opened,
+    );
+    expect(
+      () => confirm(store.recordsOf('b').single),
+      throwsA(isA<OxMemoryEditConflict>()),
+    );
+
+    final other = open();
+    addTearDown(other.dispose);
+    var opened = target();
+    other.saveNote(opened.copyWith(content: '另一窗口已保存'), replacing: opened);
+    expect(
+      () => confirm(opened),
+      throwsA(
+        isA<OxMemoryEditConflict>().having(
+          (error) => error.current?.content,
+          '已保存的正文',
+          '另一窗口已保存',
+        ),
+      ),
+    );
+    opened = target();
+    other.saveNote(opened.copyWith(layer: OxMemoryLayer.l3), replacing: opened);
+    expect(() => confirm(opened), throwsA(isA<OxMemoryEditConflict>()));
+    opened = target();
+    other.remove('a', opened.id, opened.layer, opened: opened);
+    expect(() => confirm(opened), throwsA(isA<OxMemoryEditConflict>()));
+    expect(store.dreamingReview('a').revision, review.revision);
+    expect(store.dreamingReview('a').pending.single.digest, digest);
+    expect(store.dreamingReview('a').confirmed, isEmpty);
+    expect(store.recordsOf('a').where((row) => row.isLongTerm), isEmpty);
+    expect(store.recordsOf('b').single.content, '其他 Agent 的笔记');
+  });
+
+  test('曾出现但已替换的长期原文保留在历史，后续整理不会重新加入长期层', () async {
+    record('a', 'target', '已经过去的工作安排', layer: OxMemoryLayer.l2);
+    repeat('a', '目前的工作安排');
+    final current = await scan('a');
+    final opened = store.recordsForLink('a', id: 'target', layer: 'L2').single;
+    final changed = store
+        .decideDreaming(
+          'a',
+          current,
+          current.pending.single.digest,
+          accept: true,
+          replacing: opened,
+        )!
+        .saved;
+    expect(changed.history.single.content, opened.content);
+    repeat('a', opened.content);
+    expect((await scan('a')).pending, isEmpty);
+    expect(
+      store.recordsOf('a').where((row) => row.isLongTerm).single.content,
+      changed.content,
+    );
   });
 
   test('查找被中止不写候选，按已保存阶段恢复、暂停、继续；确认和撤销随 Markdown 原子落盘', () async {

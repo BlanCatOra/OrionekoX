@@ -80,6 +80,7 @@ class OxMemoryStore {
     'section',
     'history',
     'javaSource',
+    'dreaming',
   };
 
   final OxMemoryFtsService _fts;
@@ -244,19 +245,7 @@ class OxMemoryStore {
       throw OxMemoryStorageException('${record.layer.key} 已有同一标识的记忆。请选择其他层级。');
     }
     if (index >= 0) {
-      final previous = records[index];
-      final keepEditedBody =
-          previous.content != record.content &&
-          (previous.isLongTerm || record.isLongTerm);
-      record = record.copyWith(
-        javaSource: previous.javaSource,
-        section: record.section ?? previous.section,
-        recallPaused: previous.recallPaused,
-        history: [
-          ...previous.history,
-          if (keepEditedBody) previous.currentVersion,
-        ],
-      );
+      record = _recordAfterEdit(records[index], record);
       records[index] = record;
     } else {
       records.add(record.copyWith(history: const []));
@@ -275,6 +264,22 @@ class OxMemoryStore {
           : () => _indexRecord(saved),
     );
     return (saved: saved, movedToLongTerm: movedToLongTerm);
+  }
+
+  static OxMemoryRecord _recordAfterEdit(
+    OxMemoryRecord previous,
+    OxMemoryRecord draft,
+  ) {
+    final keepVersion =
+        (previous.content != draft.content ||
+            previous.dreaming != draft.dreaming) &&
+        (previous.isLongTerm || draft.isLongTerm);
+    return draft.copyWith(
+      javaSource: previous.javaSource,
+      section: draft.section ?? previous.section,
+      recallPaused: previous.recallPaused,
+      history: [...previous.history, if (keepVersion) previous.currentVersion],
+    );
   }
 
   static List<OxMemoryRecord> _fitCoreBudget(
@@ -347,16 +352,24 @@ class OxMemoryStore {
     return next;
   }
 
-  /// 恢复所选旧正文，并以新版本保留刚被替换的正文和当前来源。
+  /// 以新版本恢复旧正文。涉及整理的版本随正文恢复其来源。
   void restoreVersion(OxMemoryRecord opened, int number) {
     final chosen = opened.history.where((v) => v.number == number).singleOrNull;
     if (chosen == null || !opened.isLongTerm) {
       throw const OxMemoryStorageException('该历史版本当前不可恢复。');
     }
+    final restoreProvenance =
+        chosen.dreaming != null || opened.dreaming != null;
     saveNote(
       opened.copyWith(
         content: chosen.content,
-        updatedAt: chosen.content == opened.content
+        sourceSession: restoreProvenance ? chosen.sourceSession : null,
+        sourceTurnId: restoreProvenance ? chosen.sourceTurnId : null,
+        dreaming: chosen.dreaming,
+        clearDreaming: restoreProvenance && chosen.dreaming == null,
+        updatedAt:
+            chosen.content == opened.content &&
+                chosen.dreaming == opened.dreaming
             ? opened.updatedAt
             : DateTime.now().toIso8601String(),
       ),
@@ -447,7 +460,7 @@ class OxMemoryStore {
   /// 回查派生记忆的来源。只带会话标识的旧记录需要唯一的 L0 来源。
   OxMemoryRecord? sourceOf(String agentId, OxMemoryRecord record) {
     _ensureLoaded();
-    if (record.agentId != agentId || record.javaSource != null) return null;
+    if (record.agentId != agentId || record.hasImportedSource) return null;
     if (record.sourceTurnId.isNotEmpty) {
       return findL0(
         agentId,
@@ -506,6 +519,7 @@ class OxMemoryStore {
       first.updatedAt == second.updatedAt &&
       first.recallPaused == second.recallPaused &&
       first.section == second.section &&
+      first.dreaming == second.dreaming &&
       first.version == second.version &&
       (first.javaSource == null
           ? second.javaSource == null
@@ -1011,6 +1025,7 @@ class OxMemoryStore {
           complete = false;
           fields.remove('history');
           fields.remove('javaSource');
+          fields.remove('dreaming');
           record = OxMemoryRecord.fromJson(fields);
         }
         if (record.id.isEmpty) {
@@ -1022,6 +1037,7 @@ class OxMemoryStore {
               (field) =>
                   field.key != 'history' &&
                   field.key != 'javaSource' &&
+                  field.key != 'dreaming' &&
                   field.key != 'recallPaused' &&
                   field.value != null &&
                   field.value is! String,

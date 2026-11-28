@@ -25,7 +25,7 @@ class OxCoreMemory {
     bool Function(OxMemoryRecord)? available,
   ) =>
       !record.sourceDeleted &&
-      (record.javaSource == null || record.sourceTurnId.isEmpty) &&
+      (!record.hasImportedSource || record.sourceTurnId.isEmpty) &&
       (available?.call(record) ??
           (record.sourceTurnId.isEmpty &&
               !record.sourceSession.startsWith('s_')));

@@ -4,59 +4,50 @@ import '../harness/harness_digest.dart';
 import 'ox_memory_record.dart';
 import 'ox_dreaming_background.dart';
 
+export 'ox_memory_record.dart' show OxDreamingSource;
+
 /// 可独立回查的原始会话和轮次。对话分支共享同一份原始发言。
 typedef OxDreamingTurn = ({String session, String turn, String text});
 typedef OxDreamingChatSource = OxDreamingTurn? Function(OxMemoryRecord);
 
 enum OxDreamingPhase { ready, scanning, reviewing, finished }
 
-class OxDreamingSource {
-  const OxDreamingSource(this.id, this.layer, this.session, this.turn);
+typedef OxDreamingUpdate = ({String id, OxMemoryLayer layer, int version});
 
-  final String id;
-  final OxMemoryLayer layer;
-  final String session;
-  final String turn;
-
-  bool get fromChat => id.isEmpty && layer == OxMemoryLayer.l0;
-  OxMemoryRecord chatRecord(String owner) => OxMemoryRecord(
-    id: turn,
-    layer: layer,
-    content: '',
-    agentId: owner,
-    sourceSession: session,
-    sourceTurnId: turn,
-  );
-  List<String> toJson() => [id, layer.key, session, turn];
-
-  static OxDreamingSource decode(Object? value) {
-    if (value case [String id, String layer, String session, String turn]
-        when (id.isNotEmpty || layer == 'L0') &&
-            (layer == 'L0' || layer == 'L1') &&
-            session.isNotEmpty &&
-            turn.isNotEmpty) {
-      return OxDreamingSource(id, OxMemoryLayer.fromKey(layer), session, turn);
-    }
-    throw const FormatException('整理来源无效。');
-  }
-}
-
-/// 待核对和已确认记录共用来源列表。正文始终取自记忆原文。
+/// 待核对和已确认记录共用来源列表。审核者可修订存入记忆的正文。
 class OxDreamingSuggestion {
   const OxDreamingSuggestion(
     this.digest,
     this.sources, {
     this.confirmedAt,
     this.editedText,
+    this.update,
   });
 
   final String digest;
   final List<OxDreamingSource> sources;
   final String? confirmedAt;
   final String? editedText;
-  String get recordId => 'dreaming-$digest';
+  final OxDreamingUpdate? update;
+  String get recordId => update?.id ?? 'dreaming-$digest';
+
+  OxMemoryVersion? appliedVersionOf(OxMemoryRecord record) {
+    final applied = update;
+    if (applied == null || record.id != applied.id || !record.isLongTerm) {
+      return null;
+    }
+    final version = record.version == applied.version
+        ? record.currentVersion
+        : record.history
+              .where((item) => item.number == applied.version)
+              .singleOrNull;
+    return version?.dreaming == OxDreamingProvenance(digest, sources)
+        ? version
+        : null;
+  }
 
   bool canUndo(OxMemoryRecord? record) =>
+      update == null &&
       confirmedAt != null &&
       record != null &&
       record.id == recordId &&
@@ -89,10 +80,12 @@ class OxDreamingSuggestion {
     'sources': sources.map((s) => s.toJson()).toList(),
     if (confirmedAt != null) 'confirmedAt': confirmedAt,
     if (editedText != null) 'editedText': editedText,
+    if (update case final applied?)
+      'update': [applied.id, applied.layer.key, applied.version],
   };
 
   OxDreamingSuggestion withOtherSources(OxDreamingSuggestion? other) {
-    if (other == null) return this;
+    if (other == null || update != null || other.update != null) return this;
     final seen = {for (final source in sources) (source.session, source.turn)};
     return OxDreamingSuggestion(
       digest,
@@ -107,21 +100,29 @@ class OxDreamingSuggestion {
   }
 
   static OxDreamingSuggestion decode(Object? value) {
-    if (value case {'digest': String digest, 'sources': List raw}
-        when RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
-      final sources = raw.map(OxDreamingSource.decode).toList();
-      if (sources.map((s) => (s.session, s.turn)).toSet().length >= 3) {
-        final confirmed = (value as Map)['confirmedAt'];
-        final edit = value['editedText'];
-        if ((confirmed == null || confirmed is String) &&
-            (edit == null || edit is String)) {
-          return OxDreamingSuggestion(
-            digest,
-            sources,
-            confirmedAt: confirmed as String?,
-            editedText: edit as String?,
-          );
-        }
+    if (value is Map) {
+      final provenance = OxDreamingProvenance.decode(value)!;
+      final confirmed = value['confirmedAt'];
+      final edit = value['editedText'];
+      final update = switch (value['update']) {
+        null => null,
+        [String id, String layer, int version]
+            when id.isNotEmpty &&
+                (layer == 'L2' || layer == 'L3') &&
+                version > 1 &&
+                confirmed is String =>
+          (id: id, layer: OxMemoryLayer.fromKey(layer), version: version),
+        _ => throw const FormatException('整理更新的目标无效。'),
+      };
+      if ((confirmed == null || confirmed is String) &&
+          (edit == null || edit is String)) {
+        return OxDreamingSuggestion(
+          provenance.digest,
+          provenance.sources,
+          confirmedAt: confirmed as String?,
+          editedText: edit as String?,
+          update: update,
+        );
       }
     }
     throw const FormatException('整理建议格式不完整。');
@@ -256,18 +257,30 @@ class OxDreamingReview {
 
 String oxDreamingDigest(String text) => OxHarnessDigest.sha256Hex(text);
 
+/// 已有的长期正文和历史正文都已由记忆库保管。
+Set<String> oxDreamingSavedBodies(Iterable<OxMemoryRecord> records) => {
+  for (final row in records)
+    if (row.isLongTerm) ...[row.content, ...row.history.map((v) => v.content)],
+};
+
 /// 只处理可回查的确切原文。来源地址用于去重，正文中的否定、空格和标点均保留。
 class OxDreamingEvidence {
   OxDreamingEvidence(List<OxMemoryRecord> records, this.chatSource) {
     for (final r in records) {
       byKey[(r.id, r.layer)] = r;
-      if (r.layer != OxMemoryLayer.l0 ||
+      if (r.isLongTerm ||
           r.sourceSession.isEmpty ||
           r.sourceTurnId.isEmpty) {
         continue;
       }
       final key = (r.sourceSession, r.sourceTurnId);
-      if (!r.canRecall) unavailableTurns.add(key);
+      if (!r.canRecall) {
+        unavailableTurns.add(key);
+        if (chatSource?.call(r) case final original?) {
+          unavailableTurns.add((original.session, original.turn));
+        }
+      }
+      if (r.layer != OxMemoryLayer.l0) continue;
       if (turns.containsKey(key)) {
         turns[key] = null;
       } else {
@@ -281,37 +294,51 @@ class OxDreamingEvidence {
   final turns = <(String, String), String?>{};
   final unavailableTurns = <(String, String)>{};
 
-  OxDreamingTurn? sourceOf(OxMemoryRecord r) {
+  bool _matches((String, String) key, String text) =>
+      !unavailableTurns.contains(key) &&
+      (!turns.containsKey(key) || turns[key] == text);
+
+  OxDreamingTurn? sourceOf(OxMemoryRecord r, {bool fromChat = false}) {
     if (!r.canRecall || r.sourceSession.isEmpty || r.sourceTurnId.isEmpty) {
       return null;
     }
     if (r.layer != OxMemoryLayer.l0 && r.layer != OxMemoryLayer.l1) return null;
     final key = (r.sourceSession, r.sourceTurnId);
-    if (unavailableTurns.contains(key)) return null;
-    if (turns.containsKey(key) && turns[key] != r.content) return null;
+    if (!_matches(key, r.content)) return null;
     final chat = chatSource?.call(r);
-    if (chat != null) return chat.text == r.content ? chat : null;
-    if (turns[key] == r.content) {
+    if (chat != null) {
+      return chat.text == r.content && _matches((chat.session, chat.turn), chat.text)
+          ? chat
+          : null;
+    }
+    if (!fromChat && turns[key] == r.content) {
       return (session: key.$1, turn: key.$2, text: r.content);
     }
     return null;
+  }
+
+  OxDreamingTurn? sourceFor(OxDreamingSource ref, {required String owner}) {
+    final record = byKey[(ref.id, ref.layer)];
+    final actual = ref.fromChat
+        ? chatSource?.call(ref.chatRecord(owner))
+        : record == null
+        ? null
+        : sourceOf(record);
+    if (actual == null ||
+        actual.session != ref.session ||
+        actual.turn != ref.turn ||
+        !_matches((ref.session, ref.turn), actual.text)) {
+      return null;
+    }
+    return actual;
   }
 
   /// 确认时再次核对显示过的每个来源，保护被编辑、移走或重绑的原文。
   String? verifiedText(OxDreamingSuggestion suggestion, {String owner = ''}) {
     String? text;
     for (final ref in suggestion.sources) {
-      if (unavailableTurns.contains((ref.session, ref.turn))) return null;
-      final record = byKey[(ref.id, ref.layer)];
-      final actual = ref.fromChat
-          ? chatSource?.call(ref.chatRecord(owner))
-          : record == null
-          ? null
-          : sourceOf(record);
-      if (actual == null ||
-          actual.session != ref.session ||
-          actual.turn != ref.turn ||
-          (text != null && actual.text != text)) {
+      final actual = sourceFor(ref, owner: owner);
+      if (actual == null || (text != null && actual.text != text)) {
         return null;
       }
       text = actual.text;
@@ -325,28 +352,31 @@ class OxDreamingEvidence {
 /// 在扫描停顿点检查取消；重新打开时可从事实源安全重算尚未生成的候选。
 Future<List<OxDreamingSuggestion>?> oxFindDreamingSuggestions(
   List<OxMemoryRecord> records, {
+  required Iterable<OxMemoryRecord> conversationRecords,
   required OxDreamingChatSource? chatSource,
   required bool Function() active,
 }) async {
   final evidence = OxDreamingEvidence(records, chatSource);
   final groups = <String, Map<(String, String), OxDreamingSource>>{};
-  final alreadySaved = <String>{};
-  for (var i = 0; i < records.length; i++) {
+  final alreadySaved = oxDreamingSavedBodies(records);
+  for (final (i, record) in records.followedBy(conversationRecords).indexed) {
     if (i % 96 == 0) {
       await Future<void>.delayed(Duration.zero);
       if (!active()) return null;
     }
-    final record = records[i];
-    if (record.isLongTerm) {
-      alreadySaved.add(record.content);
-      continue;
-    }
-    final turn = evidence.sourceOf(record);
+    if (record.isLongTerm) continue;
+    final projected = i >= records.length;
+    final turn = evidence.sourceOf(record, fromChat: projected);
     if (turn == null || turn.text.trim().isEmpty) continue;
     final group = groups.putIfAbsent(turn.text, () => {});
     group.putIfAbsent(
       (turn.session, turn.turn),
-      () => OxDreamingSource(record.id, record.layer, turn.session, turn.turn),
+      () => OxDreamingSource(
+        projected ? '' : record.id,
+        record.layer,
+        turn.session,
+        turn.turn,
+      ),
     );
   }
   return [

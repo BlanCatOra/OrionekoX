@@ -66,6 +66,9 @@ abstract final class OxMemoryMarkdownCodec {
       if (record.javaSource != null) {
         output.writeln('- Java: ${jsonEncode(record.javaSource!.toJson())}');
       }
+      if (record.dreaming case final provenance?) {
+        output.writeln('- Dreaming: ${jsonEncode(provenance.toJson())}');
+      }
       if (record.history.isNotEmpty) {
         output.writeln(
           '- History: ${jsonEncode(record.history.map((v) => v.toJson()).toList())}',
@@ -167,6 +170,7 @@ abstract final class OxMemoryMarkdownCodec {
     OxMemorySection? section;
     List<OxMemoryVersion> history = const [];
     OxJavaMemorySource? javaSource;
+    OxDreamingProvenance? dreaming;
     var layer = OxMemoryLayer.l1;
     var recordAgent = agentId;
     var hasLayer = false;
@@ -185,6 +189,7 @@ abstract final class OxMemoryMarkdownCodec {
           section: section,
           history: history,
           javaSource: javaSource,
+          dreaming: dreaming,
         ),
       );
     }
@@ -231,6 +236,7 @@ abstract final class OxMemoryMarkdownCodec {
         section = null;
         history = const [];
         javaSource = null;
+        dreaming = null;
         layer = OxMemoryLayer.l1;
         recordAgent = agentId;
         hasLayer = false;
@@ -269,6 +275,10 @@ abstract final class OxMemoryMarkdownCodec {
         case 'Java':
           if (versioned) {
             javaSource = OxJavaMemorySource.decode(jsonDecode(rawValue));
+          }
+        case 'Dreaming':
+          if (versioned) {
+            dreaming = OxDreamingProvenance.decode(jsonDecode(rawValue));
           }
         case 'History':
           if (versioned) {

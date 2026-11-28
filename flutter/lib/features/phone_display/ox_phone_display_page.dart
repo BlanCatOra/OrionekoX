@@ -342,6 +342,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         () => _service.setOwner(
           session.id,
           OxPhoneDisplayOwner.agent,
+          controlEpoch: session.controlEpoch,
           agentId: agent.id,
         ),
       );
@@ -352,7 +353,11 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
 
   Future<void> _takeover(OxPhoneDisplaySession session) => _runAction(
     _DisplayAction.takeover,
-    () => _service.setOwner(session.id, OxPhoneDisplayOwner.user),
+    () => _service.setOwner(
+      session.id,
+      OxPhoneDisplayOwner.user,
+      controlEpoch: session.controlEpoch,
+    ),
   );
 
   Future<void> _stop(OxPhoneDisplaySession session) =>
@@ -534,8 +539,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
               ),
             ],
           ),
-          if ((agentOwns ? '返回聊天后，副屏会继续运行。' : restriction)
-              case final note?) ...[
+          if (restriction case final note?) ...[
             SizedBox(height: tokens.spacing.xs),
             Text(note, style: tokens.typography.bodyMuted),
           ],

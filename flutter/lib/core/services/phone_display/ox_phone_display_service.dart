@@ -148,11 +148,30 @@ class OxPhoneDisplayService {
   Future<OxPhoneDisplayStatus> setOwner(
     String sessionId,
     OxPhoneDisplayOwner owner, {
+    required int controlEpoch,
     String? agentId,
   }) => _readStatus('setOwner', {
-    ..._sessionArguments(sessionId, agentId),
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
     'owner': owner.name,
   });
+
+  void setPreviewRequestHandler(void Function()? onRequest) {
+    channel.setMethodCallHandler(
+      onRequest == null
+          ? null
+          : (call) async {
+              if (call.method == 'previewRequested') onRequest();
+            },
+    );
+  }
+
+  Future<bool> takePendingPreview() async {
+    try {
+      return await channel.invokeMethod<bool>('takePendingPreview') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   Future<Uint8List?> capture(
     String sessionId, {

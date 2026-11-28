@@ -195,7 +195,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     final phase = widget.runtime?.phase;
     if (phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) return;
     _conversationRevision++;
-    if (_tab == _MemoryViewTab.library) setState(() {});
+    if (_tab == _MemoryViewTab.library || _tab == _MemoryViewTab.dreaming) {
+      setState(() {});
+    }
   }
 
   void _resetRecall() {
@@ -283,7 +285,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   String _layerLabel(OxMemoryLayer layer) => '${layer.key} · ${layer.label}';
 
-  void _readConversationRecord(OxMemoryRecord record, String query) {
+  void _readConversationRecord(
+    OxMemoryRecord record,
+    String query, {
+    String? expectedSourceText,
+  }) {
     final runtime = widget.runtime;
     if (runtime == null) return;
     _rememberLibrary();
@@ -304,11 +310,15 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             return Text('此条来源已变化。', style: t.typography.bodyMuted);
           }
           final message = source.message;
+          final text = message.text.isEmpty ? message.rawMarkdown : message.text;
+          if (expectedSourceText != null && text != expectedSourceText) {
+            return Text('此条来源已变化。', style: t.typography.bodyMuted);
+          }
           final hasOriginals = record.layer == OxMemoryLayer.l1 && message.localOriginalCount > 0;
           final canJump = !source.archived && widget.onOpenChat != null &&
               record.agentId == widget.providers?.currentAgentId;
           return OxExcerptReader(
-            text: message.text.isEmpty ? message.rawMarkdown : message.text,
+            text: text,
             searchLabel: '查找正文',
             initialQuery: query,
             style: t.typography.body,
@@ -504,7 +514,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
                       providers: widget.providers!,
                       agent: _agentId,
                       libraryScoped: widget.libraryAgentId != null,
-                      chatSource: widget.dreamingChatSource,
+                      chatSource: widget.dreamingChatSource ?? widget.runtime?.dreamingChatSource,
+                      conversationRecords: widget.runtime?.memoryConversationRecords,
+                      onReadConversation: widget.runtime == null
+                          ? null
+                          : (record) => _readConversationRecord(
+                              record, '', expectedSourceText: record.content,
+                            ),
                       onOpenChat: _agentId == providers?.currentAgentId ? widget.onOpenChat : null,
                       onOpenSource: widget.onOpenSource,
                     ),

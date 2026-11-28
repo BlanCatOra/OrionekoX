@@ -39,6 +39,89 @@ enum OxMemorySection {
       values.where((section) => section.key == key).firstOrNull;
 }
 
+class OxDreamingSource {
+  const OxDreamingSource(this.id, this.layer, this.session, this.turn);
+
+  final String id;
+  final OxMemoryLayer layer;
+  final String session;
+  final String turn;
+
+  // 投影引用通过会话和消息回查。保存在记忆库里的来源使用记录标识。
+  bool get fromChat => id.isEmpty;
+
+  OxMemoryRecord chatRecord(String owner) => OxMemoryRecord(
+    id: turn,
+    layer: layer,
+    content: '',
+    agentId: owner,
+    sourceSession: session,
+    sourceTurnId: turn,
+  );
+
+  List<String> toJson() => [id, layer.key, session, turn];
+
+  static OxDreamingSource decode(Object? value) {
+    if (value case [String id, String layer, String session, String turn]
+        when (layer == 'L0' || layer == 'L1') &&
+            session.isNotEmpty &&
+            turn.isNotEmpty) {
+      return OxDreamingSource(id, OxMemoryLayer.fromKey(layer), session, turn);
+    }
+    throw const FormatException('整理来源无效。');
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is OxDreamingSource &&
+      (id, layer, session, turn) ==
+          (other.id, other.layer, other.session, other.turn);
+
+  @override
+  int get hashCode => Object.hash(id, layer, session, turn);
+}
+
+/// 附在已审核的记忆版本上。摘要对应原文，正文可以包含审核者的修订。
+class OxDreamingProvenance {
+  OxDreamingProvenance(this.digest, Iterable<OxDreamingSource> sources)
+    : sources = List.unmodifiable(sources);
+
+  final String digest;
+  final List<OxDreamingSource> sources;
+
+  Map<String, Object?> toJson() => {
+    'digest': digest,
+    'sources': sources.map((source) => source.toJson()).toList(),
+  };
+
+  static OxDreamingProvenance? decode(Object? value) {
+    if (value == null) return null;
+    if (value case {'digest': String digest, 'sources': List raw}
+        when RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+      final sources = raw.map(OxDreamingSource.decode).toList();
+      if (sources
+              .map((source) => (source.session, source.turn))
+              .toSet()
+              .length >=
+          3) {
+        return OxDreamingProvenance(digest, sources);
+      }
+    }
+    throw const FormatException('记忆的整理来源格式不完整。');
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OxDreamingProvenance &&
+          digest == other.digest &&
+          sources.length == other.sources.length &&
+          sources.indexed.every((entry) => entry.$2 == other.sources[entry.$1]);
+
+  @override
+  int get hashCode => Object.hash(digest, Object.hashAll(sources));
+}
+
 /// 编辑前保留的正文、来源与原更新时间。
 typedef OxMemoryVersion = ({
   int number,
@@ -46,6 +129,7 @@ typedef OxMemoryVersion = ({
   String sourceSession,
   String sourceTurnId,
   String updatedAt,
+  OxDreamingProvenance? dreaming,
 });
 
 extension OxMemoryVersionJson on OxMemoryVersion {
@@ -55,6 +139,7 @@ extension OxMemoryVersionJson on OxMemoryVersion {
     if (sourceSession.isNotEmpty) 'sourceSession': sourceSession,
     if (sourceTurnId.isNotEmpty) 'sourceTurnId': sourceTurnId,
     if (updatedAt.isNotEmpty) 'updatedAt': updatedAt,
+    if (dreaming != null) 'dreaming': dreaming!.toJson(),
   };
 }
 
@@ -126,6 +211,7 @@ class OxMemoryRecord {
     this.section,
     this.history = const [],
     this.javaSource,
+    this.dreaming,
   });
 
   /// 按更新时间排列。同一时刻的记录保留传入顺序，缺少时间的列在最后。
@@ -184,6 +270,16 @@ class OxMemoryRecord {
   final List<OxMemoryVersion> history;
 
   final OxJavaMemorySource? javaSource;
+  final OxDreamingProvenance? dreaming;
+
+  /// 当前来源仍是导入地址。已审核的整理版本使用本机原文地址。
+  bool get hasImportedSource {
+    if (javaSource == null) return false;
+    final primary = dreaming?.sources.firstOrNull;
+    return primary == null ||
+        primary.session != sourceSession ||
+        primary.turn != sourceTurnId;
+  }
 
   bool get sourceDeleted => javaSource?.sourceDeleted == true;
   bool get canRecall => !recallPaused && !sourceDeleted;
@@ -202,6 +298,7 @@ class OxMemoryRecord {
     sourceSession: sourceSession,
     sourceTurnId: sourceTurnId,
     updatedAt: updatedAt,
+    dreaming: dreaming,
   );
 
   OxMemoryRecord copyWith({
@@ -216,19 +313,28 @@ class OxMemoryRecord {
     OxMemorySection? section,
     List<OxMemoryVersion>? history,
     OxJavaMemorySource? javaSource,
+    OxDreamingProvenance? dreaming,
+    bool clearDreaming = false,
   }) {
+    final session = sourceSession ?? this.sourceSession;
+    final turn = sourceTurnId ?? this.sourceTurnId;
+    final keepsSource =
+        session == this.sourceSession && turn == this.sourceTurnId;
     return OxMemoryRecord(
       id: id ?? this.id,
       layer: layer ?? this.layer,
       content: content ?? this.content,
-      sourceSession: sourceSession ?? this.sourceSession,
-      sourceTurnId: sourceTurnId ?? this.sourceTurnId,
+      sourceSession: session,
+      sourceTurnId: turn,
       agentId: agentId ?? this.agentId,
       updatedAt: updatedAt ?? this.updatedAt,
       recallPaused: recallPaused ?? this.recallPaused,
       section: section ?? this.section,
       history: history == null ? this.history : List.unmodifiable(history),
       javaSource: javaSource ?? this.javaSource,
+      dreaming: clearDreaming
+          ? null
+          : dreaming ?? (keepsSource ? this.dreaming : null),
     );
   }
 
@@ -244,6 +350,7 @@ class OxMemoryRecord {
     if (section case final value?) 'section': value.key,
     if (history.isNotEmpty) 'history': history.map((v) => v.toJson()).toList(),
     if (javaSource != null) 'javaSource': javaSource!.toJson(),
+    if (dreaming != null) 'dreaming': dreaming!.toJson(),
   };
 
   static List<OxMemoryVersion> decodeHistory(Object? raw) {
@@ -274,6 +381,7 @@ class OxMemoryRecord {
         sourceSession: session,
         sourceTurnId: turn,
         updatedAt: updated,
+        dreaming: OxDreamingProvenance.decode(item['dreaming']),
       ));
       last = number;
     }
@@ -293,6 +401,7 @@ class OxMemoryRecord {
       section: OxMemorySection.read(json['section']),
       history: decodeHistory(json['history']),
       javaSource: OxJavaMemorySource.decode(json['javaSource']),
+      dreaming: OxDreamingProvenance.decode(json['dreaming']),
     );
   }
 }

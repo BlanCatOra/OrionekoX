@@ -371,6 +371,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveTutorialLink(intent)
+        secondaryDisplay?.receivePreviewIntent(intent)
         systemAssistant.receive(intent)
         if (intent.action == OxIncomingShares.OPEN) incomingShares?.invokeMethod("available", null)
         OxWorkflowJob.receive(applicationContext, intent)

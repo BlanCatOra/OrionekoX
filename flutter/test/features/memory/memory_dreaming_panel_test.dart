@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 void main() {
@@ -181,6 +185,183 @@ void main() {
     expect(saved.editedText, '每天散步半小时');
     expect(saved.sources.map((s) => s.turn), draft.sources.map((s) => s.turn));
     expect(store.recordsOf('ox').where((r) => r.isLongTerm), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('小屏审核可回查原文，陈旧目标需重新核对后才写入新版本', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 700);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final store = providers.memoryStore;
+    const target = OxMemoryRecord(
+      agentId: 'ox',
+      id: 'schedule',
+      layer: OxMemoryLayer.l2,
+      content: '旧版开放时间',
+    );
+    store.saveNote(target);
+    for (var i = 0; i < 3; i++) {
+      store.appendL0(
+        agentId: 'ox',
+        turnId: 'notice-$i',
+        sourceSession: 'log-$i',
+        content: '最新开放时间安排',
+      );
+    }
+    OxMemoryRecord? openedSource;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: MemoryWorkbenchPage(
+            providers: providers,
+            onOpenSource: (row) => openedSource = row,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String text) async {
+      final target = find.text(text).last;
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('整理');
+    await tap('开始整理');
+    await tap('更新已有记忆');
+    await tap('旧版开放时间');
+    expect(find.text('当前正文 · L2 · 第 1 版'), findsOneWidget);
+    expect(find.text('拟采用的正文'), findsOneWidget);
+    await tap('核对 3 个整理来源');
+    await tap('L0 · log-1 · notice-1');
+    expect(openedSource?.sourceTurnId, 'notice-1');
+    expect(
+      store.recordsOf('ox').singleWhere((row) => row.isLongTerm).version,
+      1,
+    );
+
+    await tap('更新已有记忆');
+    await tap('旧版开放时间');
+    store.saveNote(target.copyWith(content: '另一窗口已核对的时间'), replacing: target);
+    await tap('确认更新为新版本');
+    expect(find.text('原记忆已更改或删除。请重新打开记忆。'), findsOneWidget);
+    expect(store.dreamingReview('ox').pending, hasLength(1));
+    await tester.tap(find.bySemanticsLabel('关闭面板'));
+    await tester.pumpAndSettle();
+
+    await tap('更新已有记忆');
+    await tap('另一窗口已核对的时间');
+    expect(find.text('当前正文 · L2 · 第 2 版'), findsOneWidget);
+    await tap('确认更新为新版本');
+    final saved = store.recordsOf('ox').singleWhere((row) => row.isLongTerm);
+    expect(saved.content, '最新开放时间安排');
+    expect(saved.version, 3);
+    expect(saved.history.last.content, '另一窗口已核对的时间');
+    expect(store.dreamingReview('ox').pending, isEmpty);
+    await tap('查看版本');
+    expect(find.text('记忆版本'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('用普通聊天和压缩归档的三处原文更新同一条记忆', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('ox-dreaming-chats-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${root.path}/state.json');
+    const original = '下一次在星期五核对目录。';
+    disk.saveSync({
+      'activeChatSessionId': 'archive',
+      'chatSessions': [
+        for (final id in ['archive', 'first', 'second'])
+          OxChatSessionMeta(id: id, agentId: 'ox', title: id, updatedAt: '').toJson(),
+      ],
+      'chatMessages': {
+        for (final id in ['archive', 'first', 'second'])
+          id: [
+            OxChatMessage(id: 'notice', isUser: true, text: original).toJson(),
+            if (id == 'archive') ...[
+              OxChatMessage(id: 'open', isUser: false, text: '先检查登记项').toJson(),
+              OxChatMessage(id: 'close', isUser: true, text: '再结束整理').toJson(),
+            ],
+          ],
+      },
+    });
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    final runtime = OxChatRuntimeController(persistence: disk, seedInitialDemo: false);
+    addTearDown(runtime.dispose);
+    runtime.switchSession('archive');
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    expect(runtime.messagesOf('archive').where((row) => row.id == 'notice'), isEmpty);
+    final store = providers.memoryStore;
+    store.saveNote(const OxMemoryRecord(
+      id: 'schedule',
+      layer: OxMemoryLayer.l2,
+      agentId: 'ox',
+      content: '旧的目录核对时间。',
+    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: MemoryWorkbenchPage(providers: providers, runtime: runtime),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final control = find.text(label).last;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+    Future<void> close() async {
+      await tester.tap(find.bySemanticsLabel('关闭面板').last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('整理');
+    await tap('开始整理');
+    expect(find.text(original), findsOneWidget);
+    final item = store.dreamingReview('ox').pending.single;
+    expect(item.sources.map((ref) => (ref.session, ref.turn)).toSet(), {
+      ('archive', 'notice'), ('first', 'notice'), ('second', 'notice'),
+    });
+    expect(item.sources.every((ref) => ref.fromChat), isTrue);
+    await tap('查看 3 个来源');
+    final first = item.sources.indexWhere((ref) => ref.session == 'first');
+    await tap('来源 ${first + 1} · 对话');
+    expect(find.text('对话原文'), findsOneWidget);
+    expect(find.text('first'), findsOneWidget);
+    await close();
+    await tap('收起来源');
+
+    await tap('更新已有记忆');
+    await tap('旧的目录核对时间。');
+    await tap('核对 3 个整理来源');
+    await tap('L0 · archive · notice');
+    expect(find.text('对话原文'), findsOneWidget);
+    expect(find.text('压缩前原文'), findsOneWidget);
+    await close();
+    await tap('更新已有记忆');
+    await tap('旧的目录核对时间。');
+    await tap('确认更新为新版本');
+    final saved = store.recordsOf('ox').single;
+    expect(saved.id, 'schedule');
+    expect(saved.content, original);
+    expect(saved.version, 2);
+    expect(saved.history.single.content, '旧的目录核对时间。');
+    expect(saved.dreaming?.sources, item.sources);
     expect(tester.takeException(), isNull);
   });
 }

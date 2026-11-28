@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -179,6 +180,121 @@ void main() {
     ];
     expect(await step(next), isFalse);
     expect(memory.recordsOf('a'), isEmpty);
+  });
+
+  test('后台编辑草稿采用核对后的本机来源，恢复导入版本时取回旧来源', () async {
+    final epoch = enable('a');
+    final data = snapshot(epoch, 50);
+    final legacySource = OxJavaMemorySource('archive', 'core.md', {
+      'id': 'plant',
+      'version': 4,
+    });
+    final opened = OxMemoryRecord(
+      id: 'plant',
+      agentId: 'a',
+      layer: OxMemoryLayer.l3,
+      content: '旧版浇水说明',
+      updatedAt: '2024-01-01',
+      sourceSession: 's_legacy',
+      sourceTurnId: 'legacy-turn',
+      javaSource: legacySource,
+    );
+    memory.saveNote(opened);
+    memory.saveNote(
+      OxMemoryRecord(
+        id: 'deleted',
+        agentId: 'a',
+        layer: OxMemoryLayer.l2,
+        content: '来源已移除的导入记录',
+        javaSource: OxJavaMemorySource('archive', 'memory.md', {
+          'id': 'deleted',
+          'source_deleted': true,
+        }),
+      ),
+    );
+    for (var i = 0; i < 6; i++) {
+      expect(await step(data), isTrue);
+    }
+    final gathered = memory.dreamingReview('a');
+    final suggestion = gathered.background.drafts.single;
+    const edited = '人工核对后的浇水说明';
+    memory.editBackgroundDraft('a', gathered, suggestion.digest, edited);
+    final review = memory.dreamingReview('a');
+    final chat = OxDreamingChatSnapshot(data, 'a', epoch);
+    OxDreamingTurn? source(OxMemoryRecord row) =>
+        chat.raw[OxDreamingInput.keyOf(row.sourceSession, row.sourceTurnId)];
+    final preview = memory.previewDreamingUpdate(
+      'a',
+      review,
+      suggestion.digest,
+      background: true,
+      chatSource: source,
+    );
+    expect(preview.original, '相同原文需要四处来源');
+    expect(preview.body, edited);
+    expect(preview.targets.single.id, opened.id);
+
+    final result = memory.decideDreaming(
+      'a',
+      review,
+      suggestion.digest,
+      accept: true,
+      background: true,
+      chatSource: source,
+      replacing: preview.targets.single,
+    )!;
+    final updated = result.saved;
+    expect(result.movedToLongTerm, isEmpty);
+    expect(updated.layer, OxMemoryLayer.l3);
+    expect(updated.version, 5);
+    expect(updated.content, edited);
+    expect(updated.history.single, opened.currentVersion);
+    expect(updated.dreaming?.digest, oxDreamingDigest(preview.original));
+    expect(updated.dreaming?.sources, suggestion.sources);
+    expect(updated.javaSource?.sameSource(legacySource), isTrue);
+    expect(updated.hasImportedSource, isFalse);
+    expect(
+      OxCoreMemory.select('a', [
+        updated,
+      ], sourceAvailable: (r) => source(r) != null).entries,
+      [edited],
+    );
+    expect(OxCoreMemory.select('a', [updated]).entries, isEmpty);
+    final mismatchedAlias = OxMemoryRecord.fromJson({
+      ...updated.toJson(),
+      'sourceSession': opened.sourceSession,
+      'sourceTurnId': opened.sourceTurnId,
+    });
+    expect(
+      OxCoreMemory.select('a', [
+        mismatchedAlias,
+      ], sourceAvailable: (_) => true).entries,
+      isEmpty,
+    );
+    final raw = memory.appendL0(
+      agentId: 'a',
+      turnId: updated.sourceTurnId,
+      sourceSession: updated.sourceSession,
+      content: preview.original,
+    );
+    expect(memory.sourceOf('a', updated)?.id, raw.id);
+
+    memory.restoreVersion(updated, 4);
+    final restored = memory
+        .recordsForLink('a', id: opened.id, layer: 'L3')
+        .single;
+    expect(restored.version, 6);
+    expect(restored.sourceSession, opened.sourceSession);
+    expect(restored.sourceTurnId, opened.sourceTurnId);
+    expect(restored.hasImportedSource, isTrue);
+    expect(restored.history.last.dreaming, updated.dreaming);
+    expect(memory.sourceOf('a', restored), isNull);
+    expect(
+      OxCoreMemory.select('a', [
+        restored,
+      ], sourceAvailable: (_) => true).entries,
+      isEmpty,
+    );
   });
 
   test('真实 HTTP 终帧登记原始提问，重生成、截断、取消和关闭期间的消息不占名额', () async {

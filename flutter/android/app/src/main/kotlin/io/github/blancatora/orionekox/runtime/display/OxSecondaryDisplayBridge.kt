@@ -36,6 +36,7 @@ internal class OxSecondaryDisplayBridge(
     // 接管和停止独立于输入队列，正在运行的手势也会重新检查授权。
     private val controls = Executors.newSingleThreadExecutor()
     private val unsupported = secondaryDisplayUnsupported(context)
+    private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
         .processNameSuffix("secondary_display").daemon(false).version(1)
@@ -45,6 +46,7 @@ internal class OxSecondaryDisplayBridge(
     private var observing = false
     private var closed = false
     private var starting: String? = null
+    private var pendingPreview: String? = null
     @Volatile private var active: Session? = null
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
@@ -69,9 +71,32 @@ internal class OxSecondaryDisplayBridge(
             active?.let { retire(it) }
         }
     }
+    private val noticeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val session = active ?: return
+            if (intent == null || intent.getStringExtra(OxSecondaryDisplayNotice.SESSION) != session.id) return
+            val epoch = intent.getLongExtra(OxSecondaryDisplayNotice.EPOCH, -1)
+            when (intent.action) {
+                OxSecondaryDisplayNotice.STOP -> retire(session)
+                OxSecondaryDisplayNotice.TAKE_OVER -> {
+                    val control = session.control
+                    if (control.agentId != null && epoch == control.epoch) changeOwner(session, null)
+                }
+            }
+        }
+    }
 
     init {
+        notice.clear()
         channel.setMethodCallHandler(this)
+    }
+
+    fun receivePreviewIntent(intent: Intent) {
+        if (intent.action != OxSecondaryDisplayNotice.OPEN) return
+        val session = active ?: return
+        if (intent.getStringExtra(OxSecondaryDisplayNotice.SESSION) != session.id) return
+        pendingPreview = session.id
+        channel.invokeMethod("previewRequested", null)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -84,6 +109,11 @@ internal class OxSecondaryDisplayBridge(
                 "setOwner" -> setOwner(call, result)
                 "capture", "tap", "swipe", "pressBack" -> useSession(call, result)
                 "stop" -> stop(call, result)
+                "takePendingPreview" -> {
+                    val requested = pendingPreview
+                    pendingPreview = null
+                    result.success(requested != null && active?.id == requested && hasPermission())
+                }
                 else -> result.notImplemented()
             }
         } catch (error: Exception) {
@@ -98,6 +128,7 @@ internal class OxSecondaryDisplayBridge(
         Shizuku.addBinderDeadListener(binderDead, main)
         Shizuku.addRequestPermissionResultListener(permissionResult, main)
         context.registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
+        context.registerReceiver(noticeReceiver, OxSecondaryDisplayNotice.actionFilter(), Context.RECEIVER_NOT_EXPORTED)
     }
 
     private fun hasPermission() = runCatching {
@@ -328,8 +359,16 @@ internal class OxSecondaryDisplayBridge(
         if ((owner != "user" && owner != "agent") || (owner == "agent") != (actor != null)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏控制权参数无效。")
         }
+        if (call.argument<Number>("controlEpoch")?.toLong() != session.control.epoch) {
+            throw ownerChanged()
+        }
+        changeOwner(session, actor, result)
+    }
+
+    private fun changeOwner(session: Session, actor: String?, result: MethodChannel.Result? = null) {
         val changed = OxSecondaryDisplayControl(actor, session.control.epoch + 1)
         session.control = changed
+        if (actor == null) notice.clear()
         controls.execute {
             val applied = runCatching {
                 if (active !== session || !hasPermission()) throw expired()
@@ -338,10 +377,13 @@ internal class OxSecondaryDisplayBridge(
             main.post {
                 val error = applied.exceptionOrNull()
                 if (error != null && active === session) retire(session)
-                if (error != null || active !== session) {
-                    sendError(result, error ?: expired())
-                } else {
-                    result.success(snapshot())
+                when {
+                    error != null || active !== session -> result?.let { sendError(it, error ?: expired()) }
+                    session.control != changed -> result?.let { sendError(it, ownerChanged()) }
+                    else -> {
+                        if (actor != null) notice.show(session.id, changed.epoch, session.label)
+                        result?.success(snapshot())
+                    }
                 }
             }
         }
@@ -429,8 +471,14 @@ internal class OxSecondaryDisplayBridge(
 
     private fun expired() = OxSecondaryDisplayFailure(OxSecondaryDisplayError.SESSION_EXPIRED, "副屏会话已结束。")
 
+    private fun ownerChanged() = OxSecondaryDisplayFailure(OxSecondaryDisplayError.OWNER_CHANGED, "副屏控制权已变更，请确认当前状态。")
+
     private fun retire(session: Session, result: MethodChannel.Result? = null) {
-        if (active === session) active = null
+        if (active === session) {
+            active = null
+            pendingPreview = null
+            notice.clear()
+        }
         controls.execute {
             val stopped = runCatching { session.service.stop(session.id) }
             if (result != null) main.post {
@@ -458,6 +506,7 @@ internal class OxSecondaryDisplayBridge(
             Shizuku.removeBinderDeadListener(binderDead)
             Shizuku.removeRequestPermissionResultListener(permissionResult)
             context.unregisterReceiver(screenOff)
+            context.unregisterReceiver(noticeReceiver)
         }
         disconnect()
         controls.shutdown()

@@ -13,6 +13,7 @@ import 'core/design_tokens/ox_theme_scope.dart';
 import 'core/design_tokens/ox_themes.dart';
 import 'core/services/ox_persistence_service.dart';
 import 'core/services/memory/ox_dreaming_scheduler.dart';
+import 'core/services/phone_display/ox_phone_display_service.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
 import 'core/services/settings/ox_system_assistant.dart';
 import 'core/widgets/ox_motion.dart';
@@ -23,6 +24,7 @@ import 'features/chat/chat_runtime_state.dart';
 import 'features/integrations/workflow_runtime.dart';
 import 'core/services/workflows/ox_workflow_store.dart';
 import 'features/onboarding/first_setup_page.dart';
+import 'features/phone_display/ox_phone_display_page.dart';
 import 'features/settings/tutorial_page.dart';
 
 @pragma('vm:entry-point')
@@ -100,6 +102,7 @@ class OxApp extends StatefulWidget {
 
 class _OxAppState extends State<OxApp> {
   static const _tutorialLinks = MethodChannel('orionekox/tutorial_link');
+  static const _phoneDisplay = OxPhoneDisplayService();
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _shellKey = GlobalKey<OxShellState>();
   late final OxRouter _router;
@@ -108,8 +111,9 @@ class _OxAppState extends State<OxApp> {
   late final bool _ownsRouter;
   late final bool _ownsProviders;
   bool _tutorialLinkOpen = false;
+  bool _phoneDisplayOpen = false;
 
-  bool get _handlesTutorialLinks =>
+  bool get _handlesAndroidLinks =>
       OxApp.startMode != 'variants' && OxSystemAssistant.isAndroid;
 
   @override
@@ -131,13 +135,17 @@ class _OxAppState extends State<OxApp> {
     }
     unawaited(OxDreamingScheduler.restore(_providers.memoryStore));
     _applyStartupRoot();
-    if (_handlesTutorialLinks) {
+    if (_handlesAndroidLinks) {
       _tutorialLinks.setMethodCallHandler((call) async {
         if (call.method == 'available') unawaited(_openPendingTutorial());
       });
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => unawaited(_openPendingTutorial()),
+      _phoneDisplay.setPreviewRequestHandler(
+        () => unawaited(_openPendingPhoneDisplay()),
       );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_openPendingTutorial());
+        unawaited(_openPendingPhoneDisplay());
+      });
     }
     // 启动清理上次运行遗留的附件暂存副本。失败不阻断启动。
     unawaited(_providers.cleanHarnessStaging());
@@ -161,6 +169,29 @@ class _OxAppState extends State<OxApp> {
       );
     } finally {
       _tutorialLinkOpen = false;
+    }
+  }
+
+  Future<void> _openPendingPhoneDisplay() async {
+    final navigator = _navigatorKey.currentState;
+    if (!mounted || navigator == null) return;
+    if (!await _phoneDisplay.takePendingPreview() ||
+        !mounted ||
+        !navigator.mounted ||
+        _phoneDisplayOpen ||
+        (!navigator.canPop() &&
+            _router.activeSubEntry?.subRoute == OxSubRouteId.phoneDisplay)) {
+      return;
+    }
+    _phoneDisplayOpen = true;
+    try {
+      await navigator.push(
+        OxSwipeBackRoute<void>(
+          builder: (_) => OxPhoneDisplayPage(providers: _providers),
+        ),
+      );
+    } finally {
+      _phoneDisplayOpen = false;
     }
   }
 
@@ -196,7 +227,10 @@ class _OxAppState extends State<OxApp> {
 
   @override
   void dispose() {
-    if (_handlesTutorialLinks) _tutorialLinks.setMethodCallHandler(null);
+    if (_handlesAndroidLinks) {
+      _tutorialLinks.setMethodCallHandler(null);
+      _phoneDisplay.setPreviewRequestHandler(null);
+    }
     if (_ownsRouter) {
       _router.dispose();
     }

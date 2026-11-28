@@ -1235,28 +1235,43 @@ class OxHarnessTransport {
             followRedirects: false,
             onConnection: (current) => _checkReplayConnection(binding, current),
           );
-          if (resumed.statusCode != 200 ||
-              resumed.headers.value('x-ox-turn-id') != replayId) {
-            throw OxHarnessException(
-              resumed.statusCode == 404 || resumed.statusCode == 409
+          final status = resumed.statusCode;
+          if (status == HttpStatus.ok &&
+              resumed.headers.value('x-ox-turn-id') == replayId) {
+            response = resumed;
+            reconnecting = false;
+            onReconnectingChanged?.call(false);
+          } else {
+            final failure = OxHarnessException(
+              status == HttpStatus.notFound || status == HttpStatus.conflict
                   ? '远端轮次或早期事件已过期，无法续接。'
-                  : '无法续接原远端轮次（HTTP ${resumed.statusCode}）。',
+                  : '无法续接原远端轮次（HTTP $status）。',
             );
+            switch (status) {
+              case HttpStatus.requestTimeout ||
+                    HttpStatus.badGateway ||
+                    HttpStatus.serviceUnavailable ||
+                    HttpStatus.gatewayTimeout:
+                await resumed.listen(null).cancel();
+                connectionError = failure;
+              default:
+                throw failure;
+            }
           }
-          response = resumed;
-          reconnecting = false;
-          onReconnectingChanged?.call(false);
         }
-        await _readStream(
-          response,
-          readTimeout,
-          call: call,
-          onChunk: (chunk) {
-            stream.addBytes(chunk);
-            return !stream.isFinished;
-          },
-        );
-        if (stream.isFinished || replayId == null) return;
+        if (response != null) {
+          connectionError = null;
+          await _readStream(
+            response,
+            readTimeout,
+            call: call,
+            onChunk: (chunk) {
+              stream.addBytes(chunk);
+              return !stream.isFinished;
+            },
+          );
+          if (stream.isFinished || replayId == null) return;
+        }
       } on IOException catch (error) {
         connectionError = error;
       } on TimeoutException catch (error) {

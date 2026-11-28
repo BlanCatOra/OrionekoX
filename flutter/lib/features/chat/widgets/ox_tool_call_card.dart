@@ -7,7 +7,9 @@ import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_dialog.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 /// 将原始工具名映射为直观的中文语义名称与专属图标。
@@ -322,20 +324,6 @@ class OxToolCallCard extends StatelessWidget {
   final VoidCallback? onOpenTerminal;
   final VoidCallback? onOpenToolChain;
 
-  static String _prettyPayload(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '';
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      try {
-        return const JsonEncoder.withIndent('  ').convert(jsonDecode(trimmed));
-      } on FormatException {
-        return trimmed;
-      }
-    }
-    return trimmed;
-  }
-
   @override
   Widget build(BuildContext context) {
     final steps = message.toolChain;
@@ -451,6 +439,7 @@ class OxToolCallCard extends StatelessWidget {
         steps.any(
           (step) => OxToolPresentation.canInspectTerminal(message, step),
         );
+    final occurrences = <(String, String), int>{};
 
     final surface = AnimatedContainer(
       duration: motion.scale(OxMotionSpec.microDuration),
@@ -614,9 +603,20 @@ class OxToolCallCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final (index, step) in steps.indexed)
-                          KeyedSubtree(
-                            key: ValueKey((step.id, index)),
+                        ...steps.indexed.map((entry) {
+                          final (index, step) = entry;
+                          // 流式组装可能补发后端调用标识，本地记录 ID 保持稳定。
+                          final identity = (
+                            step.id,
+                            step.id.isEmpty ? step.callId : '',
+                          );
+                          final occurrence = occurrences.update(
+                            identity,
+                            (count) => count + 1,
+                            ifAbsent: () => 0,
+                          );
+                          return KeyedSubtree(
+                            key: ValueKey((message.id, identity, occurrence)),
                             child: _buildStep(
                               context,
                               step,
@@ -624,7 +624,8 @@ class OxToolCallCard extends StatelessWidget {
                               showConnector: index < steps.length - 1,
                               awaitingApproval: pendingTool?.id == step.id,
                             ),
-                          ),
+                          );
+                        }),
                         if (onOpenToolChain != null)
                           Align(
                             alignment: AlignmentDirectional.centerEnd,
@@ -686,8 +687,8 @@ class OxToolCallCard extends StatelessWidget {
     final tone = awaitingApproval
         ? c.statusWarning
         : oxToolOutcomeColor(outcome, c);
-    final args = _prettyPayload(step.argsSummary);
-    final output = awaitingApproval ? '' : _prettyPayload(step.outputSummary);
+    final args = step.argsSummary;
+    final output = awaitingApproval ? '' : step.outputSummary;
     final status = awaitingApproval ? '等待审批' : outcome.label;
     final showName = presentation.showIdentifier(step.toolName);
 
@@ -771,14 +772,14 @@ class OxToolCallCard extends StatelessWidget {
                         ],
                       ),
                     OxCollapsible(
-                      expanded: args.isNotEmpty,
+                      expanded: args.trim().isNotEmpty,
                       child: Padding(
                         padding: EdgeInsets.only(top: sp.xs),
                         child: _PayloadWell(label: '输入参数', content: args),
                       ),
                     ),
                     OxCollapsible(
-                      expanded: output.isNotEmpty,
+                      expanded: output.trim().isNotEmpty,
                       child: Padding(
                         padding: EdgeInsets.only(top: sp.xs),
                         child: _PayloadWell(
@@ -819,8 +820,45 @@ class _PayloadWell extends StatefulWidget {
 }
 
 class _PayloadWellState extends State<_PayloadWell> {
-  static const _previewLines = 6;
-  bool _expanded = false;
+  static const _previewLines = 3;
+  static const _previewCharacters = 320;
+  GlobalKey<_PayloadReaderState>? _reader;
+
+  @override
+  void didUpdateWidget(_PayloadWell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final reader = _reader;
+    if (reader == null || oldWidget.content == widget.content) return;
+    // 阅读面板在独立的路由中，工具卡完成本帧构建后再交付新内容。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_reader, reader)) {
+        reader.currentState?.updateContent(widget.content);
+      }
+    });
+  }
+
+  Future<void> _read() async {
+    if (_reader != null) return;
+    final reader = GlobalKey<_PayloadReaderState>();
+    final motion = OxMotionScope.of(context);
+    OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+    _reader = reader;
+    try {
+      await OxSheet.show<void>(
+        context,
+        trigger: context,
+        title: '查看${widget.label}',
+        bodyHandlesScroll: true,
+        child: _PayloadReader(
+          key: reader,
+          label: widget.label,
+          initialContent: widget.content,
+        ),
+      );
+    } finally {
+      _reader = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -829,15 +867,16 @@ class _PayloadWellState extends State<_PayloadWell> {
     final sp = t.spacing;
     final highContrast = MediaQuery.highContrastOf(context);
     final secondaryInk = highContrast ? c.contentPrimary : c.contentSecondary;
-    final style = t.typography.mono.copyWith(
-      height: 1.45,
-      color: c.contentPrimary,
-    );
-    final lineCount = '\n'.allMatches(widget.content).length + 1;
+    final motion = OxMotionScope.of(context);
+    final content = widget.content.trim();
+    final excerpt = content.characters.take(_previewCharacters).toString();
 
-    return Container(
-      padding: EdgeInsetsDirectional.fromSTEB(sp.sm, 0, sp.xs, sp.sm),
-      decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      label: '查看完整${widget.label}',
+      onTap: _read,
+      excludeSemantics: true,
+      child: Material(
         color: widget.isError
             ? Color.alphaBlend(
                 c.statusError.withValues(alpha: 0.05),
@@ -845,101 +884,153 @@ class _PayloadWellState extends State<_PayloadWell> {
               )
             : c.surfaceSubtle,
         borderRadius: t.radius.chipBorderRadius,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.label,
-                  style: t.typography.label.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: widget.isError && !highContrast
-                        ? c.statusError
-                        : secondaryInk,
-                  ),
-                ),
-              ),
-              SizedBox.square(
-                dimension: t.components.buttonMinHeight,
-                child: OxCopyFeedbackButton.clipboard(
-                  textToCopy: widget.content,
-                  semanticLabel: '复制${widget.label}',
-                  copiedLabel: '已复制',
-                  badgeBackgroundColor: c.contentPrimary,
-                  badgeTextColor: c.surface,
-                  idleIcon: Icon(
-                    Icons.content_copy_rounded,
-                    size: t.components.iconSm,
-                    color: secondaryInk,
-                  ),
-                  copiedIcon: Icon(
-                    Icons.check_rounded,
-                    size: t.components.iconSm,
-                    color: c.statusSuccess,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final canExpand =
-                  lineCount > _previewLines ||
-                  _overflows(context, style, constraints.maxWidth);
-              final showFull = _expanded && canExpand;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  OxAnimatedSize(
-                    duration: OxMotionSpec.expandCollapseDuration,
-                    curve: OxMotionSpec.expandCollapseCurve,
-                    alignment: AlignmentDirectional.topStart,
-                    child: showFull
-                        ? SelectableText(widget.content, style: style)
-                        : Text(
-                            widget.content,
-                            maxLines: _previewLines,
-                            overflow: TextOverflow.ellipsis,
-                            style: style,
-                          ),
-                  ),
-                  if (canExpand)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: OxButton(
-                        label: showFull
-                            ? '收起内容'
-                            : lineCount > _previewLines
-                            ? '展开全部（共 $lineCount 行）'
-                            : '展开全部',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () => setState(() => _expanded = !_expanded),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _read,
+          splashFactory: motion.isReduced ? NoSplash.splashFactory : null,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: sp.sm, vertical: sp.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        style: t.typography.label.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: widget.isError && !highContrast
+                              ? c.statusError
+                              : secondaryInk,
+                        ),
                       ),
                     ),
-                ],
-              );
-            },
+                    SizedBox(width: sp.xs),
+                    Icon(
+                      Icons.open_in_full_rounded,
+                      size: t.components.iconSm,
+                      color: secondaryInk,
+                    ),
+                  ],
+                ),
+                SizedBox(height: sp.xxs),
+                Text(
+                  excerpt.length < content.length ? '$excerpt…' : excerpt,
+                  style: t.typography.mono.copyWith(
+                    height: 1.4,
+                    color: c.contentPrimary,
+                  ),
+                  maxLines: _previewLines,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
 
-  bool _overflows(BuildContext context, TextStyle style, double width) {
-    final painter = TextPainter(
-      text: TextSpan(text: widget.content, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-      maxLines: _previewLines,
-      ellipsis: '…',
-    )..layout(maxWidth: width);
-    final result = painter.didExceedMaxLines;
-    painter.dispose();
-    return result;
+class _PayloadReader extends StatefulWidget {
+  const _PayloadReader({
+    super.key,
+    required this.label,
+    required this.initialContent,
+  });
+
+  final String label;
+  final String initialContent;
+
+  @override
+  State<_PayloadReader> createState() => _PayloadReaderState();
+}
+
+class _PayloadReaderState extends State<_PayloadReader> {
+  late String _raw = widget.initialContent;
+  late String _text = _formatForReading(_raw);
+
+  void updateContent(String raw) {
+    if (raw == _raw || raw.trim().isEmpty) return;
+    setState(() {
+      _raw = raw;
+      _text = _formatForReading(raw);
+    });
+  }
+
+  static String _formatForReading(String raw) {
+    if (raw.length > OxTextPassage.pageLength) return raw;
+    final trimmed = raw.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return const JsonEncoder.withIndent('  ').convert(jsonDecode(trimmed));
+      } on FormatException {
+        return raw;
+      }
+    }
+    return raw;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+    final ink = MediaQuery.highContrastOf(context)
+        ? c.contentPrimary
+        : c.contentSecondary;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: c.surfaceSubtle,
+              borderRadius: t.radius.controlBorderRadius,
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(sp.sm),
+              child: OxExcerptReader(
+                text: _text,
+                style: t.typography.mono.copyWith(
+                  height: 1.5,
+                  color: c.contentPrimary,
+                ),
+                searchLabel: '查找${widget.label}',
+              ),
+            ),
+          ),
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: SizedBox.square(
+            dimension: t.components.buttonMinHeight,
+            child: Tooltip(
+              message: '复制原文',
+              excludeFromSemantics: true,
+              child: OxCopyFeedbackButton.clipboard(
+                textToCopy: _raw,
+                semanticLabel: '复制原文',
+                badgeBackgroundColor: c.contentPrimary,
+                badgeTextColor: c.surface,
+                idleIcon: Icon(
+                  Icons.content_copy_rounded,
+                  size: t.components.iconSm,
+                  color: ink,
+                ),
+                copiedIcon: Icon(
+                  Icons.check_rounded,
+                  size: t.components.iconSm,
+                  color: c.statusSuccess,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

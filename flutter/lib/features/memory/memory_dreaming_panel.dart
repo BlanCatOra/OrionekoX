@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'memory_background_panel.dart';
+import 'memory_diff_page.dart';
+import 'memory_dreaming_revision_sheet.dart';
 
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -14,6 +16,8 @@ class MemoryDreamingPanel extends StatefulWidget {
     required this.agent,
     this.libraryScoped = false,
     this.chatSource,
+    this.conversationRecords,
+    this.onReadConversation,
     this.onOpenSource,
     this.onOpenChat,
   });
@@ -21,6 +25,8 @@ class MemoryDreamingPanel extends StatefulWidget {
   final String agent;
   final bool libraryScoped;
   final OxDreamingChatSource Function(String agent, {String? epoch})? chatSource;
+  final Iterable<OxMemoryRecord> Function(String agent)? conversationRecords;
+  final ValueChanged<OxMemoryRecord>? onReadConversation;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final void Function(String agent, String session, String turn)? onOpenChat;
 
@@ -36,6 +42,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
   String? _error;
   String? _sources;
   bool _scanning = false;
+  bool _revising = false;
   int _ticket = 0;
 
   bool get _active =>
@@ -120,6 +127,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
         widget.agent,
         _review,
         chatSource: widget.chatSource?.call(widget.agent),
+        conversationRecords: widget.conversationRecords?.call(widget.agent) ?? const [],
         active: () => _active && token == _ticket,
       );
     } on OxMemoryStorageException catch (error) {
@@ -142,26 +150,56 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
     );
   }
 
+  Future<void> _revise(OxDreamingSuggestion item) async {
+    if (!_active || _revising) return;
+    final opened = _review;
+    final providers = widget.providers;
+    bool sameOwner() =>
+        mounted &&
+        identical(providers, widget.providers) &&
+        widget.agent == opened.owner;
+    setState(() {
+      _revising = true;
+      _error = null;
+    });
+    try {
+      await showDreamingRevisionSheet(
+        context,
+        providers: providers,
+        review: opened,
+        suggestion: item,
+        active: () => sameOwner() && _active,
+        chatSource: () => widget.chatSource?.call(opened.owner),
+        onReadConversation: widget.onReadConversation,
+        onOpenSource: widget.onOpenSource,
+        onOpenChat: widget.onOpenChat,
+      );
+    } on OxMemoryStorageException catch (error) {
+      if (sameOwner()) _error = error.message;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _revising = false;
+          if (sameOwner()) _load();
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
-    final records = {
-      for (final r in _store.recordsOf(widget.agent)) (r.id, r.layer): r,
-    };
+    final rows = _store.recordsOf(widget.agent);
+    final records = {for (final r in rows) (r.id, r.layer): r};
+    final evidence = OxDreamingEvidence(rows, widget.chatSource?.call(widget.agent));
     final phase = _review.phase;
     final open =
         phase == OxDreamingPhase.scanning || phase == OxDreamingPhase.reviewing;
     final pending = _review.pending.firstOrNull;
-    String preview(OxDreamingSuggestion item) {
-      for (final s in item.sources) {
-        final row = records[(s.id, s.layer)];
-        if (row != null && oxDreamingDigest(row.content) == item.digest) {
-          return row.content;
-        }
-      }
-      return '原文已更改或删除';
-    }
+    final original = pending == null
+        ? null
+        : evidence.verifiedText(pending, owner: widget.agent);
 
     Widget sources(OxDreamingSuggestion item) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -179,36 +217,33 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             Builder(
               builder: (context) {
                 final ref = item.sources[i];
-                final r = ref.fromChat
-                    ? ref.chatRecord(widget.agent)
-                    : records[(ref.id, ref.layer)];
-                final chat = ref.fromChat && r != null
-                    ? widget.chatSource?.call(widget.agent)(r)
-                    : null;
+                final source = evidence.sourceFor(ref, owner: widget.agent);
+                if (source == null || oxDreamingDigest(source.text) != item.digest) {
+                  return OxListTile(title: '来源 ${i + 1} 当前不可用', subtitle: ref.session);
+                }
                 if (ref.fromChat) {
+                  final read = widget.onReadConversation;
+                  final openChat = widget.onOpenChat;
+                  final title = ref.layer == OxMemoryLayer.l1 ? '会话摘要' : '对话';
                   return OxListTile(
-                    title: chat == null
-                        ? '来源 ${i + 1} 已移除'
-                        : '来源 ${i + 1} · 对话',
-                    subtitle: chat?.text ?? ref.session,
-                    showChevron: chat != null && widget.onOpenChat != null,
-                    onTap: chat == null || widget.onOpenChat == null
+                    title: '来源 ${i + 1} · $title',
+                    subtitle: source.text,
+                    showChevron: read != null || openChat != null,
+                    onTap: read == null && openChat == null
                         ? null
                         : () {
-                            if (_active) {
-                              widget.onOpenChat!(
-                                widget.agent,
-                                chat.session,
-                                chat.turn,
-                              );
+                            if (!_active) return;
+                            if (read != null) {
+                              read(ref.chatRecord(widget.agent).copyWith(content: source.text));
+                            } else {
+                              openChat!(widget.agent, source.session, source.turn);
                             }
                           },
                   );
                 }
+                final r = records[(ref.id, ref.layer)];
                 return OxListTile(
-                  title: r == null
-                      ? '来源 ${i + 1} 已移除'
-                      : '来源 ${i + 1} · ${ref.layer.key}',
+                  title: '来源 ${i + 1} · ${ref.layer.key}',
                   subtitle: '${ref.session} · ${ref.turn}',
                   showChevron: r != null && widget.onOpenSource != null,
                   onTap: r == null || widget.onOpenSource == null
@@ -227,7 +262,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
         Text('核对重复原文', style: t.typography.cardTitle),
         SizedBox(height: sp.xs),
         Text(
-          '在当前 Agent 的 L0、L1 记忆中查找至少三个不同轮次的相同原文。确认后保存为一条 L2 记忆。',
+          '在当前 Agent 的对话原文和会话摘要中查找相同正文，至少需要三个独立来源。',
           style: t.typography.bodyMuted,
         ),
         SizedBox(height: sp.md),
@@ -270,7 +305,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(preview(pending), style: t.typography.body),
+                Text(
+                  original ?? '来源已更改、删除或暂停召回。请重新查找。',
+                  style: t.typography.body,
+                ),
                 sources(pending),
                 OxButton(
                   label: '确认存为 L2',
@@ -285,6 +323,14 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                     widget.providers.notifyMemoryChanged();
                   }),
                 ),
+                if (_store.hasDreamingUpdateTargets(widget.agent)) ...[
+                  SizedBox(height: sp.xs),
+                  OxButton(
+                    label: '更新已有记忆',
+                    tone: OxButtonTone.secondary,
+                    onPressed: _revising ? null : () => _revise(pending),
+                  ),
+                ],
                 SizedBox(height: sp.xs),
                 OxButton(
                   label: '忽略此建议',
@@ -321,29 +367,66 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
           Text('已确认', style: t.typography.cardTitle),
           for (final item in _review.confirmed.reversed) ...[
             SizedBox(height: sp.sm),
-            OxCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    records[(item.recordId, OxMemoryLayer.l2)]?.content ??
-                        '原记忆已移动或删除',
-                    style: t.typography.body,
+            Builder(
+              builder: (context) {
+                final update = item.update;
+                final record = update == null
+                    ? records[(item.recordId, OxMemoryLayer.l2)]
+                    : records.values
+                          .where((row) => item.appliedVersionOf(row) != null)
+                          .singleOrNull;
+                final version = record == null
+                    ? null
+                    : item.appliedVersionOf(record);
+                return OxCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (update != null)
+                        Text(
+                          '${update.layer.key} · 已保存为第 ${update.version} 版',
+                          style: t.typography.label,
+                        ),
+                      Text(
+                        version?.content ?? record?.content ?? '原记忆已移动或删除',
+                        style: t.typography.body,
+                      ),
+                      sources(item),
+                      if (item.canUndo(record))
+                        OxButton(
+                          label: '撤销此次保存',
+                          tone: OxButtonTone.secondary,
+                          onPressed: () => _write(() {
+                            _store.undoDreaming(
+                              widget.agent,
+                              _review,
+                              item.digest,
+                            );
+                            widget.providers.notifyMemoryChanged();
+                          }),
+                        )
+                      else if (update != null && record != null)
+                        OxButton(
+                          label: '查看版本',
+                          tone: OxButtonTone.secondary,
+                          onPressed: () {
+                            if (!_active) return;
+                            MemoryDiffPage.showRecord(
+                              context,
+                              widget.providers,
+                              record,
+                              libraryAgentId: widget.libraryScoped
+                                  ? widget.agent
+                                  : null,
+                            );
+                          },
+                        )
+                      else if (record != null)
+                        Text('保存后已更改', style: t.typography.bodyMuted),
+                    ],
                   ),
-                  sources(item),
-                  if (item.canUndo(records[(item.recordId, OxMemoryLayer.l2)]))
-                    OxButton(
-                      label: '撤销此次保存',
-                      tone: OxButtonTone.secondary,
-                      onPressed: () => _write(() {
-                        _store.undoDreaming(widget.agent, _review, item.digest);
-                        widget.providers.notifyMemoryChanged();
-                      }),
-                    )
-                  else if (records.containsKey((item.recordId, OxMemoryLayer.l2)))
-                    Text('保存后已更改', style: t.typography.bodyMuted),
-                ],
-              ),
+                );
+              },
             ),
           ],
         ],
@@ -355,7 +438,10 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
           refresh: () {
             if (_active) setState(_load);
           },
-          chatSource: widget.chatSource?.call(widget.agent, epoch: _review.background.epoch),
+          chatSource: () => widget.chatSource?.call(
+            widget.agent,
+            epoch: _review.background.epoch,
+          ),
           onOpenChat: widget.onOpenChat,
         ),
       ],

@@ -234,7 +234,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.pan_tool_alt_outlined,
         action: '我来接管',
-        detail: '收回控制后，可以在预览里继续操作同一个副屏。',
+        detail: '在副屏页或「手机副屏」通知中点「我来接管」，回到预览继续操作。',
       ),
     ],
     route: OxSubRouteId.phoneDisplay,

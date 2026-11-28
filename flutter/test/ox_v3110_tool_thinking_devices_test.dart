@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -128,7 +129,7 @@ void main() {
       );
     });
 
-    testWidgets('流式追加工具步骤时保留当前展开的结果', (tester) async {
+    testWidgets('阅读结果跟随原步骤，并响应减弱动效', (tester) async {
       final output = List.generate(10, (index) => '输出 ${index + 1}').join('\n');
       final message = OxChatMessage(
         id: 'streaming-tools',
@@ -170,30 +171,57 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('展开全部（共 10 行）'));
+      await tester.tap(find.text('执行结果'));
+      await tester.pump();
+      final sheetTitle = find.text('查看执行结果');
+      expect(
+        ModalRoute.of(tester.element(sheetTitle))!.animation!.isAnimating,
+        isTrue,
+      );
       await tester.pumpAndSettle();
-      expect(find.text('收起内容'), findsOneWidget);
+      final reader = find.byType(SelectableText);
+      expect(tester.widget<SelectableText>(reader).data, output);
 
       update(() {
-        message.toolChain.add(const OxToolCallTrace(
-          id: 'second',
-          toolName: 'shell_exec',
-          argsSummary: '',
-          outputSummary: '',
-          durationMs: 0,
-          success: false,
-        ));
+        message.toolChain.add(
+          const OxToolCallTrace(
+            id: 'second',
+            toolName: 'memory_search',
+            argsSummary: '',
+            outputSummary: '',
+            durationMs: 0,
+            success: false,
+          ),
+        );
       });
       await tester.pump();
-      expect(find.text('收起内容'), findsOneWidget);
-      expect(find.text('2. 执行终端命令'), findsOneWidget);
+      expect(tester.widget<SelectableText>(reader).data, output);
+
+      final updatedOutput = '$output\n原步骤的后续结果';
+      update(() {
+        final first = message.toolChain.removeAt(0);
+        message.toolChain.add(
+          OxToolCallTrace(
+            id: first.id,
+            callId: 'confirmed-call',
+            toolName: first.toolName,
+            argsSummary: first.argsSummary,
+            outputSummary: updatedOutput,
+            durationMs: first.durationMs,
+            success: true,
+          ),
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(tester.widget<SelectableText>(reader).data, updatedOutput);
+      Navigator.of(tester.element(sheetTitle)).pop();
       await tester.pumpAndSettle();
 
       final card = find.byType(OxToolCallCard);
       final before = tester.getSize(card).height;
       update(() {
-        message.toolChain[1] = message.toolChain[1].copyWith(
-          outputSummary: '编译完成。\n已写入执行结果。\n可继续操作。',
+        message.toolChain[0] = message.toolChain[0].copyWith(
+          outputSummary: '另一条调用的结果',
           success: true,
         );
       });
@@ -208,7 +236,18 @@ void main() {
       expect(completed, greaterThan(intermediate));
       await tester.pump(const Duration(milliseconds: 120));
       expect(tester.getSize(card).height, completed);
-      expect(find.text('收起内容'), findsOneWidget);
+      final originalStep = find.byKey(
+        const ValueKey(('streaming-tools', ('first', ''), 0)),
+      );
+      await tester.tap(
+        find.descendant(of: originalStep, matching: find.text('执行结果')),
+      );
+      await tester.pump();
+      expect(
+        ModalRoute.of(tester.element(sheetTitle))!.animation!.isCompleted,
+        isTrue,
+      );
+      expect(tester.widget<SelectableText>(reader).data, updatedOutput);
       expect(tester.takeException(), isNull);
     });
 
@@ -279,8 +318,12 @@ void main() {
 
       await tester.tap(heading);
       await tester.pumpAndSettle();
-      final firstStep = find.byKey(const ValueKey(('first', 0)));
-      final secondStep = find.byKey(const ValueKey(('second', 1)));
+      final firstStep = find.byKey(
+        const ValueKey(('file-check', ('first', ''), 0)),
+      );
+      final secondStep = find.byKey(
+        const ValueKey(('file-check', ('second', ''), 0)),
+      );
       Finder inStep(Finder step, String text) =>
           find.descendant(of: step, matching: find.text(text));
       expect(inStep(firstStep, '第一份文件'), findsOneWidget);
@@ -302,11 +345,23 @@ void main() {
       expect(inStep(secondStep, '读取完成'), findsOneWidget);
     });
 
-    testWidgets('窄屏大字下被折行裁掉的结果可以阅读完整内容', (tester) async {
-      tester.view.physicalSize = const Size(340, 780);
+    testWidgets('窄屏大字号可以换行阅读 JSON 并复制原文', (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final payload = List.filled(42, '记录 ').join().trim();
+      final value = 'abcdefgh' * 64;
+      final payload = '  {"token":"$value"}\n';
+      final clipboard = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
       final message = OxChatMessage(
         id: 'wide-payload',
         isUser: false,
@@ -315,8 +370,8 @@ void main() {
           OxToolCallTrace(
             id: 'long-line',
             toolName: 'file_read',
-            argsSummary: '',
-            outputSummary: payload,
+            argsSummary: payload,
+            outputSummary: '',
             durationMs: 4,
             success: true,
           ),
@@ -324,48 +379,71 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          home: MediaQuery(
-            data: const MediaQueryData(
-              textScaler: TextScaler.linear(2),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
               disableAnimations: true,
               highContrast: true,
             ),
-            child: Scaffold(
-              body: SingleChildScrollView(
-                child: OxToolCallCard(
-                  message: message,
-                  expanded: true,
-                  highlighted: false,
-                  onToggle: () {},
-                ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: OxToolCallCard(
+                message: message,
+                expanded: true,
+                highlighted: false,
+                onToggle: () {},
               ),
             ),
           ),
         ),
       );
 
-      await tester.tap(find.text('展开全部'));
+      await tester.tap(find.text('输入参数'));
       await tester.pump();
-      expect(find.text('收起内容'), findsOneWidget);
+      final title = find.text('查看输入参数');
+      expect(
+        ModalRoute.of(tester.element(title))!.animation!.isCompleted,
+        isTrue,
+      );
       expect(find.byType(SelectableText), findsOneWidget);
       expect(
         tester.widget<SelectableText>(find.byType(SelectableText)).data,
-        payload,
+        '{\n  "token": "$value"\n}',
       );
+      final editor = tester.state<EditableTextState>(find.byType(EditableText));
+      final editable = editor.renderEditable;
+      final start = editable.getLocalRectForCaret(
+        const TextPosition(offset: 14),
+      );
+      final end = editable.getLocalRectForCaret(
+        const TextPosition(offset: 110),
+      );
+      expect(end.top, greaterThan(start.bottom));
+      final key = editable.getLocalRectForCaret(const TextPosition(offset: 7));
+      await tester.longPressAt(editable.localToGlobal(key.center));
+      await tester.pump();
+      expect(editor.textEditingValue.selection.isCollapsed, isFalse);
+      await tester.tap(find.byIcon(Icons.content_copy_rounded));
+      await tester.pump();
+      expect(clipboard, [payload]);
+      Navigator.of(tester.element(title)).pop();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('OxToolCallCard 多步调用展示垂直时间轴并支持超长载荷展开/收起', (
-      tester,
-    ) async {
+    testWidgets('长日志可定位尾部，关闭阅读后保留聊天位置', (tester) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
       final longOutput = List<String>.generate(
-        10,
-        (i) => 'line_${i + 1}: 校验渲染耗时 ${(i + 1) * 3}ms',
+        240,
+        (i) => '日志 ${i + 1} 处理完成',
       ).join('\n');
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
 
       final msg = OxChatMessage(
         id: 'm_multi_tool',
@@ -401,12 +479,19 @@ void main() {
             child: MaterialApp(
               home: Scaffold(
                 body: SingleChildScrollView(
+                  controller: controller,
                   padding: const EdgeInsets.all(14),
-                  child: OxToolCallCard(
-                    message: msg,
-                    expanded: true,
-                    highlighted: false,
-                    onToggle: () {},
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 180),
+                      OxToolCallCard(
+                        message: msg,
+                        expanded: true,
+                        highlighted: false,
+                        onToggle: () {},
+                      ),
+                      const SizedBox(height: 780),
+                    ],
                   ),
                 ),
               ),
@@ -418,11 +503,31 @@ void main() {
 
       expect(find.text('1. 检索记忆'), findsOneWidget);
       expect(find.text('2. 执行终端命令'), findsOneWidget);
-      expect(find.text('展开全部（共 10 行）'), findsOneWidget);
-
-      await tester.tap(find.text('展开全部（共 10 行）'));
+      controller.jumpTo(144);
       await tester.pumpAndSettle();
-      expect(find.text('收起内容'), findsOneWidget);
+      final card = find.byType(OxToolCallCard);
+      final rect = tester.getRect(card);
+      expect(find.textContaining('日志 240 处理完成'), findsNothing);
+
+      await tester.tap(find.text('执行结果').last);
+      await tester.pump();
+      final title = find.text('查看执行结果');
+      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(tester.getRect(card), rect);
+      expect(controller.offset, 144);
+      await tester.enterText(find.byType(EditableText), '日志 240 处理完成');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(SelectionArea),
+          matching: find.textContaining('日志 240 处理完成'),
+        ),
+        findsOneWidget,
+      );
+      Navigator.of(tester.element(title)).pop();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(card), rect);
+      expect(controller.offset, 144);
       expect(tester.takeException(), isNull);
     });
 

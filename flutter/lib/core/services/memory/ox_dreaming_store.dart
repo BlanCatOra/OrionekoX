@@ -1,6 +1,6 @@
 part of 'ox_memory_store.dart';
 
-/// 进度、来源和确认的 L2 记忆在同一 Markdown 快照中提交。
+/// 整理进度、来源与已确认的记忆在同一 Markdown 快照中提交。
 extension OxDreamingStore on OxMemoryStore {
   OxDreamingReview dreamingReview(String agent) {
     _ensureLoaded();
@@ -53,6 +53,7 @@ extension OxDreamingStore on OxMemoryStore {
     String agent,
     OxDreamingReview opened, {
     OxDreamingChatSource? chatSource,
+    Iterable<OxMemoryRecord> conversationRecords = const [],
     required bool Function() active,
   }) async {
     final saved = _checkReview(agent, opened);
@@ -61,6 +62,7 @@ extension OxDreamingStore on OxMemoryStore {
     }
     final suggestions = await oxFindDreamingSuggestions(
       recordsOf(agent),
+      conversationRecords: conversationRecords.where((row) => row.agentId == agent),
       chatSource: chatSource,
       active: active,
     );
@@ -110,15 +112,48 @@ extension OxDreamingStore on OxMemoryStore {
     );
   }
 
-  void decideDreaming(
+  static bool _canUpdateNote(OxMemoryRecord record) =>
+      record.isLongTerm &&
+      !record.sourceDeleted &&
+      record.content.trim().isNotEmpty;
+
+  bool hasDreamingUpdateTargets(String agent) =>
+      recordsOf(agent).any(_canUpdateNote);
+
+  ({String original, String body, List<OxMemoryRecord> targets})
+  previewDreamingUpdate(
     String agent,
     OxDreamingReview opened,
     String digest, {
-    required bool accept,
     bool background = false,
     OxDreamingChatSource? chatSource,
   }) {
     final saved = _checkReview(agent, opened);
+    final item = _reviewCandidate(saved, digest, background);
+    final records = recordsOf(agent);
+    final original = _verifiedDreamingText(
+      saved,
+      item,
+      records,
+      background,
+      chatSource,
+    );
+    final targets = OxMemoryRecord.newestFirst(records.where(_canUpdateNote));
+    if (targets.isEmpty) {
+      throw const OxMemoryStorageException('当前 Agent 没有可更新的长期记忆。');
+    }
+    return (
+      original: original,
+      body: item.editedText ?? original,
+      targets: targets,
+    );
+  }
+
+  OxDreamingSuggestion _reviewCandidate(
+    OxDreamingReview saved,
+    String digest,
+    bool background,
+  ) {
     final candidates = background ? saved.background.drafts : saved.pending;
     final item = candidates.where((i) => i.digest == digest).singleOrNull;
     if ((!background &&
@@ -126,32 +161,87 @@ extension OxDreamingStore on OxMemoryStore {
         item == null) {
       throw const OxMemoryStorageException('这条建议已处理或整理已暂停。');
     }
+    return item;
+  }
+
+  String _verifiedDreamingText(
+    OxDreamingReview review,
+    OxDreamingSuggestion item,
+    List<OxMemoryRecord> records,
+    bool background,
+    OxDreamingChatSource? chatSource,
+  ) {
+    final original = OxDreamingEvidence(
+      records,
+      chatSource,
+    ).verifiedText(item, owner: review.owner);
+    if (original == null ||
+        background && _usesPausedBackgroundInput(review, records, item)) {
+      throw const OxMemoryStorageException('来源已更改、删除或暂停召回。请重新查找。');
+    }
+    return original;
+  }
+
+  OxMemorySaveResult? decideDreaming(
+    String agent,
+    OxDreamingReview opened,
+    String digest, {
+    required bool accept,
+    bool background = false,
+    OxDreamingChatSource? chatSource,
+    OxMemoryRecord? replacing,
+  }) {
+    final saved = _checkReview(agent, opened);
+    final item = _reviewCandidate(saved, digest, background);
+    final candidates = background ? saved.background.drafts : saved.pending;
     final pending = candidates
         .where((entry) => entry.digest != digest)
         .toList();
     final confirmed = [...saved.confirmed];
     List<OxMemoryRecord>? next;
+    OxMemorySaveResult? result;
     if (accept) {
       final records = recordsOf(agent);
-      final original = OxDreamingEvidence(
-        records,
-        chatSource,
-      ).verifiedText(item, owner: agent);
-      if (original == null ||
-          background && _usesPausedBackgroundInput(saved, records, item)) {
-        throw const OxMemoryStorageException('来源已更改、删除或暂停召回。请重新查找。');
+      final index = replacing == null
+          ? -1
+          : records.indexed
+                    .where(
+                      (entry) =>
+                          entry.$2.id == replacing.id &&
+                          entry.$2.layer == replacing.layer,
+                    )
+                    .singleOrNull
+                    ?.$1 ??
+                -1;
+      if (replacing != null) {
+        OxMemoryStore._verifyOpenedRecord(
+          index < 0 ? null : records[index],
+          replacing,
+        );
+        if (!_canUpdateNote(replacing)) {
+          throw const OxMemoryStorageException('请选择当前 Agent 的可用长期记忆。');
+        }
       }
+      final original = _verifiedDreamingText(
+        saved,
+        item,
+        records,
+        background,
+        chatSource,
+      );
       final content = item.editedText ?? original;
-      if (records.any(
-        (r) => r.id == item.recordId || (r.isLongTerm && r.content == content),
-      )) {
-        throw const OxMemoryStorageException('库中已有这条长期记忆，请重新查看。');
+      if (oxDreamingSavedBodies(records).contains(content) ||
+          replacing == null && records.any((row) => row.id == item.recordId)) {
+        throw const OxMemoryStorageException('当前记忆或历史版本中已有这段正文。');
       }
       final at = DateTime.now().toUtc().toIso8601String();
       final source = item.sources.first;
-      next = [
-        ...records,
-        OxMemoryRecord(
+      final provenance = OxDreamingProvenance(item.digest, item.sources);
+      next = [...records];
+      final List<OxMemoryRecord> moved;
+      final OxMemoryRecord changed;
+      if (replacing == null) {
+        changed = OxMemoryRecord(
           id: item.recordId,
           agentId: agent,
           layer: OxMemoryLayer.l2,
@@ -159,14 +249,52 @@ extension OxDreamingStore on OxMemoryStore {
           sourceSession: source.session,
           sourceTurnId: source.turn,
           updatedAt: at,
-        ),
-      ];
+          dreaming: provenance,
+        );
+        next.add(changed);
+        moved = const [];
+      } else {
+        var previous = records[index];
+        // 早期整理只将完整来源保存在审核结果中。
+        if (previous.dreaming == null) {
+          final origin = saved.confirmed
+              .where((entry) => entry.canUndo(previous))
+              .singleOrNull;
+          if (origin != null) {
+            previous = previous.copyWith(
+              dreaming: OxDreamingProvenance(origin.digest, origin.sources),
+            );
+          }
+        }
+        next[index] = OxMemoryStore._recordAfterEdit(
+          previous,
+          previous.copyWith(
+            content: content,
+            sourceSession: source.session,
+            sourceTurnId: source.turn,
+            updatedAt: at,
+            dreaming: provenance,
+          ),
+        );
+        moved = previous.layer == OxMemoryLayer.l3
+            ? OxMemoryStore._fitCoreBudget(next, index)
+            : const [];
+        changed = next[index];
+      }
+      result = (saved: changed, movedToLongTerm: moved);
       confirmed.add(
         OxDreamingSuggestion(
           digest,
           item.sources,
           confirmedAt: at,
           editedText: item.editedText,
+          update: replacing == null
+              ? null
+              : (
+                  id: changed.id,
+                  layer: changed.layer,
+                  version: changed.version,
+                ),
         ),
       );
     }
@@ -185,6 +313,7 @@ extension OxDreamingStore on OxMemoryStore {
       ),
       rows: next,
     );
+    return result;
   }
 
   void undoDreaming(String agent, OxDreamingReview opened, String digest) {

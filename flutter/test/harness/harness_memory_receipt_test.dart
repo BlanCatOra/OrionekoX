@@ -44,6 +44,7 @@ final _long = OxMemoryRecord(
       sourceSession: _owner,
       sourceTurnId: '',
       updatedAt: '',
+      dreaming: null,
     ),
   ],
 );

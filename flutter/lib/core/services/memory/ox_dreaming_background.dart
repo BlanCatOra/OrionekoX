@@ -336,7 +336,10 @@ class OxDreamingChatSnapshot {
     Iterable<OxDreamingSuggestion> confirmed,
   ) {
     final paused = records.where(
-      (r) => r.agentId == _agent && r.recallPaused && r.javaSource == null,
+      (r) =>
+          r.agentId == _agent &&
+          r.recallPaused &&
+          !r.hasImportedSource,
     );
     final pausedL2 = {
       for (final r in paused)
@@ -346,6 +349,9 @@ class OxDreamingChatSnapshot {
       for (final r in paused)
         if (r.sourceSession.isNotEmpty && r.sourceTurnId.isNotEmpty)
           (r.sourceSession, r.sourceTurnId),
+      for (final r in paused)
+        if (r.dreaming case final provenance?)
+          for (final ref in provenance.sources) (ref.session, ref.turn),
       for (final item in confirmed)
         if (item.canUndo(pausedL2[item.recordId]))
           for (final ref in item.sources) (ref.session, ref.turn),

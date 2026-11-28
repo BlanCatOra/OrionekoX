@@ -8,6 +8,8 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:ox_chat/ox_chat.dart';
 
+import 'memory_dreaming_revision_sheet.dart';
+
 /// 记忆版本对比。
 class MemoryDiffPage extends StatefulWidget {
   const MemoryDiffPage({
@@ -307,6 +309,8 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               ].join('  '),
               style: t.typography.bodyMuted,
             ),
+          if (selected.dreaming case final provenance?)
+            MemoryDreamingReferences(sources: provenance.sources),
           SizedBox(height: t.spacing.sm),
           Wrap(
             spacing: t.spacing.sm,
@@ -322,7 +326,9 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                 label: '恢复此版本',
                 tone: OxButtonTone.ghost,
                 size: OxButtonSize.compact,
-                onPressed: selected.content == record.content
+                onPressed:
+                    selected.content == record.content &&
+                        selected.dreaming == record.dreaming
                     ? null
                     : () => _restore(selected),
               ),

@@ -6,6 +6,8 @@ import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'memory_dreaming_revision_sheet.dart';
+
 class MemoryBackgroundPanel extends StatefulWidget {
   const MemoryBackgroundPanel({
     super.key,
@@ -20,7 +22,7 @@ class MemoryBackgroundPanel extends StatefulWidget {
   final OxDreamingReview review;
   final bool Function() active;
   final VoidCallback refresh;
-  final OxDreamingChatSource? chatSource;
+  final OxDreamingChatSource? Function()? chatSource;
   final void Function(String agent, String session, String turn)? onOpenChat;
 
   @override
@@ -155,6 +157,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     final store = widget.providers.memoryStore;
     final reports = bg.batch?.reports ?? bg.lastReports;
     final draft = bg.drafts.firstOrNull;
+    final chatSource = widget.chatSource?.call();
     Widget links(String key, List<OxDreamingSource> sources) => Column(
       children: [
         OxListTile(
@@ -173,7 +176,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
             Builder(
               builder: (context) {
                 final ref = sources[i];
-                final row = widget.chatSource?.call(ref.chatRecord(owner));
+                final row = chatSource?.call(ref.chatRecord(owner));
                 return OxListTile(
                   title: row == null ? '来源 ${i + 1} 已移除' : '来源 ${i + 1}',
                   subtitle: row?.text ?? ref.session,
@@ -192,7 +195,7 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
     );
     final original = draft == null
         ? null
-        : widget.chatSource?.call(draft.sources.first.chatRecord(owner));
+        : chatSource?.call(draft.sources.first.chatRecord(owner));
     return Padding(
       padding: EdgeInsets.only(top: t.spacing.lg),
       child: Column(
@@ -270,11 +273,35 @@ class _MemoryBackgroundPanelState extends State<MemoryBackgroundPanel> {
                               draft.digest,
                               accept: true,
                               background: true,
-                              chatSource: widget.chatSource,
+                              chatSource: widget.chatSource?.call(),
                             );
                             widget.providers.notifyMemoryChanged();
                           }),
                   ),
+                  if (store.hasDreamingUpdateTargets(owner)) ...[
+                    SizedBox(height: t.spacing.xs),
+                    OxButton(
+                      label: '用草稿更新已有记忆',
+                      tone: OxButtonTone.secondary,
+                      onPressed: _busy
+                          ? null
+                          : () => _change(
+                              () => showDreamingRevisionSheet(
+                                context,
+                                providers: widget.providers,
+                                review: opened,
+                                suggestion: draft,
+                                active: () =>
+                                    mounted &&
+                                    widget.active() &&
+                                    widget.review.owner == owner,
+                                chatSource: () => widget.chatSource?.call(),
+                                onOpenChat: widget.onOpenChat,
+                                background: true,
+                              ),
+                            ),
+                    ),
+                  ],
                   SizedBox(height: t.spacing.xs),
                   Wrap(
                     alignment: WrapAlignment.center,

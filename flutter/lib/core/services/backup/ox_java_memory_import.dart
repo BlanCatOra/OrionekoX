@@ -86,6 +86,7 @@ class OxJavaMemoryImport {
                 sourceSession: '',
                 sourceTurnId: '',
                 updatedAt: _time(item['saved_at']),
+                dreaming: null,
               ));
               origin.add(Map.of(item)..remove('text'));
             }

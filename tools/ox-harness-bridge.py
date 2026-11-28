@@ -6139,6 +6139,9 @@ def tailscale_pairing_address(host, port):
     raise ValueError("该回环端口未返回 Ox Host 的鉴权响应。请检查 Host 是否已启动及 --port。")
 
 
+TERMINAL_RETRYABLE_HTTP_STATUSES = frozenset((408, 502, 503, 504))
+
+
 def terminal_text(value):
     return "".join(char for char in value if char in "\n\t" or char.isprintable())
 
@@ -6225,7 +6228,7 @@ def watch_from_terminal(endpoint, token, code, output, status):
     while True:
         try:
             with terminal_request(uri, token, "POST", "/v1/watch", {"code": code, "after": cursor}) as response:
-                if response.status in (408, 502, 503, 504):
+                if response.status in TERMINAL_RETRYABLE_HTTP_STATUSES:
                     raise ConnectionError("观看连接暂不可用")
                 if response.status != 200:
                     message = {401: "主机令牌无效", 404: "观看码已失效或主机不支持观看",
@@ -6248,8 +6251,10 @@ def watch_from_terminal(endpoint, token, code, output, status):
         retries += 1
 
 
-def check_chat_response(response, *expected):
+def check_chat_response(response, *expected, retry_transient=False):
     if response.status not in expected:
+        if retry_transient and response.status in TERMINAL_RETRYABLE_HTTP_STATUSES:
+            raise ConnectionError("主机连接暂不可用")
         if response.status == 400:
             raw = response.read(2049)
             try:
@@ -6453,7 +6458,7 @@ def terminal_sync_head(uri, token, sid, prompt):
 
 def terminal_sync_result(uri, token, sid, turn_id, after, reply):
     with terminal_request(uri, token, "GET", f"/v1/sessions/{sid}/continuations?after={after}") as response:
-        check_chat_response(response, 200)
+        check_chat_response(response, 200, retry_transient=True)
         page = terminal_receipt(response, Continuations.page_bytes)
     if page.get("session_id") == sid and isinstance(page.get("continuations"), list):
         for row in page["continuations"]:
@@ -6492,7 +6497,7 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
                 with request as response:
                     if sync_id and (response.status == 410 or (turn and response.status in (404, 409))):
                         return terminal_sync_result(uri, token, sid, sync_id, sync_after, reply)
-                    check_chat_response(response, 200)
+                    check_chat_response(response, 200, retry_transient=True)
                     received = response.getheader("X-Ox-Turn-Id", "")
                     if (not re.fullmatch(r"[0-9a-f]{32}", received) or (turn and turn != received)
                             or (sync_id and received != sync_id)):
@@ -6529,6 +6534,8 @@ def terminal_chat_turn(uri, token, sid, prompt, share, input_stream, output, sta
             except (OSError, http.client.HTTPException):
                 if not turn and not sync_id:
                     raise ValueError("主机未确认收件，请核对原会话后再发送") from None
+            if retries == 0:
+                print("连接中断，正在重新连接主机", file=status, flush=True)
             retries += 1
             if retries > 3:
                 raise ValueError("回复连接已中断")
