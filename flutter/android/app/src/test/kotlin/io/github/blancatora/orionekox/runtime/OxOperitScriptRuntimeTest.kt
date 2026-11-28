@@ -13,7 +13,7 @@ import org.junit.Test
 import org.mockito.Mockito.*
 
 class OxOperitScriptRuntimeTest {
-    @Test fun menuMethodsRequireAnArchiveBeforeBinding() {
+    @Test fun validatesRequestsBeforeBinding() {
         val platform = mock(Looper::class.java)
         val context = mock(Context::class.java)
         mockStatic(Looper::class.java).use { loopers ->
@@ -26,6 +26,13 @@ class OxOperitScriptRuntimeTest {
                 for (method in listOf("discoverInputMenu", "createInputMenu", "toggleInputMenu")) {
                     val result = mock(MethodChannel.Result::class.java)
                     runtime.handle(MethodCall(method, mapOf("source" to "exports.a = 1;", "arguments" to "{}")), result)
+                    verify(result).error(eq("INVALID_SCRIPT"), anyString(), isNull())
+                    verifyNoMoreInteractions(result)
+                }
+                for (args in listOf("source", mapOf("fileName" to "valid.ts", "source" to "", "inspectOnly" to 1),
+                    mapOf("fileName" to "valid.ts", "source" to "猫".repeat(32 * 1024 + 1)))) {
+                    val result = mock(MethodChannel.Result::class.java)
+                    runtime.handle(MethodCall("compileTypeScript", args), result)
                     verify(result).error(eq("INVALID_SCRIPT"), anyString(), isNull())
                     verifyNoMoreInteractions(result)
                 }

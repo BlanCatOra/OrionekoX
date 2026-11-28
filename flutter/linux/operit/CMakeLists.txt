@@ -22,7 +22,9 @@ add_library(ox_quickjs_core STATIC
   "${ox_quickjs_SOURCE_DIR}/libregexp.c"
   "${ox_quickjs_SOURCE_DIR}/libunicode.c"
   "${ox_quickjs_SOURCE_DIR}/cutils.c")
-target_compile_options(ox_quickjs_core PRIVATE -fwrapv)
+# TypeScript parsing requires optimized QuickJS stack frames in debug builds.
+target_compile_options(ox_quickjs_core PRIVATE -fwrapv
+  "$<$<OR:$<CONFIG:Debug>,$<STREQUAL:$<CONFIG>,>>:-O2>")
 target_include_directories(ox_quickjs_core PUBLIC "${ox_quickjs_SOURCE_DIR}")
 target_compile_definitions(ox_quickjs_core PRIVATE _GNU_SOURCE CONFIG_VERSION="${quickjs_version}")
 
@@ -35,9 +37,22 @@ target_include_directories(ox-operit-worker PRIVATE "${CMAKE_CURRENT_BINARY_DIR}
 target_link_libraries(ox-operit-worker PRIVATE ox_quickjs_core m pthread dl)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(compiler_assets "${CMAKE_CURRENT_SOURCE_DIR}/../../operit_compiler_assets/operit_compiler")
+  set(worker_config_dirs ".")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(worker_config_dirs "${CMAKE_CONFIGURATION_TYPES}")
+  endif()
+  foreach(config_dir IN LISTS worker_config_dirs)
+    foreach(asset typescript.min.js transpile.js LICENSE.txt ThirdPartyNoticeText.txt SOURCE.md)
+      configure_file("${compiler_assets}/${asset}" "${config_dir}/operit_compiler/${asset}" COPYONLY)
+    endforeach()
+  endforeach()
   include(CTest)
   if(BUILD_TESTING)
     add_executable(ox-operit-sandbox-test tests/sandbox_test.c sandbox.c)
     add_test(NAME operit_linux_isolation COMMAND ox-operit-sandbox-test)
+    add_test(NAME operit_linux_typescript
+      COMMAND "${CMAKE_COMMAND}" "-DWORKER=$<TARGET_FILE:ox-operit-worker>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/transpile_test.cmake")
   endif()
 endif()

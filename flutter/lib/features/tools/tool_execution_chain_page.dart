@@ -504,7 +504,7 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
 
   Future<void> _previewOperitPackage() async {
     if (_readingOperitPackage) return;
-    _readingOperitPackage = true;
+    setState(() => _readingOperitPackage = true);
     final providers = widget.providers;
     final store = providers?.operitChatTools?.store;
     try {
@@ -523,15 +523,16 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
           draft?.package ?? await OxOperitToolPackageReader().read(file);
       final existing = draft == null ? null : store!.find(store.keyFor(draft));
       if (!mounted || providers != widget.providers) return;
+      setState(() => _readingOperitPackage = false);
       await _showOperitPackage(
         package,
-        action: draft == null
+        action: draft == null || package.executionIssue != null
             ? null
             : existing == null
             ? '保存工具包'
             : '替换工具包',
         success: '已保存工具包',
-        submit: draft == null
+        submit: draft == null || package.executionIssue != null
             ? null
             : (_) async {
                 await providers!.installOperitPackage(
@@ -546,7 +547,9 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
     } on Exception {
       if (mounted) OxToast.show(context, '无法读取或保存所选工具包');
     } finally {
-      _readingOperitPackage = false;
+      if (mounted && _readingOperitPackage) {
+        setState(() => _readingOperitPackage = false);
+      }
     }
   }
 
@@ -616,6 +619,14 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
                 ].join(' · '),
                 style: t.typography.bodyMuted,
               ),
+              if (package.executionIssue case final issue?) ...[
+                SizedBox(height: t.spacing.sm),
+                OxStatusBanner(
+                  title: 'TypeScript 编译未完成',
+                  message: issue,
+                  tone: OxStatusTone.error,
+                ),
+              ],
               if (inDesktopLibrary)
                 Text('本机工具包库 · 各 Agent 共用清单', style: t.typography.bodyMuted),
               if (linuxTrialPackage != null && package.environment.isEmpty)
@@ -826,6 +837,11 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
         output = await OxOperitScriptRunner(store).run(
           installed, tool, arguments, linuxRun: linuxTrial,
           manualLinuxTrial: linuxTrial != null,
+          checkCurrent: () {
+            if (!isCurrent() || linuxTrial?.cancelled == true) {
+              throw const FormatException('试运行已结束');
+            }
+          },
         );
       } finally {
         if (linuxTrial != null && identical(_linuxTrial, linuxTrial)) {
@@ -907,10 +923,12 @@ class _ToolExecutionChainPageState extends State<ToolExecutionChainPage> {
               OxListTile(
                 leading: Icon(Icons.inventory_2_outlined, size: 20,
                     color: t.colors.contentSecondary),
-                title: '预览 Operit 工具包',
+                title: _readingOperitPackage
+                    ? '正在读取工具包…'
+                    : '预览 Operit 工具包',
                 showChevron: true,
                 showDivider: false,
-                onTap: _previewOperitPackage,
+                onTap: _readingOperitPackage ? null : _previewOperitPackage,
               ),
             ],
           ),

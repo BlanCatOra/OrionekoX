@@ -69,7 +69,10 @@ class OxOperitPromptRunner {
       }
       current = store.currentInstallation(installed);
     }
-    final bytes = await store.readSource(current);
+    final bytes = await store.readExecutable(
+      current,
+      checkCurrent: () => store.currentInstallation(current),
+    );
     final main = await OxOperitToolPackageReader().readMainScript(bytes);
     if (main == null) return null;
     final env = await store.environmentForRun(

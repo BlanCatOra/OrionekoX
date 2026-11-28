@@ -9,7 +9,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 
-/** 历史与结果通过本次调用独占的文件描述符交换，Binder 仅传递句柄。 */
+/** 大型请求与结果通过本次调用独占的文件描述符交换。 */
 internal class OxOperitHookFiles private constructor(
     private val input: Handles,
     private val output: Handles,
@@ -19,7 +19,7 @@ internal class OxOperitHookFiles private constructor(
         bundle.putParcelable(OUTPUT, output.writer)
     }
 
-    fun result(): String = read(output.reader)
+    fun result(maxBytes: Int = MAX_BYTES): String = read(output.reader, maxBytes)
 
     override fun close() {
         try { input.close() } finally { output.close() }
@@ -54,10 +54,10 @@ internal class OxOperitHookFiles private constructor(
             }
         }
 
-        fun open(directory: File, arguments: String): OxOperitHookFiles {
+        fun open(directory: File, arguments: String, maxBytes: Int = MAX_BYTES): OxOperitHookFiles {
             val input = handles(directory)
             try {
-                write(input.writer, arguments)
+                write(input.writer, arguments, maxBytes)
                 return OxOperitHookFiles(input, handles(directory))
             } catch (error: Exception) {
                 input.close()
@@ -65,16 +65,16 @@ internal class OxOperitHookFiles private constructor(
             }
         }
 
-        fun write(fd: ParcelFileDescriptor, text: String) =
-            ParcelFileDescriptor.AutoCloseOutputStream(fd).use { encode(text, it) }
+        fun write(fd: ParcelFileDescriptor, text: String, maxBytes: Int = MAX_BYTES) =
+            ParcelFileDescriptor.AutoCloseOutputStream(fd).use { encode(text, it, maxBytes) }
 
-        fun read(fd: ParcelFileDescriptor): String {
+        fun read(fd: ParcelFileDescriptor, maxBytes: Int = MAX_BYTES): String {
             val size = fd.statSize
-            return ParcelFileDescriptor.AutoCloseInputStream(fd).use { decode(it, size) }
+            return ParcelFileDescriptor.AutoCloseInputStream(fd).use { decode(it, size, maxBytes) }
         }
 
-        internal fun encode(text: String, output: OutputStream) {
-            require(text.length in 1..MAX_BYTES)
+        internal fun encode(text: String, output: OutputStream, maxBytes: Int = MAX_BYTES) {
+            require(maxBytes in 1..MAX_BYTES && text.length in 1..maxBytes)
             val encoded = Charsets.UTF_8.newEncoder()
             val chars = java.nio.CharBuffer.wrap(text)
             val buffer = ByteBuffer.allocate(8192)
@@ -84,15 +84,15 @@ internal class OxOperitHookFiles private constructor(
                 if (status.isError) status.throwException()
                 val count = buffer.position()
                 written += count
-                require(written <= MAX_BYTES)
+                require(written <= maxBytes)
                 output.write(buffer.array(), 0, count)
                 if (status.isUnderflow) return
                 buffer.clear()
             }
         }
 
-        internal fun decode(input: InputStream, size: Long): String {
-            require(size in 1..MAX_BYTES.toLong())
+        internal fun decode(input: InputStream, size: Long, maxBytes: Int = MAX_BYTES): String {
+            require(maxBytes in 1..MAX_BYTES && size in 1..maxBytes.toLong())
             val bytes = ByteArray(size.toInt())
             DataInputStream(input).readFully(bytes)
             require(input.read() == -1)

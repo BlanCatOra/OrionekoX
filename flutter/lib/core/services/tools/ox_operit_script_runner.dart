@@ -21,7 +21,10 @@ class OxOperitScriptRunner {
     final parts = tool.name.split(':');
     final filename = installed.filename.toLowerCase();
     if (!_exportName.hasMatch(parts.last)) return false;
-    if (filename.endsWith('.js')) return parts.length == 1;
+    if (filename.endsWith('.js') ||
+        (filename.endsWith('.ts') && !filename.endsWith('.d.ts'))) {
+      return parts.length == 1;
+    }
     return filename.endsWith('.toolpkg') &&
         parts.length == 2 &&
         _subpackageId.hasMatch(parts.first);
@@ -77,7 +80,7 @@ class OxOperitScriptRunner {
       }
     }
 
-    final bytes = await store.readSource(current);
+    final bytes = await store.readExecutable(current, checkCurrent: validate);
     final subpackage = parts.length == 1
         ? null
         : await OxOperitToolPackageReader().readSubpackageScript(
@@ -119,6 +122,7 @@ class OxOperitScriptRunner {
         'tool': parts.last,
         'arguments': jsonEncode(arguments),
       });
+      validate();
       final raw = reply is Map ? reply['output'] : reply;
       if (raw is! String) throw const FormatException('工具没有返回结果');
       final value = jsonDecode(raw);
@@ -131,10 +135,11 @@ class OxOperitScriptRunner {
             )) {
           throw const FormatException('工具请求写入未声明的配置');
         }
-        await store.saveEnvironment(current, {
-          for (final e in writes.entries)
-            fields[e.key]!.slot: e.value as String,
-        });
+        await store.saveEnvironment(
+          current,
+          {for (final e in writes.entries) fields[e.key]!.slot: e.value as String},
+          checkBeforeSave: validate,
+        );
       }
       return _display(value);
     } on PlatformException catch (error) {

@@ -33,7 +33,7 @@ identify the configured service.
 Third-party components
 ----------------------
 OrionekoX links or vendors the following, each under its own license.
-Full texts ship inside the app under assets/oxlicenses/.
+License texts ship with the corresponding application assets.
 
 | Component | License | Used for |
 |---|---|---|
@@ -44,6 +44,7 @@ Full texts ship inside the app under assets/oxlicenses/.
 | Hjson for Java | MIT | [Operit metadata parser](https://github.com/hjson/hjson-java/blob/v3.1.0/LICENSE) |
 | QuickJS-KT | Apache-2.0 | [Android JavaScript binding](https://github.com/dokar3/quickjs-kt/tree/v1.0.18) |
 | QuickJS and c-vector | MIT | Native JavaScript engine and support library |
+| TypeScript 5.9.3 | Apache-2.0 | [Operit TypeScript compilation](https://github.com/microsoft/TypeScript/tree/v5.9.3) |
 | ONNX Runtime CPU | MIT | [Sentence embedding runtime and component notices](https://github.com/microsoft/onnxruntime/tree/v1.23.2) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
 | Google Play Services Vision | proprietary (Google) | on-device OCR for the ui_ocr tool |

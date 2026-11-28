@@ -1,8 +1,12 @@
+#define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "quickjs.h"
@@ -12,8 +16,10 @@ int enter_sandbox(void);
 
 enum { INVALID = 2, MODULE = 3, REJECTED = 4, TIMEOUT = 5, OUTPUT_LIMIT = 6, ISOLATION = 7, CONFIGURATION = 8 };
 enum {
-    MAX_INPUT = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256,
-    MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20, MAX_MENU_OUTPUT = 96 << 10
+    MAX_INPUT_FRAME = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256,
+    MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20, MAX_MENU_OUTPUT = 96 << 10,
+    MAX_TS_SOURCE = 96 << 10, MAX_TS_FILENAME = 1024, MAX_TS_OUTPUT = 1 << 20,
+    MAX_TS_COMPILER = 4 << 20, MAX_TS_ADAPTER = 64 << 10
 };
 
 typedef struct {
@@ -151,7 +157,161 @@ static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue tas
     return 0;
 }
 
+typedef struct {
+    char *data;
+    size_t size;
+} CompilerAsset;
+
+static int open_compiler_directory(void) {
+    const char directory[] = "operit_compiler";
+    char path[PATH_MAX];
+    ssize_t size = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    if (size < 0 || (size_t)size >= sizeof(path) - 1) return -1;
+    path[size] = '\0';
+    char *separator = strrchr(path, '/');
+    if (!separator) return -1;
+    char *name = separator + 1;
+    if (sizeof(path) - (size_t)(name - path) < sizeof(directory)) return -1;
+    memcpy(name, directory, sizeof(directory));
+    return open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+}
+
+static CompilerAsset read_compiler_asset(int directory, const char *name, size_t limit) {
+    int fd = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return (CompilerAsset){0};
+    struct stat info;
+    char *data = NULL;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+        (uintmax_t)info.st_size > limit) goto fail;
+    size_t size = (size_t)info.st_size;
+    data = malloc(size + 1);
+    if (!data) goto fail;
+    for (size_t received = 0; received < size;) {
+        ssize_t count = read(fd, data + received, size - received);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) goto fail;
+        received += (size_t)count;
+    }
+    close(fd);
+    data[size] = '\0';
+    return (CompilerAsset){.data = data, .size = size};
+
+fail:
+    close(fd);
+    free(data);
+    return (CompilerAsset){0};
+}
+
+static int bounded_utf8(JSContext *ctx, JSValueConst value, size_t limit, int filename) {
+    if (!JS_IsString(value)) return 0;
+    size_t size;
+    const char *text = JS_ToCStringLen(ctx, &size, value);
+    if (!text) return 0;
+    int valid = size <= limit && (!filename || (size && !memchr(text, '\0', size)));
+    // QuickJS encodes unmatched surrogate code units as three bytes.
+    const unsigned char *bytes = (const unsigned char *)text;
+    for (size_t i = 1; valid && i < size; ++i) {
+        if (bytes[i - 1] == 0xed && bytes[i] >= 0xa0 && bytes[i] <= 0xbf) valid = 0;
+    }
+    JS_FreeCString(ctx, text);
+    return valid;
+}
+
+static int valid_transpile_request(JSContext *ctx, JSValueConst request) {
+    if (!JS_IsObject(request) || JS_IsArray(ctx, request)) return 0;
+    JSValue filename = JS_GetPropertyStr(ctx, request, "fileName");
+    JSValue source = JS_GetPropertyStr(ctx, request, "source");
+    JSValue inspect = JS_GetPropertyStr(ctx, request, "inspectOnly");
+    int valid = bounded_utf8(ctx, filename, MAX_TS_FILENAME, 1) &&
+                bounded_utf8(ctx, source, MAX_TS_SOURCE, 0) &&
+                (JS_IsUndefined(inspect) || JS_IsBool(inspect));
+    JS_FreeValue(ctx, inspect);
+    JS_FreeValue(ctx, source);
+    JS_FreeValue(ctx, filename);
+    return valid;
+}
+
+static int send_transpile_result(JSContext *ctx, JSValueConst result) {
+    if (!JS_IsString(result)) return INVALID;
+    size_t size;
+    const char *output = JS_ToCStringLen(ctx, &size, result);
+    int status = INVALID;
+    if (output && size > MAX_TS_OUTPUT) {
+        status = OUTPUT_LIMIT;
+    } else if (output && size && !memchr(output, '\n', size) &&
+               !send_bytes("V", 1) && !send_bytes(output, size) && !send_bytes("\n", 1)) {
+        status = 0;
+    }
+    JS_FreeCString(ctx, output);
+    return status;
+}
+
+static int compile_request(JSContext *ctx, Clock *clock, JSValueConst request,
+                           CompilerAsset compiler, CompilerAsset adapter) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    JSValue loaded = JS_Eval(ctx, compiler.data, compiler.size, "<typescript>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(loaded)) return CONFIGURATION;
+    JS_FreeValue(ctx, loaded);
+    if (interrupted(rt, clock)) return TIMEOUT;
+    JSValue compile = JS_Eval(ctx, adapter.data, adapter.size, "<transpile>", JS_EVAL_TYPE_GLOBAL);
+    if (!JS_IsFunction(ctx, compile)) {
+        JS_FreeValue(ctx, compile);
+        return CONFIGURATION;
+    }
+    JSValue result = JS_Call(ctx, compile, JS_UNDEFINED, 1, &request);
+    int status = interrupted(rt, clock) ? TIMEOUT : send_transpile_result(ctx, result);
+    JS_FreeValue(ctx, result);
+    JS_FreeValue(ctx, compile);
+    return status;
+}
+
+static int run_transpile(CompilerAsset compiler, CompilerAsset adapter) {
+    if (enter_sandbox()) return ISOLATION;
+    size_t size;
+    char *input = read_frame(MAX_INPUT_FRAME, &size);
+    if (!input) return INVALID;
+    if (memchr(input, '\n', size)) {
+        free(input);
+        return INVALID;
+    }
+    Clock clock = {.deadline = now_ms() + 1500};
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = NULL;
+    if (rt) {
+        JS_SetMemoryLimit(rt, 48u << 20);
+        JS_SetMaxStackSize(rt, 256u << 10);
+        JS_SetInterruptHandler(rt, interrupted, &clock);
+        ctx = JS_NewContext(rt);
+    }
+    int status = INVALID;
+    JSValue request = ctx ? JS_ParseJSON(ctx, input, size, "<request>") : JS_UNDEFINED;
+    free(input);
+    if (ctx) {
+        if (valid_transpile_request(ctx, request) && !interrupted(rt, &clock))
+            status = compile_request(ctx, &clock, request, compiler, adapter);
+        if (status && interrupted(rt, &clock)) status = TIMEOUT;
+        JS_FreeValue(ctx, request);
+        JS_FreeContext(ctx);
+    }
+    if (rt) JS_FreeRuntime(rt);
+    return status;
+}
+
+static int transpile(void) {
+    // Resolve both bundled assets before entering seccomp and reading stdin.
+    int directory = open_compiler_directory();
+    if (directory < 0) return CONFIGURATION;
+    CompilerAsset compiler = read_compiler_asset(directory, "typescript.min.js", MAX_TS_COMPILER);
+    CompilerAsset adapter = read_compiler_asset(directory, "transpile.js", MAX_TS_ADAPTER);
+    close(directory);
+    int status = compiler.data && adapter.data ? run_transpile(compiler, adapter) : CONFIGURATION;
+    free(compiler.data);
+    free(adapter.data);
+    return status;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--transpile-ts")) return transpile();
     int is_prompt = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
                                 !strcmp(argv[1], "--run-finalize"));
     int is_menu = argc == 2 && (!strcmp(argv[1], "--discover-input-menu") ||
@@ -162,7 +322,7 @@ int main(int argc, char **argv) {
     if (enter_sandbox()) return ISOLATION;
     size_t n;
     // The hook event is sent with its script, entry path and configuration.
-    char *input = read_frame(is_prompt ? MAX_HOOK_FRAME : MAX_INPUT, &n);
+    char *input = read_frame(is_prompt ? MAX_HOOK_FRAME : MAX_INPUT_FRAME, &n);
     if (!input) return INVALID;
     Clock clock = {.deadline = now_ms() + 1500};
     JSRuntime *rt = JS_NewRuntime();

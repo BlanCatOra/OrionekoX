@@ -31,13 +31,14 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 在 Android 隔离进程中执行选中的 Operit 工具。 */
+/** 在 Android 隔离进程中执行 Operit 工具及转译 TypeScript 源文件。 */
 class OxOperitScriptService : Service() {
     private val jobs = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val busy = AtomicBoolean(false)
     private val inbox = Messenger(Handler(Looper.getMainLooper()) { request ->
         val action = request.what
-        if (action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
+        val isCompiler = action == COMPILE_TYPESCRIPT
+        if (!isCompiler && action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
@@ -62,32 +63,27 @@ class OxOperitScriptService : Service() {
             return@Handler true
         }
         jobs.launch {
+            val timeoutError = if (isCompiler) "Operit TypeScript 编译超时" else "Operit 脚本执行超时"
             val response = try {
-                val source = args.getString("source") ?: ""
-                val tool = args.getString("tool") ?: ""
-                val entry = args.getString("entry")
-                val modules = args.getBinder("modules")
-                val environment = args.getString("environment") ?: "{}"
-                require(source.length in 1..MAX_SOURCE && environment.length <= MAX_SOURCE)
-                require((entry == null) == (modules == null))
-                val arguments = if (action == RUN_TOOL) {
-                    require(TOOL_NAME.matches(tool))
-                    args.getString("arguments").orEmpty().also { require(it.length <= MAX_JSON) }
+                if (isCompiler) {
+                    require(input != null && output != null)
+                    val requestJson = OxOperitHookFiles.read(input, OxOperitTypeScriptCompiler.MAX_REQUEST_BYTES)
+                    val json = OxOperitTypeScriptCompiler.compile(assets, requestJson)
+                    OxOperitHookFiles.write(output, json, OxOperitTypeScriptCompiler.MAX_RESULT_BYTES)
+                    Bundle().apply { putBoolean("hookReady", true) }
                 } else {
-                    require(entry != null && input != null && output != null)
-                    OxOperitHookFiles.read(input)
+                    evaluateRequest(action, args, input, output)
                 }
-                evaluate(action, source, tool, arguments, entry, modules, JSONObject(environment), output)
             } catch (_: TimeoutCancellationException) {
-                failure("Operit 脚本执行超时")
+                failure(timeoutError)
             } catch (_: QuickJsInterruptedException) {
-                failure("Operit 脚本执行超时")
+                failure(timeoutError)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: LinkageError) {
                 failure("Operit JavaScript 引擎无法启动")
             } catch (_: Exception) {
-                failure("Operit 脚本执行失败，请检查脚本和参数")
+                failure(if (isCompiler) "Operit TypeScript 编译失败" else "Operit 脚本执行失败，请检查脚本和参数")
             } finally {
                 busy.set(false)
             }
@@ -101,6 +97,29 @@ class OxOperitScriptService : Service() {
     override fun onDestroy() {
         jobs.cancel()
         super.onDestroy()
+    }
+
+    private suspend fun evaluateRequest(
+        action: Int,
+        args: Bundle,
+        input: ParcelFileDescriptor?,
+        output: ParcelFileDescriptor?,
+    ): Bundle {
+        val source = args.getString("source") ?: ""
+        val tool = args.getString("tool") ?: ""
+        val entry = args.getString("entry")
+        val modules = args.getBinder("modules")
+        val environment = args.getString("environment") ?: "{}"
+        require(source.length in 1..MAX_SOURCE && environment.length <= MAX_SOURCE)
+        require((entry == null) == (modules == null))
+        val arguments = if (action == RUN_TOOL) {
+            require(TOOL_NAME.matches(tool))
+            args.getString("arguments").orEmpty().also { require(it.length <= MAX_JSON) }
+        } else {
+            require(entry != null && input != null && output != null)
+            OxOperitHookFiles.read(input)
+        }
+        return evaluate(action, source, tool, arguments, entry, modules, JSONObject(environment), output)
     }
 
     private suspend fun evaluate(
@@ -199,6 +218,7 @@ class OxOperitScriptService : Service() {
         const val RUN_TOOL = 1
         const val DISCOVER_FINALIZE = 2
         const val RUN_FINALIZE = 3
+        const val COMPILE_TYPESCRIPT = 7
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L

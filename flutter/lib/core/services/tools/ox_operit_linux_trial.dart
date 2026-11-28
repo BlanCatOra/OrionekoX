@@ -79,6 +79,21 @@ class OxOperitLinuxTrial {
     readModule: readModule,
   );
 
+  Future<String> transpile({
+    required String fileName,
+    required String source,
+    required bool inspectOnly,
+    void Function()? checkCurrent,
+  }) => _run(
+    operation: '--transpile-ts',
+    source: source,
+    arguments: const {},
+    environment: const {},
+    checkCurrent: checkCurrent,
+    fileName: fileName,
+    inspectOnly: inspectOnly,
+  );
+
   Future<String> _run({
     String? operation,
     String? tool,
@@ -88,17 +103,22 @@ class OxOperitLinuxTrial {
     void Function()? checkCurrent,
     String? entry,
     Future<Uint8List?> Function(String name, int remaining)? readModule,
+    String? fileName,
+    bool inspectOnly = false,
   }) async {
     if (_cancelled) throw const FormatException('Operit 工具运行已取消');
     if (_started || !Platform.isLinux) {
       throw const FormatException('无法启动此次 Linux 工具运行');
     }
     _started = true;
+    final isCompile = operation == '--transpile-ts';
     final isMenu = operation?.endsWith('-input-menu') == true;
-    final isPrompt = operation != null && !isMenu;
+    final isPrompt = operation != null && !isMenu && !isCompile;
     final inputLimit = isPrompt ? 4 * 1024 * 1024 : 24 * 1024;
-    final outputLimit = isMenu ? 96 * 1024 : inputLimit;
-    final outputError = isMenu
+    final outputLimit = isCompile ? 1024 * 1024 : isMenu ? 96 * 1024 : inputLimit;
+    final outputError = isCompile
+        ? 'TypeScript 编译结果超过 1 MiB'
+        : isMenu
         ? '插件菜单输出超过 96 KiB'
         : isPrompt
         ? '预处理输出超过 4 MiB'
@@ -136,7 +156,15 @@ class OxOperitLinuxTrial {
     FormatException failure(int code) {
       if (_cancelled) return const FormatException('Operit 工具运行已取消');
       if (timedOut || code == 5 || code == -14 || code == -24) {
-        return const FormatException('Operit 脚本执行超时');
+        return FormatException(isCompile ? 'TypeScript 编译超时' : 'Operit 脚本执行超时');
+      }
+      if (isCompile) {
+        return FormatException(switch (code) {
+          6 => outputError,
+          7 => '当前 Linux 系统无法建立 TypeScript 编译隔离环境',
+          8 => '应用的 TypeScript 编译器资源不可读取',
+          _ => 'TypeScript 编译失败，请核对脚本和模块大小',
+        });
       }
       return FormatException(switch (code) {
         3 => '无法加载 ToolPkg 模块，请检查引用路径与包内文件',
@@ -161,13 +189,15 @@ class OxOperitLinuxTrial {
       checkCurrent?.call();
       _usedConfiguration = environment.isNotEmpty;
       process.stdin.writeln(
-        jsonEncode({
-          'source': source,
-          'tool': ?tool,
-          'args': arguments,
-          if (environment.isNotEmpty) 'environment': environment,
-          'entry': ?entry,
-        }),
+        jsonEncode(isCompile
+            ? {'fileName': fileName, 'source': source, 'inspectOnly': inspectOnly}
+            : {
+                'source': source,
+                'tool': ?tool,
+                'args': arguments,
+                if (environment.isNotEmpty) 'environment': environment,
+                'entry': ?entry,
+              }),
       );
       await process.stdin.flush();
       final frame = BytesBuilder(copy: true);

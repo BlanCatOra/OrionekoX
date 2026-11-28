@@ -1085,8 +1085,11 @@ class OxAppProviders extends ChangeNotifier {
     required bool enabled,
   }) => _enqueueConfirmedMutation(() async {
     final tools = operitChatTools!;
-    tools.store.currentInstallation(package);
+    final current = tools.store.currentInstallation(package);
     if (tools.isEnabled(package) == enabled) return;
+    if (enabled && current.requiresTypeScript) {
+      await tools.store.readExecutable(current);
+    }
     await _saveOperitChange(package.key, package.sourceDigest, (tools) {
       if (enabled) {
         tools.enable(package);
@@ -1171,6 +1174,7 @@ class OxAppProviders extends ChangeNotifier {
     await store.install(
       draft,
       replaceDigest: replacing?.sourceDigest,
+      replacingSnapshot: replacing,
       confirmReplacement: replacing?.sourceDigest == draft.sourceDigest
           ? null
           : (commit) => _changeInstalledOperitPackage(

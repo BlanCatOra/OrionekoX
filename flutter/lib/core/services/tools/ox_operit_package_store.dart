@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
+import 'package:orionekox/core/services/tools/ox_operit_typescript.dart';
 
 part 'ox_operit_environment.dart';
 
@@ -18,6 +19,34 @@ typedef OxOperitPackageDraft = ({
 
 const _packageIndexVersion = 2;
 typedef _FileStamp = (DateTime, DateTime, int);
+const _artifactVersion = 1;
+
+typedef OxOperitExecutionReference = ({
+  String kind,
+  String sourceDigest,
+  String compilerKey,
+  String artifactDigest,
+  int size,
+});
+
+typedef _CompiledExecution = ({
+  OxOperitExecutionReference reference,
+  Uint8List bytes,
+});
+
+extension on OxOperitExecutionReference {
+  String get _filename =>
+      '$sourceDigest-${OxHarnessDigest.sha256Hex(compilerKey)}-$artifactDigest.bin';
+
+  Map<String, dynamic> _toJson() => {
+    'version': _artifactVersion,
+    'kind': kind,
+    'sourceDigest': sourceDigest,
+    'compilerKey': compilerKey,
+    'artifactDigest': artifactDigest,
+    'size': size,
+  };
+}
 
 class OxInstalledOperitPackage {
   const OxInstalledOperitPackage({
@@ -30,6 +59,8 @@ class OxInstalledOperitPackage {
     this.environmentRevision = 0,
     this.sealedEnvironment = const {},
     this.chatReadableEnvironment = const {},
+    this.archiveNeedsTypeScript,
+    this.executionArtifact,
   });
 
   final String key;
@@ -40,6 +71,11 @@ class OxInstalledOperitPackage {
   final String installation;
   final Map<String, String> sealedEnvironment;
   final Set<String> chatReadableEnvironment;
+  final bool? archiveNeedsTypeScript;
+  final OxOperitExecutionReference? executionArtifact;
+  bool get requiresTypeScript =>
+      filename.toLowerCase().endsWith('.ts') ||
+      (archiveNeedsTypeScript ?? package.requiresTypeScript);
 
   List<String> missingEnvironment(
     Iterable<OxOperitEnvironmentField> fields, {
@@ -67,31 +103,64 @@ class OxInstalledOperitPackage {
 
 /// 每个工具包用独立文件保存。文件头记录预览内容，其后保留原始文件的字节。
 class OxOperitPackageStore {
-  OxOperitPackageStore({required String statePath, OxVaultClient? vault})
-    : _vault = vault ?? OxPlatformVaultClient(),
-      _directory = Directory(
-        '${File(statePath).parent.path}${Platform.pathSeparator}operit-packages',
-      );
+  OxOperitPackageStore({
+    required String statePath,
+    OxVaultClient? vault,
+    OxOperitTranspile? transpile,
+    String compilerKey = OxOperitTypeScript.compilerKey,
+  }) : _vault = vault ?? OxPlatformVaultClient(),
+       _builder = OxOperitExecutionArtifact(
+         transpile ?? const OxOperitTypeScript().transpile,
+       ),
+       _compilerKey = '$compilerKey;artifact=$_artifactVersion',
+       _directory = Directory(
+         '${File(statePath).parent.path}${Platform.pathSeparator}operit-packages',
+       );
 
   static const _maxHeaderBytes = 4 * 1024 * 1024;
   static final _keyPattern = RegExp(r'^[a-f0-9]{64}$');
   final Directory _directory;
   final OxVaultClient _vault;
+  final OxOperitExecutionArtifact _builder;
+  final String _compilerKey;
   static String _installationId() {
     final random = Random.secure();
     return base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
   }
 
   final _indexUpdates = <(String, String), Future<OxInstalledOperitPackage?>>{};
+  final _compilations = <(String, String), Future<_CompiledExecution>>{};
+  final _previews = Expando<_CompiledExecution>();
 
   Future<OxOperitPackageDraft> prepare(OxPickedFile file) async {
     final bytes = await _readSource(file);
     final sourceDigest = OxHarnessDigest.sha256HexBytes(bytes);
-    final package = await OxOperitToolPackageReader().read(
+    final source = await OxOperitToolPackageReader().readWithManifest(
       file,
       sourceBytes: bytes,
     );
-    return (package: package, file: file, sourceDigest: sourceDigest);
+    final draft = (
+      package: source.package,
+      file: file,
+      sourceDigest: sourceDigest,
+    );
+    if (!source.package.requiresTypeScript) return draft;
+    try {
+      _previews[source.package] = await _compile(
+        key: keyFor(draft),
+        filename: file.name,
+        sourceDigest: sourceDigest,
+        source: bytes,
+        manifest: source.manifest,
+      );
+      return draft;
+    } on FormatException catch (error) {
+      return (
+        package: source.package.withExecutionIssue(error.message),
+        file: file,
+        sourceDigest: sourceDigest,
+      );
+    }
   }
 
   Future<List<OxInstalledOperitPackage>> list() async {
@@ -187,18 +256,79 @@ class OxOperitPackageStore {
   Future<void> install(
     OxOperitPackageDraft draft, {
     String? replaceDigest,
+    OxInstalledOperitPackage? replacingSnapshot,
     Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
+    final previous = find(keyFor(draft));
+    if (previous?.sourceDigest != replaceDigest) _changedPackage();
+    if (replacingSnapshot != null) _verifySnapshot(previous, replacingSnapshot);
     final bytes = await _readSource(draft.file);
     if (OxHarnessDigest.sha256HexBytes(bytes) != draft.sourceDigest) {
       throw const FormatException('文件已更改，请重新预览');
+    }
+    final issue = draft.package.executionIssue;
+    if (issue != null) throw FormatException(issue);
+    _CompiledExecution? compiled;
+    if (draft.package.requiresTypeScript ||
+        draft.file.name.toLowerCase().endsWith('.ts')) {
+      final prepared = _previews[draft.package];
+      final isArchive = _isArchive(draft.file.name);
+      if (prepared != null &&
+          prepared.reference.sourceDigest == draft.sourceDigest &&
+          prepared.reference.kind == (isArchive ? 'archive' : 'script')) {
+        compiled = prepared;
+      } else {
+        final manifest = isArchive
+            ? await OxOperitToolPackageReader().readArchiveManifest(bytes)
+            : null;
+        compiled = await _compile(
+          key: keyFor(draft),
+          filename: draft.file.name,
+          sourceDigest: draft.sourceDigest,
+          source: bytes,
+          manifest: manifest,
+        );
+      }
     }
     await _write(
       draft,
       bytes,
       replaceDigest: replaceDigest,
+      expected: previous,
+      compiled: compiled,
       confirmReplacement: confirmReplacement,
     );
+  }
+
+  Future<_CompiledExecution> _compile({
+    required String key,
+    required String filename,
+    required String sourceDigest,
+    required Uint8List source,
+    required Map<String, dynamic>? manifest,
+  }) {
+    final binding = (key, sourceDigest);
+    return _compilations.putIfAbsent(binding, () async {
+      try {
+        final bytes = await _builder.build(
+          filename: filename,
+          bytes: source,
+          manifest: manifest,
+        );
+        return (
+          bytes: bytes,
+          reference: (
+            kind: manifest == null ? 'script' : 'archive',
+            sourceDigest: sourceDigest,
+            compilerKey: _compilerKey,
+            artifactDigest: OxHarnessDigest.sha256HexBytes(bytes),
+            size: bytes.length,
+          ),
+        );
+      } finally {
+        _compilations.remove(binding);
+      }
+    });
   }
 
   Future<bool> _write(
@@ -207,49 +337,82 @@ class OxOperitPackageStore {
     required String? replaceDigest,
     _FileStamp? indexedAt,
     OxInstalledOperitPackage? editing,
+    OxInstalledOperitPackage? expected,
+    bool repairing = false,
+    _CompiledExecution? compiled,
     Map<String, String>? sealed,
     Set<String>? chatReadable,
     Future<void> Function(void Function() commit)? confirmReplacement,
   }) async {
     final package = draft.package;
     final key = keyFor(draft);
-    final retain = editing ?? (indexedAt == null ? null : find(key));
-    final access =
-        chatReadable ?? retain?.chatReadableEnvironment ?? const <String>{};
-    final manifest = utf8.encode(
-      jsonEncode({
-        'indexVersion': _packageIndexVersion,
-        'installation': retain?.installation ?? _installationId(),
-        'environmentRevision':
-            (retain?.environmentRevision ?? 0) + (editing == null ? 0 : 1),
-        'environment': [
-          for (final field in package.environment) field.toJson(),
-        ],
-        'settings': sealed ?? retain?.sealedEnvironment ?? <String, String>{},
-        if (access.isNotEmpty)
-          'chatReadableEnvironment': (access.toList()..sort()),
-        'id': package.id,
-        'name': package.name,
-        'version': package.version,
-        'filename': draft.file.name,
-        'digest': draft.sourceDigest,
-        'size': bytes.length,
-        'tools': package.tools
-            .map(
-              (tool) => {
+    final base = editing ?? expected ?? (indexedAt == null ? null : find(key));
+    final retain = base?.sourceDigest == draft.sourceDigest ? base : null;
+    final installation = retain?.installation ?? _installationId();
+    OxOperitExecutionReference? artifactFor(
+      OxInstalledOperitPackage? current,
+    ) =>
+        compiled?.reference ??
+        (current?.sourceDigest == draft.sourceDigest
+            ? current?.executionArtifact
+            : null);
+    Uint8List header(
+      OxInstalledOperitPackage? saved,
+      OxOperitExecutionReference? artifact,
+    ) {
+      final access =
+          chatReadable ?? saved?.chatReadableEnvironment ?? const <String>{};
+      final archive = _isArchive(draft.file.name);
+      final needsTypeScript =
+          package.requiresTypeScript ||
+          saved?.archiveNeedsTypeScript == true ||
+          artifact?.kind == 'archive';
+      final manifest = utf8.encode(
+        jsonEncode({
+          'indexVersion': repairing
+              ? saved!.indexVersion
+              : _packageIndexVersion,
+          'installation': saved?.installation ?? installation,
+          'environmentRevision':
+              (saved?.environmentRevision ?? 0) + (editing == null ? 0 : 1),
+          'environment': [
+            for (final field in package.environment) field.toJson(),
+          ],
+          'settings': sealed ?? saved?.sealedEnvironment ?? <String, String>{},
+          if (access.isNotEmpty)
+            'chatReadableEnvironment': (access.toList()..sort()),
+          'id': package.id,
+          'name': package.name,
+          'version': package.version,
+          'filename': draft.file.name,
+          'digest': draft.sourceDigest,
+          'size': bytes.length,
+          if (archive &&
+              (needsTypeScript ||
+                  editing == null ||
+                  saved?.archiveNeedsTypeScript != null))
+            'requiresTypeScript': needsTypeScript,
+          if (artifact != null) 'executionArtifact': artifact._toJson(),
+          'tools': [
+            for (final tool in package.tools)
+              {
                 'name': tool.name,
                 'description': tool.description,
                 'parameters': tool.parameters,
                 'inputSchema': tool.inputSchema,
                 'advice': tool.advice,
               },
-            )
-            .toList(),
-      }),
-    );
-    if (manifest.length > _maxHeaderBytes) {
-      throw const FormatException('工具清单超过保存上限');
+          ],
+        }),
+      );
+      if (manifest.length > _maxHeaderBytes) {
+        throw const FormatException('工具清单超过保存上限');
+      }
+      return manifest;
     }
+
+    final initialArtifact = artifactFor(retain);
+    final manifest = header(retain, initialArtifact);
     await _directory.create(recursive: true);
     final temporary = await _directory.createTemp('.pending-');
     try {
@@ -257,17 +420,22 @@ class OxOperitPackageStore {
       final stage = File(
         '${temporary.path}${Platform.pathSeparator}package.oxpkg',
       );
+      final stagedArtifact = compiled == null
+          ? null
+          : File('${temporary.path}${Platform.pathSeparator}executable.bin');
       final output = await stage.open(mode: FileMode.write);
       try {
-        await output.writeFrom(
-          (ByteData(4)..setUint32(0, manifest.length)).buffer.asUint8List(),
-        );
+        await output.writeFrom(_prefix(manifest.length));
         await output.writeFrom(manifest);
         await output.writeFrom(bytes);
         await output.flush();
       } finally {
         await output.close();
       }
+      if (stagedArtifact != null) {
+        await stagedArtifact.writeAsBytes(compiled!.bytes, flush: true);
+      }
+      var validatedStamp = indexedAt;
       if (indexedAt != null) {
         final now = _fileStamp(target);
         if (now != indexedAt) {
@@ -284,26 +452,48 @@ class OxOperitPackageStore {
             return false;
           }
           if (_fileStamp(target) != now) return false;
+          validatedStamp = now;
         }
       }
+      var committed = false;
       void commit() => _withRecordLock(() {
+        if (committed) return;
         // 检查和替换在同一个同步段完成，防止旧确认覆盖更新后的包。
         final current = target.existsSync() ? _readRecord(target, key) : null;
-        if (current?.sourceDigest != replaceDigest) {
-          throw const FormatException('工具包已更改，请刷新后重试');
-        }
-        if (editing != null &&
-            (current?.installation != editing.installation ||
-                current?.environmentRevision != editing.environmentRevision)) {
-          throw const FormatException('配置已更改，请重新打开工具包');
+        if (current?.sourceDigest != replaceDigest) _changedPackage();
+        if (editing != null) _verifySnapshot(current, editing);
+        if (expected != null) _verifySnapshot(current, expected);
+        if (validatedStamp != null && _fileStamp(target) != validatedStamp) {
+          _changedPackage();
         }
         if (editing != null ||
             current == null ||
             current.sourceDigest != draft.sourceDigest ||
-            (current.indexVersion < _packageIndexVersion &&
-                current.filename == draft.file.name)) {
-          stage.renameSync(target.path);
+            (current.filename == draft.file.name &&
+                (current.needsIndexUpdate || compiled != null))) {
+          final next = artifactFor(current);
+          if (next != initialArtifact) {
+            final latest = header(current, next);
+            final output = stage.openSync(mode: FileMode.write);
+            try {
+              output.writeFromSync(_prefix(latest.length));
+              output.writeFromSync(latest);
+              output.writeFromSync(bytes);
+              output.flushSync();
+            } finally {
+              output.closeSync();
+            }
+          }
+          _publish(
+            target,
+            stage,
+            key: key,
+            previous: current?.executionArtifact,
+            next: next,
+            stagedArtifact: stagedArtifact,
+          );
         }
+        committed = true;
       });
 
       if (confirmReplacement == null) {
@@ -311,9 +501,75 @@ class OxOperitPackageStore {
       } else {
         await confirmReplacement(commit);
       }
+      if (!committed) throw const FormatException('已取消保存工具包');
       return true;
     } finally {
       await temporary.delete(recursive: true);
+    }
+  }
+
+  static Uint8List _prefix(int length) =>
+      (ByteData(4)..setUint32(0, length)).buffer.asUint8List();
+
+  static bool _isArchive(String filename) =>
+      filename.toLowerCase().endsWith('.toolpkg');
+
+  static Never _changedPackage() =>
+      throw const FormatException('工具包已更改，请刷新后重试');
+
+  static void _verifySnapshot(
+    OxInstalledOperitPackage? current,
+    OxInstalledOperitPackage snapshot,
+  ) {
+    if (current == null ||
+        current.key != snapshot.key ||
+        current.sourceDigest != snapshot.sourceDigest ||
+        current.installation != snapshot.installation) {
+      _changedPackage();
+    }
+    if (current.environmentRevision != snapshot.environmentRevision) {
+      throw const FormatException('配置已更改，请重新打开工具包');
+    }
+  }
+
+  File _artifactFile(String key, OxOperitExecutionReference reference) {
+    final separator = Platform.pathSeparator;
+    return File(
+      '${_directory.path}$separator.artifacts$separator$key'
+      '$separator${reference._filename}',
+    );
+  }
+
+  void _publish(
+    File target,
+    File stage, {
+    required String key,
+    required OxOperitExecutionReference? previous,
+    required OxOperitExecutionReference? next,
+    required File? stagedArtifact,
+  }) {
+    final changed = previous?._filename != next?._filename;
+    if (stagedArtifact != null) {
+      final artifact = _artifactFile(key, next!);
+      artifact.parent.createSync(recursive: true);
+      stagedArtifact.renameSync(artifact.path);
+    }
+    try {
+      stage.renameSync(target.path);
+    } catch (_) {
+      if (stagedArtifact != null && changed) _discardArtifact(key, next);
+      rethrow;
+    }
+    if (changed) _discardArtifact(key, previous);
+  }
+
+  void _discardArtifact(String key, OxOperitExecutionReference? reference) {
+    if (reference == null) return;
+    final file = _artifactFile(key, reference);
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } on FileSystemException {
+      // 清理失败时仍保留已提交的安装记录。
     }
   }
 
@@ -345,9 +601,108 @@ class OxOperitPackageStore {
     if (!file.existsSync()) return;
     _withRecordLock(() {
       if (!file.existsSync()) return;
-      currentInstallation(installed);
+      final current = currentInstallation(installed);
       file.deleteSync();
+      _discardArtifact(installed.key, current.executionArtifact);
     });
+  }
+
+  /// 校验已安装的来源和执行字节，必要时从同一原件重新生成执行产物。
+  Future<Uint8List> readExecutable(
+    OxInstalledOperitPackage installed, {
+    void Function()? checkCurrent,
+  }) async {
+    OxInstalledOperitPackage validate() {
+      checkCurrent?.call();
+      final current = currentInstallation(installed);
+      _verifySnapshot(current, installed);
+      return current;
+    }
+
+    final source = await readSource(validate());
+    final current = validate();
+    final isArchive = _isArchive(current.filename);
+    if (!current.requiresTypeScript &&
+        (!isArchive || current.archiveNeedsTypeScript == false)) {
+      return source;
+    }
+    final reference = current.executionArtifact;
+    if (current.requiresTypeScript &&
+        reference != null &&
+        reference.sourceDigest == current.sourceDigest &&
+        reference.compilerKey == _compilerKey &&
+        reference.kind == (isArchive ? 'archive' : 'script')) {
+      final bytes = await _readArtifact(current.key, reference);
+      validate();
+      if (bytes != null) return bytes;
+    }
+    final manifest = isArchive
+        ? await OxOperitToolPackageReader().readArchiveManifest(source)
+        : null;
+    validate();
+    if (manifest != null &&
+        !OxOperitToolPackageReader.archiveRequiresTypeScript(manifest)) {
+      return source;
+    }
+    final compiled = await _compile(
+      key: current.key,
+      filename: current.filename,
+      sourceDigest: current.sourceDigest,
+      source: source,
+      manifest: manifest,
+    );
+    validate();
+    final draft = (
+      file: OxPickedFile(
+        path: _recordFile(current.key).path,
+        name: current.filename,
+        sizeBytes: source.length,
+      ),
+      sourceDigest: current.sourceDigest,
+      package: current.package,
+    );
+    if (keyFor(draft) != current.key) _changedPackage();
+    await _write(
+      draft,
+      source,
+      replaceDigest: current.sourceDigest,
+      expected: current,
+      repairing: true,
+      compiled: compiled,
+      confirmReplacement: (commit) async {
+        validate();
+        commit();
+      },
+    );
+    validate();
+    return Uint8List.fromList(compiled.bytes);
+  }
+
+  Future<Uint8List?> _readArtifact(
+    String key,
+    OxOperitExecutionReference reference,
+  ) async {
+    final file = _artifactFile(key, reference);
+    try {
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final input = await file.open();
+      try {
+        if (await input.length() != reference.size) return null;
+        final bytes = await input.read(reference.size + 1);
+        if (bytes.length != reference.size ||
+            OxHarnessDigest.sha256HexBytes(bytes) != reference.artifactDigest) {
+          return null;
+        }
+        return bytes;
+      } finally {
+        await input.close();
+      }
+    } on FileSystemException {
+      return null;
+    }
   }
 
   Future<Uint8List> readSource(OxInstalledOperitPackage installed) async {
@@ -389,6 +744,42 @@ class OxOperitPackageStore {
     }
   }
 
+  static OxOperitExecutionReference? _readReference(Object? value) {
+    if (value is! Map<String, dynamic> ||
+        value['version'] != _artifactVersion) {
+      return null;
+    }
+    final kind = value['kind'];
+    final sourceDigest = value['sourceDigest'];
+    final artifactDigest = value['artifactDigest'];
+    final compilerKey = value['compilerKey'];
+    final size = value['size'];
+    if (kind is! String ||
+        (kind != 'script' && kind != 'archive') ||
+        sourceDigest is! String ||
+        !_keyPattern.hasMatch(sourceDigest) ||
+        artifactDigest is! String ||
+        !_keyPattern.hasMatch(artifactDigest) ||
+        compilerKey is! String ||
+        compilerKey.isEmpty ||
+        compilerKey.length > 1024 ||
+        size is! int ||
+        size < 1 ||
+        size >
+            (kind == 'script'
+                ? OxOperitExecutionArtifact.maxScriptBytes
+                : OxFilePickerService.maxAttachmentBytes)) {
+      return null;
+    }
+    return (
+      sourceDigest: sourceDigest,
+      artifactDigest: artifactDigest,
+      compilerKey: compilerKey,
+      kind: kind,
+      size: size,
+    );
+  }
+
   static OxInstalledOperitPackage _readRecord(File file, String key) {
     final input = file.openSync();
     try {
@@ -405,6 +796,8 @@ class OxOperitPackageStore {
           input.lengthSync() != 4 + length + size) {
         throw const FormatException('工具包文件不完整');
       }
+      final filename = record['filename'] as String;
+      final needsTypeScript = record['requiresTypeScript'];
       return OxInstalledOperitPackage(
         key: key,
         indexVersion: record['indexVersion'] as int? ?? 0,
@@ -418,8 +811,12 @@ class OxOperitPackageStore {
         sealedEnvironment: Map<String, String>.unmodifiable(
           (record['settings'] as Map? ?? const {}).cast<String, String>(),
         ),
-        filename: record['filename'] as String,
+        filename: filename,
         sourceDigest: record['digest'] as String,
+        archiveNeedsTypeScript: needsTypeScript is bool
+            ? needsTypeScript
+            : null,
+        executionArtifact: _readReference(record['executionArtifact']),
         package: OxOperitToolPackage(
           id: record['id'] as String,
           environment: List.unmodifiable([
@@ -428,6 +825,8 @@ class OxOperitPackageStore {
           ]),
           name: record['name'] as String,
           version: record['version'] as String,
+          requiresTypeScript:
+              needsTypeScript == true || filename.toLowerCase().endsWith('.ts'),
           tools: List.unmodifiable([
             for (final tool in record['tools'] as List)
               (

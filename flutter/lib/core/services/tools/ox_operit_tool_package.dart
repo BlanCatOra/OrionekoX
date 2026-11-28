@@ -4,10 +4,14 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:hjson_dart/hjson_dart.dart' show HjsonDecodeError, hjsonDecode;
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_typescript.dart';
+
+part 'ox_operit_execution_artifact.dart';
 
 typedef OxOperitTool = ({
   String name,
@@ -55,6 +59,8 @@ class OxOperitToolPackage {
     required this.version,
     required this.tools,
     this.environment = const [],
+    this.requiresTypeScript = false,
+    this.executionIssue,
   });
 
   final String id;
@@ -62,6 +68,18 @@ class OxOperitToolPackage {
   final String version;
   final List<OxOperitTool> tools;
   final List<OxOperitEnvironmentField> environment;
+  final bool requiresTypeScript;
+  final String? executionIssue;
+
+  OxOperitToolPackage withExecutionIssue(String issue) => OxOperitToolPackage(
+    id: id,
+    name: name,
+    version: version,
+    tools: tools,
+    environment: environment,
+    requiresTypeScript: requiresTypeScript,
+    executionIssue: issue,
+  );
 
   Map<String, OxOperitEnvironmentField> get mainEnvironment {
     final groups = <String, List<OxOperitEnvironmentField>>{};
@@ -88,18 +106,22 @@ class OxOperitToolPackage {
   }
 }
 
-/// 读取脚本声明和 ZIP 中显式列出的子包。预览阶段无需启动脚本运行时。
+/// 读取脚本声明和 ZIP 中显式列出的子包。
 class OxOperitToolPackageReader {
   static const _channel = MethodChannel('orionekox/file_picker');
   static const _maxScriptBytes = 2 * 1024 * 1024;
   static final _metadata = RegExp(
-    r"""^\s*(?:(?:"use strict"|'use strict')\s*;\s*)?/\*\s*METADATA\b([\s\S]*?)\*/""",
+    r"""^\s*(?:(?:"use strict"|'use strict')\s*;\s*)?(/\*\s*METADATA\b([\s\S]*?)\*/)""",
   );
 
   Future<OxOperitToolPackage> read(
     OxPickedFile selected, {
     Uint8List? sourceBytes,
-  }) async {
+  }) async =>
+      (await readWithManifest(selected, sourceBytes: sourceBytes)).package;
+
+  Future<({OxOperitToolPackage package, Map<String, dynamic>? manifest})>
+  readWithManifest(OxPickedFile selected, {Uint8List? sourceBytes}) async {
     final filename = selected.name.toLowerCase();
     if (filename.endsWith('.toolpkg')) {
       return _readArchive(
@@ -114,8 +136,12 @@ class OxOperitToolPackageReader {
     if (bytes.length > _maxScriptBytes) {
       throw const FormatException('脚本超过 2 MB');
     }
-    return _packageFromMetadata(
-      await _decodeManifest(_scriptMetadata(utf8.decode(bytes))),
+    return (
+      package: _packageFromMetadata(
+        await _decodeManifest(_scriptMetadata(utf8.decode(bytes))),
+        requiresTypeScript: filename.endsWith('.ts'),
+      ),
+      manifest: null,
     );
   }
 
@@ -130,13 +156,11 @@ class OxOperitToolPackageReader {
     return buffer.takeBytes();
   }
 
-  Future<OxOperitToolPackage> _readArchive({
-    String? path,
-    Uint8List? archive,
-  }) async {
+  Future<({OxOperitToolPackage package, Map<String, dynamic> manifest})>
+  _readArchive({String? path, Uint8List? archive}) async {
     final manifest = await _readManifest(path: path, archive: archive);
     final id = _requiredName(manifest['toolpkg_id'], '工具包 ID');
-    final scripts = _subpackageEntries(manifest);
+    final scripts = _subpackageEntries(manifest, allowTypeScript: true);
     final documents = scripts.isEmpty
         ? const <String, Uint8List>{}
         : await _readEntries(
@@ -159,16 +183,40 @@ class OxOperitToolPackageReader {
       }
       if (tools.length > 200) throw const FormatException('工具包超过 200 个工具');
     }
-    return OxOperitToolPackage(
-      id: id,
-      name: _label(manifest['display_name'], fallback: id),
-      version: _label(manifest['version']),
-      tools: List.unmodifiable(tools),
-      environment: List.unmodifiable(environment),
+    return (
+      package: OxOperitToolPackage(
+        id: id,
+        name: _label(manifest['display_name'], fallback: id),
+        version: _label(manifest['version']),
+        tools: List.unmodifiable(tools),
+        environment: List.unmodifiable(environment),
+        requiresTypeScript: _requiresTypeScript(manifest, scripts),
+      ),
+      manifest: manifest,
     );
   }
 
-  Future<({String entry, String source})?> readMainScript(Uint8List archive) async {
+  Future<Map<String, dynamic>> readArchiveManifest(Uint8List archive) =>
+      _readManifest(archive: archive);
+
+  static bool archiveRequiresTypeScript(Map<String, dynamic> manifest) =>
+      _requiresTypeScript(
+        manifest,
+        _subpackageEntries(manifest, allowTypeScript: true),
+      );
+
+  static bool _requiresTypeScript(
+    Map<String, dynamic> manifest,
+    Map<String, String> scripts,
+  ) {
+    final main = manifest['main'];
+    return (main is String && main.endsWith('.ts')) ||
+        scripts.values.any((path) => path.endsWith('.ts'));
+  }
+
+  Future<({String entry, String source})?> readMainScript(
+    Uint8List archive,
+  ) async {
     final manifest = await _readManifest(archive: archive);
     final value = manifest['main'];
     if (value == null) return null;
@@ -181,9 +229,12 @@ class OxOperitToolPackageReader {
     return (entry: value, source: utf8.decode(source));
   }
 
-  static bool _isScriptPath(String entry) =>
-      entry.endsWith('.js') && !entry.contains('\\') &&
-      entry.split('/').every((part) => part.isNotEmpty && part != '.' && part != '..');
+  static bool _isScriptPath(String entry, {bool allowTypeScript = false}) =>
+      (entry.endsWith('.js') || (allowTypeScript && entry.endsWith('.ts'))) &&
+      !entry.contains('\\') &&
+      entry
+          .split('/')
+          .every((part) => part.isNotEmpty && part != '.' && part != '..');
 
   Future<({String entry, String source})> readSubpackageScript(
     Uint8List archive,
@@ -208,14 +259,17 @@ class OxOperitToolPackageReader {
         name.contains('\u0000') ||
         name.contains('\\') ||
         !(name.endsWith('.js') || name.endsWith('.json')) ||
-        name.split('/').any(
-          (part) => part.isEmpty || part == '.' || part == '..',
-        )) {
+        name
+            .split('/')
+            .any((part) => part.isEmpty || part == '.' || part == '..')) {
       return null;
     }
     return Isolate.run(
       () => _readDesktopEntries(
-        [name], null, archive, limit: remaining.clamp(0, 96 * 1024),
+        [name],
+        null,
+        archive,
+        limit: remaining.clamp(0, 96 * 1024),
       )[name],
     );
   }
@@ -236,7 +290,10 @@ class OxOperitToolPackageReader {
     return _decodeManifest(utf8.decode(content));
   }
 
-  static Map<String, String> _subpackageEntries(Map<String, dynamic> manifest) {
+  static Map<String, String> _subpackageEntries(
+    Map<String, dynamic> manifest, {
+    bool allowTypeScript = false,
+  }) {
     final subpackages = _objects(manifest['subpackages']);
     if (subpackages.length > 32) {
       throw const FormatException('一次最多预览 32 个子包');
@@ -248,7 +305,7 @@ class OxOperitToolPackageReader {
       final entry = _requiredName(subpackage['entry'], '子包入口');
       if (scripts.containsKey(subId) ||
           !paths.add(entry) ||
-          !_isScriptPath(entry)) {
+          !_isScriptPath(entry, allowTypeScript: allowTypeScript)) {
         throw const FormatException('工具包包含无效或重复的子包入口');
       }
       scripts[subId] = entry;
@@ -381,8 +438,9 @@ class OxOperitToolPackageReader {
       _packageFromMetadata(_decodeObject(_scriptMetadata(source)));
 
   static OxOperitToolPackage _packageFromMetadata(
-    Map<String, dynamic> metadata,
-  ) {
+    Map<String, dynamic> metadata, {
+    bool requiresTypeScript = false,
+  }) {
     final id = _requiredName(metadata['name'], '脚本名称');
     return OxOperitToolPackage(
       id: id,
@@ -390,13 +448,14 @@ class OxOperitToolPackageReader {
       version: _label(metadata['version']),
       tools: List.unmodifiable(_parseTools(metadata)),
       environment: List.unmodifiable(_environment(metadata)),
+      requiresTypeScript: requiresTypeScript,
     );
   }
 
   static String _scriptMetadata(String source) {
     final header = _metadata.firstMatch(_withoutBom(source));
     if (header == null) throw const FormatException('脚本开头缺少 METADATA 声明');
-    return header.group(1)!;
+    return header.group(2)!;
   }
 
   static Map<String, dynamic> _decodeObject(String source) {
