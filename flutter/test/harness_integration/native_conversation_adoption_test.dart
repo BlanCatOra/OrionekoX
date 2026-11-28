@@ -37,6 +37,7 @@ void main() {
   late Map<String, dynamic> session;
   late List<Map> turns;
   late List<String> paths;
+  late List<String> nativeDirectories;
   var previewChanged = false;
   var previewTitle = '夜间书目';
   var previewRevision = stamp;
@@ -51,10 +52,15 @@ void main() {
     providers = OxAppProviders(
       harnessService: OxHarnessService.withRoot(
         dir,
-        transport: OxHarnessTransport(resolveDesktop: (directory) async {
-          expect(directory, cwd);
-          return (endpoint: 'http://127.0.0.1:${host.port}', token: 'local-fixture');
-        }),
+        transport: OxHarnessTransport(
+          resolveDesktop: (directory) async {
+            expect(directory, cwd);
+            return (endpoint: 'http://127.0.0.1:${host.port}', token: 'local-fixture');
+          },
+          resolveContainer: () async => (
+            endpoint: 'http://127.0.0.1:${host.port}', token: 'local-fixture',
+          ),
+        ),
       ),
       persistence: OxPersistenceService(
         filePath: '${dir.path}/state.json',
@@ -72,6 +78,7 @@ void main() {
     dir = await Directory.systemTemp.createTemp('ox-cli-library-');
     host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     paths = [];
+    nativeDirectories = [];
     turns = [];
     previewChanged = false;
     previewTitle = '夜间书目';
@@ -110,6 +117,7 @@ void main() {
       final prefix = '/v1/backends/${session['harness']}/native-sessions/';
       final raw = await utf8.decoder.bind(req).join();
       final body = raw.isEmpty ? {} : jsonDecode(raw) as Map;
+      if (path.startsWith(prefix)) nativeDirectories.add(body['cwd'] as String);
       var reply = <String, dynamic>{
         'ok': true,
         'backend': session['harness'],
@@ -846,6 +854,63 @@ void main() {
   Future<({int added, bool awaitingReply})> sync() =>
       chat.syncNativeHistory(chat.nativeHistoryTarget!, call: OxHarnessCall());
 
+  testWidgets('Android 从聊天浏览并接入 Ubuntu OpenCode，通过原目录同步问答', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    session.addAll({
+      'harness': 'opencode', 'transport': 'acp', 'interactivePermissions': true,
+    });
+    providers.upsertAgent(providers.activeAgentById('desk')!.copyWith(
+      harness: 'opencode', harnessEndpoint: oxContainerHarnessEndpoint, harnessToken: '',
+    ));
+    providers.completeOnboarding();
+    chat.createSession('读书笔记', agentId: 'desk');
+    final initial = chat.activeSessionId;
+    chat.saveDraft('稍后核对章节');
+    await tester.runAsync(() async {
+      chat.flushDraftNow();
+      await providers.persistence!.flush(throwOnError: true);
+    });
+    await tester.pumpWidget(OxApp(providers: providers, persistence: providers.persistence));
+    await tester.pumpAndSettle();
+    final live = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
+    expect(live.activeSessionId, initial);
+    expect(live.localNativeHistoryConfig?.cwd, cwd);
+
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tap(tester, '浏览 Ubuntu OpenCode 会话'));
+    await awaitLabel(tester, '夜间书目');
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tap(tester, '夜间书目'));
+    await awaitLabel(tester, '接入并打开');
+    await tester.pumpAndSettle();
+    expect(find.text('原生答复'), findsOneWidget);
+    await tester.runAsync(() => tap(tester, '接入并打开'));
+    for (var i = 0; i < 60 && live.activeSessionId == initial; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    await tester.pumpAndSettle();
+    expect(live.activeSession.usesUbuntuNativeSession, isTrue);
+    expect(live.nativeHistoryTarget?.native, native);
+    expect(nativeDirectories, [cwd, cwd, cwd, cwd]);
+    expect(turns, isEmpty);
+    expect(live.messages.last.text, '原生答复');
+
+    nativeRows.addAll([
+      {'role': 'user', 'text': '终端核对月份'},
+      {'role': 'assistant', 'text': '下一版在六月归档。'},
+    ]);
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tap(tester, '同步 Ubuntu 终端消息'));
+    await awaitLabel(tester, '已接收 2 条 Ubuntu 消息');
+    expect(live.messages.last.text, '下一版在六月归档。');
+    live.switchSession(initial);
+    expect(live.currentDraft, '稍后核对章节');
+  });
+
   testWidgets('聊天同步分歧时对照两端原文，经归属确认另存副本，重复导入打开已有会话', (tester) async {
     providers.completeOnboarding();
     final owner = (await tester.runAsync(adoptAndOpen))!;
@@ -1224,6 +1289,46 @@ void main() {
     expect(turns.single['text'], '继续查看书目');
     expect(turns.single, isNot(contains('history')));
     expect(paths.where((path) => path == '/v1/sessions'), isEmpty);
+  });
+
+  test('Ubuntu 接入沿用原生 ID 和原默认目录，冷启后仍使用原绑定', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final agent = providers.activeAgentById('desk')!;
+    final local = agent.copyWith(
+      harnessEndpoint: oxContainerHarnessEndpoint, harnessToken: '', harnessCwd: '',
+    );
+    providers.upsertAgent(local);
+    final owner = await adoptAndOpen();
+    expect(nativeDirectories, ['', '', cwd, cwd]);
+    await providers.persistence!.flush(throwOnError: true);
+    chat.dispose();
+    providers.dispose();
+    await open();
+    expect(chat.activeSession.id, owner);
+    expect(chat.activeSession.usesUbuntuNativeSession, isTrue);
+    expect(chat.nativeHistoryTarget?.endpoint, oxContainerHarnessEndpoint);
+    expect(chat.nativeHistoryTarget?.native, native);
+    expect(await chat.sendMessageWithActiveConfig('续读书目'), isTrue);
+    await waitForTurn(owner);
+    expect(turns.single['text'], '续读书目');
+    expect(turns.single, isNot(contains('history')));
+    expect(chat.messagesOf(owner).last.nativeSession, native);
+    expect(paths.where((path) => path == '/v1/sessions'), isEmpty);
+
+    hostDefaultCwd = '/another-workspace';
+    nativeDirectories.clear();
+    expect(await sync(), (added: 0, awaitingReply: false));
+    expect(nativeDirectories, [cwd, cwd, cwd]);
+    expect(chat.remoteConversations, isEmpty);
+
+    providers.upsertAgent(agent);
+    expect(chat.nativeHistoryTarget, isNull);
+    expect(chat.terminalReconnectTarget(owner), isNull);
+    paths.clear();
+    expect(await chat.sendMessageWithActiveConfig('续接原始书目'), isFalse);
+    expect(chat.lastErrorMessage, contains('本机 Ubuntu'));
+    expect(paths, isEmpty);
   });
 
   test('OpenCode 接入沿用预览目录，要求原模型和 ACP 交互审批回执一致', () async {

@@ -1319,6 +1319,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Object? _activeOperationToken;
   OxOperitLinuxTrial? _activeOperitRun;
   OxOperitToolInvocation? _activeOperitToolHook;
+  ({OxChatMessage reply, OxToolCancellation cancellation})? _activePhoneDisplayCall;
   bool _desktopSaving = false;
   OxHarnessCall? _nativeHistoryCall;
 
@@ -3180,7 +3181,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (session.usesDesktopSettings && (_terminalTarget(session) == null ||
         inputSource.isBackground || activeSessionId != session.id)) {
-      _setSessionError(session.id, '请通过接入时的 Agent 和 Host 在电脑会话中发送。');
+      _setSessionError(session.id, session.usesUbuntuNativeSession
+          ? '请打开这条聊天，并通过接入时的 Agent 和本机 Ubuntu 连接发送。'
+          : '请通过接入时的 Agent 和 Host 在电脑会话中发送。');
       _notifySafely();
       return false;
     }
@@ -4763,7 +4766,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     final providersState = _appProviders;
     if (providersState == null) return '全局状态容器未初始化';
     if (activeSession.usesDesktopSettings && _terminalTarget(activeSession) == null) {
-      return '请恢复接入电脑会话时的 Agent 和 Host 配置。';
+      return activeSession.usesUbuntuNativeSession
+          ? '请恢复接入时的 Agent 和本机 Ubuntu 连接。'
+          : '请恢复接入电脑会话时的 Agent 和 Host 配置。';
     }
     if (activeSession._parkedTerminalReplay != null) return _terminalReplayPendingMessage;
     // 发送进行中不允许压缩（含准备阶段）。
@@ -5024,7 +5029,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     if (originSession.usesDesktopSettings) {
-      _setSessionError(originSession.id, '电脑会话通过原 Harness 发送。');
+      _setSessionError(originSession.id, originSession.usesUbuntuNativeSession
+          ? '请通过原 Ubuntu CLI 发送此会话的消息。'
+          : '电脑会话通过原 Harness 发送。');
       _notifySafely();
       return false;
     }
@@ -6657,6 +6664,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? OxOperitLinuxTrial() : null;
     if (linuxRun != null) _activeOperitRun = linuxRun;
+    final displayCancellation = spec.source == OxToolSource.builtin &&
+        spec.name == OxPhoneDisplayTools.spec.name ? OxToolCancellation() : null;
+    if (displayCancellation != null) {
+      _activePhoneDisplayCall = (reply: reply, cancellation: displayCancellation);
+    }
     try {
       return await providers.toolExecutor.execute(
         callId: trace.callId,
@@ -6667,6 +6679,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         linuxOperitRun: linuxRun,
         expectedRegistration: entry.registration,
         ownsCall: ownsExecution,
+        cancellation: displayCancellation,
         lifecycle: lifecycle,
       );
     } catch (_) {
@@ -6675,6 +6688,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     } finally {
       if (identical(_activeOperitRun, linuxRun)) _activeOperitRun = null;
       if (identical(_activeOperitToolHook, lifecycle)) _activeOperitToolHook = null;
+      if (displayCancellation != null &&
+          identical(_activePhoneDisplayCall?.cancellation, displayCancellation)) {
+        _activePhoneDisplayCall = null;
+      }
     }
   }
 
@@ -6748,6 +6765,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeOperitRun?.cancel();
     if (onlyReply == null || streamReply != null) {
       _activeOperitToolHook?.cancel('工具调用已取消。');
+    }
+    final displayCall = _activePhoneDisplayCall;
+    if (displayCall != null && (onlyReply == null || identical(displayCall.reply, onlyReply))) {
+      _activePhoneDisplayCall = null;
+      displayCall.cancellation.cancel();
     }
     _cancelContainerReplySave();
     streamReply?._endRequest();
@@ -7395,6 +7417,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   void dispose() {
     _activeOperitRun?.cancel();
     _activeOperitToolHook?.cancel('工具调用已取消。');
+    _activePhoneDisplayCall?.cancellation.cancel();
+    _activePhoneDisplayCall = null;
     _nativeHistoryCall?.cancel();
     _disposed = true;
     _appProviders?.unbindChatMemory(this);

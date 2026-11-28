@@ -84,7 +84,7 @@ extension OxChatDesktopContinuation on OxChatRuntimeController {
     if (pv.currentAgentId != session.agentId || session.usesDesktopSettings) {
       return null;
     }
-    final config = _terminalConfig(session.agentId, allowDesktop: true);
+    final config = _terminalConfig(session.agentId, allowManagedHost: true);
     if (config == null || !config.usesDesktop) return null;
     return _completedDesktopTarget(session, config, '');
   }

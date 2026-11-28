@@ -234,7 +234,7 @@ const _lessons = <_Lesson>[
       (
         icon: Icons.pan_tool_alt_outlined,
         action: '我来接管',
-        detail: '在副屏页或「手机副屏」通知中点「我来接管」，回到预览继续操作。',
+        detail: '聊天里的「停止生成」会结束本轮副屏操作。需要手动操作时，在副屏页或通知中点「我来接管」。',
       ),
     ],
     route: OxSubRouteId.phoneDisplay,
@@ -342,6 +342,11 @@ const _lessons = <_Lesson>[
         icon: Icons.open_in_new_rounded,
         action: '打开终端',
         detail: '从导航进入终端，点击终端画面唤起键盘。Ubuntu 安装与 CLI 管理在终端设置里。',
+      ),
+      (
+        icon: Icons.history_rounded,
+        action: '接续原会话',
+        detail: '配置本机 CLI 的 Agent 后，用聊天的更多操作浏览同一工作目录下的 CLI 会话。',
       ),
       (
         icon: Icons.extension_outlined,

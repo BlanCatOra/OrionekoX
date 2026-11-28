@@ -14,10 +14,16 @@ class OxOperitMenuItem {
 
 /// 一次菜单展示绑定用户打开的安装版本和会话。点击后重新读取插件返回的菜单。
 class OxOperitInputMenu {
-  OxOperitInputMenu._(this._runner, this._module, this._chatId, this.items);
+  OxOperitInputMenu._(
+    this._runner,
+    this._module,
+    this._chatId,
+    this._locale,
+    this.items,
+  );
   final OxOperitPromptRunner _runner;
   final OxOperitPromptModule _module;
-  final String _chatId;
+  final String _chatId, _locale;
   final List<OxOperitMenuItem> items;
 
   static Map<String, dynamic> _event(
@@ -34,6 +40,7 @@ class OxOperitInputMenu {
     'timestampMs': DateTime.now().millisecondsSinceEpoch,
     'eventPayload': {
       'chatId': chatId,
+      'runtime': 'main',
       'action': toggle == null ? 'create' : 'toggle',
       'toggleId': ?toggle,
     },
@@ -44,7 +51,16 @@ class OxOperitInputMenu {
     OxInstalledOperitPackage installed,
     String chatId, {
     required void Function() checkCurrent,
+    String? locale,
   }) async {
+    final configured = locale?.trim().replaceAll('_', '-');
+    final language =
+        configured == null ||
+            configured.isEmpty ||
+            configured == 'system' ||
+            configured.length > 64
+        ? PlatformDispatcher.instance.locale.toLanguageTag()
+        : configured;
     checkCurrent();
     final module = await runner.open(installed);
     checkCurrent();
@@ -54,6 +70,7 @@ class OxOperitInputMenu {
       module,
       {},
       checkCurrent: checkCurrent,
+      menuLocale: language,
     );
     checkCurrent();
     if (hooks is! List ||
@@ -69,6 +86,7 @@ class OxOperitInputMenu {
         module,
         _event(module, hook, chatId),
         checkCurrent: checkCurrent,
+        menuLocale: language,
       );
       checkCurrent();
       final rows = raw is Map ? raw['toggles'] : raw;
@@ -110,6 +128,7 @@ class OxOperitInputMenu {
       runner,
       module,
       chatId,
+      language,
       List.unmodifiable(items),
     );
   }
@@ -125,6 +144,7 @@ class OxOperitInputMenu {
       _module,
       _event(_module, item.hook, _chatId, toggle: item.id),
       checkCurrent: checkCurrent,
+      menuLocale: _locale,
     );
     checkCurrent();
     if (output is! Map || output['writes'] is! Map) {

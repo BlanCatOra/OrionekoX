@@ -2346,7 +2346,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     final items = <Widget>[];
     if (dest == OxV4NavDestination.chat) {
       final project = _chatProjectAgent;
-      final cli = oxBrowsableNativeClis[project?.harness];
+      final agentId = _chatRuntime.activeSession.agentId;
+      final nativeConfig = _chatRuntime.localNativeHistoryConfig;
+      final cli = oxBrowsableNativeClis[nativeConfig?.harness];
+      final historyTarget = _chatRuntime.nativeHistoryTarget;
+      final syncLabel = historyTarget?.endpoint == oxContainerHarnessEndpoint
+          ? '同步 Ubuntu 终端消息'
+          : '同步电脑消息';
       items.addAll([
         _popoverMenuItem(
           t,
@@ -2359,9 +2365,15 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (project != null && _terminalController.isPlatformSupported)
           _popoverMenuItem(t, '在项目中打开终端', '', itemFg,
             () => _openTerminalInFolder(project: project), icon: Icons.terminal_rounded),
-        if (project != null && cli != null)
-          _popoverMenuItem(t, '浏览本机 $cli 会话', '', itemFg,
-            () => _openLocalNativeHistory(project, cli), icon: Icons.history_rounded),
+        if (nativeConfig != null && cli != null)
+          _popoverMenuItem(
+            t,
+            nativeConfig.usesContainer ? '浏览 Ubuntu $cli 会话' : '浏览本机 $cli 会话',
+            '',
+            itemFg,
+            () => _openLocalNativeHistory(agentId, nativeConfig, cli),
+            icon: Icons.history_rounded,
+          ),
         _popoverMenuItem(t, '会话设置', '', itemFg, () {
           widget.router.pushSubRoute(OxSubRouteId.chatSessionSettings);
         }, icon: Icons.tune_rounded),
@@ -2398,9 +2410,9 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         if (_chatRuntime.localDesktopTarget case final target?)
           _popoverMenuItem(t, '在手机上继续', '', itemFg,
             () => _reviewDesktopGuiHandoff(target), icon: Icons.phone_android_rounded),
-        if (_chatRuntime.nativeHistoryTarget case final target?)
-          _popoverMenuItem(t, _chatRuntime.syncingNativeHistory ? '正在同步电脑消息' : '同步电脑消息',
-            '', itemFg, () => _syncNativeHistory(target), icon: Icons.sync_rounded),
+        if (historyTarget != null)
+          _popoverMenuItem(t, _chatRuntime.syncingNativeHistory ? '正在$syncLabel' : syncLabel,
+            '', itemFg, () => _syncNativeHistory(historyTarget), icon: Icons.sync_rounded),
         if (_chatRuntime.currentWatchReply case final reply?)
           _popoverMenuItem(t, '本轮观看码', '', itemFg, () {
             unawaited(showTurnWatchCode(context, _chatRuntime, _chatRuntime.activeSessionId, reply));
@@ -2578,20 +2590,24 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
-  Future<void> _openLocalNativeHistory(OxAgentSummary project, String cli) async {
-    if (_desktopSheetOpen || _chatProjectAgent != project) return;
+  Future<void> _openLocalNativeHistory(
+    String agentId,
+    OxHarnessConnectionConfig config,
+    String cli,
+  ) async {
     final chat = _chatRuntime;
+    final binding = config.memoryBinding;
+    bool sameSource() => chat.activeSession.agentId == agentId &&
+        chat.localNativeHistoryConfig?.memoryBinding == binding;
+    if (_desktopSheetOpen || !sameSource()) return;
     final providers = widget.providers;
     final router = widget.router;
     final session = chat.activeSessionId;
-    final binding = providers.resolveHarnessConfig(project).memoryBinding;
     final current = ValueNotifier(true);
     void invalidateIfChanged() {
       if (!current.value) return;
-      final active = mounted ? _chatProjectAgent : null;
-      if (active == null || active.id != project.id || router.hasSubRoute ||
-          _activeDestination != OxV4NavDestination.chat || chat.activeSessionId != session ||
-          providers.resolveHarnessConfig(active).memoryBinding != binding) {
+      if (!mounted || !sameSource() || router.hasSubRoute ||
+          _activeDestination != OxV4NavDestination.chat || chat.activeSessionId != session) {
         current.value = false;
       }
     }
@@ -2604,7 +2620,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     try {
       destination = await OxSheet.show<String>(
         context,
-        title: '本机 $cli 会话',
+        title: config.usesContainer ? 'Ubuntu $cli 会话' : '本机 $cli 会话',
         bodyHandlesScroll: true,
         child: ValueListenableBuilder<bool>(
           valueListenable: current,
@@ -2612,7 +2628,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
             physics: const ClampingScrollPhysics(),
             child: available
                 ? OxNativeConversationBrowser(
-                    agentId: project.id,
+                    agentId: agentId,
                     cliName: cli,
                     chat: chat,
                     backLabel: '返回聊天',
@@ -2641,8 +2657,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     try {
       final result = await _chatRuntime.syncNativeHistory(target, call: OxHarnessCall());
       if (!mounted || !visible()) return;
-      final detail = result.awaitingReply ? '电脑还有提问正在等待回复' : '已同步至最新';
-      OxToast.show(context, result.added == 0 ? detail : '已接收 ${result.added} 条电脑消息');
+      final ubuntu = target.endpoint == oxContainerHarnessEndpoint;
+      final source = ubuntu ? 'Ubuntu 终端' : '电脑';
+      final detail = result.awaitingReply ? '$source还有提问正在等待回复' : '已同步至最新';
+      final added = ubuntu
+          ? '已接收 ${result.added} 条 Ubuntu 消息'
+          : '已接收 ${result.added} 条电脑消息';
+      OxToast.show(context, result.added == 0 ? detail : added);
     } on OxNativeHistoryDifference catch (difference) {
       if (mounted && visible()) await _reviewNativeDifference(difference, visible);
     } on OxHarnessCancelledException {

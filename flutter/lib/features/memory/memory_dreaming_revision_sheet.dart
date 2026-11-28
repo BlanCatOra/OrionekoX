@@ -420,7 +420,11 @@ class _MemoryDreamingReferencesState extends State<MemoryDreamingReferences> {
                 return OxListTile(
                   title:
                       '${source.layer.key} · ${source.session} · ${source.turn}',
-                  subtitle: widget.original,
+                  subtitle:
+                      widget.original ??
+                      (widget.openSource != null && open == null
+                          ? '来源消息当前不可用'
+                          : null),
                   showChevron: open != null,
                   onTap: open,
                 );

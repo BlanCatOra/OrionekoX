@@ -79,7 +79,7 @@ class OxHarnessService {
         final cap = await _transport.nativeSessionRequest(config, 'capabilities', {'cwd': ?cwd}, call: call);
         if (cap['backend'] != config.harness || cap['state'] != 'available' ||
             cap['list'] != true || cap['load'] != true) {
-          throw OxHarnessException(oxNativeSessionNotice(cap['state'], config.harness));
+          throw OxHarnessException(oxNativeSessionNotice(cap['state'], config));
         }
       } else if (!oxNativeHandle(cursor)) {
         throw const FormatException();
@@ -118,7 +118,7 @@ class OxHarnessService {
     }
     final settings = await _transport.readBoundSettings(config, record, call: call);
     if (settings.receipt != record.terminalReceipt || settings.info.cwd != cwd) {
-      throw OxHarnessException('电脑上的原会话绑定已改变。');
+      throw OxHarnessException('原 CLI 会话的绑定已改变。');
     }
     final entry = await _findNativeSession(config, cwd: cwd, native: native, call: call);
     final preview = await previewNativeSession(config, entry, cwd: cwd, agentId: agentId, call: call);
@@ -137,10 +137,10 @@ class OxHarnessService {
     do {
       call.throwIfCancelled();
       if (!seenCursors.add(cursor) || deadline.elapsed > const Duration(minutes: 2)) {
-        throw OxHarnessException('未能在电脑的会话列表中定位这条对话，请稍后重试。');
+        throw OxHarnessException('未能在 CLI 会话列表中定位这条对话，请稍后重试。');
       }
       final page = await listNativeSessions(config, cwd: cwd, cursor: cursor, call: call);
-      if (page.cwd != cwd) throw OxHarnessException('电脑返回了另一个工作目录的会话列表。');
+      if (page.cwd != cwd) throw OxHarnessException('主机返回了另一个工作目录的会话列表。');
       final entry = page.entries.where((row) => row.id == native).firstOrNull;
       if (entry != null) return entry;
       cursor = page.nextCursor;
@@ -150,7 +150,7 @@ class OxHarnessService {
 
   Future<OxHarnessTerminalSettings> adoptNativeSession(OxHarnessConnectionConfig config,
       OxNativeSessionPreview preview, {required String agentId, required OxHarnessCall call}) async {
-    if (!preview.canAdopt || oxReadOnlyNativeClis.contains(config.harness)) throw OxHarnessException('这条电脑会话仅供阅读。');
+    if (!preview.canAdopt || oxReadOnlyNativeClis.contains(config.harness)) throw OxHarnessException('这条 CLI 会话可阅读或导入聊天副本。');
     if (!preview.belongsTo(agentId, config)) throw OxHarnessException('连接已改变，请重新预览。');
     final data = await _transport.nativeSessionRequest(config, 'adopt',
         {'cwd': preview.cwd, 'selection': preview.entry.selection, 'receipt': preview.receipt}, call: call);
@@ -158,7 +158,7 @@ class OxHarnessService {
     if (row is! Map<String, dynamic> || row['native_session'] != preview.entry.id ||
         row['cwd'] != preview.cwd || row['model'] is! String ||
         row['session_id'] is! String || !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(row['session_id'])) {
-      throw OxHarnessException('电脑返回了其他 CLI 会话，请重新预览。');
+      throw OxHarnessException('主机返回了其他 CLI 会话，请重新预览。');
     }
     if (config.harness == 'opencode' && row['model'] != preview.model) {
       throw OxHarnessException('OpenCode 原会话的模型已更改，请重新预览。');

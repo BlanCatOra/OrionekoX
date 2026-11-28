@@ -620,9 +620,8 @@ class OxToolCallCard extends StatelessWidget {
               ],
             ),
           ),
-          OxCollapsible(
-            expanded: progress != null,
-            child: Padding(
+          if (steps.length > 1)
+            Padding(
               padding: EdgeInsetsDirectional.fromSTEB(sp.md, 0, sp.md, sp.sm),
               child: OxSpringProgressBar(
                 value: settled / steps.length,
@@ -634,7 +633,6 @@ class OxToolCallCard extends StatelessWidget {
                 animated: animate,
               ),
             ),
-          ),
           OxAnimatedSize(
             alignment: AlignmentDirectional.topStart,
             curve: OxMotionSpec.expandCollapseCurve,

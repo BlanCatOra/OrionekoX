@@ -50,6 +50,6 @@ Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装�
 
 - [终端与 CLI](HARNESS.md) · [MCP 与工具](MCP.md) · [Operit 工具包](operit-import.md)
 - [提示词与 Skills](prompt-profiles.md) · [记忆与来源](memory.md) · [语音对话](VOICE.md)
-- [手机接续桌面聊天](HARNESS.md#从手机继续桌面聊天) · [导入与迁移](operit-import.md)
+- [手机接续桌面聊天](HARNESS.md#从手机继续桌面聊天) · [手机副屏](phone-display.md) · [导入与迁移](operit-import.md)
 
 在设置的「使用教程」可以复制地址。已安装 OrionekoX 的 Android 设备可打开 `orionekox://settings/guide`，离线阅读各章。主题、壁纸和字号在「外观与主题」里调整，备份入口位于「数据、备份与隐私」。

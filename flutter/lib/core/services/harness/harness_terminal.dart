@@ -117,13 +117,12 @@ class OxHarnessTerminalPreview {
         !RegExp(r'^oxs_[a-f0-9]{16}$').hasMatch(bridge)) {
       throw OxHarnessException('请输入终端显示的 oxs_ 会话 ID。');
     }
-    if (config.usesDesktop) {
+    if (config.usesManagedHost) {
       final key = OxHarnessDigest.sha256Hex(jsonEncode([config.bindingEndpoint, bridge]));
       return 's_terminal_$key';
     }
     final uri = Uri.tryParse(config.normalizedEndpoint);
     if (!config.isConfigured ||
-        config.usesManagedHost ||
         uri == null ||
         !uri.hasAuthority ||
         uri.host.isEmpty ||

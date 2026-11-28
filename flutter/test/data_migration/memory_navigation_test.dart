@@ -610,11 +610,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(runtime.memorySourceAvailable(record), isFalse);
     expect(find.byType(OxExcerptReader), findsNothing);
-    expect(find.text('此来源已变化，请返回记忆详情查看。'), findsOneWidget);
+    expect(find.text('这条来源当前不可用。'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('阅读压缩前原文'), findsNothing);
-    expect(find.text('当前会话中找不到关联的消息。'), findsOneWidget);
+    expect(find.text('关联消息当前不可用。'), findsOneWidget);
   });
 
   testWidgets('旧引用、会话归属变化及重复标识无法解出压缩来源', (tester) async {

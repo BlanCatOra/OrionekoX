@@ -10,11 +10,12 @@ class _TerminalLink {
     required this.model,
     required this.cwd,
     this.nativeAdopted = false,
+    this.fromUbuntu = false,
     this.reconnected = false,
   });
 
   final String agent, harness, binding, bridge, native, model, cwd;
-  final bool nativeAdopted, reconnected;
+  final bool nativeAdopted, fromUbuntu, reconnected;
 
   _TerminalLink reconnect(String connection) => _TerminalLink(
     agent: agent,
@@ -25,6 +26,7 @@ class _TerminalLink {
     model: model,
     cwd: cwd,
     nativeAdopted: nativeAdopted,
+    fromUbuntu: fromUbuntu,
     reconnected: true,
   );
 
@@ -37,6 +39,7 @@ class _TerminalLink {
     'model': model,
     'cwd': cwd,
     if (nativeAdopted) 'nativeAdopted': true,
+    if (fromUbuntu) 'fromUbuntu': true,
     if (reconnected) 'reconnected': true,
   };
 
@@ -65,11 +68,16 @@ class _TerminalLink {
         model: model,
         cwd: cwd,
         nativeAdopted: raw['nativeAdopted'] == true,
+        fromUbuntu: raw['fromUbuntu'] == true,
         reconnected: raw['reconnected'] == true,
       );
     }
     return null;
   }
+}
+
+extension OxChatTerminalOrigin on OxChatSessionMeta {
+  bool get usesUbuntuNativeSession => _terminalLink?.fromUbuntu == true;
 }
 
 typedef OxTerminalReconnectTarget = ({
@@ -189,7 +197,7 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
 
   OxHarnessConnectionConfig? _terminalConfig(
     String agentId, {
-    bool allowDesktop = false,
+    bool allowManagedHost = false,
   }) {
     final providers = _appProviders;
     final agent = providers?.activeAgentById(agentId);
@@ -201,13 +209,14 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       return null;
     }
     final config = providers.resolveHarnessConfig(agent);
-    if (config.usesDesktop) {
-      return allowDesktop && defaultTargetPlatform == TargetPlatform.linux
-          ? config
-          : null;
+    if (config.usesManagedHost) {
+      if (!allowManagedHost) return null;
+      final platform = config.usesContainer
+          ? TargetPlatform.android
+          : TargetPlatform.linux;
+      return defaultTargetPlatform == platform ? config : null;
     }
     if (!config.isConfigured ||
-        config.usesContainer ||
         OxAppProviders.harnessEndpointOrigin(config.endpoint) == null) {
       return null;
     }
@@ -221,8 +230,12 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
         link.agent != session.agentId) {
       return null;
     }
-    final config = _terminalConfig(link.agent, allowDesktop: link.nativeAdopted);
+    final config = _terminalConfig(
+      link.agent,
+      allowManagedHost: link.nativeAdopted,
+    );
     if (config == null ||
+        config.usesContainer != link.fromUbuntu ||
         config.memoryBinding != link.binding ||
         config.harness != link.harness ||
         (link.reconnected
@@ -235,7 +248,7 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
       agent: link.agent,
       binding: link.binding,
       native: link.native,
-      endpoint: config.normalizedEndpoint,
+      endpoint: config.usesContainer ? config.endpoint : config.normalizedEndpoint,
       harness: link.harness,
     );
   }
@@ -243,7 +256,12 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
   OxTerminalReconnectTarget? terminalReconnectTarget(String owner) {
     final session = sessions.where((row) => row.id == owner).firstOrNull;
     final link = session?._terminalLink;
-    if (session == null || link == null || link.agent != session.agentId) return null;
+    if (session == null ||
+        link == null ||
+        link.fromUbuntu ||
+        link.agent != session.agentId) {
+      return null;
+    }
     final config = _terminalConfig(link.agent);
     if (config == null || config.harness != link.harness) return null;
     return (

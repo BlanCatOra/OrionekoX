@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -366,6 +367,182 @@ void main() {
     expect(writes, hasLength(1));
   });
 
+  test('等候副屏状态时停止，原轮次结束后也没有发送触摸', () async {
+    final executor = OxToolExecutor(
+      registry: OxToolRegistry()..upsert(OxPhoneDisplayTools.spec),
+    );
+    OxPhoneDisplayTools.bind(executor);
+    final requested = Completer<void>();
+    final status = Completer<Map<String, Object?>>();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'status');
+      requested.complete();
+      return status.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final cancellation = OxToolCancellation();
+    final tool = executor.execute(
+      callId: 'pending-status',
+      toolName: 'phone_display',
+      arguments: const {'action': 'tap', 'x': .5, 'y': .5},
+      context: (agentId: agent, sessionId: 'thread'),
+      cancellation: cancellation,
+    );
+    await requested.future;
+    cancellation.cancel();
+    status.complete({
+      'supported': true,
+      'connection': 'ready',
+      'session': {
+        'id': screen,
+        'displayId': 9,
+        'width': 720,
+        'height': 1280,
+        'label': '副屏样本',
+        'owner': 'agent',
+        'agentId': agent,
+        'controlEpoch': 31,
+      },
+    });
+    expect((await tool).deniedReason, '本轮工具调用已结束');
+  });
+
+  test('停止回复取消当前副屏长按，后续轮次沿用同一授权', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final started = Completer<Map<Object?, Object?>>();
+    final cancelled = Completer<Map<Object?, Object?>>();
+    final finished = Completer<void>();
+    addTearDown(() {
+      if (!finished.isCompleted) finished.complete();
+    });
+    Map<Object?, Object?>? laterTap;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return {
+            'supported': true,
+            'connection': 'ready',
+            'session': {
+              'id': screen,
+              'displayId': 9,
+              'width': 720,
+              'height': 1280,
+              'label': '副屏样本',
+              'owner': 'agent',
+              'agentId': agent,
+              'controlEpoch': 31,
+              'foregroundEpoch': 15,
+            },
+          };
+        case 'longPress':
+          started.complete(Map.of(call.arguments as Map));
+          await finished.future;
+          return null;
+        case 'cancelOperation':
+          cancelled.complete(Map.of(call.arguments as Map));
+          return null;
+        case 'tap':
+          laterTap = Map.of(call.arguments as Map);
+          return null;
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var requests = 0;
+      server.listen((request) async {
+        await request.drain<void>();
+        final action = switch (++requests) {
+          1 => 'long_press',
+          2 => 'tap',
+          _ => null,
+        };
+        final delta = action == null
+            ? {'content': '点按已完成。'}
+            : {
+                'tool_calls': [
+                  {
+                    'index': 0,
+                    'id': 'screen-$action',
+                    'type': 'function',
+                    'function': {
+                      'name': 'phone_display',
+                      'arguments': jsonEncode({
+                        'action': action,
+                        'x': .5,
+                        'y': .5,
+                      }),
+                    },
+                  },
+                ],
+              };
+        request.response.headers.contentType = ContentType(
+          'text', 'event-stream', charset: 'utf-8',
+        );
+        final frame = jsonEncode({
+          'choices': [
+            {'delta': delta},
+          ],
+        });
+        request.response.write('data: $frame\n\ndata: [DONE]\n\n');
+        await request.response.close();
+      });
+      final app = OxAppProviders()..ensureBuiltinTools();
+      addTearDown(app.dispose);
+      app.upsertProvider(OxProviderConfig(
+        id: 'screen-provider',
+        name: '回环 Provider',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        selectedModel: 'screen-model',
+        models: const ['screen-model'],
+      ));
+      app.upsertAgent(const OxAgentSummary(
+        id: agent,
+        name: '副屏读者',
+        providerId: 'screen-provider',
+      ));
+      final chat = OxChatRuntimeController(
+        appProviders: app,
+        seedInitialDemo: false,
+      );
+      addTearDown(chat.dispose);
+      chat.createSession('副屏操作', agentId: agent);
+      final first = chat.sendMessageWithActiveConfig('长按副屏');
+      final hold = await started.future.timeout(const Duration(seconds: 5));
+      final interrupted = chat.messages.last;
+      chat.stopStream();
+      expect(await cancelled.future.timeout(const Duration(seconds: 5)), {
+        'sessionId': screen,
+        'agentId': agent,
+        'controlEpoch': 31,
+        'operationId': hold['operationId'],
+      });
+      expect(interrupted.deliveryState, 'interrupted');
+      expect(
+        interrupted.toolChain.single.resolvedOutcome,
+        OxToolCallOutcome.cancelled,
+      );
+      await chat.sendMessageWithActiveConfig('点按副屏');
+      finished.complete();
+      await first;
+      expect(laterTap?['operationId'], isA<int>());
+      expect(laterTap?['operationId'], isNot(hold['operationId']));
+      expect(laterTap?['controlEpoch'], 31);
+      expect(chat.messages.last.text, '点按已完成。');
+      expect(interrupted.toolChain.single.outputSummary, '已取消');
+      expect(requests, 3);
+    }, _Loopback());
+  });
+
   for (final takeBack in [false, true]) {
     final name = takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏画面随紧接的请求发送，返回后叙述继续且只保留摘要';
     test(name, () async {
@@ -492,6 +669,7 @@ void main() {
           'agentId': agent,
           'controlEpoch': 4,
           'foregroundEpoch': 9,
+          'operationId': isA<int>(),
         });
         final reply = chat.messages.last;
         final encoded = base64Encode(pixels);

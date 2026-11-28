@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
@@ -250,6 +251,188 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('聊天回执在编辑后回到发送时的确切归档消息', (tester) async {
+    runtime.createSession('入库登记', agentId: owner);
+    final originalSession = runtime.activeSessionId;
+    const messageId = 'catalog-note';
+    const body = '北侧展厅的索引已入册。';
+    runtime.messages.addAll([
+      OxChatMessage(id: messageId, isUser: true, text: body),
+      OxChatMessage(id: 'confirmation', isUser: false, text: '已收到索引。'),
+      OxChatMessage(id: 'follow-up', isUser: true, text: '请登记下一册。'),
+    ]);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    runtime.createSession('索引复查', agentId: owner);
+    final replySession = runtime.activeSessionId;
+    const otherBody = '南侧展厅的索引待更新。';
+    runtime.messages.add(
+      OxChatMessage(id: messageId, isUser: true, text: otherBody),
+    );
+
+    final note = preference.copyWith(
+      id: 'archived-reference',
+      sourceSession: originalSession,
+      sourceTurnId: messageId,
+      recallPaused: false,
+    );
+    final store = providers.memoryStore;
+    store.upsert(note);
+    final reply = OxChatMessage.fromJson({
+      ...OxChatMessage(
+        id: 'catalog-reply',
+        isUser: false,
+        text: '已完成复查。',
+      ).toJson(),
+      'firstRecallMemory': {
+        'owner': owner,
+        'records': [OxCoreMemorySource.capture(note).toJson()],
+      },
+    });
+    runtime.messages.add(reply);
+    store.saveNote(
+      note.copyWith(content: '按当前展厅重排索引。', sourceSession: replySession),
+      replacing: note,
+    );
+
+    await mount(
+      tester,
+      ChatWorkbenchPage(providers: providers, runtime: runtime),
+    );
+    await tester.longPress(find.text(reply.text, findRichText: true));
+    await tester.pumpAndSettle();
+    await expand(tester, '查看消息详情');
+    await expand(tester, recallTitle);
+    await expand(tester, '查看发送时版本');
+    await expand(tester, '阅读压缩前原文');
+    final reader = find.byType(OxExcerptReader);
+    expect(
+      find.descendant(of: reader, matching: find.text(body)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: reader, matching: find.text(otherBody)),
+      findsNothing,
+    );
+    expect(runtime.activeSessionId, replySession);
+
+    runtime.deleteSession(originalSession);
+    await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+    expect(find.text(body), findsNothing);
+    expect(find.text('这条来源当前不可用。'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('阅读压缩前原文'), findsNothing);
+    expect(find.text('发送时版本 · 来源不可用'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('会话摘要的发送回执打开受权限约束的压缩前原文', (tester) async {
+    const body = '第二册索引已核验。';
+    runtime.messages.addAll([
+      OxChatMessage(id: 'original', isUser: true, text: body),
+      OxChatMessage(id: 'acknowledged', isUser: false, text: '已保存校对结果。'),
+      OxChatMessage(id: 'next', isUser: true, text: '继续复查索引。'),
+    ]);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final summary = runtime
+        .memoryConversationRecords(owner, includeOriginals: false)
+        .single;
+    final reply = OxChatMessage.fromJson({
+      ...OxChatMessage(
+        id: 'summary-reply',
+        isUser: false,
+        text: '已更新。',
+      ).toJson(),
+      'firstRecallMemory': {
+        'owner': owner,
+        'records': [OxCoreMemorySource.capture(summary).toJson()],
+      },
+    });
+    runtime.messages.add(reply);
+    await mount(
+      tester,
+      MessageDetailPage(runtime: runtime, messageId: reply.id),
+    );
+    await expand(tester, recallTitle);
+    await expand(tester, '查看发送时版本');
+    await expand(tester, '查看压缩前原文');
+    expect(find.text('压缩前原文'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is SelectableText && w.data == body),
+      findsOneWidget,
+    );
+
+    providers.upsertAgent(
+      providers
+          .activeAgentById(owner)!
+          .copyWith(promptProfiles: settings.change(includeRecall: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('这份归档当前不可用。'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is SelectableText && w.data == body),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('常驻记忆回执逐条读取整理来源，证据失效时收起原文', (tester) async {
+    final session = runtime.activeSessionId;
+    const body = '馆藏登记完成后锁柜。';
+    const turns = ['locked-first', 'locked-second', 'locked-third'];
+    runtime.messages.addAll([
+      OxChatMessage(id: turns.first, isUser: true, text: '', rawMarkdown: body),
+      for (final turn in turns.skip(1))
+        OxChatMessage(id: turn, isUser: true, text: body),
+    ]);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 2).ok, isTrue);
+    final note = core.copyWith(
+      id: 'verified-dreaming-core',
+      sourceSession: session,
+      sourceTurnId: turns.first,
+      dreaming: OxDreamingProvenance(OxCoreMemorySource.fingerprint(body), [
+        for (final turn in turns)
+          OxDreamingSource('', OxMemoryLayer.l0, session, turn),
+      ]),
+    );
+    providers.memoryStore.upsert(note);
+    expect(runtime.memorySourceAvailable(note), isTrue);
+    final reply = OxChatMessage.fromJson({
+      ...OxChatMessage(id: 'core-reply', isUser: false, text: '已复核。').toJson(),
+      'firstCoreMemory': {
+        'owner': owner,
+        'records': [OxCoreMemorySource.capture(note).toJson()],
+      },
+    });
+    runtime.messages.add(reply);
+    expect(
+      runtime.inspectFirstCoreMemory(reply)?.single.sent?.origin?.dreaming,
+      note.dreaming!.sources,
+    );
+
+    await mount(
+      tester,
+      MessageDetailPage(runtime: runtime, messageId: reply.id),
+    );
+    await expand(tester, coreTitle);
+    await expand(tester, '查看发送时版本');
+    await expand(tester, '核对 3 个整理来源');
+    await expand(tester, 'L0 · $session · ${turns.first}');
+    final reader = find.byType(OxExcerptReader);
+    expect(find.text('压缩前的来源消息'), findsOneWidget);
+    expect(
+      find.descendant(of: reader, matching: find.text(body)),
+      findsOneWidget,
+    );
+
+    runtime.deleteMessage(turns.last);
+    await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+    expect(find.text('这条来源当前不可用。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Harness 详情保留发送回执并按当前授权核对正文', (tester) async {
     const title = '本轮共享记忆';
     final agent = providers
@@ -261,6 +444,10 @@ void main() {
         );
     providers.upsertAgent(agent);
     final sessionId = runtime.activeSessionId;
+    const originalBody = '请登记本次库房湿度。';
+    runtime.messages.add(
+      OxChatMessage(id: 'humidity-request', isUser: true, text: originalBody),
+    );
     expect(
       runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.agent),
       isTrue,
@@ -271,6 +458,7 @@ void main() {
       agentId: owner,
       content: '移交前复查库房湿度。',
       sourceSession: sessionId,
+      sourceTurnId: 'humidity-request',
     );
     const fragment = '移交前复查库房';
     const shared = OxMemoryRecord(
@@ -345,7 +533,8 @@ void main() {
     expect(find.text('发送时节选'), findsOneWidget);
     expect(find.text(fragment), findsOneWidget);
     expect(find.text(local.content), findsNothing);
-    expect(find.text('发送时来源 · ${runtime.activeSession.title}'), findsOneWidget);
+    final originAction = find.text('阅读来源消息');
+    expect(originAction, findsOneWidget);
 
     expect(
       runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.session),
@@ -358,8 +547,19 @@ void main() {
     expect(find.text(revised), findsOneWidget);
     expect(find.text(fragment), findsOneWidget);
 
+    await expand(tester, '阅读来源消息');
+    final reader = find.byType(OxExcerptReader);
+    expect(
+      find.descendant(of: reader, matching: find.text(originalBody)),
+      findsOneWidget,
+    );
+
     providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
     providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+    expect(find.text('这条来源当前不可用。'), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('当前无法查看记忆正文。'), findsOneWidget);
     expect(find.text(sentExcerpt), findsOneWidget);

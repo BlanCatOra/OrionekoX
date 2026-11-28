@@ -40,6 +40,14 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         var foreground: ObservedForeground? = null
         var control = OxSecondaryDisplayControl(null, 0)
         var touch: Touch? = null
+        var cancelledInputThrough = 0L
+
+        fun requireInput(agentId: String?, controlEpoch: Long, sequence: Long) {
+            control.requireMatch(agentId, controlEpoch)
+            if (sequence > 0 && sequence <= cancelledInputThrough) {
+                throw secondaryDisplayInputCancelled()
+            }
+        }
     }
 
     private data class App(val entry: ComponentName, val target: ComponentName, val uid: Int, val label: String)
@@ -58,7 +66,9 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         )
     }
 
-    private class Touch(val down: Long, var first: Contact, var second: Contact? = null)
+    private class Touch(
+        val down: Long, val sequence: Long, var first: Contact, var second: Contact? = null,
+    )
 
     @Synchronized
     override fun attach(clientLifetime: IBinder): Bundle = reply {
@@ -317,6 +327,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         agentId: String?,
         controlEpoch: Long,
         foregroundEpoch: Long,
+        inputSequence: Long,
         x: Float,
         y: Float,
         toX: Float,
@@ -326,7 +337,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val from = Contact(x, y)
         val to = Contact(toX, toY)
         if (!to.isInBounds) invalidContact()
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, from, end = to.takeIf { swipe })
+        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, from, end = to.takeIf { swipe })
     }
 
     override fun longPress(
@@ -334,12 +345,13 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         agentId: String?,
         controlEpoch: Long,
         foregroundEpoch: Long,
+        inputSequence: Long,
         x: Float,
         y: Float,
         timeoutMs: Int,
     ): Bundle = reply {
         val holdMs = timeoutMs.coerceIn(0, 2500) + 80L
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, Contact(x, y), holdMs = holdMs)
+        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, Contact(x, y), holdMs = holdMs)
     }
 
     override fun pinch(
@@ -347,6 +359,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         agentId: String?,
         controlEpoch: Long,
         foregroundEpoch: Long,
+        inputSequence: Long,
         from: FloatArray,
         to: FloatArray,
     ): Bundle = reply {
@@ -358,7 +371,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         if (start == secondStart || end == secondEnd) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "两个触点需要分开。")
         }
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, start, end, secondStart to secondEnd)
+        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, start, end, secondStart to secondEnd)
     }
 
     private fun gesture(
@@ -366,6 +379,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         agentId: String?,
         controlEpoch: Long,
         foregroundEpoch: Long,
+        inputSequence: Long,
         start: Contact,
         end: Contact? = null,
         secondPath: Pair<Contact, Contact>? = null,
@@ -375,10 +389,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             invalidContact()
         }
         fun requireCurrent(): Session = requireSession(sessionId).also {
-            it.control.requireMatch(agentId, controlEpoch)
+            it.requireInput(agentId, controlEpoch, inputSequence)
             requireForeground(it, foregroundEpoch)
         }
-        val touch = Touch(SystemClock.uptimeMillis(), start)
+        val touch = Touch(SystemClock.uptimeMillis(), inputSequence, start)
         val session = synchronized(this) {
             requireCurrent().also {
                 if (it.touch != null) {
@@ -431,6 +445,16 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         }
     }
 
+    @Synchronized
+    override fun cancelInput(sessionId: String, agentId: String, controlEpoch: Long, inputSequence: Long): Bundle = reply {
+        val session = requireSession(sessionId)
+        session.control.requireMatch(agentId, controlEpoch)
+        if (inputSequence <= 0) return@reply
+        // 输入队列按序提交，停止信号可以先于该次输入到达 Binder。
+        session.cancelledInputThrough = maxOf(session.cancelledInputThrough, inputSequence)
+        if (session.touch?.sequence == inputSequence) cancelTouch(session)
+    }
+
     private fun cancelTouch(session: Session) {
         val touch = session.touch ?: return
         session.touch = null
@@ -444,10 +468,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
 
     @Synchronized
     override fun pressBack(
-        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long,
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, inputSequence: Long,
     ): Bundle = reply {
         val session = requireSession(sessionId)
-        session.control.requireMatch(agentId, controlEpoch)
+        session.requireInput(agentId, controlEpoch, inputSequence)
         requireForeground(session, foregroundEpoch)
         val down = SystemClock.uptimeMillis()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
@@ -461,10 +485,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     override fun typeText(
-        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, text: String,
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, inputSequence: Long, text: String,
     ): Bundle = reply {
         synchronized(this) {
-            requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
+            requireSession(sessionId).requireInput(agentId, controlEpoch, inputSequence)
         }
         if (!platform.textInputAvailable) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_INPUT_UNAVAILABLE, "系统未开放定向的副屏键盘输入。")
@@ -476,7 +500,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         for (key in keys) {
             synchronized(this) {
                 val session = requireSession(sessionId)
-                session.control.requireMatch(agentId, controlEpoch)
+                session.requireInput(agentId, controlEpoch, inputSequence)
                 sendTextKey(session, foregroundEpoch, key.keyCode, key.metaState, key.scanCode)
             }
         }
@@ -484,10 +508,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
 
     @Synchronized
     override fun pressKey(
-        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, key: String,
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, inputSequence: Long, key: String,
     ): Bundle = reply {
         val session = requireSession(sessionId)
-        session.control.requireMatch(agentId, controlEpoch)
+        session.requireInput(agentId, controlEpoch, inputSequence)
         sendTextKey(session, foregroundEpoch, requireSecondaryDisplayKey(key))
     }
 

@@ -356,13 +356,107 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('2/2 步已结束'), findsNothing);
-      expect(progress, findsNothing);
+      expect(tester.widget<OxSpringProgressBar>(progress).value, 1);
       expect(find.text('1 步未完成'), findsOneWidget);
       expect(find.text('执行中'), findsNothing);
       expect(inStep(firstStep, '文件不存在'), findsOneWidget);
       expect(inStep(firstStep, '读取完成'), findsNothing);
       expect(inStep(secondStep, '读取完成'), findsOneWidget);
     });
+
+    for (final reduced in [false, true]) {
+      testWidgets('多步调用完成时正文对齐，减弱动效=$reduced', (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const completed = OxToolCallTrace(
+          id: 'one',
+          toolName: 'read_file',
+          argsSummary: '',
+          outputSummary: '已读取',
+          durationMs: 8,
+          success: true,
+        );
+        const pending = OxToolCallTrace(
+          id: 'two',
+          toolName: 'read_file',
+          argsSummary: '',
+          outputSummary: '',
+          durationMs: 0,
+          success: false,
+        );
+        final message = OxChatMessage(
+          id: 'read-two-files',
+          isUser: false,
+          text: '下面是这次读取的摘要。',
+          deliveryState: 'streaming',
+          toolChain: [completed, pending],
+        );
+        late StateSetter update;
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations: reduced,
+                textScaler: const TextScaler.linear(1.65),
+              ),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) {
+                  update = setState;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OxToolCallCard(
+                        message: message,
+                        expanded: false,
+                        highlighted: false,
+                        onToggle: () {},
+                      ),
+                      Text(message.text),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final body = find.text(message.text);
+        final anchor = tester.getTopLeft(body);
+        final fill = find.descendant(
+          of: find.byType(OxSpringProgressBar),
+          matching: find.byType(FractionallySizedBox),
+        );
+        double width() => tester.widget<FractionallySizedBox>(fill).widthFactor!;
+        expect(width(), .5);
+
+        update(() {
+          message.toolChain[1] = pending.copyWith(
+            outcome: OxToolCallOutcome.success,
+            outputSummary: '已读取',
+          );
+          message.deliveryState = 'sent';
+        });
+        await tester.pump();
+        expect(tester.getTopLeft(body), anchor);
+        if (reduced) {
+          expect(width(), 1);
+        } else {
+          expect(width(), .5);
+          await tester.pump(const Duration(milliseconds: 90));
+          expect(width(), inExclusiveRange(.5, 1));
+          expect(tester.getTopLeft(body), anchor);
+        }
+        await tester.pumpAndSettle();
+        expect(width(), closeTo(1, .001));
+        expect(tester.getTopLeft(body), anchor);
+        expect(find.text('已完成'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('多步工具标题跟随待完成操作，耗时保留在各步骤内', (tester) async {
       const read = OxToolCallTrace(

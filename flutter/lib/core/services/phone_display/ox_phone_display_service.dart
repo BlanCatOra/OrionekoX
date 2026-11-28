@@ -240,8 +240,10 @@ class OxPhoneDisplayService {
     required int controlEpoch,
     required String agentId,
     required String appId,
+    int? operationId,
   }) => _readStatus('switchApp', {
-    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    ..._sessionArguments(sessionId, agentId,
+      controlEpoch: controlEpoch, operationId: operationId),
     'appId': appId,
   });
 
@@ -273,6 +275,7 @@ class OxPhoneDisplayService {
     String? agentId,
     int? controlEpoch,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<Uint8List>(
     'capture',
     _sessionArguments(
@@ -280,6 +283,7 @@ class OxPhoneDisplayService {
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
   );
 
@@ -290,12 +294,14 @@ class OxPhoneDisplayService {
     String? agentId,
     int? controlEpoch,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>('tap', {
     ..._sessionArguments(
       sessionId,
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
     'x': x,
     'y': y,
@@ -308,12 +314,14 @@ class OxPhoneDisplayService {
     required int controlEpoch,
     String? agentId,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>('longPress', {
     ..._sessionArguments(
       sessionId,
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
     'x': x,
     'y': y,
@@ -328,12 +336,14 @@ class OxPhoneDisplayService {
     String? agentId,
     int? controlEpoch,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>('swipe', {
     ..._sessionArguments(
       sessionId,
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
     'x': x,
     'y': y,
@@ -348,12 +358,14 @@ class OxPhoneDisplayService {
     required int controlEpoch,
     String? agentId,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>('pinch', {
     ..._sessionArguments(
       sessionId,
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
     'from': [from.first.dx, from.first.dy, from.second.dx, from.second.dy],
     'to': [to.first.dx, to.first.dy, to.second.dx, to.second.dy],
@@ -364,6 +376,7 @@ class OxPhoneDisplayService {
     String? agentId,
     int? controlEpoch,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>(
     'pressBack',
     _sessionArguments(
@@ -371,6 +384,7 @@ class OxPhoneDisplayService {
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
   );
 
@@ -380,12 +394,14 @@ class OxPhoneDisplayService {
     required int controlEpoch,
     String? agentId,
     int? foregroundEpoch,
+    int? operationId,
   }) => channel.invokeMethod<void>('pressKey', {
     ..._sessionArguments(
       sessionId,
       agentId,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
     ),
     'key': key.name,
   });
@@ -396,6 +412,7 @@ class OxPhoneDisplayService {
     required int controlEpoch,
     String? agentId,
     int? foregroundEpoch,
+    int? operationId,
   }) {
     if (text.isEmpty || text.length > maxTextLength) {
       throw const FormatException('请输入文字，较长的内容可以分段发送。');
@@ -406,9 +423,27 @@ class OxPhoneDisplayService {
         agentId,
         controlEpoch: controlEpoch,
         foregroundEpoch: foregroundEpoch,
+        operationId: operationId,
       ),
       'text': text,
     });
+  }
+
+  Future<void> cancelOperation(
+    String sessionId, {
+    required String agentId,
+    required int controlEpoch,
+    required int operationId,
+  }) async {
+    try {
+      await channel.invokeMethod<void>('cancelOperation', _sessionArguments(
+        sessionId, agentId, controlEpoch: controlEpoch, operationId: operationId,
+      ));
+    } on PlatformException {
+      // 授权或连接已失效时，副屏服务会结束旧操作。
+    } on MissingPluginException {
+      // Flutter 引擎正在退出。
+    }
   }
 
   Future<void> stop(String sessionId) =>
@@ -427,10 +462,12 @@ class OxPhoneDisplayService {
     String? agentId, {
     int? controlEpoch,
     int? foregroundEpoch,
+    int? operationId,
   }) => {
     'sessionId': sessionId,
     'agentId': ?agentId,
     'controlEpoch': ?controlEpoch,
     'foregroundEpoch': ?foregroundEpoch,
+    'operationId': ?operationId,
   };
 }

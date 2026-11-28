@@ -131,6 +131,7 @@ void main() {
       expect(event['toolPkgId'], 'reader');
       expect(event['event'], 'toolpkg_input_menu_toggle');
       expect(event['eventName'], event['event']);
+      expect(args['menuLocale'], isA<String>());
       final env = jsonDecode(args['environment'] as String) as Map;
       if (call.method == 'createInputMenu') {
         return jsonEncode(
@@ -151,6 +152,7 @@ void main() {
     final app = OxAppProviders(
       persistence: OxPersistenceService(filePath: '${dir.path}/state'),
     );
+    app.updateAppLanguage('en');
     app.upsertAgent(OxAgentSummary(id: 'reader', name: '读者'));
     final chat = OxChatRuntimeController(
       appProviders: app,
@@ -165,6 +167,7 @@ void main() {
     final entered = Completer<void>();
     messenger.setMockMethodCallHandler(scripts, (call) async {
       calls.add(call.method);
+      expect((call.arguments as Map)['menuLocale'], 'en');
       if (call.method == 'discoverInputMenu') return '["reading"]';
       if (call.method == 'createInputMenu') {
         return '[{"id":"cycle","title":"下一档","description":"切换阅读行数","isChecked":true}]';
@@ -218,6 +221,7 @@ void main() {
     expect(events.single['eventPayload'], {
       'action': 'create',
       'chatId': 'book-a',
+      'runtime': 'main',
     });
     expect(store.find(installed.key)!.environmentRevision, 0);
     await panel.activate(panel.items.single, checkCurrent: () {});
@@ -225,6 +229,7 @@ void main() {
       'action': 'toggle',
       'toggleId': 'cycle',
       'chatId': 'book-a',
+      'runtime': 'main',
     });
     store = OxOperitPackageStore(statePath: '${dir.path}/state', vault: vault);
     runner = OxOperitPromptRunner(store);

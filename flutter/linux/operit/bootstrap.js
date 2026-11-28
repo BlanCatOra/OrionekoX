@@ -183,6 +183,8 @@
   function inputMenuHost() {
     const writes = Object.create(null);
     const readEnv = globalThis.getEnv;
+    const locale = typeof request.menuLocale === 'string' ? request.menuLocale : 'und';
+    globalThis.getLang = () => locale;
     const isArray = Array.isArray;
     let accepting = false, failure, attempts = 0;
     globalThis.getEnv = key => typeof key === 'string' && owns(writes, key)

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -10,6 +12,8 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_chat/ox_chat.dart';
 
 import 'memory_dreaming_source_review.dart';
+import 'memory_labels.dart';
+import 'memory_message_source.dart';
 
 /// 记忆版本对比。
 class MemoryDiffPage extends StatefulWidget {
@@ -229,6 +233,82 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
     return _difference;
   }
 
+  Widget _historicalSource(OxMemoryVersion version) {
+    final style = OxThemeScope.of(context).typography.bodyMuted;
+    final opened = widget.record;
+    if (opened.sourceDeleted) {
+      return Text(memorySourceDeletedLabel, style: style);
+    }
+    final providers = widget.providers;
+    final runtime = widget.runtime;
+    final owner = opened.agentId;
+    OxChatReadingSource? locate() => locateMemoryMessageSource(
+      providers,
+      runtime,
+      agent: owner,
+      session: version.sourceSession,
+      turn: version.sourceTurnId,
+    );
+
+    if (opened.javaSource == null &&
+        runtime != null &&
+        version.sourceTurnId.isNotEmpty) {
+      final source = locate();
+      if (source == null) return Text(memoryMessageUnavailable, style: style);
+      final libraryScoped = widget.libraryScoped;
+      return OxListTile(
+        title: memoryMessageAction(source),
+        subtitle: source.session.title,
+        horizontalPadding: 0,
+        showDivider: false,
+        showChevron: true,
+        onTap: () => unawaited(
+          showMemoryMessageSource(
+            context,
+            providers: providers,
+            runtime: runtime,
+            opened: source,
+            resolve: () {
+              if (!mounted ||
+                  !identical(widget.providers, providers) ||
+                  !identical(widget.runtime, runtime) ||
+                  widget.libraryScoped != libraryScoped ||
+                  (!libraryScoped && providers.currentAgentId != owner) ||
+                  widget.active?.call() == false) {
+                return null;
+              }
+              try {
+                final record = providers.memoryStore
+                    .readCurrentRecords(owner)
+                    .where(
+                      (row) => row.id == opened.id && row.layer == opened.layer,
+                    )
+                    .singleOrNull;
+                if (record == null ||
+                    record.sourceDeleted ||
+                    record.javaSource != null ||
+                    !record.history.contains(version)) {
+                  return null;
+                }
+                return locate();
+              } on OxMemoryStorageException {
+                return null;
+              }
+            },
+          ),
+        ),
+      );
+    }
+
+    return Text(
+      [
+        if (version.sourceSession.isNotEmpty) '来源 · ${version.sourceSession}',
+        if (version.sourceTurnId.isNotEmpty) '轮次 · ${version.sourceTurnId}',
+      ].join('  '),
+      style: style,
+    );
+  }
+
   Future<void> _restore(OxMemoryVersion version) async {
     final opened = widget.record;
     final update = widget.dreamingUpdate;
@@ -376,17 +456,6 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               style: t.typography.bodyMuted,
             ),
 
-          if (selected.sourceSession.isNotEmpty ||
-              selected.sourceTurnId.isNotEmpty)
-            Text(
-              [
-                if (selected.sourceSession.isNotEmpty)
-                  '来源 · ${selected.sourceSession}',
-                if (selected.sourceTurnId.isNotEmpty)
-                  '轮次 · ${selected.sourceTurnId}',
-              ].join('  '),
-              style: t.typography.bodyMuted,
-            ),
           if (selected.dreaming != null)
             MemoryDreamingSourceReview(
               providers: widget.providers,
@@ -396,7 +465,10 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
               libraryScoped: widget.libraryScoped,
               onOpenMessage: widget.onOpenMessage,
               chatSource: widget.chatSource,
-            ),
+            )
+          else if (selected.sourceSession.isNotEmpty ||
+              selected.sourceTurnId.isNotEmpty)
+            _historicalSource(selected),
           SizedBox(height: t.spacing.sm),
           Wrap(
             spacing: t.spacing.sm,

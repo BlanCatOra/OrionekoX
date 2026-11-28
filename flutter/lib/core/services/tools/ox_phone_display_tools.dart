@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -10,6 +11,8 @@ import 'ox_tool_executor.dart';
 import 'ox_tool_registry.dart';
 
 abstract final class OxPhoneDisplayTools {
+  static int _nextOperation = 0;
+
   static bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -83,12 +86,13 @@ abstract final class OxPhoneDisplayTools {
     OxToolExecutor executor, {
     OxPhoneDisplayService display = const OxPhoneDisplayService(),
   }) {
-    executor.registerLocalHandler(spec.name, (args, context) async {
+    executor.registerCancellableLocalHandler(spec.name, (args, context, cancellation, checkCurrent) async {
       if (context == null || context.agentId.isEmpty) {
         throw const OxToolExecutionError('请在 Agent 对话中使用手机副屏。');
       }
       final agent = context.agentId;
       final status = await display.status();
+      checkCurrent();
       final session = status.session;
       if (session == null ||
           session.owner != OxPhoneDisplayOwner.agent ||
@@ -128,6 +132,15 @@ abstract final class OxPhoneDisplayTools {
       if (reference != null && reference != _viewId(session, context)) {
         throw const OxToolExecutionError('副屏画面已变更。请先调用 view 查看当前应用。');
       }
+      final operationId = cancellation == null ? null : ++_nextOperation;
+      if (operationId != null) {
+        cancellation?.onCancel = () => unawaited(display.cancelOperation(
+          session.id,
+          agentId: agent,
+          controlEpoch: epoch,
+          operationId: operationId,
+        ));
+      }
       String operation;
       try {
         switch (action) {
@@ -164,6 +177,7 @@ abstract final class OxPhoneDisplayTools {
               controlEpoch: epoch,
               agentId: agent,
               appId: app.id!,
+              operationId: operationId,
             )).session;
             if (selected == null ||
                 selected.id != session.id ||
@@ -184,6 +198,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             if (image == null || image.isEmpty) {
               throw const OxToolExecutionError('副屏画面还未就绪。');
@@ -216,6 +231,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             operation = '点按';
           case 'long_press':
@@ -226,6 +242,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             operation = '长按';
           case 'swipe':
@@ -238,6 +255,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             operation = '滑动';
           case 'pinch':
@@ -248,6 +266,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             operation = '双指缩放';
           case 'back':
@@ -256,6 +275,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             operation = '返回';
           case 'type':
@@ -274,6 +294,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             return (
               text: '已向副屏「${session.label}」发送文字按键。',
@@ -296,6 +317,7 @@ abstract final class OxPhoneDisplayTools {
               agentId: agent,
               controlEpoch: epoch,
               foregroundEpoch: session.foregroundEpoch,
+              operationId: operationId,
             );
             return (
               text: '已向副屏「${session.label}」发送${key.label}。',
@@ -307,6 +329,8 @@ abstract final class OxPhoneDisplayTools {
         }
       } on PlatformException catch (error) {
         throw OxToolExecutionError(error.message ?? '副屏未收到此次操作。');
+      } finally {
+        cancellation?.onCancel = null;
       }
       return (
         text: '已在副屏「${session.label}」$operation。',

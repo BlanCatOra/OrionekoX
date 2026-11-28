@@ -15,6 +15,35 @@ typedef OxToolContext = ({String agentId, String sessionId});
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
     {OxOperitLinuxTrial? linuxRun, void Function()? checkCurrent});
 
+typedef OxCancellableLocalToolHandler = Future<OxLocalToolOutput> Function(
+  Map<String, dynamic> arguments,
+  OxToolContext? context,
+  OxToolCancellation? cancellation,
+  void Function() checkCurrent,
+);
+
+class OxToolCancellation {
+  bool _cancelled = false;
+  void Function()? _onCancel;
+
+  bool get cancelled => _cancelled;
+
+  set onCancel(void Function()? callback) {
+    if (_cancelled) {
+      callback?.call();
+    } else {
+      _onCancel = callback;
+    }
+  }
+
+  void cancel() {
+    _cancelled = true;
+    final callback = _onCancel;
+    _onCancel = null;
+    callback?.call();
+  }
+}
+
 class _ToolAuthorizationChanged implements Exception {
   const _ToolAuthorizationChanged(this.reason);
   final String reason;
@@ -109,8 +138,7 @@ class OxToolExecutor {
   final OxOperitToolHandler? _operit;
 
   /// 内置工具处理器：工具名 → 执行函数。
-  final _handlers =
-      <String, Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?)>{};
+  final _handlers = <String, OxCancellableLocalToolHandler>{};
 
   /// 登记一个内置工具处理器。
   void registerHandler(
@@ -131,6 +159,13 @@ class OxToolExecutor {
   void registerLocalHandler(
     String toolName,
     Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?) handler,
+  ) {
+    _handlers[toolName] = (args, context, _, _) => handler(args, context);
+  }
+
+  void registerCancellableLocalHandler(
+    String toolName,
+    OxCancellableLocalToolHandler handler,
   ) {
     _handlers[toolName] = handler;
   }
@@ -157,6 +192,7 @@ class OxToolExecutor {
     OxOperitLinuxTrial? linuxOperitRun,
     OxToolRegistration? expectedRegistration,
     bool Function()? ownsCall,
+    OxToolCancellation? cancellation,
     OxOperitToolInvocation? lifecycle,
   }) async {
     OxToolExecutionResult denied(String reason, {bool checked = true}) {
@@ -171,7 +207,9 @@ class OxToolExecutor {
       if (reason != null) return denied(reason, checked: false);
     }
     String? changedAuthorization() {
-      if (ownsCall?.call() == false) return '本轮工具调用已结束';
+      if (cancellation?.cancelled == true || ownsCall?.call() == false) {
+        return '本轮工具调用已结束';
+      }
       try {
         lifecycle?.checkAuthorization();
       } on FormatException catch (e) {
@@ -224,7 +262,7 @@ class OxToolExecutor {
         error: 'Operit 工具执行环境未就绪',
       );
     }
-    void checkOperitAuthorization() {
+    void checkCurrent() {
       final live = _registry.byName(toolName);
       final reason = changedAuthorization() ?? (live?.registration != spec.registration
           ? '本轮请求中的工具已移除或更改'
@@ -235,8 +273,8 @@ class OxToolExecutor {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? linuxOperitRun ?? OxOperitLinuxTrial() : linuxOperitRun;
     final handler = spec.source == OxToolSource.operit
-        ? (Map<String, dynamic> args, OxToolContext? _) async => (
-            text: await _operit!(spec, args, linuxRun: linuxRun, checkCurrent: checkOperitAuthorization),
+        ? (Map<String, dynamic> args, OxToolContext? _, OxToolCancellation? _, void Function() _) async => (
+            text: await _operit!(spec, args, linuxRun: linuxRun, checkCurrent: checkCurrent),
             memorySources: null,
             image: null,
           )
@@ -244,7 +282,8 @@ class OxToolExecutor {
     if (handler != null && spec.source != OxToolSource.mcp) {
       lifecycle?.started();
       try {
-        final out = await handler(arguments, context);
+        final out = await handler(arguments, context, cancellation, checkCurrent);
+        if (cancellation != null) checkCurrent();
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,

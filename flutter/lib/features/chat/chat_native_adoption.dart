@@ -71,7 +71,11 @@ class OxNativeHistoryDifference extends OxHarnessException {
     this.localIndex,
     this.preview,
     this.remoteIndex,
-  ) : super('手机与电脑的对话正文不同。');
+  ) : super(
+         target.endpoint == oxContainerHarnessEndpoint
+             ? 'Ox 与 Ubuntu 终端的对话正文不同。'
+             : '手机与电脑的对话正文不同。',
+       );
 
   final OxDesktopTarget target;
   final int _revision;
@@ -99,10 +103,27 @@ OxImportedTranscript _nativeCopyDocument(
 );
 
 extension OxChatNativeAdoption on OxChatRuntimeController {
+  OxHarnessConnectionConfig? get localNativeHistoryConfig {
+    if (_disposed ||
+        sessions.isEmpty ||
+        _appProviders?.currentAgentId != activeSession.agentId) {
+      return null;
+    }
+    final config = _terminalConfig(
+      activeSession.agentId,
+      allowManagedHost: true,
+    );
+    return config != null &&
+            config.usesManagedHost &&
+            oxBrowsableNativeClis.containsKey(config.harness)
+        ? config
+        : null;
+  }
+
   OxHarnessConnectionConfig _nativeConfig(String agentId) {
-    final cfg = _terminalConfig(agentId, allowDesktop: true);
+    final cfg = _terminalConfig(agentId, allowManagedHost: true);
     if (cfg == null || !oxBrowsableNativeClis.containsKey(cfg.harness)) {
-      throw OxHarnessException('请选择已连接电脑 CLI 的 Agent。');
+      throw OxHarnessException('请选择已配置 CLI 的 Agent。');
     }
     return cfg;
   }
@@ -161,7 +182,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     final agent = _appProviders?.activeAgentById(agentId);
     void requireSource(OxHarnessCall call) {
       call.throwIfCancelled();
-      final current = _terminalConfig(agentId, allowDesktop: true);
+      final current = _terminalConfig(agentId, allowManagedHost: true);
       if (_disposed ||
           revision != _sessionSelectionRevision ||
           current == null ||
@@ -185,7 +206,11 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
           );
           requireSource(call);
           if (fresh.canAdopt || document(fresh).digest != chosen.digest) {
-            throw OxHarnessException('电脑上的会话已更新，请重新预览。');
+            throw OxHarnessException(
+              config.usesContainer
+                  ? 'Ubuntu 终端中的会话已更新，请重新预览。'
+                  : '电脑上的会话已更新，请重新预览。',
+            );
           }
         }
       },
@@ -201,7 +226,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     final selected = _appProviders?.currentAgentId;
     bool current() {
       call.throwIfCancelled();
-      final now = _terminalConfig(agentId, allowDesktop: true);
+      final now = _terminalConfig(agentId, allowManagedHost: true);
       return !_disposed &&
           _sessionSelectionRevision == revision &&
           _appProviders?.currentAgentId == selected &&
@@ -287,6 +312,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
               cwd: info.cwd,
               model: info.model,
               nativeAdopted: true,
+              fromUbuntu: cfg.usesContainer,
             );
       sessions.insert(0, session);
       _sessionMessages[owner] = messages;
@@ -328,7 +354,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         _activeOperationToken != null ||
         isCompacting ||
         _desktopSaving) {
-      throw OxHarnessException('请在当前操作结束后同步电脑消息。');
+      throw OxHarnessException('请在当前操作结束后同步 CLI 消息。');
     }
     if (nativeHistoryTarget != target) {
       throw OxHarnessException('当前对话或主机连接已改变。');
@@ -399,7 +425,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       if (!listEquals([
         for (final row in rows) (isUser: row.isUser, text: row.text),
       ], difference.local)) {
-        throw OxHarnessException('手机对话已更新，请重新同步。');
+        throw OxHarnessException('Ox 对话已更新，请重新同步。');
       }
     }
 
@@ -425,7 +451,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         requireCurrent();
         if (_nativeCopyDocument(config, fresh.preview).digest !=
             chosen.digest) {
-          throw OxHarnessException('电脑对话已更新，请重新同步。');
+          throw OxHarnessException('CLI 对话已更新，请重新同步。');
         }
       },
     );
@@ -443,7 +469,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     final local = list
         .where((m) => m.isModelHistory && m.text.trim().isNotEmpty)
         .toList();
-    final conflict = OxHarnessException('本机和电脑的已有消息不同，请核对两边的原会话。');
+    const conflict = OxHarnessException('Ox 与原 CLI 会话的已有消息不同，请核对原文。');
     final previous = session._nativeHistoryPrefix;
     Never differenceAt(int localIndex, int remoteIndex) =>
         throw OxNativeHistoryDifference._(
@@ -585,7 +611,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
     if (!_persistSafely()) {
       list.removeRange(oldLength, list.length);
       session._nativeHistoryPrefix = previous;
-      throw OxHarnessException('本机暂时无法保存电脑消息，请重试。');
+      throw OxHarnessException('本机暂时无法保存同步的消息，请重试。');
     }
     return (added: added.length, awaitingReply: awaitingReply);
   }

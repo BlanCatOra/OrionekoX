@@ -108,6 +108,7 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
           ...conversations,
           for (final session in runtime.sessions)
             if (session.usesDesktopSettings && session.desktopHarness.isNotEmpty &&
+                !session.usesUbuntuNativeSession &&
                 !represented.contains(session.id) &&
                 (providers == null || providers.activeAgentById(session.agentId) != null))
               (session: session, reply: null),

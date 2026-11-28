@@ -68,7 +68,9 @@ internal object OxOperitInputMenu {
           })});
     """.trimIndent()
 
-    suspend fun evaluate(engine: QuickJs, entry: String, source: String, action: Int, environment: JSONObject): String {
+    suspend fun evaluate(
+        engine: QuickJs, entry: String, source: String, action: Int, environment: JSONObject, locale: String?,
+    ): String {
         engine.function("__oxMenuHasField") { args ->
             (args.firstOrNull() as? String)?.let { environment.has(it) } == true
         }
@@ -79,11 +81,13 @@ internal object OxOperitInputMenu {
                 if (json == null || id == null) false else offers(json, id)
             }
         }
-        return result(action, engine.evaluate<String>(script(entry, source, action)), environment)
+        return result(action, engine.evaluate<String>(script(entry, source, action, locale)), environment)
     }
 
-    fun script(entry: String, source: String, action: Int): String {
-        val registration = OxOperitCommonJs.registration(entry, source, "registerInputMenuTogglePlugin", menuApi)
+    private fun script(entry: String, source: String, action: Int, locale: String?): String {
+        val language = JSONObject.quote(locale ?: "und")
+        val hostApi = "globalThis.getLang = () => $language;\n$menuApi"
+        val registration = OxOperitCommonJs.registration(entry, source, "registerInputMenuTogglePlugin", hostApi)
         val dispatch = when (action) {
             DISCOVER -> "return stringify(Array.from(hooks.keys()).sort());"
             CREATE -> "return stringify(await handler(event)) ?? 'null';"

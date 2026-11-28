@@ -20,6 +20,7 @@ class OxOperitInputMenuJniTest {
         const describe = require('./description');
         const setting = Tools.SoftwareSettings.writeEnvironmentVariable;
         exports.registerToolPkg = async () => {
+          if (getLang() !== 'zh-CN') throw new Error('language');
           try { await setting('note', 'during registration'); } catch (_) {}
           ToolPkg.registerPromptFinalizeHook({id:'before', function:() => null});
           ToolPkg.registerInputMenuTogglePlugin({id:'z', function:() => []});
@@ -30,6 +31,7 @@ class OxOperitInputMenuJniTest {
           if (e.event !== 'toolpkg_input_menu_toggle' || e.eventName !== e.event ||
               e.hookId !== 'desk' || e.pluginId !== e.hookId) throw new Error('event');
           const p = e.eventPayload;
+          if (p.runtime !== 'main' || getLang() !== 'zh-CN') throw new Error('runtime');
           if (p.action === 'create') {
             let readOnly = false;
             try { await setting('note','during create'); } catch (_) { readOnly = true; }
@@ -57,13 +59,13 @@ class OxOperitInputMenuJniTest {
                 }
                 engine.function("__oxReadEnv") { args -> environment.optString(args.firstOrNull() as? String ?: "", "") }
                 val payload = JSONObject().put("action", if (action == OxOperitInputMenu.TOGGLE) "toggle" else "create")
-                    .put("chatId", "spring")
+                    .put("chatId", "spring").put("runtime", "main")
                 if (action == OxOperitInputMenu.TOGGLE) payload.put("toggleId", toggle)
                 val event = JSONObject().put("hookId", "desk").put("pluginId", "desk")
                     .put("toolPkgId", "garden").put("event", OxOperitInputMenu.EVENT).put("eventName", OxOperitInputMenu.EVENT)
                     .put("eventPayload", payload)
                 engine.function("__oxFinalizeEvent") { event.toString() }
-                OxOperitInputMenu.evaluate(engine, entry, source, action, environment)
+                OxOperitInputMenu.evaluate(engine, entry, source, action, environment, "zh-CN")
             }
         }
 

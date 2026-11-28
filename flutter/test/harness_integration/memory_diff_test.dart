@@ -7,6 +7,8 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
 
 void main() {
@@ -118,6 +120,64 @@ void main() {
     expect(find.byType(OxCodeDiffView), findsNothing);
     expect(find.text(original.content), findsOneWidget);
     expect(providers.memoryStore.recordsOf(original.agentId).single.version, 3);
+  });
+
+  testWidgets('历史版本阅读原消息，重新绑定来源会话后收起正文', (tester) async {
+    const agent = OxAgentSummary(id: 'catalog', name: '目录员');
+    const other = OxAgentSummary(id: 'gallery', name: '展厅管理员');
+    providers.upsertAgent(agent);
+    providers.upsertAgent(other);
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    const turn = 'collection-index';
+    const originalBody = '请核对第一册目录签章。';
+    const newBody = '请核对第二册目录签章。';
+    runtime.createSession('第一册目录', agentId: agent.id);
+    final oldSession = runtime.activeSessionId;
+    runtime.messages.add(
+      OxChatMessage(id: turn, isUser: true, text: originalBody),
+    );
+    runtime.createSession('第二册目录', agentId: agent.id);
+    final newSession = runtime.activeSessionId;
+    runtime.messages.add(OxChatMessage(id: turn, isUser: true, text: newBody));
+    final note = makeRecord(
+      id: 'stamps',
+      content: '第一册签章待复核。',
+    ).copyWith(sourceSession: oldSession, sourceTurnId: turn);
+    final store = providers.memoryStore;
+    store.upsert(note);
+    store.saveNote(
+      note.copyWith(content: '第二册签章待复核。', sourceSession: newSession),
+      replacing: note,
+    );
+    await pump(
+      tester,
+      MemoryDiffPage(providers: providers, runtime: runtime, memoryId: note.id),
+    );
+    final action = find.text('阅读来源消息');
+    await tester.ensureVisible(action);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final reader = find.byType(OxExcerptReader);
+    expect(
+      find.descendant(of: reader, matching: find.text(originalBody)),
+      findsOneWidget,
+    );
+    expect(find.text(newBody), findsNothing);
+    expect(runtime.activeSessionId, newSession);
+
+    runtime.switchSession(oldSession);
+    runtime.updateActiveSessionBinding(agentId: other.id);
+    runtime.switchSession(newSession);
+    await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+    expect(find.text('这条来源当前不可用。'), findsWidgets);
+    expect(find.text(originalBody), findsNothing);
+    expect(find.text(newBody), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('恢复确认期间被另一编辑器更新，保留新正文并提示重开', (tester) async {

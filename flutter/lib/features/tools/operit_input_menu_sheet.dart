@@ -73,6 +73,7 @@ Future<void> showOperitInputMenu(
               runner: runner,
               package: package,
               session: session,
+              locale: providers.appLanguage,
               isCurrent: () => valid,
               changes: Listenable.merge([chat, providers]),
             ),
@@ -195,12 +196,14 @@ class _MenuPanel extends StatefulWidget {
     required this.runner,
     required this.package,
     required this.session,
+    required this.locale,
     required this.isCurrent,
     required this.changes,
   });
   final OxOperitPromptRunner runner;
   final OxInstalledOperitPackage package;
   final String session;
+  final String locale;
   final bool Function() isCurrent;
   final Listenable changes;
 
@@ -263,6 +266,7 @@ class _MenuPanelState extends State<_MenuPanel> {
         current,
         widget.session,
         checkCurrent: _checkCurrent,
+        locale: widget.locale,
       );
       _checkCurrent();
       setState(() => _menu = menu);

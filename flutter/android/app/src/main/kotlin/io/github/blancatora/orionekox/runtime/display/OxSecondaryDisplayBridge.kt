@@ -42,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(10)
+        .processNameSuffix("secondary_display").daemon(false).version(11)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -114,6 +114,7 @@ internal class OxSecondaryDisplayBridge(
                 "switchApp" -> switchApp(call, result)
                 "openMonitor" -> openMonitor(call, result)
                 "capture", "tap", "swipe", "pinch", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
+                "cancelOperation" -> cancelOperation(call, result)
                 "stop" -> stop(call, result)
                 "takePendingPreview" -> {
                     val requested = pendingPreview
@@ -532,6 +533,7 @@ internal class OxSecondaryDisplayBridge(
         }
         updateDisplay(
             session, session.width, session.height, result,
+            operation = trackOperation(call, session, actor, control.epoch),
             apply = { epoch, surface -> session.service.switchApp(session.id, actor, epoch, component, surface) },
             onSuccess = { applied ->
                 session.openedApps[component] = label
@@ -545,6 +547,7 @@ internal class OxSecondaryDisplayBridge(
         width: Int,
         height: Int,
         result: MethodChannel.Result,
+        operation: AgentOperation? = null,
         apply: (Long, Surface) -> Bundle,
         onSuccess: (Bundle) -> Unit = {},
     ) {
@@ -557,6 +560,7 @@ internal class OxSecondaryDisplayBridge(
                 session.control.requireMatch(control.agentId, control.epoch)
                 val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
                 val applied = try {
+                    operation?.requireCurrent()
                     apply(control.epoch, reader.surface).requireDisplaySuccess()
                 } catch (error: Exception) {
                     reader.close()
@@ -566,6 +570,7 @@ internal class OxSecondaryDisplayBridge(
                 applied
             }
             main.post {
+                operation?.let { session.agentOperations.remove(it.id) }
                 val error = updated.exceptionOrNull()
                 if (active !== session) return@post sendError(result, error ?: expired())
                 if (!hasPermission()) {
@@ -588,7 +593,8 @@ internal class OxSecondaryDisplayBridge(
                 val changed = control.afterDisplayChange()
                 session.control = changed
                 if (changed.agentId != null) notice.show(session.id, changed.ownerEpoch, session.label)
-                result.success(snapshot())
+                if (operation?.cancelled == true) sendError(result, secondaryDisplayInputCancelled())
+                else result.success(snapshot())
             }
         }
     }
@@ -658,7 +664,9 @@ internal class OxSecondaryDisplayBridge(
         val key = if (keyPress) call.required("key").also { requireSecondaryDisplayKey(it) } else null
         // 使用 Android 应用进程当前的触摸设置，副屏服务运行在独立进程中。
         val pressTimeout = if (longPress) ViewConfiguration.getLongPressTimeout() else 0
+        val operation = trackOperation(call, session, actor, control.epoch)
         fun verify() {
+            operation?.requireCurrent()
             if (active !== session || !hasPermission()) throw expired()
             requireSecondaryDisplayUnlocked(context)
             session.requireStableDisplay()
@@ -682,20 +690,25 @@ internal class OxSecondaryDisplayBridge(
                     }
                     jpeg
                 } else {
+                    val inputSequence = operation?.beginInput() ?: 0L
                     val inputStarted = System.nanoTime()
-                    when (call.method) {
-                        "typeText" -> session.service.typeText(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(text))
-                        "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(key))
-                        "pressBack" -> session.service.pressBack(session.id, actor, control.epoch, foregroundEpoch)
-                        "longPress" -> session.service.longPress(session.id, actor, control.epoch, foregroundEpoch, x, y, pressTimeout)
-                        "pinch" -> session.service.pinch(session.id, actor, control.epoch, foregroundEpoch, requireNotNull(from), requireNotNull(to))
-                        else -> session.service.touch(session.id, actor, control.epoch, foregroundEpoch, x, y, toX, toY, swipe)
-                    }.requireDisplaySuccess()
-                    session.inputApplied(inputStarted)
+                    try {
+                        when (call.method) {
+                            "typeText" -> session.service.typeText(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(text))
+                            "pressKey" -> session.service.pressKey(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(key))
+                            "pressBack" -> session.service.pressBack(session.id, actor, control.epoch, foregroundEpoch, inputSequence)
+                            "longPress" -> session.service.longPress(session.id, actor, control.epoch, foregroundEpoch, inputSequence, x, y, pressTimeout)
+                            "pinch" -> session.service.pinch(session.id, actor, control.epoch, foregroundEpoch, inputSequence, requireNotNull(from), requireNotNull(to))
+                            else -> session.service.touch(session.id, actor, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe)
+                        }.requireDisplaySuccess()
+                    } finally {
+                        session.inputApplied(inputStarted)
+                    }
                     null
                 }
             }
             main.post {
+                operation?.let { session.agentOperations.remove(it.id) }
                 val accepted = performed.mapCatching { value ->
                     verify()
                     if (call.method == "capture" && (!userPreview || requestedForeground != null) &&
@@ -712,6 +725,46 @@ internal class OxSecondaryDisplayBridge(
                     retire(session)
                 }
                 if (error != null) sendError(result, error) else result.success(accepted.getOrNull())
+            }
+        }
+    }
+
+    private fun trackOperation(
+        call: MethodCall, session: Session, actor: String?, controlEpoch: Long,
+    ): AgentOperation? {
+        val id = call.operationId() ?: return null
+        if (actor == null || session.agentOperations.containsKey(id)) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏操作标识无效。")
+        }
+        return AgentOperation(id, ++session.inputSequence, actor, controlEpoch).also {
+            session.agentOperations[id] = it
+        }
+    }
+
+    private fun cancelOperation(call: MethodCall, result: MethodChannel.Result) {
+        val session = active
+        val operation = call.operationId()?.let { session?.agentOperations?.get(it) }
+        if (session == null || session.id != call.required("sessionId") || operation == null ||
+            operation.agentId != call.optionalActor() || operation.controlEpoch != call.controlEpoch()
+        ) {
+            result.success(null)
+            return
+        }
+        if (!operation.cancel()) {
+            result.success(null)
+            return
+        }
+        controls.execute {
+            val cancelled = runCatching {
+                if (active === session && hasPermission()) {
+                    session.service.cancelInput(
+                        session.id, operation.agentId, operation.controlEpoch, operation.sequence,
+                    ).requireDisplaySuccess()
+                }
+            }
+            main.post {
+                val error = cancelled.exceptionOrNull()
+                if (error == null) result.success(null) else sendError(result, error)
             }
         }
     }
@@ -787,6 +840,13 @@ internal class OxSecondaryDisplayBridge(
         else -> null
     }
 
+    private fun MethodCall.operationId(): Long? = when (val value = argument<Any>("operationId")) {
+        null -> null
+        is Int, is Long -> (value as Number).toLong().takeIf { it > 0 }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏操作标识无效。")
+        else -> OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏操作标识无效。")
+    }
+
     private fun MethodCall.optionalActor(): String? {
         val actor = argument<String>("agentId") ?: return null
         if (actor.isBlank() || actor.length > 256) {
@@ -822,6 +882,32 @@ internal class OxSecondaryDisplayBridge(
         }
     }
 
+    private class AgentOperation(
+        val id: Long, val sequence: Long, val agentId: String, val controlEpoch: Long,
+    ) {
+        @Volatile var cancelled = false
+            private set
+        private var inputStarted = false
+
+        fun requireCurrent() {
+            if (cancelled) throw secondaryDisplayInputCancelled()
+        }
+
+        @Synchronized
+        fun beginInput(): Long {
+            requireCurrent()
+            inputStarted = true
+            return sequence
+        }
+
+        @Synchronized
+        fun cancel(): Boolean {
+            if (cancelled) return false
+            cancelled = true
+            return inputStarted
+        }
+    }
+
     private class Session(
         val id: String,
         val displayId: Int,
@@ -835,6 +921,8 @@ internal class OxSecondaryDisplayBridge(
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
         @Volatile var changing = false
         val openedApps = linkedMapOf(initialComponent to initialLabel)
+        val agentOperations = mutableMapOf<Long, AgentOperation>()
+        var inputSequence = 0L
         val label get() = foreground.label
         val textInputAvailable get() = foreground.textInputAvailable
         var width = reader.width

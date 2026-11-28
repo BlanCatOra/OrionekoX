@@ -22,6 +22,7 @@ Future<bool?> showNativeHistoryDifference(
         builder: (context, update) {
           if (!available) return const Text('当前对话或连接已更改。');
           final cli = oxBrowsableNativeClis[difference.target.harness]!;
+          final ubuntu = difference.target.endpoint == oxContainerHarnessEndpoint;
           final remote = difference.preview.messages;
           if (readingPhone case final phone?) {
             final rows = phone ? difference.local : remote;
@@ -64,14 +65,24 @@ Future<bool?> showNativeHistoryDifference(
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
-                    side('手机', difference.local, difference.localIndex, true),
-                    side('电脑', remote, difference.remoteIndex, false),
+                    side(
+                      ubuntu ? 'Ox 聊天' : '手机',
+                      difference.local,
+                      difference.localIndex,
+                      true,
+                    ),
+                    side(
+                      ubuntu ? 'Ubuntu 终端' : '电脑',
+                      remote,
+                      difference.remoteIndex,
+                      false,
+                    ),
                   ],
                 ),
               ),
               SizedBox(height: t.spacing.md),
               OxButton(
-                label: '另存电脑对话',
+                label: ubuntu ? '另存 Ubuntu 对话' : '另存电脑对话',
                 onPressed: () => Navigator.pop(context, true),
               ),
               OxButton(

@@ -663,7 +663,11 @@ class OxHarnessTransport {
       await verifyTerminalHost(config, record.terminalHostKey, call: call ?? OxHarnessCall());
     }
     final info = await readSession(config, record.bridge, call: call, verifyContinuation: true);
-    if (info == null) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
+    if (info == null) {
+      throw OxHarnessException(config.usesContainer
+          ? 'Ubuntu 中找不到已接入的 CLI 会话（HTTP 404）。'
+          : '原电脑会话不存在（HTTP 404）。');
+    }
     if (record.terminalHostKey.isNotEmpty &&
         info.continuityKey != record.terminalHostKey) {
       throw const _HarnessReplayDisconnected('当前地址未通过原电脑的身份验证。');
@@ -817,18 +821,18 @@ class OxHarnessTransport {
       void verifyOwner() {
         call.throwIfCancelled();
         if (adopted && (boundAgent == null || callbacks.terminalAgentId?.call() != boundAgent)) {
-          throw OxHarnessException('电脑会话的 Agent 归属已改变。');
+          throw OxHarnessException('原 CLI 会话的 Agent 归属已改变。');
         }
       }
       if (adopted) {
         final record = await sessions.read(owner, config);
         boundAgent = callbacks.terminalAgentId?.call();
         if (!record.hasTerminalSettings(config, boundAgent)) {
-          throw OxHarnessException('电脑会话的绑定或已保存的 Agent 连接已改变。请核对原对话。');
+          throw OxHarnessException('原 CLI 会话的绑定或 Agent 连接已改变，请核对原对话。');
         }
         terminal = await readBoundSettings(config, record, call: call);
         if (terminal.receipt != record.terminalReceipt || terminal.info.nativeSession != record.nativeSession) {
-          throw OxHarnessException('原生会话或电脑设置已改变，无法继续发送。');
+          throw OxHarnessException('原 CLI 会话或运行设置已改变，无法继续发送。');
         }
         verifyOwner();
       }

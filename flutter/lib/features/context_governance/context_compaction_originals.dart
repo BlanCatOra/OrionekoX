@@ -9,6 +9,8 @@ Future<void> showCompactionOriginals(
   OxChatSessionMeta session,
   OxChatMessage summary, {
   bool allowRestore = false,
+  Listenable? accessChanges,
+  bool Function()? canRead,
 }) => OxSheet.show<void>(
   context,
   title: '压缩前原文',
@@ -20,6 +22,8 @@ Future<void> showCompactionOriginals(
     summary: summary,
     count: summary.localOriginalCount,
     allowRestore: allowRestore,
+    accessChanges: accessChanges,
+    canRead: canRead,
   ),
 );
 
@@ -66,6 +70,8 @@ class _OriginalsSheet extends StatefulWidget {
     required this.summary,
     required this.count,
     required this.allowRestore,
+    this.accessChanges,
+    this.canRead,
   });
 
   final OxChatRuntimeController runtime;
@@ -73,6 +79,8 @@ class _OriginalsSheet extends StatefulWidget {
   final OxChatMessage summary;
   final int count;
   final bool allowRestore;
+  final Listenable? accessChanges;
+  final bool Function()? canRead;
 
   @override
   State<_OriginalsSheet> createState() => _OriginalsSheetState();
@@ -103,9 +111,15 @@ class _OriginalsSheetState extends State<_OriginalsSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = OxThemeScope.of(context);
-    return AnimatedBuilder(
-      animation: widget.runtime,
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.runtime, widget.accessChanges]),
       builder: (context, _) {
+        if (widget.canRead?.call() == false) {
+          return const Align(
+            alignment: Alignment.topLeft,
+            child: Text('这份归档当前不可用。'),
+          );
+        }
         final row = widget.allowRestore && !widget.runtime.messages.contains(widget.summary)
             ? null
             : widget.runtime.localOriginalAt(

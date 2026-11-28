@@ -15,7 +15,9 @@ import '../data_migration/synthetic_keyed_vault.dart';
 const _sandboxMenu = '''
 exports.registerToolPkg = async () => {
   if (typeof process !== 'undefined' || Tools.System !== undefined ||
-      getEnv('PRIVATE') || getEnv('PATH')) throw new Error('unexpected host API');
+      getEnv('PRIVATE') || getEnv('PATH') || getLang() !== 'zh-CN') {
+    throw new Error('unexpected host API');
+  }
   const write = Tools.SoftwareSettings.writeEnvironmentVariable;
   try {
     await write('COUNT', '97');
@@ -30,7 +32,8 @@ exports.registerToolPkg = async () => {
       const payload = event.eventPayload;
       if (event.pluginId !== 'reader' || event.hookId !== 'reader' ||
           event.event !== 'toolpkg_input_menu_toggle' ||
-          event.toolPkgId !== 'menu_fixture' || payload.chatId !== 'fixture-chat') {
+          event.toolPkgId !== 'menu_fixture' || payload.chatId !== 'fixture-chat' ||
+          payload.runtime !== 'main' || getLang() !== 'zh-CN') {
         throw new Error('unexpected menu event');
       }
       if (payload.action === 'create') {
@@ -67,6 +70,7 @@ void main() {
   ).absolute;
   final hasWorker = Platform.isLinux && binary.existsSync();
   final upstream = Platform.environment['OX_TEST_OPERIT_MENU_PACKAGE'];
+  final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
   late Directory dir;
   late String statePath;
   late SyntheticKeyedVault vault;
@@ -108,13 +112,15 @@ void main() {
   }
 
   Future<OxOperitInputMenu> open(
-    OxInstalledOperitPackage installed, [
+    OxInstalledOperitPackage installed, {
     String chat = 'fixture-chat',
-  ]) async => (await OxOperitInputMenu.open(
+    String locale = 'zh_CN',
+  }) async => (await OxOperitInputMenu.open(
     runner,
     store.currentInstallation(installed),
     chat,
     checkCurrent: () {},
+    locale: locale,
   ))!;
 
   test('Linux 菜单仅在点击期间更新已授权字段，非法写入整体丢弃', () async {
@@ -189,10 +195,25 @@ void main() {
     expect(adjusted.items.last.title, '调节楼层数 ▶ 8');
     await adjusted.activate(adjusted.items.first, checkCurrent: () {});
     connectStore();
-    final reopened = await open(installed, 'later-chat');
+    final reopened = await open(installed, chat: 'later-chat');
     expect(reopened.items.first.checked, isFalse);
     expect(reopened.items.first.description, '已关闭');
     expect(reopened.items.last.title, '调节楼层数 ▶ 8');
     expect(store.currentInstallation(installed).environmentRevision, 3);
   }, skip: !hasWorker || upstream == null || !File(upstream).existsSync());
+
+  test(
+    '原样计划模式回调按主聊天语言生成菜单',
+    () async {
+      final installed = await install(File(planArchive!));
+      expect(installed.package.id, 'com.operit.plan_mode_bundle');
+      for (final (locale, title) in [('zh-CN', '计划模式'), ('en', 'Plan Mode')]) {
+        final menu = await open(installed, locale: locale);
+        expect(menu.items.single.id, 'plan_mode');
+        expect(menu.items.single.title, title);
+        expect(menu.items.single.checked, isFalse);
+      }
+    },
+    skip: !hasWorker || planArchive == null || !File(planArchive).existsSync(),
+  );
 }

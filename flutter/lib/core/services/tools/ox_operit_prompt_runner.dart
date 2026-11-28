@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, visibleForTesting;
@@ -144,6 +145,7 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
     bool planPrompt = false,
+    String? menuLocale,
   }) async {
     void validate() {
       if (cancellation?.cancelled == true) {
@@ -167,6 +169,7 @@ class OxOperitPromptRunner {
           environment: module.environment,
           checkCurrent: validate,
           planPrompt: planPrompt,
+          menuLocale: menuLocale,
           readModule: (name, remaining) async {
             final bytes = await reader.readLinuxTrialModule(
               module.archive,
@@ -200,6 +203,7 @@ class OxOperitPromptRunner {
         'arguments': jsonEncode(event),
         'requestId': ?id,
         if (planPrompt) 'planPrompt': true,
+        'menuLocale': ?menuLocale,
       });
       validate();
       if (json == null) throw const FormatException('工具包没有返回结果');

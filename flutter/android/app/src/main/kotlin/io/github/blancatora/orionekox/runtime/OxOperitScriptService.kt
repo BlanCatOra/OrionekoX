@@ -128,6 +128,7 @@ open class OxOperitScriptService : Service() {
         return evaluate(
             action, source, tool, arguments, entry, modules, JSONObject(environment), output,
             planPrompt = args.getBoolean("planPrompt"),
+            menuLocale = args.getString("menuLocale"),
         )
     }
 
@@ -141,6 +142,7 @@ open class OxOperitScriptService : Service() {
         environment: JSONObject,
         hookOutput: ParcelFileDescriptor?,
         planPrompt: Boolean,
+        menuLocale: String?,
     ): Bundle =
         withTimeout(EXECUTION_TIMEOUT) {
             QuickJs.create(Dispatchers.Default).use { engine ->
@@ -161,7 +163,7 @@ open class OxOperitScriptService : Service() {
                     require(entry != null && hookOutput != null)
                     engine.function("__oxFinalizeEvent") { arguments }
                     val json = if (OxOperitInputMenu.isMenu(action)) {
-                        OxOperitInputMenu.evaluate(engine, entry, source, action, environment)
+                        OxOperitInputMenu.evaluate(engine, entry, source, action, environment, menuLocale)
                     } else {
                         val hook = when (action) {
                             DISCOVER_COMPOSE, RUN_COMPOSE -> OxOperitPromptHook.COMPOSE
