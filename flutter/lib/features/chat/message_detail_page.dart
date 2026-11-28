@@ -209,7 +209,9 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             ),
           ),
         if (msg != null &&
-            (msg.firstCoreMemory != null || msg.firstRecallMemory != null))
+            (msg.firstCoreMemory != null ||
+                msg.firstRecallMemory != null ||
+                widget.runtime!.harnessMemoryReceiptFor(msg) != null))
           OxCard(
             child: FirstRequestMemory(widget.runtime!, msg, key: ValueKey(msg.id)),
           ),

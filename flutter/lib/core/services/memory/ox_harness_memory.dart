@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:orionekox/core/services/harness/harness_digest.dart';
 
+import 'ox_core_memory_receipt.dart';
 import 'ox_memory_record.dart';
 
 /// 向当前会话的 Harness 提供本地记忆的范围。
@@ -22,6 +23,83 @@ enum OxHarnessMemoryScope {
   };
 }
 
+/// 聊天回执仅保留实际共享的原文标识、版本与节选状态。
+class OxHarnessMemoryReceipt {
+  OxHarnessMemoryReceipt(
+    this.owner,
+    this.scope,
+    List<OxCoreMemorySource> sources,
+  ) : sources = List.unmodifiable(sources);
+
+  final String owner;
+  final OxHarnessMemoryScope scope;
+  final List<OxCoreMemorySource> sources;
+
+  Map<String, Object> toJson() => {
+    'owner': owner,
+    'scope': scope.name,
+    'records': [for (final source in sources) source.toJson()],
+  };
+
+  static final _sha256 = RegExp(r'^[0-9a-f]{64}$');
+
+  static OxHarnessMemoryReceipt? read(Object? raw) {
+    if (raw case {
+      'owner': String owner,
+      'scope': String key,
+      'records': List records,
+    }) {
+      final scope = OxHarnessMemoryScope.fromKey(key);
+      if (!OxHarnessMemory._validId(owner) ||
+          scope == OxHarnessMemoryScope.off ||
+          records.isEmpty ||
+          records.length > OxHarnessMemory._recordLimit) {
+        return null;
+      }
+      final sources = <OxCoreMemorySource>[];
+      final ids = <String>{};
+      for (final row in records) {
+        if (row
+            case {
+              'id': String id,
+              'layer': String key,
+              'version': int version,
+              'sha256': String digest,
+            }
+            when OxHarnessMemory._validId(id) &&
+                ids.add(id) &&
+                version > 0 &&
+                digest.length == 64 &&
+                _sha256.hasMatch(digest)) {
+          final layer = switch (key) {
+            'L0' => OxMemoryLayer.l0,
+            'L1' => OxMemoryLayer.l1,
+            'L2' => OxMemoryLayer.l2,
+            _ => null,
+          };
+          if (layer == null ||
+              (row.containsKey('excerpt') && row['excerpt'] is! bool)) {
+            return null;
+          }
+          sources.add(
+            OxCoreMemorySource(
+              id,
+              version,
+              digest,
+              layer: layer,
+              excerpt: row['excerpt'] == true,
+            ),
+          );
+        } else {
+          return null;
+        }
+      }
+      return OxHarnessMemoryReceipt(owner, scope, sources);
+    }
+    return null;
+  }
+}
+
 /// 发送给 Harness 的一条相关记忆。
 class OxHarnessMemoryExcerpt {
   const OxHarnessMemoryExcerpt({
@@ -29,6 +107,7 @@ class OxHarnessMemoryExcerpt {
     required this.id,
     required this.layer,
     required this.content,
+    this.source,
   });
 
   /// 只在客户端游标中使用的记录标识，不发送给 Harness。
@@ -36,6 +115,9 @@ class OxHarnessMemoryExcerpt {
   final String id;
   final String layer;
   final String content;
+
+  /// 本地回执中的原文版本，只随会话记录保存。
+  final OxCoreMemorySource? source;
 
   /// 同一原文的不同摘录分别确认，正文仍由原文版本控制。
   String get receiptKey => OxHarnessDigest.sha256Hex('$key\u0000$content');
@@ -67,6 +149,21 @@ class OxHarnessMemorySnapshot {
 
   OxHarnessMemorySnapshot withoutSharing() =>
       OxHarnessMemorySnapshot(agentId: agentId);
+
+  OxHarnessMemoryReceipt? receiptFor(List<OxHarnessMemoryExcerpt> sent) {
+    if (!enabled || sent.isEmpty) return null;
+    final sources = <OxCoreMemorySource>[];
+    for (final excerpt in sent) {
+      final source = excerpt.source;
+      if (source == null ||
+          source.id != excerpt.id ||
+          source.layer.name != excerpt.layer) {
+        return null;
+      }
+      sources.add(source);
+    }
+    return OxHarnessMemoryReceipt(agentId, scope, sources);
+  }
 
   bool matches(OxHarnessMemorySnapshot other) =>
       agentId == other.agentId &&
@@ -124,6 +221,35 @@ abstract final class OxHarnessMemory {
     '帮我',
   };
 
+  static bool _validId(String id) =>
+      id.length <= _maxIdBytes &&
+      id.trim().isNotEmpty &&
+      !_controls.hasMatch(id) &&
+      utf8.encode(id).length <= _maxIdBytes;
+
+  /// 核对来源会话与轮次是否处于当前共享范围内。
+  static bool allowsSource(
+    OxMemoryRecord record, {
+    required String sessionId,
+    required OxHarnessMemoryScope scope,
+    required Map<String, Set<String>> allowedTurns,
+  }) {
+    if (scope == OxHarnessMemoryScope.off ||
+        record.layer == OxMemoryLayer.l3 ||
+        (scope == OxHarnessMemoryScope.session &&
+            record.sourceSession != sessionId)) {
+      return false;
+    }
+    final source = allowedTurns[record.sourceSession];
+    if (record.sourceTurnId.isNotEmpty &&
+        (source == null || !source.contains(record.sourceTurnId))) {
+      return false;
+    }
+    if (record.sourceSession.startsWith('s_') && source == null) return false;
+    return record.layer != OxMemoryLayer.l0 ||
+        (record.sourceSession == sessionId && record.sourceTurnId.isNotEmpty);
+  }
+
   static OxHarnessMemorySnapshot select({
     required String agentId,
     required String sessionId,
@@ -145,23 +271,14 @@ abstract final class OxHarnessMemory {
         >[];
     for (final record in records) {
       if (record.agentId != agentId ||
-          record.layer == OxMemoryLayer.l3 ||
-          record.id.trim().isEmpty ||
-          _controls.hasMatch(record.id) ||
-          utf8.encode(record.id).length > _maxIdBytes ||
+          !_validId(record.id) ||
           record.content.trim().isEmpty ||
-          (scope == OxHarnessMemoryScope.session &&
-              record.sourceSession != sessionId)) {
-        continue;
-      }
-      final source = allowedTurns[record.sourceSession];
-      if (record.sourceTurnId.isNotEmpty &&
-          (source == null || !source.contains(record.sourceTurnId))) {
-        continue;
-      }
-      if (record.sourceSession.startsWith('s_') && source == null) continue;
-      if (record.layer == OxMemoryLayer.l0 &&
-          (record.sourceSession != sessionId || record.sourceTurnId.isEmpty)) {
+          !allowsSource(
+            record,
+            sessionId: sessionId,
+            scope: scope,
+            allowedTurns: allowedTurns,
+          )) {
         continue;
       }
 
@@ -219,8 +336,9 @@ abstract final class OxHarnessMemory {
     var remaining = _maxBodyBytes;
     for (final entry in matches) {
       final record = entry.record;
+      final body = record.content.trim();
       final content = _clip(
-        record.content.trim(),
+        body,
         math.min(_maxRecordBytes, remaining),
         entry.start,
         entry.end,
@@ -235,6 +353,13 @@ abstract final class OxHarnessMemory {
           id: record.id,
           layer: record.layer.key.toLowerCase(),
           content: content,
+          source: OxCoreMemorySource(
+            record.id,
+            record.version,
+            OxCoreMemorySource.fingerprint(record.content),
+            layer: record.layer,
+            excerpt: content != body,
+          ),
         ),
       );
       if (excerpts.length == _recordLimit || remaining == 0) break;

@@ -332,6 +332,7 @@ class OxHarnessConversation {
           '回应current_user。]\n${jsonEncode(envelope)}';
     }
     inputRows.add(userId);
+    final memoryReceipt = memory?.receiptFor(turnMemory);
     pending = <String, dynamic>{
       'attempt': _newAttemptId(),
       'user': userId,
@@ -340,6 +341,7 @@ class OxHarnessConversation {
       'system_revision': nextRevision,
       if (turnMemory.isNotEmpty)
         'memory': turnMemory.map((excerpt) => excerpt.receiptKey).toList(),
+      if (memoryReceipt != null) 'memory_receipt': memoryReceipt.toJson(),
     };
     return prompt;
   }
@@ -740,8 +742,13 @@ class OxHarnessSessions {
     required String system,
     String? systemTemplate,
     OxHarnessMemorySnapshot? memory,
+    String? retryAttempt,
   }) =>
       _withRecord(owner, config, (conversation) async {
+        if (retryAttempt != null &&
+            conversation.pendingAttempt != retryAttempt) {
+          throw OxHarnessException('Harness 任务归属已改变');
+        }
         final prompt = conversation.prepare(
           rows: rows,
           userId: userId,
@@ -819,33 +826,48 @@ class OxHarnessSessions {
     }
   });
 
-  /// 记录本轮回执摘要，用于下一轮判断这一轮是否真的完成。
-  Future<void> generated({
+  /// 保存已完成正文的摘要并返回同一尝试的共享记忆回执。
+  Future<OxHarnessMemoryReceipt?> generated({
     required String owner,
     required OxHarnessConnectionConfig config,
     required String userId,
     required String attempt,
     required String bridge,
     required String text,
-  }) async {
-    await _withRecord(owner, config, (conversation) async {
-      if (!conversation.matchesTurn(bridge, userId, attempt)) {
+    String? replayTurn,
+  }) => _withRecord(owner, config, (conversation) async {
+      if (!conversation.matchesTurn(bridge, userId, attempt) ||
+          (replayTurn != null &&
+              conversation.pending?['replayTurn'] != replayTurn)) {
         throw OxHarnessException('Harness 结果对应的任务已改变');
       }
-      conversation.pending!['generated'] =
-          OxHarnessDigest.sha256Hex('assistant\u0000$text');
+      final pending = conversation.pending!;
+      pending['generated'] = OxHarnessDigest.sha256Hex('assistant\u0000$text');
       await _store.write(conversation);
-      return null;
+      final receipt = OxHarnessMemoryReceipt.read(pending['memory_receipt']);
+      final sent = pending['memory'];
+      if (receipt == null ||
+          receipt.owner != conversation.memoryAgent ||
+          receipt.scope.name != conversation.memoryScope ||
+          sent is! List ||
+          sent.length != receipt.sources.length) {
+        return null;
+      }
+      return receipt;
     });
-  }
 
   /// 标记桥接会话已失效，下一轮重新创建。
   Future<void> expired({
     required String owner,
     required OxHarnessConnectionConfig config,
     required String expected,
+    String? attempt,
   }) async {
     await _withRecord(owner, config, (conversation) async {
+      if (attempt != null &&
+          !conversation.matchesTurn(expected, conversation.pendingUser, attempt)) {
+        throw OxHarnessException('Harness 任务归属已改变');
+      }
       if (conversation.bridge != expected) return null;
       conversation.previous.add(<String, dynamic>{
         'bridge': conversation.bridge,
@@ -856,7 +878,9 @@ class OxHarnessSessions {
       conversation.continuationAfter = 0;
       conversation.nativeSession = '';
       conversation.clearMemory();
-      conversation.pending?.remove('memory');
+      conversation.pending
+        ?..remove('memory')
+        ..remove('memory_receipt');
       await _store.write(conversation);
       return null;
     });

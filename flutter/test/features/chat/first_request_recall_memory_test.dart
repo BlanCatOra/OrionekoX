@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -216,6 +218,135 @@ void main() {
     );
     expect(find.byType(FirstRequestMemory), findsNothing);
     expect(find.text(plain.text), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Harness 详情保留发送回执并按当前授权核对正文', (tester) async {
+    const title = '本轮共享记忆';
+    final agent = providers
+        .activeAgentById(owner)!
+        .copyWith(
+          harness: 'codex',
+          harnessEndpoint: 'https://bridge.example',
+          harnessAuthType: 'none',
+        );
+    providers.upsertAgent(agent);
+    final sessionId = runtime.activeSessionId;
+    expect(
+      runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    final local = OxMemoryRecord(
+      id: 'session-checklist',
+      layer: OxMemoryLayer.l2,
+      agentId: owner,
+      content: '移交前复查库房湿度。',
+      sourceSession: sessionId,
+    );
+    const shared = OxMemoryRecord(
+      id: 'collection-schedule',
+      layer: OxMemoryLayer.l2,
+      agentId: owner,
+      content: '每周三复核展品出借登记。',
+    );
+    final store = providers.memoryStore;
+    store.upsert(local);
+    store.upsert(shared);
+    final legacy = OxChatMessage(
+      id: 'a_legacy',
+      isUser: false,
+      backend: 'codex',
+      text: '已处理复核请求。',
+    );
+    final saved = {
+      ...legacy.toJson(),
+      'id': 'a_shared_memory',
+      'harnessMemoryReceipt': {
+        'owner': owner,
+        'scope': 'agent',
+        'records': [source(local, excerpt: true), source(shared)],
+      },
+    };
+    final reply = OxChatMessage.fromJson(saved);
+    expect(reply.id, saved['id']);
+    expect(
+      reply.toJson()['harnessMemoryReceipt'],
+      saved['harnessMemoryReceipt'],
+    );
+    expect(
+      OxChatMessage.fromJson({...saved, 'fromTranscript': true})
+          .harnessMemoryReceipt,
+      isNull,
+    );
+    runtime.messages.addAll([legacy, reply]);
+    final transcript = runtime.exportMessages(OxExportFormat.json);
+    expect(transcript, isNot(contains(local.id)));
+    expect(transcript, isNot(contains(shared.content)));
+
+    await mount(
+      tester,
+      MessageDetailPage(runtime: runtime, messageId: reply.id),
+    );
+    expect(find.text(local.content), findsNothing);
+    await expand(tester, title);
+    expect(find.text('发送时范围 · 当前 Agent'), findsOneWidget);
+    expect(find.text(sentExcerpt), findsOneWidget);
+    expect(find.text(local.content), findsOneWidget);
+    expect(find.text(shared.content), findsOneWidget);
+
+    const revised = '库房湿度已复查。';
+    store.upsert(local.copyWith(content: revised));
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('已编辑'), findsOneWidget);
+    expect(find.text('当前 v2'), findsOneWidget);
+    expect(find.text(revised), findsOneWidget);
+    expect(find.text(local.content), findsNothing);
+
+    expect(
+      runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('超出当前共享范围'), findsOneWidget);
+    expect(find.text('发送时范围 · 当前 Agent'), findsOneWidget);
+    expect(find.text(shared.content), findsNothing);
+    expect(find.text(revised), findsOneWidget);
+
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('当前无法查看记忆正文。'), findsOneWidget);
+    expect(find.text(sentExcerpt), findsOneWidget);
+    expect(find.text(revised), findsNothing);
+
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+    final current = store.recordsOf(owner).singleWhere((r) => r.id == local.id);
+    store.setRecallPaused(current, paused: true);
+    store.remove(owner, shared.id, shared.layer);
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('已暂停召回'), findsOneWidget);
+    expect(find.text('已删除或移出 L2'), findsOneWidget);
+    expect(find.text(revised), findsNothing);
+
+    expect(
+      runtime.updateSessionMemoryScope(sessionId, OxHarnessMemoryScope.off),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('当前无法查看记忆正文。'), findsOneWidget);
+    expect(find.text(sentExcerpt), findsOneWidget);
+    expect(find.text('当前正文'), findsNothing);
+
+    runtime.updateActiveSessionBinding(agentId: 'ox');
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsNothing);
+    await mount(
+      tester,
+      MessageDetailPage(runtime: runtime, messageId: legacy.id),
+    );
+    expect(find.text(title), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

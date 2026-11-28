@@ -750,6 +750,7 @@ class OxHarnessTurnCallbacks {
     this.onToolCall,
     this.onToolResult,
     this.provideMemory,
+    this.onMemoryReceipt,
     this.terminalAgentId,
   });
 
@@ -799,6 +800,9 @@ class OxHarnessTurnCallbacks {
 
   /// 临近发送时读取发起会话仍获准共享的记录。
   final OxHarnessMemorySnapshot Function()? provideMemory;
+
+  /// 完成回执保存后，在 [onDone] 前交付本轮实际共享的来源。
+  final void Function(OxHarnessMemoryReceipt receipt)? onMemoryReceipt;
 
   /// 远端附件引用。
   final void Function(String url, String kind)? onAttachment;

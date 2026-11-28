@@ -698,7 +698,7 @@ class OxHarnessTransport {
     required Map<String, OxHarnessAttachmentsForRow> attachments,
     required Directory? staging,
   }) async {
-    var retried = false;
+    String? retryAttempt;
     try {
       if (!config.isConfigured) {
         throw OxHarnessException('Harness 桥接地址未配置');
@@ -760,6 +760,7 @@ class OxHarnessTransport {
           system: system,
           systemTemplate: systemTemplate,
           memory: memory,
+          retryAttempt: retryAttempt,
         );
         var bridge = prepared.bridge;
         if (adopted && bridge != terminal!.info.sessionId) throw OxHarnessException('原电脑会话已失效。');
@@ -785,13 +786,14 @@ class OxHarnessTransport {
         if (!adopted && ((prepared.bridge.isNotEmpty && config.requestsOpenCodeApproval) ||
             prepared.inputRowIds.any(attachments.containsKey))) {
           final existing = await readSession(config, bridge, call: call);
-          if (existing == null && !retried) {
+          if (existing == null && retryAttempt == null) {
             await sessions.expired(
               owner: owner,
               config: config,
               expected: bridge,
+              attempt: prepared.attempt,
             );
-            retried = true;
+            retryAttempt = prepared.attempt;
             continue;
           }
           if (existing == null) {
@@ -892,13 +894,14 @@ class OxHarnessTransport {
           final code = response.statusCode;
           call.throwIfCancelled();
           if (code == 404 && adopted) throw OxHarnessException('原电脑会话不存在（HTTP 404）。');
-          if (code == 404 && !retried) {
+          if (code == 404 && retryAttempt == null) {
             await sessions.expired(
               owner: owner,
               config: config,
               expected: bridge,
+              attempt: prepared.attempt,
             );
-            retried = true;
+            retryAttempt = prepared.attempt;
             continue;
           }
           if (code != 200) {
@@ -1014,7 +1017,7 @@ class OxHarnessTransport {
           boundNativeSession: OxHarnessTerminalPreview.isTerminalOwner(replay.owner)
               ? record.nativeSession
               : null,
-          checkpoint: replay.seen,
+          replay: replay,
           connection: replay.connection,
           sessions: sessions,
           owner: replay.owner,
@@ -1050,7 +1053,7 @@ class OxHarnessTransport {
     required String bridge,
     required String? replayId,
     required String? boundNativeSession,
-    int checkpoint = 0,
+    OxHarnessReplay? replay,
     required String? connection,
     required OxHarnessSessions sessions,
     required String owner,
@@ -1063,11 +1066,11 @@ class OxHarnessTransport {
     // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
     String? pendingNative;
     final received = replayId == null ? null : StringBuffer();
-    String? doneText;
+    String doneText = '';
     String doneNative = '';
     String? streamError;
-    var sawDone = false;
     OxHarnessTurnMetrics? terminalMetrics;
+    final checkpoint = replay?.seen ?? 0;
 
     final stream = OxHarnessEventStream(
       sessionId: bridge,
@@ -1096,7 +1099,6 @@ class OxHarnessTransport {
           streamError ??= message;
         },
         onDone: (text, native) {
-          sawDone = true;
           doneText = text;
           doneNative = native;
         },
@@ -1124,8 +1126,8 @@ class OxHarnessTransport {
     if (!stream.isFinished) stream.close();
     call.throwIfCancelled();
 
-    if (stream.outcome == OxHarnessStreamOutcome.done &&
-        stream.lastSequence < checkpoint) {
+    final done = stream.outcome == OxHarnessStreamOutcome.done;
+    if (done && stream.lastSequence < checkpoint) {
       callbacks.onError('远端事件未包含本地已收到的内容。');
       return;
     }
@@ -1144,24 +1146,24 @@ class OxHarnessTransport {
     }
     call.throwIfCancelled();
 
-    if (stream.outcome == OxHarnessStreamOutcome.done) {
-      await sessions.generated(
+    if (done) {
+      final receipt = await sessions.generated(
         owner: owner,
         config: config,
         userId: userId,
         attempt: attempt,
         bridge: bridge,
-        text: (doneText?.isNotEmpty ?? false)
-            ? doneText!
-            : received?.toString() ?? '',
+        text: doneText.isNotEmpty ? doneText : received?.toString() ?? '',
+        replayTurn: replay?.turn,
       );
       call.throwIfCancelled();
-    }
-    if (sawDone) {
       final metrics = terminalMetrics;
       if (metrics != null) callbacks.onTurnMetrics?.call(metrics);
+      if (receipt != null && (replay == null || receipt.owner == replay.agent)) {
+        callbacks.onMemoryReceipt?.call(receipt);
+      }
       callbacks.onDone(
-        doneText ?? '',
+        doneText,
         doneNative.isNotEmpty ? doneNative : boundNativeSession ?? '',
       );
       return;

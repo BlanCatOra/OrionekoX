@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
-import 'package:orionekox/core/services/memory/ox_memory_record.dart';
+import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
@@ -27,23 +27,15 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
     }
   }
 
-  Widget _section(
-    BuildContext context,
-    _MemoryReceiptKind kind,
-    OxCoreMemoryReceipt receipt,
-    List<_MemoryReceiptRow>? Function() inspect,
-  ) {
-    final t = OxThemeScope.of(context);
-    final related = kind == _MemoryReceiptKind.related;
+  Widget _section(_MemoryReceiptKind kind, Widget Function() details) {
     final expanded = _expanded.contains(kind);
-    final rows = expanded ? inspect() : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
           expanded: expanded,
           child: OxListTile(
-            title: related ? '首次请求相关记忆' : '首次请求常驻记忆',
+            title: kind.title,
             horizontalPadding: 0,
             showDivider: false,
             trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
@@ -59,43 +51,76 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
         OxAnimatedSize(
           duration: OxMotionSpec.expandCollapseDuration,
           reverseDuration: OxMotionSpec.exitDuration,
-          child: expanded
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (rows == null)
-                      Text(
-                        related ? '当前无法查看相关记忆。' : '当前 Agent 的记忆读取已关闭',
-                        style: t.typography.bodyMuted,
-                      )
-                    else ...[
-                      if (rows.isEmpty && !receipt.uncertain)
-                        Text(
-                          related ? '本次请求未使用相关记忆。' : '本次未使用 L3 常驻记忆',
-                          style: t.typography.bodyMuted,
-                        ),
-                      if (receipt.uncertain)
-                        Text(
-                          related
-                              ? '部分相关记忆在预处理后无法确认来源。'
-                              : '部分预处理内容的来源无法确认',
-                          style: t.typography.bodyMuted,
-                        ),
-                      for (final row in rows)
-                        Padding(
-                          padding: EdgeInsets.only(top: t.spacing.sm),
-                          child: related
-                              ? _RelatedMemoryRow(row)
-                              : _CoreMemoryRow(row),
-                        ),
-                    ],
-                  ],
-                )
-              : const SizedBox.shrink(),
+          child: expanded ? details() : const SizedBox.shrink(),
         ),
       ],
     );
   }
+
+  Widget _firstRequest(
+    BuildContext context,
+    _MemoryReceiptKind kind,
+    OxCoreMemoryReceipt receipt,
+    List<OxMemoryReceiptRow>? Function() inspect,
+  ) => _section(kind, () {
+    final t = OxThemeScope.of(context);
+    final related = kind == _MemoryReceiptKind.related;
+    final rows = inspect();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (rows == null)
+          Text(
+            related ? '当前无法查看相关记忆。' : '当前 Agent 的记忆读取已关闭',
+            style: t.typography.bodyMuted,
+          )
+        else ...[
+          if (rows.isEmpty && !receipt.uncertain)
+            Text(
+              related ? '本次请求未使用相关记忆。' : '本次未使用 L3 常驻记忆',
+              style: t.typography.bodyMuted,
+            ),
+          if (receipt.uncertain)
+            Text(
+              related ? '部分相关记忆在预处理后无法确认来源。' : '部分预处理内容的来源无法确认',
+              style: t.typography.bodyMuted,
+            ),
+          for (final row in rows)
+            Padding(
+              padding: EdgeInsets.only(top: t.spacing.sm),
+              child: related ? _MemorySourceRow(row) : _CoreMemoryRow(row),
+            ),
+        ],
+      ],
+    );
+  });
+
+  Widget _harness(BuildContext context, OxHarnessMemoryReceipt receipt) =>
+      _section(_MemoryReceiptKind.harness, () {
+        final t = OxThemeScope.of(context);
+        final rows = widget.runtime.inspectHarnessMemory(widget.message);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('发送时范围 · ${receipt.scope.label}', style: t.typography.label),
+            if (rows == null)
+              Padding(
+                padding: EdgeInsets.only(top: t.spacing.xs),
+                child: Text('当前无法查看记忆正文。', style: t.typography.bodyMuted),
+              ),
+            for (final row
+                in rows ??
+                    [
+                      for (final source in receipt.sources)
+                        (source: source, state: '', current: null),
+                    ])
+              Padding(
+                padding: EdgeInsets.only(top: t.spacing.sm),
+                child: _MemorySourceRow(row),
+              ),
+          ],
+        );
+      });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -105,8 +130,10 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
       final message = widget.message;
       final core = message.firstCoreMemory;
       final related = message.firstRecallMemory;
-      if ((core == null && related == null) ||
-          !runtime.messages.contains(message)) {
+      final harness = runtime.harnessMemoryReceiptFor(message);
+      if (harness == null &&
+          ((core == null && related == null) ||
+              !runtime.messages.contains(message))) {
         return const SizedBox.shrink();
       }
       final owner = runtime.activeSession.agentId;
@@ -114,37 +141,39 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (core case final receipt? when receipt.owner == owner)
-            _section(
+            _firstRequest(
               context,
               _MemoryReceiptKind.core,
               receipt,
               () => runtime.inspectFirstCoreMemory(message),
             ),
           if (related case final receipt? when receipt.owner == owner)
-            _section(
+            _firstRequest(
               context,
               _MemoryReceiptKind.related,
               receipt,
               () => runtime.inspectFirstRecallMemory(message),
             ),
+          if (harness != null) _harness(context, harness),
         ],
       );
     },
   );
 }
 
-enum _MemoryReceiptKind { core, related }
+enum _MemoryReceiptKind {
+  core('首次请求常驻记忆'),
+  related('首次请求相关记忆'),
+  harness('本轮共享记忆');
 
-typedef _MemoryReceiptRow = ({
-  OxCoreMemorySource source,
-  String state,
-  OxMemoryRecord? current,
-});
+  const _MemoryReceiptKind(this.title);
+  final String title;
+}
 
 class _CoreMemoryRow extends StatelessWidget {
   const _CoreMemoryRow(this.row);
 
-  final _MemoryReceiptRow row;
+  final OxMemoryReceiptRow row;
 
   @override
   Widget build(BuildContext context) {
@@ -163,10 +192,10 @@ class _CoreMemoryRow extends StatelessWidget {
   }
 }
 
-class _RelatedMemoryRow extends StatelessWidget {
-  const _RelatedMemoryRow(this.row);
+class _MemorySourceRow extends StatelessWidget {
+  const _MemorySourceRow(this.row);
 
-  final _MemoryReceiptRow row;
+  final OxMemoryReceiptRow row;
 
   @override
   Widget build(BuildContext context) {
@@ -185,7 +214,7 @@ class _RelatedMemoryRow extends StatelessWidget {
               '${source.layer.key} · ${source.layer.label}',
               style: t.typography.label,
             ),
-            if (row.state != '发送时版本')
+            if (row.state.isNotEmpty && row.state != '发送时版本')
               OxBadge(label: row.state, tone: OxBadgeTone.neutral),
           ],
         ),

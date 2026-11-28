@@ -638,6 +638,12 @@ enum OxChatInputSource {
   bool get isBackground => this == workflow || this == desktopPet;
 }
 
+typedef OxMemoryReceiptRow = ({
+  OxCoreMemorySource source,
+  String state,
+  OxMemoryRecord? current,
+});
+
 class OxChatMessage {
   OxChatMessage({
     required this.id,
@@ -751,6 +757,12 @@ class OxChatMessage {
   OxCoreMemoryReceipt? get firstCoreMemory => _firstCoreMemory;
   OxCoreMemoryReceipt? _firstRecallMemory;
   OxCoreMemoryReceipt? get firstRecallMemory => _firstRecallMemory;
+  OxHarnessMemoryReceipt? _harnessMemoryReceipt;
+  OxHarnessMemoryReceipt? get harnessMemoryReceipt {
+    if (deliveryState != 'sent' || !_isLocalHarnessReply) return null;
+    return _harnessMemoryReceipt;
+  }
+
   OxRequestParameters? _firstRequest;
   OxRequestParameters? get firstRequest => _firstRequest;
   OxPromptProfileReceipt? _firstPromptProfile;
@@ -763,6 +775,13 @@ class OxChatMessage {
       backend.isEmpty &&
       nativeSession.isEmpty &&
       remoteOrigin.isEmpty;
+
+  bool get _isLocalHarnessReply =>
+      !isUser &&
+      !isCardGreeting &&
+      !fromTranscript &&
+      _desktopSource == null &&
+      oxHarnessSupports(backend);
 
   bool get hasPromptProfileDetails =>
       _isApiReply &&
@@ -870,7 +889,9 @@ class OxChatMessage {
     }
   }
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
+  Map<String, dynamic> toJson({
+    bool includeHarnessMemoryReceipt = true,
+  }) => <String, dynamic>{
     'id': id,
     if (_activitySource case (final owner, final row)) 'activitySource': [owner, row],
     if (_desktopSource case final source?)
@@ -917,6 +938,8 @@ class OxChatMessage {
     if (_firstCoreMemory case final receipt?) 'firstCoreMemory': receipt.toJson(),
     if (_firstRecallMemory case final receipt?)
       'firstRecallMemory': receipt.toJson(),
+    if (harnessMemoryReceipt case final receipt? when includeHarnessMemoryReceipt)
+      'harnessMemoryReceipt': receipt.toJson(),
     if (_firstRequest case final params?) 'firstRequest': params.toJson(),
     if (_firstPromptProfile case final receipt?)
       'firstPromptProfile': receipt.toJson(),
@@ -1032,6 +1055,11 @@ class OxChatMessage {
     }
     if (json['desktopSource'] case [String owner, String binding, String bridge, String digest]) {
       message._desktopSource = (owner: owner, binding: binding, bridge: bridge, digest: digest);
+    }
+    if (message._isLocalHarnessReply && message.deliveryState == 'sent') {
+      message._harnessMemoryReceipt = OxHarnessMemoryReceipt.read(
+        json['harnessMemoryReceipt'],
+      );
     }
     message._reportedInput = json['reportedInput'] == true;
     message._reportedOutput = json['reportedOutput'] == true;
@@ -1848,16 +1876,16 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (session.agentId == agentId && agentId.isNotEmpty) session.id: session.title,
   };
 
-  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
-  inspectFirstCoreMemory(OxChatMessage reply) =>
+  List<OxMemoryReceiptRow>? inspectFirstCoreMemory(OxChatMessage reply) =>
       _inspectFirstMemory(reply, reply.firstCoreMemory);
 
-  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
-  inspectFirstRecallMemory(OxChatMessage reply) =>
+  List<OxMemoryReceiptRow>? inspectFirstRecallMemory(OxChatMessage reply) =>
       _inspectFirstMemory(reply, reply.firstRecallMemory);
 
-  List<({OxCoreMemorySource source, String state, OxMemoryRecord? current})>?
-  _inspectFirstMemory(OxChatMessage reply, OxCoreMemoryReceipt? receipt) {
+  List<OxMemoryReceiptRow>? _inspectFirstMemory(
+    OxChatMessage reply,
+    OxCoreMemoryReceipt? receipt,
+  ) {
     final providers = _appProviders;
     if (receipt == null || providers == null || !messages.contains(reply) ||
         activeSession.agentId != receipt.owner) {
@@ -1865,40 +1893,106 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final agent = providers.activeAgentById(receipt.owner);
     if (agent == null || !providers.canReadCoreMemory(agent)) return null;
+    return _inspectMemorySources(
+      providers,
+      receipt.owner,
+      receipt.sources,
+      unavailable: (record) =>
+          OxCoreMemory.hasSource(record, memorySourceAvailable)
+          ? null
+          : '来源不可用',
+    );
+  }
+
+  /// 当前会话中的历史回执随原回复保留。
+  OxHarnessMemoryReceipt? harnessMemoryReceiptFor(OxChatMessage reply) {
+    final receipt = reply.harnessMemoryReceipt;
+    if (receipt == null ||
+        !messages.contains(reply) ||
+        activeSession.usesDesktopSettings ||
+        activeSession.agentId != receipt.owner) {
+      return null;
+    }
+    return receipt;
+  }
+
+  List<OxMemoryReceiptRow>? inspectHarnessMemory(OxChatMessage reply) {
+    final receipt = harnessMemoryReceiptFor(reply);
+    final providers = _appProviders;
+    if (receipt == null || providers == null) return null;
+    final agent = providers.activeAgentById(receipt.owner);
+    if (agent == null || !_canShareHarnessMemory(agent, providers.toolRegistry)) {
+      return null;
+    }
+    final session = activeSession;
+    final scope = effectiveMemoryScope(session);
+    if (scope == OxHarnessMemoryScope.off) return null;
+    final allowedTurns = _harnessMemoryAllowedTurns(session, scope);
+    return _inspectMemorySources(
+      providers,
+      receipt.owner,
+      receipt.sources,
+      showPausedBody: false,
+      unavailable: (record) {
+        if (scope == OxHarnessMemoryScope.session &&
+            record.sourceSession != session.id) {
+          return '超出当前共享范围';
+        }
+        final allowed = OxHarnessMemory.allowsSource(
+          record,
+          sessionId: session.id,
+          scope: scope,
+          allowedTurns: allowedTurns,
+        );
+        return allowed ? null : '来源不可用';
+      },
+    );
+  }
+
+  List<OxMemoryReceiptRow> _inspectMemorySources(
+    OxAppProviders providers,
+    String owner,
+    List<OxCoreMemorySource> sources, {
+    required String? Function(OxMemoryRecord) unavailable,
+    bool showPausedBody = true,
+  }) {
     final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
     try {
       records = {
-        for (final r in providers.memoryStore.readCurrentRecords(receipt.owner))
-          if (r.agentId == receipt.owner) (r.layer, r.id): r,
+        for (final r in providers.memoryStore.readCurrentRecords(owner))
+          if (r.agentId == owner) (r.layer, r.id): r,
       };
     } on OxMemoryStorageException {
-      return [for (final source in receipt.sources) (source: source, state: '记忆库暂不可读', current: null)];
+      return [
+        for (final source in sources)
+          (source: source, state: '记忆库暂不可读', current: null),
+      ];
     }
-    return [
-      for (final source in receipt.sources)
-        switch (records[(source.layer, source.id)]) {
-          null => (
-            source: source,
-            state: '已删除或移出 ${source.layer.key}',
-            current: null,
-          ),
-          final r when r.recallPaused => (
-            source: source,
-            state: '已暂停召回',
-            current: r,
-          ),
-          final r when !OxCoreMemory.hasSource(r, memorySourceAvailable) => (
-            source: source,
-            state: '来源不可用',
-            current: null,
-          ),
-          final r => (
-            source: source,
-            state: source.matches(r) ? '发送时版本' : '已编辑',
-            current: r,
-          ),
-        },
-    ];
+    return sources.map<OxMemoryReceiptRow>((source) {
+      final record = records[(source.layer, source.id)];
+      if (record == null) {
+        return (
+          source: source,
+          state: '已删除或移出 ${source.layer.key}',
+          current: null,
+        );
+      }
+      final paused = record.recallPaused;
+      final reason = paused && showPausedBody ? null : unavailable(record);
+      if (reason != null) {
+        return (source: source, state: reason, current: null);
+      }
+      final state = paused
+          ? '已暂停召回'
+          : source.matches(record)
+          ? '发送时版本'
+          : '已编辑';
+      return (
+        source: source,
+        state: state,
+        current: paused && !showPausedBody ? null : record,
+      );
+    }).toList(growable: false);
   }
 
   void _verifyTurnMemories({
@@ -2295,6 +2389,26 @@ class OxChatRuntimeController extends ChangeNotifier {
         ? session.memoryScope
         : OxHarnessMemoryScope.off;
   }
+
+  bool _canShareHarnessMemory(OxAgentSummary agent, OxToolRegistry registry) =>
+      agent.allowsAppToolCalls &&
+      !agent.disabledTools.contains('memory_search') &&
+      (registry.byName('memory_search') == null ||
+          (registry.denyReason('memory_search') == null &&
+              !registry.needsConfirmation('memory_search')));
+
+  Map<String, Set<String>> _harnessMemoryAllowedTurns(
+    OxChatSessionMeta origin,
+    OxHarnessMemoryScope scope,
+  ) => {
+    for (final session in sessions)
+      if (session.agentId == origin.agentId &&
+          (scope == OxHarnessMemoryScope.agent || session.id == origin.id))
+        session.id: {
+          for (final row in messagesOf(session.id))
+            if (row.isUser) row.id,
+        },
+  };
 
   void renameActiveSession(String title) {
     final trimmed = title.trim();
@@ -3200,12 +3314,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
       }
 
-      final registry = providersState.toolRegistry;
-      if (!liveAgent.allowsAppToolCalls ||
-          liveAgent.disabledTools.contains('memory_search') ||
-          (registry.byName('memory_search') != null &&
-              (registry.denyReason('memory_search') != null ||
-                  registry.needsConfirmation('memory_search')))) {
+      if (!_canShareHarnessMemory(liveAgent, providersState.toolRegistry)) {
         return OxHarnessMemorySnapshot(
           agentId: originAgentId,
           notice: '记忆读取权限未开放，本轮未共享记忆。',
@@ -3219,16 +3328,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           scope: scope,
           query: prompt,
           records: providersState.memoryStore.recordsForSharing(originAgentId),
-          allowedTurns: {
-            for (final session in sessions)
-              if (session.agentId == originAgentId &&
-                  (scope == OxHarnessMemoryScope.agent ||
-                      session.id == originSessionId))
-                session.id: {
-                  for (final row in messagesOf(session.id))
-                    if (row.isUser) row.id,
-                },
-          },
+          allowedTurns: _harnessMemoryAllowedTurns(originSession, scope),
           conversationText: conversationText,
         );
       } on OxMemoryStorageException {
@@ -3292,6 +3392,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     var approvalsLive = prior == null;
     final catchUp = _harnessReplay?.seen ?? 0;
     _HarnessPendingApproval? previewApproval;
+    OxHarnessMemoryReceipt? confirmedMemory;
     bool isCurrent() =>
         !_disposed &&
         _activeStreamToken == reqToken &&
@@ -3333,6 +3434,20 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     return OxHarnessTurnCallbacks(
       provideMemory: readMemory,
+      onMemoryReceipt: (receipt) {
+        if (!isCurrent() ||
+            receipt.owner != agentId ||
+            receipt.sources.isEmpty ||
+            reply.deliveryState != 'streaming') {
+          return;
+        }
+        final origin = sessions.where((s) => s.id == originSessionId).firstOrNull;
+        if (origin != null &&
+            !origin.usesDesktopSettings &&
+            origin.agentId == agentId) {
+          confirmedMemory = receipt;
+        }
+      },
       terminalAgentId: () {
         if (!isCurrent()) return null;
         final session = sessions.where((s) => s.id == originSessionId).firstOrNull;
@@ -3618,6 +3733,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (native.isNotEmpty) reply.nativeSession = native;
         _recordDreamingCompletion(originSessionId, agentId, reply);
         _completeReplyBody(reply);
+        reply._harnessMemoryReceipt = confirmedMemory;
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
         _lastHarnessStatus = null;
@@ -6126,7 +6242,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       final row = messages[i];
       final newId = '${id}_$i';
       final clone = OxChatMessage.fromJson({
-        ...row.toJson(),
+        ...row.toJson(includeHarnessMemoryReceipt: false),
         'id': newId,
         'turnId': ids[row.turnId] ?? '',
       });
