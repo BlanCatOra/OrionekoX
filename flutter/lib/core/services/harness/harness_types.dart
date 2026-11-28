@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 
 import 'harness_digest.dart';
@@ -677,10 +678,12 @@ class OxHarnessReplay {
     required this.connection,
     this.watchSourceBinding = '',
     this.seen = 0,
+    this.promptProfile,
   });
   final String owner, agent, user, reply, bridge, turn, attempt, connection;
   // 本机观看只在当前进程内核对 Agent 配置与实际 Host 两份连接指纹。
   final String watchSourceBinding;
+  final OxPromptProfileReceipt? promptProfile;
   int seen;
 
   Map<String, dynamic> toJson() => {
@@ -693,6 +696,8 @@ class OxHarnessReplay {
     'attempt': attempt,
     'connection': connection,
     'seen': seen,
+    if (promptProfile case final profile? when profile.hostContext)
+      'prompt_profile': profile.toJson(),
   };
 
   static OxHarnessReplay? fromJson(Object? raw) {
@@ -717,6 +722,7 @@ class OxHarnessReplay {
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(raw['connection'] as String)) {
       return null;
     }
+    final profile = OxPromptProfileReceipt.read(raw['prompt_profile']);
     return OxHarnessReplay(
       owner: raw['owner'],
       agent: raw['agent'],
@@ -727,6 +733,7 @@ class OxHarnessReplay {
       attempt: raw['attempt'],
       connection: raw['connection'],
       seen: seen,
+      promptProfile: profile?.hostContext == true ? profile : null,
     );
   }
 }

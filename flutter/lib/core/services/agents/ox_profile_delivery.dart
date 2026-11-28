@@ -69,6 +69,7 @@ class OxProfileDelivery {
     List<String> characterBookSources = const [],
   }) {
     final coreText = coreSelection?.prompt ?? core;
+    final hostContext = protocol == 'harness';
     OxCoreMemoryPlacement? placement(Map<String, dynamic>? message) {
       if (message == null ||
           coreSelection == null ||
@@ -94,6 +95,9 @@ class OxProfileDelivery {
         const [],
         characterBookSources: characterBookSources,
         corePlacement: placement(system),
+        profileReceipt: OxPromptProfileReceipt.unmatched(
+          hostContext: hostContext,
+        ),
       );
     }
     final profile = match.profile;
@@ -424,7 +428,8 @@ class OxProfileDelivery {
       characterBookSources: characterBookSources,
       profileReceipt: OxPromptProfileReceipt.capture(match, [
         for (final f in trace)
-          if (byKey[f.key]?.enabled == true)
+          if (byKey[f.key]?.enabled == true &&
+              (!hostContext || f.key != 'user'))
             (
               key: f.key,
               role: protocol == 'gemini' && f.role == 'assistant'
@@ -432,7 +437,7 @@ class OxProfileDelivery {
                   : f.role,
               position: f.position,
             ),
-      ]),
+      ], hostContext: hostContext),
     );
   }
 }

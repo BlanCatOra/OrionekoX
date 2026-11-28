@@ -21,6 +21,7 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
     final t = OxThemeScope.of(context);
     final receipt = widget.receipt;
     final profile = receipt?.profile;
+    final hostContext = receipt?.hostContext == true;
     final placements = receipt?.placements;
     final sentKeys = {for (final row in placements ?? const []) row.key};
     return Column(
@@ -29,7 +30,7 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
         Semantics(
           expanded: _expanded,
           child: OxListTile(
-            title: '首次请求提示词配置',
+            title: hostContext ? '本轮提示词配置' : '首次请求提示词配置',
             horizontalPadding: 0,
             showDivider: false,
             trailing: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
@@ -50,6 +51,7 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
               '来源 ${oxProfileMatchLabels[profile.source]!}',
               style: t.typography.bodyMuted,
             ),
+            if (hostContext) Text('宿主系统上下文', style: t.typography.bodyMuted),
             SizedBox(height: t.spacing.xs),
             if (receipt.enabledBlocks.isEmpty)
               Text('无启用区块', style: t.typography.bodyMuted)
@@ -62,12 +64,16 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
             ] else ...[
               for (final row in placements)
                 Text(
-                  '${oxProfileBlockNames[row.key]} · ${row.role} · ${switch (row.position) {
-                    'before_system' => '系统指令前',
-                    'before_user' => '本轮输入前',
-                    'current_user' => '本轮输入',
-                    _ => '系统指令后',
-                  }}',
+                  [
+                    oxProfileBlockNames[row.key]!,
+                    if (!hostContext) row.role,
+                    switch (row.position) {
+                      'before_system' => hostContext ? '基础指令前' : '系统指令前',
+                      'before_user' => hostContext ? '上下文末尾' : '本轮输入前',
+                      'current_user' => '本轮输入',
+                      _ => hostContext ? '基础指令后' : '系统指令后',
+                    },
+                  ].join(' · '),
                   style: t.typography.body,
                 ),
               for (final key in receipt.enabledBlocks)

@@ -4,9 +4,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 void main() {
@@ -47,13 +47,20 @@ void main() {
         {
           'id': 'bound',
           'name': '装帧',
+          'version': 4,
           'blocks': [
+            {
+              'key': 'system',
+              'content': '优先校对馆藏编号。',
+              'position': 'before_system',
+            },
             {
               'key': 'examples',
               'content': '保留纸本藏书印。',
               'role': 'assistant',
               'position': 'before_user',
             },
+            {'key': 'user', 'enabled': true},
           ],
         },
       ],
@@ -97,10 +104,28 @@ void main() {
     final system = creates.single['system'] as String;
     expect(system, contains('保留纸本藏书印。'));
     expect(system, contains('记录版次。'));
+    expect(system.indexOf('优先校对馆藏编号。'), lessThan(system.indexOf('记录版次。')));
     expect(system, isNot(contains('核对首版')));
     expect(turns, hasLength(1));
     expect(turns.single['text'], contains('核对首版'));
     expect(app.previewSystemPrompt(owner).notes.join(), contains('随宿主系统上下文发送'));
+    final reply = chat.messages.last;
+    expect(reply.hasPromptProfileDetails, isTrue);
+    final receipt = reply.firstPromptProfile!;
+    expect(receipt.hostContext, isTrue);
+    expect(receipt.profile, (
+      id: 'bound',
+      name: '装帧',
+      version: 4,
+      source: 'exact',
+    ));
+    expect(receipt.enabledBlocks, ['system', 'examples']);
+    expect(receipt.placements, [
+      (key: 'system', role: 'system', position: 'before_system'),
+      (key: 'examples', role: 'system', position: 'before_user'),
+    ]);
+    expect(jsonEncode(receipt.toJson()), isNot(contains('保留纸本藏书印')));
+    expect(turns.single, isNot(contains('prompt_profile')));
   });
   test('从磁盘恢复的旧式配置按真实模型与 xhigh 匹配，进入普通聊天', () async {
     const profile = {

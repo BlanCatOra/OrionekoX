@@ -9,19 +9,22 @@ typedef OxPromptProfileIdentity = ({
 
 typedef OxPromptBlockPlacement = ({String key, String role, String position});
 
-/// 首次 API 请求的配置来源和区块位置。只保存用于核对的元数据。
+/// 首次 API 请求或已完成 Harness 轮次的配置来源和区块位置。
 class OxPromptProfileReceipt {
   const OxPromptProfileReceipt._(
     this.profile,
     this.enabledBlocks,
-    this.placements,
-  );
-  const OxPromptProfileReceipt.unmatched() : this._(null, const [], const []);
+    this.placements, {
+    this.hostContext = false,
+  });
+  const OxPromptProfileReceipt.unmatched({bool hostContext = false})
+    : this._(null, const [], const [], hostContext: hostContext);
 
   factory OxPromptProfileReceipt.capture(
     OxProfileMatch match,
-    Iterable<OxPromptBlockPlacement> placements,
-  ) => OxPromptProfileReceipt._(
+    Iterable<OxPromptBlockPlacement> placements, {
+    bool hostContext = false,
+  }) => OxPromptProfileReceipt._(
     (
       id: match.profile.id,
       name: match.profile.name,
@@ -30,29 +33,39 @@ class OxPromptProfileReceipt {
     ),
     List.unmodifiable([
       for (final block in match.profile.blocks)
-        if (block.enabled) block.key,
+        if (block.enabled && (!hostContext || block.key != 'user')) block.key,
     ]),
     List.unmodifiable(placements),
+    hostContext: hostContext,
   );
 
   final OxPromptProfileIdentity? profile;
   final List<String> enabledBlocks;
+  final bool hostContext;
 
   /// 预处理改动消息后无法核对原组装位置时为空值。
   final List<OxPromptBlockPlacement>? placements;
 
   OxPromptProfileReceipt withoutVerifiedPlacements() => profile == null
       ? this
-      : OxPromptProfileReceipt._(profile, enabledBlocks, null);
+      : OxPromptProfileReceipt._(
+          profile,
+          enabledBlocks,
+          null,
+          hostContext: hostContext,
+        );
 
   Map<String, Object> toJson() {
     final match = profile;
-    if (match == null) return const {'source': 'unmatched'};
+    if (match == null) {
+      return {'source': 'unmatched', if (hostContext) 'host_context': true};
+    }
     return {
       'id': match.id,
       'name': match.name,
       'version': match.version,
       'source': match.source,
+      if (hostContext) 'host_context': true,
       'enabled': enabledBlocks,
       if (placements case final placed?)
         'placements': [
@@ -63,8 +76,12 @@ class OxPromptProfileReceipt {
   }
 
   static OxPromptProfileReceipt? read(Object? raw) {
+    if (raw is! Map) return null;
+    final context = raw['host_context'];
+    if (context != null && context is! bool) return null;
+    final hostContext = context == true;
     if (raw case {'source': 'unmatched'}) {
-      return const OxPromptProfileReceipt.unmatched();
+      return OxPromptProfileReceipt.unmatched(hostContext: hostContext);
     }
     if (raw
         case {
@@ -83,6 +100,7 @@ class OxPromptProfileReceipt {
       for (final key in enabled) {
         if (key is! String ||
             !oxProfileBlockNames.containsKey(key) ||
+            (hostContext && key == 'user') ||
             !keys.add(key)) {
           return null;
         }
@@ -102,13 +120,15 @@ class OxPromptProfileReceipt {
               }
               when keys.contains(key) &&
                   seen.add(key) &&
-                  const {
-                    'system',
-                    'developer',
-                    'user',
-                    'assistant',
-                    'model',
-                  }.contains(role) &&
+                  (hostContext
+                      ? role == 'system'
+                      : const {
+                          'system',
+                          'developer',
+                          'user',
+                          'assistant',
+                          'model',
+                        }.contains(role)) &&
                   (key == 'user'
                       ? position == 'current_user' && role == 'user'
                       : oxProfilePositions.contains(position))) {
@@ -122,6 +142,7 @@ class OxPromptProfileReceipt {
         (id: id, name: name, version: version, source: source),
         List.unmodifiable(keys),
         placements == null ? null : List.unmodifiable(placements),
+        hostContext: hostContext,
       );
     }
     return null;

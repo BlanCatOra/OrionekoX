@@ -778,7 +778,7 @@ class OxChatMessage {
   OxCoreMemoryReceipt? get firstRecallMemory => _firstRecallMemory;
   OxHarnessMemoryReceipt? _harnessMemoryReceipt;
   OxHarnessMemoryReceipt? get harnessMemoryReceipt {
-    if (deliveryState != 'sent' || !_isLocalHarnessReply) return null;
+    if (!_isCompletedLocalHarnessReply) return null;
     return _harnessMemoryReceipt;
   }
 
@@ -803,14 +803,19 @@ class OxChatMessage {
       _desktopSource == null &&
       oxHarnessSupports(backend);
 
+  bool get _isCompletedLocalHarnessReply =>
+      deliveryState == 'sent' && _isLocalHarnessReply;
+
   bool get hasPromptProfileDetails =>
-      _isApiReply &&
-      !isLocalSummary &&
-      (firstPromptProfile != null ||
-          firstRequest != null ||
-          firstCoreMemory != null ||
-          firstRecallMemory != null ||
-          deliveryState == 'sent' && model.isNotEmpty);
+      (_isCompletedLocalHarnessReply &&
+          firstPromptProfile?.hostContext == true) ||
+      (_isApiReply &&
+          !isLocalSummary &&
+          (firstPromptProfile != null ||
+              firstRequest != null ||
+              firstCoreMemory != null ||
+              firstRecallMemory != null ||
+              deliveryState == 'sent' && model.isNotEmpty));
 
   String harnessMemoryNotice = '';
   String harnessError = '';
@@ -1066,11 +1071,12 @@ class OxChatMessage {
         _ => '',
       };
     }
+    final promptProfile = OxPromptProfileReceipt.read(json['firstPromptProfile']);
     if (message._isApiReply) {
       message._firstRequest = OxRequestParameters.read(json['firstRequest']);
-      message._firstPromptProfile = OxPromptProfileReceipt.read(
-        json['firstPromptProfile'],
-      );
+      if (promptProfile?.hostContext == false) {
+        message._firstPromptProfile = promptProfile;
+      }
       if (!message.inputSource.isBackground) {
         message._firstCoreMemory = OxCoreMemoryReceipt.read(json['firstCoreMemory']);
         message._firstRecallMemory = OxCoreMemoryReceipt.read(
@@ -1088,7 +1094,10 @@ class OxChatMessage {
     if (json['desktopSource'] case [String owner, String binding, String bridge, String digest]) {
       message._desktopSource = (owner: owner, binding: binding, bridge: bridge, digest: digest);
     }
-    if (message._isLocalHarnessReply && message.deliveryState == 'sent') {
+    if (message._isCompletedLocalHarnessReply) {
+      if (promptProfile?.hostContext == true) {
+        message._firstPromptProfile = promptProfile;
+      }
       message._harnessMemoryReceipt = OxHarnessMemoryReceipt.read(
         json['harnessMemoryReceipt'],
       );
@@ -3029,7 +3038,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     String input, {
     OxChatMessage? retry,
   }) {
-    if (source.isBackground || !agent.characterBookEnabled) return const [];
+    if (source.isBackground || !agent.activeBookEnabled) return const [];
     final depth = agent.characterBook?.scanDepth ?? 0;
     if (depth == 0) return const [];
     final result = <String>[
@@ -3449,6 +3458,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         reqToken,
         reply,
         readMemory: adopted ? null : readMemory,
+        promptProfile:
+            agent.promptProfiles.enabled && !agent.promptProfiles.isEmpty
+            ? plan?.profileReceipt
+            : null,
       ),
     );
     _watchHarnessCall(handle);
@@ -3462,6 +3475,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     int reqToken,
     OxChatMessage reply, {
     OxHarnessMemorySnapshot Function()? readMemory,
+    OxPromptProfileReceipt? promptProfile,
     OxChatMessage? prior,
   }) {
     var visible = prior == null;
@@ -3550,6 +3564,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           attempt: attempt,
           connection: connection,
           watchSourceBinding: config.usesDesktop ? config.memoryBinding : '',
+          promptProfile: promptProfile,
         );
         if (!_matchesReplayOwner(replay)) return;
         if (config.usesDesktop) {
@@ -3825,6 +3840,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         _recordDreamingCompletion(originSessionId, agentId, reply);
         _completeReplyBody(reply);
         reply._harnessMemoryReceipt = confirmedMemory;
+        reply._firstPromptProfile = promptProfile;
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
         _lastHarnessStatus = null;
@@ -3948,6 +3964,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       backend: prior.backend,
       remoteOrigin: prior.remoteOrigin,
       model: prior.model,
+      characterBookSources: prior.characterBookSources,
       timestampLabel: prior.timestampLabel,
       createdAtMs: prior.createdAtMs,
       deliveryState: 'streaming',
@@ -3974,6 +3991,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         config,
         token,
         projection,
+        promptProfile: replay.promptProfile,
         prior: prior,
       ),
     );

@@ -173,6 +173,40 @@ void main() {
   });
 
   group('消息详情页', () {
+    testWidgets('Harness 回复显示当轮配置，迁入的桌面回复沿用自身来源', (tester) async {
+      const data = <String, dynamic>{
+        'id': 'host',
+        'text': '已经记录馆藏编号。',
+        'backend': 'claude',
+        'firstPromptProfile': {
+          'host_context': true,
+          'id': 'catalog',
+          'name': '核对稿',
+          'version': 3,
+          'source': 'exact',
+          'enabled': ['examples'],
+          'placements': [
+            {'key': 'examples', 'role': 'system', 'position': 'before_user'},
+          ],
+        },
+      };
+      runtime.messages.add(OxChatMessage.fromJson(data));
+      await pump(tester, MessageDetailPage(runtime: runtime, messageId: 'host'));
+      final section = find.text('本轮提示词配置');
+      await tester.ensureVisible(section);
+      await tester.tap(section);
+      await tester.pumpAndSettle();
+      expect(find.text('核对稿 · v3'), findsOneWidget);
+      expect(find.text('宿主系统上下文'), findsOneWidget);
+      expect(find.text('示例 · 上下文末尾'), findsOneWidget);
+      final imported = OxChatMessage.fromJson({
+        ...data,
+        'desktopSource': ['owner', 'binding', 'bridge', 'digest'],
+      });
+      expect(imported.hasPromptProfileDetails, isFalse);
+      expect(imported.firstPromptProfile, isNull);
+    });
+
     testWidgets('旧回复如实显示未记录，和本轮未匹配分别呈现', (tester) async {
       for (final hasReceipt in [false, true]) {
         final id = hasReceipt ? 'unmatched' : 'legacy';

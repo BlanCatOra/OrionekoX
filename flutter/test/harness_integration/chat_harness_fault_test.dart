@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -295,6 +297,23 @@ class _FailTerminalOnce extends OxPersistenceService {
   }
 }
 
+OxPromptProfiles _catalogProfile(int version) => OxPromptProfiles.fromJson({
+  'enabled': true,
+  'profiles': [
+    {
+      'id': 'catalog',
+      'name': '核对稿',
+      'version': version,
+      'blocks': [
+        {'key': 'system', 'content': '使用第 $version 版编目规则。'},
+      ],
+    },
+  ],
+  'rules': [
+    {'profile_id': 'catalog', 'provider': 'claude', 'source': 'chat'},
+  ],
+});
+
 void main() {
   late Directory tempDir;
   late OxAppProviders providers;
@@ -575,6 +594,11 @@ void main() {
     test('等待重连时仍能停止原远端轮次', () async {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
+      providers.upsertAgent(
+        providers.activeAgentById('h')!.copyWith(
+          promptProfiles: _catalogProfile(1),
+        ),
+      );
       bridge.resumeEvents = true;
       bridge.holdResume = true;
       await runtime.sendMessageWithActiveConfig('读取示例');
@@ -587,6 +611,9 @@ void main() {
       final reply = runtime.messages.firstWhere((m) => !m.isUser);
       expect(reply.deliveryState, 'interrupted');
       expect(reply.text, '首段');
+      expect(reply.firstPromptProfile, isNull);
+      expect(reply.hasPromptProfileDetails, isFalse);
+      expect(providers.persistence!.loadSync()['chatHarnessReplay'], isNull);
       expect(runtime.isHarnessReconnecting, isFalse);
       expect(runtime.phase, OxStreamPhase.idle);
       expect(runtime.lastErrorMessage, isNull);
@@ -630,15 +657,40 @@ void main() {
       addTearDown(bridge.close);
       bridge.resumeEvents = true;
       bridge.resumedSuffix = '。续接正文！';
+      final original = providers.activeAgentById('h')!.copyWith(
+        promptProfiles: _catalogProfile(1),
+        standaloneBook: OxAgentBookAttachment(
+          OxStandaloneBookSource.read('编目资料.json', jsonEncode({
+            'entries': [
+              {
+                'name': '卷册',
+                'enabled': true,
+                'keys': ['原始问题'],
+                'content': '统一录入卷册编号。',
+              },
+            ],
+          })),
+          enabled: true,
+        ),
+      );
+      providers.upsertAgent(original);
       const rule = '```ox-waifu\n{"version":1,"mode":"longform"}\n```';
       providers.waifuStore.save('h', rule, previous: null);
       bridge.holdResume = true;
       final owner = runtime.activeSessionId;
       expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
       await bridge.resumeRequested.future.timeout(const Duration(seconds: 4));
+      final unfinished = runtime.messagesOf(owner).last;
+      expect(unfinished.hasPromptProfileDetails, isFalse);
+      final bookSources = List<String>.of(unfinished.characterBookSources);
+      expect(bookSources.single, contains('卷册'));
+      providers.upsertAgent(original.copyWith(promptProfiles: _catalogProfile(2)));
       runtime.createSession('后台会话', agentId: 'h');
       final other = runtime.activeSessionId;
       runtime.checkpointActiveReply();
+      final savedReplay =
+          providers.persistence!.loadSync()['chatHarnessReplay'] as Map;
+      expect(savedReplay['prompt_profile']['version'], 1);
       runtime.dispose();
       providers.waifuStore.inherit('h', previous: rule);
       expect(bridge.remoteStopped.isCompleted, isFalse);
@@ -671,6 +723,19 @@ void main() {
       expect(rows.last.text, '首段。续接正文！');
       expect(rows.last.replySegments.map((s) => s.text), ['首段。', '续接正文！']);
       expect(rows.last.toolChain.single.callId, 'call1');
+      expect(rows.last.characterBookSources, bookSources);
+      expect(rows.last.hasPromptProfileDetails, isTrue);
+      expect(rows.last.firstPromptProfile?.profile?.version, 1);
+      expect(
+        providers.activeAgentById('h')!.promptProfiles.profiles.single.version,
+        2,
+      );
+      final persistedRows = persistence.loadSync()['chatMessages'][owner] as List;
+      expect(
+        OxChatMessage.fromJson(persistedRows.last as Map<String, dynamic>)
+            .firstPromptProfile?.profile?.version,
+        1,
+      );
       expect(
         rows.last.toolChain.single.resolvedOutcome,
         OxToolCallOutcome.success,

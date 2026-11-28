@@ -222,11 +222,12 @@ class _MatchPreviewState extends State<_MatchPreview> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(result.destination, style: t.typography.label),
-                if (!result.isHarness)
-                  Text(
-                    '发送后的配置记录见消息详情的「首次请求提示词配置」。',
-                    style: t.typography.bodyMuted,
-                  ),
+                Text(
+                  result.isHarness
+                      ? '回复完成后，可在消息详情的「本轮提示词配置」查看记录。'
+                      : '发送后的配置记录见消息详情的「首次请求提示词配置」。',
+                  style: t.typography.bodyMuted,
+                ),
                 SizedBox(height: t.spacing.sm),
                 SelectableText(result.wire, style: t.typography.body),
               ],
