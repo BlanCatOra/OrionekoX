@@ -18,9 +18,11 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart'
     show OxDesktopHarnessSharing;
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
+import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
@@ -3104,6 +3106,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     final originAgentId = originSession.agentId;
     final initialMemoryScope = effectiveMemoryScope(originSession);
     final adopted = originSession.usesDesktopSettings;
+    final recallWithBge = !adopted && suppliedCaption &&
+        providersState.embeddingModel == OxBgePackage.model;
     final bookConversation = adopted ? const <String>[] : _bookConversation(
       agent,
       originSession,
@@ -3366,7 +3370,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         _harnessSessionId == originSessionId;
 
     final conversationText = {for (final row in rows) row.content.trim()};
-    OxHarnessMemorySnapshot readMemory() {
+    OxCoreMemorySource? semanticSource;
+    OxHarnessMemorySnapshot readMemory({
+      void Function(OxMemoryRecord)? onCandidate,
+    }) {
       final liveAgent = providersState.activeAgentById(originAgentId);
       if (!isCurrent() ||
           !sessions.contains(originSession) ||
@@ -3415,12 +3422,56 @@ class OxChatRuntimeController extends ChangeNotifier {
           records: providersState.memoryStore.recordsForSharing(originAgentId),
           allowedTurns: _harnessMemoryAllowedTurns(originSession, scope),
           conversationText: conversationText,
+          onCandidate: onCandidate,
+          semanticSource: providersState.embeddingModel == OxBgePackage.model
+              ? semanticSource
+              : null,
         );
       } on OxMemoryStorageException {
         return OxHarnessMemorySnapshot(
           agentId: originAgentId,
           notice: '本地记忆暂时无法读取，本轮未共享记忆。',
         );
+      }
+    }
+
+    Future<void> prepareMemory(OxHarnessCall call) async {
+      if (providersState.embeddingModel != OxBgePackage.model) return;
+      final candidates = <OxMemoryRecord>[];
+      final selection = readMemory(onCandidate: candidates.add);
+      if (selection.excerpts.isNotEmpty || candidates.isEmpty) return;
+      final sources = {
+        for (final record in candidates)
+          (record.id, record.layer.key): OxCoreMemorySource(
+            record.id,
+            record.version,
+            OxCoreMemorySource.fingerprint(record.content),
+            layer: record.layer,
+          ),
+      };
+      final job = OxMemoryRecallJob();
+      final cancel = call.attachCancelHook(job.cancel);
+      try {
+        final result = await providersState.memoryStore.recall(
+          originAgentId,
+          prompt,
+          model: OxBgePackage.model,
+          limit: 1,
+          purpose: OxMemoryRecallPurpose.modelTool,
+          job: job,
+          recordDigests: {
+            for (final entry in sources.entries) entry.key: entry.value.digest,
+          },
+        );
+        call.throwIfCancelled();
+        final hit = result.hits.singleOrNull;
+        if (hit != null && hit.similarity != null) {
+          semanticSource = sources[(hit.id, hit.layer)];
+        }
+      } on OxMemoryStorageException {
+        call.throwIfCancelled();
+      } finally {
+        call.detachCancelHook(cancel);
       }
     }
 
@@ -3457,6 +3508,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         config,
         reqToken,
         reply,
+        prepareMemory: recallWithBge ? prepareMemory : null,
         readMemory: adopted ? null : readMemory,
         promptProfile:
             agent.promptProfiles.enabled && !agent.promptProfiles.isEmpty
@@ -3474,6 +3526,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxHarnessConnectionConfig config,
     int reqToken,
     OxChatMessage reply, {
+    Future<void> Function(OxHarnessCall call)? prepareMemory,
     OxHarnessMemorySnapshot Function()? readMemory,
     OxPromptProfileReceipt? promptProfile,
     OxChatMessage? prior,
@@ -3523,6 +3576,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     return OxHarnessTurnCallbacks(
+      prepareMemory: prepareMemory,
       provideMemory: readMemory,
       onAttachmentProgress: (progress) {
         if (!isCurrent() || reply.deliveryState != 'streaming' ||

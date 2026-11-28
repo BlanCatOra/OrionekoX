@@ -12,12 +12,14 @@ class OxCoreMemorySource {
     this.digest, {
     this.layer = OxMemoryLayer.l3,
     this.excerpt = false,
+    this.semantic = false,
   });
   final String id;
   final int version;
   final String digest;
   final OxMemoryLayer layer;
   final bool excerpt;
+  final bool semantic;
 
   static String fingerprint(String content) =>
       sha256.convert(utf8.encode(content)).toString();
@@ -34,6 +36,7 @@ class OxCoreMemorySource {
     'version': version,
     'sha256': digest,
     if (excerpt) 'excerpt': true,
+    if (semantic) 'semantic': true,
   };
 }
 

@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import '../chat_features/ox_search_text.dart';
 import '../ox_memory_fts_service.dart';
+import 'ox_core_memory_receipt.dart';
 import 'ox_local_lsa.dart';
 import 'ox_bge_index.dart';
 import 'ox_bge_package.dart';
@@ -63,6 +64,7 @@ class _Request {
     this.rebuild,
     this.literalFallback,
     this.purpose,
+    this.recordDigests,
   );
   final int ticket;
   final String agent, model, query;
@@ -72,6 +74,7 @@ class _Request {
   final List<_Row> fallback;
   final bool rebuild, literalFallback;
   final OxMemoryRecallPurpose purpose;
+  final Map<(String, String), String>? recordDigests;
 }
 
 /// 一个记忆库使用一个后台 isolate，负责读取 Markdown、建立索引和查询。
@@ -97,6 +100,7 @@ class OxMemoryRecall {
     bool literalFallback = false,
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
+    Map<(String, String), String>? recordDigests,
   }) async {
     if (_closed) throw const OxMemoryStorageException('记忆库已关闭。');
     final port = await (_starting ??= _start());
@@ -121,6 +125,7 @@ class OxMemoryRecall {
         rebuild,
         literalFallback,
         purpose,
+        recordDigests,
       ),
     );
     if (job?._cancelled == true) job!.cancel();
@@ -272,9 +277,21 @@ class _RecallIndex {
   Future<OxMemoryRecallResult> run(_Request r, bool Function() cancelled, void Function(int, int) progress) async {
     final allRows = _source(r);
     final forModel = r.purpose == OxMemoryRecallPurpose.modelTool;
-    final rows = forModel
-        ? allRows.where((row) => row.canRecall).toList()
-        : allRows;
+    final recordDigests = r.recordDigests;
+    bool eligible(_Row row) {
+      if (forModel && !row.canRecall) return false;
+      if (recordDigests == null) return true;
+      final digest = recordDigests[(row.id, row.layer.key)];
+      return digest != null &&
+          digest == OxCoreMemorySource.fingerprint(row.content);
+    }
+
+    final eligibleRows = forModel || recordDigests != null
+        ? {for (final (index, row) in allRows.indexed) if (eligible(row)) index}
+        : null;
+    final rows = eligibleRows == null
+        ? allRows
+        : [for (final index in eligibleRows) allRows[index]];
     if (r.rebuild || _agent != r.agent || !_same(_rows, rows)) {
       final next = OxMemoryFtsService();
       try {
@@ -357,9 +374,9 @@ class _RecallIndex {
           sourceIsCurrent: () => _same(allRows, _source(r)),
           progress: progress,
         );
-        final matches = forModel
-            ? ranked.where((match) => allRows[match.row].canRecall).toList()
-            : ranked;
+        final matches = eligibleRows == null
+            ? ranked
+            : ranked.where((match) => eligibleRows.contains(match.row)).toList();
         final hits = <OxMemoryFtsHit>[];
         final keys = <(String, String)>{};
         void add(OxMemoryFtsHit hit) {

@@ -78,7 +78,8 @@ class OxHarnessMemoryReceipt {
             _ => null,
           };
           if (layer == null ||
-              (row.containsKey('excerpt') && row['excerpt'] is! bool)) {
+              (row.containsKey('excerpt') && row['excerpt'] is! bool) ||
+              (row.containsKey('semantic') && row['semantic'] is! bool)) {
             return null;
           }
           sources.add(
@@ -88,6 +89,7 @@ class OxHarnessMemoryReceipt {
               digest,
               layer: layer,
               excerpt: row['excerpt'] == true,
+              semantic: row['semantic'] == true,
             ),
           );
         } else {
@@ -171,8 +173,25 @@ class OxHarnessMemorySnapshot {
       versions.length == other.versions.length &&
       versions.entries.every(
         (entry) => other.versions[entry.key] == entry.value,
-      );
+      ) &&
+      excerpts.length == other.excerpts.length &&
+      excerpts.indexed.every((entry) {
+        final (index, excerpt) = entry;
+        final current = other.excerpts[index];
+        return excerpt.key == current.key &&
+            excerpt.content == current.content &&
+            excerpt.source?.version == current.source?.version &&
+            excerpt.source?.semantic == current.source?.semantic;
+      });
 }
+
+typedef _MemoryMatch = ({
+  OxMemoryRecord record,
+  String key,
+  int score,
+  int start,
+  int end,
+});
 
 /// 只选择有匹配依据且归属符合授权的原文。附件和本机路径不作为协议字段。
 abstract final class OxHarnessMemory {
@@ -259,6 +278,8 @@ abstract final class OxHarnessMemory {
     required Iterable<OxMemoryRecord> records,
     required Map<String, Set<String>> allowedTurns,
     required Set<String> conversationText,
+    void Function(OxMemoryRecord)? onCandidate,
+    OxCoreMemorySource? semanticSource,
   }) {
     if (scope == OxHarnessMemoryScope.off || agentId.isEmpty) {
       return OxHarnessMemorySnapshot(agentId: agentId);
@@ -266,10 +287,8 @@ abstract final class OxHarnessMemory {
 
     final terms = _queryTerms(query);
     final versions = <String, String>{};
-    final matches =
-        <
-          ({OxMemoryRecord record, String key, int score, int start, int end})
-        >[];
+    final matches = <_MemoryMatch>[];
+    _MemoryMatch? semanticMatch;
     for (final record in records) {
       if (!record.canRecall ||
           record.agentId != agentId ||
@@ -293,10 +312,13 @@ abstract final class OxHarnessMemory {
       if (versions.containsKey(key)) continue;
       versions[key] = version;
 
-      if (terms.isEmpty || conversationText.contains(record.content.trim())) {
-        continue;
-      }
       final content = record.content.trim();
+      if (conversationText.contains(content)) continue;
+      onCandidate?.call(record);
+      if (semanticSource?.matches(record) == true) {
+        semanticMatch = (record: record, key: key, score: 0, start: 0, end: 0);
+      }
+      if (terms.isEmpty) continue;
       final latin = <String, int>{};
       for (final word in _words.allMatches(content)) {
         latin.putIfAbsent(word[0]!.toLowerCase(), () => word.start);
@@ -336,7 +358,11 @@ abstract final class OxHarnessMemory {
     final ids = <String>{};
     final contents = <String>{};
     var remaining = _maxBodyBytes;
-    for (final entry in matches) {
+    final useSemantic = matches.isEmpty;
+    final ranked = useSemantic && semanticMatch != null
+        ? [semanticMatch]
+        : matches;
+    for (final entry in ranked) {
       final record = entry.record;
       final body = record.content.trim();
       final content = _clip(
@@ -361,6 +387,7 @@ abstract final class OxHarnessMemory {
             OxCoreMemorySource.fingerprint(record.content),
             layer: record.layer,
             excerpt: content != body,
+            semantic: useSemantic,
           ),
         ),
       );

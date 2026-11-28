@@ -187,6 +187,7 @@ void main() {
     )?
     onReplay,
     void Function(int sequence)? onSequence,
+    Future<void> Function(OxHarnessCall)? prepareMemory,
   }) => OxHarnessTransport().turn(
     config: config,
     sessions: sessions,
@@ -194,6 +195,7 @@ void main() {
     userId: rows.last.id,
     rows: rows,
     callbacks: OxHarnessTurnCallbacks(
+      prepareMemory: prepareMemory,
       provideMemory: () => selection,
       onMemoryReceipt: outcomes.add,
       onDone: (_, _) => outcomes.add('done'),
@@ -393,13 +395,48 @@ void main() {
 
   test('桥接缺少记忆能力或本轮关闭授权时仅交付完成事件', () async {
     final outcomes = <Object>[];
+    Future<void> prepare(OxHarnessCall _) async => fail('该轮无法共享记忆');
     capability = 0;
-    await send([_first], outcomes).done.timeout(_timeout);
+    await send(
+      [_first],
+      outcomes,
+      prepareMemory: prepare,
+    ).done.timeout(_timeout);
     capability = 1;
     selection = selection.withoutSharing();
-    await send([_first, _reply, _second], outcomes).done.timeout(_timeout);
+    await send(
+      [_first, _reply, _second],
+      outcomes,
+      prepareMemory: prepare,
+    ).done.timeout(_timeout);
     expect(bodies, hasLength(2));
     expect(bodies, everyElement(isNot(contains('memory_context'))));
     expect(outcomes, ['done', 'done']);
+  });
+
+  test('停止时取消本地记忆准备，本轮尚未建立远端会话', () async {
+    final entered = Completer<void>();
+    final cancelled = Completer<void>();
+    final outcomes = <Object>[];
+    final handle = send(
+      [_first],
+      outcomes,
+      prepareMemory: (call) async {
+        final token = call.attachCancelHook(cancelled.complete);
+        entered.complete();
+        try {
+          await cancelled.future;
+        } finally {
+          call.detachCancelHook(token);
+        }
+      },
+    );
+    await entered.future.timeout(_timeout);
+    handle.cancel();
+    await handle.done.timeout(_timeout);
+    expect(cancelled.isCompleted, isTrue);
+    expect(created, 0);
+    expect(bodies, isEmpty);
+    expect(outcomes, isEmpty);
   });
 }

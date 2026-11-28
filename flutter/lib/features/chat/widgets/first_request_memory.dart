@@ -186,7 +186,12 @@ class _CoreMemoryRow extends StatelessWidget {
           style: t.typography.label,
         ),
         if (row.current case final record?)
-          SelectableText(record.content, maxLines: 6, style: t.typography.body),
+          SelectableText(
+            record.content,
+            minLines: 1,
+            maxLines: 6,
+            style: t.typography.body,
+          ),
       ],
     );
   }
@@ -214,6 +219,8 @@ class _MemorySourceRow extends StatelessWidget {
               '${source.layer.key} · ${source.layer.label}',
               style: t.typography.label,
             ),
+            if (source.semantic)
+              const OxBadge(label: '语义匹配', tone: OxBadgeTone.neutral),
             if (row.state.isNotEmpty && row.state != '发送时版本')
               OxBadge(label: row.state, tone: OxBadgeTone.neutral),
           ],
@@ -242,6 +249,7 @@ class _MemorySourceRow extends StatelessWidget {
           Text('当前正文', style: t.typography.label),
           SelectableText(
             current.content,
+            minLines: 1,
             maxLines: 6,
             style: t.typography.resolvedBodyReading,
           ),

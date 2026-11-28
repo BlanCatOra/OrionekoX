@@ -792,6 +792,7 @@ class OxHarnessTurnCallbacks {
     this.onSession,
     this.onToolCall,
     this.onToolResult,
+    this.prepareMemory,
     this.provideMemory,
     this.onMemoryReceipt,
     this.terminalAgentId,
@@ -843,6 +844,9 @@ class OxHarnessTurnCallbacks {
 
   /// 临近发送时读取发起会话仍获准共享的记录。
   final OxHarnessMemorySnapshot Function()? provideMemory;
+
+  /// 桥接确认支持记忆后，准备当前轮次的本地语义匹配。
+  final Future<void> Function(OxHarnessCall call)? prepareMemory;
 
   /// 完成回执保存后，在 [onDone] 前交付本轮实际共享的来源。
   final void Function(OxHarnessMemoryReceipt receipt)? onMemoryReceipt;

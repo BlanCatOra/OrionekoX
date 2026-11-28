@@ -675,6 +675,7 @@ class OxMemoryStore {
     bool literalFallback = false,
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
+    Map<(String, String), String>? recordDigests,
   }) async {
     final path = _source?.path;
     // 尚未打开的 Markdown 也由后台读取。只有旧 JSON 需要沿用迁移入口。
@@ -699,6 +700,7 @@ class OxMemoryStore {
         literalFallback: literalFallback,
         purpose: purpose,
         job: job,
+        recordDigests: recordDigests,
       );
     } while (before != _revision);
     return result;

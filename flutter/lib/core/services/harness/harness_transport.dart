@@ -753,6 +753,8 @@ class OxHarnessTransport {
           );
         }
       }
+      final prepareMemory = callbacks.prepareMemory;
+      if (memorySupported && prepareMemory != null) await prepareMemory(call);
       while (true) {
         call.throwIfCancelled();
         final latestMemory = readMemory?.call();

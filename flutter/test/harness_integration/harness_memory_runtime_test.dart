@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
+import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_markdown_codec.dart';
+import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -779,6 +781,72 @@ void main() {
     expect(healthCount, 1);
     expect(turns, isEmpty);
   });
+
+  final archive = Platform.environment['OX_BGE_TEST_ZIP'];
+  test('BGE 在获准范围内判断得分差，发送同一版本并复核模型选择', () async {
+    final model = OxBgePackage(
+      '${File(providers.memoryStore.markdownPath!).parent.path}/recall',
+    );
+    await model.install(archivePath: archive!);
+    providers.setEmbeddingModel(OxBgePackage.model);
+    const text = '钢笔写完紫墨后，用清水冲洗笔尖。';
+    const question = '用过紫色墨水以后怎么清理笔头？';
+    final owner = runtime.activeSessionId;
+    runtime.createSession('Other notebook', agentId: agent.id);
+    final other = runtime.activeSessionId;
+    runtime.switchSession(owner);
+    put('shelf', text, sessionId: owner);
+    put('other-notebook', text, sessionId: other);
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    await send(question);
+    expect(records(turns.single.body), isEmpty);
+
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    await send(question);
+    expect(records(turns.last.body), [
+      {'id': 'shelf', 'layer': 'l2', 'content': text},
+    ]);
+    final reply = runtime.messages.last;
+    final receipt = runtime.harnessMemoryReceiptFor(reply)!;
+    expect(receipt.sources.single.semantic, isTrue);
+    final restored = OxChatMessage.fromJson(reply.toJson());
+    expect(restored.harnessMemoryReceipt?.sources.single.semantic, isTrue);
+
+    await send(question);
+    expect(records(turns.last.body), isEmpty);
+    expect(runtime.harnessMemoryReceiptFor(runtime.messages.last), isNull);
+    final shared = providers.memoryStore
+        .recordsOf(agent.id)
+        .singleWhere((record) => record.id == 'shelf');
+    providers.memoryStore.setRecallPaused(shared, paused: true);
+    final before = turns.last.bridge;
+    await send(question);
+    expect(turns.last.bridge, isNot(before));
+    expect(records(turns.last.body), isEmpty);
+
+    runtime.switchSession(other);
+    expect(
+      runtime.updateSessionMemoryScope(other, OxHarnessMemoryScope.session),
+      isTrue,
+    );
+    createReached = Completer<void>();
+    releaseCreate = Completer<void>();
+    final beforeSwitch = turns.length;
+    final pending = send(question, delivery: 'failed');
+    await createReached!.future.timeout(timeout);
+    providers.setEmbeddingModel(oxFullTextModel);
+    releaseCreate!.complete();
+    await pending;
+    expect(turns, hasLength(beforeSwitch));
+    expect(runtime.lastErrorMessage, contains('授权或内容已变更'));
+    expect(runtime.harnessMemoryReceiptFor(runtime.messages.last), isNull);
+  }, skip: archive == null ? '设置 OX_BGE_TEST_ZIP 以运行 BGE 联调' : false);
 }
 
 /// 界面测试通过本文件的回环 HTTP 服务验证实际发出的轮次。
