@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -13,6 +15,7 @@ import 'package:orionekox/core/services/settings/ox_theme_skin_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/widgets/appearance_theme_comparison.dart';
 import 'package:orionekox/features/appearance/widgets/chat_style_panel.dart';
 import 'package:orionekox/features/appearance/widgets/preset_manager_panel.dart';
 import 'package:orionekox/features/appearance/widgets/shader_backdrop_panel.dart';
@@ -54,6 +57,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
   final ScrollController _scrollCtrl = ScrollController();
   final OxRadialThemeRevealController _revealCtrl =
       OxRadialThemeRevealController();
+  GlobalKey _themeComparisonKey = GlobalKey();
   Offset _lastPresetTapGlobal = const Offset(200, 320);
   double _scrollProgress = 0.0;
 
@@ -306,7 +310,9 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
           (importRes != null &&
           (importRes.unavailableAssets.isNotEmpty ||
               (importRes.exactCount == 0 && importRes.approxCount == 0)));
+      final comparisonKey = GlobalKey();
       setState(() {
+        _themeComparisonKey = comparisonKey;
         _draftVariant = previewDraft.baseVariant;
         _draftConfig = photo == null
             ? previewDraft.config
@@ -318,6 +324,12 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
         _hasUnsavedDraft = true;
         _importNotice = importRes?.summaryMessage;
         _importNoticeIsWarning = isWarn;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final comparison = comparisonKey.currentContext;
+        if (comparison != null) {
+          unawaited(Scrollable.ensureVisible(comparison, alignment: 0.5));
+        }
       });
       return null;
     } on OxSkinImportException catch (e) {
@@ -436,6 +448,30 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
       draftDocument: _draftDocument,
     );
     final previewMotion = _motionFor(_draftConfig);
+    Widget? themeComparison;
+    if (_hasUnsavedDraft) {
+      final savedTokens = OxThemeScope.maybeOf(context) ??
+          _service.previewTokens(
+            _savedSnapshot.config,
+            baseVariant: _savedSnapshot.baseVariant,
+            draftDocument: _savedSnapshot.document,
+          );
+      themeComparison = OxMotionScope(
+        config: previewMotion.copyWith(
+          reduceMotion: previewMotion.reduceMotion ||
+              _motionFor(_savedSnapshot.config).isReduced ||
+              OxMotionScope.of(context).isReduced,
+        ),
+        child: AppearanceThemeComparison(
+          key: _themeComparisonKey,
+          savedTokens: savedTokens,
+          savedConfig: _savedSnapshot.config,
+          draftTokens: previewTokens,
+          draftConfig: _draftConfig,
+          draftWallpaper: _pendingWallpaper,
+        ),
+      );
+    }
 
     final overlayStyle = previewTokens.brightness == Brightness.dark
         ? SystemUiOverlayStyle.light
@@ -644,6 +680,7 @@ class _AppearanceCenterPageState extends State<AppearanceCenterPage> {
                                               importNotice: _importNotice,
                                               importNoticeIsWarning:
                                                   _importNoticeIsWarning,
+                                              themeComparison: themeComparison,
                                               onApplyCustomPreset:
                                                   _applyCustomPreset,
                                               onSaveAsCustomPreset:

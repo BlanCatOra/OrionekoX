@@ -343,6 +343,7 @@ class OxToolCallCard extends StatelessWidget {
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final isDark = t.brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
     final steps = message.toolChain;
     if (steps.isEmpty) return const SizedBox.shrink();
 
@@ -367,30 +368,32 @@ class OxToolCallCard extends StatelessWidget {
         : null;
     final String statusLabel;
     final Color statusColor;
-    final IconData statusGlyph;
+    final OxStatusPhase statusPhase;
 
     if (isPendingApproval) {
       statusLabel = '等待审批';
       statusColor = c.statusWarning;
-      statusGlyph = Icons.shield_outlined;
+      statusPhase = OxStatusPhase.waitingApproval;
     } else if (firstFailure != null) {
       statusLabel = firstFailure.resolvedOutcome.label;
       statusColor = oxToolOutcomeColor(firstFailure.resolvedOutcome, c);
-      statusGlyph = firstFailure.resolvedOutcome == OxToolCallOutcome.denied
-          ? Icons.shield_outlined : Icons.error_outline_rounded;
+      statusPhase = firstFailure.resolvedOutcome == OxToolCallOutcome.denied
+          ? OxStatusPhase.blocked
+          : OxStatusPhase.failure;
     } else if (allDone && hasUnconfirmed) {
       statusLabel = OxToolCallOutcome.unconfirmed.label;
       statusColor = c.statusWarning;
-      statusGlyph = Icons.help_outline_rounded;
+      statusPhase = OxStatusPhase.unconfirmed;
     } else if (allDone) {
       statusLabel = '已完成';
       statusColor = c.statusSuccess;
-      statusGlyph = Icons.check_circle_outline_rounded;
+      statusPhase = OxStatusPhase.success;
     } else {
       statusLabel = '执行中';
       statusColor = c.brandPrimary;
-      statusGlyph = Icons.sync_rounded;
+      statusPhase = OxStatusPhase.running;
     }
+    final readableStatusColor = highContrast ? c.contentPrimary : statusColor;
 
     final titleLabel = steps.length == 1 || pendingTool != null
         ? firstPres.title
@@ -503,10 +506,10 @@ class OxToolCallCard extends StatelessWidget {
                                       Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(
-                                            statusGlyph,
+                                          OxStatusMorph(
+                                            phase: statusPhase,
                                             size: 13,
-                                            color: statusColor,
+                                            color: readableStatusColor,
                                           ),
                                           const SizedBox(width: 4),
                                           Flexible(
@@ -515,7 +518,7 @@ class OxToolCallCard extends StatelessWidget {
                                               style: t.typography.label
                                                   .copyWith(
                                                     fontSize: subFontSize,
-                                                    color: statusColor,
+                                                    color: readableStatusColor,
                                                     fontWeight: FontWeight.w500,
                                                   ),
                                             ),

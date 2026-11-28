@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 /// 深度思考过程卡片。
 ///
-/// - 流式思考中：展示温和呼吸脉动光点、实时计时（`深度思考中 · 2.4s`）与最新两行推理预览。
+/// - 流式思考中：展示思考状态、实时计时与最新两行推理预览。
 /// - 思考完成后：提供 ≥44dp 舒适触控热区的折叠胶囊（保留「思考过程 · 展开 / 收起」语义与字数计量），
 ///   展开后以编辑感左侧细竖线呈现完整思考内容，并内置一键复制反馈按钮。
 class OxThinkingCard extends StatefulWidget {
@@ -33,8 +32,7 @@ class OxThinkingCard extends StatefulWidget {
 }
 
 class _OxThinkingCardState extends State<OxThinkingCard>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _pulseCtrl;
+    with WidgetsBindingObserver {
   Timer? _elapsedTimer;
   final _phaseTime = Stopwatch();
   int? _characterCount;
@@ -45,10 +43,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
   void initState() {
     super.initState();
     _snippet = _previewSnippet(widget.thinkingText);
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    );
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -76,7 +70,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
   }
 
   void _syncLiveTracking() {
-    final motion = OxMotionScope.of(context);
     final state = WidgetsBinding.instance.lifecycleState;
     final onScreen =
         TickerMode.valuesOf(context).enabled &&
@@ -90,35 +83,20 @@ class _OxThinkingCardState extends State<OxThinkingCard>
       _phaseTime..stop()..reset();
     }
     if (!widget.isStreamingThinking || !onScreen) {
-      _stopLiveTracking();
+      _elapsedTimer?.cancel();
+      _elapsedTimer = null;
       return;
     }
     _elapsedTimer ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
       final elapsed = _phaseTime.elapsedMilliseconds / 1000;
       setState(() => _elapsedSeconds = elapsed);
     });
-    if (motion.physicsEnabled) {
-      if (!_pulseCtrl.isAnimating) {
-        _pulseCtrl.repeat(reverse: true);
-      }
-    } else if (_pulseCtrl.isAnimating) {
-      _pulseCtrl.stop();
-    }
-  }
-
-  void _stopLiveTracking() {
-    _elapsedTimer?.cancel();
-    _elapsedTimer = null;
-    if (_pulseCtrl.isAnimating) {
-      _pulseCtrl.stop();
-    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _elapsedTimer?.cancel();
-    _pulseCtrl.dispose();
     super.dispose();
   }
 
@@ -134,6 +112,7 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final c = t.colors;
     final motion = OxMotionScope.of(context);
     final isDark = t.brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
 
     final bodySize = t.typography.body.fontSize ?? 15.0;
     final labelFontSize = (bodySize * 0.84).clamp(11.5, 18.0);
@@ -158,6 +137,11 @@ class _OxThinkingCardState extends State<OxThinkingCard>
     final surfaceBg = widget.isStreamingThinking
         ? c.surfaceTinted.withValues(alpha: isDark ? 0.55 : 0.78)
         : (widget.expanded ? c.surfaceElevated : c.surfaceSubtle);
+    final statusColor = highContrast
+        ? c.contentPrimary
+        : (widget.isStreamingThinking || widget.expanded
+              ? c.brandPrimary
+              : c.contentSecondary);
 
     return AnimatedContainer(
       duration: motion.scale(OxMotionSpec.microDuration),
@@ -194,7 +178,12 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                   ),
                   child: Row(
                     children: <Widget>[
-                      _buildLeadingGlyph(c, motion),
+                      OxStatusMorph(
+                        phase: widget.isStreamingThinking
+                            ? OxStatusPhase.thinking
+                            : OxStatusPhase.idle,
+                        color: statusColor,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
@@ -205,7 +194,8 @@ class _OxThinkingCardState extends State<OxThinkingCard>
                               style: t.typography.label.copyWith(
                                 fontSize: labelFontSize,
                                 fontWeight: FontWeight.w600,
-                                color: widget.isStreamingThinking
+                                color:
+                                    widget.isStreamingThinking && !highContrast
                                     ? c.accentInk
                                     : c.contentPrimary,
                               ),
@@ -464,61 +454,6 @@ class _OxThinkingCardState extends State<OxThinkingCard>
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildLeadingGlyph(OxColorTokens c, OxMotionConfig motion) {
-    if (!widget.isStreamingThinking) {
-      return Icon(
-        Icons.auto_awesome_outlined,
-        size: 16,
-        color: widget.expanded ? c.brandPrimary : c.contentSecondary,
-      );
-    }
-    if (!motion.physicsEnabled) {
-      return SizedBox.square(
-        dimension: 16,
-        child: Center(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: c.brandPrimary,
-            ),
-            child: const SizedBox.square(dimension: 8),
-          ),
-        ),
-      );
-    }
-    return AnimatedBuilder(
-      animation: _pulseCtrl,
-      builder: (_, _) {
-        final v = _pulseCtrl.value;
-        final scale = 0.85 + 0.30 * v;
-        final alpha = 0.50 + 0.50 * v;
-        return SizedBox(
-          width: 16,
-          height: 16,
-          child: Center(
-            child: Transform.scale(
-              scale: scale,
-              child: Container(
-                width: 8.5,
-                height: 8.5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: c.brandPrimary.withValues(alpha: alpha),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: c.brandPrimary.withValues(alpha: 0.35 * v),
-                      blurRadius: 6,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

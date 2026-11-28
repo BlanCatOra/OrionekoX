@@ -383,10 +383,7 @@ class _PromptPanelState
             ],
           ),
         ],
-        if (_busy)
-          const Center(
-            child: CircularProgressIndicator(semanticsLabel: '正在读取模板'),
-          ),
+        if (_busy) const OxLoadingTrack(label: '正在读取模板'),
         if (preview != null) ...[
           if (preview.description.isNotEmpty &&
               preview.description != prompt?.description)

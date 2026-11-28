@@ -415,7 +415,7 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
               ),
             ),
           if (busy && ModalRoute.isCurrentOf(context) != false)
-            const LinearProgressIndicator(),
+            const OxLoadingTrack(label: '正在读取会话'),
         ],
       ),
     );

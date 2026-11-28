@@ -176,10 +176,7 @@ class _ResourcePanelState
             onPressed: () => _select(null),
           ),
         ],
-        if (_busy)
-          const Center(
-            child: CircularProgressIndicator(semanticsLabel: '正在读取资源'),
-          ),
+        if (_busy) const OxLoadingTrack(label: '正在读取资源'),
       ],
     );
   }

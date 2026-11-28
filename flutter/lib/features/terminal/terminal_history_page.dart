@@ -409,7 +409,7 @@ class _TerminalHistoryPageState extends State<TerminalHistoryPage> {
           ),
           SizedBox(height: sp.sm),
           if (_query.isNotEmpty && _hits == null)
-            const LinearProgressIndicator()
+            const OxLoadingTrack(label: '正在搜索终端记录')
           else if (count == 0)
             Text('没有匹配的终端记录', style: t.typography.bodyMuted)
           else

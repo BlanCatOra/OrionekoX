@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderClipRRect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -10,6 +11,7 @@ void main() {
     bool reduced = false,
     double textScale = 1,
     Size size = const Size(390, 844),
+    TextDirection textDirection = TextDirection.ltr,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -27,7 +29,10 @@ void main() {
           config: OxMotionConfig(reduceMotion: reduced),
           child: Scaffold(
             resizeToAvoidBottomInset: false,
-            body: ChatWorkbenchPage(providers: providers, showTopBar: false),
+            body: Directionality(
+              textDirection: textDirection,
+              child: ChatWorkbenchPage(providers: providers, showTopBar: false),
+            ),
           ),
         ),
       ),
@@ -40,6 +45,50 @@ void main() {
   final image = find.text('相册图片');
   double inputY(WidgetTester tester) =>
       tester.getCenter(find.byType(EditableText)).dy;
+
+  Rect outline(WidgetTester tester) {
+    final render = tester.renderObject<RenderClipRRect>(
+      find
+          .descendant(
+            of: find.byType(OxAnchoredReveal),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
+    );
+    final bounds = render.clipper!.getClip(render.size).outerRect;
+    return render.localToGlobal(bounds.topLeft) & bounds.size;
+  }
+
+  for (final direction in TextDirection.values) {
+    testWidgets('宽窗 ${direction.name} 从输入框加号展开并缩回原处', (tester) async {
+      await openChat(
+        tester,
+        size: const Size(1280, 844),
+        textDirection: direction,
+      );
+      await tester.tap(add());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final opening = outline(tester);
+      expect(opening.width, inExclusiveRange(0.0, 65.0));
+      expect(opening.center.dx, closeTo(tester.getCenter(close()).dx, 8));
+      expect(find.semantics.byLabel('相册图片'), findsNothing);
+      expect(image.hitTestable(), findsNothing);
+      await tester.pumpAndSettle();
+      expect(outline(tester).width, greaterThan(1000));
+      expect(image.hitTestable(), findsOneWidget);
+
+      await tester.tap(close());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 225));
+      final closing = outline(tester);
+      expect(closing.width, inExclusiveRange(0.0, 65.0));
+      expect(closing.center.dx, closeTo(tester.getCenter(add()).dx, 8));
+      expect(image.hitTestable(), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byType(OxAnchoredReveal), findsNothing);
+    });
+  }
 
   testWidgets('收起过程中保留面板内容并屏蔽操作，可从当前高度重新展开', (tester) async {
     await openChat(tester);
@@ -58,9 +107,11 @@ void main() {
     expect(midway, greaterThan(openedY));
     expect(midway, lessThan(closedY));
     expect(image.hitTestable(), findsNothing);
+    final midOutline = outline(tester);
     await tester.tap(add());
     await tester.pump();
     expect(inputY(tester), closeTo(midway, 1));
+    expect(outline(tester).width, closeTo(midOutline.width, 1));
     await tester.pumpAndSettle();
     expect(image, findsOneWidget);
     expect(inputY(tester), closeTo(openedY, 1));
@@ -101,6 +152,9 @@ void main() {
     final opened = inputY(tester);
     await tester.showKeyboard(find.byType(EditableText));
     await tester.pump();
+    final input = tester.widget<EditableText>(find.byType(EditableText));
+    expect(input.focusNode.hasFocus, isTrue);
+    expect(find.semantics.byLabel('相册图片'), findsNothing);
     await tester.pump(const Duration(milliseconds: 80));
     expect(inputY(tester), closeTo(opened, 1));
     tester.view.viewInsets = const FakeViewPadding(bottom: 52);
@@ -165,5 +219,28 @@ void main() {
     await tester.tap(close());
     await tester.pump();
     expect(image, findsNothing);
+  });
+
+  testWidgets('收起时开启系统减少动态效果会立即完成，后续展开直接到位', (tester) async {
+    await openChat(tester);
+    final closed = inputY(tester);
+    await tester.tap(add());
+    await tester.pumpAndSettle();
+    await tester.tap(close());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(OxAnchoredReveal), findsOneWidget);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    expect(find.byType(OxAnchoredReveal), findsNothing);
+    expect(inputY(tester), closeTo(closed, 1));
+
+    await tester.tap(add());
+    await tester.pump();
+    expect(image.hitTestable(), findsOneWidget);
+    expect(find.semantics.byLabel('相册图片'), findsOne);
   });
 }

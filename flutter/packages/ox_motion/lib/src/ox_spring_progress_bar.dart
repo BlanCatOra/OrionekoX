@@ -19,6 +19,7 @@ class OxSpringProgressBar extends StatefulWidget {
     this.segments = 1,
     this.segmentDividerColor,
     this.minVisibleFraction = 0.0,
+    this.animated = true,
   });
 
   /// 归一化进度值（0.0..1.0）。
@@ -35,6 +36,8 @@ class OxSpringProgressBar extends StatefulWidget {
   /// 非零进度时的最小可见宽度占比（用于 1/60 等极小比例保持可辨）。
   final double minVisibleFraction;
 
+  final bool animated;
+
   @override
   State<OxSpringProgressBar> createState() => _OxSpringProgressBarState();
 }
@@ -42,6 +45,11 @@ class OxSpringProgressBar extends StatefulWidget {
 class _OxSpringProgressBarState extends State<OxSpringProgressBar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+
+  bool get _animate =>
+      widget.animated &&
+      TickerMode.valuesOf(context).enabled &&
+      OxMotionScope.of(context).physicsEnabled;
 
   double _targetOf(double raw) {
     final c = raw.clamp(0.0, 1.0);
@@ -61,7 +69,7 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!OxMotionScope.of(context).physicsEnabled) {
+    if (!_animate) {
       _ctrl.value = _targetOf(widget.value);
     }
   }
@@ -71,15 +79,15 @@ class _OxSpringProgressBarState extends State<OxSpringProgressBar>
     super.didUpdateWidget(oldWidget);
     final target = _targetOf(widget.value);
     if (oldWidget.value == widget.value &&
-        oldWidget.minVisibleFraction == widget.minVisibleFraction) {
+        oldWidget.minVisibleFraction == widget.minVisibleFraction &&
+        oldWidget.animated == widget.animated) {
       return;
     }
-    if ((target - _ctrl.value).abs() < 0.001) return;
-    final motion = OxMotionScope.of(context);
-    if (!motion.physicsEnabled) {
+    if (!_animate || (target - _ctrl.value).abs() < 0.001) {
       _ctrl.value = target;
       return;
     }
+    final motion = OxMotionScope.of(context);
     _ctrl.animateWith(
       SpringSimulation(
         motion.scaleSpring(OxMotionSpec.gentleSpring),

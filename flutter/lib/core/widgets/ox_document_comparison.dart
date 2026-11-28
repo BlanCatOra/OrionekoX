@@ -4,6 +4,7 @@ import 'package:ox_chat/ox_chat.dart';
 
 import '../design_tokens/ox_theme_scope.dart';
 import 'ox_segmented_control.dart';
+import 'ox_skeleton.dart';
 import 'ox_text_passage.dart';
 
 enum _ComparisonView { changes, previous, incoming }
@@ -94,7 +95,7 @@ class _OxDocumentComparisonState extends State<OxDocumentComparison> {
         if (snap.hasError) return const Text('无法读取文件差异，请重新打开。');
         final result = snap.data;
         if (result == null) {
-          return const LinearProgressIndicator(semanticsLabel: '正在对照');
+          return const OxLoadingTrack(label: '正在对照');
         }
         final diff = result.diff;
         final hasDiff = diff != null && diff.isNotEmpty;

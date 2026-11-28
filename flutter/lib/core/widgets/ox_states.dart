@@ -4,7 +4,6 @@ import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_card.dart';
 import 'package:orionekox/core/widgets/ox_skeleton.dart';
-import 'package:ox_motion/ox_motion.dart';
 
 /// 覆盖全应用的十种边界状态。
 enum OxStateKind {
@@ -170,9 +169,11 @@ class OxLoadingState extends StatelessWidget {
     final t = OxThemeScope.of(context);
     final c = t.colors;
     final sp = t.spacing;
-    final clamped = progress?.clamp(0.0, 1.0);
-    final percentText =
-        clamped != null ? '${(clamped * 100).round()}%' : null;
+    final value = progress;
+    final clamped = value != null && value.isFinite
+        ? value.clamp(0.0, 1.0)
+        : null;
+    final percentText = clamped != null ? '${(clamped * 100).round()}%' : null;
 
     return OxCard(
       child: Column(
@@ -193,22 +194,15 @@ class OxLoadingState extends StatelessWidget {
                 ),
               ),
               if (percentText != null)
-                OxBadge(label: percentText, tone: OxBadgeTone.accent)
+                ExcludeSemantics(
+                  child: OxBadge(label: percentText, tone: OxBadgeTone.accent),
+                )
               else if (stage != null)
                 OxBadge(label: stage!, tone: OxBadgeTone.neutral),
             ],
           ),
           SizedBox(height: sp.md),
-          if (clamped != null)
-            OxSpringProgressBar(
-              value: clamped,
-              height: 6,
-              trackColor: c.surfaceMuted,
-              fillColor: c.accent,
-              borderRadius: t.radius.chipBorderRadius.topLeft.x,
-            )
-          else
-            const OxLoadingTrack(),
+          OxLoadingTrack(progress: clamped),
         ],
       ),
     );

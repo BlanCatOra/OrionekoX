@@ -178,9 +178,7 @@ class _MenuPanelState extends State<_MenuPanel> {
               onPressed: _busy ? null : () => _update(),
             ),
         ] else if (_busy && items.isEmpty)
-          const Center(
-            child: CircularProgressIndicator(semanticsLabel: '正在读取插件菜单'),
-          )
+          const OxLoadingTrack(label: '正在读取插件菜单')
         else if (items.isEmpty)
           Text('此工具包没有聊天菜单', style: t.typography.bodyMuted)
         else

@@ -162,12 +162,7 @@ class _BgeModelPageState extends State<BgeModelPage> {
                           ),
                           if (job != null) ...[
                             SizedBox(height: sp.md),
-                            LinearProgressIndicator(
-                              value: ratio,
-                              color: t.colors.brandPrimary,
-                              backgroundColor: t.colors.surfaceMuted,
-                              semanticsLabel: '模型安装进度',
-                            ),
+                            OxLoadingTrack(progress: ratio, label: '模型安装进度'),
                           ],
                           for (final text in [
                             device?.problem,

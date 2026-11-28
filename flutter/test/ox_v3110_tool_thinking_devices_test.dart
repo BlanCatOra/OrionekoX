@@ -28,7 +28,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: MediaQuery(
-            data: const MediaQueryData(textScaler: TextScaler.linear(1.65)),
+            data: const MediaQueryData(
+              textScaler: TextScaler.linear(1.65),
+              highContrast: true,
+            ),
             child: Scaffold(
               body: OxThemeScope(
                 tokens: OxThemes.paperInk,
@@ -52,6 +55,15 @@ void main() {
       expect(find.text(pending.mcpLabel), findsOneWidget);
       expect(find.text(pending.argsSummary), findsOneWidget);
       expect(find.text(previous.toolName), findsNothing);
+      final status = find.byType(OxStatusMorph);
+      expect(
+        tester.widget<OxStatusMorph>(status).phase,
+        OxStatusPhase.waitingApproval,
+      );
+      expect(
+        tester.widget<OxStatusMorph>(status).color,
+        OxThemes.paperInk.colors.contentPrimary,
+      );
       await tester.tap(find.text('批准执行'));
       await tester.tap(find.text('拒绝'));
       expect(choices, [OxApprovalStatus.approved, OxApprovalStatus.rejected]);
@@ -60,6 +72,16 @@ void main() {
       expect(find.text('批准执行'), findsNothing);
       expect(find.text('拒绝'), findsNothing);
       expect(find.text('已完成'), findsNothing);
+      expect(tester.widget<OxStatusMorph>(status).phase, OxStatusPhase.running);
+
+      update(() {
+        message.toolChain[1] = pending.copyWith(
+          outcome: OxToolCallOutcome.failed,
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(tester.widget<OxStatusMorph>(status).phase, OxStatusPhase.failure);
+      expect(find.text('失败'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -97,6 +119,10 @@ void main() {
       expect(find.text('未收到结果'), findsOneWidget);
       expect(find.text('执行中'), findsNothing);
       expect(find.text('已完成'), findsNothing);
+      expect(
+        tester.widget<OxStatusMorph>(find.byType(OxStatusMorph)).phase,
+        OxStatusPhase.unconfirmed,
+      );
     });
 
     testWidgets('流式追加工具步骤时保留当前展开的结果', (tester) async {

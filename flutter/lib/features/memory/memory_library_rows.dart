@@ -142,7 +142,7 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
     final t = OxThemeScope.of(context), query = widget.query;
     final hits = _hits;
     if (query.isNotEmpty && hits == null) {
-      return const LinearProgressIndicator(semanticsLabel: '正在筛选记忆');
+      return const OxLoadingTrack(label: '正在筛选记忆');
     }
     final count = query.isEmpty ? widget.records.length : hits!.length;
     if (count == 0) {

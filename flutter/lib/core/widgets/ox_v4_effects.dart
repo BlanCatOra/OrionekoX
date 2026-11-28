@@ -8,6 +8,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_glass/ox_glass.dart' show OxGlassScope;
 
+export 'package:ox_motion/ox_motion.dart' show OxInlineTextMorph;
+
 /// 向下通知当前路由下方是否激活了可见的全局壁纸/纹理层。
 ///
 /// 子页面脚手架（如 `OxPageScaffold`）据此透明透出底层壁纸，确保「全局生效」在每个页面真实可见。
@@ -163,7 +165,10 @@ class OxPaperBackdrop extends StatelessWidget {
                 child: IgnorePointer(
                   child: Opacity(
                     opacity: (0.36 * effective).clamp(0.0, 0.55),
-                    child: const CustomPaint(painter: _FlutedRibsPainter()),
+                    child: const OxFlutedTexture(
+                      highlight: Color(0x52FFFFFF),
+                      shadow: Color(0x3DA4C6E0),
+                    ),
                   ),
                 ),
               )
@@ -322,217 +327,94 @@ class OxPressScale extends StatelessWidget {
   }
 }
 
-/// 内联文字平滑形变切换（参照 inline-text-morph 交互：宽度与基线连续插值，减弱动效直切）。
-class OxInlineTextMorph extends StatelessWidget {
-  const OxInlineTextMorph({
-    super.key,
-    required this.text,
-    this.style,
-  });
-
-  final String text;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
-    final motion = OxMotionScope.of(context);
-    final duration = motion.scale(const Duration(milliseconds: 210));
-    if (duration == Duration.zero) {
-      return Text(text, style: style, maxLines: 1);
-    }
-    return AnimatedSize(
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      child: AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, anim) {
-          final offsetAnim = Tween<Offset>(
-            begin: const Offset(0, 0.26),
-            end: Offset.zero,
-          ).animate(anim);
-          final scaleAnim = Tween<double>(begin: 0.93, end: 1.0).animate(anim);
-          return FadeTransition(
-            opacity: anim,
-            child: SlideTransition(
-              position: offsetAnim,
-              child: ScaleTransition(scale: scaleAnim, child: child),
-            ),
-          );
-        },
-        child: Text(
-          text,
-          key: ValueKey<String>(text),
-          style: style,
-          maxLines: 1,
-          overflow: TextOverflow.visible,
-        ),
-      ),
-    );
-  }
-}
-
-/// 浅蓝竖纹棱镜玻璃加载条（参照 blue-fluted-glass 交互；加载结束立即交接页面）。
-class OxBlueFlutedGlassBanner extends StatefulWidget {
-  const OxBlueFlutedGlassBanner({
-    super.key,
-    required this.label,
-  });
+/// 用当前主题的棱纹玻璃显示连接与校验中的等待状态。
+class OxBlueFlutedGlassBanner extends StatelessWidget {
+  const OxBlueFlutedGlassBanner({super.key, required this.label});
 
   final String label;
 
   @override
-  State<OxBlueFlutedGlassBanner> createState() =>
-      _OxBlueFlutedGlassBannerState();
-}
-
-class _OxBlueFlutedGlassBannerState extends State<OxBlueFlutedGlassBanner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _sweepCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _sweepCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (OxMotionScope.of(context).isReduced) {
-      _sweepCtrl.stop();
-    } else if (!_sweepCtrl.isAnimating) {
-      _sweepCtrl.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _sweepCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final motion = OxMotionScope.of(context);
     final t = OxThemeScope.of(context);
-    final reduce = motion.isReduced;
-
     final c = t.colors;
-    final isDark = t.brightness == Brightness.dark;
-    final gradientColors = isDark
-        ? <Color>[
-            Color.lerp(c.surfaceElevated, c.brandPrimary, 0.16)!,
-            Color.lerp(c.surface, c.brandPrimary, 0.22)!,
-          ]
-        : const <Color>[Color(0xC7E2ECF5), Color(0xD1CBDFF0)];
-    final borderColor = isDark
-        ? c.brandPrimary.withValues(alpha: 0.42)
-        : const Color(0x8C9ABCD6);
-    final iconColor = isDark ? c.accentInk : const Color(0xFF3B6E9C);
-    final labelColor = isDark ? c.contentPrimary : const Color(0xFF2D4356);
-
-    final box = Container(
+    final dark = t.brightness == Brightness.dark;
+    final glass =
+        OxGlassScope.allowsBlur(context) &&
+        t.glass.blurSigma > 0 &&
+        !MediaQuery.highContrastOf(context);
+    final blur = math.min(t.glass.blurSigma, 12.0);
+    final radius = t.radius.controlBorderRadius;
+    final fill = glass
+        ? Color.lerp(
+            c.surfaceElevated,
+            c.brandPrimary,
+            dark ? 0.12 : 0.07,
+          )!.withValues(alpha: dark ? 0.84 : 0.76)
+        : c.surfaceElevated;
+    final body = DecoratedBox(
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(colors: gradientColors),
-        border: Border.all(color: borderColor),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(15),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: CustomPaint(painter: _FlutedRibsPainter(isDark: isDark)),
-            ),
-            if (!reduce)
-              Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: _sweepCtrl,
-                  builder: (context, _) {
-                    final dx = _sweepCtrl.value * 2.4 - 1.2;
-                    return FractionalTranslation(
-                      translation: Offset(dx, 0),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: const Alignment(-0.4, -0.2),
-                            end: const Alignment(0.4, 0.2),
-                            colors: <Color>[
-                              const Color(0x00FFFFFF),
-                              isDark
-                                  ? c.accentInk.withValues(alpha: 0.16)
-                                  : const Color(0xA6FFFFFF),
-                              const Color(0x00FFFFFF),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(Icons.hourglass_empty_rounded, size: 16, color: iconColor),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      style: t.typography.body.copyWith(
-                        fontSize: t.typography.sp(13.5, max: 18.6),
-                        color: labelColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        borderRadius: radius,
+        border: Border.all(
+          color: c.borderSubtle,
+          width: t.components.borderThin,
         ),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: OxSkeletonShimmer(
+              enabled: glass,
+              period: const Duration(milliseconds: 1850),
+              baseColor: fill,
+              highlightColor: c.rimHighlight.withValues(
+                alpha: dark ? 0.14 : 0.34,
+              ),
+              child: ColoredBox(
+                color: fill,
+                child: glass
+                    ? OxFlutedTexture(
+                        highlight: c.rimHighlight.withValues(
+                          alpha: dark ? 0.06 : 0.20,
+                        ),
+                        shadow: c.brandPrimary.withValues(
+                          alpha: dark ? 0.08 : 0.045,
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: t.spacing.md,
+              vertical: t.spacing.sm,
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.hourglass_empty_rounded, size: 16, color: c.accent),
+                SizedBox(width: t.spacing.sm),
+                Expanded(child: Text(label, style: t.typography.body)),
+              ],
+            ),
+          ),
+        ],
       ),
     );
 
     return Semantics(
       role: ui.SemanticsRole.loadingSpinner,
-      child: OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: box,
-              ),
-            )
-          : box,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: glass
+            ? BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: body,
+              )
+            : body,
+      ),
     );
   }
-}
-
-class _FlutedRibsPainter extends CustomPainter {
-  const _FlutedRibsPainter({this.isDark = false});
-
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final highlight = Paint()
-      ..color = isDark ? const Color(0x14FFFFFF) : const Color(0x52FFFFFF);
-    final shadow = Paint()
-      ..color = isDark ? const Color(0x24000000) : const Color(0x3DA4C6E0);
-    for (double x = 0; x < size.width; x += 9.0) {
-      canvas.drawRect(Rect.fromLTWH(x, 0, 3.0, size.height), highlight);
-      canvas.drawRect(Rect.fromLTWH(x + 3.0, 0, 3.0, size.height), shadow);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FlutedRibsPainter oldDelegate) => false;
 }
 
 /// 6 位数字验证码胶囊输入控件（参照 otp-verification 交互：自动前进、退格回跳、整串粘贴、出错微震保留输入）。

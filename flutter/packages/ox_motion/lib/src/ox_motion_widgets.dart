@@ -6,12 +6,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'ox_motion_spec.dart';
 
-/// 连续高度折叠容器（220ms easeOut，无宽度跳变，支持中途反向，减弱动效直切）。
+/// 连续高度折叠容器，支持中途反向并遵循 [OxMotionScope]。
 class OxCollapsible extends StatefulWidget {
   const OxCollapsible({
     super.key,
     required this.expanded,
     this.animateExpansion = true,
+    this.transitionBuilder,
     required this.child,
   });
 
@@ -19,6 +20,14 @@ class OxCollapsible extends StatefulWidget {
 
   /// 接替已占用的空间时可直接展开，收起仍使用折叠动效。
   final bool animateExpansion;
+
+  /// 自定义子节点的视觉过渡，进度与外层高度同步。
+  final Widget Function(
+    BuildContext context,
+    Animation<double> progress,
+    Widget child,
+  )? transitionBuilder;
+
   final Widget child;
 
   @override
@@ -98,10 +107,9 @@ class _OxCollapsibleState extends State<OxCollapsible>
       child: SizeTransition(
         alignment: Alignment.topCenter,
         sizeFactor: _sizeCurve,
-        child: FadeTransition(
-          opacity: _opacityCurve,
-          child: widget.child,
-        ),
+        child:
+            widget.transitionBuilder?.call(context, _sizeCurve, widget.child) ??
+            FadeTransition(opacity: _opacityCurve, child: widget.child),
       ),
     );
   }

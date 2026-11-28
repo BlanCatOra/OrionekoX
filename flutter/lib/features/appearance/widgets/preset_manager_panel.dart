@@ -29,6 +29,7 @@ class PresetManagerPanel extends StatelessWidget {
     this.exportJsonBuilder,
     this.importNotice,
     this.importNoticeIsWarning = false,
+    this.themeComparison,
   });
 
   final OxThemeController themeController;
@@ -39,6 +40,7 @@ class PresetManagerPanel extends StatelessWidget {
   final Future<OxSkinExport> Function()? exportJsonBuilder;
   final String? importNotice;
   final bool importNoticeIsWarning;
+  final Widget? themeComparison;
   final void Function(OxAppearancePreset preset) onApplyCustomPreset;
   final void Function(String name) onSaveAsCustomPreset;
   final void Function(String id) onDeleteCustomPreset;
@@ -472,6 +474,10 @@ class PresetManagerPanel extends StatelessWidget {
                   ),
                 ],
               ),
+              if (themeComparison case final comparison?) ...[
+                SizedBox(height: sp.md),
+                comparison,
+              ],
             ],
           ),
         ),

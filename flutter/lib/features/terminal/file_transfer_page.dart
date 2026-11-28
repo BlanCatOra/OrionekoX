@@ -166,7 +166,7 @@ class _FileTransferPageState extends State<FileTransferPage> {
           ),
           if (providers.transferringContainerFile) ...[
             SizedBox(height: theme.spacing.sm),
-            const LinearProgressIndicator(semanticsLabel: '正在传输文件'),
+            const OxLoadingTrack(label: '正在传输文件'),
           ],
           if (_feedback != null)
             Semantics(

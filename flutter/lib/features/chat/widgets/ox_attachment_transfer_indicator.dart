@@ -3,8 +3,8 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
+import 'package:orionekox/core/widgets/ox_motion.dart' show OxInlineTextMorph;
 import 'package:orionekox/core/widgets/ox_skeleton.dart';
-import 'package:ox_motion/ox_motion.dart';
 
 class OxAttachmentTransferIndicator extends StatelessWidget {
   const OxAttachmentTransferIndicator({
@@ -127,7 +127,12 @@ class OxAttachmentTransferIndicator extends StatelessWidget {
               children: [
                 Semantics(
                   liveRegion: true,
-                  child: Text(status, style: t.typography.bodyMuted),
+                  child: OxInlineTextMorph(
+                    text: status,
+                    style: t.typography.bodyMuted,
+                    maxLines: null,
+                    animated: motionVisible,
+                  ),
                 ),
                 if (amounts != null)
                   Text(
@@ -140,16 +145,11 @@ class OxAttachmentTransferIndicator extends StatelessWidget {
             ),
             if (!complete) ...[
               SizedBox(height: t.spacing.xs + 2),
-              if (fraction == null)
-                OxLoadingTrack(enabled: motionVisible)
-              else
-                OxSpringProgressBar(
-                  value: fraction,
-                  height: 5,
-                  trackColor: c.surfaceMuted,
-                  fillColor: c.accent,
-                  borderRadius: t.radius.chipBorderRadius.topLeft.x,
-                ),
+              OxLoadingTrack(
+                progress: fraction,
+                height: 5,
+                enabled: motionVisible,
+              ),
             ],
           ],
         ),

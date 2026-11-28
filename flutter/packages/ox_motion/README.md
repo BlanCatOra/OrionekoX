@@ -12,6 +12,8 @@
 | 滚动聚焦 | `OxScrollFocusStrip` | 靠近视口中心的条目放大聚焦、离轴缩小，适合卡片轮播与预设标本 |
 | 液态指示 | `OxLiquidIndicator` / `OxLiquidTabBar` | 选中滑块先沿方向拉伸再收缩并轻回弹，严控边界不越槽 |
 | 原位展开 | `OxInPlaceExpandable` / `OxInPlaceExpandRoute` | 自原坐标向四周铺满全屏，关闭精确缩回原位 |
+| 面板展开 | `OxAnchoredReveal` | 轮廓从触发位置向外展开，子节点保持原布局 |
+| 内容对比 | `OxImageCompare` | 同一画幅裁切两层内容，支持拖动分隔线和键盘调节 |
 | 跟手转场 | `OxSwipeBackRoute` / `OxSwipeBackGestureDetector` | 边缘右滑 1:1 跟手，过半或甩动速度达标提交返回，否则弹回 |
 | 碰撞推挤 | `OxCollisionCanvas` / `OxCollisionPhysicsEngine` | 2D 弹性碰撞与质量比动量传递，禁止穿透，停稳后保持新位置 |
 
@@ -29,6 +31,9 @@
 - `OxInteractivePhysicsCard`：三维倾角（默认最大 3.2°）与弹簧按压回弹卡片。
 - `OxSkeletonShimmer` 的扫光与可选的沿边流光共用时间轴。离开视口、切到后台或减弱动效时保留静态占位。
 - `OxDotGrid` 提供适配容器大小的静态点阵，可作为图片生成占位的底纹。
+- `OxFlutedTexture` 以材质颜色绘制静态竖纹，可与扫光组合用于等待反馈。
+- `OxInlineTextMorph` 在同一位置交接状态文案，读屏保留当前状态。
+- `OxStatusMorph` 依照调用方提供的状态更新符号，状态变化时播放一次粒子形变。
 - `OxLevelGlow` 用归一化输入电平调整局部光晕亮度，适用于语音输入反馈。
 - `OxSpringCounter` / `OxRollingCounter`：等宽数字（`tabularFigures`）弹簧滚动计数器。
 - `OxSpringProgressBar`：支持离散刻度分隔的弹簧进度条。

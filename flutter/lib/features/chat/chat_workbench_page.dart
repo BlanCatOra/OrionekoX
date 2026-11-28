@@ -101,6 +101,10 @@ enum _ChatScrollMode { following, reading, returning }
 
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   static const _latestTolerance = 0.5;
+  static const _composerSidePadding = 6.0;
+  static const _attachmentControlSize = 44.0;
+  static const _attachmentControlDiameter = 36.0;
+  static const _attachmentPanelBorderWidth = 0.9;
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
@@ -1033,7 +1037,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ],
               ),
             ),
-            _buildInputAccessory(t),
+            _buildInputAccessory(t, readingWidth),
           ],
         );
 
@@ -2470,13 +2474,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           .scale(const Duration(milliseconds: 180)),
       curve: Curves.easeOutCubic,
       constraints: const BoxConstraints(minHeight: 54),
-      padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: _composerSidePadding,
+        vertical: 5,
+      ),
       decoration: BoxDecoration(
         color: capsuleBg,
         borderRadius: capsuleRadius,
         border: Border.all(
           color: capsuleBorder,
-          width: _composerFocused ? 1.15 : 1.0,
+          width: _composerBorderWidth,
         ),
       ),
       child: Row(
@@ -2484,19 +2491,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         children: [
           Semantics(
             button: true,
+            expanded: _attachmentTrayOpen,
             label: _attachmentTrayOpen ? '收起附件面板' : '添加附件',
             child: InkWell(
               borderRadius: BorderRadius.circular(22),
               onTap: _toggleAttachmentTray,
               child: SizedBox(
-                width: 44,
-                height: 44,
+                width: _attachmentControlSize,
+                height: _attachmentControlSize,
                 child: Center(
                   child: AnimatedContainer(
                     duration: OxMotionScope.of(context).microDuration,
                     curve: OxMotionSpec.enterCurve,
-                    width: 36,
-                    height: 36,
+                    width: _attachmentControlDiameter,
+                    height: _attachmentControlDiameter,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: _attachmentTrayOpen
@@ -2814,7 +2822,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     return math.min(preferred, MediaQuery.sizeOf(context).height * 0.55);
   }
 
-  Widget _buildInputAccessory(OxThemeTokens t) {
+  double get _composerBorderWidth => _composerFocused ? 1.15 : 1.0;
+
+  Widget _buildInputAccessory(OxThemeTokens t, double readingWidth) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final open = _attachmentTrayOpen;
@@ -2835,19 +2845,40 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             child: OxCollapsible(
               expanded: open || _keyboardHandoff != null,
               animateExpansion: !_replacingKeyboard,
-              child: ExcludeSemantics(
-                excluding: !open,
-                child: ExcludeFocus(
-                  excluding: !open,
-                  child: IgnorePointer(
-                    ignoring: !open,
-                    child: SizedBox(
-                      height: _accessoryHeight,
-                      child: _buildAttachmentTrayPanel(t),
-                    ),
+              transitionBuilder: (context, progress, child) => SizedBox(
+                width: double.infinity,
+                height: _accessoryHeight,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      final composerInset =
+                          math.max(0.0, (width - readingWidth) / 2);
+                      final leading = composerInset +
+                          _composerSidePadding +
+                          _composerBorderWidth +
+                          _attachmentControlSize / 2;
+                      final rtl = Directionality.of(context) == TextDirection.rtl;
+                      return OxAnchoredReveal(
+                        progress: progress,
+                        originX: rtl ? width - leading : leading,
+                        originDiameter: _attachmentControlDiameter,
+                        borderRadius: t.radius.cardBorderRadius,
+                        color: t.colors.surface,
+                        originColor: t.colors.surfaceSubtle,
+                        border: BorderSide(
+                          color: t.colors.borderSubtle,
+                          width: _attachmentPanelBorderWidth,
+                        ),
+                        interactive: open,
+                        child: child,
+                      );
+                    },
                   ),
                 ),
               ),
+              child: _buildAttachmentTrayPanel(t),
             ),
           ),
         ),
@@ -2933,74 +2964,69 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     ];
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Container(
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: t.radius.cardBorderRadius,
-          border: Border.all(color: c.borderSubtle, width: 0.9),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final style = t.typography.label;
-            final fontSize = MediaQuery.textScalerOf(context)
-                .scale(style.fontSize ?? 14);
-            final tileWidth = math.max(52.0, 5 * fontSize);
-            final columns = ((constraints.maxWidth + 10) / (tileWidth + 10))
-                .floor()
-                .clamp(1, items.length);
-            return GridView.count(
-              primary: false,
-              padding: EdgeInsets.zero,
-              crossAxisCount: columns,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 10,
-              mainAxisExtent:
-                  64 + fontSize * math.max(1.5, style.height ?? 1.5),
-              children: [
-                for (final item in items)
-                  OxPressScale(
-                    pressedScale: 0.94,
-                    onTap: item.onTap,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            color: item.tint.withValues(
-                              alpha: t.brightness == Brightness.dark
-                                  ? 0.18
-                                  : 0.10,
-                            ),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: item.tint.withValues(alpha: 0.24),
-                              width: 0.9,
-                            ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14 + _attachmentPanelBorderWidth,
+        vertical: 18 + _attachmentPanelBorderWidth,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final style = t.typography.label;
+          final fontSize = MediaQuery.textScalerOf(
+            context,
+          ).scale(style.fontSize ?? 14);
+          final tileWidth = math.max(52.0, 5 * fontSize);
+          final columns = ((constraints.maxWidth + 10) / (tileWidth + 10))
+              .floor()
+              .clamp(1, items.length);
+          return GridView.count(
+            primary: false,
+            padding: EdgeInsets.zero,
+            crossAxisCount: columns,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 10,
+            mainAxisExtent: 64 + fontSize * math.max(1.5, style.height ?? 1.5),
+            children: [
+              for (final item in items)
+                OxPressScale(
+                  pressedScale: 0.94,
+                  onTap: item.onTap,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: item.tint.withValues(
+                            alpha: t.brightness == Brightness.dark
+                                ? 0.18
+                                : 0.10,
                           ),
-                          alignment: Alignment.center,
-                          child: Icon(item.icon, size: 24, color: item.tint),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.label.copyWith(
-                            color: c.contentPrimary,
-                            fontWeight: FontWeight.w500,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: item.tint.withValues(alpha: 0.24),
+                            width: 0.9,
                           ),
                         ),
-                      ],
-                    ),
+                        alignment: Alignment.center,
+                        child: Icon(item.icon, size: 24, color: item.tint),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.label.copyWith(
+                          color: c.contentPrimary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-              ],
-            );
-          },
-        ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

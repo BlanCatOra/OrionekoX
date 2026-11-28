@@ -64,17 +64,46 @@ class OxSkeletonText extends StatelessWidget {
   }
 }
 
-/// 无确定进度的等待反馈。
+/// 以共用轨道显示等待状态和实际进度。
 class OxLoadingTrack extends StatelessWidget {
-  const OxLoadingTrack({super.key, this.label, this.enabled = true});
+  const OxLoadingTrack({
+    super.key,
+    this.label,
+    this.progress,
+    this.height = 6,
+    this.enabled = true,
+  });
 
   final String? label;
+  final double? progress;
+  final double height;
+
+  /// 是否播放轨道动效。
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final value = progress;
+    if (value != null && value.isFinite) {
+      final fraction = value.clamp(0.0, 1.0);
+      return Semantics(
+        label: label,
+        value: '${(fraction * 100).round()}',
+        minValue: '0',
+        maxValue: '100',
+        role: SemanticsRole.progressBar,
+        child: OxSpringProgressBar(
+          value: fraction,
+          height: height,
+          trackColor: c.surfaceMuted,
+          fillColor: c.accent,
+          borderRadius: t.radius.chipBorderRadius.topLeft.x,
+          animated: enabled,
+        ),
+      );
+    }
     final base = Color.alphaBlend(
       c.accent.withValues(alpha: 0.10),
       c.surfaceMuted,
@@ -89,7 +118,7 @@ class OxLoadingTrack extends StatelessWidget {
           baseColor: base,
           highlightColor: c.accent.withValues(alpha: 0.50),
           child: SizedBox(
-            height: 6,
+            height: height,
             width: double.infinity,
             child: ColoredBox(color: base),
           ),

@@ -72,6 +72,9 @@ void main() {
   testWidgets('减弱动效时已知进度按实际数值更新填充和百分比', (tester) async {
     const motion = OxMotionConfig(reduceMotion: true);
     final bar = find.byType(OxSpringProgressBar);
+    final role = find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.role == SemanticsRole.progressBar,
+    );
     final fill = find.descendant(
       of: bar,
       matching: find.byType(FractionallySizedBox),
@@ -81,9 +84,49 @@ void main() {
       await pumpLoadingState(tester, motion: motion, progress: progress);
       expect(find.text('${(progress * 100).round()}%'), findsOneWidget);
       expect(
+        tester.widget<Semantics>(role).properties.value,
+        '${(progress * 100).round()}',
+      );
+      expect(
         tester.getSize(fill).width,
         closeTo(tester.getSize(bar).width * progress, 0.01),
       );
+    }
+
+    await pumpLoadingState(tester, motion: motion, progress: double.nan);
+    expect(role, findsNothing);
+    expect(find.text('读取文件'), findsOneWidget);
+  });
+
+  testWidgets('状态交接时只朗读当前文案，窄屏大字版面可换行', (tester) async {
+    final semantics = tester.ensureSemantics();
+
+    Future<void> show(String label) => tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 176,
+              child: OxInlineTextMorph(text: label, maxLines: null),
+            ),
+          ),
+        ),
+      ),
+    );
+    try {
+      await show('正在传输附件');
+      expect(find.bySemanticsLabel('正在传输附件'), findsOneWidget);
+      await show('等待主机确认附件');
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(find.bySemanticsLabel('等待主机确认附件'), findsOneWidget);
+      expect(find.bySemanticsLabel('正在传输附件'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('正在传输附件'), findsNothing);
+    } finally {
+      semantics.dispose();
     }
   });
 }

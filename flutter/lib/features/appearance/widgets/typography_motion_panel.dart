@@ -4,6 +4,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/appearance/appearance_state.dart';
+import 'package:orionekox/features/appearance/widgets/appearance_typography_sample.dart';
 
 class TypographyMotionPanel extends StatelessWidget {
   const TypographyMotionPanel({
@@ -287,21 +288,11 @@ class TypographyMotionPanel extends StatelessWidget {
                   borderRadius: t.radius.controlBorderRadius,
                   border: Border.all(color: t.colors.borderSubtle),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '实时排版示例（${config.uiFontFamily}）',
-                      key: const ValueKey<String>('ox_typography_body_sample'),
-                      style: t.typography.body,
-                    ),
-                    SizedBox(height: sp.xs),
-                    Text(
-                      'code(${config.monoFontFamily}): OxThemeScope.of(context);',
-                      key: const ValueKey<String>('ox_typography_mono_sample'),
-                      style: t.typography.mono,
-                    ),
-                  ],
+                child: AppearanceTypographySample(
+                  body: '实时排版示例（${config.uiFontFamily}）',
+                  code: 'code(${config.monoFontFamily}): OxThemeScope.of(context);',
+                  bodyKey: const ValueKey<String>('ox_typography_body_sample'),
+                  codeKey: const ValueKey<String>('ox_typography_mono_sample'),
                 ),
               ),
               if (fontNote != null) ...[
