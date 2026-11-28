@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_cached_image.dart';
 import 'package:orionekox/core/widgets/ox_icons.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_skeleton.dart';
 
 /// 6. 原位全屏展开图片缩略图组件。
 ///
@@ -203,8 +204,17 @@ class OxExpandableImage extends StatelessWidget {
     final preview = source == null
         ? _buildFallbackCanvas(t, fullscreen)
         : Image(
+            key: ValueKey(source),
             image: source,
             fit: fullscreen ? BoxFit.contain : BoxFit.cover,
+            frameBuilder: fullscreen
+                ? null
+                : (_, child, frame, cached) => OxImageReveal(
+                    frame: frame,
+                    wasSynchronouslyLoaded: cached,
+                    placeholder: const OxImageSkeleton(),
+                    child: child,
+                  ),
             errorBuilder: (_, _, _) => _buildFallbackCanvas(t, fullscreen),
           );
     final detail = fullscreen ? fullscreenImageProvider : null;

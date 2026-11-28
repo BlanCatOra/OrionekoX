@@ -8,6 +8,7 @@ export 'src/ox_elastic_accordion.dart';
 export 'src/ox_error_shake.dart';
 export 'src/ox_fluted_texture.dart';
 export 'src/ox_image_compare.dart';
+export 'src/ox_image_reveal.dart';
 export 'src/ox_inline_text_morph.dart';
 export 'src/ox_in_place_expand.dart';
 export 'src/ox_interactive_physics_card.dart';

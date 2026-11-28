@@ -363,17 +363,23 @@ class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
     ),
   );
 
-  Widget _reveal(BuildContext context, Widget preview, bool cached) {
+  Widget _reveal(BuildContext context, Widget preview, int frame, bool cached) {
     final t = OxThemeScope.of(context);
-    final duration =
-        widget.motionVisible && TickerMode.valuesOf(context).enabled
-        ? OxMotionScope.of(context).microDuration
-        : Duration.zero;
     final attachment = widget.attachment;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: cached ? 1 : 0, end: 1),
-      duration: duration,
-      curve: OxMotionSpec.enterCurve,
+    return OxImageReveal(
+      frame: frame,
+      wasSynchronouslyLoaded: cached,
+      enabled: widget.motionVisible,
+      placeholder: const _ImageGenerationPlaceholder(
+        icon: Icons.image_outlined,
+        loading: true,
+        motionVisible: false,
+      ),
+      builder: (_, ready, image) => _ImageGenerationFrame(
+        ratio: widget.ratio,
+        status: ready ? null : _ImageGenerationStatus.reading,
+        child: image,
+      ),
       child: OxExpandableImage(
         title: attachment.name,
         subtitle: attachment.sizeLabel,
@@ -383,28 +389,6 @@ class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
         thumbnailBuilder: (context) =>
             ColoredBox(color: t.colors.surfaceSubtle, child: preview),
       ),
-      builder: (context, value, image) {
-        final opacity = duration == Duration.zero ? 1.0 : value;
-        final revealing = opacity < 1;
-        return _ImageGenerationFrame(
-          ratio: widget.ratio,
-          status: revealing ? _ImageGenerationStatus.reading : null,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (revealing)
-                const _ImageGenerationPlaceholder(icon: Icons.image_outlined),
-              IgnorePointer(
-                ignoring: revealing,
-                child: ExcludeSemantics(
-                  excluding: revealing,
-                  child: Opacity(opacity: opacity, child: image),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 
@@ -430,7 +414,7 @@ class _OxSavedGeneratedImageState extends State<_OxSavedGeneratedImage> {
           excludeFromSemantics: true,
           frameBuilder: (context, child, frame, cached) => frame == null
               ? _placeholder(_ImageGenerationStatus.reading)
-              : _reveal(context, child, cached),
+              : _reveal(context, child, frame, cached),
           errorBuilder: (context, error, stack) => _placeholder(
             error is PathNotFoundException
                 ? _ImageGenerationStatus.missing
@@ -545,13 +529,6 @@ class _ImageGenerationPlaceholder extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final light = t.brightness == Brightness.light;
-    final background = ColoredBox(
-      color: c.surfaceMuted,
-      child: loading
-          ? OxDotGrid(color: c.inkMuted.withValues(alpha: light ? 0.24 : 0.34))
-          : null,
-    );
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
@@ -561,40 +538,16 @@ class _ImageGenerationPlaceholder extends StatelessWidget {
           width: t.components.borderThin,
         ),
       ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (loading)
-            OxSkeletonShimmer(
+      child: loading
+          ? OxImageSkeleton(
+              icon: icon,
+              outlineRadius: t.radius.cardBorderRadius,
               enabled: motionVisible,
-              period: const Duration(milliseconds: 2250),
-              baseColor: c.surfaceMuted,
-              highlightColor: (light ? c.surfaceElevated : c.contentPrimary)
-                  .withValues(alpha: light ? 0.56 : 0.14),
-              outline: (
-                radius: t.radius.cardBorderRadius,
-                color: c.brandPrimary.withValues(alpha: light ? 0.52 : 0.62),
-                width: t.components.borderThin + 0.5,
-              ),
-              child: background,
             )
-          else
-            background,
-          Center(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: c.surfaceElevated.withValues(alpha: 0.84),
-                borderRadius: t.radius.controlBorderRadius,
-                border: Border.all(color: c.borderSubtle),
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(t.spacing.sm + 2),
-                child: Icon(icon, color: c.inkMuted, size: 25),
-              ),
+          : ColoredBox(
+              color: c.surfaceMuted,
+              child: Center(child: Icon(icon, color: c.inkMuted, size: 25)),
             ),
-          ),
-        ],
-      ),
     );
   }
 }

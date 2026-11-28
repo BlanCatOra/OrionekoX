@@ -98,7 +98,7 @@ class _ImageFile extends Fake implements File {
 }
 
 void main() {
-  testWidgets('请求结束后首帧解码完成再显示图片，淡入完成后可以全屏查看', (tester) async {
+  testWidgets('首帧解码后在原画幅揭开图片，完整呈现后可以全屏查看', (tester) async {
     final source = _DelayedImage('test-generated-image.png');
     final message = _message();
     final frame = find.byType(AspectRatio);
@@ -137,6 +137,8 @@ void main() {
       await _pumpUntil(tester, find.byType(OxExpandableImage));
       expect(tester.getRect(frame), bounds);
       expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+      expect(find.byType(OxImageReveal), findsOneWidget);
+      expect(find.byWidgetPredicate((w) => w is ShaderMask && w.blendMode == BlendMode.dstIn), findsOneWidget);
       expect(expand, findsNothing);
       await tester.tapAt(bounds.center);
       await tester.pump();
@@ -147,7 +149,7 @@ void main() {
       expect(find.byIcon(Icons.image_outlined), findsOneWidget);
       expect(expand, findsNothing);
 
-      await tester.pump(OxMotionSpec.microDuration);
+      await tester.pump(OxMotionSpec.enterDuration);
       expect(find.text('正在读取图片'), findsNothing);
       expect(find.byIcon(Icons.image_outlined), findsNothing);
       expect(expand, findsOneWidget);

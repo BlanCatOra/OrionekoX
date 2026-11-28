@@ -64,6 +64,71 @@ class OxSkeletonText extends StatelessWidget {
   }
 }
 
+/// 在图片的目标画幅中绘制点阵和扫光。
+class OxImageSkeleton extends StatelessWidget {
+  const OxImageSkeleton({
+    super.key,
+    this.enabled = true,
+    this.outlineRadius,
+    this.icon,
+  });
+
+  final bool enabled;
+  final BorderRadius? outlineRadius;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final light = t.brightness == Brightness.light;
+    final radius = outlineRadius;
+    return ExcludeSemantics(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          OxSkeletonShimmer(
+            enabled: enabled,
+            period: const Duration(milliseconds: 2250),
+            baseColor: c.surfaceMuted,
+            highlightColor: (light ? c.surfaceElevated : c.contentPrimary)
+                .withValues(alpha: light ? 0.56 : 0.14),
+            outline: radius == null
+                ? null
+                : (
+                    radius: radius,
+                    color: c.brandPrimary.withValues(
+                      alpha: light ? 0.52 : 0.62,
+                    ),
+                    width: t.components.borderThin + 0.5,
+                  ),
+            child: ColoredBox(
+              color: c.surfaceMuted,
+              child: OxDotGrid(
+                color: c.inkMuted.withValues(alpha: light ? 0.24 : 0.34),
+              ),
+            ),
+          ),
+          if (icon case final glyph?)
+            Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.surfaceElevated.withValues(alpha: 0.84),
+                  borderRadius: t.radius.controlBorderRadius,
+                  border: Border.all(color: c.borderSubtle),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(t.spacing.sm + 2),
+                  child: Icon(glyph, color: c.inkMuted, size: 25),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 以共用轨道显示等待状态和实际进度。
 class OxLoadingTrack extends StatelessWidget {
   const OxLoadingTrack({

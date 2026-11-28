@@ -21,7 +21,7 @@
 
 - `OxSpringReveal`：单次过阻尼弹簧入场容器，支持阶梯延时且在减弱动效下零计时器直落位。
 - `OxSpringStepper`：弹簧步进器（`− / 数值 / +`），支持等宽表格数字、边界自动柔化禁用、触觉反馈与阻尼弹簧脉冲。
-- `OxTactileDetentBar`：刻度棘轮调节条，支持跟手滑动、离散刻度弹簧吸附与跨档触觉点击。
+- `OxTactileDetentBar`：支持刻度吸附、跨档触觉、方向键和读屏调节。配置 `commitOnRelease` 时，拖动预览档位，松手提交。
 - `OxElasticAccordion`：物理弹性折叠容器，结合旋转箭头与 `OxAnimatedSize` 安全高度过渡。
 - `OxSpringSwitch`：物理弹簧胶囊开关，支持按压横向拉伸、1:1 手指拖拽拨动、甩速提交与无障碍语义。
 - `OxSpringBadge`：显隐弹性弹出、文案或数值变化触发阻尼脉冲的状态与计数徽章。
@@ -31,6 +31,7 @@
 - `OxInteractivePhysicsCard`：三维倾角（默认最大 3.2°）与弹簧按压回弹卡片。
 - `OxSkeletonShimmer` 的扫光与可选的沿边流光共用时间轴。离开视口、切到后台或减弱动效时保留静态占位。
 - `OxDotGrid` 提供适配容器大小的静态点阵，可作为图片生成占位的底纹。
+- `OxImageReveal` 接收图片首帧事件，在原画幅内以软边揭开画面。缓存命中和减弱动效时即时呈现。
 - `OxFlutedTexture` 以材质颜色绘制静态竖纹，可与扫光组合用于等待反馈。
 - `OxInlineTextMorph` 在同一位置交接状态文案，读屏保留当前状态。
 - `OxStatusMorph` 依照调用方提供的状态更新符号，状态变化时播放一次粒子形变。

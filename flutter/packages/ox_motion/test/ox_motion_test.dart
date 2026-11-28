@@ -1,3 +1,6 @@
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ox_motion/ox_motion.dart';
@@ -543,6 +546,67 @@ void main() {
       await tester.pumpAndSettle();
       expect(detentIdx, equals(3));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('离散滑块拖动期间预览，松手或使用键盘与读屏时提交', (tester) async {
+      var selected = 0;
+      final changes = <int>[];
+      const label = 'Thinking Effort';
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 240,
+              child: StatefulBuilder(
+                builder: (context, setState) => OxTactileDetentBar(
+                  steps: const ['auto', 'medium', 'high'],
+                  selectedIndex: selected,
+                  activeColor: Colors.brown,
+                  trackColor: Colors.black12,
+                  tickColor: Colors.black54,
+                  semanticLabel: label,
+                  commitOnRelease: true,
+                  showStepLabels: false,
+                  onChanged: (index) {
+                    changes.add(index);
+                    setState(() => selected = index);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      final track = tester.getRect(find.byType(OxTactileDetentBar));
+      final start = track.centerLeft + const Offset(14, 0);
+      final gesture = await tester.startGesture(start);
+      await gesture.moveBy(const Offset(44, 0));
+      await gesture.moveBy(const Offset(156, 0));
+      await tester.pump();
+      expect(find.text('high'), findsOneWidget);
+      expect(changes, isEmpty);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(find.text('auto'), findsOneWidget);
+      expect(changes, isEmpty);
+
+      await tester.dragFrom(start, const Offset(206, 0));
+      await tester.pumpAndSettle();
+      expect(changes, [2]);
+      final slider = find.bySemanticsLabel(label);
+      expect(tester.getSemantics(slider).value, 'high');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(slider).value, 'medium');
+      tester.semantics.performAction(
+        find.semantics.byLabel(label),
+        SemanticsAction.decrease,
+      );
+      await tester.pumpAndSettle();
+      expect(changes, [2, 1, 0]);
+      expect(tester.getSemantics(slider).value, 'auto');
     });
 
     testWidgets('OxSpringStepper 支持步进增减、边界钳制与自定义格式化', (tester) async {

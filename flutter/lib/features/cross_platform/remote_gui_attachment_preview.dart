@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/attachments/ox_attachment_text.dart';
 import 'package:orionekox/core/services/attachments/ox_shared_attachment_documents.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_cached_image.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -290,15 +291,27 @@ class _OxRemoteGuiAttachmentPreviewState
             ),
           ] else if (_copy != null) ...[
             if (_image case final image?)
-              ClipRRect(
-                borderRadius: t.radius.controlBorderRadius,
-                child: Image(
-                  image: image,
-                  semanticLabel: attachment.name,
-                  fit: BoxFit.contain,
-                  height: 260,
-                  errorBuilder: (_, _, _) =>
-                      Text('无法预览此图片。', style: t.typography.body),
+              SizedBox(
+                height: 260,
+                child: ClipRRect(
+                  borderRadius: t.radius.controlBorderRadius,
+                  child: Image(
+                    key: ValueKey(image),
+                    image: image,
+                    semanticLabel: attachment.name,
+                    fit: BoxFit.contain,
+                    frameBuilder: (_, child, frame, cached) => OxImageReveal(
+                      frame: frame,
+                      wasSynchronouslyLoaded: cached,
+                      placeholder: OxImageSkeleton(
+                        outlineRadius: t.radius.controlBorderRadius,
+                      ),
+                      child: child,
+                    ),
+                    errorBuilder: (_, _, _) => Center(
+                      child: Text('无法预览此图片。', style: t.typography.body),
+                    ),
+                  ),
                 ),
               )
             else

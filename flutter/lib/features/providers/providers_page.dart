@@ -376,10 +376,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     );
   }
 
-  Future<bool> _saveCurrentProvider() async {
+  Future<bool> _saveCurrentProvider({bool unfocus = true}) async {
     if (_saving || _visibleProviders.isEmpty) return false;
     final updated = _draftProvider();
-    FocusScope.of(context).unfocus();
+    if (unfocus) FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
       _lastSaveOk = null;
@@ -1421,6 +1421,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final c = t.colors;
     final sp = t.spacing;
     final protoLabel = OxProviderRegistry.shortDisplayNameOf(_draftProtocol);
+    final thinkingLevels = _supportedThinkingLevels;
+    final thinkingIndex = thinkingLevels.indexOf(_thinkingLevel);
     final maxTokensLabel = !_customMaxTokens
         ? (_detectedMaxOutput != null ? '上游 ($_detectedMaxOutput)' : '上游')
         : (_maxTokens > 0 ? '$_maxTokens' : '待填写');
@@ -1540,19 +1542,26 @@ class _ProvidersPageState extends State<ProvidersPage> {
               ],
             ),
             SizedBox(height: sp.xs + 2),
-            OxChoiceChipGroup<String>(
-              compact: true,
-              items: _supportedThinkingLevels
-                  .map((lvl) => OxSegmentItem<String>(value: lvl, label: lvl))
-                  .toList(),
-              selectedValue: _supportedThinkingLevels.contains(_thinkingLevel)
-                  ? _thinkingLevel
-                  : _supportedThinkingLevels.first,
-              onChanged: (level) {
-                setState(() => _thinkingLevel = level);
-                _saveCurrentProvider();
-              },
-            ),
+            if (thinkingLevels.length > 1)
+              OxTactileDetentBar(
+                key: ValueKey((_draftProviderId, _draftModel)),
+                steps: thinkingLevels,
+                selectedIndex: thinkingIndex < 0 ? 0 : thinkingIndex,
+                semanticLabel: 'Thinking Effort',
+                activeColor: c.brandPrimary,
+                trackColor: c.surfaceMuted,
+                tickColor: c.inkMuted,
+                activeLabelStyle: t.typography.label.copyWith(color: c.accentInk),
+                commitOnRelease: true,
+                showStepLabels: false,
+                onChanged: (index) {
+                  if (_saving) return;
+                  setState(() => _thinkingLevel = thinkingLevels[index]);
+                  _saveCurrentProvider(unfocus: false);
+                },
+              )
+            else if (thinkingLevels.isNotEmpty)
+              Text(thinkingLevels.first, style: t.typography.label),
             SizedBox(height: sp.md),
             Divider(height: 1, color: c.borderSubtle),
             const SizedBox(height: 12),

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'ox_motion_spec.dart';
@@ -21,6 +23,8 @@ class OxTactileDetentBar extends StatefulWidget {
     this.activeLabelStyle,
     this.height = 46.0,
     this.semanticLabel,
+    this.commitOnRelease = false,
+    this.showStepLabels = true,
   }) : assert(steps.length >= 2, 'OxTactileDetentBar 至少需要 2 个刻度');
 
   final List<String> steps;
@@ -35,6 +39,12 @@ class OxTactileDetentBar extends StatefulWidget {
   final double height;
   final String? semanticLabel;
 
+  /// 拖动时预览档位，松手时才通知调用方。
+  final bool commitOnRelease;
+
+  /// 为每个刻度显示标签。紧凑布局可仅显示当前档位。
+  final bool showStepLabels;
+
   @override
   State<OxTactileDetentBar> createState() => _OxTactileDetentBarState();
 }
@@ -43,9 +53,11 @@ class _OxTactileDetentBarState extends State<OxTactileDetentBar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _posCtrl;
   bool _dragging = false;
+  bool _focused = false;
   int _lastHapticIndex = -1;
 
-  int get _clampedIndex => widget.selectedIndex.clamp(0, widget.steps.length - 1);
+  int get _clampedIndex =>
+      widget.selectedIndex.clamp(0, widget.steps.length - 1);
 
   double _fractionFor(int index) => index / (widget.steps.length - 1);
 
@@ -62,7 +74,9 @@ class _OxTactileDetentBarState extends State<OxTactileDetentBar>
   @override
   void didUpdateWidget(OxTactileDetentBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.steps, widget.steps)) _dragging = false;
     if (_dragging) return;
+    _lastHapticIndex = _clampedIndex;
     final target = _fractionFor(_clampedIndex);
     if ((_posCtrl.value - target).abs() < 0.001) return;
     _animateTo(target);
@@ -76,7 +90,7 @@ class _OxTactileDetentBarState extends State<OxTactileDetentBar>
     }
     _posCtrl.animateWith(
       SpringSimulation(
-        OxMotionSpec.snappySpring,
+        motion.scaleSpring(OxMotionSpec.snappySpring),
         _posCtrl.value,
         target,
         velocity,
@@ -84,27 +98,64 @@ class _OxTactileDetentBarState extends State<OxTactileDetentBar>
     );
   }
 
-  void _handlePointerX(double localX, double trackWidth, {bool commit = false}) {
+  bool _previewStep(int index) {
+    if (_lastHapticIndex == index) return false;
+    _lastHapticIndex = index;
+    final motion = OxMotionScope.of(context);
+    OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+    return true;
+  }
+
+  void _commitStep(int index) {
+    _previewStep(index);
+    if (index != _clampedIndex) widget.onChanged(index);
+    _animateTo(_fractionFor(index));
+  }
+
+  void _handlePointerX(
+    double localX,
+    double trackWidth, {
+    bool commit = false,
+  }) {
     const pad = 12.0;
     final usable = (trackWidth - pad * 2).clamp(1.0, double.infinity);
     final raw = ((localX - pad) / usable).clamp(0.0, 1.0);
     final maxIdx = widget.steps.length - 1;
     final nearest = (raw * maxIdx).round().clamp(0, maxIdx);
 
-    if (nearest != _lastHapticIndex) {
-      _lastHapticIndex = nearest;
-      final motion = OxMotionScope.of(context);
-      OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
-      if (nearest != _clampedIndex) {
+    if (commit) {
+      _commitStep(nearest);
+    } else {
+      if (_previewStep(nearest) &&
+          !widget.commitOnRelease &&
+          nearest != _clampedIndex) {
         widget.onChanged(nearest);
       }
-    }
-
-    if (commit) {
-      _animateTo(_fractionFor(nearest));
-    } else {
       _posCtrl.value = raw;
     }
+  }
+
+  void _cancelDrag() {
+    if (!_dragging) return;
+    _dragging = false;
+    _lastHapticIndex = _clampedIndex;
+    _animateTo(_fractionFor(_clampedIndex));
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final index = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowLeft => _clampedIndex - 1,
+      LogicalKeyboardKey.arrowRight => _clampedIndex + 1,
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => widget.steps.length - 1,
+      _ => null,
+    };
+    if (index == null) return KeyEventResult.ignored;
+    _commitStep(index.clamp(0, widget.steps.length - 1));
+    return KeyEventResult.handled;
   }
 
   @override
@@ -116,109 +167,135 @@ class _OxTactileDetentBarState extends State<OxTactileDetentBar>
   @override
   Widget build(BuildContext context) {
     final activeIdx = _clampedIndex;
-    return Semantics(
-      slider: true,
-      label: widget.semanticLabel,
-      value: widget.steps[activeIdx],
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 260.0;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (d) =>
-                _handlePointerX(d.localPosition.dx, width, commit: true),
-            onHorizontalDragStart: (d) {
-              _posCtrl.stop();
-              _dragging = true;
-              _handlePointerX(d.localPosition.dx, width);
-            },
-            onHorizontalDragUpdate: (d) =>
-                _handlePointerX(d.localPosition.dx, width),
-            onHorizontalDragEnd: (_) {
-              _dragging = false;
-              _animateTo(_fractionFor(_clampedIndex));
-            },
-            onHorizontalDragCancel: () {
-              _dragging = false;
-              _animateTo(_fractionFor(_clampedIndex));
-            },
-            child: SizedBox(
-              height: widget.height,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  SizedBox(
-                    height: 24,
-                    child: AnimatedBuilder(
-                      animation: _posCtrl,
-                      builder: (context, _) {
-                        return RepaintBoundary(
-                          child: CustomPaint(
-                            size: Size(width, 24),
-                            painter: _DetentRulerPainter(
-                              fraction: _posCtrl.value.clamp(0.0, 1.0),
-                              stepCount: widget.steps.length,
-                              activeColor: widget.activeColor,
-                              trackColor: widget.trackColor,
-                              tickColor: widget.tickColor,
-                              thumbColor:
-                                  widget.thumbColor ?? widget.activeColor,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+    final lastIdx = widget.steps.length - 1;
+    return Focus(
+      includeSemantics: false,
+      onKeyEvent: _onKey,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: Semantics(
+        focusable: true,
+        focused: _focused,
+        slider: true,
+        label: widget.semanticLabel,
+        value: widget.steps[activeIdx],
+        increasedValue: activeIdx < lastIdx
+            ? widget.steps[activeIdx + 1]
+            : null,
+        decreasedValue: activeIdx > 0 ? widget.steps[activeIdx - 1] : null,
+        onIncrease: activeIdx < lastIdx
+            ? () => _commitStep(activeIdx + 1)
+            : null,
+        onDecrease: activeIdx > 0 ? () => _commitStep(activeIdx - 1) : null,
+        excludeSemantics: true,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 260.0;
+            return Listener(
+              onPointerCancel: (_) => _cancelDrag(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) =>
+                    _handlePointerX(d.localPosition.dx, width, commit: true),
+                onHorizontalDragStart: (d) {
+                  _posCtrl.stop();
+                  _dragging = true;
+                  _handlePointerX(d.localPosition.dx, width);
+                },
+                onHorizontalDragUpdate: (d) {
+                  if (_dragging) _handlePointerX(d.localPosition.dx, width);
+                },
+                onHorizontalDragEnd: (_) {
+                  if (!_dragging) return;
+                  _dragging = false;
+                  if (widget.commitOnRelease) {
+                    _commitStep(_lastHapticIndex);
+                  } else {
+                    _animateTo(_fractionFor(_clampedIndex));
+                  }
+                },
+                onHorizontalDragCancel: _cancelDrag,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: _focused
+                        ? Border.all(color: widget.activeColor)
+                        : null,
                   ),
-                  const SizedBox(height: 3),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        for (var i = 0; i < widget.steps.length; i++)
-                          Flexible(
-                            child: Text(
-                              widget.steps[i],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: i == 0
-                                  ? TextAlign.left
-                                  : (i == widget.steps.length - 1
-                                      ? TextAlign.right
-                                      : TextAlign.center),
-                              style: (i == activeIdx
-                                      ? (widget.activeLabelStyle ??
-                                          TextStyle(
-                                            fontSize: 11.0,
-                                            fontWeight: FontWeight.w700,
-                                            color: widget.activeColor,
-                                          ))
-                                      : (widget.labelStyle ??
-                                          TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w500,
-                                            color: widget.tickColor,
-                                          )))
-                                  .copyWith(
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+                  child: SizedBox(width: width, child: _buildTrack(width)),
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
+
+  Widget _buildTrack(double width) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: widget.height),
+    child: AnimatedBuilder(
+      animation: _posCtrl,
+      builder: (context, _) {
+        final current = _dragging ? _lastHapticIndex : _clampedIndex;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                size: Size(width, 24),
+                painter: _DetentRulerPainter(
+                  fraction: _posCtrl.value.clamp(0.0, 1.0),
+                  stepCount: widget.steps.length,
+                  activeColor: widget.activeColor,
+                  trackColor: widget.trackColor,
+                  tickColor: widget.tickColor,
+                  thumbColor: widget.thumbColor ?? widget.activeColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: widget.showStepLabels
+                  ? Row(
+                      textDirection: TextDirection.ltr,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (var i = 0; i < widget.steps.length; i++)
+                          Flexible(child: _label(i, current)),
+                      ],
+                    )
+                  : _label(current, current),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _label(int index, int current) => Text(
+    widget.steps[index],
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style:
+        (index == current
+                ? widget.activeLabelStyle ??
+                      TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: widget.activeColor,
+                      )
+                : widget.labelStyle ??
+                      TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: widget.tickColor,
+                      ))
+            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+  );
 }
 
 class _DetentRulerPainter extends CustomPainter {
@@ -277,11 +354,7 @@ class _DetentRulerPainter extends CustomPainter {
       8.5,
       Paint()..color = activeColor.withValues(alpha: 0.22),
     );
-    canvas.drawCircle(
-      Offset(thumbX, cy),
-      5.5,
-      Paint()..color = thumbColor,
-    );
+    canvas.drawCircle(Offset(thumbX, cy), 5.5, Paint()..color = thumbColor);
   }
 
   @override
