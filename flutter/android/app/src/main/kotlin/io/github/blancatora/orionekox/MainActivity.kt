@@ -34,6 +34,7 @@ import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
+import io.github.blancatora.orionekox.runtime.display.OxSecondaryDisplayBridge
 import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
 
 class MainActivity : FlutterActivity() {
@@ -53,6 +54,7 @@ class MainActivity : FlutterActivity() {
     private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
     private var localSpeech: OxLocalSpeechBridge? = null
+    private var secondaryDisplay: OxSecondaryDisplayBridge? = null
     private val systemAssistant = OxSystemAssistantBridge(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +106,8 @@ class MainActivity : FlutterActivity() {
         localSpeech = OxLocalSpeechBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
         terminalBackground = OxTerminalBackgroundBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        secondaryDisplay?.close()
+        secondaryDisplay = OxSecondaryDisplayBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/embedding-device")
             .setMethodCallHandler { call, result ->
@@ -393,6 +397,8 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         systemAssistant.detach()
+        secondaryDisplay?.close()
+        secondaryDisplay = null
         tutorialLinks?.setMethodCallHandler(null)
         tutorialLinks = null
         incomingShares?.setMethodCallHandler(null)
@@ -445,6 +451,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        secondaryDisplay?.close()
+        secondaryDisplay = null
         releaseVoiceAudio()
         releaseLocalSpeech()
         operitScripts?.release()

@@ -151,6 +151,10 @@ android {
     compileSdk = maxOf(37, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
+    buildFeatures {
+        aidl = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -266,6 +270,8 @@ kotlin {
 dependencies {
     runtimeOnly("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation(project(":terminalnative"))
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
     if (sherpaEngineAar != null) debugImplementation(files(sherpaEngineAar))

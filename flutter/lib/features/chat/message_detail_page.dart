@@ -206,6 +206,7 @@ class _MessageDetailPageState extends State<MessageDetailPage> {
             child: FirstRequestProfile(
               msg.firstPromptProfile,
               key: ValueKey(msg.id),
+              operit: msg.firstOperitPrompt,
             ),
           ),
         if (msg != null &&

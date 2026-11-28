@@ -46,6 +46,7 @@ License texts ship with the corresponding application assets.
 | QuickJS and c-vector | MIT | Native JavaScript engine and support library |
 | TypeScript 5.9.3 | Apache-2.0 | [Operit TypeScript compilation](https://github.com/microsoft/TypeScript/tree/v5.9.3) |
 | ONNX Runtime CPU | MIT | [Sentence embedding runtime and component notices](https://github.com/microsoft/onnxruntime/tree/v1.23.2) |
+| Shizuku API | MIT | [Android secondary display authorization](https://github.com/RikkaApps/Shizuku-API/blob/master/LICENSE) |
 | AndroidX (core, customview, exifinterface, appcompat) | Apache-2.0 | platform compatibility |
 | Google Play Services Vision | proprietary (Google) | on-device OCR for the ui_ocr tool |
 | org.json | JSON License | JSON parsing in unit tests |

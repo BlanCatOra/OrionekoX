@@ -4307,7 +4307,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       if (m.firstRequest case final parameters?)
                         FirstRequestParameters(parameters),
                       if (m.hasPromptProfileDetails)
-                        FirstRequestProfile(m.firstPromptProfile),
+                        FirstRequestProfile(m.firstPromptProfile, operit: m.firstOperitPrompt),
                     ],
                   ),
                 ),

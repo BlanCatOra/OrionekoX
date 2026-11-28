@@ -1,0 +1,16 @@
+package io.github.blancatora.orionekox.runtime.display;
+
+import android.os.Bundle;
+import android.view.Surface;
+
+interface IOxSecondaryDisplayService {
+    Bundle attach(IBinder clientLifetime) = 1;
+    Bundle start(String sessionId, String component, int width, int height, int density, in Surface surface) = 2;
+    boolean isLive(String sessionId) = 3;
+    Bundle setOwner(String sessionId, @nullable String agentId, long controlEpoch) = 4;
+    Bundle touch(String sessionId, @nullable String agentId, long controlEpoch,
+        float x, float y, float toX, float toY, boolean swipe) = 5;
+    Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch) = 6;
+    void stop(String sessionId) = 7;
+    void destroy() = 16777114;
+}

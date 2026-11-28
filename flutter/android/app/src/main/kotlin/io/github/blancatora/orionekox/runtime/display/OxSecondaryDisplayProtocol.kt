@@ -1,0 +1,97 @@
+package io.github.blancatora.orionekox.runtime.display
+
+import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+
+internal const val OX_SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
+internal class OxSecondaryDisplayFailure(val errorCode: Int, message: String) : RuntimeException(message) {
+    fun toReply() = Bundle().apply {
+        putInt("error", errorCode)
+        putString("message", message)
+    }
+}
+
+internal fun Bundle.requireDisplaySuccess(): Bundle {
+    val code = getInt("error")
+    if (code != 0) throw OxSecondaryDisplayFailure(code, getString("message").orEmpty())
+    return this
+}
+
+internal object OxSecondaryDisplayError {
+    const val UNSUPPORTED = 1
+    const val NOT_READY = 2
+    const val INVALID_ARGUMENT = 3
+    const val SESSION_EXPIRED = 4
+    const val OWNER_CHANGED = 5
+    const val DEVICE_LOCKED = 6
+    const val LAUNCH_FAILED = 7
+    const val DISPLAY_ERROR = 8
+    const val INPUT_FAILED = 9
+
+    fun fail(code: Int, message: String): Nothing = throw OxSecondaryDisplayFailure(code, message)
+
+    fun name(code: Int) = when (code) {
+        UNSUPPORTED -> "unsupported"
+        NOT_READY -> "not_ready"
+        INVALID_ARGUMENT -> "invalid_argument"
+        SESSION_EXPIRED -> "session_expired"
+        OWNER_CHANGED -> "owner_changed"
+        DEVICE_LOCKED -> "device_locked"
+        LAUNCH_FAILED -> "launch_failed"
+        INPUT_FAILED -> "input_failed"
+        else -> "display_error"
+    }
+}
+
+internal data class OxSecondaryDisplayControl(val agentId: String?, val epoch: Long) {
+    fun requireMatch(actor: String?, revision: Long) {
+        if (actor != agentId || revision != epoch) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.OWNER_CHANGED, "副屏控制权已变更。")
+        }
+    }
+}
+
+internal fun secondaryDisplayUnsupported(context: Context): String? = when {
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+        "手机副屏需要 Android 14 或更新版本。"
+    !context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) ->
+        "这台设备的系统未开放在副屏启动应用。"
+    else -> null
+}
+
+internal fun requireSecondaryDisplayUnlocked(context: Context) {
+    val keyguard = context.getSystemService(KeyguardManager::class.java)
+    val power = context.getSystemService(PowerManager::class.java)
+    if (power?.isInteractive != true || keyguard == null || keyguard.isKeyguardLocked || keyguard.isDeviceLocked) {
+        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DEVICE_LOCKED, "解锁手机后可使用副屏。")
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun secondaryDisplayLauncherApps(context: Context, packageName: String? = null): List<ResolveInfo> {
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+    return context.packageManager.queryIntentActivities(intent, 0)
+        .filter { entry ->
+            val info = entry.activityInfo
+            info != null && info.exported && info.enabled &&
+                (info.permission.isNullOrEmpty() ||
+                    context.packageManager.checkPermission(info.permission, context.packageName) ==
+                    PackageManager.PERMISSION_GRANTED) &&
+                info.packageName != context.packageName && info.packageName != OX_SHIZUKU_PACKAGE &&
+                info.launchMode != ActivityInfo.LAUNCH_SINGLE_TASK &&
+                info.launchMode != ActivityInfo.LAUNCH_SINGLE_INSTANCE &&
+                (info.documentLaunchMode != ActivityInfo.DOCUMENT_LAUNCH_NEVER ||
+                    info.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK)
+        }
+}
+
+internal fun secondaryDisplayComponent(info: ActivityInfo) = ComponentName(info.packageName, info.name)

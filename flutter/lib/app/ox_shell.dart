@@ -85,6 +85,7 @@ import 'package:orionekox/features/memory/memory_diff_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 import 'package:orionekox/features/memory/recall_test_page.dart';
 import 'package:orionekox/features/notifications/notifications_page.dart';
 import 'package:orionekox/features/chat/chat_task_notifications.dart';
@@ -3057,6 +3058,13 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         onTap: () => widget.router
                             .pushSubRoute(OxSubRouteId.permissions),
                       ),
+                      if (OxSystemAssistant.isAndroid)
+                        OxListTile(
+                          leading: _settingsIcon(t, Icons.picture_in_picture_alt_outlined),
+                          title: OxSearchSetting.phoneDisplay.title,
+                          showChevron: true,
+                          onTap: () => widget.router.pushSubRoute(OxSubRouteId.phoneDisplay),
+                        ),
                       OxListTile(
                         leading: _settingsIcon(t, Icons.storage_outlined),
                         title: OxSearchSetting.data.title,
@@ -3582,6 +3590,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
         return PrivacySettingsPage(providers: widget.providers);
       case OxSubRouteId.permissions:
         return PermissionsPage(providers: widget.providers);
+      case OxSubRouteId.phoneDisplay:
+        return OxPhoneDisplayPage(providers: widget.providers);
       case OxSubRouteId.credentials:
         return CredentialsPage(providers: widget.providers);
       case OxSubRouteId.dangerZone:

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -36,6 +37,7 @@ class OxToolExecutionResult {
     this.output = '',
     this.traceOutput,
     this.memorySources,
+    this.image,
     this.error = '',
     this.deniedReason = '',
     this.needsConfirmation = false,
@@ -55,6 +57,7 @@ class OxToolExecutionResult {
   /// 成功工具的本地记录摘要。模型仍消费完整 output。
   final String? traceOutput;
   final OxMemoryToolSources? memorySources;
+  final OxToolImage? image;
 
   /// 失败原因（失败时）。
   final String error;
@@ -121,7 +124,7 @@ class OxToolExecutor {
     Future<String> Function(Map<String, dynamic>, OxToolContext?) handler,
   ) {
     registerLocalHandler(toolName, (args, context) async =>
-        (text: await handler(args, context), memorySources: null));
+        (text: await handler(args, context), memorySources: null, image: null));
   }
 
   void registerLocalHandler(
@@ -211,6 +214,7 @@ class OxToolExecutor {
         ? (Map<String, dynamic> args, OxToolContext? _) async => (
             text: await _operit!(spec, args, linuxRun: linuxRun, checkCurrent: checkOperitAuthorization),
             memorySources: null,
+            image: null,
           )
         : _handlers[toolName];
     if (handler != null && spec.source != OxToolSource.mcp) {
@@ -222,6 +226,7 @@ class OxToolExecutor {
           ok: true,
           output: out.text,
           memorySources: spec.source == OxToolSource.builtin ? out.memorySources : null,
+          image: spec.source == OxToolSource.builtin ? out.image : null,
           traceOutput: linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null,
         );
       } on _ToolAuthorizationChanged catch (e) {

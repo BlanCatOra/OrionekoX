@@ -2,12 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 class FirstRequestProfile extends StatefulWidget {
-  const FirstRequestProfile(this.receipt, {super.key});
+  const FirstRequestProfile(this.receipt, {super.key, this.operit});
 
   final OxPromptProfileReceipt? receipt;
+  final OxOperitPromptReceipt? operit;
 
   @override
   State<FirstRequestProfile> createState() => _FirstRequestProfileState();
@@ -84,6 +86,25 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
                   ),
             ],
           ],
+        if (widget.operit case final operit? when _expanded) ...[
+          SizedBox(height: t.spacing.md),
+          Text('Operit 预处理', style: t.typography.label),
+          for (final hook in operit.hooks)
+            Text(
+              [hook.packageName, if (hook.version.isNotEmpty) hook.version, hook.hookId].join(' · '),
+              style: t.typography.body,
+            ),
+          Text(
+            [
+              '保留 ${operit.changes.kept}',
+              if (operit.changes.rewritten > 0) '改写 ${operit.changes.rewritten}',
+              if (operit.changes.removed > 0) '移除 ${operit.changes.removed}',
+              if (operit.changes.added > 0) '新增 ${operit.changes.added}',
+              if (operit.changes.reordered) '顺序已调整',
+            ].join(' · '),
+            style: t.typography.bodyMuted,
+          ),
+        ],
       ],
     );
   }

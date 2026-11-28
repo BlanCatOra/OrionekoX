@@ -74,33 +74,60 @@ typedef OxOperitPromptPreviewMessage = ({
   OxOperitPromptChange change,
 });
 
+typedef OxOperitPromptChanges = ({
+  int kept,
+  int rewritten,
+  int removed,
+  int added,
+  bool reordered,
+});
+
 class OxOperitPromptPreview {
   OxOperitPromptPreview(
     List<Map<String, dynamic>> input,
     List<Map<String, dynamic>> output,
     Expando<Map<String, dynamic>> rewrittenFrom,
   ) {
-    final remaining = Set<Map<String, dynamic>>.identity()..addAll(input);
-    messages = List.unmodifiable([
-      for (final message in output)
-        (message: message, change: _change(message, rewrittenFrom, remaining)),
-    ]);
-    removed = List.unmodifiable(input.where(remaining.contains));
+    final remaining = Map<Map<String, dynamic>, int>.identity();
+    for (final (index, row) in input.indexed) {
+      remaining[row] = index;
+    }
+    final results = <OxOperitPromptPreviewMessage>[];
+    var kept = 0, rewritten = 0, added = 0, previousIndex = -1;
+    var reordered = false;
+    for (final message in output) {
+      final original = rewrittenFrom[message] ?? message;
+      final index = remaining.remove(original);
+      final OxOperitPromptChange change;
+      if (index == null) {
+        added++;
+        change = OxOperitPromptChange.added;
+      } else {
+        reordered = reordered || index < previousIndex;
+        previousIndex = index;
+        if (identical(message, original) ||
+            jsonEncode(message) == jsonEncode(original)) {
+          kept++;
+          change = OxOperitPromptChange.kept;
+        } else {
+          rewritten++;
+          change = OxOperitPromptChange.rewritten;
+        }
+      }
+      results.add((message: message, change: change));
+    }
+    messages = List.unmodifiable(results);
+    removed = List.unmodifiable(input.where(remaining.containsKey));
+    changes = (
+      kept: kept,
+      rewritten: rewritten,
+      removed: removed.length,
+      added: added,
+      reordered: reordered,
+    );
   }
 
   late final List<OxOperitPromptPreviewMessage> messages;
   late final List<Map<String, dynamic>> removed;
-
-  static OxOperitPromptChange _change(
-    Map<String, dynamic> message,
-    Expando<Map<String, dynamic>> rewrittenFrom,
-    Set<Map<String, dynamic>> remaining,
-  ) {
-    final original = rewrittenFrom[message] ?? message;
-    if (!remaining.remove(original)) return OxOperitPromptChange.added;
-    return identical(message, original) ||
-            jsonEncode(message) == jsonEncode(original)
-        ? OxOperitPromptChange.kept
-        : OxOperitPromptChange.rewritten;
-  }
+  late final OxOperitPromptChanges changes;
 }

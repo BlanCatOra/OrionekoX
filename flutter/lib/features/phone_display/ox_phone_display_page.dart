@@ -1,0 +1,600 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
+import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+part 'ox_phone_display_app_picker.dart';
+part 'ox_phone_display_preview.dart';
+
+class OxPhoneDisplayPage extends StatefulWidget {
+  const OxPhoneDisplayPage({super.key, required this.providers});
+
+  final OxAppProviders providers;
+
+  @override
+  State<OxPhoneDisplayPage> createState() => _OxPhoneDisplayPageState();
+}
+
+enum _DisplayAction { connect, start, handoff, takeover, stop }
+
+class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
+    with WidgetsBindingObserver {
+  static const _service = OxPhoneDisplayService();
+  static const _frameInterval = Duration(milliseconds: 400);
+  static const _statusInterval = Duration(milliseconds: 1500);
+  static const _maxFrameBytes = 2 * 1024 * 1024;
+  static const _maxFrameEdge = 1280;
+
+  final _frame = ValueNotifier<ui.Image?>(null);
+  final _clock = Stopwatch()..start();
+  Uint8List? _lastFrameBytes;
+  OxPhoneDisplayStatus? _status;
+  String? _statusProblem;
+  String? _actionProblem;
+  String? _previewProblem;
+  _DisplayAction? _action;
+  bool _openingPicker = false;
+  bool _confirmingHandoff = false;
+  bool _sendingInput = false;
+
+  bool _routeVisible = false;
+  late bool _resumed;
+  bool _reading = false;
+  bool _statusRequested = true;
+  int _pollGeneration = 0;
+  Duration _lastStatusCheck = Duration.zero;
+  Timer? _pollTimer;
+
+  bool get _visible => _routeVisible && _resumed;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    _resumed =
+        (binding.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
+    binding.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    final isTicking = TickerMode.valuesOf(context).enabled;
+    final visible = isCurrent && isTicking;
+    if (_routeVisible == visible) return;
+    _routeVisible = visible;
+    _updatePolling();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed == _resumed) return;
+    _resumed = resumed;
+    _updatePolling();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    _frame.value?.dispose();
+    _frame.dispose();
+    super.dispose();
+  }
+
+  void _updatePolling() {
+    _pollGeneration++;
+    _cancelPollTimer();
+    if (_visible) {
+      _requestStatus();
+    } else {
+      _replaceFrame(null);
+    }
+  }
+
+  void _cancelPollTimer() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  void _requestStatus() {
+    _statusRequested = true;
+    _cancelPollTimer();
+    _schedulePoll(Duration.zero);
+  }
+
+  void _schedulePoll(Duration delay) {
+    if (!mounted ||
+        !_visible ||
+        _action != null ||
+        _reading ||
+        _pollTimer != null) {
+      return;
+    }
+    _pollTimer = Timer(delay, () {
+      _pollTimer = null;
+      unawaited(_poll());
+    });
+  }
+
+  bool _acceptPoll(int generation) =>
+      mounted && _visible && generation == _pollGeneration;
+
+  Future<void> _poll() async {
+    final generation = _pollGeneration;
+    _reading = true;
+    var nextDelay = _statusInterval;
+    try {
+      if (_statusRequested ||
+          _clock.elapsed - _lastStatusCheck >= _statusInterval) {
+        _statusRequested = false;
+        _lastStatusCheck = _clock.elapsed;
+        try {
+          final status = await _service.status();
+          if (!_acceptPoll(generation)) return;
+          _applyStatus(status);
+        } catch (error) {
+          if (_acceptPoll(generation)) {
+            _replaceFrame(null);
+            setState(() => _statusProblem = _displayError(error, '无法读取副屏状态。'));
+          }
+          return;
+        }
+      }
+      final session = _status?.session;
+      if (session == null ||
+          _status?.connection != OxPhoneDisplayConnection.ready) {
+        return;
+      }
+      if (await _refreshFrame(session, generation)) nextDelay = _frameInterval;
+    } finally {
+      _reading = false;
+      if (_statusRequested) {
+        _schedulePoll(Duration.zero);
+      } else if (_status?.session != null ||
+          _status?.connection == OxPhoneDisplayConnection.connecting) {
+        _schedulePoll(nextDelay);
+      }
+    }
+  }
+
+  void _applyStatus(OxPhoneDisplayStatus status) {
+    final previous = _status?.session;
+    final next = status.session;
+    final resetFrame =
+        status.connection != OxPhoneDisplayConnection.ready ||
+        previous?.id != next?.id ||
+        previous?.controlEpoch != next?.controlEpoch ||
+        previous?.width != next?.width ||
+        previous?.height != next?.height;
+    if (resetFrame) _replaceFrame(null);
+    setState(() {
+      _status = status;
+      _statusProblem = null;
+      if (resetFrame) _previewProblem = null;
+    });
+  }
+
+  Future<bool> _refreshFrame(
+    OxPhoneDisplaySession session,
+    int generation,
+  ) async {
+    try {
+      final bytes = await _service.capture(session.id);
+      if (!_acceptPoll(generation)) return false;
+      if (bytes == null || bytes.isEmpty) {
+        _replaceFrame(null);
+        return false;
+      }
+      if (bytes.length > _maxFrameBytes) {
+        throw const FormatException('副屏画面超出预览大小上限。');
+      }
+      if (listEquals(_lastFrameBytes, bytes)) return true;
+      final landscape = session.width >= session.height;
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: landscape ? _maxFrameEdge : null,
+        targetHeight: landscape ? null : _maxFrameEdge,
+        allowUpscaling: false,
+      );
+      try {
+        if (!_acceptPoll(generation)) return false;
+        final frame = (await codec.getNextFrame()).image;
+        if (!_acceptPoll(generation)) {
+          frame.dispose();
+          return false;
+        }
+        _lastFrameBytes = bytes;
+        _replaceFrame(frame);
+        if (_previewProblem != null) setState(() => _previewProblem = null);
+        return true;
+      } finally {
+        codec.dispose();
+      }
+    } catch (error) {
+      if (_acceptPoll(generation)) {
+        _replaceFrame(null);
+        final problem = _displayError(error, '暂时无法读取副屏画面。');
+        if (problem != _previewProblem) {
+          setState(() => _previewProblem = problem);
+        }
+      }
+      return false;
+    }
+  }
+
+  void _replaceFrame(ui.Image? frame) {
+    final previous = _frame.value;
+    if (frame == null) _lastFrameBytes = null;
+    _frame.value = frame;
+    previous?.dispose();
+  }
+
+  Future<void> _runAction(
+    _DisplayAction action,
+    Future<OxPhoneDisplayStatus> Function() perform,
+  ) async {
+    if (_action != null) return;
+    _pollGeneration++;
+    _cancelPollTimer();
+    setState(() {
+      _action = action;
+      _actionProblem = null;
+    });
+    try {
+      final status = await perform();
+      if (mounted) _applyStatus(status);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _actionProblem = _displayError(error, '请检查连接后重试。'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _action = null);
+        _requestStatus();
+      }
+    }
+  }
+
+  Future<void> _connect() => _runAction(_DisplayAction.connect, () async {
+    await _service.requestPermission();
+    return _service.status();
+  });
+
+  Future<void> _pickApp() async {
+    if (_openingPicker || _action != null) return;
+    _openingPicker = true;
+    try {
+      final app = await OxSheet.show<OxPhoneDisplayApp>(
+        context,
+        title: '选择应用',
+        bodyHandlesScroll: true,
+        child: _PhoneDisplayAppPicker(loadApps: _service.listApps),
+      );
+      if (!mounted || app == null || _status?.session != null) return;
+      await _runAction(
+        _DisplayAction.start,
+        () => _service.start(app.component),
+      );
+    } finally {
+      _openingPicker = false;
+    }
+  }
+
+  OxAgentSummary? get _currentAgent =>
+      widget.providers.activeAgentById(widget.providers.currentAgentId);
+
+  String? _handoffRestriction(OxAgentSummary? agent) {
+    if (agent == null) return '请选择一个可用的 Agent。';
+    if (widget.providers.agentUsesHarness(agent)) {
+      return '请选择使用本机工具的 Agent。';
+    }
+    if (!agent.allowsAppToolCalls ||
+        !widget.providers.builtinToolsEnabled ||
+        !widget.providers
+            .toolsForAgent(agent)
+            .any((tool) => tool.name == OxPhoneDisplayTools.spec.name)) {
+      return '当前 Agent 的手机副屏工具不可用。';
+    }
+    return null;
+  }
+
+  Future<void> _handoff(OxPhoneDisplaySession session) async {
+    final agent = _currentAgent;
+    if (agent == null ||
+        _handoffRestriction(agent) != null ||
+        _confirmingHandoff ||
+        _action != null) {
+      return;
+    }
+    _confirmingHandoff = true;
+    try {
+      final confirmed = await OxDialog.confirm(
+        context,
+        title: '授权副屏操作',
+        message: '允许「${agent.name}」操作手机副屏。需要查看画面时，副屏截图会发送给当前模型。',
+        confirmLabel: '交给 Agent',
+      );
+      if (!mounted || !confirmed) return;
+      final current = _currentAgent;
+      if (current?.id != agent.id ||
+          _handoffRestriction(current) != null ||
+          _status?.session?.id != session.id ||
+          _status?.session?.controlEpoch != session.controlEpoch) {
+        OxToast.show(context, 'Agent 或副屏会话已变化。请重新授权。');
+        return;
+      }
+      await _runAction(
+        _DisplayAction.handoff,
+        () => _service.setOwner(
+          session.id,
+          OxPhoneDisplayOwner.agent,
+          agentId: agent.id,
+        ),
+      );
+    } finally {
+      _confirmingHandoff = false;
+    }
+  }
+
+  Future<void> _takeover(OxPhoneDisplaySession session) => _runAction(
+    _DisplayAction.takeover,
+    () => _service.setOwner(session.id, OxPhoneDisplayOwner.user),
+  );
+
+  Future<void> _stop(OxPhoneDisplaySession session) =>
+      _runAction(_DisplayAction.stop, () async {
+        await _service.stop(session.id);
+        return _service.status();
+      });
+
+  Future<void> _input(
+    OxPhoneDisplaySession session,
+    Future<void> Function() send,
+  ) async {
+    final current = _status?.session;
+    if (!_visible ||
+        _sendingInput ||
+        current == null ||
+        !_canTouch(current) ||
+        current.id != session.id ||
+        current.controlEpoch != session.controlEpoch) {
+      return;
+    }
+    _sendingInput = true;
+    try {
+      await send();
+    } catch (error) {
+      if (mounted && _visible) {
+        OxToast.show(
+          context,
+          _displayError(error, '副屏未收到此次操作。'),
+          tone: OxToastTone.error,
+        );
+        _requestStatus();
+      }
+    } finally {
+      _sendingInput = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spacing = OxThemeScope.of(context).spacing;
+    final session = _status?.session;
+    final canTouchPreview = session != null && _canTouch(session);
+    return OxPageScaffold(
+      title: '手机副屏',
+      children: [
+        if (_actionProblem case final problem?) ...[
+          OxStatusBanner(
+            title: '副屏操作失败',
+            message: problem,
+            tone: OxStatusTone.error,
+          ),
+          SizedBox(height: spacing.md),
+        ],
+        if (_statusProblem case final problem?) ...[
+          OxStatusBanner(
+            title: '副屏状态不可用',
+            message: problem,
+            tone: OxStatusTone.warning,
+            actionLabel: '刷新状态',
+            onAction: _requestStatus,
+          ),
+          SizedBox(height: spacing.md),
+        ],
+        if (session != null) ...[
+          ListenableBuilder(
+            listenable: widget.providers,
+            builder: (context, _) => _sessionControls(context, session),
+          ),
+          SizedBox(height: spacing.lg),
+          _PhoneDisplayPreview(
+            key: ValueKey(session.id),
+            session: session,
+            frame: _frame,
+            problem: _statusProblem == null ? _previewProblem : '副屏预览已暂停',
+            onTap: canTouchPreview
+                ? (point) => unawaited(
+                    _input(
+                      session,
+                      () => _service.tap(session.id, x: point.dx, y: point.dy),
+                    ),
+                  )
+                : null,
+            onSwipe: canTouchPreview
+                ? (from, to) => unawaited(
+                    _input(
+                      session,
+                      () => _service.swipe(
+                        session.id,
+                        x: from.dx,
+                        y: from.dy,
+                        toX: to.dx,
+                        toY: to.dy,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ] else if (_statusProblem == null)
+          _setupContent(),
+      ],
+    );
+  }
+
+  bool _canTouch(OxPhoneDisplaySession session) =>
+      session.owner == OxPhoneDisplayOwner.user &&
+      _action == null &&
+      _status?.connection == OxPhoneDisplayConnection.ready &&
+      _statusProblem == null;
+
+  Widget _sessionControls(BuildContext context, OxPhoneDisplaySession session) {
+    final tokens = OxThemeScope.of(context);
+    final agentOwns = session.owner == OxPhoneDisplayOwner.agent;
+    final controller = widget.providers
+        .activeAgentById(session.agentId ?? '')
+        ?.name;
+    final restriction = agentOwns ? null : _handoffRestriction(_currentAgent);
+    final activeAction = _action;
+    final connected =
+        _status?.connection == OxPhoneDisplayConnection.ready &&
+        _statusProblem == null;
+    final ownership = agentOwns
+        ? (controller == null ? '由 Agent 控制' : '由「$controller」控制')
+        : '由你控制';
+
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(session.label, style: tokens.typography.sectionTitle),
+          SizedBox(height: tokens.spacing.xs),
+          Semantics(
+            liveRegion: true,
+            child: Text(ownership, style: tokens.typography.bodyMuted),
+          ),
+          SizedBox(height: tokens.spacing.sm),
+          Wrap(
+            spacing: tokens.spacing.sm,
+            runSpacing: tokens.spacing.xs,
+            children: [
+              if (agentOwns)
+                OxButton(
+                  label: '我来接管',
+                  size: OxButtonSize.compact,
+                  busy: activeAction == _DisplayAction.takeover,
+                  onPressed: activeAction == null
+                      ? () => unawaited(_takeover(session))
+                      : null,
+                )
+              else
+                OxButton(
+                  label: '交给 Agent',
+                  size: OxButtonSize.compact,
+                  busy: activeAction == _DisplayAction.handoff,
+                  onPressed:
+                      connected && activeAction == null && restriction == null
+                      ? () => unawaited(_handoff(session))
+                      : null,
+                ),
+              if (!agentOwns)
+                OxButton(
+                  label: '副屏返回',
+                  size: OxButtonSize.compact,
+                  tone: OxButtonTone.secondary,
+                  onPressed: _canTouch(session)
+                      ? () => unawaited(
+                          _input(session, () => _service.pressBack(session.id)),
+                        )
+                      : null,
+                ),
+              OxButton(
+                label: '结束副屏',
+                size: OxButtonSize.compact,
+                tone: OxButtonTone.danger,
+                busy: activeAction == _DisplayAction.stop,
+                onPressed: activeAction == null
+                    ? () => unawaited(_stop(session))
+                    : null,
+              ),
+            ],
+          ),
+          if ((agentOwns ? '返回聊天后，副屏会继续运行。' : restriction)
+              case final note?) ...[
+            SizedBox(height: tokens.spacing.xs),
+            Text(note, style: tokens.typography.bodyMuted),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _setupContent() {
+    final status = _status;
+    if (_action == _DisplayAction.start) {
+      return const OxLoadingState(title: '正在打开副屏');
+    }
+    if (_action == _DisplayAction.connect) {
+      return const OxLoadingState(title: '正在连接副屏');
+    }
+    if (status == null) return const OxLoadingState(title: '正在检查副屏');
+    if (!status.supported) {
+      return OxStatusBanner(title: '设备暂不支持手机副屏', message: status.message);
+    }
+    return switch (status.connection) {
+      OxPhoneDisplayConnection.unavailable => OxEmptyState(
+        title: '副屏未连接',
+        actionHint: status.message ?? '启动 Shizuku 后，检查连接。',
+        actionLabel: '连接副屏',
+        icon: Icons.link_off_rounded,
+        onAction: () => unawaited(_connect()),
+      ),
+      OxPhoneDisplayConnection.permission => OxEmptyState(
+        title: '授权 Shizuku',
+        actionHint: status.message ?? '创建和操作副屏需要 Shizuku 授权。',
+        actionLabel: '请求授权',
+        icon: Icons.lock_outline_rounded,
+        onAction: () => unawaited(_connect()),
+      ),
+      OxPhoneDisplayConnection.connecting => const OxLoadingState(
+        title: '正在连接 Shizuku',
+      ),
+      OxPhoneDisplayConnection.ready when status.message != null =>
+        OxStatusBanner(
+          title: '副屏暂不可用',
+          message: status.message,
+          actionLabel: '刷新状态',
+          onAction: _requestStatus,
+        ),
+      OxPhoneDisplayConnection.ready => OxEmptyState(
+        title: '在副屏打开应用',
+        actionHint: '选择本机应用，在这里操作或交给 Agent。',
+        actionLabel: '选择应用',
+        icon: Icons.stay_current_portrait_rounded,
+        onAction: () => unawaited(_pickApp()),
+      ),
+    };
+  }
+}
+
+String _displayError(Object error, String fallback) {
+  if (error is PlatformException && (error.message?.isNotEmpty ?? false)) {
+    return error.message!;
+  }
+  return fallback;
+}

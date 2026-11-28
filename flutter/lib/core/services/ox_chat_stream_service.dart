@@ -230,7 +230,7 @@ class OxChatStreamService {
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(OxRequestParameters?)? _nextOnSent;
   void Function(int sentBytes, int totalBytes)? _nextOnRequestBodyProgress;
-  void Function()? _nextBeforeRequestWrite;
+  FutureOr<void> Function()? _nextBeforeRequestWrite;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
 
@@ -351,7 +351,7 @@ class OxChatStreamService {
     void Function(OxStreamCompletion result)? onProtocolEnd,
     void Function(OxRequestParameters?)? onRequestSent,
     void Function(int sentBytes, int totalBytes)? onRequestBodyProgress,
-    void Function()? beforeRequestWrite,
+    FutureOr<void> Function()? beforeRequestWrite,
     required Uri endpoint,
     required Map<String, String> headers,
     required Map<String, dynamic> body,
@@ -439,11 +439,12 @@ class OxChatStreamService {
       final req = await client.postUrl(endpoint);
       if (handle.cancelled) return;
       try {
-        beforeRequestWrite?.call();
+        if (beforeRequestWrite != null) await beforeRequestWrite();
       } on FormatException catch (error) {
         onError(sessionId, error.message);
         return;
       }
+      if (handle.cancelled) return;
       headers.forEach((k, v) => req.headers.set(k, v));
       final payloadBytes = utf8.encode(jsonEncode(body));
       req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');

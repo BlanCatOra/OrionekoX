@@ -7,6 +7,8 @@
 - **在手机上运行 CLI**。安装本机 Ubuntu，在容器终端安装并登录 CLI，再从 Agent 设置选择「本机 Ubuntu」。[设置 Ubuntu](#本机-ubuntu)
 - **打开电脑上已有的对话**。配对后，在「设备 → 远程会话 → 从电脑终端接入」选择 Agent 和原工作目录。Codex、AGY 和 OpenCode 可接续原会话。Pi、Claude Code 和 Grok Build 可将已保存的问答导入独立聊天。[浏览电脑对话](#接续在电脑终端直接创建的原生会话)
 
+Android 上的 API Agent 也可在你授权后操作本机应用的独立副屏。[打开手机副屏与接管](phone-display.md)
+
 在 Agent 的「Harness 连接」里选择运行 CLI 的位置。远端可以填写地址和令牌，或粘贴连接码。点「读取已安装 CLI」，选择后端，再点「测试连接」和「保存」。OrionekoX 会将聊天消息发给保存的后端，并显示回复和工具事件。
 
 Ox Host 0.61.12 起支持读取 CLI 清单。主机只检查其 PATH 中可执行的受支持命令，读取时不会启动 CLI。旧主机可用「手动选择 CLI」配置后端。

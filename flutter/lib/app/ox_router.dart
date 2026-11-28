@@ -60,6 +60,7 @@ enum OxSubRouteId {
   themePresets,
   notifications,
   systemAssistant,
+  phoneDisplay,
   search,
   lifeHub,
   guide,
@@ -258,6 +259,9 @@ abstract final class OxDeepLinkParser {
         return OxSubRouteId.privacy;
       case 'permissions':
         return OxSubRouteId.permissions;
+      case 'phoneDisplay':
+      case 'phone-display':
+        return OxSubRouteId.phoneDisplay;
       case 'credentials':
         return OxSubRouteId.credentials;
       case 'danger':

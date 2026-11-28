@@ -299,7 +299,7 @@ Color oxToolOutcomeColor(OxToolCallOutcome outcome, OxColorTokens colors) =>
       _ => colors.statusError,
     };
 
-/// 工具调用卡片：语义图标 + 友好标题 + 等宽工具标识 + 结构化输入输出区块 + 一键复制 + 触控热区。
+/// 聊天中的工具调用摘要和逐次执行记录。
 class OxToolCallCard extends StatelessWidget {
   const OxToolCallCard({
     super.key,
@@ -328,9 +328,8 @@ class OxToolCallCard extends StatelessWidget {
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
         (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
       try {
-        final decoded = jsonDecode(trimmed);
-        return const JsonEncoder.withIndent('  ').convert(decoded);
-      } catch (_) {
+        return const JsonEncoder.withIndent('  ').convert(jsonDecode(trimmed));
+      } on FormatException {
         return trimmed;
       }
     }
@@ -339,501 +338,462 @@ class OxToolCallCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final motion = OxMotionScope.of(context);
-    final isDark = t.brightness == Brightness.dark;
-    final highContrast = MediaQuery.highContrastOf(context);
     final steps = message.toolChain;
     if (steps.isEmpty) return const SizedBox.shrink();
 
-    final isPendingApproval =
-        message.approvalStatus == OxApprovalStatus.pending;
-    final localApproval = isPendingApproval ? approval : null;
+    final t = OxThemeScope.of(context);
+    final c = t.colors;
+    final sp = t.spacing;
+    final motion = OxMotionScope.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final contrastInk = highContrast ? c.contentPrimary : c.contentSecondary;
+
+    final waitingApproval = message.approvalStatus == OxApprovalStatus.pending;
+    final localApproval = waitingApproval && approval?.tool != null
+        ? approval
+        : null;
     final pendingTool = localApproval?.tool;
     final first = pendingTool ?? steps.first;
-    final firstPres = OxToolPresentation.forTrace(first);
-    final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
-    final resolvedCount = steps
-        .where((s) => s.resolvedOutcome.isTerminal)
+    final presentation = OxToolPresentation.forTrace(first);
+    final title = steps.length == 1 || pendingTool != null
+        ? presentation.title
+        : '${presentation.title} 等 ${steps.length} 步';
+    final settled = steps
+        .where((step) => step.resolvedOutcome.isTerminal)
         .length;
-    final allDone = resolvedCount == steps.length;
-    final hasUnconfirmed = steps.any(
-      (s) => s.resolvedOutcome == OxToolCallOutcome.unconfirmed,
+    final running = message.deliveryState == 'streaming';
+    final outcomes = steps.map((step) => step.resolvedOutcome);
+    final failure = outcomes.where((outcome) => outcome.isFailure).firstOrNull;
+    final (phase, label, tone) = switch ((
+      waitingApproval,
+      settled == steps.length,
+    )) {
+      (true, _) => (OxStatusPhase.waitingApproval, '等待审批', c.statusWarning),
+      (false, false) when running => (
+        OxStatusPhase.running,
+        '执行中',
+        c.brandPrimary,
+      ),
+      (false, false) => (
+        OxStatusPhase.thinking,
+        OxToolCallOutcome.pending.label,
+        contrastInk,
+      ),
+      (false, true) when failure != null => (
+        failure == OxToolCallOutcome.denied
+            ? OxStatusPhase.blocked
+            : OxStatusPhase.failure,
+        failure.label,
+        oxToolOutcomeColor(failure, c),
+      ),
+      (false, true) when outcomes.contains(OxToolCallOutcome.unconfirmed) => (
+        OxStatusPhase.unconfirmed,
+        OxToolCallOutcome.unconfirmed.label,
+        c.statusWarning,
+      ),
+      (false, true) when outcomes.contains(OxToolCallOutcome.late) => (
+        OxStatusPhase.success,
+        '结果晚到',
+        contrastInk,
+      ),
+      (false, true) => (OxStatusPhase.success, '已完成', c.statusSuccess),
+    };
+    final durationMs = steps.fold<int>(0, (sum, step) => sum + step.durationMs);
+    final progress = steps.length > 1 ? '$settled/${steps.length} 步已结束' : null;
+    final durationLabel = durationMs > 0 ? '${durationMs}ms' : null;
+    final metadata = [?progress, ?durationLabel];
+    final statusColor = highContrast ? c.contentPrimary : tone;
+    final titleStyle = t.typography.body.copyWith(
+      fontWeight: FontWeight.w600,
+      color: c.contentPrimary,
+      height: 1.25,
     );
-    final totalDurationMs = steps.fold<int>(0, (sum, s) => sum + s.durationMs);
+    final metaStyle = t.typography.label.copyWith(color: contrastInk);
+    final durationStyle = t.typography.resolvedTimestamp.copyWith(
+      color: contrastInk,
+    );
 
-    final firstFailure = hasFailure
-        ? steps.firstWhere((s) => s.resolvedOutcome.isFailure)
-        : null;
-    final String statusLabel;
-    final Color statusColor;
-    final OxStatusPhase statusPhase;
-
-    if (isPendingApproval) {
-      statusLabel = '等待审批';
-      statusColor = c.statusWarning;
-      statusPhase = OxStatusPhase.waitingApproval;
-    } else if (firstFailure != null) {
-      statusLabel = firstFailure.resolvedOutcome.label;
-      statusColor = oxToolOutcomeColor(firstFailure.resolvedOutcome, c);
-      statusPhase = firstFailure.resolvedOutcome == OxToolCallOutcome.denied
-          ? OxStatusPhase.blocked
-          : OxStatusPhase.failure;
-    } else if (allDone && hasUnconfirmed) {
-      statusLabel = OxToolCallOutcome.unconfirmed.label;
-      statusColor = c.statusWarning;
-      statusPhase = OxStatusPhase.unconfirmed;
-    } else if (allDone) {
-      statusLabel = '已完成';
-      statusColor = c.statusSuccess;
-      statusPhase = OxStatusPhase.success;
-    } else {
-      statusLabel = '执行中';
-      statusColor = c.brandPrimary;
-      statusPhase = OxStatusPhase.running;
+    void toggle() {
+      OxHaptics.trigger(OxHapticKind.select, enabled: motion.hapticsEnabled);
+      onToggle();
     }
-    final readableStatusColor = highContrast ? c.contentPrimary : statusColor;
 
-    final titleLabel = steps.length == 1 || pendingTool != null
-        ? firstPres.title
-        : '${firstPres.title} 等 ${steps.length} 步';
+    final approvalPanel = pendingTool != null && localApproval != null
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!expanded &&
+                  pendingTool.argsSummary.trim().isNotEmpty &&
+                  pendingTool.argsSummary.trim() != '{}') ...[
+                Text(
+                  pendingTool.argsSummary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.mono.copyWith(color: contrastInk),
+                ),
+                SizedBox(height: sp.xs),
+              ],
+              OxApprovalPanel(
+                key: ValueKey(pendingTool.id),
+                state: OxApprovalPanelState.waiting,
+                embedded: true,
+                approveLabel: '批准执行',
+                rejectTone: OxButtonTone.ghost,
+                onApprove: () =>
+                    localApproval.decide(OxApprovalStatus.approved),
+                onReject: () => localApproval.decide(OxApprovalStatus.rejected),
+              ),
+            ],
+          )
+        : harnessApproval;
+    final canOpenTerminal =
+        onOpenTerminal != null &&
+        steps.any(
+          (step) => OxToolPresentation.canInspectTerminal(message, step),
+        );
 
-    final bodySize = t.typography.body.fontSize ?? 15.0;
-    final titleFontSize = (bodySize * 0.90).clamp(12.5, 20.0);
-    final subFontSize = (bodySize * 0.78).clamp(11.0, 17.0);
-    final codeFontSize = (bodySize * 0.76).clamp(10.5, 16.5);
-
-    final cardBg = expanded ? c.surfaceElevated : c.surface;
-    final cardBorder = highlighted
-        ? c.brandPrimary
-        : (isPendingApproval
-              ? c.statusWarning.withValues(alpha: 0.52)
-              : (hasFailure
-                    ? c.statusError.withValues(alpha: 0.42)
-                    : c.borderDefault));
-
-    return AnimatedContainer(
+    final surface = AnimatedContainer(
       duration: motion.scale(OxMotionSpec.microDuration),
       curve: OxMotionSpec.standardCurve,
       decoration: BoxDecoration(
-        color: cardBg,
+        color: expanded ? c.surfaceElevated : c.surface,
         borderRadius: t.radius.cardBorderRadius,
         border: Border.all(
-          color: cardBorder,
-          width: highlighted ? 1.5 : t.components.borderThin,
+          color: highlighted
+              ? c.brandPrimary
+              : (waitingApproval
+                    ? tone.withValues(alpha: 0.46)
+                    : c.borderDefault),
+          width: highlighted
+              ? t.components.borderFocus
+              : t.components.borderThin,
         ),
-        boxShadow: isDark ? null : t.resolvedCardShadows,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
+        children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            padding: EdgeInsetsDirectional.fromSTEB(
+              sp.xs,
+              sp.xxs,
+              sp.xs,
+              sp.xxs,
+            ),
             child: Row(
-              children: <Widget>[
+              children: [
                 Expanded(
                   child: Semantics(
                     button: true,
                     expanded: expanded,
-                    label: '$titleLabel，$statusLabel',
-                    child: InkWell(
-                      borderRadius: t.radius.controlBorderRadius,
-                      onTap: () {
-                        OxHaptics.trigger(
-                          OxHapticKind.select,
-                          enabled: motion.hapticsEnabled,
-                        );
-                        onToggle();
-                      },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 46.0),
-                        child: Row(
-                          children: <Widget>[
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: statusColor.withValues(
-                                  alpha: isDark ? 0.18 : 0.11,
-                                ),
-                                borderRadius: t.radius.controlBorderRadius,
-                                border: Border.all(
-                                  color: statusColor.withValues(alpha: 0.28),
-                                  width: 0.85,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                isPendingApproval
-                                    ? Icons.shield_outlined
-                                    : firstPres.icon,
-                                size: 17,
-                                color: statusColor,
-                              ),
+                    onTap: toggle,
+                    label: [title, label, ...metadata].join('，'),
+                    excludeSemantics: true,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: t.radius.controlBorderRadius,
+                        onTap: toggle,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: t.components.rowMinHeight,
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: sp.sm,
+                              vertical: sp.xs,
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    titleLabel,
-                                    style: t.typography.body.copyWith(
-                                      fontSize: titleFontSize,
-                                      height: 1.25,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.contentPrimary,
-                                    ),
-                                  ),
-                                  if (firstPres.showIdentifier(first.toolName))
-                                    Text(
-                                      first.toolName,
-                                      style: t.typography.mono.copyWith(
-                                        fontSize: codeFontSize,
-                                        color: c.contentSecondary,
-                                      ),
-                                    ),
-                                  const SizedBox(height: 4),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 3,
+                            child: Row(
+                              children: [
+                                OxStatusMorph(
+                                  phase: phase,
+                                  size: t.components.iconMd,
+                                  color: statusColor,
+                                ),
+                                SizedBox(width: sp.sm),
+                                Expanded(
+                                  child: Column(
                                     crossAxisAlignment:
-                                        WrapCrossAlignment.center,
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
+                                      Text(
+                                        title,
+                                        style: titleStyle,
+                                        maxLines: expanded ? null : 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      SizedBox(height: sp.xxs),
+                                      Wrap(
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: sp.sm,
+                                        runSpacing: sp.xxs,
                                         children: [
-                                          OxStatusMorph(
-                                            phase: statusPhase,
-                                            size: 13,
-                                            color: readableStatusColor,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              statusLabel,
-                                              style: t.typography.label
-                                                  .copyWith(
-                                                    fontSize: subFontSize,
-                                                    color: readableStatusColor,
-                                                    fontWeight: FontWeight.w500,
-                                                  ),
+                                          Text(label, style: metaStyle),
+                                          if (progress != null)
+                                            Text(progress, style: metaStyle),
+                                          if (durationLabel != null)
+                                            Text(
+                                              durationLabel,
+                                              style: durationStyle,
                                             ),
-                                          ),
                                         ],
                                       ),
-                                      if (steps.length > 1)
-                                        Text(
-                                          '$resolvedCount/${steps.length} 步已结束',
-                                          style: t.typography.label.copyWith(
-                                            fontSize: subFontSize,
-                                            color: c.contentSecondary,
-                                          ),
-                                        ),
-                                      if (totalDurationMs > 0)
-                                        Text(
-                                          '${totalDurationMs}ms',
-                                          style: t.typography.mono.copyWith(
-                                            fontSize: subFontSize,
-                                            color: c.inkMuted,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                              ),
-                              child: AnimatedRotation(
-                                turns: expanded ? 0.25 : 0.0,
-                                duration: motion.expandDuration,
-                                curve: OxMotionSpec.expandCollapseCurve,
-                                child: Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 18,
-                                  color: c.contentSecondary,
                                 ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (onOpenTerminal != null && steps.any((s) => OxToolPresentation.canInspectTerminal(message, s))) ...<Widget>[
-                  const SizedBox(width: 4),
-                  OxSpringPress(
-                    pressedScale: 0.94,
-                    child: Semantics(
-                      button: true,
-                      label: '打开终端',
-                      child: Material(
-                        color: c.surfaceTinted,
-                        borderRadius: t.radius.controlBorderRadius,
-                        child: InkWell(
-                          borderRadius: t.radius.controlBorderRadius,
-                          onTap: onOpenTerminal,
-                          child: Container(
-                            constraints: const BoxConstraints(
-                              minHeight: 44,
-                              minWidth: 64,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: t.radius.controlBorderRadius,
-                              border: Border.all(
-                                color: c.brandPrimary.withValues(alpha: 0.28),
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '终端 ↗',
-                              style: t.typography.label.copyWith(
-                                fontSize: (bodySize * 0.84).clamp(11.5, 17.0),
-                                fontWeight: FontWeight.w600,
-                                color: c.accentInk,
-                              ),
+                                SizedBox(width: sp.xs),
+                                AnimatedRotation(
+                                  turns: expanded ? 0.25 : 0,
+                                  duration: motion.expandDuration,
+                                  curve: OxMotionSpec.expandCollapseCurve,
+                                  child: Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: t.components.iconSm,
+                                    color: contrastInk,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ],
+                ),
+                if (canOpenTerminal)
+                  OxButton(
+                    label: '终端 ↗',
+                    semanticLabel: '打开终端',
+                    tone: OxButtonTone.tintedCapsule,
+                    size: OxButtonSize.compact,
+                    onPressed: onOpenTerminal,
+                  ),
               ],
             ),
           ),
-          if (localApproval != null && pendingTool != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!expanded && pendingTool.argsSummary.trim().isNotEmpty &&
-                      pendingTool.argsSummary.trim() != '{}') ...[
-                    Text(
-                      pendingTool.argsSummary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.typography.mono.copyWith(color: c.contentSecondary),
+          OxAnimatedSize(
+            alignment: AlignmentDirectional.topStart,
+            curve: OxMotionSpec.expandCollapseCurve,
+            child: approvalPanel == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sp.md,
+                      sp.xs,
+                      sp.md,
+                      sp.sm,
                     ),
-                    const SizedBox(height: 8),
-                  ],
-                  OxApprovalPanel(
-                    key: ValueKey(pendingTool.id),
-                    state: OxApprovalPanelState.waiting,
-                    embedded: true,
-                    approveLabel: '批准执行',
-                    rejectTone: OxButtonTone.ghost,
-                    onApprove: () =>
-                        localApproval.decide(OxApprovalStatus.approved),
-                    onReject: () =>
-                        localApproval.decide(OxApprovalStatus.rejected),
+                    child: approvalPanel,
                   ),
-                ],
-              ),
-            )
-          else if (harnessApproval case final panel?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: panel,
-            ),
-          OxCollapsible(
-            expanded: steps.length > 1,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: OxSpringProgressBar(
-                value: resolvedCount / steps.length,
-                trackColor: c.borderSubtle,
-                fillColor: statusColor,
-                height: 2,
-              ),
-            ),
           ),
           OxCollapsible(
             expanded: expanded,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? c.surface.withValues(alpha: 0.65)
-                    : c.surfaceSubtle.withValues(alpha: 0.55),
-                border: Border(
-                  top: BorderSide(
-                    color: c.borderSubtle,
-                    width: t.components.borderThin,
+            child: IgnorePointer(
+              ignoring: !expanded,
+              child: ExcludeFocus(
+                excluding: !expanded,
+                child: ExcludeSemantics(
+                  excluding: !expanded,
+                  child: Container(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sp.md,
+                      sp.sm,
+                      sp.md,
+                      sp.sm,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: c.borderSubtle,
+                          width: t.components.borderThin,
+                        ),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (index, step) in steps.indexed)
+                          KeyedSubtree(
+                            key: ValueKey((step.id, index)),
+                            child: _buildStep(
+                              context,
+                              step,
+                              index: steps.length == 1 ? null : index + 1,
+                              showConnector: index < steps.length - 1,
+                              awaitingApproval: pendingTool?.id == step.id,
+                            ),
+                          ),
+                        if (onOpenToolChain != null)
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: OxButton(
+                              label: '查看执行链详情 ›',
+                              tone: OxButtonTone.ghost,
+                              size: OxButtonSize.compact,
+                              onPressed: onOpenToolChain,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (var i = 0; i < steps.length; i++)
-                    KeyedSubtree(
-                      key: ValueKey((steps[i].id, i)),
-                      child: _buildStepBlock(
-                        context,
-                        steps[i],
-                        index: i + 1,
-                        total: steps.length,
-                        isLast: i == steps.length - 1,
-                        codeFontSize: codeFontSize,
-                        subFontSize: subFontSize,
-                      ),
-                    ),
-                  if (onOpenToolChain != null) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OxButton(
-                        label: '查看执行链详情 ›',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: onOpenToolChain,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
             ),
           ),
         ],
       ),
+    );
+
+    final animate = !motion.isReduced && TickerMode.valuesOf(context).enabled;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(
+        begin: running && animate && !waitingApproval ? 0 : 1,
+        end: 1,
+      ),
+      duration: motion.scale(OxMotionSpec.enterDuration),
+      curve: OxMotionSpec.enterCurve,
+      child: surface,
+      builder: (context, progress, child) {
+        final value = animate && !waitingApproval ? progress : 1.0;
+        return Opacity(
+          opacity: 0.62 + 0.38 * value,
+          child: Transform.translate(
+            offset: Offset(0, 4 * (1 - value)),
+            child: child,
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildStepBlock(
+  Widget _buildStep(
     BuildContext context,
-    OxToolCallTrace tc, {
-    required int index,
-    required int total,
-    required bool isLast,
-    required double codeFontSize,
-    required double subFontSize,
+    OxToolCallTrace step, {
+    required int? index,
+    required bool showConnector,
+    required bool awaitingApproval,
   }) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
-    final pres = OxToolPresentation.forTrace(tc);
-    final outcome = tc.resolvedOutcome;
-    final stepColor = oxToolOutcomeColor(outcome, c);
-
-    final prettyArgs = _prettyPayload(tc.argsSummary);
-    final awaitingApproval = message.approvalStatus == OxApprovalStatus.pending &&
-        approval?.tool?.id == tc.id;
-    final prettyOut = awaitingApproval ? '' : _prettyPayload(tc.outputSummary);
-
-    final marker = Container(
-      width: 20,
-      height: 20,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: stepColor.withValues(alpha: 0.14),
-        border: Border.all(color: stepColor.withValues(alpha: 0.32)),
-      ),
-      alignment: Alignment.center,
-      child: Icon(
-        switch (outcome) {
-          OxToolCallOutcome.pending => Icons.more_horiz_rounded,
-          OxToolCallOutcome.unconfirmed => Icons.question_mark_rounded,
-          OxToolCallOutcome.denied => Icons.shield_outlined,
-          _ => outcome.isFailure ? Icons.close_rounded : Icons.check_rounded,
-        },
-        size: 12,
-        color: stepColor,
-      ),
-    );
-
-    final stepContent = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text(
-          total > 1 ? '$index. ${pres.title}' : pres.title,
-          style: t.typography.body.copyWith(
-            fontSize: (subFontSize * 1.06).clamp(12.0, 18.0),
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            OxBadge(
-              label: outcome.label,
-              tone: oxToolOutcomeTone(outcome),
-            ),
-            if (tc.durationMs > 0)
-              Text(
-                '${tc.durationMs}ms',
-                style: t.typography.mono.copyWith(
-                  fontSize: subFontSize,
-                  color: c.inkMuted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-          ],
-        ),
-        if (prettyArgs.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 6),
-          _PayloadWell(
-            label: '输入参数',
-            content: prettyArgs,
-            fontSize: codeFontSize,
-          ),
-        ],
-        OxCollapsible(
-          key: const ValueKey('tool-output'),
-          expanded: prettyOut.isNotEmpty,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: _PayloadWell(
-              label: switch (outcome) {
-                OxToolCallOutcome.denied || OxToolCallOutcome.rejected => '未执行原因',
-                _ => outcome.isFailure ? '错误输出' : '执行结果',
-              },
-              content: prettyOut,
-              fontSize: codeFontSize,
-              isError: outcome.isFailure,
-            ),
-          ),
-        ),
-      ],
-    );
+    final sp = t.spacing;
+    final presentation = OxToolPresentation.forTrace(step);
+    final outcome = step.resolvedOutcome;
+    final mutedInk = MediaQuery.highContrastOf(context)
+        ? c.contentPrimary
+        : c.contentSecondary;
+    final tone = awaitingApproval
+        ? c.statusWarning
+        : oxToolOutcomeColor(outcome, c);
+    final args = _prettyPayload(step.argsSummary);
+    final output = awaitingApproval ? '' : _prettyPayload(step.outputSummary);
+    final status = awaitingApproval ? '等待审批' : outcome.label;
+    final showName = presentation.showIdentifier(step.toolName);
 
     return Stack(
       children: [
-        if (!isLast)
-          Positioned(
-            left: 9,
-            top: 24,
-            bottom: 4,
-            width: 1.4,
-            child: ColoredBox(color: c.borderDefault.withValues(alpha: 0.72)),
+        if (showConnector)
+          PositionedDirectional(
+            start: (t.components.iconSm - t.components.borderThin) / 2,
+            top: t.components.iconSm + sp.xxs,
+            bottom: sp.xs,
+            width: t.components.borderThin,
+            child: ColoredBox(color: c.borderDefault),
           ),
         Row(
-          key: const ValueKey('step-content'),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            marker,
-            const SizedBox(width: 8),
+            Icon(
+              index == null
+                  ? presentation.icon
+                  : awaitingApproval
+                  ? Icons.shield_outlined
+                  : switch (outcome) {
+                      OxToolCallOutcome.pending => Icons.more_horiz_rounded,
+                      OxToolCallOutcome.unconfirmed =>
+                        Icons.help_outline_rounded,
+                      OxToolCallOutcome.denied => Icons.lock_outline_rounded,
+                      OxToolCallOutcome.late => Icons.history_rounded,
+                      OxToolCallOutcome.timeout => Icons.schedule_rounded,
+                      _ =>
+                        outcome.isFailure
+                            ? Icons.close_rounded
+                            : Icons.check_rounded,
+                    },
+              size: t.components.iconSm,
+              color: index == null ? mutedInk : tone,
+            ),
+            SizedBox(width: sp.sm),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
-                child: stepContent,
+                padding: EdgeInsets.only(bottom: showConnector ? sp.md : 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (index != null) ...[
+                      Text(
+                        '$index. ${presentation.title}',
+                        style: t.typography.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: c.contentPrimary,
+                        ),
+                      ),
+                      SizedBox(height: sp.xxs),
+                    ],
+                    if (index != null || showName)
+                      Wrap(
+                        spacing: sp.sm,
+                        runSpacing: sp.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (index != null)
+                            Text(
+                              status,
+                              style: t.typography.label.copyWith(
+                                color: mutedInk,
+                              ),
+                            ),
+                          if (showName)
+                            Text(
+                              step.toolName,
+                              style: t.typography.mono.copyWith(
+                                color: mutedInk,
+                              ),
+                            ),
+                          if (index != null && step.durationMs > 0)
+                            Text(
+                              '${step.durationMs}ms',
+                              style: t.typography.resolvedTimestamp.copyWith(
+                                color: mutedInk,
+                              ),
+                            ),
+                        ],
+                      ),
+                    OxCollapsible(
+                      expanded: args.isNotEmpty,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: sp.xs),
+                        child: _PayloadWell(label: '输入参数', content: args),
+                      ),
+                    ),
+                    OxCollapsible(
+                      expanded: output.isNotEmpty,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: sp.xs),
+                        child: _PayloadWell(
+                          label: switch (outcome) {
+                            OxToolCallOutcome.denied ||
+                            OxToolCallOutcome.rejected => '未执行原因',
+                            _ => outcome.isFailure ? '错误输出' : '执行结果',
+                          },
+                          content: output,
+                          isError: outcome.isFailure,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -847,13 +807,11 @@ class _PayloadWell extends StatefulWidget {
   const _PayloadWell({
     required this.label,
     required this.content,
-    required this.fontSize,
     this.isError = false,
   });
 
   final String label;
   final String content;
-  final double fontSize;
   final bool isError;
 
   @override
@@ -861,124 +819,127 @@ class _PayloadWell extends StatefulWidget {
 }
 
 class _PayloadWellState extends State<_PayloadWell> {
+  static const _previewLines = 6;
   bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
+    final sp = t.spacing;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final secondaryInk = highContrast ? c.contentPrimary : c.contentSecondary;
+    final style = t.typography.mono.copyWith(
+      height: 1.45,
+      color: c.contentPrimary,
+    );
     final lineCount = '\n'.allMatches(widget.content).length + 1;
-    final canExpand = lineCount > 6 || widget.content.length > 260;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 7, 8, 8),
+      padding: EdgeInsetsDirectional.fromSTEB(sp.sm, 0, sp.xs, sp.sm),
       decoration: BoxDecoration(
         color: widget.isError
-            ? c.statusError.withValues(alpha: 0.06)
-            : c.surfaceMuted.withValues(alpha: 0.72),
+            ? Color.alphaBlend(
+                c.statusError.withValues(alpha: 0.05),
+                c.surfaceSubtle,
+              )
+            : c.surfaceSubtle,
         borderRadius: t.radius.chipBorderRadius,
-        border: Border.all(
-          color: widget.isError
-              ? c.statusError.withValues(alpha: 0.30)
-              : c.borderSubtle,
-          width: 0.8,
-        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
+        children: [
           Row(
-            children: <Widget>[
+            children: [
               Expanded(
                 child: Text(
-                  canExpand ? '${widget.label}（$lineCount 行）' : widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  widget.label,
                   style: t.typography.label.copyWith(
-                    fontSize: (widget.fontSize * 0.92).clamp(10.0, 14.5),
                     fontWeight: FontWeight.w600,
-                    color: widget.isError ? c.statusError : c.contentSecondary,
+                    color: widget.isError && !highContrast
+                        ? c.statusError
+                        : secondaryInk,
                   ),
                 ),
               ),
-              OxCopyFeedbackButton.clipboard(
-                textToCopy: widget.content,
-                semanticLabel: '复制${widget.label}',
-                copiedLabel: '已复制',
-                badgeBackgroundColor: c.contentPrimary,
-                badgeTextColor: c.surface,
-                idleIcon: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  child: Icon(
+              SizedBox.square(
+                dimension: t.components.buttonMinHeight,
+                child: OxCopyFeedbackButton.clipboard(
+                  textToCopy: widget.content,
+                  semanticLabel: '复制${widget.label}',
+                  copiedLabel: '已复制',
+                  badgeBackgroundColor: c.contentPrimary,
+                  badgeTextColor: c.surface,
+                  idleIcon: Icon(
                     Icons.content_copy_rounded,
-                    size: 13,
-                    color: c.contentSecondary,
+                    size: t.components.iconSm,
+                    color: secondaryInk,
                   ),
-                ),
-                copiedIcon: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  child: Icon(
+                  copiedIcon: Icon(
                     Icons.check_rounded,
-                    size: 13,
+                    size: t.components.iconSm,
                     color: c.statusSuccess,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 3),
-          OxAnimatedSize(
-            duration: const Duration(milliseconds: 180),
-            alignment: Alignment.topLeft,
-            child: _expanded
-                ? SelectableText(
-                    widget.content,
-                    style: t.typography.mono.copyWith(
-                      fontSize: widget.fontSize,
-                      height: 1.48,
-                      color: widget.isError ? c.statusError : c.contentPrimary,
-                    ),
-                  )
-                : Text(
-                    widget.content,
-                    maxLines: 6,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.mono.copyWith(
-                      fontSize: widget.fontSize,
-                      height: 1.48,
-                      color: widget.isError ? c.statusError : c.contentPrimary,
-                    ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final canExpand =
+                  lineCount > _previewLines ||
+                  _overflows(context, style, constraints.maxWidth);
+              final showFull = _expanded && canExpand;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OxAnimatedSize(
+                    duration: OxMotionSpec.expandCollapseDuration,
+                    curve: OxMotionSpec.expandCollapseCurve,
+                    alignment: AlignmentDirectional.topStart,
+                    child: showFull
+                        ? SelectableText(widget.content, style: style)
+                        : Text(
+                            widget.content,
+                            maxLines: _previewLines,
+                            overflow: TextOverflow.ellipsis,
+                            style: style,
+                          ),
                   ),
+                  if (canExpand)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OxButton(
+                        label: showFull
+                            ? '收起内容'
+                            : lineCount > _previewLines
+                            ? '展开全部（共 $lineCount 行）'
+                            : '展开全部',
+                        tone: OxButtonTone.ghost,
+                        size: OxButtonSize.compact,
+                        onPressed: () => setState(() => _expanded = !_expanded),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
-          if (canExpand) ...<Widget>[
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Text(
-                    _expanded ? '收起内容' : '展开全部（共 $lineCount 行）',
-                    style: t.typography.label.copyWith(
-                      fontSize: (widget.fontSize * 0.92).clamp(10.5, 14.5),
-                      fontWeight: FontWeight.w600,
-                      color: c.accentInk,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
+  }
+
+  bool _overflows(BuildContext context, TextStyle style, double width) {
+    final painter = TextPainter(
+      text: TextSpan(text: widget.content, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: _previewLines,
+      ellipsis: '…',
+    )..layout(maxWidth: width);
+    final result = painter.didExceedMaxLines;
+    painter.dispose();
+    return result;
   }
 }

@@ -293,9 +293,10 @@ abstract final class OxBuiltinTools {
         }).toList();
       }
       if (hits.isEmpty) {
-        return (text: '未检索到匹配「$query」的记忆。', memorySources: null);
+        return (text: '未检索到匹配「$query」的记忆。', memorySources: null, image: null);
       }
       return (
+        image: null,
         memorySources: OxMemoryToolSources(agentId, hits.map((hit) => (id: hit.id, layer: hit.layer))),
         text: jsonEncode([
           for (final hit in hits) {

@@ -1,0 +1,593 @@
+package io.github.blancatora.orionekox.runtime.display
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.media.ImageReader
+import android.os.Binder
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.RemoteException
+import android.os.SystemClock
+import android.view.Display
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import rikka.shizuku.Shizuku
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.Executors
+
+internal class OxSecondaryDisplayBridge(
+    private val context: Context,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler {
+    private val main = Handler(Looper.getMainLooper())
+    private val channel = MethodChannel(messenger, "orionekox/secondary_display")
+    private val actions = Executors.newSingleThreadExecutor()
+    // 接管和停止独立于输入队列，正在运行的手势也会重新检查授权。
+    private val controls = Executors.newSingleThreadExecutor()
+    private val unsupported = secondaryDisplayUnsupported(context)
+    private val clientLifetime = Binder()
+    private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
+        .processNameSuffix("secondary_display").daemon(false).version(1)
+    private var connection: Connection? = null
+    private var connectionIssue: String? = null
+    private var backendUnsupported = false
+    private var observing = false
+    private var closed = false
+    private var starting: String? = null
+    @Volatile private var active: Session? = null
+
+    private val binderReceived = Shizuku.OnBinderReceivedListener {
+        connectionIssue = null
+        backendUnsupported = false
+        refreshConnection()
+    }
+    private val binderDead = Shizuku.OnBinderDeadListener {
+        disconnect()
+        connectionIssue = null
+        backendUnsupported = false
+    }
+    private val permissionResult = Shizuku.OnRequestPermissionResultListener { code, grant ->
+        if (code == PermissionRequest && grant == PackageManager.PERMISSION_GRANTED) {
+            connectionIssue = null
+            refreshConnection()
+        }
+    }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            starting = null
+            active?.let { retire(it) }
+        }
+    }
+
+    init {
+        channel.setMethodCallHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            when (call.method) {
+                "status" -> status(result)
+                "requestPermission" -> requestPermission(result)
+                "listApps" -> result.success(listApps())
+                "start" -> start(call, result)
+                "setOwner" -> setOwner(call, result)
+                "capture", "tap", "swipe", "pressBack" -> useSession(call, result)
+                "stop" -> stop(call, result)
+                else -> result.notImplemented()
+            }
+        } catch (error: Exception) {
+            sendError(result, error)
+        }
+    }
+
+    private fun observe() {
+        if (observing || unsupported != null) return
+        observing = true
+        Shizuku.addBinderReceivedListener(binderReceived, main)
+        Shizuku.addBinderDeadListener(binderDead, main)
+        Shizuku.addRequestPermissionResultListener(permissionResult, main)
+        context.registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun hasPermission() = runCatching {
+        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    private fun refreshConnection() {
+        if (closed || unsupported != null) return
+        if (!hasPermission()) {
+            if (connection != null) disconnect()
+            return
+        }
+        if (connection != null || connectionIssue != null) return
+        val version = runCatching { Shizuku.getVersion() }.getOrDefault(0)
+        if (version < 13) {
+            backendUnsupported = true
+            connectionIssue = "请将 Shizuku 更新到 13 或更新版本。"
+            return
+        }
+        val pending = Connection()
+        connection = pending
+        controls.execute {
+            runCatching { Shizuku.bindUserService(args, pending) }.onFailure {
+                main.post { connectionFailed(pending, "Shizuku 未能启动副屏服务。请检查运行状态后重试。") }
+            }
+        }
+        main.postDelayed({
+            if (connection === pending && pending.service == null) {
+                connectionFailed(pending, "连接副屏服务超时。请检查 Shizuku 的运行状态后重试。")
+            }
+        }, 12000)
+    }
+
+    private inner class Connection : ServiceConnection {
+        var service: IOxSecondaryDisplayService? = null
+
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (connection !== this || binder == null) return
+            val remote = IOxSecondaryDisplayService.Stub.asInterface(binder)
+            controls.execute {
+                val attached = runCatching { remote.attach(clientLifetime).requireDisplaySuccess() }
+                main.post {
+                    if (connection !== this) return@post
+                    val error = attached.exceptionOrNull()
+                    if (error == null) {
+                        service = remote
+                    } else {
+                        backendUnsupported = error is OxSecondaryDisplayFailure &&
+                            error.errorCode == OxSecondaryDisplayError.UNSUPPORTED
+                        connectionFailed(this, error.message.takeIf { backendUnsupported }
+                            ?: "副屏服务未完成初始化。请检查 Shizuku 后重试。")
+                    }
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            connectionFailed(this, "Shizuku 副屏服务已断开。请重新连接。")
+        }
+    }
+
+    private fun connectionFailed(origin: Connection, message: String) {
+        if (connection === origin) {
+            connectionIssue = message
+            disconnect()
+        }
+    }
+
+    private fun status(result: MethodChannel.Result) {
+        observe()
+        refreshConnection()
+        val session = active
+        if (session == null) {
+            result.success(snapshot())
+            return
+        }
+        controls.execute {
+            val live = runCatching { session.service.isLive(session.id) }.getOrDefault(false)
+            main.post {
+                if (active === session && !live) retire(session)
+                result.success(snapshot())
+            }
+        }
+    }
+
+    private fun snapshot(): Map<String, Any?> {
+        val message: String?
+        val state: String
+        when {
+            unsupported != null -> {
+                state = "unavailable"
+                message = unsupported
+            }
+            !Shizuku.pingBinder() -> {
+                state = "unavailable"
+                message = if (shizukuInstalled()) "请先启动 Shizuku，再返回连接副屏。"
+                    else "请安装并启动 Shizuku，再返回连接副屏。"
+            }
+            !hasPermission() -> {
+                state = "permission"
+                message = if (runCatching { Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false)) {
+                    "请在 Shizuku 的授权应用列表中允许 OrionekoX。"
+                } else {
+                    "请授权 Shizuku 创建并操作手机副屏。"
+                }
+            }
+            connectionIssue != null -> {
+                state = "unavailable"
+                message = connectionIssue
+            }
+            connection?.service == null -> {
+                state = "connecting"
+                message = "正在连接副屏服务。"
+            }
+            else -> {
+                state = "ready"
+                message = runCatching { requireSecondaryDisplayUnlocked(context) }.exceptionOrNull()?.message
+            }
+        }
+        val session = active?.takeIf { state == "ready" && message == null }
+        return mapOf(
+            "supported" to (unsupported == null && !backendUnsupported),
+            "connection" to state,
+            "message" to message,
+            "session" to session?.describe(),
+        )
+    }
+
+    private fun requestPermission(result: MethodChannel.Result) {
+        unsupported?.let { OxSecondaryDisplayError.fail(OxSecondaryDisplayError.UNSUPPORTED, it) }
+        observe()
+        if (!Shizuku.pingBinder()) {
+            val manager = context.packageManager.getLaunchIntentForPackage(OX_SHIZUKU_PACKAGE)
+                ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "请先安装并启动 Shizuku。")
+            context.startActivity(manager.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else if (!hasPermission()) {
+            if (Shizuku.isPreV11() || Shizuku.getVersion() < 13) {
+                OxSecondaryDisplayError.fail(OxSecondaryDisplayError.UNSUPPORTED, "请将 Shizuku 更新到 13 或更新版本。")
+            }
+            if (Shizuku.shouldShowRequestPermissionRationale()) {
+                OxSecondaryDisplayError.fail(
+                    OxSecondaryDisplayError.NOT_READY, "请在 Shizuku 的授权应用列表中允许 OrionekoX。",
+                )
+            }
+            Shizuku.requestPermission(PermissionRequest)
+        } else {
+            connectionIssue = null
+            backendUnsupported = false
+            refreshConnection()
+        }
+        result.success(null)
+    }
+
+    private fun listApps(): List<Map<String, String>> = secondaryDisplayLauncherApps(context).map { resolve ->
+        val info = resolve.activityInfo
+        val label = resolve.loadLabel(context.packageManager).toString().ifBlank { info.packageName }
+        mapOf("component" to secondaryDisplayComponent(info).flattenToShortString(), "label" to label)
+    }.distinctBy { it["component"] }.sortedBy { it["label"] }
+
+    private fun shizukuInstalled(): Boolean = runCatching {
+        context.packageManager.getApplicationInfo(OX_SHIZUKU_PACKAGE, 0)
+    }.isSuccess
+
+    private fun start(call: MethodCall, result: MethodChannel.Result) {
+        observe()
+        refreshConnection()
+        requireSecondaryDisplayUnlocked(context)
+        val service = connection?.service
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "请先连接 Shizuku 副屏服务。")
+        if (starting != null || active != null) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "请先关闭当前副屏。")
+        }
+        val component = call.required("component")
+        val app = listApps().firstOrNull { it["component"] == component }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请选择可在副屏打开的应用。")
+        val id = UUID.randomUUID().toString()
+        starting = id
+        actions.execute {
+            val started = runCatching {
+                val reader = ImageReader.newInstance(Width, Height, PixelFormat.RGBA_8888, 3)
+                try {
+                    val displayId = service.start(id, component, Width, Height, Density, reader.surface)
+                        .requireDisplaySuccess().getInt("displayId")
+                    if (displayId <= Display.DEFAULT_DISPLAY) {
+                        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统返回的副屏无效。")
+                    }
+                    Session(id, displayId, app.getValue("label"), service, reader)
+                } catch (error: Exception) {
+                    runCatching { service.stop(id) }
+                    reader.close()
+                    throw error
+                }
+            }
+            main.post {
+                val session = started.getOrNull()
+                if (starting != id || closed) {
+                    if (session != null) {
+                        if (closed) {
+                            session.reader.close()
+                        } else {
+                            retire(session)
+                        }
+                    }
+                    return@post sendError(result, expired())
+                }
+                starting = null
+                if (session != null) {
+                    active = session
+                    result.success(snapshot())
+                } else {
+                    val error = started.exceptionOrNull()
+                    if (error is OxSecondaryDisplayFailure && error.errorCode == OxSecondaryDisplayError.UNSUPPORTED) {
+                        backendUnsupported = true
+                        connectionIssue = error.message
+                        disconnect()
+                    }
+                    sendError(result, error)
+                }
+            }
+        }
+    }
+
+    private fun setOwner(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireSession(call)
+        requireSecondaryDisplayUnlocked(context)
+        val owner = call.required("owner")
+        val actor = call.optionalActor()
+        if ((owner != "user" && owner != "agent") || (owner == "agent") != (actor != null)) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏控制权参数无效。")
+        }
+        val changed = OxSecondaryDisplayControl(actor, session.control.epoch + 1)
+        session.control = changed
+        controls.execute {
+            val applied = runCatching {
+                if (active !== session || !hasPermission()) throw expired()
+                session.service.setOwner(session.id, changed.agentId, changed.epoch).requireDisplaySuccess()
+            }
+            main.post {
+                val error = applied.exceptionOrNull()
+                if (error != null && active === session) retire(session)
+                if (error != null || active !== session) {
+                    sendError(result, error ?: expired())
+                } else {
+                    result.success(snapshot())
+                }
+            }
+        }
+    }
+
+    private fun useSession(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireSession(call)
+        val actor = call.optionalActor()
+        val control = session.control
+        val userPreview = call.method == "capture" && actor == null
+        if (!userPreview) {
+            val epoch = if (actor == null) control.epoch else when (val revision = call.argument<Any>("controlEpoch")) {
+                is Int -> revision.toLong()
+                is Long -> revision
+                else -> null
+            }
+            control.requireMatch(actor, epoch ?: -1)
+        }
+        val touch = call.method == "tap" || call.method == "swipe"
+        val swipe = call.method == "swipe"
+        val x = if (touch) call.coordinate("x") else 0f
+        val y = if (touch) call.coordinate("y") else 0f
+        val toX = if (swipe) call.coordinate("toX") else x
+        val toY = if (swipe) call.coordinate("toY") else y
+        fun verify() {
+            if (active !== session || !hasPermission()) throw expired()
+            requireSecondaryDisplayUnlocked(context)
+            if (!userPreview) session.control.requireMatch(actor, control.epoch)
+        }
+        actions.execute {
+            val performed = runCatching {
+                verify()
+                when (call.method) {
+                    "capture" -> {
+                        if (!session.service.isLive(session.id)) throw expired()
+                        session.capture(waitForInputFrame = actor != null, checkCurrent = ::verify)
+                    }
+                    "pressBack" -> {
+                        val inputStarted = System.nanoTime()
+                        session.service.pressBack(session.id, actor, control.epoch).requireDisplaySuccess()
+                        session.inputApplied(inputStarted)
+                        null
+                    }
+                    else -> {
+                        val inputStarted = System.nanoTime()
+                        session.service.touch(session.id, actor, control.epoch, x, y, toX, toY, swipe)
+                            .requireDisplaySuccess()
+                        session.inputApplied(inputStarted)
+                        null
+                    }
+                }
+            }
+            main.post {
+                val accepted = performed.mapCatching { value ->
+                    verify()
+                    value
+                }
+                val error = accepted.exceptionOrNull()
+                if (active === session && error is OxSecondaryDisplayFailure &&
+                    error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
+                ) {
+                    retire(session)
+                }
+                if (error != null) sendError(result, error) else result.success(accepted.getOrNull())
+            }
+        }
+    }
+
+    private fun stop(call: MethodCall, result: MethodChannel.Result) {
+        val id = call.required("sessionId")
+        val session = active
+        if (session?.id != id) {
+            result.success(null)
+            return
+        }
+        retire(session, result)
+    }
+
+    private fun requireSession(call: MethodCall): Session {
+        val id = call.required("sessionId")
+        val session = active
+        if (session?.id != id || !hasPermission()) throw expired()
+        return session
+    }
+
+    private fun expired() = OxSecondaryDisplayFailure(OxSecondaryDisplayError.SESSION_EXPIRED, "副屏会话已结束。")
+
+    private fun retire(session: Session, result: MethodChannel.Result? = null) {
+        if (active === session) active = null
+        controls.execute {
+            val stopped = runCatching { session.service.stop(session.id) }
+            if (result != null) main.post {
+                val error = stopped.exceptionOrNull()
+                if (error != null && error !is RemoteException) sendError(result, error) else result.success(null)
+            }
+        }
+        actions.execute { session.reader.close() }
+    }
+
+    private fun disconnect() {
+        starting = null
+        active?.let { retire(it) }
+        val previous = connection ?: return
+        connection = null
+        controls.execute { runCatching { Shizuku.unbindUserService(args, previous, true) } }
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        channel.setMethodCallHandler(null)
+        if (observing) {
+            Shizuku.removeBinderReceivedListener(binderReceived)
+            Shizuku.removeBinderDeadListener(binderDead)
+            Shizuku.removeRequestPermissionResultListener(permissionResult)
+            context.unregisterReceiver(screenOff)
+        }
+        disconnect()
+        controls.shutdown()
+        actions.shutdown()
+    }
+
+    private fun MethodCall.required(key: String): String =
+        argument<String>(key)?.takeIf { it.isNotBlank() }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏参数不完整。")
+
+    private fun MethodCall.optionalActor(): String? {
+        val actor = argument<String>("agentId") ?: return null
+        if (actor.isBlank() || actor.length > 256) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏控制者无效。")
+        }
+        return actor
+    }
+
+    private fun MethodCall.coordinate(key: String): Float {
+        val number = argument<Number>(key)?.toDouble()
+        if (number == null || number !in 0.0..1.0) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "触点超出副屏范围。")
+        }
+        return number.toFloat()
+    }
+
+    private fun sendError(result: MethodChannel.Result, error: Throwable?) {
+        when (error) {
+            is OxSecondaryDisplayFailure -> result.error(OxSecondaryDisplayError.name(error.errorCode), error.message, null)
+            is RemoteException -> result.error("not_ready", "Shizuku 副屏服务已断开。请重新连接。", null)
+            is ClassCastException -> result.error("invalid_argument", "副屏参数类型无效。", null)
+            else -> result.error("display_error", "副屏操作失败。请检查 Shizuku 后重试。", null)
+        }
+    }
+
+    private class Session(
+        val id: String,
+        val displayId: Int,
+        val label: String,
+        val service: IOxSecondaryDisplayService,
+        val reader: ImageReader,
+    ) {
+        @Volatile var control = OxSecondaryDisplayControl(null, 0)
+        private var jpeg: ByteArray? = null
+        private var inputTime = 0L
+        private var settleUntil = 0L
+
+        fun describe(): Map<String, Any?> = mapOf(
+            "id" to id,
+            "displayId" to displayId,
+            "width" to Width,
+            "height" to Height,
+            "owner" to if (control.agentId == null) "user" else "agent",
+            "agentId" to control.agentId,
+            "controlEpoch" to control.epoch,
+            "label" to label,
+        )
+
+        fun inputApplied(started: Long) {
+            inputTime = started
+            // 输入已进入窗口队列后，给副屏合成器两次刷新机会。
+            settleUntil = SystemClock.uptimeMillis() + 35
+        }
+
+        fun capture(waitForInputFrame: Boolean, checkCurrent: () -> Unit): ByteArray? {
+            val pending = inputTime
+            if (pending == 0L) {
+                readFrame(0)
+                return jpeg
+            }
+            val settle = settleUntil - SystemClock.uptimeMillis()
+            if (settle > 0) {
+                if (!waitForInputFrame) return jpeg
+                SystemClock.sleep(settle)
+            }
+            val deadline = settleUntil + 250
+            do {
+                checkCurrent()
+                if (readFrame(pending)) {
+                    inputTime = 0
+                    return jpeg
+                }
+                if (!waitForInputFrame) return jpeg
+                SystemClock.sleep(16)
+            } while (SystemClock.uptimeMillis() < deadline)
+            inputTime = 0
+            return null
+        }
+
+        private fun readFrame(notBefore: Long): Boolean {
+            val latest = reader.acquireLatestImage() ?: return false
+            latest.use { image ->
+                if (image.timestamp > 0 && image.timestamp < notBefore) return false
+                val plane = image.planes.single()
+                val rowBytes = Width * 4
+                if (image.width != Width || image.height != Height || plane.pixelStride != 4 ||
+                    plane.rowStride < rowBytes
+                ) {
+                    OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "副屏画面格式已变更。")
+                }
+                val source = plane.buffer
+                val pixels = if (plane.rowStride == rowBytes) source else {
+                    ByteBuffer.allocateDirect(rowBytes * Height).apply {
+                        for (row in 0 until Height) {
+                            val offset = row * plane.rowStride
+                            source.limit(offset + rowBytes)
+                            source.position(offset)
+                            put(source)
+                        }
+                        flip()
+                    }
+                }
+                val frame = Bitmap.createBitmap(Width, Height, Bitmap.Config.ARGB_8888)
+                try {
+                    frame.copyPixelsFromBuffer(pixels)
+                    jpeg = ByteArrayOutputStream().use { output ->
+                        if (frame.compress(Bitmap.CompressFormat.JPEG, 76, output)) output.toByteArray() else null
+                    }
+                } finally {
+                    frame.recycle()
+                }
+            }
+            return jpeg != null
+        }
+    }
+
+    private companion object {
+        const val PermissionRequest = 1903
+        const val Width = 720
+        const val Height = 1280
+        const val Density = 240
+    }
+}

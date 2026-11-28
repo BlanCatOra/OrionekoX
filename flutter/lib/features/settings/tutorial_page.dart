@@ -45,6 +45,11 @@ class OxTutorialPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final lessons = [
+      for (final lesson in _lessons)
+        if (lesson.route != OxSubRouteId.phoneDisplay || OxSystemAssistant.isAndroid)
+          lesson,
+    ];
     return OxPageScaffold(
       title: '使用教程',
       children: [
@@ -68,12 +73,12 @@ class OxTutorialPage extends StatelessWidget {
                   ),
                 ),
               ),
-              for (final (index, lesson) in _lessons.indexed)
+              for (final (index, lesson) in lessons.indexed)
                 OxListTile(
                   leading: Icon(lesson.icon, color: t.colors.accentInk),
                   title: lesson.title,
                   showChevron: true,
-                  showDivider: index + 1 < _lessons.length,
+                  showDivider: index + 1 < lessons.length,
                   onTap: () => Navigator.of(context).push(
                     OxSwipeBackRoute<void>(
                       builder: (_) => _LessonPage(
@@ -212,6 +217,29 @@ class _Lesson {
 }
 
 const _lessons = <_Lesson>[
+  _Lesson(
+    '手机副屏',
+    Icons.picture_in_picture_alt_outlined,
+    [
+      (
+        icon: Icons.smartphone_rounded,
+        action: '打开应用',
+        detail: '启动 Shizuku，在手机副屏页授权后选择应用。副屏沿用本机应用的账号和数据。',
+      ),
+      (
+        icon: Icons.touch_app_outlined,
+        action: '交给 Agent',
+        detail: '点「交给 Agent」后回到 API 对话。Agent 可按需读取画面，并进行点按、滑动和返回。',
+      ),
+      (
+        icon: Icons.pan_tool_alt_outlined,
+        action: '我来接管',
+        detail: '收回控制后，可以在预览里继续操作同一个副屏。',
+      ),
+    ],
+    route: OxSubRouteId.phoneDisplay,
+    openLabel: '打开手机副屏',
+  ),
   _Lesson(
     '权限与授权',
     Icons.shield_outlined,

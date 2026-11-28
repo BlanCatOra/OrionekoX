@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import '../chat_features/ox_search_text.dart';
 import '../memory/ox_memory_record.dart';
 import 'ox_memory_tool_sources.dart';
+import 'ox_local_tool_output.dart';
 
 /// 为模型提供有界摘录，并按当前 Agent 的记录读取同一版原文。
 abstract final class OxMemoryToolReader {
@@ -14,9 +15,10 @@ abstract final class OxMemoryToolReader {
   static final _revisions = Expando<String>();
 
   static OxLocalToolOutput recent(List<OxMemoryRecord> records, int limit) {
-    if (records.isEmpty) return (text: '当前记忆库为空。', memorySources: null);
+    if (records.isEmpty) return (text: '当前记忆库为空。', memorySources: null, image: null);
     final sorted = OxMemoryRecord.newestFirst(records.reversed).take(limit);
     return (
+      image: null,
       memorySources: OxMemoryToolSources(
         sorted.first.agentId,
         sorted.map((record) => (id: record.id, layer: record.layer.key)),
@@ -86,6 +88,7 @@ abstract final class OxMemoryToolReader {
       math.min(offset + _pageSize, text.length),
     );
     return (
+      image: null,
       memorySources: OxMemoryToolSources(record.agentId, [
         (id: id, layer: layer),
       ]),

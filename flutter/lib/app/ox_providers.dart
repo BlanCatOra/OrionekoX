@@ -47,6 +47,7 @@ import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -1282,6 +1283,12 @@ class OxAppProviders extends ChangeNotifier {
       },
       onMemoryMutated: notifyMemoryChanged,
     );
+    if (OxPhoneDisplayTools.isAndroid) {
+      if (toolRegistry.byName(OxPhoneDisplayTools.spec.name) == null) {
+        toolRegistry.upsert(OxPhoneDisplayTools.spec);
+      }
+      OxPhoneDisplayTools.bind(toolExecutor);
+    }
     _builtinToolsEnabled = true;
   }
 
@@ -1317,7 +1324,9 @@ class OxAppProviders extends ChangeNotifier {
   Iterable<OxToolSpec> registeredForAgent(String id) =>
       toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
   Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) {
-    final tools = toolRegistry.availableTo(agent.disabledTools).where((t) => mcpChatTools.available(t, agent.id));
+    final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
+        mcpChatTools.available(t, agent.id) &&
+        (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
   }
 

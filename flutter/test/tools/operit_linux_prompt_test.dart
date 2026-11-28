@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
@@ -145,6 +146,7 @@ void main() {
     List<Map<String, dynamic>> history, {
     String agent = 'one',
     bool Function()? ownsTurn,
+    bool recordReceipt = false,
   }) => OxOperitPromptPipeline(grants, runner).prepare(
     agentId: agent,
     sessionId: 'session',
@@ -152,6 +154,7 @@ void main() {
     messages: history,
     tools: const [],
     ownsTurn: ownsTurn ?? () => true,
+    recordReceipt: recordReceipt,
   );
 
   test('Linux 对话预处理发现并执行获准回调，保留原历史', () async {
@@ -174,12 +177,19 @@ void main() {
       {'role': 'user', 'content': message},
     ];
     expect(prepare(runner, history, agent: 'two'), isNull);
-    final reply = await prepare(runner, history)!;
+    final reply = await prepare(runner, history, recordReceipt: true)!;
     expect(reply.messages, [
       {'role': 'user', 'content': '$message|finalize|chat-allowed|send'},
     ]);
     expect(history, hasLength(3));
     expect(history.last['content'], message);
+    final receipt = reply.receipt!;
+    expect(receipt.hooks.single.packageId, 'promptfixture');
+    expect(receipt.hooks.single.hookId, 'rewrite');
+    expect(receipt.changes, (kept: 0, rewritten: 1, removed: 2, added: 0, reordered: false));
+    final stored = receipt.toJson();
+    expect(OxOperitPromptReceipt.read(stored)?.changes, receipt.changes);
+    expect(jsonEncode(stored), isNot(contains('chat-allowed')));
 
     await store.saveEnvironment(current, {}, chatReadable: {});
     expect(reply.checkCurrent, throwsFormatException);

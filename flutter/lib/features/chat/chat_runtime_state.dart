@@ -37,7 +37,10 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
+import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
@@ -333,6 +336,8 @@ class _RoundToolCall {
 
 typedef _SseConversation = ({
   List<Map<String, dynamic>> messages,
+  Map<String, OxToolImage> toolImages,
+  OxProviderConfig? imageRecipient,
   String Function(OxAgentSummary)? systemPrompt,
   OxTurnPromptBuilder? turnPrompt,
   OxChatInputSource inputSource,
@@ -792,6 +797,8 @@ class OxChatMessage {
   OxRequestParameters? get firstRequest => _firstRequest;
   OxPromptProfileReceipt? _firstPromptProfile;
   OxPromptProfileReceipt? get firstPromptProfile => _firstPromptProfile;
+  OxOperitPromptReceipt? _firstOperitPrompt;
+  OxOperitPromptReceipt? get firstOperitPrompt => _firstOperitPrompt;
 
   bool get _isApiReply =>
       !isUser &&
@@ -978,6 +985,8 @@ class OxChatMessage {
     if (_firstRequest case final params?) 'firstRequest': params.toJson(),
     if (_firstPromptProfile case final receipt?)
       'firstPromptProfile': receipt.toJson(),
+    if (_firstOperitPrompt case final receipt?)
+      'firstOperitPrompt': receipt.toJson(),
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (_providerEnd case final end?) 'providerEnd': end.name,
@@ -1084,6 +1093,7 @@ class OxChatMessage {
         message._firstPromptProfile = promptProfile;
       }
       if (!message.inputSource.isBackground) {
+        message._firstOperitPrompt = OxOperitPromptReceipt.read(json['firstOperitPrompt']);
         message._firstCoreMemory = OxCoreMemoryReceipt.read(json['firstCoreMemory']);
         message._firstRecallMemory = OxCoreMemoryReceipt.read(
           json['firstRecallMemory'],
@@ -3021,6 +3031,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       composer: composer,
       consumePending: retry == null && pendingNow.isNotEmpty,
       supportsImages: provider.capabilitiesForModel(model).supportsVision,
+      imageRecipient: provider,
       inputSource: inputSource,
       target: session,
       workflow: backgroundTask,
@@ -4572,6 +4583,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxProviderRequestOptions? requestOptions,
     int? timeoutSec,
     bool supportsImages = true,
+    OxProviderConfig? imageRecipient,
     bool consumePending = false,
     List<OxChatAttachment> userAttachments = const <OxChatAttachment>[],
   }) async {
@@ -4786,6 +4798,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       timeoutSec: timeoutSec,
       conversation: (
         messages: initialMessages,
+        toolImages: <String, OxToolImage>{},
+        imageRecipient: imageRecipient,
         systemPrompt: systemPrompt,
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
@@ -5059,6 +5073,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final preprocessing = conversation.inputSource.isBackground || agent == null ? null : providers?.operitPromptPipeline?.prepare(
           agentId: agent.id, sessionId: sessionId, model: model ?? '',
           messages: originalMessages, tools: declarations, ownsTurn: ownsTurn,
+          recordReceipt: depth == 0,
           onTextReplaced: corePlacement == null && recallPlacement == null
               ? null
               : (origins, updated, before) {
@@ -5088,6 +5103,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         final outgoing = adjusted?.messages ?? originalMessages;
+        final observed = conversation.toolImages.entries.singleOrNull;
+        final frame = observed != null && outgoing.any((message) =>
+          message['role'] == 'tool' && message['tool_call_id'] == observed.key,
+        ) ? observed : null;
         final firstInteractive =
             depth == 0 && !conversation.inputSource.isBackground;
         final coreReceipt = firstInteractive && prepared != null
@@ -5103,7 +5122,14 @@ class OxChatRuntimeController extends ChangeNotifier {
             : null;
         final requestBody = protocol.buildRequestBody(
           model: model ?? '',
-          messages: outgoing,
+          messages: frame == null ? outgoing : [
+            ...outgoing,
+            {
+              'role': 'user',
+              'content': '手机副屏画面，来自工具调用 ${frame.key}。',
+              'images': [{'mime': frame.value.mime, 'data': base64Encode(frame.value.bytes)}],
+            },
+          ],
           tools: declarations,
           stream: true,
           options: requestOptions,
@@ -5153,17 +5179,38 @@ class OxChatRuntimeController extends ChangeNotifier {
                   );
                   _notifySafely();
                 },
-          beforeRequestWrite: memoryRecords.isEmpty || providers == null
+          beforeRequestWrite: frame == null && adjusted == null &&
+                  (memoryRecords.isEmpty || providers == null)
               ? null
-              : () => _verifyTurnMemories(
-                  providers: providers,
-                  owner: toolContext.agentId,
-                  recipient: memoryRecipient,
-                  selected: memoryRecords,
-                  recallProfileId: recallPlacement == null
-                      ? null
-                      : prepared!.profileReceipt.profile?.id ?? '',
-                ),
+              : () async {
+                  if (frame != null) {
+                    final allowed = await frame.value.stillAuthorized().timeout(
+                      const Duration(seconds: 3), onTimeout: () => false,
+                    );
+                    final current = providers?.activeAgentById(toolContext.agentId);
+                    if (!allowed || !ownsTurn() || providers == null || current == null ||
+                        conversation.imageRecipient?.hasSameChatDestination(
+                          providers.resolveProviderForAgent(current),
+                        ) != true ||
+                        !providers.toolsForAgent(current).any((tool) =>
+                          tool.source == OxToolSource.builtin && tool.name == OxPhoneDisplayTools.spec.name,
+                        )) {
+                      throw const FormatException('手机副屏授权已变化，画面未发送。');
+                    }
+                  }
+                  adjusted?.checkCurrent();
+                  if (memoryRecords.isNotEmpty && providers != null) {
+                    _verifyTurnMemories(
+                      providers: providers,
+                      owner: toolContext.agentId,
+                      recipient: memoryRecipient,
+                      selected: memoryRecords,
+                      recallProfileId: recallPlacement == null
+                          ? null
+                          : prepared!.profileReceipt.profile?.id ?? '',
+                    );
+                  }
+                },
           onRequestSent: depth != 0
               ? null
               : (parameters) {
@@ -5171,6 +5218,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   reply._firstRequest = parameters;
                   reply._firstCoreMemory = coreReceipt;
                   reply._firstRecallMemory = recallReceipt;
+                  reply._firstOperitPrompt = adjusted?.receipt;
                   final profile = prepared?.profileReceipt;
                   reply._firstPromptProfile =
                       listEquals(originalMessages, outgoing)
@@ -5359,6 +5407,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           context: toolContext,
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
+          supportsToolImages: conversation.imageRecipient?.capabilitiesForModel(model).supportsVision == true,
           pet: conversation.pet,
         );
 
@@ -5424,6 +5473,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         ],
       });
       for (final r in roundResults) {
+        if (r.image case final image?) {
+          conversation.toolImages
+            ..clear()
+            ..[r.callId] = image;
+        }
         messages.add(<String, dynamic>{
           'role': 'tool',
           'tool_call_id': r.callId,
@@ -5923,6 +5977,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     required OxToolContext context,
     bool confirmed = false,
     required bool workflow,
+    required bool supportsToolImages,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
@@ -5974,6 +6029,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
     }
     var arguments = parsed.args!;
+    if (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name &&
+        arguments['action'] == 'view' && !supportsToolImages) {
+      return OxToolExecutionResult(
+        callId: trace.callId,
+        toolName: trace.toolName,
+        ok: false,
+        error: '当前模型未启用视觉，无法接收副屏画面。',
+      );
+    }
     if (pet != null) {
       if (!pet.active || pet.agentId != context.agentId || !spec.availableToDesktopPet ||
           (arguments.containsKey('id') && arguments['id'] != pet.appId)) {

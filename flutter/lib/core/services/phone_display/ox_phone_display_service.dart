@@ -1,0 +1,223 @@
+import 'package:flutter/services.dart';
+
+enum OxPhoneDisplayConnection { unavailable, permission, connecting, ready }
+
+enum OxPhoneDisplayOwner { user, agent }
+
+class OxPhoneDisplayApp {
+  const OxPhoneDisplayApp({required this.component, required this.label});
+
+  final String component;
+  final String label;
+
+  String get packageName => component.split('/').first;
+
+  factory OxPhoneDisplayApp._fromPlatform(Object? value) {
+    if (value
+        case {'component': final String component, 'label': final String label}
+        when component.contains('/') && label.isNotEmpty) {
+      return OxPhoneDisplayApp(component: component, label: label);
+    }
+    throw const FormatException('副屏应用条目格式无效。');
+  }
+}
+
+class OxPhoneDisplaySession {
+  const OxPhoneDisplaySession({
+    required this.id,
+    required this.displayId,
+    required this.width,
+    required this.height,
+    required this.owner,
+    required this.controlEpoch,
+    required this.label,
+    this.agentId,
+  });
+
+  final String id;
+  final int displayId;
+  final int width;
+  final int height;
+  final OxPhoneDisplayOwner owner;
+  final int controlEpoch;
+  final String label;
+  final String? agentId;
+
+  factory OxPhoneDisplaySession._fromPlatform(Object? value) {
+    if (value
+        case {
+          'id': final String id,
+          'displayId': final int displayId,
+          'width': final int width,
+          'height': final int height,
+          'owner': final String owner,
+          'controlEpoch': final int controlEpoch,
+          'label': final String label,
+        }
+        when id.isNotEmpty &&
+            displayId > 0 &&
+            width > 0 &&
+            height > 0 &&
+            controlEpoch >= 0) {
+      final agentId = value['agentId'] as String?;
+      final parsedOwner = OxPhoneDisplayOwner.values.byName(owner);
+      if (parsedOwner == OxPhoneDisplayOwner.agent &&
+          (agentId == null || agentId.isEmpty)) {
+        throw const FormatException('副屏接管状态缺少 Agent 标识。');
+      }
+      return OxPhoneDisplaySession(
+        id: id,
+        displayId: displayId,
+        width: width,
+        height: height,
+        owner: parsedOwner,
+        controlEpoch: controlEpoch,
+        label: label,
+        agentId: agentId,
+      );
+    }
+    throw const FormatException('副屏会话格式无效。');
+  }
+}
+
+class OxPhoneDisplayStatus {
+  const OxPhoneDisplayStatus({
+    required this.supported,
+    required this.connection,
+    this.session,
+    this.message,
+  });
+
+  final bool supported;
+  final OxPhoneDisplayConnection connection;
+  final OxPhoneDisplaySession? session;
+  final String? message;
+
+  factory OxPhoneDisplayStatus._fromPlatform(Object? value) {
+    if (value case {
+      'supported': final bool supported,
+      'connection': final String connection,
+    }) {
+      final session = value['session'];
+      return OxPhoneDisplayStatus(
+        supported: supported,
+        connection: OxPhoneDisplayConnection.values.byName(connection),
+        session: session == null
+            ? null
+            : OxPhoneDisplaySession._fromPlatform(session),
+        message: value['message'] as String?,
+      );
+    }
+    throw const FormatException('副屏连接状态格式无效。');
+  }
+}
+
+class OxPhoneDisplayService {
+  const OxPhoneDisplayService({
+    this.channel = const MethodChannel(channelName),
+  });
+
+  static const channelName = 'orionekox/secondary_display';
+
+  final MethodChannel channel;
+
+  Future<OxPhoneDisplayStatus> status() async {
+    try {
+      return await _readStatus('status');
+    } on MissingPluginException {
+      return const OxPhoneDisplayStatus(
+        supported: false,
+        connection: OxPhoneDisplayConnection.unavailable,
+        message: '此设备不支持手机副屏。',
+      );
+    }
+  }
+
+  Future<void> requestPermission() =>
+      channel.invokeMethod<void>('requestPermission');
+
+  Future<List<OxPhoneDisplayApp>> listApps() async {
+    final apps = await channel.invokeListMethod<Object?>('listApps');
+    if (apps == null) throw const FormatException('副屏应用列表格式无效。');
+    return List.unmodifiable(apps.map(OxPhoneDisplayApp._fromPlatform));
+  }
+
+  Future<OxPhoneDisplayStatus> start(String component) =>
+      _readStatus('start', {'component': component});
+
+  Future<OxPhoneDisplayStatus> setOwner(
+    String sessionId,
+    OxPhoneDisplayOwner owner, {
+    String? agentId,
+  }) => _readStatus('setOwner', {
+    ..._sessionArguments(sessionId, agentId),
+    'owner': owner.name,
+  });
+
+  Future<Uint8List?> capture(
+    String sessionId, {
+    String? agentId,
+    int? controlEpoch,
+  }) => channel.invokeMethod<Uint8List>(
+    'capture',
+    _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+  );
+
+  Future<void> tap(
+    String sessionId, {
+    required double x,
+    required double y,
+    String? agentId,
+    int? controlEpoch,
+  }) => channel.invokeMethod<void>('tap', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'x': x,
+    'y': y,
+  });
+
+  Future<void> swipe(
+    String sessionId, {
+    required double x,
+    required double y,
+    required double toX,
+    required double toY,
+    String? agentId,
+    int? controlEpoch,
+  }) => channel.invokeMethod<void>('swipe', {
+    ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+    'x': x,
+    'y': y,
+    'toX': toX,
+    'toY': toY,
+  });
+
+  Future<void> pressBack(
+    String sessionId, {
+    String? agentId,
+    int? controlEpoch,
+  }) => channel.invokeMethod<void>(
+    'pressBack',
+    _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+  );
+
+  Future<void> stop(String sessionId) =>
+      channel.invokeMethod<void>('stop', _sessionArguments(sessionId, null));
+
+  Future<OxPhoneDisplayStatus> _readStatus(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    final value = await channel.invokeMethod<Object?>(method, arguments);
+    return OxPhoneDisplayStatus._fromPlatform(value);
+  }
+
+  Map<String, Object?> _sessionArguments(
+    String sessionId,
+    String? agentId, {
+    int? controlEpoch,
+  }) => {
+    'sessionId': sessionId,
+    'agentId': ?agentId,
+    'controlEpoch': ?controlEpoch,
+  };
+}

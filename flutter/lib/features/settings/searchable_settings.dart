@@ -19,6 +19,7 @@ enum OxSearchSetting {
   terminal('终端设置', '工作空间与数据', OxSubRouteId.terminalSettings, 'terminal Ubuntu 容器 键盘 IME'),
   automation('自动化规则', '工作空间与数据', OxSubRouteId.automationRules, 'workflow 工作流 定时任务'),
   permissions('权限与系统通道', '工作空间与数据', OxSubRouteId.permissions, 'permission Shizuku 无线调试'),
+  phoneDisplay('手机副屏', '工作空间与数据', OxSubRouteId.phoneDisplay, '虚拟屏 后台屏 独立屏 手机操控 Shizuku display'),
   data('数据、备份与隐私', '工作空间与数据', OxSubRouteId.dataSecurityHub, '数据安全 privacy'),
   backup('备份与导入导出', '数据、备份与隐私', OxSubRouteId.backup, 'backup 恢复 oxbak 迁移'),
   credentials('凭据保险箱', '数据、备份与隐私', OxSubRouteId.credentials, 'credentials 凭证 密钥'),
@@ -37,7 +38,7 @@ enum OxSearchSetting {
   final String aliases;
 
   double score(String term) {
-    if (this == systemAssistant && !OxSystemAssistant.isAndroid) return 0;
+    if ((this == systemAssistant || this == phoneDisplay) && !OxSystemAssistant.isAndroid) return 0;
     final name = title.toLowerCase();
     if (name == term) return 1;
     if (name.contains(term)) return 0.91;

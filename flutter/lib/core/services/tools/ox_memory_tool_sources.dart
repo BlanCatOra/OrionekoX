@@ -35,5 +35,3 @@ class OxMemoryToolSources {
     return null;
   }
 }
-
-typedef OxLocalToolOutput = ({String text, OxMemoryToolSources? memorySources});

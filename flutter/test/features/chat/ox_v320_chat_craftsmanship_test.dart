@@ -195,13 +195,14 @@ void main() {
       );
 
       expect(find.text('检索记忆'), findsOneWidget);
-      expect(find.text('memory_search'), findsOneWidget);
+      expect(find.text('memory_search'), findsNothing);
       expect(find.text('已完成'), findsOneWidget);
       expect(find.text('28ms'), findsOneWidget);
       expect(find.text('终端 ↗'), findsNothing);
 
       await tester.tap(find.text('检索记忆'));
       await tester.pumpAndSettle();
+      expect(find.text('memory_search'), findsOneWidget);
       expect(find.text('输入参数'), findsOneWidget);
       expect(find.text('执行结果'), findsOneWidget);
 
