@@ -11,7 +11,18 @@ typedef _ReadWatch = Future<void> Function({
   required void Function(OxWatchEvent) onEvent,
 });
 
-/// 独立的只读投影，退出视图时连同正文和游标一并释放。
+enum OxRemoteWatchState {
+  connecting,
+  watching,
+  reconnecting,
+  waitingToRetry,
+  completed,
+  sourceFailed,
+  unavailable,
+  closed,
+}
+
+/// 按观看游标接收本轮正文。关闭连接后，已收到的正文可读至视图释放。
 class OxRemoteWatchReader extends ChangeNotifier {
   OxRemoteWatchReader(
     OxHarnessService service,
@@ -34,76 +45,92 @@ class OxRemoteWatchReader extends ChangeNotifier {
   final activities = <String>[];
   int lastSeen = 0;
   int _attempts = 0;
-  bool _closed = false;
-  bool finished = false;
-  bool completed = false;
-  bool canRetry = false;
-  String status = '正在连接主机';
-  String get answer => _answer.toString();
-  bool get hasThinking => _thinking.isNotEmpty;
-  String get thinking => _thinking.toString();
+  OxRemoteWatchState _state = OxRemoteWatchState.connecting;
+  String _unavailableMessage = '';
   OxHarnessCall? _call;
   Timer? _retry;
 
+  OxRemoteWatchState get state => _state;
+  bool get finished => switch (_state) {
+    OxRemoteWatchState.completed ||
+    OxRemoteWatchState.sourceFailed ||
+    OxRemoteWatchState.unavailable ||
+    OxRemoteWatchState.closed => true,
+    _ => false,
+  };
+  bool get completed => _state == OxRemoteWatchState.completed;
+  bool get canRetry => _state == OxRemoteWatchState.waitingToRetry;
+  String get status => switch (_state) {
+    OxRemoteWatchState.connecting => lastSeen == 0 ? '正在连接主机' : '正在续看',
+    OxRemoteWatchState.watching => '正在观看',
+    OxRemoteWatchState.reconnecting => '连接中断，正在重连',
+    OxRemoteWatchState.waitingToRetry => '仍未连接到主机',
+    OxRemoteWatchState.completed => '回复已结束',
+    OxRemoteWatchState.sourceFailed => '源端回复失败',
+    OxRemoteWatchState.unavailable => _unavailableMessage,
+    OxRemoteWatchState.closed => '观看已结束',
+  };
+  String get answer => _answer.toString();
+  bool get hasThinking => _thinking.isNotEmpty;
+  String get thinking => _thinking.toString();
+
   void start() {
-    if (_closed || finished || _call != null || _retry != null) return;
-    canRetry = false;
+    if (finished || _call != null || _retry != null) return;
     _attempts = 0;
     unawaited(_connect());
   }
 
   Future<void> _connect() async {
-    if (_closed) return;
+    if (finished) return;
     final call = OxHarnessCall();
     _call = call;
-    status = lastSeen == 0 ? '正在连接主机' : '正在续看';
+    _state = OxRemoteWatchState.connecting;
+    bool reading() => identical(_call, call) && !finished;
     notifyListeners();
     try {
       await _read(
         after: lastSeen,
         call: call,
         onConnected: () {
-          if (_closed) return;
-          status = '正在观看';
+          if (!reading()) return;
+          _state = OxRemoteWatchState.watching;
           notifyListeners();
         },
-        onEvent: _receive,
+        onEvent: (event) {
+          if (reading()) _receive(event);
+        },
       );
     } on OxWatchException catch (error) {
-      if (!_closed) {
-        finished = true;
-        status = error.message;
+      if (reading()) {
+        _state = OxRemoteWatchState.unavailable;
+        _unavailableMessage = error.message;
       }
     } on OxHarnessCancelledException {
       return;
     } on Exception catch (error) {
-      if (_closed) return;
+      if (!reading()) return;
       if (error is IOException || error is TimeoutException) {
         if (_attempts < 5) {
-          status = '连接中断，正在重连';
+          _state = OxRemoteWatchState.reconnecting;
           final pause = retryDelay * (1 << _attempts++);
           _retry = Timer(pause, () {
             _retry = null;
             unawaited(_connect());
           });
         } else {
-          status = '仍未连接到主机';
-          canRetry = true;
+          _state = OxRemoteWatchState.waitingToRetry;
         }
       } else {
-        status = '无法读取此主机的观看流。';
-        finished = true;
+        _state = OxRemoteWatchState.unavailable;
+        _unavailableMessage = '无法读取此主机的观看流。';
       }
     } finally {
       if (identical(_call, call)) _call = null;
-      if (!_closed) notifyListeners();
+      if (_state != OxRemoteWatchState.closed) notifyListeners();
     }
   }
 
   void _receive(OxWatchEvent event) {
-    if (_closed) return;
-    final replacing =
-        event.kind == OxWatchEventKind.done && event.text.isNotEmpty;
     lastSeen = event.seq;
     _attempts = 0;
     final name = event.name.isEmpty ? '工具' : event.name;
@@ -121,16 +148,13 @@ class OxRemoteWatchReader extends ChangeNotifier {
       case OxWatchEventKind.permissionResolved:
         activities.add('审批已结束');
       case OxWatchEventKind.done:
-        if (replacing) {
+        if (event.text.isNotEmpty) {
           _answer.clear();
           _answer.write(event.text);
         }
-        finished = true;
-        completed = true;
-        status = '回复已结束';
+        _state = OxRemoteWatchState.completed;
       case OxWatchEventKind.error:
-        finished = true;
-        status = '源端回复失败';
+        _state = OxRemoteWatchState.sourceFailed;
       case OxWatchEventKind.update:
         return;
     }
@@ -138,10 +162,11 @@ class OxRemoteWatchReader extends ChangeNotifier {
   }
 
   void close() {
-    if (_closed) return;
-    _closed = true;
+    if (_state == OxRemoteWatchState.closed) return;
+    _state = OxRemoteWatchState.closed;
     _retry?.cancel();
     _call?.detach();
+    notifyListeners();
   }
 
   @override

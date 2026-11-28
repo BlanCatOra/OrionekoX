@@ -1,0 +1,338 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
+
+class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+final _latest = find
+    .byKey(const ValueKey('chat_scroll_to_latest_fab'))
+    .hitTestable();
+final _messageList = find.byWidgetPredicate(
+  (widget) => widget is ListView || widget is CustomScrollView,
+);
+final _replySlot = find.byKey(const ValueKey('reply-slot'));
+
+ScrollPosition _listPosition(WidgetTester tester) => tester
+    .state<ScrollableState>(
+      find
+          .descendant(of: _messageList, matching: find.byType(Scrollable))
+          .first,
+    )
+    .position;
+
+Future<void> _wheel(WidgetTester tester, double delta) =>
+    tester.sendEventToBinding(
+      PointerScrollEvent(
+        kind: PointerDeviceKind.mouse,
+        position: tester.getCenter(_messageList),
+        scrollDelta: Offset(0, delta),
+      ),
+    );
+
+Future<void> _mountChat(
+  WidgetTester tester,
+  OxAppProviders providers,
+  OxChatRuntimeController runtime, {
+  bool reduceMotion = false,
+}) => tester.pumpWidget(
+  MaterialApp(
+    home: OxMotionScope(
+      config: OxMotionConfig(reduceMotion: reduceMotion),
+      child: OxThemeHost(
+        controller: providers.themeController,
+        child: ChatWorkbenchPage(providers: providers, runtime: runtime),
+      ),
+    ),
+  ),
+);
+
+OxChatMessage _streamReply(OxChatRuntimeController runtime) {
+  runtime.messages.addAll([
+    for (var i = 0; i < 24; i++)
+      OxChatMessage(id: 'history-$i', isUser: true, text: '记录 $i'),
+  ]);
+  final reply = OxChatMessage(
+    id: 'reply',
+    isUser: false,
+    text: '开头',
+    turnId: 'history-23',
+    deliveryState: 'streaming',
+  );
+  runtime.messages.add(reply);
+  runtime.phase = OxStreamPhase.streaming;
+  runtime.streamingSessionId = runtime.activeSessionId;
+  return reply;
+}
+
+void _appendReply(
+  OxChatRuntimeController runtime,
+  OxChatMessage reply,
+  int lines,
+) {
+  reply.text += List.generate(lines, (index) => '\n\n回复段落 $index').join();
+  runtime.notifyListeners();
+}
+
+Future<void> _pumpStream(WidgetTester tester) async {
+  await tester.pump();
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+void main() {
+  _HttpBinding();
+  late OxAppProviders providers;
+  late OxChatRuntimeController runtime;
+
+  setUp(() {
+    providers = OxAppProviders();
+    runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    addTearDown(providers.dispose);
+  });
+
+  testWidgets('滚轮上移少量后保留阅读位置，滚到末尾后继续跟随', (tester) async {
+    final reply = _streamReply(runtime);
+    await _mountChat(tester, providers, runtime);
+    await _pumpStream(tester);
+    final position = _listPosition(tester);
+    expect(position.extentAfter, closeTo(0, 0.5));
+
+    await _wheel(tester, -45);
+    await _pumpStream(tester);
+    final readingOffset = position.pixels;
+    expect(position.extentAfter, closeTo(45, 0.5));
+    expect(_latest, findsOneWidget);
+    _appendReply(runtime, reply, 14);
+    await _pumpStream(tester);
+    expect(position.pixels, closeTo(readingOffset, 0.5));
+    expect(position.extentAfter, greaterThan(140));
+
+    await _wheel(tester, 4000);
+    await _pumpStream(tester);
+    expect(position.extentAfter, closeTo(0, 0.5));
+    expect(_latest, findsNothing);
+    _appendReply(runtime, reply, 6);
+    await _pumpStream(tester);
+    expect(position.extentAfter, closeTo(0, 0.5));
+  });
+
+  testWidgets('上移可打断回到底部，主动回到最新时跟上动画中的正文增长', (tester) async {
+    final reply = _streamReply(runtime);
+    await _mountChat(tester, providers, runtime);
+    await _pumpStream(tester);
+    final position = _listPosition(tester);
+
+    await tester.timedDrag(
+      _messageList,
+      const Offset(0, 65),
+      const Duration(milliseconds: 500),
+    );
+    await _pumpStream(tester);
+    expect(position.extentAfter, inExclusiveRange(0, 140));
+    final readingOffset = position.pixels;
+    _appendReply(runtime, reply, 18);
+    await _pumpStream(tester);
+    expect(position.pixels, closeTo(readingOffset, 0.5));
+
+    await tester.tap(_latest);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    expect(position.pixels, greaterThan(readingOffset));
+    expect(position.extentAfter, greaterThan(0.5));
+    await tester.timedDrag(
+      _messageList,
+      const Offset(0, 55),
+      const Duration(milliseconds: 400),
+    );
+    await _pumpStream(tester);
+    expect(_latest, findsOneWidget);
+    final interruptedOffset = position.pixels;
+    _appendReply(runtime, reply, 9);
+    await _pumpStream(tester);
+    expect(position.pixels, closeTo(interruptedOffset, 0.5));
+
+    await tester.tap(_latest);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    final targetBeforeGrowth = position.maxScrollExtent;
+    _appendReply(runtime, reply, 28);
+    await _pumpStream(tester);
+    expect(position.maxScrollExtent, greaterThan(targetBeforeGrowth + 300));
+    expect(position.extentAfter, closeTo(0, 0.5));
+    expect(_latest, findsNothing);
+  });
+
+  testWidgets('搜索命中末尾短消息后保留位置，减弱动态时立即回到最新', (tester) async {
+    final reply = _streamReply(runtime);
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+    await tester.pumpAndSettle();
+    runtime.revealMessage(reply.id);
+    await tester.pumpAndSettle();
+    final position = _listPosition(tester);
+    expect(position.pixels, closeTo(0, 0.5));
+    expect(position.extentAfter, lessThan(140));
+    expect(_latest, findsOneWidget);
+
+    _appendReply(runtime, reply, 32);
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(0, 0.5));
+    expect(position.extentAfter, greaterThan(140));
+    await tester.tap(_latest);
+    expect(position.extentAfter, closeTo(0, 0.5));
+    await tester.pumpAndSettle();
+    expect(_latest, findsNothing);
+  });
+
+  for (final stopped in [false, true]) {
+    testWidgets(stopped ? '无正文停止后从原提问重新生成' : '无正文失败后按原轮次重新发送', (tester) async {
+      const prompt = '列出上午的安排';
+      const body = '已列出安排';
+      final prompts = <String>[];
+      final server = (await tester.runAsync(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          final payload =
+              jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+          prompts.add((payload['messages'] as List).last['content'] as String);
+          final fail = !stopped && prompts.length == 1;
+          final frame = {
+            'choices': [
+              {
+                'delta': {if (!fail) 'content': body},
+                'finish_reason': fail ? 'content_filter' : 'stop',
+              },
+            ],
+          };
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+          request.response.write(
+            'data: ${jsonEncode(frame)}\n\ndata: [DONE]\n\n',
+          );
+          await request.response.close();
+        });
+        return server;
+      }))!;
+      addTearDown(() => server.close(force: true));
+      providers.upsertProvider(
+        OxProviderConfig(
+          id: 'planner',
+          name: '模型服务',
+          endpoint: 'http://127.0.0.1:${server.port}/v1',
+          models: const ['planner-model'],
+          selectedModel: 'planner-model',
+        ),
+      );
+      providers.upsertAgent(
+        OxAgentSummary(id: 'planner', name: '计划', providerId: 'planner'),
+      );
+      runtime.createSession('上午', agentId: 'planner');
+      final session = runtime.activeSessionId;
+      if (stopped) {
+        runtime.messages.addAll([
+          OxChatMessage(id: 'question', isUser: true, text: prompt),
+          OxChatMessage(
+            id: 'reply',
+            isUser: false,
+            text: '',
+            turnId: 'question',
+            deliveryState: 'streaming',
+          ),
+        ]);
+        runtime.phase = OxStreamPhase.streaming;
+        runtime.streamingSessionId = session;
+        await _mountChat(tester, providers, runtime, reduceMotion: true);
+        await tester.pump();
+        expect(find.text('等待回复'), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('停止生成'));
+      } else {
+        await tester.runAsync(
+          () => runtime.sendMessageWithActiveConfig(prompt),
+        );
+        await _mountChat(tester, providers, runtime, reduceMotion: true);
+      }
+      await tester.pumpAndSettle();
+      final originalReply = runtime.messages.last;
+      expect(originalReply.text, isEmpty);
+      expect(
+        find.descendant(
+          of: _replySlot,
+          matching: find.text(stopped ? '已停止生成' : '服务端已停止回复'),
+        ),
+        findsOneWidget,
+      );
+      final recovery = find.descendant(
+        of: _replySlot,
+        matching: find.widgetWithText(OxButton, stopped ? '重新生成' : '重新发送'),
+      );
+      expect(recovery.hitTestable(), findsOneWidget);
+
+      await tester.runAsync(() async {
+        final done = Completer<void>();
+        void check() {
+          if (!done.isCompleted &&
+              runtime.messages.lastOrNull?.text == body &&
+              runtime.messages.last.deliveryState == 'sent') {
+            done.complete();
+          }
+        }
+
+        runtime.addListener(check);
+        try {
+          await tester.tap(recovery);
+          await done.future.timeout(const Duration(seconds: 4));
+        } finally {
+          runtime.removeListener(check);
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(prompts, stopped ? [prompt] : [prompt, prompt]);
+      expect(runtime.activeSessionId, stopped ? isNot(session) : session);
+      expect(runtime.messagesOf(session), contains(originalReply));
+      expect(originalReply.deliveryState, stopped ? 'interrupted' : 'failed');
+      expect(
+        runtime.messages.where((row) => row.isUser).map((row) => row.text),
+        [prompt],
+      );
+    });
+  }
+
+  testWidgets('正文已部分收到时保留内容并显示失败状态和操作', (tester) async {
+    runtime.messages.addAll([
+      OxChatMessage(id: 'question', isUser: true, text: '列出要点'),
+      OxChatMessage(
+        id: 'reply',
+        turnId: 'question',
+        isUser: false,
+        text: '已收到的段落',
+        deliveryState: 'failed',
+      ),
+    ]);
+    await _mountChat(tester, providers, runtime, reduceMotion: true);
+    await tester.pumpAndSettle();
+    expect(find.text('已收到的段落'), findsOneWidget);
+    expect(find.text('回复失败'), findsOneWidget);
+    expect(find.text('重生成'), findsOneWidget);
+    expect(find.text('引用'), findsOneWidget);
+  });
+}

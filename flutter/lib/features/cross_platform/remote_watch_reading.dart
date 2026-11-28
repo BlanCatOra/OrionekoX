@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 import 'remote_watch_reader.dart';
@@ -29,6 +30,19 @@ class OxRemoteWatchReading extends StatefulWidget {
 class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
   _Detail? _expanded;
   bool _exporting = false;
+
+  Future<void> _openMarkdownPreview(OxRemoteWatchReader reader) async {
+    final source = _WatchMarkdownSource(reader);
+    try {
+      await showOxLiveMarkdown(
+        context,
+        listenable: source,
+        readSnapshot: source.readSnapshot,
+      );
+    } finally {
+      source.dispose();
+    }
+  }
 
   Future<void> _export() async {
     final reader = widget.reader;
@@ -119,6 +133,15 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
               spacing: t.spacing.sm,
               runSpacing: t.spacing.xs,
               children: [
+                if (answer.isNotEmpty &&
+                    reader.state != OxRemoteWatchState.closed)
+                  OxButton(
+                    label: 'Markdown 预览',
+                    icon: Icons.article_outlined,
+                    size: OxButtonSize.compact,
+                    tone: OxButtonTone.ghost,
+                    onPressed: () => _openMarkdownPreview(reader),
+                  ),
                 if (reader.completed && answer.isNotEmpty && OxWorkspaceDocuments.supported)
                   OxButton(
                     label: '导出正文',
@@ -197,6 +220,54 @@ class _OxRemoteWatchReadingState extends State<OxRemoteWatchReading> {
         ),
       ),
     );
+  }
+}
+
+class _WatchMarkdownSource extends ChangeNotifier {
+  _WatchMarkdownSource(OxRemoteWatchReader reader) : _reader = reader {
+    reader.addListener(_refresh);
+  }
+
+  OxRemoteWatchReader? _reader;
+  late OxLiveMarkdownSnapshot _lastSnapshot;
+
+  OxLiveMarkdownSnapshot readSnapshot() {
+    final reader = _reader;
+    if (reader == null) return _lastSnapshot;
+    final state = reader.state;
+    return OxLiveMarkdownSnapshot(
+      text: reader.answer,
+      status: switch (state) {
+        OxRemoteWatchState.watching => OxLiveMarkdownStatus.generating,
+        OxRemoteWatchState.completed => OxLiveMarkdownStatus.done,
+        OxRemoteWatchState.sourceFailed => OxLiveMarkdownStatus.failed,
+        _ => OxLiveMarkdownStatus.interrupted,
+      },
+      statusLabel: switch (state) {
+        OxRemoteWatchState.watching || OxRemoteWatchState.completed => null,
+        _ => reader.status,
+      },
+    );
+  }
+
+  void _refresh() {
+    if (_reader?.state == OxRemoteWatchState.closed) _detach();
+    notifyListeners();
+  }
+
+  void _detach() {
+    final reader = _reader;
+    if (reader == null) return;
+    // 预览退场前可能仍需读取正文。
+    _lastSnapshot = readSnapshot();
+    _reader = null;
+    reader.removeListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _detach();
+    super.dispose();
   }
 }
 

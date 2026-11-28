@@ -159,7 +159,10 @@ final ready = true;''';
     expect(find.textContaining('补充记录', findRichText: true), findsOneWidget);
     expect(scroll.offset, closeTo(100, 0.5));
 
-    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.tap(find.bySemanticsLabel('回到最新'));
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, lessThanOrEqualTo(0.5));
+    expect(find.bySemanticsLabel('回到最新'), findsNothing);
     final previousEnd = scroll.position.maxScrollExtent;
     paragraphs.add('最后一条记录');
     source.value = snapshot(OxLiveMarkdownStatus.done);
@@ -168,6 +171,89 @@ final ready = true;''';
     expect(scroll.position.maxScrollExtent, greaterThan(previousEnd));
     expect(scroll.position.extentAfter, lessThanOrEqualTo(0.5));
     expect(find.text('生成完成'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('窄屏放大字号下切换原文，流式更新不夺走阅读位置', (tester) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final original = List.generate(30, (i) => '## 第 ${i + 1} 节\n\n**记录**');
+    final source = _PreviewSource(
+      OxLiveMarkdownSnapshot(
+        text: original.join('\n\n'),
+        status: OxLiveMarkdownStatus.generating,
+      ),
+    );
+    addTearDown(source.dispose);
+    await _openPreview(tester, source, () => source.value);
+
+    final scroll = tester
+        .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+        .controller!;
+    scroll.jumpTo(180);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看 Markdown 原文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OxEditorialMarkdown), findsNothing);
+    expect(find.text(source.value!.text), findsOneWidget);
+
+    scroll.jumpTo(90);
+    source.value = OxLiveMarkdownSnapshot(
+      text: '${source.value!.text}\n\n- 新增内容',
+      status: OxLiveMarkdownStatus.generating,
+      statusLabel: '连接中断，正在重连',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('连接中断，正在重连'), findsOneWidget);
+    expect(find.text(source.value!.text), findsOneWidget);
+    expect(scroll.offset, closeTo(90, 0.5));
+    await tester.tap(find.bySemanticsLabel('查看排版预览'));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, closeTo(180, 0.5));
+    expect(find.textContaining('新增内容', findRichText: true), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('回到最新'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看 Markdown 原文'));
+    await tester.pumpAndSettle();
+    expect(scroll.position.extentAfter, lessThanOrEqualTo(0.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('一帧内聚合增量并保留真实终态', (tester) async {
+    final source = _PreviewSource(
+      const OxLiveMarkdownSnapshot(
+        text: '# 初稿',
+        status: OxLiveMarkdownStatus.generating,
+      ),
+    );
+    addTearDown(source.dispose);
+    var reads = 0;
+    await _openPreview(tester, source, () {
+      reads++;
+      return source.value;
+    });
+    final initialReads = reads;
+    for (var i = 0; i < 20; i++) {
+      source.value = OxLiveMarkdownSnapshot(
+        text: '# 初稿\n\n进度 $i',
+        status: OxLiveMarkdownStatus.generating,
+      );
+      await Future<void>.value();
+    }
+    source.value = const OxLiveMarkdownSnapshot(
+      text: '# 定稿\n\n交付完成。',
+      status: OxLiveMarkdownStatus.done,
+    );
+    expect(reads, initialReads);
+    await tester.pump();
+    expect(reads, initialReads + 1);
+    expect(find.text('生成完成'), findsOneWidget);
+    expect(find.text('交付完成。', findRichText: true), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

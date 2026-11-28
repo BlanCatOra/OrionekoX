@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, Uint8List;
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
@@ -94,7 +95,10 @@ class _ChatRowKey extends ValueKey<int> {
   const _ChatRowKey(super.value);
 }
 
+enum _ChatScrollMode { following, reading, returning }
+
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
+  static const _latestTolerance = 0.5;
   late final OxChatRuntimeController _runtime;
   late final bool _ownsRuntime;
   final ScrollController _scrollCtrl = ScrollController(keepScrollOffset: false);
@@ -112,10 +116,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   bool _replacingKeyboard = false;
   Timer? _keyboardHandoff;
   double _observedKeyboardInset = 0;
-  bool _scrolledAwayFromBottom = false;
-  bool _jumpFabExpanded = true;
-  double _lastScrollPixels = 0.0;
+  _ChatScrollMode _scrollMode = _ChatScrollMode.following;
   bool _scrollFollowScheduled = false;
+  int _scrollReturnEpoch = 0;
   String? _lastLiveSessionId;
   String _boundSessionId = '';
   String? _assistantInputSession;
@@ -130,8 +133,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     double alignment,
     double? viewportOffset,
     BuildContext? card,
+    bool wasFollowing,
   })? _toolCardOrigin;
   OxChatQuotePreview? get _pendingQuote => _runtime.currentQuote;
+  bool get _readingHistory => _scrollMode == _ChatScrollMode.reading;
 
   bool get _attachmentTrayOpen =>
       widget.attachmentTrayOpen?.value ?? _standaloneTrayOpen;
@@ -169,7 +174,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _inputCtrl = TextEditingController(text: _runtime.currentDraft);
     _runtime.addListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.addListener(_handleTrayChange);
-    _scrollCtrl.addListener(_handleScroll);
     _inputFocusNode.addListener(_handleFocusChange);
     if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
   }
@@ -205,11 +209,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (!position.hasContentDimensions) return null;
     final session = _runtime.activeSessionId;
     final pixels = position.pixels;
-    final atBottom = (position.maxScrollExtent - pixels).abs() < 1;
-    final row = atBottom ? null : _visibleReadingRow(position);
+    final wasFollowing = _scrollMode == _ChatScrollMode.following &&
+        position.extentAfter <= _latestTolerance;
+    final row = wasFollowing ? null : _visibleReadingRow(position);
     final previousAnchor = _searchAnchor;
     final highlighted = _runtime.highlightedMessageId;
-    final away = _scrolledAwayFromBottom;
     final input = _inputCtrl.value;
     return () {
       if (!mounted || _runtime.activeSessionId != session) return;
@@ -221,16 +225,22 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         _searchAnchor = restoreRow
             ? (session: session, message: row.id, index: row.index)
             : previousAnchor;
-        _scrolledAwayFromBottom = away;
+        _scrollMode = wasFollowing
+            ? _ChatScrollMode.following
+            : _ChatScrollMode.reading;
       });
       _runtime.highlightMessage(highlighted);
+      if (wasFollowing) {
+        _scheduleFollowLatest();
+        return;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _runtime.activeSessionId != session || !_scrollCtrl.hasClients) {
           return;
         }
         final current = _scrollCtrl.position;
         if (!current.hasContentDimensions) return;
-        final target = restoreRow ? -row.top : (atBottom ? current.maxScrollExtent : pixels);
+        final target = restoreRow ? -row.top : pixels;
         _scrollCtrl.jumpTo(target.clamp(current.minScrollExtent, current.maxScrollExtent));
       });
     };
@@ -253,11 +263,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       if (message != null && index >= 0) {
         setState(() {
           _searchAnchor = (session: sessionId, message: message, index: index);
-          _scrolledAwayFromBottom = true;
+          _scrollMode = _ChatScrollMode.reading;
           _initialMessageIds.addAll(_runtime.messages.map((row) => row.id));
-        });
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _handleScroll();
         });
         return;
       }
@@ -269,29 +276,30 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   void _scheduleFollowLatest() {
-    if (!mounted ||
-        _scrolledAwayFromBottom ||
-        widget.toolCardOriginMessageId != null ||
-        _scrollFollowScheduled) {
-      return;
-    }
+    if (!_canFollowLatest || _scrollFollowScheduled) return;
     _scrollFollowScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollFollowScheduled = false;
-      if (!mounted ||
+      if (!_canFollowLatest ||
           _runtime.activeSessionId != _boundSessionId ||
-          _scrolledAwayFromBottom ||
-          widget.toolCardOriginMessageId != null ||
           !_scrollCtrl.hasClients) {
         return;
       }
       final pos = _scrollCtrl.position;
-      if (pos.hasContentDimensions && pos.maxScrollExtent - pos.pixels > 2.0) {
+      if (pos.hasContentDimensions &&
+          !pos.isScrollingNotifier.value &&
+          pos.extentAfter > _latestTolerance) {
         _scrollCtrl.jumpTo(pos.maxScrollExtent);
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
+
+  bool get _canFollowLatest =>
+      mounted &&
+      widget.chatVisible &&
+      _scrollMode == _ChatScrollMode.following &&
+      widget.toolCardOriginMessageId == null;
 
   @override
   void didUpdateWidget(covariant ChatWorkbenchPage oldWidget) {
@@ -309,6 +317,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         (_) => _restoreToolCardOrigin(oldWidget.toolCardOriginMessageId!),
       );
     }
+    if (!oldWidget.chatVisible && widget.chatVisible) _scheduleFollowLatest();
     if (widget.focusInputEpoch != oldWidget.focusInputEpoch &&
         widget.focusInputEpoch > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -348,7 +357,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         alignment: alignment,
         viewportOffset: layoutOffset == null ? null : layoutOffset - pixels,
         card: card,
+        wasFollowing: _scrollMode == _ChatScrollMode.following,
       );
+      _setScrollMode(_ChatScrollMode.reading);
     }
     open(messageId, sessionId);
   }
@@ -374,7 +385,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             : origin.pixels)
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() > 0.5) position.jumpTo(target);
-    _handleScroll();
+    if (origin.wasFollowing && position.extentAfter <= _latestTolerance) {
+      _setScrollMode(_ChatScrollMode.following);
+      _scheduleFollowLatest();
+    }
   }
 
   void _cancelKeyboardHandoff() {
@@ -448,42 +462,66 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _pickImageAttachment() => _pickAttachment(imagesOnly: true);
 
-  void _handleScroll() {
-    if (!_scrollCtrl.hasClients) return;
-    final pos = _scrollCtrl.position;
-    final away = (pos.maxScrollExtent - pos.pixels) > 140;
-    final delta = pos.pixels - _lastScrollPixels;
-    _lastScrollPixels = pos.pixels;
-    var nextExpanded = _jumpFabExpanded;
-    if (!away) {
-      nextExpanded = true;
-    } else if (delta < -6) {
-      nextExpanded = false;
-    } else if (delta > 6) {
-      nextExpanded = true;
-    }
-    if ((away != _scrolledAwayFromBottom || nextExpanded != _jumpFabExpanded) &&
-        mounted) {
-      setState(() {
-        _scrolledAwayFromBottom = away;
-        _jumpFabExpanded = nextExpanded;
-      });
+  void _setScrollMode(_ChatScrollMode mode) {
+    if (_scrollMode != mode) setState(() => _scrollMode = mode);
+  }
+
+  void _handleScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return;
+    final direction = _scrollCtrl.positions.singleOrNull?.userScrollDirection;
+    if (direction == null) return;
+    if (notification is ScrollUpdateNotification &&
+        direction == ScrollDirection.forward &&
+        notification.metrics.extentAfter > _latestTolerance) {
+      _setScrollMode(_ChatScrollMode.reading);
+    } else if (notification is ScrollEndNotification &&
+        (direction != ScrollDirection.idle ||
+            notification.dragDetails != null)) {
+      if (direction == ScrollDirection.reverse &&
+          notification.metrics.extentAfter <= _latestTolerance) {
+        _setScrollMode(_ChatScrollMode.following);
+      }
+      _scheduleFollowLatest();
     }
   }
 
-  void _scrollToLatest() {
-    if (!_scrollCtrl.hasClients) return;
-    final motion = OxMotionScope.of(context);
-    final target = _scrollCtrl.position.maxScrollExtent;
-    if (!motion.physicsEnabled) {
-      _scrollCtrl.jumpTo(target);
+  Future<void> _scrollToLatest() async {
+    if (!_readingHistory || !_scrollCtrl.hasClients) return;
+    final position = _scrollCtrl.position;
+    if (!position.hasContentDimensions) return;
+    final duration = OxMotionScope.of(context).scale(
+      const Duration(milliseconds: 260),
+    );
+    final target = position.maxScrollExtent;
+    if (duration == Duration.zero || position.extentAfter <= _latestTolerance) {
+      _setScrollMode(_ChatScrollMode.following);
+      position.jumpTo(target);
+      _scheduleFollowLatest();
       return;
     }
-    _scrollCtrl.animateTo(
+
+    final session = _runtime.activeSessionId;
+    final epoch = ++_scrollReturnEpoch;
+    _setScrollMode(_ChatScrollMode.returning);
+    await position.animateTo(
       target,
-      duration: motion.scale(const Duration(milliseconds: 260)),
+      duration: duration,
       curve: Curves.easeOutCubic,
     );
+    if (!mounted ||
+        _scrollMode != _ChatScrollMode.returning ||
+        epoch != _scrollReturnEpoch ||
+        _runtime.activeSessionId != session) {
+      return;
+    }
+    // 动画完成后，下一帧使用新布局计算的末尾位置。
+    final arrived = identical(_scrollCtrl.positions.singleOrNull, position) &&
+        ((position.pixels - target).abs() <= _latestTolerance ||
+            position.extentAfter <= _latestTolerance);
+    _setScrollMode(
+      arrived ? _ChatScrollMode.following : _ChatScrollMode.reading,
+    );
+    _scheduleFollowLatest();
   }
 
   @override
@@ -491,7 +529,6 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     _cancelKeyboardHandoff();
     _runtime.removeListener(_onRuntimeTick);
     widget.attachmentTrayOpen?.removeListener(_handleTrayChange);
-    _scrollCtrl.removeListener(_handleScroll);
     _inputFocusNode.removeListener(_handleFocusChange);
     _runtime.flushDraftNow();
     if (_ownsRuntime) {
@@ -525,8 +562,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     if (_assistantInputSession != _boundSessionId) _assistantInputSession = null;
     _searchQuery = '';
     if (_searchAnchor?.session != _boundSessionId) _searchAnchor = null;
-    _scrolledAwayFromBottom = _searchAnchor != null;
-    _jumpFabExpanded = true;
+    _scrollMode = _searchAnchor == null
+        ? _ChatScrollMode.following
+        : _ChatScrollMode.reading;
     if (_runtime.messages.isNotEmpty) _scheduleFollowLatest();
     _initialMessageIds
       ..clear()
@@ -858,10 +896,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ],
                   Positioned.fill(
                     child: RepaintBoundary(
-                      child: NotificationListener<ScrollMetricsNotification>(
+                      child: NotificationListener<Notification>(
                         onNotification: (notification) {
-                          if (notification.depth == 0 && msgs.isNotEmpty) {
+                          if (msgs.isEmpty) return false;
+                          if (notification is ScrollMetricsNotification &&
+                              notification.depth == 0) {
                             _scheduleFollowLatest();
+                          } else if (notification is ScrollNotification) {
+                            _handleScroll(notification);
                           }
                           return false;
                         },
@@ -943,20 +985,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       right: 0,
                       bottom: composerReserve + 8,
                       child: Center(
-                        child: IgnorePointer(
-                          ignoring: !_scrolledAwayFromBottom,
-                          child: AnimatedOpacity(
-                            duration: OxMotionScope.of(context).microDuration,
-                            opacity: _scrolledAwayFromBottom ? 1.0 : 0.0,
-                            child: AnimatedScale(
+                        child: ExcludeSemantics(
+                          excluding: !_readingHistory,
+                          child: IgnorePointer(
+                            ignoring: !_readingHistory,
+                            child: AnimatedOpacity(
                               duration: OxMotionScope.of(context).microDuration,
-                              curve: OxMotionSpec.microCurve,
-                              scale: _scrolledAwayFromBottom ? 1.0 : 0.88,
+                              opacity: _readingHistory ? 1.0 : 0.0,
                               child: OxScrollCollapseFab(
                                 key: const ValueKey<String>(
                                   'chat_scroll_to_latest_fab',
                                 ),
-                                expanded: _jumpFabExpanded,
+                                expanded: true,
                                 height: 38,
                                 icon: Icon(
                                   Icons.arrow_downward_rounded,
@@ -1917,6 +1957,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             sessionId: _runtime.activeSessionId,
                           ));
                         },
+                        onRegenerate: _requestInFlight
+                            ? null
+                            : () => _openImageGenerationSheet(source: m),
                       ),
                     )
                   : m.awaitingSegmentCommit
@@ -2093,8 +2136,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 timestampLabel: showTimestamps && !showAvatars
                     ? m.timestampLabel
                     : '',
-                statusLabel: m.providerEndLabel ??
-                    (m.deliveryState == 'interrupted' ? '已停止生成' : null),
+                statusLabel: _replyEndLabel(m),
                 metaLabel: metaTokens.isNotEmpty ? metaTokens : null,
                 foregroundColor: c.contentSecondary,
                 successColor: c.statusSuccess,
@@ -2293,17 +2335,80 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         ),
       );
     }
-    final label = message.providerEndLabel ?? switch (message.deliveryState) {
-      'interrupted' => '已停止生成',
-      'failed' => '回复失败',
-      'sent'
-          when message.thinkingText.trim().isEmpty &&
-              message.toolChain.isEmpty =>
-        '未收到正文',
-      _ => null,
-    };
+    final label = _replyEndLabel(message) ??
+        (message.deliveryState == 'sent' &&
+                message.thinkingText.trim().isEmpty &&
+                message.toolChain.isEmpty
+            ? '未收到正文'
+            : null);
     if (label == null) return null;
-    return Text(label, key: ValueKey(label), style: t.typography.bodyMuted);
+    final status = Text(label, style: t.typography.bodyMuted);
+    final action = _emptyReplyRecovery(message);
+    return KeyedSubtree(
+      key: ValueKey(label),
+      child: action == null
+          ? status
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [status, const SizedBox(height: 4), action],
+            ),
+    );
+  }
+
+  String? _replyEndLabel(OxChatMessage message) =>
+      message.providerEndLabel ?? switch (message.deliveryState) {
+        'interrupted' => '已停止生成',
+        'failed' => '回复失败',
+        _ => null,
+      };
+
+  Widget? _emptyReplyRecovery(OxChatMessage message) {
+    if (_runtime.multiSelect ||
+        _requestInFlight ||
+        _runtime.isCompacting ||
+        !message.isModelHistory) {
+      return null;
+    }
+    final messages = _runtime.messages;
+    final replyIndex = messages.indexOf(message);
+    if (replyIndex <= 0) return null;
+    final questionIndex = messages.lastIndexWhere(
+      (row) => row.isUser && row.isModelHistory &&
+          (message.turnId.isEmpty || row.id == message.turnId),
+      replyIndex - 1,
+    );
+    if (questionIndex < 0) return null;
+    final question = messages[questionIndex];
+    if (question.inputSource == OxChatInputSource.desktopPet) return null;
+    final session = _runtime.activeSessionId;
+    final resend = identical(messages.lastOrNull, message) &&
+        identical(_runtime.retryableFailedMessage, question);
+    return OxButton(
+      label: resend ? '重新发送' : '重新生成',
+      icon: Icons.refresh_rounded,
+      tone: OxButtonTone.secondary,
+      size: OxButtonSize.compact,
+      onPressed: () async {
+        if (!mounted ||
+            _runtime.activeSessionId != session ||
+            !_runtime.messages.contains(message) ||
+            _requestInFlight) {
+          return;
+        }
+        if (resend &&
+            (!identical(_runtime.messages.lastOrNull, message) ||
+                !identical(_runtime.retryableFailedMessage, question))) {
+          return;
+        }
+        final accepted = resend
+            ? await _runtime.resendFailedMessage()
+            : await _runtime.regenerateMessage(message.id);
+        if (!accepted && mounted && _runtime.activeSessionId == session) {
+          final reason = _runtime.lastErrorMessage;
+          if (reason != null) OxToast.show(context, reason);
+        }
+      },
+    );
   }
 
   Widget _buildToolCallCard(
@@ -2388,7 +2493,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         : c.glassFallback.withAlpha(255);
     final capsuleBorder = _composerFocused
         ? c.brandPrimary.withValues(alpha: isLight ? 0.42 : 0.52)
-        : (_scrolledAwayFromBottom ? c.borderStrong : c.borderDefault);
+        : (_readingHistory ? c.borderStrong : c.borderDefault);
 
     final bool isMultiline = _inputCtrl.text.contains('\n') ||
         _inputCtrl.text.length > 36;
@@ -2597,7 +2702,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         boxShadow: [
           BoxShadow(
             color: c.shadowColor.withValues(
-              alpha: _scrolledAwayFromBottom ? 0.20 : 0.14,
+              alpha: _readingHistory ? 0.20 : 0.14,
             ),
             blurRadius: 24,
             offset: const Offset(0, 7),
@@ -2923,8 +3028,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     );
   }
 
-  Future<void> _openImageGenerationSheet() async {
+  Future<void> _openImageGenerationSheet({OxChatMessage? source}) async {
     final session = _runtime.activeSession;
+    if (source != null && !_runtime.messages.contains(source)) return;
     if (session.usesDesktopSettings) {
       OxToast.show(context, '请在本机会话中生成图片');
       return;
@@ -2936,9 +3042,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final revision = _runtime.sessionSelectionRevision;
     final agent = session.agentId;
     final providers = _runtime.imageGenerationProvidersFor(session.id);
-    final previousRequest = _runtime.messages.reversed
-        .where((row) => row.isImageGenerationReply).firstOrNull
-        ?.imageGenerationRequest;
+    final originalRequest = source?.imageGenerationRequest;
+    final previousRequest = originalRequest ??
+        _runtime.messages.reversed
+            .where((row) => row.isImageGenerationReply)
+            .firstOrNull
+            ?.imageGenerationRequest;
     setState(() => _attachmentTrayOpen = false);
     _inputFocusNode.unfocus();
 
@@ -2967,6 +3076,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           : OxImageGenerationComposer(
               providers: providers,
               initialRequest: previousRequest,
+              initialPrompt: originalRequest?.prompt,
               onGenerate: (request) async {
                 if (!mounted || revision != _runtime.sessionSelectionRevision ||
                     _runtime.activeSessionId != session.id ||

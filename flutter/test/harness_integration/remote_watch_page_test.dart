@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,9 +10,11 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
-import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_reader.dart';
 import 'package:orionekox/features/cross_platform/remote_watch_reading.dart';
+import 'package:orionekox/features/cross_platform/remote_watch_sheet.dart';
+import 'package:ox_chat/ox_chat.dart';
 
 void main() {
   testWidgets('接收端明确选择本机远端 Agent，变更连接后重选，打开界面不读取剪贴板', (tester) async {
@@ -208,6 +211,210 @@ void main() {
     expect(controller.selection, const TextSelection.collapsed(offset: 4));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('窄屏观看码预览续看长回复，保留原文位置和选区并复制最终原文', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 620);
+    addTearDown(tester.view.reset);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final service = _WatchService();
+    await _openWatch(tester, service);
+    final first = service.attempts.single;
+    first.onConnected();
+    final initial = '# 观察记录\r\n\r\n${'长段落内容\r\n\r\n' * 80}';
+    first.onEvent(OxWatchEvent(1, OxWatchEventKind.text, text: initial));
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final raw = field.controller!;
+    final rawScroll = field.scrollController!;
+    const selection = TextSelection(baseOffset: 2, extentOffset: 6);
+    raw.selection = selection;
+    rawScroll.jumpTo(80);
+
+    final preview = find.widgetWithText(OxButton, 'Markdown 预览');
+    final renderer = find.byType(OxEditorialMarkdown);
+    final closePreview = find.bySemanticsLabel('关闭面板').hitTestable();
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(find.text('生成中'), findsOneWidget);
+    expect(find.text('观察记录', findRichText: true), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).streaming, isTrue);
+
+    first.end.completeError(const HttpException('连接中断'));
+    await tester.pumpAndSettle();
+    expect(find.text('连接中断，正在重连'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).text, initial);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).streaming, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    final resumed = service.attempts.last;
+    expect(resumed.after, 1);
+    expect(find.text('正在续看'), findsOneWidget);
+    resumed.onConnected();
+    const delta = '> 新增记录\r\n';
+    resumed.onEvent(const OxWatchEvent(2, OxWatchEventKind.text, text: delta));
+    await tester.pumpAndSettle();
+    expect(find.text('生成中'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).text, initial + delta);
+
+    await tester.tap(closePreview);
+    await tester.pumpAndSettle();
+    expect(resumed.call.isCancelled, isFalse);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller,
+      same(raw),
+    );
+    expect(raw.text, initial + delta);
+    expect(raw.selection, selection);
+    expect(rawScroll.offset, 80);
+
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    const finalAnswer = '# 最终记录\r\n\r\n- **茶与咖啡** 🍵\r\n';
+    resumed.onEvent(
+      const OxWatchEvent(3, OxWatchEventKind.done, text: finalAnswer),
+    );
+    resumed.end.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('生成完成'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).streaming, isFalse);
+    await tester.tap(find.bySemanticsLabel('复制 Markdown 原文'));
+    await tester.pump();
+    expect(copied, finalAnswer);
+
+    await tester.tap(closePreview);
+    await tester.pumpAndSettle();
+    expect(raw.text, finalAnswer);
+    expect(find.text('主机 · 回复已结束'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('观看期间解绑连接时，打开的预览保留最后收到的正文', (tester) async {
+    final service = _WatchService();
+    final providers = await _openWatch(tester, service);
+    final attempt = service.attempts.single;
+    attempt.onConnected();
+    const received = '## 已收到的正文\n\n- 第一项';
+    attempt.onEvent(
+      const OxWatchEvent(1, OxWatchEventKind.text, text: received),
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(OxButton, 'Markdown 预览'));
+    await tester.pumpAndSettle();
+    final renderer = find.byType(OxEditorialMarkdown);
+    expect(find.text('生成中'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).streaming, isTrue);
+
+    const delta = '\n- 第二项';
+    attempt.onEvent(const OxWatchEvent(2, OxWatchEventKind.text, text: delta));
+    providers.upsertAgent(_watchAgent.copyWith(harnessToken: 'replacement'));
+    attempt.onEvent(
+      const OxWatchEvent(3, OxWatchEventKind.text, text: '晚到的正文'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('观看已结束'), findsOneWidget);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).text, received + delta);
+    expect(tester.widget<OxEditorialMarkdown>(renderer).streaming, isFalse);
+    expect(attempt.call.isCancelled, isTrue);
+    expect(attempt.call.shouldStopRemote, isFalse);
+
+    await tester.tap(find.bySemanticsLabel('关闭面板').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('连接已更改，请重新选择远端 Agent。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+const _watchAgent = OxAgentSummary(
+  id: 'selected',
+  name: '主机',
+  harness: 'codex',
+  harnessEndpoint: 'http://localhost:4321',
+  harnessToken: 'test-watch',
+);
+
+Future<OxAppProviders> _openWatch(
+  WidgetTester tester,
+  _WatchService service,
+) async {
+  final providers = OxAppProviders(harnessService: service);
+  addTearDown(providers.dispose);
+  providers.upsertAgent(_watchAgent);
+  await tester.pumpWidget(
+    OxThemeScope(
+      tokens: OxThemes.paperInk,
+      child: OxMotionScope(
+        config: const OxMotionConfig(reduceMotion: true),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => OxButton(
+                label: '打开观看',
+                onPressed: () => OxRemoteWatchSheet.show(context, providers),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('打开观看'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(_watchAgent.name));
+  await tester.enterText(find.byType(EditableText), 'ABCDEFGH2345');
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('开始观看'));
+  await tester.pumpAndSettle();
+  return providers;
+}
+
+class _WatchAttempt {
+  _WatchAttempt(this.after, this.call, this.onConnected, this.onEvent);
+
+  final int after;
+  final OxHarnessCall call;
+  final VoidCallback onConnected;
+  final void Function(OxWatchEvent) onEvent;
+  final end = Completer<void>();
+}
+
+class _WatchService extends OxHarnessService {
+  final attempts = <_WatchAttempt>[];
+
+  @override
+  Future<void> readWatch(
+    OxHarnessConnectionConfig config, {
+    required String code,
+    required int after,
+    required OxHarnessCall call,
+    required VoidCallback onConnected,
+    required void Function(OxWatchEvent) onEvent,
+  }) async {
+    expect(code, 'ABCDEFGH2345');
+    expect(config.normalizedEndpoint, _watchAgent.harnessEndpoint);
+    final attempt = _WatchAttempt(after, call, onConnected, onEvent);
+    attempts.add(attempt);
+    final token = call.attachCancelHook(() {
+      if (!attempt.end.isCompleted) {
+        attempt.end.completeError(OxHarnessCancelledException());
+      }
+    });
+    try {
+      await attempt.end.future;
+    } finally {
+      call.detachCancelHook(token);
+    }
+  }
 }
 
 class _ReadingFixture extends OxRemoteWatchReader {
@@ -224,6 +431,10 @@ class _ReadingFixture extends OxRemoteWatchReader {
   }
 
   String _reply = List.filled(120, '这是原来的回复段落。').join('\n');
+  @override
+  bool completed = false;
+  @override
+  bool canRetry = false;
   @override
   String get answer => _reply;
   @override

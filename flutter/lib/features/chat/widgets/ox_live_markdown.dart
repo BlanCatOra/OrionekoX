@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/widgets/ox_dialog.dart';
+import 'package:orionekox/core/widgets/ox_icon_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:ox_chat/ox_chat.dart';
 
@@ -14,11 +15,15 @@ class OxLiveMarkdownSnapshot {
   const OxLiveMarkdownSnapshot({
     required this.text,
     required this.status,
+    this.statusLabel,
     this.nextUpdateAt,
   });
 
   final String text;
   final OxLiveMarkdownStatus status;
+
+  /// 连接中断等由来源提供的实际状态。
+  final String? statusLabel;
 
   /// 下一段正文的显示时间，使用 Unix 毫秒时间戳。
   final int? nextUpdateAt;
@@ -87,14 +92,30 @@ class _OxLiveMarkdown extends StatefulWidget {
   State<_OxLiveMarkdown> createState() => _OxLiveMarkdownState();
 }
 
+enum _MarkdownView { preview, source }
+
 class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
+  static const _endTolerance = 2.0;
   final _scroll = ScrollController(keepScrollOffset: false);
+  final _selection = GlobalKey<SelectionAreaState>();
+  final _readingOffsets = <_MarkdownView, double>{};
   String _text = '';
   OxLiveMarkdownStatus? _status;
+  String? _statusLabel;
   int? _nextUpdateAt;
   Timer? _timer;
-  bool _refreshQueued = false;
+  int? _refreshFrame;
   bool _followQueued = false;
+  bool _scrollStateQueued = false;
+  bool _canJumpToLatest = false;
+  _MarkdownView _view = _MarkdownView.preview;
+  bool _hasSelection = false;
+  bool get _showSource => _view == _MarkdownView.source;
+
+  ScrollPosition? get _position =>
+      _scroll.hasClients && _scroll.position.hasContentDimensions
+      ? _scroll.position
+      : null;
 
   @override
   void initState() {
@@ -102,8 +123,10 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
     final snapshot = widget.readSnapshot();
     _text = snapshot?.text ?? '';
     _status = snapshot?.status;
+    _statusLabel = snapshot?.statusLabel;
     _scheduleRefresh(snapshot?.nextUpdateAt);
     widget.listenable.addListener(_sourceChanged);
+    _scroll.addListener(_scheduleScrollState);
   }
 
   @override
@@ -120,25 +143,35 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
   void dispose() {
     widget.listenable.removeListener(_sourceChanged);
     _timer?.cancel();
+    if (_refreshFrame case final id?) {
+      WidgetsBinding.instance.cancelFrameCallbackWithId(id);
+    }
     _scroll.dispose();
     super.dispose();
   }
 
   void _sourceChanged() {
-    if (_refreshQueued) return;
-    _refreshQueued = true;
-    scheduleMicrotask(() {
-      _refreshQueued = false;
+    if (_refreshFrame != null) return;
+    _refreshFrame = WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _refreshFrame = null;
       if (!mounted) return;
       final snapshot = widget.readSnapshot();
       _scheduleRefresh(snapshot?.nextUpdateAt);
       final nextText = snapshot?.text ?? _text;
       final nextStatus = snapshot?.status;
-      if (nextText == _text && nextStatus == _status) return;
-      _followBottomAfterLayout();
+      final nextStatusLabel = snapshot?.statusLabel;
+      if (nextText == _text &&
+          nextStatus == _status &&
+          nextStatusLabel == _statusLabel) {
+        return;
+      }
+      if (nextText != _text || nextStatus != _status) {
+        _followBottomAfterLayout();
+      }
       setState(() {
         _text = nextText;
         _status = nextStatus;
+        _statusLabel = nextStatusLabel;
       });
     });
   }
@@ -155,26 +188,98 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
   }
 
   void _followBottomAfterLayout() {
-    if (_followQueued || !_scroll.hasClients) return;
-    final position = _scroll.position;
-    if (!position.hasContentDimensions ||
+    final position = _position;
+    if (_followQueued ||
+        _hasSelection ||
+        position == null ||
         position.isScrollingNotifier.value ||
-        position.extentAfter > 2) {
+        position.extentAfter > _endTolerance) {
       return;
     }
     final previousOffset = position.pixels;
+    final previousView = _view;
     _followQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _followQueued = false;
-      if (!mounted || !_scroll.hasClients || _scroll.position != position) {
+      if (!mounted || _position != position || _view != previousView) {
         return;
       }
-      if (position.isScrollingNotifier.value ||
-          position.pixels < previousOffset - 2 ||
+      if (_hasSelection ||
+          position.isScrollingNotifier.value ||
+          (position.pixels - previousOffset).abs() > _endTolerance ||
           position.extentAfter <= 0.5) {
         return;
       }
       _scroll.jumpTo(position.maxScrollExtent);
+    });
+  }
+
+  void _scheduleScrollState() {
+    if (_scrollStateQueued) return;
+    _scrollStateQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollStateQueued = false;
+      if (!mounted) return;
+      final canJump = (_position?.extentAfter ?? 0) > _endTolerance;
+      if (_canJumpToLatest != canJump) {
+        setState(() => _canJumpToLatest = canJump);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _jumpToLatest() async {
+    final position = _position;
+    if (position == null) return;
+    _selection.currentState?.selectableRegion.clearSelection();
+    final currentView = _view;
+    final target = position.maxScrollExtent;
+    final motion = OxMotionScope.of(context);
+    final duration = motion.scale(OxMotionSpec.moveDuration);
+    if (duration > Duration.zero &&
+        position.extentAfter < position.viewportDimension * 2) {
+      await position.animateTo(
+        target,
+        duration: duration,
+        curve: OxMotionSpec.moveCurve,
+      );
+      if (!mounted ||
+          _position != position ||
+          _view != currentView ||
+          position.isScrollingNotifier.value ||
+          (position.pixels < target - _endTolerance &&
+              position.extentAfter > _endTolerance)) {
+        return;
+      }
+    }
+    if (position.extentAfter > 0.5) {
+      position.jumpTo(position.maxScrollExtent);
+    }
+  }
+
+  void _toggleSource() {
+    final position = _position;
+    final nextView = _showSource ? _MarkdownView.preview : _MarkdownView.source;
+    if (position != null) _readingOffsets[_view] = position.pixels;
+    final wasScrollable = position != null && position.maxScrollExtent > 0;
+    final follow = wasScrollable && position.extentAfter <= _endTolerance;
+    final progress = wasScrollable
+        ? position.pixels / position.maxScrollExtent
+        : 0.0;
+    _selection.currentState?.selectableRegion.clearSelection();
+    setState(() => _view = nextView);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _view != nextView) return;
+      final updated = _position;
+      if (updated == null) return;
+      final target = follow
+          ? updated.maxScrollExtent
+          : _readingOffsets[nextView] ?? progress * updated.maxScrollExtent;
+      final offset = target.clamp(
+        updated.minScrollExtent,
+        updated.maxScrollExtent,
+      );
+      if ((updated.pixels - offset).abs() > 0.5) updated.jumpTo(offset);
     });
   }
 
@@ -184,14 +289,17 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
     final c = t.colors;
     final generating = _status == OxLiveMarkdownStatus.generating;
     final empty = _text.trim().isEmpty;
-    final statusLabel = switch (_status) {
-      OxLiveMarkdownStatus.generating => '生成中',
-      OxLiveMarkdownStatus.done => '生成完成',
-      OxLiveMarkdownStatus.interrupted => '已停止生成',
-      OxLiveMarkdownStatus.failed => '生成失败',
-      null => '原消息已不可用',
-    };
+    final statusLabel =
+        _statusLabel ??
+        switch (_status) {
+          OxLiveMarkdownStatus.generating => '生成中',
+          OxLiveMarkdownStatus.done => '生成完成',
+          OxLiveMarkdownStatus.interrupted => '已停止生成',
+          OxLiveMarkdownStatus.failed => '生成失败',
+          null => '原消息已不可用',
+        };
     final onTapLink = widget.onTapLink;
+    final viewLabel = _showSource ? '查看排版预览' : '查看 Markdown 原文';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -212,6 +320,33 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
                   ),
                 ),
               ),
+            ),
+            SizedBox.square(
+              dimension: 44,
+              child: _canJumpToLatest
+                  ? OxIconButton(
+                      icon: Icons.vertical_align_bottom_rounded,
+                      semanticLabel: '回到最新',
+                      tooltip: '回到最新',
+                      color: c.contentSecondary,
+                      onPressed: _jumpToLatest,
+                    )
+                  : null,
+            ),
+            SizedBox.square(
+              dimension: 44,
+              child: empty
+                  ? null
+                  : OxIconButton(
+                      icon: _showSource
+                          ? Icons.article_outlined
+                          : Icons.code_rounded,
+                      semanticLabel: viewLabel,
+                      tooltip: viewLabel,
+                      selected: _showSource,
+                      color: _showSource ? c.brandPrimary : c.contentSecondary,
+                      onPressed: _toggleSource,
+                    ),
             ),
             SizedBox.square(
               dimension: 44,
@@ -238,25 +373,42 @@ class _OxLiveMarkdownState extends State<_OxLiveMarkdown> {
         ),
         Divider(height: 1, color: c.borderSubtle),
         Expanded(
-          child: SingleChildScrollView(
-            controller: _scroll,
-            padding: EdgeInsets.symmetric(vertical: t.spacing.md),
-            child: empty
-                ? Text(
-                    generating ? '等待正文' : '暂无正文',
-                    style: t.typography.bodyMuted,
-                  )
-                : SelectionArea(
-                    child: OxEditorialMarkdown(
-                      text: _text,
-                      streaming: generating,
-                      theme: buildOxReplyMarkdownTheme(t),
-                      canOpenLink: widget.canOpenLink,
-                      onTapLink: onTapLink == null
-                          ? null
-                          : (target) => onTapLink(context, target),
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (notice) {
+              if (notice.depth == 0) _scheduleScrollState();
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scroll,
+              padding: EdgeInsets.symmetric(vertical: t.spacing.md),
+              child: empty
+                  ? Text(
+                      generating ? '等待正文' : '暂无正文',
+                      style: t.typography.bodyMuted,
+                    )
+                  : SelectionArea(
+                      key: _selection,
+                      onSelectionChanged: (content) {
+                        _hasSelection = content?.plainText.isNotEmpty ?? false;
+                      },
+                      child: _showSource
+                          ? Text(
+                              _text,
+                              style: t.typography.mono.copyWith(
+                                color: c.contentPrimary,
+                              ),
+                            )
+                          : OxEditorialMarkdown(
+                              text: _text,
+                              streaming: generating,
+                              theme: buildOxReplyMarkdownTheme(t),
+                              canOpenLink: widget.canOpenLink,
+                              onTapLink: onTapLink == null
+                                  ? null
+                                  : (target) => onTapLink(context, target),
+                            ),
                     ),
-                  ),
+            ),
           ),
         ),
       ],
