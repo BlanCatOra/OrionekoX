@@ -74,22 +74,30 @@ abstract class StageHarnessBridge : DefaultTask() {
     }
 }
 
-val wakeEngineAar = providers.gradleProperty("oxWakeEngineAar").orNull?.let(rootProject::file)
+val wakeEngineAar = providers.gradleProperty("oxWakeEngineAar").orNull
+    ?.let { rootProject.file(it).canonicalFile }
 val wakeModelDir = providers.gradleProperty("oxWakeModelDir").orNull?.let(rootProject::file)
+val offlineSpeechEngineAar = providers.gradleProperty("oxOfflineSpeechEngineAar").orNull
+    ?.let { rootProject.file(it).canonicalFile }
 if ((wakeEngineAar == null) != (wakeModelDir == null)) {
     throw GradleException("Set both oxWakeEngineAar and oxWakeModelDir for the local wake experiment.")
 }
-if (wakeEngineAar != null) {
-    val expected = setOf(
-        "jni/arm64-v8a/libsherpa-onnx-jni.so",
-        "jni/x86_64/libsherpa-onnx-jni.so",
-    )
-    val nativeEntries = ZipFile(wakeEngineAar).use { archive ->
+if (wakeEngineAar != null && offlineSpeechEngineAar != null && wakeEngineAar != offlineSpeechEngineAar) {
+    throw GradleException("Use the same Sherpa AAR for oxWakeEngineAar and oxOfflineSpeechEngineAar.")
+}
+val sherpaEngineAar = wakeEngineAar ?: offlineSpeechEngineAar
+if (sherpaEngineAar != null) {
+    val property = if (wakeEngineAar != null) "oxWakeEngineAar" else "oxOfflineSpeechEngineAar"
+    if (!sherpaEngineAar.isFile) throw GradleException("$property must point to a local Sherpa AAR.")
+    val selectedAbiPrefixes = requestedAbis.map { "jni/$it/" }
+    val expected = selectedAbiPrefixes.map { "${it}libsherpa-onnx-jni.so" }.toSet()
+    val nativeEntries = ZipFile(sherpaEngineAar).use { archive ->
         archive.entries().asSequence().map { it.name }
-            .filter { it.startsWith("jni/") && it.endsWith(".so") }.toSet()
+            .filter { entry -> entry.endsWith(".so") && selectedAbiPrefixes.any { entry.startsWith(it) } }
+            .toSet()
     }
     if (nativeEntries != expected) {
-        throw GradleException("oxWakeEngineAar must contain only the arm64-v8a and x86_64 Sherpa JNI libraries.")
+        throw GradleException("$property must contain only the Sherpa JNI library for each selected ABI.")
     }
 }
 
@@ -178,12 +186,19 @@ android {
                 manifest.srcFile("src/wake/AndroidManifest.xml")
             }
         }
+        if (offlineSpeechEngineAar != null) {
+            getByName("debug").java.srcDir("src/localSpeech/kotlin")
+        }
     }
 
     // 开启传统打包，使安装时将 .so 解压到 nativeLibraryDir，供 proot 可执行启动。
     packaging {
         jniLibs {
             excludes += "**/libonnxruntime4j_jni.so"
+            if (sherpaEngineAar != null) {
+                // 原版 AAR 的 32 位库会在 ABI 过滤之前进入合并任务。
+                excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**")
+            }
             useLegacyPackaging = true
         }
     }
@@ -252,7 +267,7 @@ dependencies {
     implementation(project(":terminalnative"))
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
-    if (wakeEngineAar != null) debugImplementation(files(wakeEngineAar))
+    if (sherpaEngineAar != null) debugImplementation(files(sherpaEngineAar))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.mockito:mockito-core:5.20.0")
     testImplementation("org.json:json:20240303")

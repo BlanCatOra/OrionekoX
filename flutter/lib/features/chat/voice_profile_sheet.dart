@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/voice/ox_local_speech.dart';
 import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
@@ -31,8 +32,14 @@ class _VoiceProfileEditor extends StatefulWidget {
 class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
   late final TextEditingController _stt, _tts, _voice;
   late String _providerId;
+  late final String? _suggestedProvider;
+  late bool _localTranscription;
+  bool _providerPicked = false;
+  OxLocalSpeechStatus? _localStatus;
+  bool _changingModel = false;
   String? _error;
   bool _saving = false;
+  bool get _busy => _saving || _changingModel;
 
   @override
   void initState() {
@@ -42,9 +49,12 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
       widget.agent,
     );
     _providerId = profile.providerId;
+    _suggestedProvider = widget.agent.voiceProfile == null ? _providerId : null;
+    _localTranscription = profile.localTranscription;
     _stt = TextEditingController(text: profile.sttModel);
     _tts = TextEditingController(text: profile.ttsModel);
     _voice = TextEditingController(text: profile.voice);
+    _loadModelStatus();
   }
 
   @override
@@ -55,13 +65,52 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
     super.dispose();
   }
 
+  Future<void> _loadModelStatus() async {
+    final status = await OxLocalSpeech.status();
+    if (mounted) setState(() => _localStatus = status);
+  }
+
+  void _setLocalTranscription(bool enabled) {
+    setState(() {
+      _localTranscription = enabled;
+      final suggested = _suggestedProvider;
+      if (!_providerPicked && suggested != null) {
+        _providerId = enabled ? '' : suggested;
+      }
+      _error = null;
+    });
+  }
+
+  Future<void> _changeModel() async {
+    if (_busy || _localStatus?.supported != true) return;
+    setState(() {
+      _changingModel = true;
+      _error = null;
+    });
+    try {
+      if (_localStatus!.installed) {
+        await OxLocalSpeech.removeModel();
+      } else {
+        await OxLocalSpeech.importModel();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = OxLocalSpeech.describeError(error));
+    } finally {
+      if (mounted) {
+        await _loadModelStatus();
+        if (mounted) setState(() => _changingModel = false);
+      }
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving) return;
+    if (_busy) return;
     final profile = OxAgentVoiceProfile(
       providerId: _providerId,
       sttModel: _stt.text.trim(),
       ttsModel: _tts.text.trim(),
       voice: _voice.text.trim(),
+      localTranscription: _localTranscription,
     );
     if (!profile.isComplete) {
       setState(() => _error = '请填写转写模型、合成模型和音色。');
@@ -100,6 +149,7 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
         final selected = candidates
             .where((provider) => provider.id == _providerId)
             .firstOrNull;
+        final modelStatus = _localStatus;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -109,12 +159,67 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
               style: theme.typography.sectionTitle,
             ),
             SizedBox(height: theme.spacing.md),
-            Text('语音服务商', style: theme.typography.label),
+            if (modelStatus?.supported == true || _localTranscription)
+              Row(
+                children: [
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Text('本机转写', style: theme.typography.body),
+                    ),
+                  ),
+                  OxSwitch(
+                    value: _localTranscription,
+                    semanticLabel: '本机转写',
+                    onChanged: _busy ? null : _setLocalTranscription,
+                  ),
+                ],
+              ),
+            if (_localTranscription) ...[
+              if (modelStatus?.supported == true)
+                Wrap(
+                  spacing: theme.spacing.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      modelStatus!.installed
+                          ? 'SenseVoiceSmall 已安装'
+                          : 'SenseVoiceSmall 待导入',
+                      style: theme.typography.bodyMuted,
+                    ),
+                    OxButton(
+                      label: _changingModel
+                          ? '正在处理'
+                          : modelStatus.installed
+                          ? '移除模型'
+                          : '导入模型文件夹',
+                      tone: OxButtonTone.secondary,
+                      onPressed: _busy ? null : _changeModel,
+                    ),
+                  ],
+                )
+              else
+                Text(
+                  modelStatus?.issue ?? '正在检查本机转写',
+                  style: theme.typography.bodyMuted,
+                ),
+              SizedBox(height: theme.spacing.sm),
+            ],
+            Text(
+              _localTranscription ? '语音服务商（可选）' : '语音服务商',
+              style: theme.typography.label,
+            ),
             DropdownButton<String>(
-              value: selected?.id,
+              value: _localTranscription && _providerId.isEmpty
+                  ? ''
+                  : selected?.id,
               isExpanded: true,
               hint: Text(_providerId.isEmpty ? '选择语音服务商' : '原服务商不可用，请重新选择'),
               items: [
+                if (_localTranscription)
+                  const DropdownMenuItem(
+                    value: '',
+                    child: Text('不使用语音服务商'),
+                  ),
                 for (final provider in candidates)
                   DropdownMenuItem(
                     value: provider.id,
@@ -127,33 +232,37 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                     ),
                   ),
               ],
-              onChanged: _saving || candidates.isEmpty
+              onChanged: _busy || (!_localTranscription && candidates.isEmpty)
                   ? null
                   : (id) {
                       if (id == null) return;
                       setState(() {
                         _providerId = id;
+                        _providerPicked = true;
                         _error = null;
                       });
                     },
             ),
-            if (!candidates.any((provider) => provider.isConfigured) ||
-                selected?.isConfigured == false)
+            if (!_localTranscription &&
+                (!candidates.any((provider) => provider.isConfigured) ||
+                    selected?.isConfigured == false))
               Text(
                 '在「设置 → Provider」配置支持语音的 OpenAI 兼容服务商。',
                 style: theme.typography.bodyMuted,
               ),
             for (final (label, controller) in [
-              ('转写模型', _stt),
-              ('合成模型', _tts),
-              ('音色', _voice),
+              if (!_localTranscription) ('转写模型', _stt),
+              if (!_localTranscription || _providerId.isNotEmpty) ...[
+                (_localTranscription ? '合成模型（可选）' : '合成模型', _tts),
+                ('音色', _voice),
+              ],
             ])
               Padding(
                 padding: EdgeInsets.only(top: theme.spacing.sm),
                 child: OxTextField(
                   label: label,
                   controller: controller,
-                  enabled: !_saving,
+                  enabled: !_busy,
                 ),
               ),
             if (_error case final message?)
@@ -174,7 +283,10 @@ class _VoiceProfileEditorState extends State<_VoiceProfileEditor> {
                 ),
                 OxButton(
                   label: _saving ? '正在保存' : '保存语音档案',
-                  onPressed: _saving || selected == null || agent == null
+                  onPressed:
+                      _busy ||
+                          (!_localTranscription && selected == null) ||
+                          agent == null
                       ? null
                       : _save,
                 ),

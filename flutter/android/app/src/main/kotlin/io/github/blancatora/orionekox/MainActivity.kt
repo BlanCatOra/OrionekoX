@@ -34,6 +34,7 @@ import io.github.blancatora.orionekox.runtime.OxVaultRuntime
 import io.github.blancatora.orionekox.runtime.assistant.OxAssistantLauncherShortcut
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
+import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,6 +50,7 @@ class MainActivity : FlutterActivity() {
     private var vaultRuntime: OxVaultRuntime? = null
     private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
+    private var localSpeech: OxLocalSpeechBridge? = null
     private val systemAssistant = OxSystemAssistantBridge(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,6 +85,8 @@ class MainActivity : FlutterActivity() {
         OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
         systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
+        releaseLocalSpeech()
+        localSpeech = OxLocalSpeechBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         replyNotifications = OxReplyNotifications(this, flutterEngine.dartExecutor.binaryMessenger)
         terminalBackground = OxTerminalBackgroundBridge(this, flutterEngine.dartExecutor.binaryMessenger)
 
@@ -329,10 +333,14 @@ class MainActivity : FlutterActivity() {
         }.getOrDefault(false)
     }
 
-    /// 把选择器结果转给文件选择通道；其它请求码交回父类。
+    /// 转发选择器结果。
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         if (OxSystemAssistant.isRoleRequestResult(requestCode)) return
+        if (requestCode == OxLocalSpeechBridge.MODEL_PICKER_REQUEST) {
+            localSpeech?.modelPickerResult(resultCode, data?.data)
+            return
+        }
         val picker = filePicker
         if (picker != null && picker.onActivityResult(requestCode, resultCode, data)) {
             return
@@ -364,6 +372,7 @@ class MainActivity : FlutterActivity() {
         incomingShares = null
         OxWorkflowJob.detach(flutterEngine)
         releaseVoiceAudio()
+        releaseLocalSpeech()
         replyNotifications?.detach()
         replyNotifications = null
         operitScripts?.release()
@@ -381,6 +390,7 @@ class MainActivity : FlutterActivity() {
     override fun onStart() {
         super.onStart()
         systemAssistant.onStart()
+        localSpeech?.start()
     }
 
     override fun onResume() {
@@ -403,11 +413,13 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         systemAssistant.onStop()
         voiceAudio?.stop()
+        localSpeech?.stop()
         super.onStop()
     }
 
     override fun onDestroy() {
         releaseVoiceAudio()
+        releaseLocalSpeech()
         operitScripts?.release()
         operitScripts = null
         releaseVaultRuntime()
@@ -423,6 +435,11 @@ class MainActivity : FlutterActivity() {
     private fun releaseVoiceAudio() {
         voiceAudio?.close()
         voiceAudio = null
+    }
+
+    private fun releaseLocalSpeech() {
+        localSpeech?.close()
+        localSpeech = null
     }
 
     private fun releaseVaultRuntime() {

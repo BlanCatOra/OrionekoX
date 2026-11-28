@@ -3723,8 +3723,12 @@ class OxAppProviders extends ChangeNotifier {
     required OxAgentVoiceProfile? previous,
   }) => _enqueueConfirmedMutation(
     () => _saveAgentLocked(agentId, (agent) {
-      if (agent == null || agent.archived || agent.voiceProfile != previous ||
-          !profile.isComplete || !_providers.any((p) => p.id == profile.providerId)) {
+      if (agent == null ||
+          agent.archived ||
+          agent.voiceProfile != previous ||
+          !profile.isComplete ||
+          (!profile.localTranscription &&
+              !_providers.any((p) => p.id == profile.providerId))) {
         return null;
       }
       return agent.copyWith(voiceProfile: profile);

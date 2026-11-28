@@ -64,6 +64,7 @@ class OxVoiceChainService extends ChangeNotifier {
       OxVoicePhase.failed,
     },
     OxVoicePhase.thinking: {
+      OxVoicePhase.idle,
       OxVoicePhase.segmenting,
       OxVoicePhase.interrupted,
       OxVoicePhase.failed,

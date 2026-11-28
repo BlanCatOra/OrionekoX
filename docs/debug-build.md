@@ -30,3 +30,14 @@ ORG_GRADLE_PROJECT_oxWakeEngineAar="$WAKE_ENGINE_AAR" \
 引擎需要 Sherpa ONNX 2.0.3 的静态 ONNX Runtime JNI AAR，仅保留 arm64-v8a、x86_64 两份 `libsherpa-onnx-jni.so`。模型目录提供 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01` 的 INT8 文件、`tokens.txt` 和 `test_wavs/`。默认调试构建和正式构建不包含模型资源。[Sherpa ONNX 关键词识别模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html)
 
 进入「设置 → Android 助手 → 呼名唤醒」。可先用默认词「文森特卡索」试用，也可编辑中文称呼与带声调的拼音。保存或恢复默认后，点「开启监听」让新词生效。授权麦克风与通知后，前台服务在本机识别当前词，可在通知上暂停或关闭。
+
+## 本机转写调试包
+
+在 `flutter/` 构建时，传入 `sherpa-onnx-static-link-onnxruntime-2.0.3.aar`。构建会按所选的 arm64-v8a 和 x86_64 架构打包。与呼名唤醒一起构建时，两项属性可指向同一份 AAR。[Sherpa ONNX 发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3)
+
+```sh
+ORG_GRADLE_PROJECT_oxOfflineSpeechEngineAar="$SPEECH_ENGINE_AAR" \
+  flutter build apk --debug --target-platform android-arm64,android-x64
+```
+
+安装 APK 后，在[语音档案](VOICE.md#android-本机转写)导入 SenseVoiceSmall 模型。模型文件约 229 MiB，由用户选择时安装到应用私有目录。

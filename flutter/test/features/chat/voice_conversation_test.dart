@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/ox_voice_chain_service.dart';
 import 'package:orionekox/core/services/voice/ox_voice_audio.dart';
 import 'package:orionekox/core/services/voice/ox_voice_http.dart';
 import 'package:orionekox/core/services/voice/ox_voice_pcm.dart';
+import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
@@ -28,6 +29,14 @@ Uint8List _samples(int count, {int amplitude = 5000}) {
     data.setInt16(i * 2, i.isEven ? amplitude : -amplitude, Endian.little);
   }
   return bytes;
+}
+
+void _mockLocalSpeech(Future<Object?> Function(MethodCall) handler) {
+  const channel = MethodChannel('orionekox/local-speech');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, handler);
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 }
 
 class _LoopbackHttp extends HttpOverrides {}
@@ -117,6 +126,7 @@ class _Room {
     String endpoint, {
     OxChatStreamService? streamService,
     OxVoiceAudio? channelAudio,
+    OxAgentVoiceProfile? profile,
   }) {
     directory = Directory.systemTemp.createTempSync('ox_voice_test_');
     final persistence = OxPersistenceService(
@@ -144,6 +154,7 @@ class _Room {
           'name': 'Agent A',
           'providerId': 'voice-source',
           'modelId': 'chat-model',
+          if (profile != null) 'voiceProfile': profile.toJson(),
         },
       ],
       'chatSessions': [
@@ -182,7 +193,7 @@ class _Room {
   final speech = <_Speech>[];
 
   Future<void> listen() async {
-    await conversation.start(settings);
+    await conversation.start(OxSpeechSettings.forAgent(providers, 'voice-agent'));
     expect(conversation.phase, OxVoicePhase.recording);
     audio.frames.last(_samples(1600));
   }
@@ -270,6 +281,204 @@ void main() {
       room.providers.activeAgentById('voice-agent')!.voiceProfile,
       profile,
     );
+  });
+
+  test('本机模型缺失时等待导入，已有远端档案不会接收录音', () async {
+    final room = _Room(
+      'http://127.0.0.1:8020/v1',
+      profile: const OxAgentVoiceProfile(
+        providerId: 'voice-source',
+        sttModel: 'speech-recognizer',
+        ttsModel: 'voice-synthesizer',
+        voice: 'host-voice',
+        localTranscription: true,
+      ),
+    );
+    addTearDown(room.dispose);
+    _mockLocalSpeech((call) async {
+      expect(call.method, 'status');
+      return {'supported': true, 'installed': false};
+    });
+    final speech = OxSpeechSettings.forAgent(room.providers, 'voice-agent');
+    expect(speech?.sttModel, 'speech-recognizer');
+    expect(speech?.ttsModel, 'voice-synthesizer');
+    expect(speech?.voice, 'host-voice');
+    await room.conversation.start(speech);
+    expect(room.conversation.active, isFalse);
+    expect(room.conversation.notice, contains('导入 SenseVoiceSmall'));
+    expect(room.audio.frames, isEmpty);
+    expect(room.chat.messages, isEmpty);
+  });
+
+  test('音频中断取消原本机转写，下一轮保留已配置的朗读', () async {
+    final room = _Room(
+      'http://127.0.0.1:8020/v1',
+      streamService: _ReplyStream(),
+      profile: const OxAgentVoiceProfile(
+        providerId: 'voice-source',
+        localTranscription: true,
+      ),
+    );
+    addTearDown(room.dispose);
+    final oldRecognition = Completer<String>(), received = Completer<void>();
+    final recognized = <String>[], cancelled = <String>[];
+    _mockLocalSpeech((call) async {
+      switch (call.method) {
+        case 'status':
+          return {'supported': true, 'installed': true};
+        case 'recognize':
+          final args = call.arguments as Map;
+          recognized.add(args['ticket'] as String);
+          expect(args['pcm'], _samples(1600));
+          if (recognized.length == 1) {
+            received.complete();
+            return oldRecognition.future;
+          }
+          return '请继续回答。';
+        case 'cancel':
+          cancelled.add((call.arguments as Map)['ticket'] as String);
+          return null;
+        default:
+          fail('Unexpected local speech method ${call.method}');
+      }
+    });
+    final speech = _Speech();
+    room.speech.add(speech);
+    await room.listen();
+    final abandoned = room.conversation.finish();
+    await received.future;
+    room.audio.losses.last('音频设备已断开。');
+    expect(room.conversation.active, isFalse);
+    await room.listen();
+    expect(cancelled, [recognized.first]);
+    oldRecognition.complete('已取消的语音。');
+    await abandoned;
+    expect(room.conversation.phase, OxVoicePhase.recording);
+    expect(room.chat.messages, isEmpty);
+    await room.conversation.finish();
+    expect(recognized.toSet(), hasLength(2));
+    expect(room.chat.messagesOf('voice-room').map((row) => row.text), [
+      '请继续回答。',
+      'First sentence. Second sentence.',
+    ]);
+    expect(speech.requested.isCompleted, isFalse);
+    expect(speech.words, ['First sentence.', 'Second sentence.']);
+    expect(room.audio.plays, [same(speech.clip), same(speech.clip)]);
+  });
+
+  testWidgets('在语音档案导入本机模型并完成无朗读的一轮对话', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final room = _Room(
+      'http://127.0.0.1:8020/v1',
+      streamService: _ReplyStream(),
+    );
+    var supported = false, installed = false, chooseDirectory = false;
+    final recognized = <Uint8List>[];
+    _mockLocalSpeech((call) async {
+      switch (call.method) {
+        case 'status':
+          return {'supported': supported, 'installed': installed};
+        case 'importModel':
+          return installed = chooseDirectory;
+        case 'removeModel':
+          installed = false;
+          return null;
+        case 'recognize':
+          recognized.add((call.arguments as Map)['pcm'] as Uint8List);
+          return '今天适合散步吗？';
+        default:
+          fail('Unexpected local speech method ${call.method}');
+      }
+    });
+    await tester.pumpWidget(
+      OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.4),
+            ),
+            child: child!,
+          ),
+          home: VoiceCallPage(
+            chat: room.chat,
+            providers: room.providers,
+            conversation: room.conversation,
+          ),
+        ),
+      ),
+    );
+    Future<void> tapLabel(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tapLabel('语音档案');
+    expect(find.bySemanticsLabel('本机转写'), findsNothing);
+    await tapLabel('取消');
+
+    supported = true;
+    await tapLabel('语音档案');
+    await tester.tap(find.bySemanticsLabel('本机转写'));
+    await tester.pumpAndSettle();
+    expect(find.text('不使用语音服务商'), findsWidgets);
+    expect(find.text('转写模型'), findsNothing);
+    expect(find.text('SenseVoiceSmall 待导入'), findsOneWidget);
+    await tapLabel('导入模型文件夹');
+    expect(find.text('SenseVoiceSmall 待导入'), findsOneWidget);
+    chooseDirectory = true;
+    await tapLabel('导入模型文件夹');
+    expect(find.text('SenseVoiceSmall 已安装'), findsOneWidget);
+    await tapLabel('保存语音档案');
+    expect(find.text('保存语音档案'), findsNothing);
+    final saved = room.providers.activeAgentById('voice-agent')!.voiceProfile;
+    expect(saved?.localTranscription, isTrue);
+    expect(saved?.providerId, isEmpty);
+    final reloaded = OxAppProviders(persistence: room.providers.persistence)
+      ..restoreFromDisk();
+    expect(reloaded.activeAgentById('voice-agent')?.voiceProfile, saved);
+    reloaded.dispose();
+
+    room.chat.saveDraft('草稿保留');
+    await tapLabel('开始录音');
+    room.audio.frames.single(_samples(1600));
+    await tapLabel('结束录音并发送');
+    expect(recognized, [_samples(1600)]);
+    expect(room.conversation.phase, OxVoicePhase.idle);
+    expect(room.conversation.lastTurnEnd?.replyRevision, room.chat.requestRevision);
+    expect(room.audio.plays, isEmpty);
+    expect(room.chat.currentDraft, '草稿保留');
+    expect(room.chat.messagesOf('voice-room').map((row) => row.text), [
+      '今天适合散步吗？',
+      'First sentence. Second sentence.',
+    ]);
+    expect(find.text('First sentence. Second sentence.'), findsOneWidget);
+
+    await tapLabel('语音档案');
+    await tapLabel('移除模型');
+    expect(find.text('SenseVoiceSmall 待导入'), findsOneWidget);
+    await tapLabel('取消');
+    expect(find.textContaining('导入 SenseVoiceSmall'), findsOneWidget);
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '开始录音')).onPressed,
+      isNull,
+    );
+    supported = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('当前版本不支持本机转写。'), findsOneWidget);
+    await tapLabel('语音档案');
+    expect(find.bySemanticsLabel('本机转写'), findsOneWidget);
+    expect(find.text('导入模型文件夹'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    room.dispose(callDisposed: true);
   });
 
   test('speech keeps sentence boundaries and limits long unpunctuated Unicode input', () {

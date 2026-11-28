@@ -41,7 +41,7 @@ class OxSpeechSettings {
     final agent = providers.activeAgentById(agentId);
     if (agent == null) return null;
     final profile = profileForAgent(providers, agent);
-    if (!profile.isComplete) return null;
+    if (!profile.isComplete || !profile.hasSynthesis) return null;
     final provider = providers.providers
         .where((provider) => provider.id == profile.providerId)
         .firstOrNull;

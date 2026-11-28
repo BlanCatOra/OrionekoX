@@ -10,6 +10,7 @@ class OxAgentVoiceProfile {
     this.sttModel = defaultSttModel,
     this.ttsModel = defaultTtsModel,
     this.voice = defaultVoice,
+    this.localTranscription = false,
   });
 
   static const defaultSttModel = 'whisper-1';
@@ -20,24 +21,33 @@ class OxAgentVoiceProfile {
   final String sttModel;
   final String ttsModel;
   final String voice;
+  final bool localTranscription;
 
   bool get isComplete =>
-      [providerId, sttModel, ttsModel, voice].every((value) => value.trim().isNotEmpty);
+      localTranscription || (hasSynthesis && sttModel.trim().isNotEmpty);
 
-  Map<String, String> toJson() => {
+  bool get hasSynthesis =>
+      [providerId, ttsModel, voice].every((value) => value.trim().isNotEmpty);
+
+  Map<String, Object> toJson() => {
     'providerId': providerId,
     'sttModel': sttModel,
     'ttsModel': ttsModel,
     'voice': voice,
+    if (localTranscription) 'localTranscription': true,
   };
 
   static OxAgentVoiceProfile? restore(Object? value) {
-    if (value is! Map || value['providerId'] is! String) return null;
-    final id = (value['providerId'] as String).trim();
-    if (id.isEmpty) return null;
+    if (value is! Map) return null;
+    final local = value['localTranscription'] == true;
+    final provider = value['providerId'];
+    final id = provider is String ? provider.trim() : '';
+    if (!local && id.isEmpty) return null;
     String field(String key, String fallback) {
       final text = value[key];
-      return text is String && text.trim().isNotEmpty ? text.trim() : fallback;
+      return text is String && (local || text.trim().isNotEmpty)
+          ? text.trim()
+          : fallback;
     }
 
     return OxAgentVoiceProfile(
@@ -45,6 +55,7 @@ class OxAgentVoiceProfile {
       sttModel: field('sttModel', defaultSttModel),
       ttsModel: field('ttsModel', defaultTtsModel),
       voice: field('voice', defaultVoice),
+      localTranscription: local,
     );
   }
 
@@ -54,10 +65,12 @@ class OxAgentVoiceProfile {
       providerId == other.providerId &&
       sttModel == other.sttModel &&
       ttsModel == other.ttsModel &&
-      voice == other.voice;
+      voice == other.voice &&
+      localTranscription == other.localTranscription;
 
   @override
-  int get hashCode => Object.hash(providerId, sttModel, ttsModel, voice);
+  int get hashCode =>
+      Object.hash(providerId, sttModel, ttsModel, voice, localTranscription);
 }
 
 /// 单个模型的能力配置（与具体模型 ID 绑定，而非粗粒度绑在 Provider 上）。

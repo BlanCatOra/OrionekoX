@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/ox_providers.dart';
 import '../../core/design_tokens/ox_theme_scope.dart';
 import '../../core/services/ox_voice_chain_service.dart';
+import '../../core/services/voice/ox_local_speech.dart';
 import '../../core/services/voice/ox_voice_http.dart';
 import '../../core/widgets/ox_page_scaffold.dart';
 import '../../core/widgets/ox_motion.dart';
@@ -40,6 +41,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   bool _startScheduled = false;
   bool _leaving = false;
   bool _continuous = false;
+  late bool _localTranscription;
   int? _pendingReplyRevision;
   Object? _manualRestart;
   OxVoiceTurnEnd? _lastTurnEnd;
@@ -53,12 +55,15 @@ class _VoiceCallPageState extends State<VoiceCallPage>
         widget.conversation ??
         OxVoiceConversation(widget.chat, widget.providers);
     _startPending = widget.startOnFocus;
+    _localTranscription = call.localTranscription;
     _chatStatus = (unavailable: call.chatUnavailable, busy: call.chatBusy);
     _lastTurnEnd = call.lastTurnEnd;
     call.addListener(_onVoiceChanged);
     widget.chat.addListener(_refreshChatStatus);
     widget.providers.addListener(_onProvidersChanged);
     WidgetsBinding.instance.addObserver(this);
+    OxLocalSpeech.modelChanges.addListener(_onLocalModelChanged);
+    _reloadLocalSpeech();
   }
 
   void _refresh() {
@@ -120,7 +125,22 @@ class _VoiceCallPageState extends State<VoiceCallPage>
 
   void _onProvidersChanged() {
     if (!call.ownsSession) _clearAutoStart();
+    if (_localTranscription != call.localTranscription) {
+      _localTranscription = call.localTranscription;
+      _reloadLocalSpeech();
+    }
     _refresh();
+  }
+
+  void _reloadLocalSpeech() {
+    if (_localTranscription) unawaited(call.refreshLocalSpeech());
+  }
+
+  void _onLocalModelChanged() {
+    if (_localTranscription && call.active) {
+      unawaited(call.cancel('本机转写模型已更改。'));
+    }
+    _reloadLocalSpeech();
   }
 
   void _refreshChatStatus() {
@@ -177,6 +197,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _reloadLocalSpeech();
       _scheduleStartOnFocus();
       return;
     }
@@ -191,6 +212,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    OxLocalSpeech.modelChanges.removeListener(_onLocalModelChanged);
     _routeAnimation?.removeStatusListener(_onRouteAnimation);
     widget.chat.removeListener(_refreshChatStatus);
     widget.providers.removeListener(_onProvidersChanged);
@@ -210,15 +232,22 @@ class _VoiceCallPageState extends State<VoiceCallPage>
   Future<void> _start({bool Function()? canRecord}) async {
     _pendingReplyRevision = null;
     final config = OxSpeechSettings.forAgent(widget.providers, call.agent);
-    if (_leaving ||
+    final destination = _speechDestination(config);
+    final local = call.localTranscription;
+    if (!mounted ||
+        _leaving ||
         call.chatUnavailable != null ||
         call.chatBusy != null ||
-        config == null ||
-        _speechDestination(config) == null) {
-      if (canRecord != null) _setContinuous(false);
+        (!local && destination == null)) {
+      if (mounted && canRecord != null) _setContinuous(false);
       return;
     }
-    await call.start(config, canRecord: canRecord);
+    await call.start(
+      destination == null ? null : config,
+      canRecord: local
+          ? () => _foreground && canRecord?.call() != false
+          : canRecord,
+    );
   }
 
   Future<void> _interruptAndStart() async {
@@ -252,10 +281,20 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final theme = OxThemeScope.of(context);
     final config = OxSpeechSettings.forAgent(widget.providers, call.agent);
     final destination = _speechDestination(config);
+    final local = _localTranscription;
+    final localStatus = call.localSpeechStatus;
+    final localIssue = !local
+        ? null
+        : localStatus == null
+        ? '正在检查本机转写'
+        : localStatus.issue;
     final unavailable = call.chatUnavailable;
     final busy = call.active ? null : call.chatBusy;
     final ready =
-        !_leaving && unavailable == null && busy == null && destination != null;
+        !_leaving &&
+        unavailable == null &&
+        busy == null &&
+        (local ? localIssue == null : destination != null);
 
     final recording = !call.opening && call.phase == OxVoicePhase.recording;
     final assistant = widget.chat.agentLabelOf(call.agent);
@@ -274,14 +313,15 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final setupDetail =
         unavailable ??
         busy ??
-        switch ((config, destination)) {
-          (null, _) => '请在「语音档案」中选择已配置的语音服务商。',
-          (_, null) => '请检查语音服务商的接口地址。',
+        switch ((local, config, destination)) {
+          (false, null, _) => '请在「语音档案」中选择已配置的语音服务商。',
+          (false, _, null) => '请检查语音服务商的接口地址。',
           _ => null,
         };
     final retry = call.audioInterrupted || call.phase == OxVoicePhase.failed;
     final status = switch (call.phase) {
       _ when call.opening => '正在打开麦克风',
+      _ when !call.active && localIssue != null => localIssue,
       _ when call.notice.isNotEmpty => call.notice,
       OxVoicePhase.idle =>
         busy != null
@@ -490,11 +530,11 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       ),
                     ],
                     SizedBox(height: compact ? space.lg : space.xl),
-                    if (call.heard.isNotEmpty || call.spoken.isNotEmpty) ...[
+                    if (call.heard.isNotEmpty || call.replyText.isNotEmpty) ...[
                       if (call.heard.isNotEmpty)
                         _Transcript(speaker: '我', text: call.heard),
-                      if (call.spoken.isNotEmpty)
-                        _Transcript(speaker: assistant, text: call.spoken),
+                      if (call.replyText.isNotEmpty)
+                        _Transcript(speaker: assistant, text: call.replyText),
                       SizedBox(height: space.md),
                     ],
                     Divider(height: 1, color: color.border),
@@ -502,7 +542,9 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                       title: '语音档案',
                       showDivider: false,
                       horizontalPadding: 0,
-                      subtitle: destination == null
+                      subtitle: local
+                          ? '本机转写'
+                          : destination == null
                           ? null
                           : '${config!.provider.name} · $destination',
                       trailing: Icon(
@@ -519,7 +561,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                     ),
                     if (!call.active &&
                         !call.opening &&
-                        destination != null) ...[
+                        (local ? localIssue == null : destination != null)) ...[
                       Text(
                         '录音停顿约一秒后，转写文字会发到此会话。',
                         style: theme.typography.bodyMuted,
