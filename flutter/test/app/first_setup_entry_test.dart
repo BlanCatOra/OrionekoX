@@ -109,6 +109,22 @@ void main() {
     await tapText(tester, '现在配置');
     expect(find.text('开源与法律声明'), findsOneWidget);
     expect(find.text('免责声明'), findsOneWidget);
+    await tapText(tester, '查看完整许可');
+    expect(find.text('开源许可'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText &&
+            widget.data?.trimLeft().startsWith(
+                  'GNU AFFERO GENERAL PUBLIC LICENSE',
+                ) ==
+                true,
+      ),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('我已阅读开源协议与法律声明'), findsOneWidget);
     await tapText(tester, '我已阅读开源协议与法律声明');
     await tapText(tester, '继续');
     expect(requested, 0);
@@ -170,7 +186,7 @@ void main() {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
     await tapText(tester, '复制教程地址');
-    expect(copied, oxTutorialUrl);
+    expect(copied, oxTutorialAppUrl);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 

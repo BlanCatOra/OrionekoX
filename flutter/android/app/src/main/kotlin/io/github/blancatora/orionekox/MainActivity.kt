@@ -43,6 +43,8 @@ class MainActivity : FlutterActivity() {
     private var replyNotifications: OxReplyNotifications? = null
 
     private var incomingShares: MethodChannel? = null
+    private var tutorialLinks: MethodChannel? = null
+    private var pendingTutorial = false
 
     /// 文件选择器运行时；onActivityResult 需要转发给它。
     private var filePicker: OxFilePickerRuntime? = null
@@ -54,6 +56,7 @@ class MainActivity : FlutterActivity() {
     private val systemAssistant = OxSystemAssistantBridge(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        receiveTutorialLink(intent)
         super.onCreate(savedInstanceState)
         systemAssistant.receive(intent)
         window.statusBarColor = Color.TRANSPARENT
@@ -82,6 +85,18 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        tutorialLinks = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/tutorial_link")
+            .also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    if (call.method == "takePending") {
+                        val pending = pendingTutorial
+                        pendingTutorial = false
+                        result.success(pending)
+                    } else {
+                        result.notImplemented()
+                    }
+                }
+            }
         OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
         systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -351,11 +366,21 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        receiveTutorialLink(intent)
         systemAssistant.receive(intent)
         if (intent.action == OxIncomingShares.OPEN) incomingShares?.invokeMethod("available", null)
         OxWorkflowJob.receive(applicationContext, intent)
         replyNotifications?.receive(intent)
         terminalBackground?.receive(intent)
+    }
+
+    private fun receiveTutorialLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (intent.action != Intent.ACTION_VIEW ||
+            uri.scheme != "orionekox" || uri.host != "settings" || uri.path != "/guide"
+        ) return
+        pendingTutorial = true
+        tutorialLinks?.invokeMethod("available", null)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -368,6 +393,8 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         systemAssistant.detach()
+        tutorialLinks?.setMethodCallHandler(null)
+        tutorialLinks = null
         incomingShares?.setMethodCallHandler(null)
         incomingShares = null
         OxWorkflowJob.detach(flutterEngine)

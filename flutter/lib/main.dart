@@ -14,6 +14,7 @@ import 'core/design_tokens/ox_themes.dart';
 import 'core/services/ox_persistence_service.dart';
 import 'core/services/memory/ox_dreaming_scheduler.dart';
 import 'core/services/settings/ox_frame_telemetry.dart';
+import 'core/services/settings/ox_system_assistant.dart';
 import 'core/widgets/ox_motion.dart';
 import 'core/widgets/ox_linux_glass_host.dart';
 import 'core/design_tokens/ox_appearance_types.dart';
@@ -22,6 +23,7 @@ import 'features/chat/chat_runtime_state.dart';
 import 'features/integrations/workflow_runtime.dart';
 import 'core/services/workflows/ox_workflow_store.dart';
 import 'features/onboarding/first_setup_page.dart';
+import 'features/settings/tutorial_page.dart';
 
 @pragma('vm:entry-point')
 Future<void> dreamingWorker() async {
@@ -97,12 +99,18 @@ class OxApp extends StatefulWidget {
 }
 
 class _OxAppState extends State<OxApp> {
+  static const _tutorialLinks = MethodChannel('orionekox/tutorial_link');
+  final _navigatorKey = GlobalKey<NavigatorState>();
   final _shellKey = GlobalKey<OxShellState>();
   late final OxRouter _router;
   late final OxPersistenceService _persistence;
   late final OxAppProviders _providers;
   late final bool _ownsRouter;
   late final bool _ownsProviders;
+  bool _tutorialLinkOpen = false;
+
+  bool get _handlesTutorialLinks =>
+      OxApp.startMode != 'variants' && OxSystemAssistant.isAndroid;
 
   @override
   void initState() {
@@ -123,8 +131,37 @@ class _OxAppState extends State<OxApp> {
     }
     unawaited(OxDreamingScheduler.restore(_providers.memoryStore));
     _applyStartupRoot();
+    if (_handlesTutorialLinks) {
+      _tutorialLinks.setMethodCallHandler((call) async {
+        if (call.method == 'available') unawaited(_openPendingTutorial());
+      });
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_openPendingTutorial()),
+      );
+    }
     // 启动清理上次运行遗留的附件暂存副本。失败不阻断启动。
     unawaited(_providers.cleanHarnessStaging());
+  }
+
+  Future<void> _openPendingTutorial() async {
+    if (!mounted) return;
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) return;
+    final bool? pending;
+    try {
+      pending = await _tutorialLinks.invokeMethod<bool>('takePending');
+    } on MissingPluginException {
+      return;
+    }
+    if (pending != true || !mounted || _tutorialLinkOpen) return;
+    _tutorialLinkOpen = true;
+    try {
+      await navigator.push(
+        OxSwipeBackRoute<void>(builder: (_) => const OxTutorialPage()),
+      );
+    } finally {
+      _tutorialLinkOpen = false;
+    }
   }
 
   void _applyStartupRoot() {
@@ -159,6 +196,7 @@ class _OxAppState extends State<OxApp> {
 
   @override
   void dispose() {
+    if (_handlesTutorialLinks) _tutorialLinks.setMethodCallHandler(null);
     if (_ownsRouter) {
       _router.dispose();
     }
@@ -188,6 +226,7 @@ class _OxAppState extends State<OxApp> {
           config: _providers.motion,
           child: MaterialApp(
             title: 'OrionekoX',
+            navigatorKey: _navigatorKey,
             debugShowCheckedModeBanner: false,
             theme: materialTheme,
             builder: (appContext, navigatorChild) {

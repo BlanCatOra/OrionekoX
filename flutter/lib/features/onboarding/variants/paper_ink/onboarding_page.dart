@@ -330,10 +330,10 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
                       onTap: () => _openSettings(const OxTutorialPage()),
                     ),
                     OxListTile(
-                      leading: const Icon(Icons.open_in_new_rounded),
-                      title: '在浏览器阅读教程',
+                      leading: const Icon(Icons.link_rounded),
+                      title: '复制教程地址',
                       showDivider: false,
-                      onTap: () => openOxHelpLink(context, oxTutorialUrl),
+                      onTap: () => copyOxTutorialAddress(context),
                     ),
                   ],
                 ),
@@ -359,40 +359,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       children: [
         Text('开源与法律声明', style: _heading(t)),
         SizedBox(height: t.spacing.md),
-        _buildPaperCard(
-          t,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('AGPL-3.0-or-later', style: t.typography.sectionTitle),
-              SizedBox(height: t.spacing.xs),
-              Text(
-                'OrionekoX 采用 GNU Affero General Public License 第 3 版或更高版本。',
-                style: t.typography.body,
-              ),
-              OxButton(
-                label: '查看完整许可',
-                tone: OxButtonTone.ghost,
-                onPressed: () => openOxHelpLink(context, oxLicenseUrl),
-              ),
-              Divider(color: t.colors.borderSubtle),
-              SizedBox(height: t.spacing.sm),
-              Text('免责声明', style: t.typography.sectionTitle),
-              SizedBox(height: t.spacing.xs),
-              Text(
-                '软件按现状提供。担保和责任范围见许可协议第 15、16 节。使用模型、工具和外部资料时，请遵守适用法律及相关服务条款。',
-                style: t.typography.body,
-              ),
-              SizedBox(height: t.spacing.md),
-              Text('数据与执行', style: t.typography.sectionTitle),
-              SizedBox(height: t.spacing.xs),
-              Text(
-                '对话与配置保存在设备上。发送时，你选用的模型服务或 Host 会接收本轮输入与配置所需的上下文。启用的工具按所授予的权限执行。',
-                style: t.typography.body,
-              ),
-            ],
-          ),
-        ),
+        const OxLegalNotice(),
         SizedBox(height: t.spacing.md),
         _buildCheckCard(
           t,

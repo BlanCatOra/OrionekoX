@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_router.dart';
@@ -8,9 +9,17 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const oxTutorialUrl =
+const oxTutorialAppUrl = 'orionekox://settings/guide';
+const oxTutorialWebUrl =
     'https://github.com/BlanCatOra/OrionekoX/blob/main/docs/getting-started.md';
-const oxLicenseUrl = 'https://www.gnu.org/licenses/agpl-3.0.html';
+
+Future<void> copyOxTutorialAddress(BuildContext context) async {
+  final address = OxSystemAssistant.isAndroid
+      ? oxTutorialAppUrl
+      : oxTutorialWebUrl;
+  await Clipboard.setData(ClipboardData(text: address));
+  if (context.mounted) OxToast.show(context, '已复制教程地址');
+}
 
 Future<void> openOxHelpLink(BuildContext context, String address) async {
   try {
@@ -43,6 +52,22 @@ class OxTutorialPage extends StatelessWidget {
           padding: EdgeInsets.zero,
           child: Column(
             children: [
+              OxListTile(
+                leading: Icon(
+                  Icons.verified_outlined,
+                  color: t.colors.accentInk,
+                ),
+                title: '开源与法律声明',
+                showChevron: true,
+                onTap: () => Navigator.of(context).push(
+                  OxSwipeBackRoute<void>(
+                    builder: (_) => const OxPageScaffold(
+                      title: '开源与法律声明',
+                      children: [OxLegalNotice()],
+                    ),
+                  ),
+                ),
+              ),
               for (final (index, lesson) in _lessons.indexed)
                 OxListTile(
                   leading: Icon(lesson.icon, color: t.colors.accentInk),
@@ -67,23 +92,99 @@ class OxTutorialPage extends StatelessWidget {
           child: Column(
             children: [
               OxListTile(
-                leading: const Icon(Icons.open_in_new_rounded),
-                title: '在浏览器阅读',
-                onTap: () => openOxHelpLink(context, oxTutorialUrl),
-              ),
-              OxListTile(
                 leading: const Icon(Icons.link_rounded),
                 title: '复制教程地址',
+                onTap: () => copyOxTutorialAddress(context),
+              ),
+              OxListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: '在 GitHub 阅读',
+                subtitle: '需仓库访问权限',
                 showDivider: false,
-                onTap: () async {
-                  await Clipboard.setData(
-                    const ClipboardData(text: oxTutorialUrl),
-                  );
-                  if (context.mounted) OxToast.show(context, '已复制教程地址');
-                },
+                onTap: () => openOxHelpLink(context, oxTutorialWebUrl),
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class OxLegalNotice extends StatelessWidget {
+  const OxLegalNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return OxCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('AGPL-3.0-or-later', style: t.typography.sectionTitle),
+          SizedBox(height: t.spacing.xs),
+          Text(
+            'OrionekoX 采用 GNU Affero General Public License 第 3 版或更高版本。',
+            style: t.typography.body,
+          ),
+          OxButton(
+            label: '查看完整许可',
+            tone: OxButtonTone.ghost,
+            onPressed: () => Navigator.of(context).push(
+              OxSwipeBackRoute<void>(
+                builder: (_) => const _ProjectLicensePage(),
+              ),
+            ),
+          ),
+          Divider(color: t.colors.borderSubtle),
+          SizedBox(height: t.spacing.sm),
+          Text('免责声明', style: t.typography.sectionTitle),
+          SizedBox(height: t.spacing.xs),
+          Text(
+            '软件按现状提供。担保和责任范围见许可协议第 15、16 节。'
+            '使用模型、工具和外部资料时，请遵守适用法律及相关服务条款。',
+            style: t.typography.body,
+          ),
+          SizedBox(height: t.spacing.md),
+          Text('数据与执行', style: t.typography.sectionTitle),
+          SizedBox(height: t.spacing.xs),
+          Text(
+            '对话与配置保存在设备上。发送时，选用的模型服务或 Host 会接收本轮输入、'
+            '选中的附件和生成回复所需的上下文。工具按所授予的权限执行。',
+            style: t.typography.body,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProjectLicensePage extends StatelessWidget {
+  const _ProjectLicensePage();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return OxPageScaffold(
+      title: '开源许可',
+      children: [
+        FutureBuilder<String>(
+          future: DefaultAssetBundle.of(context).loadString('LICENSE'),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Text('许可文件读取失败。', style: t.typography.body);
+            }
+            if (snapshot.data case final license?) {
+              final paragraphs = LicenseEntryWithLineBreaks(const [
+                'OrionekoX',
+              ], license).paragraphs;
+              return SelectableText(
+                paragraphs.map((paragraph) => paragraph.text).join('\n\n'),
+                style: t.typography.body,
+              );
+            }
+            return Text('正在读取许可', style: t.typography.body);
+          },
         ),
       ],
     );
@@ -112,30 +213,6 @@ class _Lesson {
 
 const _lessons = <_Lesson>[
   _Lesson(
-    '连接模型',
-    Icons.hub_outlined,
-    [
-      (
-        icon: Icons.key_rounded,
-        action: 'API Key',
-        detail: '在 Provider 添加服务，填写协议、Base URL 和 API Key。测试连接、选择模型，再保存。',
-      ),
-      (
-        icon: Icons.terminal_rounded,
-        action: 'Ox Linux',
-        detail: 'Linux 桌面使用已安装的 CLI。Android 在 Ubuntu 容器安装 CLI，再到当前 Agent 的 Harness 连接里选用。',
-      ),
-      (
-        icon: Icons.devices_rounded,
-        action: '设备',
-        detail: '让另一台设备的 Ox Host 生成配对码。在 Harness 连接选择远端主机，配对后选择工作目录和模型。',
-      ),
-    ],
-    route: OxSubRouteId.providers,
-    openLabel: '打开 Provider',
-    figure: 'assets/tutorial/android-model-entry.png',
-  ),
-  _Lesson(
     '权限与授权',
     Icons.shield_outlined,
     [
@@ -160,6 +237,30 @@ const _lessons = <_Lesson>[
     figure: 'assets/tutorial/android-permissions.png',
   ),
   _Lesson(
+    '连接模型',
+    Icons.hub_outlined,
+    [
+      (
+        icon: Icons.key_rounded,
+        action: 'API Key',
+        detail: '在 Provider 添加服务，填写协议、Base URL 和 API Key。测试连接、选择模型，再保存。',
+      ),
+      (
+        icon: Icons.terminal_rounded,
+        action: 'Ox Linux',
+        detail: 'Linux 桌面使用已安装的 CLI。Android 在 Ubuntu 容器安装 CLI，再到当前 Agent 的 Harness 连接里选用。',
+      ),
+      (
+        icon: Icons.devices_rounded,
+        action: '设备',
+        detail: '让另一台设备的 Ox Host 生成配对码。在 Harness 连接选择远端主机，配对后选择工作目录和模型。',
+      ),
+    ],
+    route: OxSubRouteId.providers,
+    openLabel: '打开 Provider',
+    figure: 'assets/tutorial/android-model-entry.png',
+  ),
+  _Lesson(
     '人物资料与工作区',
     Icons.badge_outlined,
     [
@@ -177,6 +278,11 @@ const _lessons = <_Lesson>[
         icon: Icons.folder_open_outlined,
         action: '工作区',
         detail: '在工作区新建或导入文档。使用 CLI 时，在该 Agent 的 Harness 连接中设置实际运行目录。',
+      ),
+      (
+        icon: Icons.shield_outlined,
+        action: '默认权限等级',
+        detail: '在权限与系统通道选择默认工具等级。在对话中点开待审批的工具卡，核对操作后作出选择。',
       ),
     ],
     route: OxSubRouteId.agentWorkspace,
