@@ -86,12 +86,14 @@ class OxPhoneDisplayStatus {
     required this.connection,
     this.session,
     this.message,
+    this.textInputAvailable = false,
   });
 
   final bool supported;
   final OxPhoneDisplayConnection connection;
   final OxPhoneDisplaySession? session;
   final String? message;
+  final bool textInputAvailable;
 
   factory OxPhoneDisplayStatus._fromPlatform(Object? value) {
     if (value case {
@@ -106,6 +108,7 @@ class OxPhoneDisplayStatus {
             ? null
             : OxPhoneDisplaySession._fromPlatform(session),
         message: value['message'] as String?,
+        textInputAvailable: value['textInputAvailable'] == true,
       );
     }
     throw const FormatException('副屏连接状态格式无效。');
@@ -118,6 +121,7 @@ class OxPhoneDisplayService {
   });
 
   static const channelName = 'orionekox/secondary_display';
+  static const maxTextLength = 512;
 
   final MethodChannel channel;
 
@@ -218,6 +222,21 @@ class OxPhoneDisplayService {
     'pressBack',
     _sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
   );
+
+  Future<void> typeText(
+    String sessionId, {
+    required String text,
+    required int controlEpoch,
+    String? agentId,
+  }) {
+    if (text.isEmpty || text.length > maxTextLength) {
+      throw const FormatException('请输入文字，较长的内容可以分段发送。');
+    }
+    return channel.invokeMethod<void>('typeText', {
+      ..._sessionArguments(sessionId, agentId, controlEpoch: controlEpoch),
+      'text': text,
+    });
+  }
 
   Future<void> stop(String sessionId) =>
       channel.invokeMethod<void>('stop', _sessionArguments(sessionId, null));

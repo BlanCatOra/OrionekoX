@@ -73,7 +73,9 @@
 
   if (!isTool) {
     const isMenu = operation.endsWith('-input-menu');
-    const registration = isMenu ? 'registerInputMenuTogglePlugin' : 'registerPromptFinalizeHook';
+    const registration = isMenu ? 'registerInputMenuTogglePlugin'
+      : operation.endsWith('-compose') ? 'registerSystemPromptComposeHook'
+      : 'registerPromptFinalizeHook';
     const hooks = new Map();
     let collecting = false;
     const ignore = () => {};
@@ -104,7 +106,7 @@
         try { await main.registerToolPkg(); }
         finally { collecting = false; }
       }
-      const discover = operation === '--discover-finalize' || operation === '--discover-input-menu';
+      const discover = operation.startsWith('--discover-');
       if (discover || isMenu) {
         const ids = [...hooks.keys()];
         if (isMenu && (ids.length > 128 || ids.some(id => id.length > 256))) {

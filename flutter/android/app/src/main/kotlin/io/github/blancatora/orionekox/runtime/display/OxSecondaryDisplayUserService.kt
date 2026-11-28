@@ -31,6 +31,8 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val surface: Surface,
         val width: Int,
         val height: Int,
+        val packageName: String,
+        val packageUid: Int,
     ) {
         val displayId: Int = display.display.displayId
         var control = OxSecondaryDisplayControl(null, 0)
@@ -42,9 +44,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         secondaryDisplayUnsupported(context)?.let {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.UNSUPPORTED, it)
         }
-        platformCall(OxSecondaryDisplayError.UNSUPPORTED, "系统未开放 Shizuku 副屏和输入能力。") {
+        val backend = platformCall(OxSecondaryDisplayError.UNSUPPORTED, "系统未开放 Shizuku 副屏和输入能力。") {
             platform
         }
+        putBoolean("textInputAvailable", backend.textInputAvailable)
         if (client == clientLifetime) return@reply
         detachClient()
         val death = IBinder.DeathRecipient {
@@ -99,13 +102,14 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             }
             requireSecondaryDisplayUnlocked(context)
             val target = ComponentName(info.packageName, info.targetActivity ?: info.name)
-            val session = Session(sessionId, name, created, surface, width, height)
+            val session = Session(sessionId, name, created, surface, width, height, info.packageName, info.applicationInfo.uid)
             platformCall(OxSecondaryDisplayError.LAUNCH_FAILED, "系统拒绝在副屏启动此应用。") {
                 platform.launch(session.displayId, selected, target)
             }
             requireSecondaryDisplayUnlocked(context)
             active = session
             putInt("displayId", session.displayId)
+            putBoolean("textInputAvailable", platform.isTextTarget(session.packageName, session.packageUid))
         } finally {
             if (active?.surface !== surface) {
                 try {
@@ -206,6 +210,38 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
             )
             sendInput(session, event)
+        }
+    }
+
+    override fun typeText(sessionId: String, agentId: String?, controlEpoch: Long, text: String): Bundle = reply {
+        synchronized(this) {
+            requireSession(sessionId).control.requireMatch(agentId, controlEpoch)
+        }
+        if (!platform.textInputAvailable) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_INPUT_UNAVAILABLE, "系统未开放定向的副屏键盘输入。")
+        }
+        val value = requireSecondaryDisplayText(text)
+        val keys = platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能处理副屏按键。") {
+            secondaryDisplayTextKeys(value)
+        }
+        for (key in keys) {
+            synchronized(this) {
+                val session = requireSession(sessionId)
+                session.control.requireMatch(agentId, controlEpoch)
+                if (!platform.isTextTarget(session.packageName, session.packageUid)) {
+                    OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
+                }
+                val down = SystemClock.uptimeMillis()
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    val event = KeyEvent(
+                        down, SystemClock.uptimeMillis(), action, key.keyCode, 0, key.metaState,
+                        KeyCharacterMap.VIRTUAL_KEYBOARD, key.scanCode, 0, InputDevice.SOURCE_KEYBOARD,
+                    )
+                    platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
+                        platform.injectTextKey(session.displayId, session.packageUid, event)
+                    }
+                }
+            }
         }
     }
 

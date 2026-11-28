@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
@@ -49,8 +50,8 @@ class _PromptSettings extends StatefulWidget {
 
 class _PromptSettingsState extends State<_PromptSettings> {
   String? _agent;
-  List<String> _hooks = const [];
-  Map<String, OxOperitPromptGrant> _saved = const {};
+  List<OxOperitPromptHookId> _hooks = const [];
+  Map<OxOperitPromptHookId, OxOperitPromptGrant> _saved = const {};
   String? _discoveryError, _saveError, _readError;
   bool _loading = false;
   late int _revision;
@@ -106,7 +107,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
             agent,
             widget.installed,
           ))
-            g.hookId: g,
+            g.hook: g,
       };
     } on Exception {
       _saved = const {};
@@ -139,7 +140,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
 
   void _change(
     String owner,
-    String hook,
+    OxOperitPromptHookId hook,
     bool enabled,
     OxOperitPromptGrant? previous,
   ) {
@@ -157,8 +158,9 @@ class _PromptSettingsState extends State<_PromptSettings> {
         widget.pipeline.grants.setEnabled(
           owner,
           widget.installed,
-          hook,
+          hook.id,
           enabled: enabled,
+          family: hook.family,
           expectedToken: previous?.token,
         );
       } on FormatException catch (e) {
@@ -170,7 +172,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
     });
   }
 
-  Widget _hookRow(String owner, String hook) {
+  Widget _hookRow(String owner, OxOperitPromptHookId hook) {
     final t = OxThemeScope.of(context);
     final saved = _saved[hook];
     final enabled = saved != null;
@@ -187,7 +189,8 @@ class _PromptSettingsState extends State<_PromptSettings> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(hook, style: t.typography.body),
+                    Text(hook.id, style: t.typography.body),
+                    Text(hook.family.label, style: t.typography.bodyMuted),
                     if (!_loading &&
                         _discoveryError == null &&
                         !_hooks.contains(hook))
@@ -200,7 +203,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
           SizedBox(width: t.spacing.sm),
           OxSwitch(
             value: enabled,
-            semanticLabel: hook,
+            semanticLabel: '${hook.id} · ${hook.family.label}',
             onChanged: _readError == null ? toggle : null,
           ),
         ],
@@ -218,7 +221,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '开启后，${widget.installed.package.name} 可以读取和调整所选 Agent 本轮发给 API 的对话。',
+          '开启后，${widget.installed.package.name} 可以处理所选 Agent 发给 API 的系统提示词或对话。',
           style: t.typography.body,
         ),
         SizedBox(height: t.spacing.md),

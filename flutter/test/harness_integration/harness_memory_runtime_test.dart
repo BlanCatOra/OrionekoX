@@ -505,6 +505,57 @@ void main() {
     expect(runtime.harnessMemoryNotice, contains('记忆读取权限未开放'));
   });
 
+  test('整理来源超出本会话时不共享，改绑其中一个来源后撤回曾共享的版本', () async {
+    final origin = runtime.activeSessionId;
+    const original = 'Record the blue envelope.';
+    for (final turn in ['first', 'second']) {
+      runtime.messages.add(OxChatMessage(id: turn, isUser: true, text: original));
+    }
+    runtime.createSession('Further evidence', agentId: agent.id);
+    final evidenceSession = runtime.activeSessionId;
+    runtime.messages.add(OxChatMessage(
+      id: 'third', isUser: true, text: original,
+    ));
+    runtime.switchSession(origin);
+    final note = OxMemoryRecord(
+      id: 'reviewed-note',
+      layer: OxMemoryLayer.l2,
+      agentId: agent.id,
+      content: 'Keep the signed orchard record in the envelope.',
+      sourceSession: origin,
+      sourceTurnId: 'first',
+      dreaming: OxDreamingProvenance(oxDreamingDigest(original), [
+        OxDreamingSource('', OxMemoryLayer.l0, origin, 'first'),
+        OxDreamingSource('', OxMemoryLayer.l0, origin, 'second'),
+        OxDreamingSource('', OxMemoryLayer.l0, evidenceSession, 'third'),
+      ]),
+    );
+    providers.memoryStore.saveNote(note);
+
+    expect(runtime.updateSessionMemoryScope(origin, OxHarnessMemoryScope.session), isTrue);
+    await send('orchard');
+    expect(memoryIds(turns.last.body), isEmpty);
+
+    expect(runtime.updateSessionMemoryScope(origin, OxHarnessMemoryScope.agent), isTrue);
+    await send('orchard');
+    final sent = turns.last;
+    final reply = runtime.messages.last;
+    expect(memoryIds(sent.body), [note.id]);
+    expect(runtime.inspectHarnessMemory(reply)!.single.current?.content, note.content);
+
+    runtime.switchSession(evidenceSession);
+    runtime.updateActiveSessionBinding(agentId: 'b');
+    runtime.switchSession(origin);
+    final receipt = runtime.inspectHarnessMemory(reply)!.single;
+    expect(receipt.source.id, note.id);
+    expect(receipt.state, '整理来源不可用');
+    expect(receipt.current, isNull);
+    await send('orchard again');
+    expect(turns.last.bridge, isNot(sent.bridge));
+    expect(memoryIds(turns.last.body), isEmpty);
+    expect(providers.memoryStore.recordsOf(agent.id).single.content, note.content);
+  });
+
   test('准备期间切到其他 Agent 的会话，仍从实际发起会话取记忆', () async {
     final owner = runtime.activeSessionId;
     runtime.createSession('Second conversation', agentId: 'b');

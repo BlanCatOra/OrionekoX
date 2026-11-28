@@ -223,11 +223,13 @@ class MemoryDreamingReferences extends StatefulWidget {
     required this.sources,
     this.original,
     this.openSource,
+    this.sourceStatus,
   });
 
   final List<OxDreamingSource> sources;
   final String? original;
   final VoidCallback? Function(OxDreamingSource)? openSource;
+  final String? Function(OxDreamingSource)? sourceStatus;
 
   @override
   State<MemoryDreamingReferences> createState() =>
@@ -256,7 +258,7 @@ class _MemoryDreamingReferencesState extends State<MemoryDreamingReferences> {
                 return OxListTile(
                   title:
                       '${source.layer.key} · ${source.session} · ${source.turn}',
-                  subtitle: widget.original,
+                  subtitle: widget.sourceStatus?.call(source) ?? widget.original,
                   showChevron: open != null,
                   onTap: open,
                 );

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,10 +15,15 @@ import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
+import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 
 class _Loopback extends HttpOverrides {}
 
@@ -35,13 +42,25 @@ List<String> _userTexts(_Json body) => [
     if (row['role'] == 'user') row['content'] as String,
 ];
 
-// 仅替换 Android 解包和脚本通道，聊天、授权、包文件、状态存储与 HTTP 都走正常入口。
+class _LinuxChatProviders extends OxAppProviders {
+  _LinuxChatProviders({required super.persistence, required this.worker});
+
+  final String worker;
+
+  late final _operitPipeline = OxOperitPromptPipeline(
+    OxOperitPromptGrants(persistence!.filePath),
+    OxOperitPromptRunner.forLinuxWorker(
+      operitChatTools!.store,
+      () => OxOperitLinuxTrial.forExecutable(worker),
+    ),
+  );
+  @override
+  OxOperitPromptPipeline get operitPromptPipeline => _operitPipeline;
+}
+
 class _Chat {
-  _Chat(this.root, this.server)
-    : app = OxAppProviders(
-        persistence: OxPersistenceService(filePath: '${root.path}/state.json'),
-      ),
-      grants = OxOperitPromptGrants('${root.path}/state.json');
+  _Chat(this.root, this.server, this.app)
+    : grants = OxOperitPromptGrants(app.persistence!.filePath);
 
   final Directory root;
   final HttpServer server;
@@ -57,10 +76,16 @@ class _Chat {
   FutureOr<Object?> Function(_Json event) onHook = (event) => null;
   late _Json Function(_Json body) response;
 
-  static Future<_Chat> open() async {
+  static Future<_Chat> open({String? worker}) async {
     final root = await Directory.systemTemp.createTemp('operit-prompt-chat-');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final sample = _Chat(root, server);
+    final persistence = OxPersistenceService(
+      filePath: '${root.path}/state.json',
+    );
+    final app = worker == null
+        ? OxAppProviders(persistence: persistence)
+        : _LinuxChatProviders(persistence: persistence, worker: worker);
+    final sample = _Chat(root, server, app);
     addTearDown(sample.close);
     sample.response = (_) => {'content': '回信${sample.bodies.length}'};
     server.listen((request) async {
@@ -140,7 +165,7 @@ class _Chat {
     );
     sample.chat.createSession('甲的目录', agentId: 'a');
     sample.session = sample.chat.activeSessionId;
-    await sample.install(1);
+    if (worker == null) await sample.install(1);
     return sample;
   }
 
@@ -165,11 +190,15 @@ exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
       );
     final file = File('${root.path}/shelf.toolpkg')
       ..writeAsBytesSync(ZipEncoder().encode(pack));
+    installed = await installArchive(file);
+  }
+
+  Future<OxInstalledOperitPackage> installArchive(File file) async {
     final store = app.operitChatTools!.store;
     final draft = await store.prepare(
       OxPickedFile(
         path: file.path,
-        name: 'shelf.toolpkg',
+        name: file.uri.pathSegments.last,
         sizeBytes: file.lengthSync(),
       ),
     );
@@ -177,7 +206,7 @@ exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
       draft,
       replacing: store.find(store.keyFor(draft)),
     );
-    installed = store.find(store.keyFor(draft))!;
+    return store.find(store.keyFor(draft))!;
   }
 
   void enable() => grants.setEnabled('a', installed, _hook, enabled: true);
@@ -201,6 +230,144 @@ exports.recent = e => ({preparedHistory:e.eventPayload.preparedHistory});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
+  final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
+  testWidgets('Linux 组合插件与 Operit 原版楼层限制器共同处理实际 API 请求', (tester) async {
+    final sample = (await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final f = await _Chat.open(worker: linuxWorker!);
+        final agent = f.app.activeAgentById('a')!;
+        f.app.upsertAgent(
+          agent.copyWith(
+            promptProfiles: const OxPromptProfiles(
+              enabled: true,
+              profiles: [
+                OxPromptProfile(
+                  id: 'catalog',
+                  name: '馆藏核对',
+                  version: 3,
+                  blocks: [OxProfileBlock(key: 'system', content: '附上馆藏编号。')],
+                ),
+              ],
+              rules: [OxProfileRule(profileId: 'catalog')],
+            ),
+          ),
+        );
+        final archive = Archive()
+          ..addFile(
+            ArchiveFile.string('manifest.json', '''
+            {"schema_version":1,"api_version":"1.0.0","toolpkg_id":"catalog",
+             "version":"2","display_name":"编目插件","main":"main.js"}
+          '''),
+          )
+          ..addFile(
+            ArchiveFile.string('main.js', '''
+            exports.registerToolPkg = () => {
+              ToolPkg.registerPromptFinalizeHook({id:'catalog', function() {
+                throw new Error('unapproved finalize callback');
+              }});
+              ToolPkg.registerSystemPromptComposeHook({id:'catalog', async function(e) {
+                const {stage, systemPrompt, metadata, preparedHistory} = e.eventPayload;
+                if (e.eventName !== stage || preparedHistory.length || typeof Tools !== 'undefined')
+                  throw new Error('compose event');
+                await Promise.resolve();
+                if (stage === 'before_compose_system_prompt') {
+                  if (systemPrompt !== null) throw new Error('early system prompt');
+                  return {metadata:{catalogStage:1}};
+                }
+                if (stage === 'compose_system_prompt_sections') {
+                  if (metadata.catalogStage !== 1 || !systemPrompt.includes('附上馆藏编号。'))
+                    throw new Error('default system prompt');
+                  return {systemPrompt:systemPrompt + '\\n查对版次。', metadata:{catalogStage:2}};
+                }
+                if (stage !== 'after_compose_system_prompt' || metadata.catalogStage !== 2)
+                  throw new Error('stage order');
+                return systemPrompt + '\\n列出书名。';
+              }});
+            };
+          '''),
+          );
+        final composeFile = File('${f.root.path}/catalog.toolpkg')
+          ..writeAsBytesSync(ZipEncoder().encode(archive));
+        final compose = await f.installArchive(composeFile);
+        final floor = await f.installArchive(File(floorArchive!));
+        final runner = f.app.operitPromptPipeline!.runner;
+        final catalog = await runner.discover(compose);
+        expect(catalog, [
+          for (final family in OxOperitPromptFamily.values)
+            (family: family, id: 'catalog'),
+        ]);
+        final limiter = (await runner.discover(floor)).single;
+        expect(limiter.family, OxOperitPromptFamily.finalize);
+        for (var n = 1; n <= 6; n++) {
+          expect(await f.send('目录第 $n 轮'), isTrue);
+        }
+        for (final (pack, hook) in [
+          (compose, catalog.first),
+          (floor, limiter),
+        ]) {
+          f.grants.setEnabled(
+            'a',
+            pack,
+            hook.id,
+            family: hook.family,
+            enabled: true,
+          );
+        }
+        expect(await f.send('目录第 7 轮'), isTrue);
+        final body = f.bodies.last;
+        expect(_userTexts(body), [for (var n = 3; n <= 7; n++) '目录第 $n 轮']);
+        final system = _rows(
+          body,
+          'messages',
+        ).where((row) => row['role'] == 'system').single;
+        expect(system['content'], endsWith('查对版次。\n列出书名。'));
+        expect(system['content'], contains('附上馆藏编号。'));
+        expect(f.chat.messages.where((row) => row.isUser), hasLength(7));
+        final reply = OxChatMessage.fromJson(f.chat.messages.last.toJson());
+        expect(reply.firstPromptProfile!.profile!.version, 3);
+        final receipt = reply.firstOperitPrompt!;
+        expect(receipt.hooks.map((hook) => (hook.family, hook.packageId)), [
+          (OxOperitPromptFamily.compose, 'catalog'),
+          (OxOperitPromptFamily.finalize, 'com.operit.context_limiter_c'),
+        ]);
+        expect(jsonEncode(receipt.toJson()), isNot(contains('附上馆藏编号。')));
+
+        f.grants.setEnabled(
+          'a',
+          compose,
+          'catalog',
+          family: OxOperitPromptFamily.compose,
+          enabled: false,
+        );
+        expect(await f.send('目录第 8 轮'), isTrue);
+        expect(_userTexts(f.bodies.last), [
+          for (var n = 4; n <= 8; n++) '目录第 $n 轮',
+        ]);
+        expect(jsonEncode(f.bodies.last), isNot(contains('查对版次。')));
+        return reply;
+      }, _Loopback()),
+    ))!;
+    debugDefaultTargetPlatformOverride = null;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FirstRequestProfile(
+            sample.firstPromptProfile,
+            operit: sample.firstOperitPrompt,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('首次请求提示词配置'));
+    await tester.pumpAndSettle();
+    expect(find.text('编目插件 · 2 · 系统提示词组合 · catalog'), findsOneWidget);
+    expect(find.textContaining('楼层限制器 · 1.0.0 · 发送前处理'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, skip: !Platform.isLinux || linuxWorker == null || floorArchive == null);
 
   test('首个 HTTP 请求按预处理后实际保留的完整 L3 来源记账', () async {
     await HttpOverrides.runWithHttpOverrides(() async {
@@ -500,16 +667,16 @@ void main() {
         ),
       ),
     );
-    final pos = tester
-        .state<ScrollableState>(find.byType(Scrollable).first)
-        .position;
+    final scrollable = find.byType(Scrollable).first;
+    final pos = tester.state<ScrollableState>(scrollable).position;
     pos.jumpTo(pos.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(find.text('目录第 9 轮', findRichText: true), findsWidgets);
     expect(find.text('交给模型的第九轮', findRichText: true), findsNothing);
-    pos.jumpTo(pos.minScrollExtent);
+    final oldest = find.text('目录第 1 轮', findRichText: true);
+    await tester.scrollUntilVisible(oldest, -240, scrollable: scrollable);
     await tester.pumpAndSettle();
-    expect(find.text('目录第 1 轮', findRichText: true), findsWidgets);
+    expect(oldest.hitTestable(), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

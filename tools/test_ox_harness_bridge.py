@@ -1744,14 +1744,37 @@ else:
         self.proc.stdin.write(b"x" * 5000 + b"\n" + b'{"id":false,"action":"share_status"}\n')
         self.assertEqual(self.command("share_status"), {"endpoint": None, "lastEndpoint": None})
 
+    @unittest.skipUnless(os.environ.get("OX_TEST_LAN_IPV6"), "requires an assigned private IPv6 fixture address")
+    def test_private_ipv6_sharing_pairs_and_restores_the_bound_endpoint(self):
+        self.shared = str(bridge.ipaddress.IPv6Address(os.environ["OX_TEST_LAN_IPV6"]))
+        self.assertTrue(bridge.assigned_share_address(bridge.ipaddress.IPv6Address(self.shared)))
+        self.start_host()
+        endpoint = self.share()
+        self.assertEqual(endpoint, f"http://[{self.shared}]:{self.share_port}")
+        _, token = self.pair()
+        path = "/v1/workspaces"
+        self.assertEqual(self.request("GET", path, token=self.token, shared=True)[0], 401)
+        self.assertEqual(self.request("GET", path, token=token, shared=True)[0], 200)
+        headers = {"Host": f"{self.shared}:{self.share_port}"}
+        self.assertEqual(self.request("GET", path, token=token, shared=True, headers=headers)[0], 400)
+        self.command("share_stop")
+        self.close_host(self.proc)
+
+        self.assertEqual(self.start_host()["lastEndpoint"], endpoint)
+        self.assertEqual(self.share(), endpoint)
+        self.assertEqual(self.request("GET", path, token=token, shared=True)[0], 200)
+
     def test_private_address_validation_and_managed_launch_flags(self):
         for octets in ((10, 20, 30, 40), (172, 31, 0, 1), (192, 168, 10, 1),
                        (100, 64, 50, 2), (100, 127, 50, 2)):
             address = str(bridge.ipaddress.IPv4Address(bytes(octets)))
             self.assertEqual(str(bridge.managed_share_address(address)), address)
-        for address in ("172.32.0.1", "100.128.50.2", "169.254.0.1", "240.0.0.1"):
+        for address in ("fd33:1::10", "fd7a:115c:a1e0::22"):
+            self.assertEqual(str(bridge.managed_share_address(address)), address)
+        for address in ("172.32.0.1", "100.128.50.2", "169.254.0.1", "240.0.0.1",
+                        "::", "::1", "fe80::4%eth0", "2001:db8::9", "::ffff:100.64.50.2"):
             self.assertIsNone(bridge.managed_share_address(address))
-        self.assertTrue(bridge.assigned_ipv4(bridge.ipaddress.IPv4Address(self.owner)))
+        self.assertTrue(bridge.assigned_share_address(bridge.ipaddress.IPv4Address(self.owner)))
         with mock.patch.object(sys, "stderr", io.StringIO()):
             with self.assertRaises(SystemExit):
                 bridge.parse_args(["--managed-sharing"])

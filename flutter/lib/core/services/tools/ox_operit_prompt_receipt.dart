@@ -1,3 +1,4 @@
+import 'ox_operit_prompt_family.dart';
 import 'ox_operit_prompt_preview.dart';
 
 typedef OxOperitPromptHook = ({
@@ -5,6 +6,7 @@ typedef OxOperitPromptHook = ({
   String packageName,
   String version,
   String hookId,
+  OxOperitPromptFamily family,
 });
 
 /// 首次请求实际使用的预处理回调和最终消息差异。
@@ -23,6 +25,7 @@ class OxOperitPromptReceipt {
           'name': hook.packageName,
           'version': hook.version,
           'hook': hook.hookId,
+          'family': hook.family.name,
         },
     ],
     'kept': changes.kept,
@@ -57,11 +60,18 @@ class OxOperitPromptReceipt {
               'hook': String hook,
             }
             when id.isNotEmpty && name.isNotEmpty && hook.isNotEmpty) {
+          final family = switch (row['family']) {
+            null || 'finalize' => OxOperitPromptFamily.finalize,
+            'compose' => OxOperitPromptFamily.compose,
+            _ => null,
+          };
+          if (family == null) return null;
           hooks.add((
             packageId: id,
             packageName: name,
             version: version,
             hookId: hook,
+            family: family,
           ));
         } else {
           return null;

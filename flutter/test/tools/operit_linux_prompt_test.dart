@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
@@ -32,6 +33,12 @@ exports.registerToolPkg = async () => {
   console.debug('register');
   ToolPkg.registerInputMenuTogglePlugin(null);
   await Promise.resolve();
+  ToolPkg.registerSystemPromptComposeHook({id: 'blank-base', function(event) {
+    const {stage, systemPrompt} = event.eventPayload;
+    if (stage === 'before_compose_system_prompt') return '';
+    if (systemPrompt !== '') throw new Error('Blank base was lost');
+    return null;
+  }});
   ToolPkg.registerPromptFinalizeHook({id: 'unused', function: () => {
     throw new Error('Unapproved hook');
   }});
@@ -167,7 +174,11 @@ void main() {
     );
     final current = store.currentInstallation(installed);
     expect(current.package.tools, isEmpty);
-    expect(await runner.discover(current), ['rewrite', 'unused']);
+    expect(await runner.discover(current), [
+      (family: OxOperitPromptFamily.compose, id: 'blank-base'),
+      for (final id in ['rewrite', 'unused'])
+        (family: OxOperitPromptFamily.finalize, id: id),
+    ]);
     grants.setEnabled('one', current, 'rewrite', enabled: true);
 
     final message = 'x' * (32 * 1024);
@@ -189,6 +200,11 @@ void main() {
     expect(receipt.changes, (kept: 0, rewritten: 1, removed: 2, added: 0, reordered: false));
     final stored = receipt.toJson();
     expect(OxOperitPromptReceipt.read(stored)?.changes, receipt.changes);
+    (stored['hooks'] as List).single.remove('family');
+    expect(
+      OxOperitPromptReceipt.read(stored)?.hooks.single.family,
+      OxOperitPromptFamily.finalize,
+    );
     expect(jsonEncode(stored), isNot(contains('chat-allowed')));
 
     await store.saveEnvironment(current, {}, chatReadable: {});
@@ -197,6 +213,25 @@ void main() {
       (await prepare(runner, history)!).messages.single['content'],
       '$message|finalize||send',
     );
+  }, skip: !hasWorker);
+
+  test('Linux 系统提示词组合的字符串可以在首个阶段替换基础提示词', () async {
+    grants.setEnabled(
+      'one',
+      installed,
+      'blank-base',
+      family: OxOperitPromptFamily.compose,
+      enabled: true,
+    );
+    final user = {'role': 'user', 'content': 'catalogue'};
+    final result = await prepare(runner, [
+      {'role': 'system', 'content': 'default system text'},
+      user,
+    ], recordReceipt: true)!;
+    expect(result.messages, [user]);
+    expect(identical(result.messages.single, user), isTrue);
+    expect(result.receipt!.hooks.single.family, OxOperitPromptFamily.compose);
+    expect(result.receipt!.changes.removed, 1);
   }, skip: !hasWorker);
 
   test('Linux 对话失效后子进程不会收到本轮请求', () async {

@@ -34,6 +34,16 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
   List<OxMemoryRecord> memoryConversationRecords(
     String agentId, {
     bool includeOriginals = true,
+  }) => _memoryConversationRecords(
+    agentId,
+    sessions.where((session) => session.agentId == agentId),
+    includeOriginals: includeOriginals,
+  );
+
+  List<OxMemoryRecord> _memoryConversationRecords(
+    String agentId,
+    Iterable<OxChatSessionMeta> owned, {
+    bool includeOriginals = true,
   }) {
     if (_disposed || agentId.isEmpty) return const [];
     final records = <OxMemoryRecord>[];
@@ -61,8 +71,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
       ));
     }
 
-    for (final session in sessions) {
-      if (session.agentId != agentId) continue;
+    for (final session in owned) {
       for (final message in messagesOf(session.id)) {
         final archive = message._localCompaction;
         if (archive != null &&

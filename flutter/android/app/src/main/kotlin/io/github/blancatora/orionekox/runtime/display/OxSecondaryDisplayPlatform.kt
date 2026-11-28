@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.os.UserHandle
 import android.view.Display
 import android.view.InputEvent
+import android.view.KeyEvent
 import android.view.Surface
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -35,6 +36,11 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
     private val injectInput = InputManager::class.java.getMethod(
         "injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType,
     )
+    private val injectTargetedInput = runCatching {
+        InputManager::class.java.getMethod(
+            "injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        )
+    }.getOrNull()
     private val taskDisplayId = ActivityManager.RunningTaskInfo::class.java.getField("displayId")
     private val taskUserId = ActivityManager.RunningTaskInfo::class.java.getField("userId")
     private val activityTasks = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
@@ -63,6 +69,15 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
         check(shellContext.checkSelfPermission("android.permission.REAL_GET_TASKS") ==
             PackageManager.PERMISSION_GRANTED)
     }
+
+    val textInputAvailable = injectTargetedInput != null &&
+        shellContext.checkSelfPermission("android.permission.QUERY_ALL_PACKAGES") == PackageManager.PERMISSION_GRANTED
+
+    fun isTextTarget(packageName: String, uid: Int): Boolean =
+        textInputAvailable && Process.isApplicationUid(uid) &&
+            runCatching {
+                shellContext.packageManager.getPackagesForUid(uid)?.singleOrNull() == packageName
+            }.getOrDefault(false)
 
     fun create(name: String, width: Int, height: Int, density: Int, surface: Surface): VirtualDisplay {
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
@@ -112,11 +127,22 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
     }
 
     fun inject(displayId: Int, event: InputEvent) {
-        check(displayId > Display.DEFAULT_DISPLAY)
-        setInputDisplay.call(event, displayId)
-        if (getInputDisplay.call(event) != displayId || injectInput.call(input, event, WAIT_FOR_RESULT) != true) {
+        if (!assignInputDisplay(displayId, event) || injectInput.call(input, event, WAIT_FOR_RESULT) != true) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INPUT_FAILED, "系统没有接受副屏输入。")
         }
+    }
+
+    fun injectTextKey(displayId: Int, uid: Int, event: KeyEvent) {
+        val inject = requireNotNull(injectTargetedInput)
+        if (!assignInputDisplay(displayId, event) || inject.call(input, event, WAIT_FOR_RESULT, uid) != true) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未接收副屏按键。请查看输入位置。")
+        }
+    }
+
+    private fun assignInputDisplay(displayId: Int, event: InputEvent): Boolean {
+        check(displayId > Display.DEFAULT_DISPLAY)
+        setInputDisplay.call(event, displayId)
+        return getInputDisplay.call(event) == displayId
     }
 
     private fun Method.call(receiver: Any?, vararg arguments: Any?): Any? = try {

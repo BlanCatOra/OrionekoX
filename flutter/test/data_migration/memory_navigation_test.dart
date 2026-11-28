@@ -146,6 +146,46 @@ void main() {
     expect(find.text('幼苗原文', findRichText: true), findsNothing);
   });
 
+  testWidgets('来源页显示当前整理证据变更并保留已审核正文', (tester) async {
+    final router = await open(tester, 'ox://chat');
+    final page = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+    final runtime = page.runtime!;
+    final store = page.providers.memoryStore;
+    runtime.switchSession(target.sourceSession);
+    const original = '画册原文';
+    for (final turn in ['second-page', 'third-page']) {
+      runtime.messages.add(OxChatMessage(id: turn, isUser: true, text: original));
+    }
+    final opened = store.recordsForLink(target.agentId, id: target.id, layer: 'L2').single;
+    store.saveNote(
+      opened.copyWith(
+        dreaming: OxDreamingProvenance(oxDreamingDigest(original), [
+          for (final turn in [target.sourceTurnId, 'second-page', 'third-page'])
+            OxDreamingSource('', OxMemoryLayer.l0, target.sourceSession, turn),
+        ]),
+      ),
+      replacing: opened,
+    );
+    router.pushSubRoute(
+      OxSubRouteId.memorySource,
+      targetId: target.id,
+      params: {'agent': target.agentId, 'layer': target.layer.key},
+    );
+    await tester.pumpAndSettle();
+    final summary = find.text('部分整理来源已变更或不可用，已停止自动召回。');
+    expect(summary, findsNothing);
+    final sources = find.text('核对 3 个整理来源');
+    await tester.ensureVisible(sources);
+    await tester.tap(sources);
+    await tester.pumpAndSettle();
+    runtime.editMessage('third-page', '原画册已换册。');
+    await tester.pumpAndSettle();
+    expect(summary, findsOneWidget);
+    expect(find.text('原文已更改'), findsOneWidget);
+    expect(find.text(target.content), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('从聊天内的记忆来源打开原文后回到同一来源，再返回原聊天草稿', (tester) async {
     final router = await open(tester, 'ox://chat');
     final runtime = tester
@@ -312,7 +352,15 @@ void main() {
     final summary = runtime.messages.first;
     final ids = runtime.messages.map((m) => m.id).toList();
     expect(ids, hasLength(3));
-    expect(runtime.memorySourceAvailable(record), isFalse);
+    expect(
+      runtime.locateMessageForReading(
+        agentId: record.agentId,
+        sessionId: record.sourceSession,
+        messageId: record.sourceTurnId,
+      )?.archived,
+      isTrue,
+    );
+    expect(runtime.memorySourceAvailable(record), isTrue);
     runtime.createSession('春季目录', agentId: 'library');
     final otherId = runtime.activeSessionId;
     runtime.saveDraft('正在核对的馆藏');
@@ -350,12 +398,13 @@ void main() {
     expect(runtime.activeSessionId, otherId);
     expect(runtime.currentDraft, '正在核对的馆藏');
     expect(runtime.messagesOf('reading').map((r) => r.id), ids);
-    expect(runtime.memorySourceAvailable(record), isFalse);
+    expect(runtime.memorySourceAvailable(record), isTrue);
 
     await openOriginal();
     runtime.switchSession('reading');
     runtime.deleteMessage(summary.id);
     await tester.pumpAndSettle();
+    expect(runtime.memorySourceAvailable(record), isFalse);
     expect(find.byType(OxExcerptReader), findsNothing);
     expect(find.text('此来源已变化，请返回记忆详情查看。'), findsOneWidget);
     await tester.binding.handlePopRoute();

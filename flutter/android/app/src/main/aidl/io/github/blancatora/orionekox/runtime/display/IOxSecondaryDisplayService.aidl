@@ -12,5 +12,6 @@ interface IOxSecondaryDisplayService {
         float x, float y, float toX, float toY, boolean swipe) = 5;
     Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch) = 6;
     void stop(String sessionId) = 7;
+    Bundle typeText(String sessionId, @nullable String agentId, long controlEpoch, String text) = 8;
     void destroy() = 16777114;
 }

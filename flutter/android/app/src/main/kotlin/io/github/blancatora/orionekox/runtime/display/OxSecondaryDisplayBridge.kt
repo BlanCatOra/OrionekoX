@@ -39,7 +39,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(1)
+        .processNameSuffix("secondary_display").daemon(false).version(2)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -107,7 +107,7 @@ internal class OxSecondaryDisplayBridge(
                 "listApps" -> result.success(listApps())
                 "start" -> start(call, result)
                 "setOwner" -> setOwner(call, result)
-                "capture", "tap", "swipe", "pressBack" -> useSession(call, result)
+                "capture", "tap", "swipe", "pressBack", "typeText" -> useSession(call, result)
                 "stop" -> stop(call, result)
                 "takePendingPreview" -> {
                     val requested = pendingPreview
@@ -164,6 +164,7 @@ internal class OxSecondaryDisplayBridge(
 
     private inner class Connection : ServiceConnection {
         var service: IOxSecondaryDisplayService? = null
+        var textInputAvailable = false
 
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             if (connection !== this || binder == null) return
@@ -174,6 +175,7 @@ internal class OxSecondaryDisplayBridge(
                     if (connection !== this) return@post
                     val error = attached.exceptionOrNull()
                     if (error == null) {
+                        textInputAvailable = attached.getOrThrow().getBoolean("textInputAvailable")
                         service = remote
                     } else {
                         backendUnsupported = error is OxSecondaryDisplayFailure &&
@@ -253,6 +255,8 @@ internal class OxSecondaryDisplayBridge(
             "supported" to (unsupported == null && !backendUnsupported),
             "connection" to state,
             "message" to message,
+            "textInputAvailable" to (state == "ready" && message == null &&
+                (session?.textInputAvailable ?: connection?.textInputAvailable ?: false)),
             "session" to session?.describe(),
         )
     }
@@ -310,12 +314,13 @@ internal class OxSecondaryDisplayBridge(
             val started = runCatching {
                 val reader = ImageReader.newInstance(Width, Height, PixelFormat.RGBA_8888, 3)
                 try {
-                    val displayId = service.start(id, component, Width, Height, Density, reader.surface)
-                        .requireDisplaySuccess().getInt("displayId")
+                    val opened = service.start(id, component, Width, Height, Density, reader.surface)
+                        .requireDisplaySuccess()
+                    val displayId = opened.getInt("displayId")
                     if (displayId <= Display.DEFAULT_DISPLAY) {
                         OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "系统返回的副屏无效。")
                     }
-                    Session(id, displayId, app.getValue("label"), service, reader)
+                    Session(id, displayId, app.getValue("label"), service, reader, opened.getBoolean("textInputAvailable"))
                 } catch (error: Exception) {
                     runCatching { service.stop(id) }
                     reader.close()
@@ -393,9 +398,10 @@ internal class OxSecondaryDisplayBridge(
         val session = requireSession(call)
         val actor = call.optionalActor()
         val control = session.control
+        val typing = call.method == "typeText"
         val userPreview = call.method == "capture" && actor == null
         if (!userPreview) {
-            val epoch = if (actor == null) control.epoch else when (val revision = call.argument<Any>("controlEpoch")) {
+            val epoch = if (actor == null && !typing) control.epoch else when (val revision = call.argument<Any>("controlEpoch")) {
                 is Int -> revision.toLong()
                 is Long -> revision
                 else -> null
@@ -408,6 +414,7 @@ internal class OxSecondaryDisplayBridge(
         val y = if (touch) call.coordinate("y") else 0f
         val toX = if (swipe) call.coordinate("toX") else x
         val toY = if (swipe) call.coordinate("toY") else y
+        val text = if (typing) requireSecondaryDisplayText(call.argument("text")) else null
         fun verify() {
             if (active !== session || !hasPermission()) throw expired()
             requireSecondaryDisplayUnlocked(context)
@@ -420,6 +427,13 @@ internal class OxSecondaryDisplayBridge(
                     "capture" -> {
                         if (!session.service.isLive(session.id)) throw expired()
                         session.capture(waitForInputFrame = actor != null, checkCurrent = ::verify)
+                    }
+                    "typeText" -> {
+                        val inputStarted = System.nanoTime()
+                        session.service.typeText(session.id, actor, control.epoch, requireNotNull(text))
+                            .requireDisplaySuccess()
+                        session.inputApplied(inputStarted)
+                        null
                     }
                     "pressBack" -> {
                         val inputStarted = System.nanoTime()
@@ -548,6 +562,7 @@ internal class OxSecondaryDisplayBridge(
         val label: String,
         val service: IOxSecondaryDisplayService,
         val reader: ImageReader,
+        val textInputAvailable: Boolean,
     ) {
         @Volatile var control = OxSecondaryDisplayControl(null, 0)
         private var jpeg: ByteArray? = null

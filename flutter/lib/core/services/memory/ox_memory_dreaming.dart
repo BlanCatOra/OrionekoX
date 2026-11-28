@@ -265,60 +265,80 @@ Set<String> oxDreamingSavedBodies(Iterable<OxMemoryRecord> records) => {
 
 /// 只处理可回查的确切原文。来源地址用于去重，正文中的否定、空格和标点均保留。
 class OxDreamingEvidence {
-  OxDreamingEvidence(List<OxMemoryRecord> records, this.chatSource) {
+  OxDreamingEvidence(Iterable<OxMemoryRecord> records, this.chatSource) {
     for (final r in records) {
-      byKey[(r.id, r.layer)] = r;
+      _byKey[(r.agentId, r.id, r.layer)] = r;
       if (r.isLongTerm ||
           r.sourceSession.isEmpty ||
           r.sourceTurnId.isEmpty) {
         continue;
       }
-      final key = (r.sourceSession, r.sourceTurnId);
+      final key = (r.agentId, r.sourceSession, r.sourceTurnId);
       if (!r.canRecall) {
-        unavailableTurns.add(key);
+        _unavailableTurns.add(key);
         if (chatSource?.call(r) case final original?) {
-          unavailableTurns.add((original.session, original.turn));
+          _unavailableTurns.add((r.agentId, original.session, original.turn));
         }
       }
       if (r.layer != OxMemoryLayer.l0) continue;
-      if (turns.containsKey(key)) {
-        turns[key] = null;
-      } else {
-        turns[key] = r.content;
-      }
+      _turns[key] = _turns.containsKey(key) ? null : r.content;
     }
   }
 
   final OxDreamingChatSource? chatSource;
-  final byKey = <(String, OxMemoryLayer), OxMemoryRecord>{};
-  final turns = <(String, String), String?>{};
-  final unavailableTurns = <(String, String)>{};
+  final _byKey = <(String, String, OxMemoryLayer), OxMemoryRecord>{};
+  final _turns = <(String, String, String), String?>{};
+  final _unavailableTurns = <(String, String, String)>{};
 
-  bool _matches((String, String) key, String text) =>
-      !unavailableTurns.contains(key) &&
-      (!turns.containsKey(key) || turns[key] == text);
+  /// 每次召回从当前快照核对已审核版本的原始证据。
+  static bool Function(OxMemoryRecord) recallCheck(
+    Iterable<OxMemoryRecord> records, {
+    OxDreamingChatSource? chatSource,
+  }) {
+    late final evidence = OxDreamingEvidence(records, chatSource);
+    return (record) => record.dreaming == null || evidence.verifiesRecord(record);
+  }
+
+  bool verifiesRecord(OxMemoryRecord record) {
+    final provenance = record.dreaming;
+    if (provenance == null) return true;
+    final primary = provenance.sources.firstOrNull;
+    return record.isLongTerm &&
+        primary?.session == record.sourceSession &&
+        primary?.turn == record.sourceTurnId &&
+        _verifiedText(
+          provenance.sources,
+          provenance.digest,
+          record.agentId,
+        ) != null;
+  }
+
+  bool _matches((String, String, String) key, String text) =>
+      !_unavailableTurns.contains(key) &&
+      (!_turns.containsKey(key) || _turns[key] == text);
 
   OxDreamingTurn? sourceOf(OxMemoryRecord r, {bool fromChat = false}) {
     if (!r.canRecall || r.sourceSession.isEmpty || r.sourceTurnId.isEmpty) {
       return null;
     }
     if (r.layer != OxMemoryLayer.l0 && r.layer != OxMemoryLayer.l1) return null;
-    final key = (r.sourceSession, r.sourceTurnId);
+    final key = (r.agentId, r.sourceSession, r.sourceTurnId);
     if (!_matches(key, r.content)) return null;
     final chat = chatSource?.call(r);
     if (chat != null) {
-      return chat.text == r.content && _matches((chat.session, chat.turn), chat.text)
+      return chat.text == r.content &&
+              _matches((r.agentId, chat.session, chat.turn), chat.text)
           ? chat
           : null;
     }
-    if (!fromChat && turns[key] == r.content) {
-      return (session: key.$1, turn: key.$2, text: r.content);
+    if (!fromChat && _turns[key] == r.content) {
+      return (session: key.$2, turn: key.$3, text: r.content);
     }
     return null;
   }
 
   OxDreamingTurn? sourceFor(OxDreamingSource ref, {required String owner}) {
-    final record = byKey[(ref.id, ref.layer)];
+    final record = _byKey[(owner, ref.id, ref.layer)];
     final actual = ref.fromChat
         ? chatSource?.call(ref.chatRecord(owner))
         : record == null
@@ -327,25 +347,33 @@ class OxDreamingEvidence {
     if (actual == null ||
         actual.session != ref.session ||
         actual.turn != ref.turn ||
-        !_matches((ref.session, ref.turn), actual.text)) {
+        !_matches((owner, ref.session, ref.turn), actual.text)) {
       return null;
     }
     return actual;
   }
 
   /// 确认时再次核对显示过的每个来源，保护被编辑、移走或重绑的原文。
-  String? verifiedText(OxDreamingSuggestion suggestion, {String owner = ''}) {
+  String? verifiedText(OxDreamingSuggestion suggestion, {required String owner}) =>
+      _verifiedText(suggestion.sources, suggestion.digest, owner);
+
+  String? _verifiedText(
+    List<OxDreamingSource> sources,
+    String digest,
+    String owner,
+  ) {
+    final turns = <(String, String)>{};
     String? text;
-    for (final ref in suggestion.sources) {
+    for (final ref in sources) {
       final actual = sourceFor(ref, owner: owner);
       if (actual == null || (text != null && actual.text != text)) {
         return null;
       }
       text = actual.text;
+      turns.add((actual.session, actual.turn));
     }
-    return text != null && oxDreamingDigest(text) == suggestion.digest
-        ? text
-        : null;
+    return turns.length >= 3 && text != null && oxDreamingDigest(text) == digest
+        ? text : null;
   }
 }
 

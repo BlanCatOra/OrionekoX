@@ -1,5 +1,9 @@
 package io.github.blancatora.orionekox.runtime
 
+import com.dokar.quickjs.QuickJs
+import com.dokar.quickjs.binding.function
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -17,6 +21,7 @@ class OxOperitPromptFinalizeTest {
           ToolPkg.registerInputMenuTogglePlugin({id: 'menu', function: () => true});
           ToolPkg.registerPromptEstimateFinalizeHook({id: 'estimate', function: nested});
           ToolPkg.registerPromptFinalizeHook({id: 'alpha', function: () => null});
+          ToolPkg.registerSystemPromptComposeHook({id: 'alpha', function: nested});
         };
     """.trimIndent()
 
@@ -60,5 +65,35 @@ class OxOperitPromptFinalizeTest {
             """["before_send_to_model","只读","undefined","undefined"]""",
             evaluate(script, """{"hookId":"zeta","eventPayload":{"stage":"before_send_to_model"}}"""),
         )
+    }
+
+    @Test fun composeDispatchesOnlyItsOwnRegistryInQuickJs() {
+        assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
+            System.getProperty("com.dokar.quickjs.library.path") != null)
+        runBlocking {
+            QuickJs.create(Dispatchers.Default).use { engine ->
+                engine.function("__oxReadModule") { args ->
+                    if (args.firstOrNull() == "dist/hooks.js")
+                        "module.exports = async e => e.eventPayload.systemPrompt + ' / catalog';"
+                    else null
+                }
+                engine.function("__oxReadEnv") { "" }
+                engine.function("__oxFinalizeEvent") {
+                    """{"hookId":"alpha","eventPayload":{"systemPrompt":"base"}}"""
+                }
+                assertEquals(
+                    """["alpha"]""",
+                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, true, compose = true)),
+                )
+                assertEquals(
+                    """"base / catalog"""",
+                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, false, compose = true)),
+                )
+                assertEquals(
+                    "null",
+                    engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, false)),
+                )
+            }
+        }
     }
 }

@@ -774,6 +774,7 @@ class OxMemoryStore {
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
     Map<(String, String), String>? recordDigests,
+    Map<(String, String), OxMemoryVersion> verifiedVersions = const {},
     Iterable<OxMemoryRecord> sessionSummaries = const [],
   }) async {
     final path = _source?.path;
@@ -801,6 +802,7 @@ class OxMemoryStore {
         purpose: purpose,
         job: job,
         recordDigests: recordDigests,
+        verifiedVersions: verifiedVersions,
       );
     } while (before != _revision);
     return result;

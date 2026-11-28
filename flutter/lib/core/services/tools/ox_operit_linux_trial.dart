@@ -66,6 +66,8 @@ class OxOperitLinuxTrial {
     operation: switch (method) {
       'discoverFinalize' => '--discover-finalize',
       'runFinalize' => '--run-finalize',
+      'discoverCompose' => '--discover-compose',
+      'runCompose' => '--run-compose',
       'discoverInputMenu' => '--discover-input-menu',
       'createInputMenu' => '--create-input-menu',
       'toggleInputMenu' => '--toggle-input-menu',

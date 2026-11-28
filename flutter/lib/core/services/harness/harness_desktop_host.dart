@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'harness_connection_code.dart';
 import 'harness_digest.dart';
+import 'harness_private_address.dart';
 import 'harness_types.dart';
 
 part 'harness_desktop_sharing.dart';

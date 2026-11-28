@@ -8,6 +8,7 @@ import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
 import 'harness_digest.dart';
 import 'harness_ndjson.dart';
+import 'harness_private_address.dart';
 import 'harness_sessions.dart';
 import 'harness_terminal.dart';
 import 'harness_types.dart';
@@ -103,7 +104,19 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config,
     HttpClient client,
   ) async {
-    if (!config.usesManagedHost) return config;
+    if (!config.usesManagedHost) {
+      bool useDirect(Uri? uri) {
+        final address = uri == null ? null : InternetAddress.tryParse(uri.host);
+        return address != null &&
+            (address.isLoopback || isOxPrivateHarnessAddress(address));
+      }
+
+      if (useDirect(Uri.tryParse(config.normalizedEndpoint))) {
+        client.findProxy = (uri) =>
+            useDirect(uri) ? 'DIRECT' : HttpClient.findProxyFromEnvironment(uri);
+      }
+      return config;
+    }
     final ({String endpoint, String token}) connection;
     if (config.usesDesktop) {
       final resolver = resolveDesktop;

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 
 part 'ox_operit_input_menu.dart';
@@ -45,15 +46,24 @@ class OxOperitPromptRunner {
   final OxOperitLinuxTrial Function() _linuxWorker;
   static const _channel = MethodChannel('orionekox/operit_script');
 
-  Future<List<String>> discover(OxInstalledOperitPackage installed) async {
+  Future<List<OxOperitPromptHookId>> discover(
+    OxInstalledOperitPackage installed,
+  ) async {
     final module = await open(installed);
     if (module == null) return const [];
-    final value = await _invoke('discoverFinalize', module, const {});
-    if (value is! List ||
-        value.any((item) => item is! String || item.trim().isEmpty)) {
-      throw const FormatException('工具包返回了无效的预处理清单');
+    final hooks = <OxOperitPromptHookId>[];
+    for (final family in OxOperitPromptFamily.values) {
+      final value = await _invoke(family.discoverMethod, module, const {});
+      if (value is! List ||
+          value.any((item) => item is! String || item.trim().isEmpty)) {
+        throw const FormatException('工具包返回了无效的预处理清单');
+      }
+      hooks.addAll([
+        for (final id in value.cast<String>().toSet().toList()..sort())
+          (family: family, id: id),
+      ]);
     }
-    return List.unmodifiable(value.cast<String>().toSet().toList()..sort());
+    return List.unmodifiable(hooks);
   }
 
   Future<OxOperitPromptModule?> open(OxInstalledOperitPackage installed) async {
@@ -104,10 +114,11 @@ class OxOperitPromptRunner {
   Future<Object?> run(
     OxOperitPromptModule module,
     Map<String, dynamic> event, {
+    required OxOperitPromptFamily family,
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
   }) => _invoke(
-    'runFinalize',
+    family.runMethod,
     module,
     event,
     checkCurrent: checkCurrent,

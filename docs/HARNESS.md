@@ -40,7 +40,7 @@ Ox 按所选目录启动本机 Host。聊天页的「更多操作 → 在项目�
 
 在 Linux 的「设备 → 从手机连接」选择使用「本机 Linux」的 Agent，核对项目目录，再选择共享方式。桌面聊天和手机使用同一个项目 Host。
 
-- **局域网**。选一个两台设备可互访的地址，再点「开始共享」。也可以在列表中选择 Tailscale IPv4 地址。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
+- **局域网**。选一个两台设备可互访的私有 IPv4 或 IPv6 地址，再点「开始共享」。列表也包含本机的 Tailscale 地址。手机可以粘贴电脑生成的配对邀请，邀请会带上完整地址和端口。[Tailscale 设备地址](https://tailscale.com/docs/reference/reserved-ip-addresses)
 - **Tailscale HTTPS**。两台设备先登录 Tailscale，并确认手机可以访问电脑。开启 tailnet 的 HTTPS 证书后，在 Ox 点「开始共享」。Ox 使用电脑上已安装的 Tailscale CLI 建立本项目的私有 Serve 映射。停止共享或退出桌面应用时结束该映射。手机使用带账号身份的 Tailscale 连接来配对。[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [启用 HTTPS 证书](https://tailscale.com/docs/how-to/set-up-https-certificates)
 
 点「生成配对码」。在手机的 Agent Harness 设置中选择「远端主机」，填写桌面显示的完整地址，点「使用配对码」并输入六位数字。选用这台电脑安装的 CLI，再测试连接并保存。
@@ -478,6 +478,8 @@ python3 tools/ox-harness-bridge.py --watch http://127.0.0.1:8765
 ## 会话记忆
 
 在「会话设置 → 记忆范围」选择「仅本会话」或「当前 Agent」，即可在这条对话里共享相关记忆。默认关闭。切换桥接地址后，可在会话设置里重新开启。修改或删除先前共享的记录后，Ox 会用新的原生会话继续发送消息。
+
+「仅本会话」要求整理记忆的所有来源都来自本会话。「当前 Agent」可共享在该 Agent 的多个会话中整理的记忆。已共享记忆的整理来源发生变更或缺失后，下一轮也会改用新的原生会话。
 
 在「记忆系统 → 向量模型」选用已安装的 BGE 后，关键词未命中时，Ox 会在本机对当前会话获准共享的条目做语义检索。得分和领先幅度符合要求时，最多随该轮发送一条语义匹配的摘录。 [安装 BGE 与重建索引](MEMORY-SEARCH.md)
 

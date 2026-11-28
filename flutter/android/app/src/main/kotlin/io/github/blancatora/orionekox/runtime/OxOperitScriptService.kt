@@ -39,6 +39,7 @@ class OxOperitScriptService : Service() {
         val action = request.what
         val isCompiler = action == COMPILE_TYPESCRIPT
         if (!isCompiler && action != RUN_TOOL && action != DISCOVER_FINALIZE && action != RUN_FINALIZE &&
+            action != DISCOVER_COMPOSE && action != RUN_COMPOSE &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
         val recipient = request.replyTo ?: return@Handler false
         val args = request.data
@@ -153,7 +154,13 @@ class OxOperitScriptService : Service() {
                     val json = if (OxOperitInputMenu.isMenu(action)) {
                         OxOperitInputMenu.evaluate(engine, entry, source, action, environment)
                     } else {
-                        engine.evaluate<String>(OxOperitPromptFinalize.script(entry, source, action == DISCOVER_FINALIZE))
+                        engine.evaluate<String>(
+                            OxOperitPromptFinalize.script(
+                                entry, source,
+                                discover = action == DISCOVER_FINALIZE || action == DISCOVER_COMPOSE,
+                                compose = action == DISCOVER_COMPOSE || action == RUN_COMPOSE,
+                            ),
+                        )
                     }
                     OxOperitHookFiles.write(hookOutput, json)
                     return@withTimeout Bundle().apply { putBoolean("hookReady", true) }
@@ -219,6 +226,8 @@ class OxOperitScriptService : Service() {
         const val DISCOVER_FINALIZE = 2
         const val RUN_FINALIZE = 3
         const val COMPILE_TYPESCRIPT = 7
+        const val DISCOVER_COMPOSE = 8
+        const val RUN_COMPOSE = 9
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L

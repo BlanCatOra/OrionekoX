@@ -228,6 +228,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         : null;
     final record = records.singleOrNull ?? summary;
     final original = record == null || summary != null ? null : store!.sourceOf(record.agentId, record);
+    late final evidence = OxDreamingEvidence(
+      store!.recordsOf(record!.agentId),
+      widget.runtime?.dreamingChatSource(record.agentId),
+    );
     final chat = record == null ? null : _findMessage(record, original);
     final sessionKey = record != null && record.sourceSession.isNotEmpty
         ? record.sourceSession
@@ -458,7 +462,24 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                     style: t.typography.bodyMuted,
                   ),
                 if (record.dreaming case final provenance?)
-                  MemoryDreamingReferences(sources: provenance.sources),
+                  ...[
+                    if (!evidence.verifiesRecord(record))
+                      Text(
+                        '部分整理来源已变更或不可用，已停止自动召回。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    MemoryDreamingReferences(
+                      sources: provenance.sources,
+                      sourceStatus: (ref) {
+                        final matched = evidence.sourceFor(ref, owner: record.agentId);
+                        if (matched == null) return '来源当前不可用';
+                        if (oxDreamingDigest(matched.text) != provenance.digest) {
+                          return '原文已更改';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
               ],
             ),
           ),

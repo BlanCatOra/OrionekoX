@@ -36,6 +36,10 @@ internal object OxSecondaryDisplayError {
     const val LAUNCH_FAILED = 7
     const val DISPLAY_ERROR = 8
     const val INPUT_FAILED = 9
+    const val TEXT_INPUT_UNAVAILABLE = 10
+    const val TEXT_TARGET_UNAVAILABLE = 11
+    const val TEXT_UNMAPPABLE = 12
+    const val TEXT_INPUT_FAILED = 13
 
     fun fail(code: Int, message: String): Nothing = throw OxSecondaryDisplayFailure(code, message)
 
@@ -48,6 +52,10 @@ internal object OxSecondaryDisplayError {
         DEVICE_LOCKED -> "device_locked"
         LAUNCH_FAILED -> "launch_failed"
         INPUT_FAILED -> "input_failed"
+        TEXT_INPUT_UNAVAILABLE -> "text_input_unavailable"
+        TEXT_TARGET_UNAVAILABLE -> "text_target_unavailable"
+        TEXT_UNMAPPABLE -> "text_unmappable"
+        TEXT_INPUT_FAILED -> "text_input_failed"
         else -> "display_error"
     }
 }

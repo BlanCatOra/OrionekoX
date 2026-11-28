@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
@@ -37,6 +38,7 @@ void main() {
   Completer<void>? gate;
   bool discoveryFails = false;
   List<String> declared = [hookA, hookB];
+  List<String> composition = [];
 
   File archive(String name, int version) {
     final archive = Archive()
@@ -88,6 +90,7 @@ void main() {
     grants = OxOperitPromptGrants(path);
     discoveries = 0;
     declared = [hookA, hookB];
+    composition = [];
     gate = null;
     discoveryFails = false;
     final messenger =
@@ -104,6 +107,7 @@ void main() {
       };
     });
     messenger.setMockMethodCallHandler(scriptChannel, (call) async {
+      if (call.method == 'discoverCompose') return jsonEncode(composition);
       expect(call.method, 'discoverFinalize');
       expect(call.arguments['source'], script);
       expect(call.arguments['entry'], 'main.js');
@@ -191,6 +195,57 @@ void main() {
     expect(grants.forAgent('tea').single.hookId, hookB);
   });
 
+  test('升级前的发送前授权保留原令牌，同名组合回调需要独立授权', () async {
+    final installed = await install(archive('books', 1));
+    final db = sqlite3.open('$path.operit-prompt.sqlite3');
+    try {
+      db.execute('''
+        CREATE TABLE prompt_grant(
+          agent TEXT NOT NULL, package_key TEXT NOT NULL, installation TEXT NOT NULL,
+          digest TEXT NOT NULL, hook TEXT NOT NULL, token TEXT NOT NULL,
+          PRIMARY KEY(agent, package_key, installation, digest, hook)
+        ) WITHOUT ROWID
+      ''');
+      db.userVersion = 1;
+      db.execute('INSERT INTO prompt_grant VALUES (?,?,?,?,?,?)', [
+        'ink',
+        installed.key,
+        installed.installation,
+        installed.sourceDigest,
+        hookA,
+        'original-token',
+      ]);
+    } finally {
+      db.close();
+    }
+    final old = grants.forAgent('ink').single;
+    expect(old.hook, (family: OxOperitPromptFamily.finalize, id: hookA));
+    expect(grants.isCurrent(old), isTrue);
+    grants.setEnabled(
+      'ink',
+      installed,
+      hookA,
+      family: OxOperitPromptFamily.compose,
+      enabled: true,
+    );
+    final reopened = OxOperitPromptGrants(path);
+    final both = reopened.forAgent('ink');
+    expect(both.map((grant) => grant.family), OxOperitPromptFamily.values);
+    expect(both.last.token, 'original-token');
+    expect(reopened.isCurrent(old), isTrue);
+    reopened.setEnabled(
+      'ink',
+      installed,
+      hookA,
+      family: OxOperitPromptFamily.compose,
+      enabled: false,
+      expectedToken: both.first.token,
+    );
+    expect(grants.isCurrent(both.first), isFalse);
+    expect(grants.isCurrent(old), isTrue);
+    expect(grants.forAgent('tea'), isEmpty);
+  });
+
   test('版本替换、卸载后重新导入同字节和另一份资料都需要新授权', () async {
     final v1 = archive('books', 1), v2 = archive('books', 2);
     final first = await install(v1);
@@ -247,8 +302,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder toggle(String hook) =>
-      find.byWidgetPredicate((w) => w is OxSwitch && w.semanticLabel == hook);
+  Finder toggle(
+    String hook, {
+    OxOperitPromptFamily family = OxOperitPromptFamily.finalize,
+  }) => find.byWidgetPredicate(
+    (w) => w is OxSwitch && w.semanticLabel == '$hook · ${family.label}',
+  );
   Future<void> showPackage(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(home: ToolExecutionChainPage(providers: app)),
@@ -268,11 +327,21 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
     final saved = (await tester.runAsync(() => install(archive('books', 1))))!;
+    composition = [hookA];
     await showPackage(tester);
     await until(tester, () => toggle(hookA).evaluate().isNotEmpty);
-    expect(find.textContaining('本轮发给 API 的对话'), findsOneWidget);
+    expect(find.textContaining('所选 Agent 发给 API 的系统提示词或对话'), findsOneWidget);
     expect(discoveries, 1);
+    final composeToggle = toggle(hookA, family: OxOperitPromptFamily.compose);
+    await tap(tester, composeToggle);
+    expect(grants.forAgent('ink').single.family, OxOperitPromptFamily.compose);
+    expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
     await tap(tester, toggle(hookA));
+    expect(
+      grants.forAgent('ink').map((grant) => grant.family),
+      OxOperitPromptFamily.values,
+    );
+    await tap(tester, composeToggle);
     expect(grants.forAgent('ink').single.hookId, hookA);
     expect(grants.forAgent('tea'), isEmpty);
     await tap(tester, find.text('茶室'));

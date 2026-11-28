@@ -11,17 +11,12 @@ typedef OxDesktopPairedDevice = ({String id, String name});
 
 Future<List<OxDesktopShareAddress>> oxDesktopShareAddresses() async {
   final found = <String, OxDesktopShareAddress>{};
-  for (final interface in await NetworkInterface.list(
-    type: InternetAddressType.IPv4,
-  )) {
+  for (final interface in await NetworkInterface.list()) {
     for (final address in interface.addresses) {
-      final parts = address.rawAddress;
-      final privateLan =
-          parts[0] == 10 ||
-          (parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31) ||
-          (parts[0] == 192 && parts[1] == 168);
-      final shared = parts[0] == 100 && parts[1] >= 64 && parts[1] <= 127;
-      if (!privateLan && !shared) continue;
+      if (!isOxPrivateHarnessAddress(address)) continue;
+      final shared =
+          address.type == InternetAddressType.IPv4 &&
+          address.rawAddress[0] == 100;
       final network = interface.name.startsWith('tailscale')
           ? 'Tailscale'
           : shared
@@ -63,7 +58,8 @@ extension OxDesktopHarnessSharing on OxDesktopHarnessHost {
     );
     final endpoint = _lanShareEndpoint(reply['endpoint']);
     if (endpoint == null ||
-        endpoint.host != address ||
+        InternetAddress.tryParse(endpoint.host) !=
+            InternetAddress.tryParse(address) ||
         (port != 0 && endpoint.port != port)) {
       throw OxHarnessException('本机 Host 返回了无效的共享地址。');
     }
@@ -141,8 +137,7 @@ Uri? _lanShareEndpoint(Object? value) {
   final uri = value is String ? parseOxRemoteHarnessEndpoint(value) : null;
   if (uri == null ||
       uri.scheme != 'http' ||
-      !uri.hasPort ||
-      InternetAddress.tryParse(uri.host)?.type != InternetAddressType.IPv4 ||
+      InternetAddress.tryParse(uri.host) == null ||
       uri.path.isNotEmpty) {
     return null;
   }
@@ -170,7 +165,7 @@ String _shareError(Object? code) => switch (code) {
   'share_bind_failed' => '无法在这个地址监听。请确认网络仍可用，或选一个新端口。',
   'share_already_active' => '项目已在共享，请先停止当前共享。',
   'share_not_running' => '请先打开本机项目共享。',
-  'invalid_share_address' => '请选择本机的局域网或 Tailscale IPv4 地址。',
+  'invalid_share_address' => '请选择本机的私有局域网或 Tailscale 地址。',
   'share_state_unavailable' => '无法保存共享地址，请检查本机存储。',
   'tailscale_unavailable' => '找不到可用的 Tailscale，请安装后重试。',
   'tailscale_not_connected' => 'Tailscale 未连通，请检查登录和设备 DNS。',

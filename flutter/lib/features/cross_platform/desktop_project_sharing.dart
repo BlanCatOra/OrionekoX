@@ -325,7 +325,7 @@ class _DesktopProjectSharingState extends State<_DesktopProjectSharing> {
               DropdownButton<String>(
                 value: address?.address,
                 isExpanded: true,
-                hint: Text(_busy ? '正在读取网络地址' : '未找到本机的私有 IPv4 地址'),
+                hint: Text(_busy ? '正在读取网络地址' : '未找到本机的私有网络地址'),
                 items: [
                   for (final item in _addresses)
                     DropdownMenuItem(

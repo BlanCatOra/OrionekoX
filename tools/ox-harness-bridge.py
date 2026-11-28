@@ -7238,11 +7238,12 @@ class SharedHandler(Handler):
             address, port = tailscale_site
             scheme, default_port = "https", 443
         else:
-            address, port = self.server.server_address
+            address, port = self.server.server_address[:2]
             scheme, default_port = "http", 80
-        authorities = {f"{address}:{port}"}
+        host_name = shared_host_name(address)
+        authorities = {f"{host_name}:{port}"}
         if port == default_port:
-            authorities.add(address)
+            authorities.add(host_name)
         host = self.headers.get_all("Host", [])
         origin = self.headers.get_all("Origin", [])
         target = self.requestline.split()[1]
@@ -7293,6 +7294,8 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     def __init__(self, addr, bridge: Bridge, *, sharing=False, tailscale_site=None):
         if tailscale_site is not None and (not sharing or addr[0] != "127.0.0.1"):
             raise ValueError("Tailscale Serve requires a separate loopback sharing listener")
+        if sharing and ":" in addr[0]:
+            self.address_family = socket.AF_INET6
         self.bridge = bridge
         self.sharing = sharing
         self.tailscale_site = tailscale_site
@@ -7380,23 +7383,27 @@ class BridgeHTTPServer(ThreadingHTTPServer):
         bridge.continuations.close()
 
 
-# RFC 1918 private networks and the shared address space used by Tailscale.
+# Private LAN and Tailscale addresses eligible for an explicit sharing listener.
 MANAGED_SHARE_NETWORKS = tuple(
     ipaddress.IPv4Network((ipaddress.IPv4Address(bytes(octets)), length))
     for octets, length in (
         ((10, 0, 0, 0), 8), ((172, 16, 0, 0), 12),
         ((192, 168, 0, 0), 16), ((100, 64, 0, 0), 10),
     )
-)
+) + (ipaddress.IPv6Network("fd00::/8"),)
 MANAGED_SHARE_TEST_NETWORK = ipaddress.IPv4Network("127.0.0.0/24")
 
 
+def shared_host_name(address):
+    return f"[{address}]" if ":" in address else address
+
+
 def managed_share_address(value):
-    if not isinstance(value, str):
+    if not isinstance(value, str) or "%" in value:
         return None
     try:
-        address = ipaddress.IPv4Address(value)
-    except ipaddress.AddressValueError:
+        address = ipaddress.ip_address(value)
+    except ValueError:
         return None
     if any(address in network for network in MANAGED_SHARE_NETWORKS):
         return address
@@ -7406,7 +7413,7 @@ def managed_share_address(value):
     return None
 
 
-def assigned_ipv4(address):
+def assigned_share_address(address):
     # Check the interface even on systems configured to permit nonlocal binds.
     import ctypes
 
@@ -7432,8 +7439,12 @@ def assigned_ipv4(address):
                 family = ctypes.string_at(item.address, 2)
                 # BSD (including macOS) stores the sockaddr length first.
                 family = int.from_bytes(family, sys.byteorder) if sys.platform.startswith("linux") else family[1]
-                if family == socket.AF_INET and ctypes.string_at(item.address + 4, 4) == address.packed:
-                    return True
+                if family == socket.AF_INET and address.version == 4:
+                    if ctypes.string_at(item.address + 4, 4) == address.packed:
+                        return True
+                if family == socket.AF_INET6 and address.version == 6:
+                    if ctypes.string_at(item.address + 8, 16) == address.packed:
+                        return True
             entry = item.next
         return False
     finally:
@@ -7602,7 +7613,7 @@ class ManagedSharing:
 
     @staticmethod
     def endpoint(location):
-        return None if location is None else f"http://{location[0]}:{location[1]}"
+        return None if location is None else f"http://{shared_host_name(location[0])}:{location[1]}"
 
     @staticmethod
     def read_endpoint(path, limit):
@@ -7618,11 +7629,12 @@ class ManagedSharing:
             return ""
 
     def load_last(self):
-        match = re.fullmatch(r"http://([0-9.]{7,15}):([1-9][0-9]{0,4})", self.read_endpoint(self.receipt, 64))
+        match = re.fullmatch(r"http://(\[[0-9a-f:]{2,39}\]|[0-9.]{7,15}):([1-9][0-9]{0,4})",
+                             self.read_endpoint(self.receipt, 64))
         if match:
-            address, port = match[1], int(match[2])
-            if managed_share_address(address) is not None and port <= 65535:
-                return address, port
+            address, port = managed_share_address(match[1].strip("[]")), int(match[2])
+            if address is not None and port <= 65535:
+                return str(address), port
         return None
 
     def load_last_tailscale(self):
@@ -7675,7 +7687,8 @@ class ManagedSharing:
     def start(self, address, port):
         selected = managed_share_address(address)
         if selected is None:
-            raise SessionOperationError(400, "invalid_share_address", "select a private IPv4 address")
+            raise SessionOperationError(400, "invalid_share_address", "select a private network address")
+        address = str(selected)
         if type(port) is not int or not 0 <= port <= 65535:
             raise SessionOperationError(400, "invalid_request", "invalid sharing port")
         if self.server is not None:
@@ -7686,7 +7699,7 @@ class ManagedSharing:
         if port == 0 and self.last is not None and self.last[0] == address:
             port = self.last[1]
         try:
-            if not selected.is_loopback and not assigned_ipv4(selected):
+            if not selected.is_loopback and not assigned_share_address(selected):
                 raise OSError("address is not assigned to this host")
             self.bridge.device_pairing.clear_sharing_challenge()
             server = BridgeHTTPServer((address, port), self.bridge, sharing=True)

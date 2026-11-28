@@ -246,19 +246,27 @@ abstract final class OxHarnessMemory {
       !_controls.hasMatch(id) &&
       utf8.encode(id).length <= _maxIdBytes;
 
+  static bool sourceInSession(OxMemoryRecord record, String sessionId) =>
+      record.sourceSession == sessionId &&
+      (record.dreaming?.sources.every((ref) => ref.session == sessionId) ?? true);
+
   /// 核对来源会话与轮次是否处于当前共享范围内。
   static bool allowsSource(
     OxMemoryRecord record, {
     required String sessionId,
     required OxHarnessMemoryScope scope,
     required Map<String, Set<String>> allowedTurns,
+    bool Function(OxMemoryRecord)? provenanceAvailable,
   }) {
     if (record.sourceDeleted ||
         scope == OxHarnessMemoryScope.off ||
         record.layer == OxMemoryLayer.l3 ||
         (scope == OxHarnessMemoryScope.session &&
-            record.sourceSession != sessionId)) {
+            !sourceInSession(record, sessionId))) {
       return false;
+    }
+    if (record.dreaming != null) {
+      return provenanceAvailable?.call(record) == true;
     }
     final source = allowedTurns[record.sourceSession];
     if (record.sourceTurnId.isNotEmpty &&
@@ -278,6 +286,7 @@ abstract final class OxHarnessMemory {
     required Iterable<OxMemoryRecord> records,
     required Map<String, Set<String>> allowedTurns,
     required Set<String> conversationText,
+    bool Function(OxMemoryRecord)? provenanceAvailable,
     void Function(OxMemoryRecord)? onCandidate,
     OxCoreMemorySource? semanticSource,
   }) {
@@ -299,6 +308,7 @@ abstract final class OxHarnessMemory {
             sessionId: sessionId,
             scope: scope,
             allowedTurns: allowedTurns,
+            provenanceAvailable: provenanceAvailable,
           )) {
         continue;
       }
@@ -307,7 +317,12 @@ abstract final class OxHarnessMemory {
         '${record.layer.key}\u0000${record.id}',
       );
       final version = OxHarnessDigest.sha256Hex(
-        jsonEncode([record.content, record.sourceSession, record.sourceTurnId]),
+        jsonEncode([
+          record.content,
+          record.sourceSession,
+          record.sourceTurnId,
+          if (record.dreaming case final provenance?) provenance.toJson(),
+        ]),
       );
       if (versions.containsKey(key)) continue;
       versions[key] = version;

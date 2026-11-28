@@ -1193,8 +1193,11 @@ class OxChatRuntimeController extends ChangeNotifier {
       if (initial.isNotEmpty) _persistSafely();
     }
     _syncSelectionToAppProviders(restoring: true);
-    _appProviders?.bindChatMemory(this, (agent) =>
-        memoryConversationRecords(agent, includeOriginals: false));
+    _appProviders?.bindChatMemory(
+      this,
+      (agent) => memoryConversationRecords(agent, includeOriginals: false),
+      dreamingChatSource,
+    );
     _appProviders?.addListener(_checkPetAgents);
     if (resumeHarness) _resumeSavedHarnessTurn();
   }
@@ -1947,27 +1950,44 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
-  /// 为一次手动整理按需核对本 Agent 的原消息。分支引用原消息，只计一次。
+  /// 按需核对本 Agent 的原消息。分支引用原消息，只计一次。
   OxDreamingChatSource dreamingChatSource(String agentId, {String? epoch}) {
     final imported = epoch == null
         ? const <String>{}
         : _appProviders?.memoryStore.dreamingReview(agentId).background.restoredEpochs ?? const <String>{};
-    final owned = {for (final session in sessions) if (session.agentId == agentId) session.id};
-    final cache = <String, Map<String, OxChatMessage>>{};
-    late final projected = {
-      for (final record in memoryConversationRecords(agentId))
-        (record.sourceSession, record.sourceTurnId): record.content,
-    };
+    final owned = <String, OxChatSessionMeta?>{};
+    for (final session in sessions) {
+      final unique = !owned.containsKey(session.id) && session.agentId == agentId;
+      owned[session.id] = unique ? session : null;
+    }
+    final cache = <String, Map<String, OxChatMessage?>>{};
+    final projected = <String, Map<String, String>>{};
     OxChatMessage? message(String session, String id) {
-      if (!owned.contains(session)) return null;
-      return (cache[session] ??= {for (final row in messagesOf(session)) row.id: row})[id];
+      if (owned[session]?.agentId != agentId) return null;
+      return cache.putIfAbsent(session, () {
+        final byId = <String, OxChatMessage?>{};
+        for (final row in messagesOf(session)) {
+          byId[row.id] = byId.containsKey(row.id) ? null : row;
+        }
+        return byId;
+      })[id];
     }
     String? sourceText(String session, String id, OxChatMessage? live) {
       if (live != null) return live.text.isEmpty ? live.rawMarkdown : live.text;
-      return epoch == null ? projected[(session, id)] : null;
+      final meta = owned[session];
+      if (epoch != null ||
+          meta == null ||
+          meta.agentId != agentId ||
+          cache[session]?.containsKey(id) == true) {
+        return null;
+      }
+      return (projected[session] ??= {
+        for (final record in _memoryConversationRecords(agentId, [meta]))
+          record.sourceTurnId: record.content,
+      })[id];
     }
     return (record) {
-      if (record.agentId != agentId) return null;
+      if (_disposed || record.agentId != agentId) return null;
       final row = message(record.sourceSession, record.sourceTurnId);
       final (session, turn) = row?._activitySource ?? (record.sourceSession, record.sourceTurnId);
       final original = message(session, turn);
@@ -2021,10 +2041,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       receipt.owner,
       receipt.sources,
       includeSessionSummaries: identical(receipt, reply.firstRecallMemory),
-      unavailable: (record) =>
-          OxCoreMemory.hasSource(record, memorySourceAvailable)
-          ? null
-          : '来源不可用',
+      unavailable: (record, sourceAvailable) {
+        if (OxCoreMemory.hasSource(record, sourceAvailable)) return null;
+        return record.dreaming != null ? '整理来源不可用' : '来源不可用';
+      },
     );
   }
 
@@ -2057,9 +2077,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       receipt.owner,
       receipt.sources,
       showPausedBody: false,
-      unavailable: (record) {
+      unavailable: (record, sourceAvailable) {
         if (scope == OxHarnessMemoryScope.session &&
-            record.sourceSession != session.id) {
+            !OxHarnessMemory.sourceInSession(record, session.id)) {
           return '超出当前共享范围';
         }
         final allowed = OxHarnessMemory.allowsSource(
@@ -2067,8 +2087,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           sessionId: session.id,
           scope: scope,
           allowedTurns: allowedTurns,
+          provenanceAvailable: sourceAvailable,
         );
-        return allowed ? null : '来源不可用';
+        if (allowed) return null;
+        return record.dreaming != null ? '整理来源不可用' : '来源不可用';
       },
     );
   }
@@ -2077,7 +2099,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     OxAppProviders providers,
     String owner,
     List<OxCoreMemorySource> sources, {
-    required String? Function(OxMemoryRecord) unavailable,
+    required String? Function(
+      OxMemoryRecord,
+      bool Function(OxMemoryRecord),
+    ) unavailable,
     bool showPausedBody = true,
     bool includeSessionSummaries = false,
   }) {
@@ -2095,6 +2120,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           (source: source, state: '记忆库暂不可读', current: null),
       ];
     }
+    final sourceAvailable = memorySourceCheck(owner, records.values);
     return sources.map<OxMemoryReceiptRow>((source) {
       final record = records[(source.layer, source.id)];
       if (record == null) {
@@ -2105,7 +2131,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         );
       }
       final paused = record.recallPaused;
-      final reason = paused && showPausedBody ? null : unavailable(record);
+      final reason = paused && showPausedBody
+          ? null
+          : unavailable(record, sourceAvailable);
       if (reason != null) {
         return (source: source, state: reason, current: null);
       }
@@ -2162,6 +2190,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     } on OxMemoryStorageException {
       throw const FormatException('记忆库暂不可读，请重新发送。');
     }
+    final sourceAvailable = memorySourceCheck(owner, records.values);
     for (final original in selected) {
       final current = records[(original.layer, original.id)];
       if (current == null || !current.canRecall ||
@@ -2169,7 +2198,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           current.content != original.content ||
           current.sourceSession != original.sourceSession ||
           current.sourceTurnId != original.sourceTurnId ||
-          !OxCoreMemory.hasSource(current, memorySourceAvailable)) {
+          current.dreaming != original.dreaming ||
+          !OxCoreMemory.hasSource(current, sourceAvailable)) {
         final label = original.layer == OxMemoryLayer.l3 ? '常驻记忆' : '相关记忆';
         throw FormatException('$label来源已更改，请重新发送。');
       }
@@ -2177,6 +2207,33 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   bool memorySourceAvailable(OxMemoryRecord record) {
+    if (record.dreaming == null) return _linkedMemorySourceAvailable(record);
+    try {
+      final sourceAvailable = memorySourceCheck(
+        record.agentId,
+        _appProviders?.memoryStore.readCurrentRecords(record.agentId) ?? const [],
+      );
+      return sourceAvailable(record);
+    } on OxMemoryStorageException {
+      return false;
+    }
+  }
+
+  /// 同一次选择复用当前 Agent 的来源快照。
+  bool Function(OxMemoryRecord) memorySourceCheck(
+    String owner,
+    Iterable<OxMemoryRecord> records,
+  ) {
+    late final provenance = OxDreamingEvidence.recallCheck(
+      records,
+      chatSource: dreamingChatSource(owner),
+    );
+    return (record) => record.agentId == owner && (record.dreaming != null
+        ? provenance(record)
+        : _linkedMemorySourceAvailable(record));
+  }
+
+  bool _linkedMemorySourceAvailable(OxMemoryRecord record) {
     if (record.sourceTurnId.isNotEmpty) {
       return locateMessageForReading(
         agentId: record.agentId,
@@ -3465,13 +3522,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
 
       try {
+        final records = providersState.memoryStore.readCurrentRecords(originAgentId);
         return OxHarnessMemory.select(
           agentId: originAgentId,
           sessionId: originSessionId,
           scope: scope,
           query: prompt,
-          records: providersState.memoryStore.recordsForSharing(originAgentId),
+          records: records,
           allowedTurns: _harnessMemoryAllowedTurns(originSession, scope),
+          provenanceAvailable: memorySourceCheck(originAgentId, records),
           conversationText: conversationText,
           onCandidate: onCandidate,
           semanticSource: providersState.embeddingModel == OxBgePackage.model
@@ -3527,6 +3586,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           job: job,
           recordDigests: {
             for (final entry in sources.entries) entry.key: entry.value.digest,
+          },
+          verifiedVersions: {
+            for (final record in candidates)
+              if (record.dreaming != null)
+                (record.id, record.layer.key): record.currentVersion,
           },
         );
         call.throwIfCancelled();

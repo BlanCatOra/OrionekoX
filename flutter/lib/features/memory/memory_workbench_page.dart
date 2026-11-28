@@ -545,8 +545,9 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     }
     final conversationRecords = projected.records;
     final fromConversation = Set<OxMemoryRecord>.identity()..addAll(conversationRecords);
+    final saved = _allRecords;
     final all = <OxMemoryRecord>[
-      ..._allRecords,
+      ...saved,
       ...conversationRecords,
     ];
     final records = _filteredRecords(all);
@@ -558,7 +559,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         ? OxCoreMemory.select(
             _agentId,
             all,
-            sourceAvailable: widget.sourceAvailable,
+            sourceAvailable: widget.runtime?.memorySourceCheck(owner, saved) ??
+                widget.sourceAvailable,
           )
         : null;
 

@@ -15,6 +15,7 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 
 part 'ox_phone_display_app_picker.dart';
 part 'ox_phone_display_preview.dart';
+part 'ox_phone_display_text_input.dart';
 
 class OxPhoneDisplayPage extends StatefulWidget {
   const OxPhoneDisplayPage({super.key, required this.providers});
@@ -44,8 +45,10 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   String? _previewProblem;
   _DisplayAction? _action;
   bool _openingPicker = false;
+  bool _openingTextInput = false;
   bool _confirmingHandoff = false;
   bool _sendingInput = false;
+  String _textDraft = '';
 
   bool _routeVisible = false;
   late bool _resumed;
@@ -174,16 +177,19 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   void _applyStatus(OxPhoneDisplayStatus status) {
     final previous = _status?.session;
     final next = status.session;
+    final controlChanged =
+        previous?.id != next?.id ||
+        previous?.controlEpoch != next?.controlEpoch;
     final resetFrame =
         status.connection != OxPhoneDisplayConnection.ready ||
-        previous?.id != next?.id ||
-        previous?.controlEpoch != next?.controlEpoch ||
+        controlChanged ||
         previous?.width != next?.width ||
         previous?.height != next?.height;
     if (resetFrame) _replaceFrame(null);
     setState(() {
       _status = status;
       _statusProblem = null;
+      if (controlChanged) _textDraft = '';
       if (resetFrame) _previewProblem = null;
     });
   }
@@ -366,6 +372,59 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         return _service.status();
       });
 
+  Future<void> _openTextInput(
+    BuildContext trigger,
+    OxPhoneDisplaySession session,
+  ) async {
+    if (_openingTextInput ||
+        !_canTouch(session) ||
+        _sendingInput ||
+        _status?.textInputAvailable != true) {
+      return;
+    }
+    _openingTextInput = true;
+    try {
+      await OxSheet.show<void>(
+        context,
+        title: '输入到副屏',
+        trigger: trigger,
+        child: _PhoneDisplayTextInput(
+          draft: _textDraft,
+          onChanged: (text) => _textDraft = text,
+          send: (text) async {
+            final current = _status?.session;
+            if (!mounted ||
+                !_resumed ||
+                _sendingInput ||
+                current == null ||
+                current.id != session.id ||
+                current.controlEpoch != session.controlEpoch ||
+                !_canTouch(current)) {
+              throw PlatformException(
+                code: 'owner_changed',
+                message: '副屏会话已变更。请回到预览重新操作。',
+              );
+            }
+            _sendingInput = true;
+            try {
+              await _service.typeText(
+                session.id,
+                text: text,
+                controlEpoch: session.controlEpoch,
+              );
+              _textDraft = '';
+            } finally {
+              _sendingInput = false;
+            }
+          },
+        ),
+      );
+    } finally {
+      _openingTextInput = false;
+      if (mounted) _requestStatus();
+    }
+  }
+
   Future<void> _input(
     OxPhoneDisplaySession session,
     Future<void> Function() send,
@@ -497,6 +556,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           Wrap(
             spacing: tokens.spacing.sm,
             runSpacing: tokens.spacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (agentOwns)
                 OxButton(
@@ -517,17 +577,31 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
                       ? () => unawaited(_handoff(session))
                       : null,
                 ),
-              if (!agentOwns)
-                OxButton(
-                  label: '副屏返回',
-                  size: OxButtonSize.compact,
-                  tone: OxButtonTone.secondary,
+              if (!agentOwns) ...[
+                if (_status?.textInputAvailable == true)
+                  Builder(
+                    builder: (trigger) => OxIconButton(
+                      icon: Icons.keyboard_alt_outlined,
+                      semanticLabel: '输入文字',
+                      tooltip: '输入文字',
+                      tone: OxIconButtonTone.bordered,
+                      onPressed: _canTouch(session)
+                          ? () => unawaited(_openTextInput(trigger, session))
+                          : null,
+                    ),
+                  ),
+                OxIconButton(
+                  icon: Icons.arrow_back_rounded,
+                  semanticLabel: '副屏返回',
+                  tooltip: '副屏返回',
+                  tone: OxIconButtonTone.bordered,
                   onPressed: _canTouch(session)
                       ? () => unawaited(
                           _input(session, () => _service.pressBack(session.id)),
                         )
                       : null,
                 ),
+              ],
               OxButton(
                 label: '结束副屏',
                 size: OxButtonSize.compact,

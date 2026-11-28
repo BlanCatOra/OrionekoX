@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
+import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 class _Loopback extends HttpOverrides {}
@@ -16,6 +19,82 @@ void main() {
   const agent = 'display-reader';
   const screen = 'display-fixture';
   final pixels = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
+
+  test('副屏文字只交给获准 Agent 的当前控制代次', () async {
+    const text = 'Paper shelf 42?';
+    final registry = OxToolRegistry()..upsert(OxPhoneDisplayTools.spec);
+    final executor = OxToolExecutor(registry: registry);
+    OxPhoneDisplayTools.bind(executor);
+    final writes = <Map<Object?, Object?>>[];
+    var textAvailable = true;
+    var revokedInNative = false;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return {
+            'supported': true,
+            'connection': 'ready',
+            'textInputAvailable': textAvailable,
+            'session': {
+              'id': screen,
+              'displayId': 9,
+              'width': 576,
+              'height': 1024,
+              'label': '副屏样本',
+              'owner': 'agent',
+              'controlEpoch': 31,
+              'agentId': agent,
+            },
+          };
+        case 'typeText':
+          if (revokedInNative) {
+            throw PlatformException(
+              code: 'owner_changed',
+              message: '副屏控制权已变更。',
+            );
+          }
+          writes.add(Map<Object?, Object?>.from(call.arguments as Map));
+          return null;
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<OxToolExecutionResult> type({
+      String owner = agent,
+      String input = text,
+    }) => executor.execute(
+      callId: 'write-1',
+      toolName: 'phone_display',
+      arguments: {'action': 'type', 'text': input},
+      context: (agentId: owner, sessionId: 'thread'),
+    );
+
+    expect((await type(owner: 'other-agent')).ok, isFalse);
+        final tooLong = 'a' * (OxPhoneDisplayService.maxTextLength + 1);
+        expect((await type(input: tooLong)).ok, isFalse);
+    textAvailable = false;
+    expect((await type()).error, contains('暂不支持键盘输入'));
+    expect(writes, isEmpty);
+    textAvailable = true;
+    final done = await type();
+    expect(done.ok, isTrue);
+    expect(done.output, isNot(contains(text)));
+    expect(writes.single, {
+      'sessionId': screen,
+      'agentId': agent,
+      'controlEpoch': 31,
+      'text': text,
+    });
+    revokedInNative = true;
+    final revoked = await type();
+    expect(revoked.ok, isFalse);
+    expect(revoked.error, '副屏控制权已变更。');
+    expect(writes, hasLength(1));
+  });
 
   for (final takeBack in [false, true]) {
     test(takeBack ? '接管后已拍摄的画面在请求写出前撤回' : '副屏工具结果携带当前帧且聊天记录只保留摘要', () async {

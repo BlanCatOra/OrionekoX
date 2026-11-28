@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// 用户给一个 Agent 和一次包安装授予的单个预处理权限。
@@ -12,10 +13,13 @@ class OxOperitPromptGrant {
       packageKey = row['package_key'] as String,
       installation = row['installation'] as String,
       sourceDigest = row['digest'] as String,
+      family = OxOperitPromptFamily.values.byName(row['family'] as String),
       hookId = row['hook'] as String,
       token = row['token'] as String;
 
   final String agentId, packageKey, installation, sourceDigest, hookId, token;
+  final OxOperitPromptFamily family;
+  OxOperitPromptHookId get hook => (family: family, id: hookId);
 
   bool _matches(OxInstalledOperitPackage? current) =>
       current != null &&
@@ -34,11 +38,13 @@ class OxOperitPromptGrants {
 
   static const _identity =
       'agent=? AND package_key=? AND installation=? AND digest=?';
+  static const _hookIdentity = '$_identity AND family=? AND hook=?';
   static const _schema = '''
-    CREATE TABLE IF NOT EXISTS prompt_grant(
+    CREATE TABLE prompt_grant(
       agent TEXT NOT NULL, package_key TEXT NOT NULL, installation TEXT NOT NULL,
-      digest TEXT NOT NULL, hook TEXT NOT NULL, token TEXT NOT NULL,
-      PRIMARY KEY(agent, package_key, installation, digest, hook)
+      digest TEXT NOT NULL, family TEXT NOT NULL, hook TEXT NOT NULL,
+      token TEXT NOT NULL,
+      PRIMARY KEY(agent, package_key, installation, digest, family, hook)
     ) WITHOUT ROWID''';
 
   List<OxOperitPromptGrant> _read(String where, List<Object?> values) {
@@ -46,12 +52,18 @@ class OxOperitPromptGrants {
     final db = sqlite3.open(_file.path, mode: OpenMode.readOnly);
     try {
       db.execute('PRAGMA busy_timeout=1000');
+      db.execute('BEGIN');
       // 首次授权可能刚创建数据库文件，建表的事务尚未提交。
-      if (db.userVersion == 0) return const [];
-      if (db.userVersion != 1) throw const FormatException('此版本无法读取对话预处理授权。');
+      final version = db.userVersion;
+      if (version == 0) return const [];
+      final table = switch (version) {
+        1 => "(SELECT *, 'finalize' AS family FROM prompt_grant)",
+        2 => 'prompt_grant',
+        _ => throw const FormatException('此版本无法读取对话预处理授权。'),
+      };
       return [
         for (final row in db.select(
-          'SELECT * FROM prompt_grant WHERE $where ORDER BY package_key,hook',
+          'SELECT * FROM $table WHERE $where ORDER BY package_key,family,hook',
           values,
         ))
           OxOperitPromptGrant._(row),
@@ -89,11 +101,12 @@ class OxOperitPromptGrants {
 
   /// 跨越异步边界后重新核对，撤销后重新启用会得到另一份授权。
   bool isCurrent(OxOperitPromptGrant grant) =>
-      _read('$_identity AND hook=? AND token=?', [
+      _read('$_hookIdentity AND token=?', [
         grant.agentId,
         grant.packageKey,
         grant.installation,
         grant.sourceDigest,
+        grant.family.name,
         grant.hookId,
         grant.token,
       ]).isNotEmpty &&
@@ -104,6 +117,7 @@ class OxOperitPromptGrants {
     OxInstalledOperitPackage installed,
     String hookId, {
     required bool enabled,
+    OxOperitPromptFamily family = OxOperitPromptFamily.finalize,
     String? expectedToken,
   }) {
     if (agentId.trim().isEmpty || hookId.trim().isEmpty) {
@@ -119,17 +133,30 @@ class OxOperitPromptGrants {
     try {
       db.execute('PRAGMA busy_timeout=1000');
       db.execute('BEGIN IMMEDIATE');
-      if (db.userVersion == 0) {
-        db.execute(_schema);
-        db.userVersion = 1;
-      } else if (db.userVersion != 1) {
-        throw const FormatException('此版本无法写入对话预处理授权。');
+      switch (db.userVersion) {
+        case 0:
+          db.execute(_schema);
+          db.userVersion = 2;
+        case 1:
+          db.execute('ALTER TABLE prompt_grant RENAME TO prompt_grant_v1');
+          db.execute(_schema);
+          db.execute('''
+            INSERT INTO prompt_grant (agent,package_key,installation,digest,family,hook,token)
+            SELECT agent,package_key,installation,digest,'finalize',hook,token FROM prompt_grant_v1
+          ''');
+          db.execute('DROP TABLE prompt_grant_v1');
+          db.userVersion = 2;
+        case 2:
+          break;
+        default:
+          throw const FormatException('此版本无法写入对话预处理授权。');
       }
       final identity = [
         agentId,
         installed.key,
         installed.installation,
         installed.sourceDigest,
+        family.name,
         hookId,
       ];
       if (enabled) {
@@ -139,23 +166,20 @@ class OxOperitPromptGrants {
           List.generate(24, (_) => random.nextInt(256)),
         );
         db.execute(
-          'INSERT OR IGNORE INTO prompt_grant(agent,package_key,installation,digest,hook,token) VALUES(?,?,?,?,?,?)',
+          'INSERT OR IGNORE INTO prompt_grant(agent,package_key,installation,digest,family,hook,token) VALUES(?,?,?,?,?,?,?)',
           [...identity, token],
         );
       } else if (expectedToken == null) {
-        db.execute(
-          'DELETE FROM prompt_grant WHERE $_identity AND hook=?',
-          identity,
-        );
+        db.execute('DELETE FROM prompt_grant WHERE $_hookIdentity', identity);
       } else {
         db.execute(
-          'DELETE FROM prompt_grant WHERE $_identity AND hook=? AND token=?',
+          'DELETE FROM prompt_grant WHERE $_hookIdentity AND token=?',
           [...identity, expectedToken],
         );
         if (db.updatedRows == 0 &&
             db
                 .select(
-                  'SELECT 1 FROM prompt_grant WHERE $_identity AND hook=?',
+                  'SELECT 1 FROM prompt_grant WHERE $_hookIdentity',
                   identity,
                 )
                 .isNotEmpty) {

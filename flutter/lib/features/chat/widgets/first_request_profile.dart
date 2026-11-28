@@ -91,7 +91,12 @@ class _FirstRequestProfileState extends State<FirstRequestProfile> {
           Text('Operit 预处理', style: t.typography.label),
           for (final hook in operit.hooks)
             Text(
-              [hook.packageName, if (hook.version.isNotEmpty) hook.version, hook.hookId].join(' · '),
+              [
+                hook.packageName,
+                if (hook.version.isNotEmpty) hook.version,
+                hook.family.label,
+                hook.hookId,
+              ].join(' · '),
               style: t.typography.body,
             ),
           Text(

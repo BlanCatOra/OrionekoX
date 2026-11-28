@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 Future<void> _send(OxChatRuntimeController chat, String text, {bool voice = false}) async {
@@ -433,9 +434,115 @@ void main() {
         );
         expect(result.ok, isTrue);
         expect(result.memorySources?.records.single.id, summary.id);
+
+        final requestSession = chat.activeSessionId;
+        chat.createSession('第二次核对', agentId: id);
+        final anotherSession = chat.activeSessionId;
+        const originalText = 'atlas 保管清单在蓝色夹册。';
+        chat.messages.add(OxChatMessage(
+          id: 'confirmed-line',
+          isUser: true,
+          text: originalText,
+        ));
+        chat.switchSession(requestSession);
+        final archive = app.memoryStore.appendL0(
+          agentId: id,
+          content: originalText,
+          sourceSession: 'paper-journal',
+          turnId: 'entry',
+        );
+        final provenance = OxDreamingProvenance(
+          oxDreamingDigest(originalText),
+          [
+            OxDreamingSource('', OxMemoryLayer.l0, summary.sourceSession, 'archive-line-0'),
+            OxDreamingSource('', OxMemoryLayer.l0, anotherSession, 'confirmed-line'),
+            OxDreamingSource(archive.id, archive.layer, archive.sourceSession, archive.sourceTurnId),
+          ],
+        );
+        final related = OxMemoryRecord(
+          id: 'reviewed-related',
+          layer: OxMemoryLayer.l2,
+          agentId: id,
+          content: 'atlas 核对完成，目录卡另册登记。',
+          sourceSession: summary.sourceSession,
+          sourceTurnId: 'archive-line-0',
+          dreaming: provenance,
+        );
+        final reviewedCore = related.copyWith(
+          id: 'reviewed-core',
+          layer: OxMemoryLayer.l3,
+          content: '每次借阅保留目录卡副本。',
+        );
+        for (final record in [related, reviewedCore]) {
+          app.memoryStore.saveNote(record.copyWith(content: '旧版 ${record.id}', clearDreaming: true));
+          app.memoryStore.saveNote(record);
+        }
+        await _send(chat, 'atlas');
+        final reviewedReply = chat.messages.last;
+        final reviewedPrompt = _wire(protocol, posted.last).map((r) => r.text).join('\n');
+        expect(reviewedPrompt, contains(related.content));
+        expect(reviewedPrompt, contains(reviewedCore.content));
+        expect(
+          reviewedReply.firstRecallMemory?.sources.map((s) => s.id),
+          contains(related.id),
+        );
+        expect(
+          reviewedReply.firstCoreMemory?.sources.map((s) => s.id),
+          contains(reviewedCore.id),
+        );
+
+        Future<OxToolExecutionResult> search(Map<String, dynamic> arguments) =>
+            app.toolExecutor.execute(
+              callId: 'reviewed-source-search',
+              toolName: 'memory_search',
+              arguments: arguments,
+              context: (agentId: id, sessionId: requestSession),
+            );
+        final pageArgs = {'record_id': related.id, 'layer': related.layer.key};
+        expect((await search(pageArgs)).output, contains(related.content));
+        expect((await search({'query': '目录卡'})).output, contains(related.id));
+
+        chat.switchSession(anotherSession);
+        chat.editMessage('confirmed-line', '原文已经更新。');
+        chat.switchSession(requestSession);
+        for (final (record, inspected) in [
+          (related, chat.inspectFirstRecallMemory(reviewedReply)),
+          (reviewedCore, chat.inspectFirstCoreMemory(reviewedReply)),
+        ]) {
+          final row = inspected!.singleWhere((r) => r.source.id == record.id);
+          expect(row.state, '整理来源不可用');
+          expect(row.current, isNull);
+          final saved = app.memoryStore.recordsForLink(id, id: record.id).single;
+          expect(saved.content, record.content);
+          expect(saved.history.single.content, '旧版 ${record.id}');
+          expect(saved.recallPaused, isFalse);
+        }
+        expect((await search(pageArgs)).ok, isFalse);
+        expect((await search({'limit': 50})).output, isNot(contains(related.content)));
+        expect((await search({'query': '目录卡'})).output, isNot(contains(related.id)));
+
+        await _send(chat, 'atlas');
+        final unavailablePrompt = _wire(protocol, posted.last).map((r) => r.text).join('\n');
+        expect(unavailablePrompt, isNot(contains(related.content)));
+        expect(unavailablePrompt, isNot(contains(reviewedCore.content)));
+
+        final coreBeforePause = app.memoryStore.recordsForLink(id, id: reviewedCore.id).single;
+        app.memoryStore.setRecallPaused(coreBeforePause, paused: true);
+        chat.switchSession(anotherSession);
+        chat.editMessage('confirmed-line', originalText);
+        chat.switchSession(requestSession);
+        expect((await search(pageArgs)).output, contains(related.content));
+        expect((await search({'record_id': reviewedCore.id, 'layer': 'L3'})).ok, isFalse);
+
+        app.memoryStore.remove(id, archive.id, archive.layer);
+        app.memoryStore.upsert(archive.copyWith(agentId: 'other'));
+        expect((await search(pageArgs)).ok, isFalse);
+        app.memoryStore.upsert(archive);
+        expect((await search(pageArgs)).output, contains(related.content));
         chat.deleteSession(summary.sourceSession);
         expect(app.memorySessionSummary(id, summary.id), isNull);
-        final after = chat.inspectFirstRecallMemory(chat.messages.last)!
+        expect((await search(pageArgs)).ok, isFalse);
+        final after = chat.inspectFirstRecallMemory(reviewedReply)!
             .singleWhere((row) => row.source.id == summary!.id);
         expect(after.current, isNull);
       }
@@ -538,7 +645,7 @@ void main() {
       expect(frames.first.role, 'system');
       expect(frames.first.text, contains('卷首说明'));
       expect(frames.last, (role: 'user', text: '核对卷首'));
-      expect(posted, hasLength(4));
+      expect(posted, hasLength(summary == null ? 4 : 6));
     });
   }
 }

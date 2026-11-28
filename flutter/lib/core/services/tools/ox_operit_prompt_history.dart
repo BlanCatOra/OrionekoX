@@ -1,3 +1,5 @@
+import 'ox_operit_prompt_family.dart';
+
 typedef OxPromptTextReplacement = void Function(
   List<Map<String, dynamic>> originals,
   Map<String, dynamic> updated,
@@ -30,6 +32,10 @@ class OxOperitPromptHistory {
   final List<Map<String, dynamic>> messages, chatMessages;
   final String rawInput;
   String get processedInput => _lastUser(messages);
+  String get systemPrompt => [
+    for (final m in messages)
+      if (_kind(m) == 'SYSTEM') textContent(m['content']),
+  ].join('\n\n');
   final Map<String, dynamic> metadata;
   final _MessageReferences _references;
   final OxPromptTextReplacement? _onTextReplaced;
@@ -82,8 +88,12 @@ class OxOperitPromptHistory {
     required String packageId,
     required String model,
     required List<Map<String, dynamic>> tools,
+    OxOperitPromptFamily family = OxOperitPromptFamily.finalize,
+    String? composedPrompt,
+    Map<String, dynamic> composeMetadata = const {},
   }) {
-    final turns = _turns(messages);
+    final composing = family == OxOperitPromptFamily.compose;
+    final turns = composing ? const [] : _turns(messages);
     return {
       'event': stage,
       'eventName': stage,
@@ -93,24 +103,24 @@ class OxOperitPromptHistory {
       'eventPayload': {
         'stage': stage,
         'chatId': sessionId,
-        'rawInput': rawInput,
-        'processedInput': processedInput,
+        'rawInput': composing ? null : rawInput,
+        'processedInput': composing ? null : processedInput,
         'preparedHistory': turns,
-        'chatHistory': identical(chatMessages, messages)
+        'chatHistory': composing || identical(chatMessages, messages)
             ? turns
             : _turns(chatMessages),
-        'metadata': metadata,
-        'systemPrompt': [
-          for (final m in messages)
-            if (_kind(m) == 'SYSTEM') textContent(m['content']),
-        ].join('\n\n'),
-        'modelParameters': {if (model.isNotEmpty) 'model': model},
-        'availableTools': tools,
+        'metadata': composing ? composeMetadata : metadata,
+        'systemPrompt': composing ? composedPrompt : systemPrompt,
+        'modelParameters': {if (!composing && model.isNotEmpty) 'model': model},
+        'availableTools': composing ? const [] : tools,
       },
     };
   }
 
-  OxOperitPromptHistory apply(Object? value) {
+  OxOperitPromptHistory apply(
+    Object? value, {
+    bool allowEmptySystemPrompt = false,
+  }) {
     if (value == null) return this;
     final mutation = switch (value) {
       String s => {'processedInput': s},
@@ -137,19 +147,25 @@ class OxOperitPromptHistory {
       throw const FormatException('此预处理请求修改工具清单或工具提示，当前连接仅支持对话和系统提示');
     }
     final system = mutation['systemPrompt'];
-    if (system is String && system.trim().isNotEmpty) {
+    if (system is String &&
+        (allowEmptySystemPrompt || system.trim().isNotEmpty)) {
       final previous = next.where((m) => _kind(m) == 'SYSTEM').toList();
       final oldSystem = previous
           .map((m) => textContent(m['content']))
           .join('\n\n');
       if (oldSystem != system) {
-        final updated = <String, dynamic>{'role': 'system', 'content': system};
-        _onTextReplaced?.call(previous, updated, oldSystem);
-        if (previous.isNotEmpty) {
-          _references.recordRewrite(previous.first, updated);
-        }
         next.removeWhere((m) => _kind(m) == 'SYSTEM');
-        next.insert(0, updated);
+        if (system.isNotEmpty) {
+          final updated = <String, dynamic>{
+            'role': 'system',
+            'content': system,
+          };
+          _onTextReplaced?.call(previous, updated, oldSystem);
+          if (previous.isNotEmpty) {
+            _references.recordRewrite(previous.first, updated);
+          }
+          next.insert(0, updated);
+        }
       }
     }
     final processed = mutation['processedInput'];

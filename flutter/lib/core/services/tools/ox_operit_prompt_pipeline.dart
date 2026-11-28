@@ -1,4 +1,5 @@
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
@@ -119,6 +120,8 @@ class OxOperitPromptPipeline {
     }
     final ordered = [...enabled]
       ..sort((a, b) {
+        final families = a.family.index.compareTo(b.family.index);
+        if (families != 0) return families;
         final ids = modules[a.packageKey]!.installed.package.id.compareTo(
           modules[b.packageKey]!.installed.package.id,
         );
@@ -129,24 +132,56 @@ class OxOperitPromptPipeline {
       onTextReplaced: onTextReplaced,
       rewrittenFrom: rewrittenFrom,
     );
-    for (final stage in ['before_finalize_prompt', 'before_send_to_model']) {
-      for (final grant in ordered) {
-        final module = modules[grant.packageKey]!;
-        final result = await runner.run(
-          module,
-          history.event(
-            stage: stage,
-            sessionId: sessionId,
-            hookId: grant.hookId,
-            packageId: module.installed.package.id,
-            model: model,
-            tools: tools,
-          ),
-          checkCurrent: checkCurrent,
-          cancellation: cancellation,
-        );
-        checkCurrent();
-        history = history.apply(result);
+    for (final family in OxOperitPromptFamily.values) {
+      final hooks = ordered.where((grant) => grant.family == family).toList();
+      if (hooks.isEmpty) continue;
+      final composing = family == OxOperitPromptFamily.compose;
+      String? composedPrompt;
+      final composeMetadata = <String, dynamic>{};
+      for (final (index, stage) in family.stages.indexed) {
+        if (composing && index > 0) composedPrompt ??= history.systemPrompt;
+        for (final grant in hooks) {
+          final module = modules[grant.packageKey]!;
+          final result = await runner.run(
+            module,
+            history.event(
+              stage: stage,
+              sessionId: sessionId,
+              hookId: grant.hookId,
+              packageId: module.installed.package.id,
+              model: model,
+              tools: tools,
+              family: family,
+              composedPrompt: composedPrompt,
+              composeMetadata: composeMetadata,
+            ),
+            family: family,
+            checkCurrent: checkCurrent,
+            cancellation: cancellation,
+          );
+          checkCurrent();
+          if (composing) {
+            switch (result) {
+              case String prompt:
+                composedPrompt = prompt;
+              case Map<String, dynamic> mutation:
+                if (mutation['systemPrompt'] case String prompt
+                    when prompt.trim().isNotEmpty) {
+                  composedPrompt = prompt;
+                }
+                if (mutation['metadata'] case Map<String, dynamic> extra) {
+                  composeMetadata.addAll(extra);
+                }
+            }
+          } else {
+            history = history.apply(result);
+          }
+        }
+      }
+      if (composing && composedPrompt != history.systemPrompt) {
+        history = history.apply({
+          'systemPrompt': composedPrompt,
+        }, allowEmptySystemPrompt: true);
       }
     }
     final receipt = recordReceipt
@@ -158,6 +193,7 @@ class OxOperitPromptPipeline {
                 packageName: package.name,
                 version: package.version,
                 hookId: grant.hookId,
+                family: grant.family,
               );
             }),
             OxOperitPromptPreview(

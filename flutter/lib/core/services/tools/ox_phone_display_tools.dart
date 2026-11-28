@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../phone_display/ox_phone_display_service.dart';
 import 'ox_local_tool_output.dart';
@@ -11,7 +12,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，swipe 滑动，back 返回。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已交给当前 Agent 的手机副屏。view 获取画面，tap 点按，swipe 滑动，back 返回。type 向获得焦点的输入框发送可映射的普通键盘字符。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -20,12 +21,18 @@ abstract final class OxPhoneDisplayTools {
       'properties': {
         'action': {
           'type': 'string',
-          'enum': ['view', 'tap', 'swipe', 'back'],
+          'enum': ['view', 'tap', 'swipe', 'back', 'type'],
         },
         'x': {'type': 'number', 'minimum': 0, 'maximum': 1},
         'y': {'type': 'number', 'minimum': 0, 'maximum': 1},
         'to_x': {'type': 'number', 'minimum': 0, 'maximum': 1},
         'to_y': {'type': 'number', 'minimum': 0, 'maximum': 1},
+        'text': {
+          'type': 'string',
+          'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
+          'minLength': 1,
+          'maxLength': OxPhoneDisplayService.maxTextLength,
+        },
       },
       'required': ['action'],
     },
@@ -40,7 +47,8 @@ abstract final class OxPhoneDisplayTools {
       if (agent == null || agent.isEmpty) {
         throw const OxToolExecutionError('请在 Agent 对话中使用手机副屏。');
       }
-      final session = (await display.status()).session;
+      final status = await display.status();
+      final session = status.session;
       if (session == null ||
           session.owner != OxPhoneDisplayOwner.agent ||
           session.agentId != agent) {
@@ -106,8 +114,33 @@ abstract final class OxPhoneDisplayTools {
             agentId: agent,
             controlEpoch: epoch,
           );
+        case 'type':
+          if (!status.textInputAvailable) {
+            throw const OxToolExecutionError('当前副屏暂不支持键盘输入。');
+          }
+          final text = args['text'];
+          if (text is! String ||
+              text.isEmpty ||
+              text.length > OxPhoneDisplayService.maxTextLength) {
+            throw const OxToolExecutionError('请提供要输入的文字。长文可分段发送。');
+          }
+          try {
+            await display.typeText(
+              session.id,
+              text: text,
+              agentId: agent,
+              controlEpoch: epoch,
+            );
+          } on PlatformException catch (error) {
+            throw OxToolExecutionError(error.message ?? '副屏未收到文字。');
+          }
+          return (
+            text: '已向副屏「${session.label}」发送按键。',
+            memorySources: null,
+            image: null,
+          );
         default:
-          throw const OxToolExecutionError('请选择 view、tap、swipe 或 back。');
+          throw const OxToolExecutionError('请选择 view、tap、swipe、back 或 type。');
       }
       return (
         text: '已在副屏「${session.label}」完成操作。',

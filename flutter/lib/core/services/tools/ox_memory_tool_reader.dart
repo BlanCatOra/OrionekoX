@@ -14,9 +14,16 @@ abstract final class OxMemoryToolReader {
   static const _pageSize = 4096;
   static final _revisions = Expando<String>();
 
-  static OxLocalToolOutput recent(List<OxMemoryRecord> records, int limit) {
-    if (records.isEmpty) return (text: '当前记忆库为空。', memorySources: null, image: null);
-    final sorted = OxMemoryRecord.newestFirst(records.reversed).take(limit);
+  static OxLocalToolOutput recent(
+    List<OxMemoryRecord> records,
+    int limit, {
+    required bool Function(OxMemoryRecord) canRead,
+  }) {
+    final sorted = OxMemoryRecord.newestFirst(records.reversed)
+        .where(canRead).take(limit).toList();
+    if (sorted.isEmpty) {
+      return (text: '当前记忆库为空。', memorySources: null, image: null);
+    }
     return (
       image: null,
       memorySources: OxMemoryToolSources(
@@ -45,9 +52,10 @@ abstract final class OxMemoryToolReader {
   }
 
   static OxLocalToolOutput page(
-    List<OxMemoryRecord> records,
-    Map<String, dynamic> args,
-  ) {
+    Iterable<OxMemoryRecord> records,
+    Map<String, dynamic> args, {
+    required bool Function(OxMemoryRecord) canRead,
+  }) {
     final id = args['record_id'];
     final layer = args['layer'];
     if (id is! String ||
@@ -59,7 +67,9 @@ abstract final class OxMemoryToolReader {
     final record = records
         .where((r) => r.id == id && r.layer.key == layer)
         .firstOrNull;
-    if (record == null) throw const FormatException('当前 Agent 的记忆库中找不到这条记录。');
+    if (record == null || !canRead(record)) {
+      throw const FormatException('当前 Agent 的记忆库中找不到这条记录。');
+    }
     final text = record.content;
     final cursor = args['cursor'];
     String revision() => _revisions[record] ??= sha256

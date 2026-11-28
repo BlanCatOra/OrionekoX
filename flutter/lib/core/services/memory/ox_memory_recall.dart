@@ -41,6 +41,7 @@ typedef _Row = ({
   String source,
   bool recallPaused,
   bool canRecall,
+  OxMemoryVersion? reviewedVersion,
 });
 _Row _row(OxMemoryRecord r) => (
   id: r.id,
@@ -49,6 +50,7 @@ _Row _row(OxMemoryRecord r) => (
   source: r.sourceSession,
   recallPaused: r.recallPaused,
   canRecall: r.canRecall,
+  reviewedVersion: r.dreaming == null ? null : r.currentVersion,
 );
 
 class _Request {
@@ -66,6 +68,7 @@ class _Request {
     this.literalFallback,
     this.purpose,
     this.recordDigests,
+    this.verifiedVersions,
   );
   final int ticket;
   final String agent, model, query;
@@ -77,6 +80,7 @@ class _Request {
   final bool rebuild, literalFallback;
   final OxMemoryRecallPurpose purpose;
   final Map<(String, String), String>? recordDigests;
+  final Map<(String, String), OxMemoryVersion> verifiedVersions;
 }
 
 /// 一个记忆库使用一个后台 isolate，负责读取 Markdown、建立索引和查询。
@@ -104,6 +108,7 @@ class OxMemoryRecall {
     OxMemoryRecallPurpose purpose = OxMemoryRecallPurpose.interactive,
     OxMemoryRecallJob? job,
     Map<(String, String), String>? recordDigests,
+    Map<(String, String), OxMemoryVersion> verifiedVersions = const {},
   }) async {
     if (_closed) throw const OxMemoryStorageException('记忆库已关闭。');
     final port = await (_starting ??= _start());
@@ -134,6 +139,7 @@ class OxMemoryRecall {
         literalFallback,
         purpose,
         recordDigests,
+        verifiedVersions,
       ),
     );
     if (job?._cancelled == true) job!.cancel();
@@ -298,9 +304,15 @@ class _RecallIndex {
     final forModel = r.purpose == OxMemoryRecallPurpose.modelTool;
     final recordDigests = r.recordDigests;
     bool eligible(_Row row) {
-      if (forModel && !row.canRecall) return false;
+      final key = (row.id, row.layer.key);
+      if (forModel &&
+          (!row.canRecall ||
+              (row.reviewedVersion != null &&
+                  r.verifiedVersions[key] != row.reviewedVersion))) {
+        return false;
+      }
       if (recordDigests == null) return true;
-      final digest = recordDigests[(row.id, row.layer.key)];
+      final digest = recordDigests[key];
       return digest != null &&
           digest == OxCoreMemorySource.fingerprint(row.content);
     }

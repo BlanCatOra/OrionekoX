@@ -241,6 +241,7 @@ abstract final class OxBuiltinTools {
     required String Function() activeAgentId,
     String Function()? embeddingModel,
     List<OxMemoryRecord> Function(String agent)? readSessionSummaries,
+    OxDreamingChatSource? Function(String agent)? readChatEvidence,
     required void Function() onMutated,
     void Function()? onMemoryMutated,
   }) {
@@ -249,26 +250,44 @@ abstract final class OxBuiltinTools {
       final limit = ((args['limit'] as num?)?.toInt() ?? 10).clamp(1, 50);
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
-      List<OxMemoryRecord> summaries() => [
+      Iterable<OxMemoryRecord> summaries() => [
         for (final record in readSessionSummaries?.call(agentId) ?? const <OxMemoryRecord>[])
-          if (record.agentId == agentId && record.layer == OxMemoryLayer.l1 && record.canRecall)
-            record,
+          if (record.agentId == agentId && record.layer == OxMemoryLayer.l1) record,
       ];
+      bool Function(OxMemoryRecord) eligibility(List<OxMemoryRecord> saved) {
+        late final verify = OxDreamingEvidence.recallCheck(
+          saved,
+          chatSource: readChatEvidence?.call(agentId),
+        );
+        return (record) =>
+            record.canRecall && (record.dreaming == null || verify(record));
+      }
+
+      final saved = memoryStore.readCurrentRecords(agentId);
+      final eligible = eligibility(saved);
       if (args['record_id'] != null || args['layer'] != null || args['cursor'] != null) {
-        final saved = memoryStore.readCurrentRecords(agentId);
         final id = args['record_id'];
-        return OxMemoryToolReader.page([
-          ...saved.where((r) => r.canRecall),
-          if (args['layer'] == 'L1' && id is String && id.startsWith('chat:') &&
-              !saved.any((r) => r.layer == OxMemoryLayer.l1 && r.id == id))
-            ...summaries().where((r) => r.id == id),
-        ], args);
+        final records = args['layer'] == 'L1' && id is String &&
+                id.startsWith('chat:') &&
+                !saved.any((r) => r.layer == OxMemoryLayer.l1 && r.id == id)
+            ? saved.followedBy(summaries())
+            : saved;
+        return OxMemoryToolReader.page(records, args, canRead: eligible);
       }
       if (query.isEmpty) {
-        return OxMemoryToolReader.recent(memoryStore.recordsForSharing(agentId), limit);
+        return OxMemoryToolReader.recent(saved, limit, canRead: eligible);
       }
-      final projected = summaries();
-      final projectedBodies = {for (final record in projected) record.id: record.content};
+
+      Map<(String, String), OxMemoryRecord> byKey(
+        Iterable<OxMemoryRecord> projected,
+        List<OxMemoryRecord> saved,
+      ) => {
+        for (final record in projected.followedBy(saved))
+          (record.id, record.layer.key): record,
+      };
+
+      final projected = summaries().toList();
+      final candidates = byKey(projected, saved);
       final response = await memoryStore.recall(
         agentId,
         query,
@@ -277,19 +296,25 @@ abstract final class OxBuiltinTools {
         literalFallback: true,
         purpose: OxMemoryRecallPurpose.modelTool,
         sessionSummaries: projected,
+        verifiedVersions: {
+          for (final entry in candidates.entries)
+            if (entry.value.dreaming != null && eligible(entry.value))
+              entry.key: entry.value.currentVersion,
+        },
       );
-      bool isSummaryHit(String id, String layer) => layer == 'L1' && projectedBodies.containsKey(id);
       var hits = response.hits;
-      if (hits.any((hit) => isSummaryHit(hit.id, hit.layer))) {
-        final current = {for (final record in summaries()) record.id: record.content};
-        final saved = {
-          for (final record in memoryStore.readCurrentRecords(agentId))
-            if (record.layer == OxMemoryLayer.l1) record.id: record,
-        };
+      if (hits.isNotEmpty) {
+        final currentSaved = memoryStore.readCurrentRecords(agentId);
+        final current = byKey(
+          hits.any((hit) => hit.layer == 'L1') ? summaries() : const [],
+          currentSaved,
+        );
+        final stillEligible = eligibility(currentSaved);
         hits = hits.where((hit) {
-          if (!isSummaryHit(hit.id, hit.layer)) return true;
-          final note = saved[hit.id];
-          return note?.canRecall ?? (current[hit.id] == projectedBodies[hit.id]);
+          final key = (hit.id, hit.layer);
+          final record = current[key];
+          return record != null &&
+              record.content == candidates[key]?.content && stillEligible(record);
         }).toList();
       }
       if (hits.isEmpty) {

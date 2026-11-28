@@ -1242,13 +1242,18 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   bool _builtinToolsEnabled = false;
-  ({Object owner, List<OxMemoryRecord> Function(String agent) read})? _chatMemory;
+  ({
+    Object owner,
+    List<OxMemoryRecord> Function(String agent) read,
+    OxDreamingChatSource Function(String agent) evidence,
+  })? _chatMemory;
 
   void bindChatMemory(
     Object owner,
     List<OxMemoryRecord> Function(String agent) readSummaries,
+    OxDreamingChatSource Function(String agent) readEvidence,
   ) {
-    _chatMemory = (owner: owner, read: readSummaries);
+    _chatMemory = (owner: owner, read: readSummaries, evidence: readEvidence);
   }
 
   void unbindChatMemory(Object owner) {
@@ -1277,6 +1282,7 @@ class OxAppProviders extends ChangeNotifier {
       activeAgentId: () => _currentAgentId,
       embeddingModel: () => _embeddingModel,
       readSessionSummaries: memorySessionSummaries,
+      readChatEvidence: (agent) => _chatMemory?.evidence(agent),
       onMutated: () {
         persistNow();
         if (!_disposed) notifyListeners();
@@ -1925,6 +1931,15 @@ class OxAppProviders extends ChangeNotifier {
       ));
 
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
+      late final memoryRecords = memoryStore.readCurrentRecords(current.id);
+      late final checkProvenance = OxDreamingEvidence.recallCheck(
+        memoryRecords,
+        chatSource: _chatMemory?.evidence(current.id),
+      );
+      bool available(OxMemoryRecord record) => record.dreaming != null
+          ? checkProvenance(record)
+          : sourceAvailable?.call(record) ?? OxCoreMemory.hasSource(record, null);
+
       final tools =
           _builtinToolsEnabled && usesLocalTools && current.allowsAppToolCalls
           ? toolsForAgent(current).where(
@@ -1945,8 +1960,8 @@ class OxAppProviders extends ChangeNotifier {
         try {
           core = OxCoreMemory.select(
             current.id,
-            memoryStore.recordsForSharing(current.id),
-            sourceAvailable: sourceAvailable,
+            memoryRecords,
+            sourceAvailable: available,
           );
         } on OxMemoryStorageException {
           // 事实源尚不可读时，本轮仍可使用人设与普通对话。
@@ -2012,8 +2027,7 @@ class OxAppProviders extends ChangeNotifier {
             includePaused: false,
           );
           final records = {
-            for (final r in memoryStore.readCurrentRecords(current.id))
-              (r.layer.key, r.id): r,
+            for (final r in memoryRecords) (r.layer.key, r.id): r,
           };
           final rows = <OxMemoryRecord>[];
           for (final hit in hits) {
@@ -2021,7 +2035,7 @@ class OxAppProviders extends ChangeNotifier {
             if (record == null || !record.canRecall ||
                 record.layer == OxMemoryLayer.l0 ||
                 record.layer == OxMemoryLayer.l3 ||
-                !OxCoreMemory.hasSource(record, sourceAvailable) ||
+                !OxCoreMemory.hasSource(record, available) ||
                 record.content.trim().isEmpty) {
               continue;
             }
@@ -2034,7 +2048,7 @@ class OxAppProviders extends ChangeNotifier {
               if (record.sourceSession == recallSessionId ||
                   records.containsKey((record.layer.key, record.id)) ||
                   !term.hasMatch(record.content) ||
-                  !OxCoreMemory.hasSource(record, sourceAvailable)) {
+                  !OxCoreMemory.hasSource(record, available)) {
                 continue;
               }
               rows.add(record);

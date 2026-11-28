@@ -313,7 +313,9 @@ static int transpile(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--transpile-ts")) return transpile();
     int is_prompt = argc == 2 && (!strcmp(argv[1], "--discover-finalize") ||
-                                !strcmp(argv[1], "--run-finalize"));
+                                !strcmp(argv[1], "--run-finalize") ||
+                                !strcmp(argv[1], "--discover-compose") ||
+                                !strcmp(argv[1], "--run-compose"));
     int is_menu = argc == 2 && (!strcmp(argv[1], "--discover-input-menu") ||
                               !strcmp(argv[1], "--create-input-menu") ||
                               !strcmp(argv[1], "--toggle-input-menu"));
