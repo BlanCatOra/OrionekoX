@@ -49,7 +49,7 @@ class AppearanceThemeComparison extends StatelessWidget {
             _sampleHeight(draftTokens, scaler),
           ) +
           labelRoom +
-          36,
+          44,
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -133,18 +133,31 @@ class _AppearanceSample extends StatelessWidget {
             if (hasImage && dim > 0.005)
               ColoredBox(color: Colors.black.withValues(alpha: dim)),
             Padding(
-              padding: EdgeInsets.fromLTRB(14, labelRoom, 14, 14),
+              padding: EdgeInsets.fromLTRB(14, labelRoom, 14, 28),
               child: Center(
-                child: OxCard(
-                  leftAccentColor: tokens.colors.brandPrimary,
-                  child: const SizedBox(
+                child: const OxCard(
+                  child: SizedBox(
                     width: double.infinity,
-                    child: AppearanceTypographySample(
-                      body: '把灵感写下来',
-                      code: 'notes.add(entry);',
-                      maxLines: 1,
+                    child: Center(
+                      child: AppearanceTypographySample(
+                        body: '把灵感写下来',
+                        code: 'notes.add(entry);',
+                        maxLines: 1,
+                      ),
                     ),
                   ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 12,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: SizedBox(
+                  height: 4,
+                  child: ColoredBox(color: tokens.colors.brandPrimary),
                 ),
               ),
             ),
