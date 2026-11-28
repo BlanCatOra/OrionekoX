@@ -479,9 +479,19 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       }
       attachment.verifyOwnership(owner: share.id, rowId: turnId);
     }
+    final progress = attachment == null
+        ? null
+        : _attachmentObserver(
+            attachment,
+            index: 1,
+            count: 1,
+            callback: call.onAttachmentProgress,
+            verifyActive: call.throwIfCancelled,
+          );
     File? staged;
     try {
       if (attachment != null) {
+        progress?.call(OxHarnessAttachmentStage.checking, 0);
         staged = await attachment.stage(
           staging!,
           checkCancelled: call.throwIfCancelled,
@@ -500,7 +510,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
         },
         upload: staged == null
             ? null
-            : (file: staged, bytes: attachment!.bytes),
+            : (file: staged, bytes: attachment!.bytes, progress: progress),
         call: call,
         onText: onText,
         onEvent: onEvent,
@@ -677,7 +687,7 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
     required String action,
     required String turnId,
     Map<String, dynamic> fields = const {},
-    ({File file, int bytes})? upload,
+    _AttachmentUpload? upload,
     required OxHarnessCall call,
     required void Function(String) onText,
     void Function(OxHarnessEvent)? onEvent,
@@ -706,6 +716,10 @@ extension OxGuiHandoffTransport on OxHarnessTransport {
       }
       if (response.headers.value('x-ox-turn-id') != turnId) {
         throw const OxHarnessException('主机返回了另一轮回复，请重新读取对话。');
+      }
+      // 主机校验二进制附件并接收对应轮次后才返回该轮的 200 响应。
+      if (upload != null) {
+        upload.progress?.call(OxHarnessAttachmentStage.ready, upload.bytes);
       }
       final partial = StringBuffer();
       var answer = '';

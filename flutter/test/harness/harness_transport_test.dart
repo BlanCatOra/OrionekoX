@@ -83,6 +83,8 @@ class _FakeBridge {
 
   /// 上传回执是否故意不一致。
   bool corruptUploadReceipt = false;
+  Map<String, dynamic>? cachedUploadReceipt;
+  Future<void>? uploadReceiptGate;
   String sessionHarness = 'claude';
   String? sessionTransport;
   String? readbackSessionId;
@@ -208,10 +210,15 @@ class _FakeBridge {
         return;
       }
       if (request.method == 'GET') {
-        // 首次查询返回 404，让客户端走上传流程。
-        _json(request, 404, <String, dynamic>{'ok': false, 'error': 'attachment not found'});
+        final receipt = cachedUploadReceipt;
+        if (receipt == null) {
+          _json(request, 404, {'ok': false, 'error': 'attachment not found'});
+        } else {
+          _json(request, 200, {'ok': true, 'attachment': receipt});
+        }
         return;
       }
+      await uploadReceiptGate;
       _json(request, 201, <String, dynamic>{
         'ok': true,
         'attachment': <String, dynamic>{
@@ -376,6 +383,9 @@ class _FakeBridge {
 
 /// 收集一轮回调。
 class _TurnRecorder {
+  _TurnRecorder({this.onAttachmentProgress});
+
+  final void Function(OxHarnessAttachmentProgress)? onAttachmentProgress;
   final List<String> texts = <String>[];
   final List<String> toolCalls = <String>[];
   final List<String> toolResults = <String>[];
@@ -392,6 +402,7 @@ class _TurnRecorder {
             toolResults.add('$name|$content|$isError'),
         onStatus: (state, message) => statuses.add('$state|$message'),
         onContext: contexts.add,
+        onAttachmentProgress: onAttachmentProgress,
         onError: (message) {
           errors.add(message);
           if (!finished.isCompleted) finished.complete();
@@ -1176,11 +1187,108 @@ void main() {
   });
 
   group('附件上传', () {
-    test('上传前后核对归属与回执', () async {
+    test('上传按传输字节报告进度，核对回执后就绪', () async {
       final transport = OxHarnessTransport(stagingDirectory: tempDir);
       final sessions = OxHarnessSessions(OxHarnessMemoryConversationStore());
       final config = configFor();
 
+      final file = File('${tempDir.path}${Platform.pathSeparator}note.txt');
+      final contents = '附件内容' * 24000;
+      await file.writeAsString(contents);
+      final attachment = await OxHarnessAttachment.describe(
+        owner: 'chat-1',
+        messageId: 'm1',
+        filePath: file.path,
+        displayName: 'note.txt',
+        kind: 'file',
+      );
+
+      final receiptGate = Completer<void>();
+      bridge.uploadReceiptGate = receiptGate.future;
+      final awaitingReceipt = Completer<void>();
+      final updates = <OxHarnessAttachmentProgress>[];
+      final recorder = _TurnRecorder(
+        onAttachmentProgress: (update) {
+          updates.add(update);
+          if (update.stage == OxHarnessAttachmentStage.awaitingReceipt) {
+            awaitingReceipt.complete();
+          }
+        },
+      );
+      final handle = transport.turn(
+        config: config,
+        sessions: sessions,
+        owner: 'chat-1',
+        userId: 'm1',
+        rows: [_row('m1', 'user', '带附件')],
+        callbacks: recorder.callbacks,
+        attachments: {
+          'm1': () => [attachment],
+        },
+      );
+      try {
+        await awaitingReceipt.future.timeout(const Duration(seconds: 5));
+        expect(updates.first.stage, OxHarnessAttachmentStage.checking);
+        expect(updates.last.stage, OxHarnessAttachmentStage.awaitingReceipt);
+        expect(updates.last.sentBytes, attachment.bytes);
+        final sent = updates
+            .where((update) => update.stage == OxHarnessAttachmentStage.sending)
+            .map((update) => update.sentBytes)
+            .toList();
+        expect(sent.first, 0);
+        expect(sent.last, attachment.bytes);
+        expect(sent.length, greaterThan(2));
+        expect(sent, [...sent]..sort());
+        expect(
+          updates
+              .map(
+                (update) => (
+                  update.name,
+                  update.index,
+                  update.count,
+                  update.totalBytes,
+                ),
+              )
+              .toSet(),
+          {('note.txt', 1, 1, attachment.bytes)},
+        );
+        expect(
+          bridge.requests.any((request) => request.path.endsWith('/turns')),
+          isFalse,
+        );
+      } finally {
+        receiptGate.complete();
+      }
+      await handle.done.timeout(const Duration(seconds: 5));
+
+      expect(recorder.errors, isEmpty);
+      expect(recorder.dones, hasLength(1));
+      expect(
+        updates.where(
+          (update) => update.stage == OxHarnessAttachmentStage.ready,
+        ),
+        [updates.last],
+      );
+
+      final upload = bridge.requests.firstWhere(
+        (request) =>
+            request.method == 'PUT' && request.path.contains('/attachments/'),
+      );
+      expect(upload.headers['x-ox-sha256'], attachment.sha256);
+      expect(upload.headers['x-ox-source'], attachment.source);
+      expect(upload.headers['x-ox-kind'], 'file');
+      expect(upload.body, contents);
+
+      final turn = bridge.requests.firstWhere(
+        (request) => request.path.endsWith('/turns'),
+      );
+      final attached = turn.json['attachments'] as List<dynamic>;
+      expect(attached, hasLength(1));
+      expect((attached.first as Map<String, dynamic>)['id'], attachment.id);
+    });
+
+    test('只复用校验通过的附件回执', () async {
+      final transport = OxHarnessTransport(stagingDirectory: tempDir);
       final file = File('${tempDir.path}${Platform.pathSeparator}note.txt');
       await file.writeAsString('附件内容');
       final attachment = await OxHarnessAttachment.describe(
@@ -1190,39 +1298,47 @@ void main() {
         displayName: 'note.txt',
         kind: 'file',
       );
+      await file.delete();
 
-      final recorder = _TurnRecorder();
-      await transport
-          .turn(
-            config: config,
-            sessions: sessions,
-            owner: 'chat-1',
-            userId: 'm1',
-            rows: <OxHarnessHistoryRow>[_row('m1', 'user', '带附件')],
-            callbacks: recorder.callbacks,
-            attachments: <String, OxHarnessAttachmentsForRow>{'m1': () => [attachment]},
-          )
-          .done
-          .timeout(const Duration(seconds: 10));
+      final updates = <OxHarnessAttachmentProgress>[];
+      Future<_TurnRecorder> send() async {
+        final recorder = _TurnRecorder(onAttachmentProgress: updates.add);
+        await transport
+            .turn(
+              config: configFor(),
+              sessions: OxHarnessSessions(OxHarnessMemoryConversationStore()),
+              owner: 'chat-1',
+              userId: 'm1',
+              rows: [_row('m1', 'user', '带附件')],
+              callbacks: recorder.callbacks,
+              attachments: {
+                'm1': () => [attachment],
+              },
+            )
+            .done
+            .timeout(const Duration(seconds: 5));
+        return recorder;
+      }
 
-      expect(recorder.errors, isEmpty);
-      expect(recorder.dones, hasLength(1));
+      bridge.cachedUploadReceipt = attachment.toManifest();
+      expect((await send()).dones, hasLength(1));
+      expect(updates.map((update) => (update.stage, update.sentBytes)), [
+        (OxHarnessAttachmentStage.checking, 0),
+        (OxHarnessAttachmentStage.ready, 0),
+      ]);
 
-      final upload = bridge.requests.firstWhere(
-        (request) =>
-            request.method == 'PUT' &&
-            request.path.contains('/attachments/'),
+      updates.clear();
+      bridge.cachedUploadReceipt!['bytes'] = '${attachment.bytes}';
+      expect((await send()).errors.single, contains('回执不一致'));
+      expect(updates.single.stage, OxHarnessAttachmentStage.checking);
+      expect(
+        bridge.requests.where((request) => request.path.endsWith('/turns')),
+        hasLength(1),
       );
-      expect(upload.headers['x-ox-sha256'], attachment.sha256);
-      expect(upload.headers['x-ox-source'], attachment.source);
-      expect(upload.headers['x-ox-kind'], 'file');
-      expect(upload.body, '附件内容');
-
-      final turn = bridge.requests
-          .firstWhere((request) => request.path.endsWith('/turns'));
-      final attached = turn.json['attachments'] as List<dynamic>;
-      expect(attached, hasLength(1));
-      expect((attached.first as Map<String, dynamic>)['id'], attachment.id);
+      expect(
+        bridge.requests.where((request) => request.method == 'PUT'),
+        isEmpty,
+      );
     });
 
     test('附件归属与消息不符时拒绝发送', () async {
@@ -1279,7 +1395,8 @@ void main() {
         kind: 'file',
       );
 
-      final recorder = _TurnRecorder();
+      final updates = <OxHarnessAttachmentProgress>[];
+      final recorder = _TurnRecorder(onAttachmentProgress: updates.add);
       await transport
           .turn(
             config: config,
@@ -1295,11 +1412,167 @@ void main() {
 
       expect(recorder.dones, isEmpty);
       expect(recorder.errors.single, contains('回执不一致'));
+      expect(updates.last.stage, OxHarnessAttachmentStage.awaitingReceipt);
       expect(
         bridge.requests.any((request) => request.path.endsWith('/turns')),
         isFalse,
       );
     });
+  });
+
+  test('共享对话在对应轮次确认后报告附件就绪', () async {
+    const alias = 'oxg_0123456789abcdef0123456789abcdef';
+    const turn = '0123456789abcdef0123456789abcdef';
+    final share = OxGuiShare(
+      id: alias,
+      title: '文稿',
+      harness: 'claude',
+      model: '',
+      receipt: 'a' * 43,
+      after: 0,
+      expiresIn: 900,
+      supportsAttachment: true,
+    );
+    final payload = utf8.encode('附件内容\u0000' * 12000);
+    final source = await File('${tempDir.path}/note.txt').writeAsBytes(payload);
+    final attachment = await OxHarnessAttachment.describe(
+      owner: alias,
+      messageId: turn,
+      filePath: source.path,
+      displayName: 'note.txt',
+      kind: 'file',
+    );
+    final staging = Directory('${tempDir.path}/staging');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var receiptGate = Completer<void>();
+    var received = Completer<void>();
+    var responseTurn = turn;
+    server.listen((request) async {
+      final gate = receiptGate;
+      final confirmBody = received;
+      final replyTurn = responseTurn;
+      expect(request.uri.path, '/v1/sessions/$alias/gui-continuations');
+      expect(request.method, 'POST');
+      expect(request.headers.value('authorization'), 'Bearer test-device');
+      expect(request.headers.contentType?.mimeType, 'application/octet-stream');
+      final prefixBytes = int.parse(request.headers.value('x-ox-input-bytes')!);
+      final body = await request.fold(
+        <int>[],
+        (bytes, part) => bytes..addAll(part),
+      );
+      expect(request.contentLength, prefixBytes + payload.length);
+      expect(jsonDecode(utf8.decode(body.sublist(0, prefixBytes))), {
+        'receipt': share.receipt,
+        'turn_id': turn,
+        'after': 0,
+        'text': '继续',
+        'attachment': attachment.toManifest(),
+      });
+      expect(body.sublist(prefixBytes), orderedEquals(payload));
+      confirmBody.complete();
+      await gate.future;
+      final response = request.response;
+      response.headers.set('x-ox-turn-id', replyTurn);
+      response.headers.contentType = ContentType(
+        'application',
+        'x-ndjson',
+        charset: 'utf-8',
+      );
+      response.writeln(
+        jsonEncode({
+          'session_id': alias,
+          'event_seq': 1,
+          'type': 'done',
+          'text': '正文',
+        }),
+      );
+      await response.close();
+    });
+    final config = OxHarnessConnectionConfig(
+      harness: 'claude',
+      endpoint: 'http://127.0.0.1:${server.port}',
+      token: 'test-device',
+    );
+    final transport = OxHarnessTransport();
+    final updates = <OxHarnessAttachmentProgress>[];
+    var awaitingReceipt = Completer<void>();
+    OxHarnessCall createCall() => OxHarnessCall(
+      onAttachmentProgress: (update) {
+        updates.add(update);
+        if (update.stage == OxHarnessAttachmentStage.awaitingReceipt) {
+          awaitingReceipt.complete();
+        }
+      },
+    );
+    Future<String> send(OxHarnessCall call) => transport.continueGuiShare(
+      config,
+      share,
+      after: 0,
+      turnId: turn,
+      text: '继续',
+      call: call,
+      onText: (_) {},
+      attachment: attachment,
+      staging: staging,
+    );
+
+    const deadline = Duration(seconds: 5);
+    final reply = send(createCall());
+    try {
+      await Future.wait([received.future, awaitingReceipt.future])
+          .timeout(deadline);
+      expect(updates.first.stage, OxHarnessAttachmentStage.checking);
+      expect(
+        updates.any(
+          (update) =>
+              update.stage == OxHarnessAttachmentStage.sending &&
+              update.sentBytes > 0 &&
+              update.sentBytes < payload.length,
+        ),
+        isTrue,
+      );
+      expect(updates.last.stage, OxHarnessAttachmentStage.awaitingReceipt);
+      expect(updates.last.sentBytes, payload.length);
+    } finally {
+      receiptGate.complete();
+    }
+    expect(await reply.timeout(deadline), '正文');
+    expect(updates.last.stage, OxHarnessAttachmentStage.ready);
+    expect(updates.last.sentBytes, payload.length);
+    expect(await staging.list().toList(), isEmpty);
+
+    updates.clear();
+    received = Completer<void>();
+    awaitingReceipt = Completer<void>();
+    responseTurn = 'f' * 32;
+    await expectLater(
+      send(createCall()).timeout(deadline),
+      throwsA(isA<OxHarnessException>()),
+    );
+    expect(updates.last.stage, OxHarnessAttachmentStage.awaitingReceipt);
+    expect(await staging.list().toList(), isEmpty);
+
+    updates.clear();
+    received = Completer<void>();
+    awaitingReceipt = Completer<void>();
+    receiptGate = Completer<void>();
+    responseTurn = turn;
+    final call = createCall();
+    final cancelled = expectLater(
+      send(call),
+      throwsA(isA<OxHarnessCancelledException>()),
+    );
+    try {
+      await Future.wait([received.future, awaitingReceipt.future])
+          .timeout(deadline);
+      call.cancel();
+      await cancelled.timeout(deadline);
+      expect(updates.last.stage, OxHarnessAttachmentStage.awaitingReceipt);
+      expect(await staging.list().toList(), isEmpty);
+    } finally {
+      receiptGate.complete();
+    }
   });
 
   test('手机接续仅在顺序和别名吻合时交付公开进度', () async {

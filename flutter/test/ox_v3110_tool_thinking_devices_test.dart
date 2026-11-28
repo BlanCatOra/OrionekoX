@@ -24,19 +24,42 @@ void main() {
       final choices = <OxApprovalStatus>[];
       final message = OxChatMessage(id: 'm', isUser: false, text: '',
         toolChain: [previous, pending], approvalStatus: OxApprovalStatus.pending);
-      await tester.pumpWidget(MaterialApp(home: MediaQuery(
-        data: const MediaQueryData(textScaler: TextScaler.linear(1.65)),
-        child: Scaffold(body: OxThemeScope(tokens: OxThemes.paperInk, child: OxToolCallCard(
-          message: message, expanded: false, highlighted: false, onToggle: () {},
-          approval: (tool: pending, decide: choices.add),
-        ))),
-      )));
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.65)),
+            child: Scaffold(
+              body: OxThemeScope(
+                tokens: OxThemes.paperInk,
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    update = setState;
+                    return OxToolCallCard(
+                      message: message,
+                      expanded: false,
+                      highlighted: false,
+                      onToggle: () {},
+                      approval: (tool: pending, decide: choices.add),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
       expect(find.text(pending.mcpLabel), findsOneWidget);
       expect(find.text(pending.argsSummary), findsOneWidget);
       expect(find.text(previous.toolName), findsNothing);
       await tester.tap(find.text('批准执行'));
       await tester.tap(find.text('拒绝'));
       expect(choices, [OxApprovalStatus.approved, OxApprovalStatus.rejected]);
+      update(() => message.approvalStatus = OxApprovalStatus.approved);
+      await tester.pumpAndSettle();
+      expect(find.text('批准执行'), findsNothing);
+      expect(find.text('拒绝'), findsNothing);
+      expect(find.text('已完成'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

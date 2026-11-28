@@ -66,9 +66,10 @@ class OxSkeletonText extends StatelessWidget {
 
 /// 无确定进度的等待反馈。
 class OxLoadingTrack extends StatelessWidget {
-  const OxLoadingTrack({super.key, this.label});
+  const OxLoadingTrack({super.key, this.label, this.enabled = true});
 
   final String? label;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +85,7 @@ class OxLoadingTrack extends StatelessWidget {
       child: ClipRRect(
         borderRadius: t.radius.chipBorderRadius,
         child: OxSkeletonShimmer(
+          enabled: enabled,
           baseColor: base,
           highlightColor: c.accent.withValues(alpha: 0.50),
           child: SizedBox(

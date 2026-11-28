@@ -360,12 +360,25 @@ void main() {
       await addPair();
       bridge.secondReceiptReached = Completer<void>();
       bridge.finishSecondReceipt = Completer<void>();
+      final waiting = Completer<OxHarnessAttachmentProgress>();
+      void observe() {
+        final progress = runtime.messages.lastOrNull?.harnessAttachmentProgress;
+        if (!waiting.isCompleted && progress?.index == 2 &&
+            progress?.stage == OxHarnessAttachmentStage.awaitingReceipt) {
+          waiting.complete(progress!);
+        }
+      }
+      runtime.addListener(observe);
+      addTearDown(() => runtime.removeListener(observe));
       expect(await runtime.sendMessageWithActiveConfig('停止测试'), true);
       await bridge.secondReceiptReached!.future.timeout(const Duration(seconds: 8));
+      final progress = await waiting.future.timeout(const Duration(seconds: 5));
+      expect((progress.index, progress.count, progress.sentBytes, progress.totalBytes), (2, 2, 6, 6));
       runtime.stopStream();
       bridge.finishSecondReceipt!.complete();
       await waitForTurn();
       expect(runtime.messages.last.deliveryState, 'interrupted');
+      expect(runtime.messages.last.harnessAttachmentProgress, isNull);
       expect(runtime.messages.first.attachments, hasLength(2));
       expect(bridge.turnBodies, isEmpty);
       expect(await runtime.sendMessageWithActiveConfig('下一轮'), true);

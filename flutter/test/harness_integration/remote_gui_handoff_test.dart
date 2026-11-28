@@ -29,6 +29,7 @@ class _RealHttpBinding extends AutomatedTestWidgetsFlutterBinding {
 }
 
 class _LateReplyService extends OxHarnessService {
+  final started = Completer<void>.sync();
   late OxHarnessCall call;
   late void Function(String) onText;
   void Function(OxHarnessEvent)? onProgress;
@@ -50,6 +51,7 @@ class _LateReplyService extends OxHarnessService {
     this.onText = onText;
     onProgress = onEvent;
     reply = Completer<String>();
+    if (!started.isCompleted) started.complete();
     return reply.future;
   }
 }
@@ -1229,6 +1231,67 @@ void main() {
     expect(draftFile.existsSync(), isFalse);
     expect(chat.currentDraft, '本机的日程草稿');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('停止等待附件回执后保留原消息，迟到的进度与正文不会显示', (tester) async {
+    withAttachment = true;
+    final folder = Directory.systemTemp.createTempSync('handoff-transfer-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final picked = File('${folder.path}/记录.txt')..writeAsStringSync('会议记录');
+    final path = '${folder.path}/state.json';
+    mockFilePicker(tester, () async => [picked.path]);
+    final service = _LateReplyService();
+    await show(tester, service, statePath: path);
+    await selectShare(tester);
+    await tester.runAsync(send(tester, '添加附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('记录.txt'), findsOneWidget);
+    await tester.enterText(composer(), input);
+    await tester.pump();
+
+    final submit = send(tester, '发送');
+    late Future<void> active;
+    final started = await tester.runAsync(() async {
+      active = submit();
+      return Future.any([
+        service.started.future.then((_) => true),
+        active.then((_) => false),
+      ]).timeout(const Duration(seconds: 5));
+    });
+    await tester.pump();
+    expect(started, isTrue, reason: '应发起带附件的接续请求');
+    final bytes = picked.lengthSync();
+    void progress(OxHarnessAttachmentStage stage, int sent) {
+      service.call.onAttachmentProgress?.call((
+        name: '记录.txt', index: 1, count: 1, sentBytes: sent,
+        totalBytes: bytes, stage: stage,
+      ));
+    }
+    progress(OxHarnessAttachmentStage.sending, bytes ~/ 2);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('正在传输附件'), findsOneWidget);
+    progress(OxHarnessAttachmentStage.awaitingReceipt, bytes);
+    await tester.pump();
+    expect(find.text('等待主机确认附件'), findsOneWidget);
+    final stop = button('停止等待');
+    await tester.ensureVisible(stop);
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    expect(service.call.isCancelled, isTrue);
+    expect(service.call.shouldStopRemote, isFalse);
+
+    await tester.runAsync(() async {
+      progress(OxHarnessAttachmentStage.ready, bytes);
+      service.onText('迟到回执');
+      service.reply.complete('迟到回执');
+      await active;
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('附件已确认，等待回复'), findsNothing);
+    expect(find.text('迟到回执'), findsNothing);
+    expect(find.text(input), findsOneWidget);
+    expect(button('重试发送'), findsOneWidget);
+    expect(privateCopies(path).single.readAsStringSync(), '会议记录');
   });
 
   testWidgets('文件与分享绑定，校验失败保留正文，移除或失去分享授权后清理副本', (tester) async {

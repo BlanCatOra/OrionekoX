@@ -11,7 +11,9 @@ import 'package:orionekox/core/services/harness/harness_transport.dart'
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
+import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/widgets/ox_attachment_transfer_indicator.dart';
 import 'package:ox_motion/ox_motion.dart';
 
 import 'remote_gui_attachment_preview.dart';
@@ -70,7 +72,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   OxHarnessCall? _call;
   OxHarnessCall? _approvalCall;
   _GuiApproval? _approval;
-  ({String id, String label})? _approvalOutcome;
+  ({String id, OxApprovalPanelState state, String? message})? _approvalOutcome;
   List<OxGuiShare>? _shares;
   OxGuiShare? _share;
   List<OxHarnessContinuation> _turns = const [];
@@ -81,6 +83,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   int? _sendAfter;
   OxGuiHandoffSubmission? _submission;
   OxGuiDraftAttachment? _attachment;
+  OxHarnessAttachmentProgress? _attachmentProgress;
   bool _attachmentUnavailable = false;
   ValueNotifier<bool>? _previewScope;
   Object? _picker;
@@ -192,8 +195,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void _detach() {
     final call = _call;
     _call = null;
+    _attachmentProgress = null;
     call?.detach();
     _clearApproval();
+  }
+
+  void _stopWaitingForAttachment() {
+    if (!_busy || _attachmentProgress == null) return;
+    setState(() {
+      _detach();
+      _notice = '已停止等待，消息和附件已保留。';
+    });
   }
 
   void _leaveShare() {
@@ -349,11 +361,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _approvalOutcome = null;
   }
 
-  void _finishApproval(String id, String label) {
+  void _finishApproval(String id, OxApprovalPanelState state, {String? message}) {
     if (_approval?.id != id && _approvalOutcome?.id != id) return;
     setState(() {
       _clearApproval();
-      _approvalOutcome = (id: id, label: label);
+      _approvalOutcome = (id: id, state: state, message: message);
     });
   }
 
@@ -394,7 +406,9 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       );
       if (current()) setState(() => approval.submitted = true);
     } on OxGuiPermissionUnavailable catch (error) {
-      if (current()) _finishApproval(approval.id, error.message);
+      if (current()) {
+        _finishApproval(approval.id, OxApprovalPanelState.unavailable, message: error.message);
+      }
     } on OxGuiShareAccessDenied catch (error) {
       if (current()) {
         setState(() {
@@ -445,8 +459,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
     switch (event.type) {
       case 'status' when event.state == 'thinking' || event.state == 'working':
-        if (_turnStatus != event.state) {
-          setState(() => _turnStatus = event.state);
+        if (_turnStatus != event.state || _attachmentProgress != null) {
+          setState(() {
+            _turnStatus = event.state;
+            _attachmentProgress = null;
+          });
         }
       case 'thinking':
         setState(() {
@@ -493,11 +510,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           'approval_id': final String id,
           'allowed': final bool allowed,
         }) {
-          _finishApproval(id, allowed ? '已允许一次。' : '已拒绝。');
+          _finishApproval(id, allowed ? OxApprovalPanelState.approved : OxApprovalPanelState.rejected);
         }
       case 'permission_expired' when share.supportsApprovals:
         if (event.raw['approval_id'] case final String id) {
-          _finishApproval(id, '审批已过期。');
+          _finishApproval(id, OxApprovalPanelState.expired);
         }
     }
   }
@@ -564,14 +581,34 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   Future<void> _request(
     Future<void> Function(OxHarnessConnectionConfig, OxHarnessCall) request,
-    String fallback,
-  ) async {
+    String fallback, {
+    OxGuiDraftAttachment? uploading,
+  }) async {
     final config = _config;
     if (_busy || config == null) return;
-    final call = OxHarnessCall();
+    late final OxHarnessCall call;
+    call = OxHarnessCall(
+      onAttachmentProgress: uploading == null
+          ? null
+          : (progress) {
+              if (_current(call) && !_sent && _attachmentProgress != progress) {
+                setState(() => _attachmentProgress = progress);
+              }
+            },
+    );
     setState(() {
       _call = call;
       _notice = null;
+      if (uploading != null) {
+        _attachmentProgress = (
+          name: uploading.name,
+          index: 1,
+          count: 1,
+          sentBytes: 0,
+          totalBytes: uploading.bytes,
+          stage: OxHarnessAttachmentStage.checking,
+        );
+      }
     });
     try {
       await request(config, call);
@@ -583,7 +620,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         });
       }
     } finally {
-      if (_current(call)) setState(() => _call = null);
+      if (_current(call)) {
+        setState(() {
+          _call = null;
+          _attachmentProgress = null;
+        });
+      }
     }
   }
 
@@ -971,7 +1013,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         _following = true;
       });
       await _readReply(config, share, call, submission, attachment: attachment);
-    }, '连接中断，已保留输入。重试会接续同一条消息。');
+    }, '连接中断，已保留输入。重试会接续同一条消息。', uploading: draftAttachment);
   }
 
   Future<void> _readReply(
@@ -989,7 +1031,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       final skip = min(shown, chunk.length);
       shown -= skip;
       if (skip < chunk.length) {
-        setState(() => _reply.write(chunk.substring(skip)));
+        setState(() {
+          _attachmentProgress = null;
+          _reply.write(chunk.substring(skip));
+        });
       }
     }
 
@@ -1021,6 +1066,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       _clearApproval();
       _permission = false;
       _sent = true;
+      _attachmentProgress = null;
       _reply
         ..clear()
         ..write(answer);
@@ -1114,6 +1160,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         : _turns.where((turn) => turn.turnId == submission.id).firstOrNull;
     final reply = _reply.toString();
     final thinking = _thinking.toString();
+    final transfer = _attachmentProgress;
     final hasProgress =
         thinking.trim().isNotEmpty ||
         _tools.isNotEmpty ||
@@ -1160,6 +1207,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
             if (hasProgress) _progress(context, thinking),
             if (reply.isNotEmpty)
               _message(context, '电脑回复', reply, live: true)
+            else if (transfer != null && !hasProgress)
+              OxAttachmentTransferIndicator.harness(transfer)
             else if (!hasProgress && _busy && !_sent && !_attachmentUnavailable)
               _status(context, switch (_turnStatus) {
                 'thinking' => '正在思考…',
@@ -1205,12 +1254,24 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     final composer = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_busy && (submission == null || _sent))
+        if (submission == null && transfer != null)
+          OxAttachmentTransferIndicator.harness(transfer)
+        else if (_busy && (submission == null || _sent))
           _status(
             context,
             attachment != null && _sendAfter != null ? '正在准备发送…' : '正在读取历史…',
           ),
         if (_notice case final notice?) _status(context, notice),
+        if (_busy && transfer != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OxButton(
+              label: '停止等待',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: _stopWaitingForAttachment,
+            ),
+          ),
         if (_attachmentUnavailable && _notice == null)
           _status(context, _busy ? '正在核对电脑是否收到这条消息…' : '本机附件已不可用。'),
         if (attachmentUnsupported) _status(context, '电脑端当前不支持附件，草稿已保留。'),
@@ -1520,7 +1581,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         if (_approval case final approval?)
           _approvalCard(context, approval)
         else if (_approvalOutcome case final outcome?)
-          _status(context, outcome.label)
+          OxApprovalPanel(
+            key: ValueKey(outcome.id),
+            state: outcome.state,
+            statusMessage: outcome.message,
+          )
         else if (_permission)
           _status(context, '请在电脑处理审批。'),
       ],
@@ -1528,80 +1593,29 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   }
 
   Widget _approvalCard(BuildContext context, _GuiApproval approval) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
     final canDecide = _canDecideApproval(approval);
-    final status = _approvalCall != null
-        ? '正在提交…'
+    final state = _approvalCall != null
+        ? OxApprovalPanelState.submitting
         : approval.submitted
-        ? '已提交，等待电脑确认。'
+        ? OxApprovalPanelState.awaitingConfirmation
         : !_current(approval.stream)
-        ? '请刷新历史以继续审批。'
-        : approval.error;
-    return Container(
-      padding: EdgeInsets.all(t.spacing.sm),
-      decoration: BoxDecoration(
-        color: c.statusWarning.withValues(
-          alpha: t.brightness == Brightness.dark ? 0.14 : 0.08,
-        ),
-        borderRadius: t.radius.controlBorderRadius,
-        border: Border.all(
-          color: c.statusWarning.withValues(alpha: 0.40),
-          width: t.components.borderThin,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.shield_outlined, size: 16, color: c.statusWarning),
-              SizedBox(width: t.spacing.xs),
-              Expanded(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text('工具调用需要你的确认', style: t.typography.label),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: t.spacing.xs),
-          Text(approval.title, style: t.typography.label),
-          SizedBox(height: t.spacing.xs),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 156),
-            child: SingleChildScrollView(
-              primary: false,
-              child: SelectableText(approval.detail, style: t.typography.mono),
-            ),
-          ),
-          if (status != null) _status(context, status),
-          SizedBox(height: t.spacing.sm),
-          Wrap(
-            spacing: t.spacing.sm,
-            runSpacing: t.spacing.sm,
-            children: [
-              OxButton(
-                label: '允许一次',
-                icon: Icons.check_rounded,
-                size: OxButtonSize.compact,
-                onPressed: canDecide
-                    ? () => _decideApproval(approval, true)
-                    : null,
-              ),
-              OxButton(
-                label: '拒绝',
-                icon: Icons.close_rounded,
-                size: OxButtonSize.compact,
-                tone: OxButtonTone.danger,
-                onPressed: canDecide
-                    ? () => _decideApproval(approval, false)
-                    : null,
-              ),
-            ],
-          ),
-        ],
-      ),
+        ? OxApprovalPanelState.unavailable
+        : approval.error != null
+        ? OxApprovalPanelState.retry
+        : OxApprovalPanelState.waiting;
+    return OxApprovalPanel(
+      key: ValueKey(approval.id),
+      title: approval.title,
+      detail: approval.detail,
+      state: state,
+      statusMessage: switch (state) {
+        OxApprovalPanelState.awaitingConfirmation => '已提交，等待电脑确认。',
+        OxApprovalPanelState.unavailable => approval.error ?? '请刷新历史以继续审批。',
+        OxApprovalPanelState.retry => approval.error,
+        _ => null,
+      },
+      onApprove: canDecide ? () => _decideApproval(approval, true) : null,
+      onReject: canDecide ? () => _decideApproval(approval, false) : null,
     );
   }
 

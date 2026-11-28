@@ -19,6 +19,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
+import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
@@ -29,6 +30,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_export_sheet.dart';
 import 'package:orionekox/features/chat/chat_find_sheet.dart';
 import 'package:orionekox/features/chat/voice_call_page.dart';
+import 'package:orionekox/features/chat/widgets/ox_attachment_transfer_indicator.dart';
 import 'package:orionekox/features/chat/widgets/ox_chat_attachment_preview.dart';
 import 'package:orionekox/features/chat/widgets/ox_image_generation.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
@@ -151,12 +153,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   }
 
   bool get _requestInFlight =>
+      _runtime.preparingAttachmentSession != null ||
       _runtime.phase == OxStreamPhase.streaming ||
       _runtime.phase == OxStreamPhase.reconnecting;
 
   bool get _streamingThisSession =>
       _requestInFlight &&
       _runtime.streamingSessionId == _runtime.activeSessionId;
+
+  bool get _preparingThisSession =>
+      _runtime.preparingAttachmentSession == _runtime.activeSessionId;
 
   @override
   void initState() {
@@ -1804,6 +1810,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
+    final harnessTransfer = m.harnessAttachmentProgress;
+    final providerTransfer = m.providerAttachmentProgress;
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final versions = _runtime.versionsForReply(m);
@@ -1962,6 +1970,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             : () => _openImageGenerationSheet(source: m),
                       ),
                     )
+                  : harnessTransfer != null
+                  ? OxAttachmentTransferIndicator.harness(
+                      harnessTransfer,
+                      key: const ValueKey('harness-attachment-transfer'),
+                      motionVisible: widget.chatVisible,
+                    )
+                  : providerTransfer != null
+                  ? OxAttachmentTransferIndicator.provider(
+                      key: const ValueKey('provider-attachment-transfer'),
+                      sentBytes: providerTransfer.sentBytes,
+                      totalBytes: providerTransfer.totalBytes,
+                      motionVisible: widget.chatVisible,
+                    )
                   : m.awaitingSegmentCommit
                   ? OxButton(
                       label: '重试保存回复',
@@ -2015,84 +2036,18 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             ],
             if (approvalPending && approval != null && approval.tool == null) ...[
               const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: c.statusWarning.withValues(
-                    alpha: isDark ? 0.14 : 0.08,
-                  ),
-                  borderRadius: t.radius.controlBorderRadius,
-                  border: Border.all(
-                    color: c.statusWarning.withValues(alpha: 0.40),
-                    width: t.components.borderThin,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.shield_outlined,
-                          size: 16,
-                          color: c.statusWarning,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            '工具调用需要你的确认',
-                            style: t.typography.label.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: c.contentPrimary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    if (harnessApproval != null) ...[
-                      Text(harnessApproval.title, style: t.typography.label),
-                      const SizedBox(height: 4),
-                      SelectableText(harnessApproval.detail, style: t.typography.mono),
-                      if (harnessApproval.submitting ||
-                          harnessApproval.error != null) ...[
-                        SizedBox(height: t.spacing.xs),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            harnessApproval.error ?? '正在提交…',
-                            style: t.typography.bodyMuted.copyWith(
-                              color: harnessApproval.error == null
-                                  ? c.contentSecondary
-                                  : c.statusError,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OxButton(
-                          label: '允许一次',
-                          icon: Icons.check_rounded,
-                          size: OxButtonSize.compact,
-                          onPressed: harnessApproval?.submitting == true ? null : () => approval.decide(OxApprovalStatus.approved),
-                        ),
-                        OxButton(
-                          label: '拒绝',
-                          icon: Icons.close_rounded,
-                          tone: OxButtonTone.danger,
-                          size: OxButtonSize.compact,
-                          onPressed: harnessApproval?.submitting == true ? null : () => approval.decide(OxApprovalStatus.rejected),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+              OxApprovalPanel(
+                key: ValueKey(harnessApproval?.id ?? m.id),
+                title: harnessApproval?.title,
+                detail: harnessApproval?.detail ?? '',
+                state: switch ((harnessApproval?.submitting, harnessApproval?.error)) {
+                  (true, _) => OxApprovalPanelState.submitting,
+                  (_, String()) => OxApprovalPanelState.retry,
+                  _ => OxApprovalPanelState.waiting,
+                },
+                statusMessage: harnessApproval?.error,
+                onApprove: () => approval.decide(OxApprovalStatus.approved),
+                onReject: () => approval.decide(OxApprovalStatus.rejected),
               ),
             ] else if (m.approvalStatus != null && approval?.tool == null) ...[
               const SizedBox(height: 8),
@@ -2480,7 +2435,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Widget _buildFloatingComposerWrap(OxThemeTokens t, double readingWidth) {
     final c = t.colors;
     final isLight = t.brightness == Brightness.light;
-    final streaming = _streamingThisSession;
+    final preparing = _preparingThisSession;
+    final streaming = _streamingThisSession || preparing;
     final assistantBlock = _assistantInputBlockReason;
     const hint = '输入消息…';
 
@@ -2630,7 +2586,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               final control = Semantics(
                 button: true,
                 enabled: action != null,
-                label: streaming ? '停止生成' : '发送',
+                label: preparing ? '停止发送' : (streaming ? '停止生成' : '发送'),
                 onTap: action,
                 child: InkWell(
                   excludeFromSemantics: true,
@@ -2678,7 +2634,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                 ),
               );
               if (_requestInFlight && !streaming) {
-                return Tooltip(message: '其他会话正在生成', child: control);
+                return Tooltip(
+                  message: _runtime.preparingAttachmentSession != null
+                      ? '其他会话正在发送附件'
+                      : '其他会话正在生成',
+                  child: control,
+                );
               }
               return control;
             },
@@ -2807,6 +2768,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ],
                 ],
               ),
+            ),
+          ),
+        if (preparing)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Semantics(
+              liveRegion: true,
+              child: Text('正在读取附件', style: t.typography.label),
             ),
           ),
         glassCapsule,

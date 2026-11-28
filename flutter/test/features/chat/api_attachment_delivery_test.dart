@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,7 +25,10 @@ const _body = '  版本 α\r\n行尾 🌙\n';
 class _Endpoint {
   _Endpoint(this.server, this.protocol) {
     server.listen((req) async {
-      received.add(jsonDecode(await utf8.decoder.bind(req).join()) as Map);
+      final raw = await utf8.decoder.bind(req).join();
+      received.add(jsonDecode(raw) as Map);
+      receivedBytes.add(utf8.encode(raw).length);
+      await beforeReply?.call();
       if (reject) {
         req.response.statusCode = 415;
         req.response.write('media rejected');
@@ -63,6 +67,8 @@ class _Endpoint {
   final String protocol;
   bool reject = false;
   final received = <Map>[];
+  final receivedBytes = <int>[];
+  Future<void> Function()? beforeReply;
 
   void bind(
     OxAppProviders app,
@@ -196,6 +202,75 @@ void main() {
       );
     });
   }
+
+  test('附件请求按实际 JSON 字节报告进度，收到回复后结束', () async {
+    final e = await _Endpoint.open('openai');
+    final chat = runtime(e);
+    final received = Completer<void>();
+    final sent = Completer<void>();
+    final reply = Completer<void>();
+    e.beforeReply = () {
+      received.complete();
+      return reply.future;
+    };
+    final image = sample('sample.png', base64Decode(_png));
+    image.openSync(mode: FileMode.append)
+      ..truncateSync(330 * 1024)
+      ..closeSync();
+    chat.addPendingAttachment(attach(image));
+    final progress = <({int sentBytes, int totalBytes})>[];
+    chat.addListener(() {
+      if (chat.messages.lastOrNull?.providerAttachmentProgress
+          case final update?) {
+        if (progress.lastOrNull != update) progress.add(update);
+        if (update.totalBytes > 0 &&
+            update.sentBytes == update.totalBytes &&
+            !sent.isCompleted) {
+          sent.complete();
+        }
+      }
+    });
+    final sending = chat.sendMessageWithActiveConfig('读取附件');
+    try {
+      await received.future.timeout(const Duration(seconds: 5));
+      await sent.future.timeout(const Duration(seconds: 5));
+      final limit = e.receivedBytes.single;
+      expect(progress, contains((sentBytes: 0, totalBytes: limit)));
+      expect(
+        progress.any((p) => p.sentBytes > 0 && p.sentBytes < limit),
+        isTrue,
+      );
+      expect(progress.last, (sentBytes: limit, totalBytes: limit));
+      expect(chat.messages.last.deliveryState, 'streaming');
+    } finally {
+      reply.complete();
+    }
+    expect(await sending, isTrue);
+    expect(chat.messages.last.text, '收到');
+    expect(chat.messages.last.providerAttachmentProgress, isNull);
+  });
+
+  test('附件读取期间停止，保留草稿且没有请求发出', () async {
+    final e = await _Endpoint.open('openai');
+    final chat = runtime(e);
+    final file = attach(sample('notes.txt', utf8.encode('准备阶段')));
+    chat.saveDraft('核对附件');
+    chat.addPendingAttachment(file);
+    var stopped = false;
+    chat.addListener(() {
+      if (!stopped && chat.preparingAttachmentSession == chat.activeSessionId) {
+        stopped = true;
+        chat.stopStream();
+      }
+    });
+    expect(await chat.sendMessageWithActiveConfig('核对附件'), isFalse);
+    expect(stopped, isTrue);
+    expect(chat.preparingAttachmentSession, isNull);
+    expect(chat.currentDraft, '核对附件');
+    expect(chat.pendingAttachments, [file]);
+    expect(chat.messages, isEmpty);
+    expect(e.received, isEmpty);
+  });
 
   test('本轮坏文件整批保留，可移除后重发；历史只重读同摘要的原件', () async {
     final e = await _Endpoint.open('openai');

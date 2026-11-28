@@ -729,6 +729,32 @@ typedef OxHarnessTurnMetrics = ({
   int? elapsedMs,
 });
 
+/// 单个附件的准备、传输与主机确认阶段。
+enum OxHarnessAttachmentStage {
+  /// 核对已有回执或准备本机副本。
+  checking,
+
+  /// 正在向连接写入附件。
+  sending,
+
+  /// 已写完附件，等待主机确认。
+  awaitingReceipt,
+
+  /// 主机已确认附件。
+  ready,
+}
+
+/// 本轮中的附件名、从 1 开始的序号、附件数量和传输进度。
+/// `sentBytes` 只计入本次请求写入连接的附件字节。复用主机回执时为 0。
+typedef OxHarnessAttachmentProgress = ({
+  String name,
+  int index,
+  int count,
+  int sentBytes,
+  int totalBytes,
+  OxHarnessAttachmentStage stage,
+});
+
 /// 一轮 Harness 请求的回调。
 ///
 /// 回调按事件到达顺序同步触发；[onDone] 与 [onError] 至多触发一个。
@@ -744,6 +770,7 @@ class OxHarnessTurnCallbacks {
     this.onSequence,
     this.onHeartbeat,
     this.onAttachment,
+    this.onAttachmentProgress,
     this.onContext,
     this.onTurnMetrics,
     this.onSession,
@@ -807,6 +834,9 @@ class OxHarnessTurnCallbacks {
   /// 远端附件引用。
   final void Function(String url, String kind)? onAttachment;
 
+  /// 发送给主机的附件进度。
+  final void Function(OxHarnessAttachmentProgress)? onAttachmentProgress;
+
   /// done 携带的上下文。
   final void Function(Map<String, dynamic> context)? onContext;
 
@@ -830,6 +860,11 @@ class OxHarnessTurnCallbacks {
 /// 阶段各自登记自己的取消资源。登记返回令牌，释放时按令牌精确匹配：前一
 /// 阶段收尾不会清掉后一阶段刚登记的 hook。
 class OxHarnessCall {
+  OxHarnessCall({this.onAttachmentProgress});
+
+  /// 共享电脑对话接续时发送的附件进度。
+  final void Function(OxHarnessAttachmentProgress)? onAttachmentProgress;
+
   bool _cancelled = false;
   bool _detached = false;
   bool get shouldStopRemote => _cancelled && !_detached;

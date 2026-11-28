@@ -17,6 +17,16 @@ part 'harness_gui_handoff.dart';
 part 'harness_native_transport.dart';
 part 'harness_watch.dart';
 
+typedef _AttachmentProgress = void Function(
+  OxHarnessAttachmentStage stage,
+  int sentBytes,
+);
+typedef _AttachmentUpload = ({
+  File file,
+  int bytes,
+  _AttachmentProgress? progress,
+});
+
 /// Harness 桥接的 HTTP 客户端。
 ///
 /// 只负责把规范化事件搬进聊天：没有本地模型调用，也没有本地 compact。
@@ -831,9 +841,9 @@ class OxHarnessTransport {
         if (history.length > OxHarnessAttachment.historyLimit) {
           throw OxHarnessException('本次同步的历史附件超过 1024 个，请使用新会话。');
         }
-        for (final file in [...history.values, ...current]) {
+        final pendingAttachments = [...history.values, ...current];
+        for (final (index, file) in pendingAttachments.indexed) {
           verifyOwner();
-          call.throwIfCancelled();
           await _upload(
             config: config,
             bridge: bridge,
@@ -843,6 +853,13 @@ class OxHarnessTransport {
             staging: staging,
             terminal: terminal,
             verifyOwner: verifyOwner,
+            progress: _attachmentObserver(
+              file,
+              index: index + 1,
+              count: pendingAttachments.length,
+              callback: callbacks.onAttachmentProgress,
+              verifyActive: verifyOwner,
+            ),
           );
         }
         if (current.isNotEmpty) {
@@ -1483,6 +1500,28 @@ class OxHarnessTransport {
     return -1;
   }
 
+  _AttachmentProgress? _attachmentObserver(
+    OxHarnessAttachment file, {
+    required int index,
+    required int count,
+    required void Function(OxHarnessAttachmentProgress)? callback,
+    required void Function() verifyActive,
+  }) {
+    if (callback == null) return null;
+    return (stage, sentBytes) {
+      verifyActive();
+      callback((
+        name: file.name,
+        index: index,
+        count: count,
+        sentBytes: sentBytes,
+        totalBytes: file.bytes,
+        stage: stage,
+      ));
+      verifyActive();
+    };
+  }
+
   Future<void> _upload({
     required OxHarnessConnectionConfig config,
     required String bridge,
@@ -1492,8 +1531,10 @@ class OxHarnessTransport {
     required Directory? staging,
     OxHarnessTerminalSettings? terminal,
     required void Function() verifyOwner,
+    required _AttachmentProgress? progress,
   }) async {
     final path = '/v1/sessions/$bridge/attachments/${file.id}';
+    progress?.call(OxHarnessAttachmentStage.checking, 0);
 
     // 已经上传过的附件直接复用回执，避免重复传输。
     final existingClient = HttpClient()..connectionTimeout = connectTimeout;
@@ -1517,6 +1558,7 @@ class OxHarnessTransport {
           receipt is Map ? Map<String, dynamic>.from(receipt) : null,
           file,
         );
+        progress?.call(OxHarnessAttachmentStage.ready, 0);
         return;
       }
       if (code != 404 && code != 409) {
@@ -1534,8 +1576,9 @@ class OxHarnessTransport {
     final staged = await file.stage(directory, checkCancelled: call.throwIfCancelled);
     final client = HttpClient()..connectionTimeout = connectTimeout;
     // 取消资源在建立连接前登记：等待上传响应期间取消也能立即断开。
-    final token = call.attachCancelHook(() => client.close(force: true));
+    Object? token;
     try {
+      token = call.attachCancelHook(() => client.close(force: true));
       callbacks.onStatus?.call('uploading', '正在传输附件：${file.name}');
       final network = await _networkConfig(config, client);
       call.throwIfCancelled();
@@ -1556,7 +1599,11 @@ class OxHarnessTransport {
       request.headers.set('X-Ox-Source', file.source);
       network.authHeaders().forEach(request.headers.set);
       request.contentLength = file.bytes;
-      await request.addStream(staged.openRead());
+      await _writeAttachment(
+        request,
+        (file: staged, bytes: file.bytes, progress: progress),
+        call: call,
+      );
       final response = await request.close().timeout(uploadReadTimeout);
       call.throwIfCancelled();
       final code = response.statusCode;
@@ -1576,20 +1623,68 @@ class OxHarnessTransport {
         receipt is Map ? Map<String, dynamic>.from(receipt) : null,
         file,
       );
+      progress?.call(OxHarnessAttachmentStage.ready, file.bytes);
     } catch (error) {
       if (call.isCancelled) throw OxHarnessCancelledException();
       rethrow;
     } finally {
-      call.detachCancelHook(token);
+      if (token != null) call.detachCancelHook(token);
       client.close(force: true);
       if (await staged.exists()) await staged.delete();
     }
   }
 
+  Future<void> _writeAttachment(
+    HttpClientRequest request,
+    _AttachmentUpload upload, {
+    required OxHarnessCall? call,
+    List<int>? prefix,
+    Duration? writeTimeout,
+  }) async {
+    final progress = upload.progress;
+    if (progress != null) {
+      request.bufferOutput = false;
+      progress(OxHarnessAttachmentStage.sending, 0);
+    }
+    if (prefix != null) request.add(prefix);
+    if (progress == null) {
+      final writing = request.addStream(upload.file.openRead());
+      await (writeTimeout == null ? writing : writing.timeout(writeTimeout));
+      return;
+    }
+
+    final elapsed = Stopwatch()..start();
+    Future<T> withinWriteTimeout<T>(Future<T> operation) => writeTimeout == null
+        ? operation
+        : operation.timeout(writeTimeout - elapsed.elapsed);
+    final cursor = StreamIterator<List<int>>(upload.file.openRead());
+    var sent = 0;
+    try {
+      while (await withinWriteTimeout(cursor.moveNext())) {
+        call?.throwIfCancelled();
+        final chunk = cursor.current;
+        if (chunk.length > upload.bytes - sent) {
+          throw const OxHarnessException('暂存附件的大小已改变，请重新选择发送。');
+        }
+        request.add(chunk);
+        // HttpClient 的写缓冲关闭后，每片 flush 等待连接完成写入。
+        await withinWriteTimeout(request.flush());
+        sent += chunk.length;
+        progress(OxHarnessAttachmentStage.sending, sent);
+      }
+    } finally {
+      await cursor.cancel();
+    }
+    if (sent != upload.bytes) {
+      throw const OxHarnessException('暂存附件的大小已改变，请重新选择发送。');
+    }
+    progress(OxHarnessAttachmentStage.awaitingReceipt, sent);
+  }
+
   /// 发起一次请求并等待响应头。
   ///
   /// 取消资源在建立连接之前就登记：等待响应头期间取消能立刻断开连接，
-  /// 不必等服务端放行。返回的响应体读取由调用方用 [_readBody] 或
+  /// 不必等服务端放行。返回的响应体读取由调用方用 [_readAll] 或
   /// [_readStream] 完成，两者都带读取超时。
   Future<HttpClientResponse> _open(
     HttpClient client,
@@ -1598,7 +1693,7 @@ class OxHarnessTransport {
     String method,
     Duration readTimeout, {
     Map<String, dynamic>? body,
-    ({File file, int bytes})? upload,
+    _AttachmentUpload? upload,
     Map<String, String> headers = const {},
     OxHarnessCall? call,
     bool followRedirects = true,
@@ -1631,10 +1726,13 @@ class OxHarnessTransport {
           request.headers.contentType = ContentType.binary;
           request.headers.set('X-Ox-Input-Bytes', encoded.length);
           request.contentLength = encoded.length + upload.bytes;
-          request.add(encoded);
-          await request
-              .addStream(upload.file.openRead())
-              .timeout(uploadReadTimeout);
+          await _writeAttachment(
+            request,
+            upload,
+            call: call,
+            prefix: encoded,
+            writeTimeout: uploadReadTimeout,
+          );
         }
       }
       final response = await request.close().timeout(readTimeout);

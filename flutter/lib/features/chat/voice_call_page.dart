@@ -8,6 +8,7 @@ import '../../core/design_tokens/ox_theme_scope.dart';
 import '../../core/services/ox_voice_chain_service.dart';
 import '../../core/services/voice/ox_local_speech.dart';
 import '../../core/services/voice/ox_voice_http.dart';
+import '../../core/widgets/ox_approval_panel.dart';
 import '../../core/widgets/ox_page_scaffold.dart';
 import '../../core/widgets/ox_motion.dart';
 import '../../core/services/voice/ox_voice_pcm.dart';
@@ -311,6 +312,10 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final motion = OxMotionScope.of(context);
     final reduced = motion.isReduced || MediaQuery.disableAnimationsOf(context);
     final approval = _leaving ? null : call.toolApproval;
+    void decideApproval(OxApprovalStatus decision) {
+      if (_foreground) approval?.decide(decision);
+    }
+
     final setupDetail =
         unavailable ??
         busy ??
@@ -401,54 +406,64 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                         style: theme.typography.bodyMuted,
                       ),
                     SizedBox(height: space.md),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 32),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        runAlignment: WrapAlignment.center,
-                        spacing: space.sm,
-                        children: [
-                          Semantics(
-                            container: true,
-                            excludeSemantics: true,
-                            liveRegion: true,
-                            label: status,
-                            child: AnimatedSwitcher(
-                              duration: reduced
-                                  ? Duration.zero
-                                  : motion.microDuration,
-                              switchInCurve: OxMotionSpec.microCurve,
-                              layoutBuilder: (current, _) =>
-                                  current ?? const SizedBox.shrink(),
-                              child: Text(
-                                status,
-                                key: ValueKey(status),
-                                textAlign: TextAlign.center,
-                                style: theme.typography.label.copyWith(
-                                  color: retry
-                                      ? color.danger
-                                      : color.inkPrimary,
+                    if (approval == null)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 32),
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          runAlignment: WrapAlignment.center,
+                          spacing: space.sm,
+                          children: [
+                            Semantics(
+                              container: true,
+                              excludeSemantics: true,
+                              liveRegion: true,
+                              label: status,
+                              child: AnimatedSwitcher(
+                                duration: reduced
+                                    ? Duration.zero
+                                    : motion.microDuration,
+                                switchInCurve: OxMotionSpec.microCurve,
+                                layoutBuilder: (current, _) =>
+                                    current ?? const SizedBox.shrink(),
+                                child: Text(
+                                  status,
+                                  key: ValueKey(status),
+                                  textAlign: TextAlign.center,
+                                  style: theme.typography.label.copyWith(
+                                    color: retry
+                                        ? color.danger
+                                        : color.inkPrimary,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          if (recording)
-                            _VoiceMeter(call: call, reduced: reduced),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: space.md),
-                    if (approval != null) ...[
-                      _VoiceToolApprovalCard(
+                            if (recording)
+                              _VoiceMeter(call: call, reduced: reduced),
+                          ],
+                        ),
+                      )
+                    else
+                      OxApprovalPanel(
                         key: ValueKey(approval.id),
-                        approval: approval,
-                        onDecision: (decision) {
-                          if (_foreground) approval.decide(decision);
-                        },
+                        title: approval.title,
+                        detail: approval.detail,
+                        state: approval.submitting
+                            ? OxApprovalPanelState.submitting
+                            : approval.error != null
+                            ? OxApprovalPanelState.retry
+                            : OxApprovalPanelState.waiting,
+                        statusMessage: approval.submitting
+                            ? null
+                            : approval.error ?? call.statusLabel,
+                        rejectTone: OxButtonTone.secondary,
+                        onApprove: () =>
+                            decideApproval(OxApprovalStatus.approved),
+                        onReject: () =>
+                            decideApproval(OxApprovalStatus.rejected),
                       ),
-                      SizedBox(height: space.md),
-                    ],
+                    SizedBox(height: space.md),
                     Center(
                       child: Wrap(
                         alignment: WrapAlignment.center,
@@ -600,95 +615,6 @@ class _VoiceCallPageState extends State<VoiceCallPage>
         }
       },
       child: page,
-    );
-  }
-}
-
-class _VoiceToolApprovalCard extends StatelessWidget {
-  const _VoiceToolApprovalCard({
-    super.key,
-    required this.approval,
-    required this.onDecision,
-  });
-
-  final OxVoiceToolApproval approval;
-  final ValueChanged<OxApprovalStatus> onDecision;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final c = t.colors;
-    final space = t.spacing;
-    final feedback = approval.error ?? (approval.submitting ? '正在提交…' : null);
-    return OxCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            approval.title,
-            style: t.typography.label.copyWith(fontWeight: FontWeight.w600),
-          ),
-          if (approval.detail.isNotEmpty) ...[
-            SizedBox(height: space.sm),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: c.surfaceSubtle,
-                borderRadius: t.radius.controlBorderRadius,
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(space.sm),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: space.xxl * 4),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    child: SelectableText(
-                      approval.detail,
-                      style: t.typography.mono,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if (feedback != null) ...[
-            SizedBox(height: space.sm),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                feedback,
-                style: t.typography.bodyMuted.copyWith(
-                  color: approval.error == null ? c.contentSecondary : c.danger,
-                ),
-              ),
-            ),
-          ],
-          SizedBox(height: space.sm),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: space.sm,
-            runSpacing: space.xs,
-            children: [
-              OxButton(
-                label: '拒绝',
-                icon: Icons.close_rounded,
-                tone: OxButtonTone.secondary,
-                size: OxButtonSize.compact,
-                onPressed: approval.submitting
-                    ? null
-                    : () => onDecision(OxApprovalStatus.rejected),
-              ),
-              OxButton(
-                label: '允许一次',
-                icon: Icons.check_rounded,
-                size: OxButtonSize.compact,
-                onPressed: approval.submitting
-                    ? null
-                    : () => onDecision(OxApprovalStatus.approved),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

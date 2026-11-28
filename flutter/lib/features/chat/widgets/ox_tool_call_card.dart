@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
+import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
@@ -343,13 +344,13 @@ class OxToolCallCard extends StatelessWidget {
     final steps = message.toolChain;
     if (steps.isEmpty) return const SizedBox.shrink();
 
-    final localApproval = approval;
+    final isPendingApproval =
+        message.approvalStatus == OxApprovalStatus.pending;
+    final localApproval = isPendingApproval ? approval : null;
     final pendingTool = localApproval?.tool;
     final first = pendingTool ?? steps.first;
     final firstPres = OxToolPresentation.forTrace(first);
     final hasFailure = steps.any((s) => s.resolvedOutcome.isFailure);
-    final isPendingApproval =
-        message.approvalStatus == OxApprovalStatus.pending;
     final resolvedCount = steps
         .where((s) => s.resolvedOutcome.isTerminal)
         .length;
@@ -626,23 +627,16 @@ class OxToolCallCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      OxButton(
-                        label: '批准执行',
-                        icon: Icons.check_rounded,
-                        size: OxButtonSize.compact,
-                        onPressed: () => localApproval.decide(OxApprovalStatus.approved),
-                      ),
-                      OxButton(
-                        label: '拒绝',
-                        tone: OxButtonTone.ghost,
-                        size: OxButtonSize.compact,
-                        onPressed: () => localApproval.decide(OxApprovalStatus.rejected),
-                      ),
-                    ],
+                  OxApprovalPanel(
+                    key: ValueKey(pendingTool.id),
+                    state: OxApprovalPanelState.waiting,
+                    embedded: true,
+                    approveLabel: '批准执行',
+                    rejectTone: OxButtonTone.ghost,
+                    onApprove: () =>
+                        localApproval.decide(OxApprovalStatus.approved),
+                    onReject: () =>
+                        localApproval.decide(OxApprovalStatus.rejected),
                   ),
                 ],
               ),
@@ -727,7 +721,9 @@ class OxToolCallCard extends StatelessWidget {
     final stepColor = oxToolOutcomeColor(outcome, c);
 
     final prettyArgs = _prettyPayload(tc.argsSummary);
-    final prettyOut = approval?.tool?.id == tc.id ? '' : _prettyPayload(tc.outputSummary);
+    final awaitingApproval = message.approvalStatus == OxApprovalStatus.pending &&
+        approval?.tool?.id == tc.id;
+    final prettyOut = awaitingApproval ? '' : _prettyPayload(tc.outputSummary);
 
     final marker = Container(
       width: 20,

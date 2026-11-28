@@ -703,6 +703,15 @@ class OxChatMessage {
   (String, String)? _dreamingRegistration;
   bool? _suppliedAttachmentCaption;
   bool _boundToVoice = false;
+  OxHarnessAttachmentProgress? _harnessAttachmentProgress;
+  ({int sentBytes, int totalBytes})? _providerAttachmentProgress;
+
+  OxHarnessAttachmentProgress? get harnessAttachmentProgress =>
+      deliveryState == 'streaming' ? _harnessAttachmentProgress : null;
+
+  ({int sentBytes, int totalBytes})? get providerAttachmentProgress =>
+      deliveryState == 'streaming' ? _providerAttachmentProgress : null;
+
   final bool isUser;
   final OxChatInputSource inputSource;
   final ({String agentId, String name})? cardGreeting;
@@ -1360,6 +1369,28 @@ class OxChatRuntimeController extends ChangeNotifier {
     _sessionSelectionRevision++;
   }
   String? streamingSessionId;
+  ({Object operation, String session})? _attachmentPreparation;
+
+  String? get preparingAttachmentSession {
+    final preparation = _attachmentPreparation;
+    return preparation != null &&
+            identical(_activeOperationToken, preparation.operation)
+        ? preparation.session
+        : null;
+  }
+
+  void _prepareAttachments(Object operation, String session) {
+    _attachmentPreparation = (operation: operation, session: session);
+    _notifySafely();
+  }
+
+  void _endAttachmentPreparation(Object operation) {
+    if (_attachmentPreparation?.operation == operation) {
+      _attachmentPreparation = null;
+    }
+    _cancelledOperations.remove(operation);
+  }
+
   OxChatTaskRef? get runningNotificationTask {
     final reply = _harnessReply ?? _streamingTarget;
     if (reply == null || reply.turnId.isEmpty ||
@@ -3097,6 +3128,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final draftAtSend = _drafts[originSessionId];
     final localFiles = pending.where((a) => a.hasLocalFile).toList();
     if (pending.isNotEmpty) {
+      _prepareAttachments(operation, originSessionId);
       try {
         if (localFiles.length != pending.length) {
           throw OxHarnessException('有附件缺少本地文件，请移除并重新选择。');
@@ -3134,6 +3166,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             ? '无法读取所选附件，请重新选择。' : _describeHarnessError(error));
         notifyListeners();
         return false;
+      } finally {
+        _endAttachmentPreparation(operation);
       }
     }
 
@@ -3476,6 +3510,14 @@ class OxChatRuntimeController extends ChangeNotifier {
 
     return OxHarnessTurnCallbacks(
       provideMemory: readMemory,
+      onAttachmentProgress: (progress) {
+        if (!isCurrent() || reply.deliveryState != 'streaming' ||
+            reply._harnessAttachmentProgress == progress) {
+          return;
+        }
+        reply._harnessAttachmentProgress = progress;
+        changed();
+      },
       onMemoryReceipt: (receipt) {
         if (!isCurrent() ||
             receipt.owner != agentId ||
@@ -3557,7 +3599,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       onText: (piece) {
         if (!isCurrent()) return;
         if (reply.deliveryState != 'streaming') return;
-        if (piece.isNotEmpty) reply._receivingThought = false;
+        if (piece.isNotEmpty) {
+          reply._receivingThought = false;
+          reply._harnessAttachmentProgress = null;
+        }
         reply.text += piece;
         reply.rawMarkdown = reply.text;
         reply.branches = <String>[reply.text];
@@ -3568,6 +3613,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (!isCurrent()) return;
         if (event.type == 'permission_request') {
           reply._receivingThought = false;
+          reply._harnessAttachmentProgress = null;
           final id = event.raw['approval_id'];
           final title = event.raw['title'];
           final detail = event.raw['detail'];
@@ -3619,6 +3665,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         if (event.type == 'thinking') {
           if (event.text.isEmpty) return;
+          reply._harnessAttachmentProgress = null;
           reply._receivingThought = true;
           reply.thinkingText += event.text;
           saveContainerProgress('thinking', event.text);
@@ -3631,6 +3678,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onToolCall: (name, arguments) {
         if (!isCurrent()) return;
+        reply._harnessAttachmentProgress = null;
         reply._receivingThought = false;
         // 调用标识取当前这条事件自己的 id：事件在回调前已入列，
         // 因此最后一条 tool_call 就是本次调用。绝不从历史结果反推，
@@ -3651,6 +3699,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onToolResult: (name, content, isError, {String? outcome}) {
         if (!isCurrent()) return;
+        reply._harnessAttachmentProgress = null;
         reply._receivingThought = false;
         // 后端能给出明确终态时用它；否则按 isError 推导。
         final resolved = outcome == null
@@ -4487,6 +4536,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     late final List<Map<String, dynamic>> initialMessages;
     var verified = selected;
     if (selected.isNotEmpty || rows.any((row) => row['_attachments'] is List)) {
+      if (selected.isNotEmpty) _prepareAttachments(operation, originSessionId);
       try {
         final prepared = await _ApiAttachments(supportsImages, protocol.id)
             .prepareMessages(
@@ -4521,7 +4571,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
         return false;
       } finally {
-        _cancelledOperations.remove(operation);
+        _endAttachmentPreparation(operation);
       }
     } else {
       initialMessages = [for (final row in rows) _apiMessage(row, '', const [])];
@@ -4566,6 +4616,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           ? null
           : rules,
     );
+    if (verified.isNotEmpty) {
+      reply._providerAttachmentProgress = (sentBytes: 0, totalBytes: 0);
+    }
     list.add(reply);
     if (!consumePending && voiceBound == null && inputSource == OxChatInputSource.chat) _drafts.remove(originSessionId);
     final originIdx = sessions.indexWhere((s) => s.id == originSessionId);
@@ -4967,6 +5020,24 @@ class OxChatRuntimeController extends ChangeNotifier {
           headers: headers,
           body: requestBody,
           sessionId: sessionId,
+          onRequestBodyProgress:
+              depth != 0 || reply._providerAttachmentProgress == null
+              ? null
+              : (sentBytes, totalBytes) {
+                  if (!accepts(sessionId)) return;
+                  final previous = reply._providerAttachmentProgress;
+                  if (previous != null &&
+                      previous.totalBytes == totalBytes &&
+                      sentBytes < totalBytes &&
+                      sentBytes - previous.sentBytes < totalBytes ~/ 100) {
+                    return;
+                  }
+                  reply._providerAttachmentProgress = (
+                    sentBytes: sentBytes,
+                    totalBytes: totalBytes,
+                  );
+                  _notifySafely();
+                },
           beforeRequestWrite: memoryRecords.isEmpty || providers == null
               ? null
               : () => _verifyTurnMemories(
@@ -5012,7 +5083,10 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
-            if (delta.isNotEmpty) reply._receivingThought = false;
+            if (delta.isNotEmpty) {
+              reply._providerAttachmentProgress = null;
+              reply._receivingThought = false;
+            }
             reply.text += delta;
             reply.rawMarkdown = reply.text;
             reply.branches = <String>[reply.text];
@@ -5023,6 +5097,7 @@ class OxChatRuntimeController extends ChangeNotifier {
               return;
             }
             if (delta.isEmpty) return;
+            reply._providerAttachmentProgress = null;
             reply._receivingThought = true;
             reply.thinkingText += delta;
             _notifySafely();
@@ -5031,6 +5106,7 @@ class OxChatRuntimeController extends ChangeNotifier {
             if (!accepts(targetSid)) {
               return;
             }
+            reply._providerAttachmentProgress = null;
             reply._receivingThought = false;
             if (!supportsToolCalls) {
               unsupportedToolCall = true;
@@ -5894,6 +5970,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       _cancelledOperations.add(cancelled);
     }
     _activeOperationToken = null;
+    _attachmentPreparation = null;
     // 压缩不在这里释放：远端压缩没有取消能力，仍在执行时必须保留
     // 进行中状态与互斥，否则第二次压缩会被放行。
     if (harnessReply != null && harnessReply.deliveryState == 'streaming') {

@@ -229,6 +229,7 @@ class OxChatStreamService {
   int? _nextTimeoutSec;
   void Function(String sessionId, OxProviderUsage usage)? _nextOnUsage;
   void Function(OxRequestParameters?)? _nextOnSent;
+  void Function(int sentBytes, int totalBytes)? _nextOnRequestBodyProgress;
   void Function()? _nextBeforeRequestWrite;
   void Function(String targetSessionId, OxProviderContentBlockDelta delta)?
   _nextOnContentBlock;
@@ -349,6 +350,7 @@ class OxChatStreamService {
     int? timeoutSec,
     void Function(OxStreamCompletion result)? onProtocolEnd,
     void Function(OxRequestParameters?)? onRequestSent,
+    void Function(int sentBytes, int totalBytes)? onRequestBodyProgress,
     void Function()? beforeRequestWrite,
     required Uri endpoint,
     required Map<String, String> headers,
@@ -365,6 +367,7 @@ class OxChatStreamService {
     void Function(String sessionId, OxProviderUsage usage)? onUsage,
   }) {
     _nextOnSent = onRequestSent;
+    _nextOnRequestBodyProgress = onRequestBodyProgress;
     _nextBeforeRequestWrite = beforeRequestWrite;
     _nextProtocol = protocol;
     _nextReceipt = onProtocolEnd == null ? null : _CompletionReceipt(protocol.id, onProtocolEnd);
@@ -385,6 +388,7 @@ class OxChatStreamService {
       );
     } finally {
       _nextOnSent = null;
+      _nextOnRequestBodyProgress = null;
       _nextBeforeRequestWrite = null;
       _nextProtocol = null;
       _nextReceipt = null;
@@ -409,6 +413,8 @@ class OxChatStreamService {
     final protocol = _nextProtocol;
     final onSent = _nextOnSent;
     _nextOnSent = null;
+    final onRequestBodyProgress = _nextOnRequestBodyProgress;
+    _nextOnRequestBodyProgress = null;
     final beforeRequestWrite = _nextBeforeRequestWrite;
     _nextBeforeRequestWrite = null;
     final receipt = _nextReceipt;
@@ -446,9 +452,26 @@ class OxChatStreamService {
       final parameters = onSent == null || protocol == null
           ? null
           : OxRequestParameters.capture(protocol.id, body, endpoint);
-      req.add(payloadBytes);
+      if (onRequestBodyProgress == null) {
+        req.add(payloadBytes);
+      } else {
+        req.bufferOutput = false;
+        final total = payloadBytes.length;
+        const chunkBytes = 128 * 1024;
+        onRequestBodyProgress(0, total);
+        for (var sent = 0; sent < total;) {
+          if (handle.cancelled) return;
+          final end = (sent + chunkBytes).clamp(0, total);
+          req.add(payloadBytes.sublist(sent, end));
+          await req.flush();
+          if (handle.cancelled) return;
+          sent = end;
+          onRequestBodyProgress(sent, total);
+        }
+      }
+      if (handle.cancelled) return;
       if (onSent != null) {
-        await req.flush();
+        if (onRequestBodyProgress == null) await req.flush();
         if (handle.cancelled) return;
         onSent(parameters);
       }
