@@ -23,6 +23,8 @@ internal object OxInteractiveTerminals {
         "ox-container-install-opencode" to "ox-install-opencode.sh",
         "ox-container-install-claude" to "ox-install-claude.sh",
         "ox-container-install-grok" to "ox-install-grok.sh",
+        "ox-container-install-pi" to "ox-install-pi.sh",
+        "ox-container-install-agy" to "ox-install-agy.sh",
     )
     private var order = 0L
     private var connection: Any? = null

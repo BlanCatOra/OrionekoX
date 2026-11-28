@@ -187,7 +187,7 @@ void main() {
     expect(calls('closeSession'), isEmpty);
     terminalCalls.clear();
 
-    for (final backend in ['opencode', 'claude', 'grok']) {
+    for (final backend in ['opencode', 'claude', 'grok', 'pi', 'agy']) {
       await installCli(OxUbuntuCliLaunch.installLabels[backend]!);
       expect(
         calls('createSession').single.arguments,

@@ -11,17 +11,23 @@ import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'terminal_session_page.dart';
 
+typedef OxUbuntuCliSelection = ({String backend, List<String> installed});
+
 class ContainerManagePage extends StatefulWidget {
   const ContainerManagePage({
     super.key,
     this.providers,
     this.installIfMissing = false,
     this.terminalBridge,
+    this.selectCli = false,
+    this.workingDirectory,
   });
 
   /// 全局状态容器；传入后显示真实容器状态。
   final OxAppProviders? providers;
   final bool installIfMissing;
+  final bool selectCli;
+  final String? workingDirectory;
   @visibleForTesting
   final OxTerminalBridge? terminalBridge;
 
@@ -88,6 +94,12 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
       await _install();
     } else {
       setState(() {});
+    }
+    if (mounted &&
+        widget.selectCli &&
+        service.state.usable &&
+        _installedClis == null) {
+      await _detectClis(reportFailure: false);
     }
   }
 
@@ -165,7 +177,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _detectClis() async {
+  Future<void> _detectClis({bool reportFailure = true}) async {
     final providers = widget.providers;
     if (providers == null ||
         !providers.containerService.state.usable ||
@@ -195,10 +207,12 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
       if (!current()) return;
       setState(() {
         _installedClis = installed?.where(OxUbuntuCliLaunch.canOpen).toList();
-        if (installed == null) _cliMessage = '当前 Ubuntu 桥接未提供 CLI 清单。';
+        if (installed == null && reportFailure) {
+          _cliMessage = '当前 Ubuntu 桥接未提供 CLI 清单。';
+        }
       });
     } on Exception catch (error) {
-      if (!current()) return;
+      if (!current() || !reportFailure) return;
       setState(() {
         _cliMessage = error is OxHarnessException
             ? error.message
@@ -213,9 +227,11 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
 
   String _cliDirectory(OxAppProviders providers) {
     final agent = providers.currentAgent;
-    final path = agent.harnessEndpoint == oxContainerHarnessEndpoint
-        ? providers.resolveHarnessConfig(agent).cwd.trim()
-        : '';
+    final path = (widget.workingDirectory ??
+            (agent.harnessEndpoint == oxContainerHarnessEndpoint
+                ? providers.resolveHarnessConfig(agent).cwd
+                : ''))
+        .trim();
     if (path.isEmpty) return '/root/workspace';
     if (path == '~') return '/root';
     if (path.startsWith('~/')) return '/root/${path.substring(2)}';
@@ -321,6 +337,9 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                 OxButton(
                   label: '打开 CLI',
                   semanticLabel: '打开 ${oxHarnessLabel(cli)}',
+                  tone: widget.selectCli
+                      ? OxButtonTone.secondary
+                      : OxButtonTone.primary,
                   onPressed: _busy
                       ? null
                       : () => _openUbuntuTerminal(
@@ -344,6 +363,17 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
                               login: true,
                             ),
                           ),
+                  ),
+                if (widget.selectCli)
+                  OxButton(
+                    label: '选用',
+                    semanticLabel: '选用 ${oxHarnessLabel(cli)}',
+                    onPressed: _busy || _terminalOpen || checking
+                        ? null
+                        : () => Navigator.of(context).pop<OxUbuntuCliSelection>((
+                            backend: cli,
+                            installed: List<String>.unmodifiable(installed!),
+                          )),
                   ),
               ],
             ),

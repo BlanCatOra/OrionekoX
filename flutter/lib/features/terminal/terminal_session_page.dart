@@ -37,6 +37,8 @@ class OxUbuntuCliLaunch {
     'opencode': '安装 OpenCode',
     'claude': '安装 Claude Code',
     'grok': '安装 Grok Build',
+    'pi': '安装 Pi',
+    'agy': '安装 Antigravity',
   };
 
   static const _installPrefix = 'ox-container-install-';
@@ -49,21 +51,14 @@ class OxUbuntuCliLaunch {
       shell.startsWith(_installPrefix) &&
       installLabels.containsKey(shell.substring(_installPrefix.length));
 
-  static const _loginArguments = {
-    'codex': ' login --device-auth',
-    'claude': ' auth login',
-    'grok': ' login --device-auth',
-    'opencode': ' auth login',
-  };
-
   static bool canOpen(String cli) =>
       cli != 'generic' &&
       cli != 'fake' &&
       oxHarnessBridgeBackends.contains(cli);
-  static bool canLogin(String cli) => _loginArguments.containsKey(cli);
+  static bool canLogin(String cli) => oxHarnessLoginArguments.containsKey(cli);
 
   String? get shellCommand {
-    final arguments = login ? _loginArguments[backend] : '';
+    final arguments = login ? oxHarnessLoginArguments[backend] : '';
     if (install ||
         !canOpen(backend) ||
         arguments == null ||
@@ -72,7 +67,8 @@ class OxUbuntuCliLaunch {
       return null;
     }
     final quoted = directory.replaceAll("'", "'\"'\"'");
-    final command = "cd -- '$quoted' && command $backend$arguments";
+    final suffix = arguments.isEmpty ? '' : ' $arguments';
+    final command = "cd -- '$quoted' && command $backend$suffix";
     // 给终端的一整行留出回车和行缓冲空间。
     return utf8.encode(command).length < 4095 ? command : null;
   }

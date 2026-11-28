@@ -477,6 +477,45 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     });
   }
 
+  void _selectBackend(String id) {
+    if (_harness == id) return;
+    _clearWorkspaceRequest();
+    _clearModels();
+    _modelCtrl.clear();
+    _harnessAgentCtrl.clear();
+    _compactCmdCtrl.clear();
+    _permissionMode = '';
+    _harness = id;
+  }
+
+  Future<void> _openUbuntuContainer() async {
+    final target = _targetRevision;
+    final host = _hostRevision;
+    final selected = await Navigator.of(context).push<OxUbuntuCliSelection>(
+      OxPageRoute<OxUbuntuCliSelection>(
+        builder: (_) => ContainerManagePage(
+          providers: widget.providers,
+          selectCli: true,
+          workingDirectory: _listedWorkspace ?? _cwdCtrl.text,
+        ),
+      ),
+    );
+    if (!mounted ||
+        selected == null ||
+        _targetUnavailable ||
+        target != _targetRevision ||
+        host != _hostRevision ||
+        _localEndpoint != oxContainerHarnessEndpoint ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    setState(() {
+      _clearBackendList();
+      _installedBackends = selected.installed;
+      _selectBackend(selected.backend);
+    });
+  }
+
   void _onDraftFieldEdited() {
     setState(() {
       _clearBackendList();
@@ -746,13 +785,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
                   OxSegmentItem(value: id, label: _backendDisplayName(id)),
               ],
               selectedValue: _harness,
-              onChanged: (id) => setState(() {
-                if (_harness != id) {
-                  _clearWorkspaceRequest();
-                  _clearModels();
-                }
-                _harness = id;
-              }),
+              onChanged: (id) => setState(() => _selectBackend(id)),
             ),
           ],
         ],
@@ -811,8 +844,14 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
     } else if (capability.authentication == OxHarnessAuthentication.signedOut) {
       badgeTone = OxBadgeTone.warning;
       badgeLabel = '待登录';
-      final command = capability.harness == 'codex' ? 'codex login' : 'claude auth login';
-      statusDetail = '在主机终端运行 $command';
+      final ubuntu = _localEndpoint == oxContainerHarnessEndpoint;
+      final arguments = capability.harness == 'codex' && !ubuntu
+          ? 'login'
+          : oxHarnessLoginArguments[capability.harness];
+      final terminal = ubuntu ? 'Ubuntu 终端' : '主机终端';
+      statusDetail = arguments == null
+          ? '在 CLI 中完成登录后重试。'
+          : '在${terminal}运行 ${capability.harness} $arguments';
       detailColor = c.inkSecondary;
     } else if (capability.state == OxHarnessCapabilityState.ready) {
       badgeTone = OxBadgeTone.success;
@@ -904,13 +943,7 @@ class _HarnessConnectionPageState extends State<HarnessConnectionPage> {
             OxListTile(
               title: 'Ubuntu 容器',
               showChevron: true,
-              onTap: () => Navigator.of(context).push(
-                OxPageRoute<void>(
-                  builder: (_) => ContainerManagePage(
-                    providers: widget.providers,
-                  ),
-                ),
-              ),
+              onTap: _openUbuntuContainer,
             ),
           ],
           if (_editingHost && !_local) ...[

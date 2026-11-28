@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/container/ox_platform_container_channel.dart';
 import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
@@ -15,6 +16,7 @@ import 'package:orionekox/features/cross_platform/cross_platform_page.dart';
 import 'package:orionekox/features/cross_platform/ox_v4_devices_page.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
+import 'package:orionekox/features/terminal/container_manage_page.dart';
 
 class _Discovery extends OxDeviceDiscoveryService {
   @override
@@ -639,6 +641,53 @@ void main() {
     expect(toggle, findsNothing);
     expect(providers.currentAgent.harnessPermissionMode, oxOpenCodeApprovalMode);
   });
+
+  testWidgets('从 Ubuntu 选用现有 CLI 只编辑目标 Agent 的连接草稿', (tester) async {
+    final container = MethodChannel(OxContainerRuntime.channelName);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(container, (call) async => switch (call.method) {
+      'state' => 'ready',
+      'isRunning' => false,
+      'diagnostics' => '',
+      _ => null,
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(container, null));
+    const original = OxAgentSummary(
+      id: 'reader',
+      name: 'Reader',
+      harness: 'codex',
+      harnessEndpoint: oxContainerHarnessEndpoint,
+      harnessCwd: '/root/workspace/Library',
+      harnessModel: 'codex-model',
+    );
+    providers.upsertAgent(original);
+    await pump(tester, HarnessConnectionPage(providers: providers, agentId: original.id));
+    await enter(tester, '工作目录', '~/workspace/Field notes');
+    final open = find.widgetWithText(OxListTile, 'Ubuntu 容器');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final manage = tester.widget<ContainerManagePage>(find.byType(ContainerManagePage));
+    expect(manage.workingDirectory, '~/workspace/Field notes');
+    expect(transport.inventories.single.config.usesContainer, isTrue);
+    transport.inventories.single.reply.complete(['codex', 'opencode']);
+    await tester.pumpAndSettle();
+    final choice = find.byWidgetPredicate((w) => w is OxButton && w.semanticLabel == '选用 OpenCode');
+    await tester.ensureVisible(choice);
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    expect(find.byType(ContainerManagePage), findsNothing);
+    expect(find.text('在 Ox 中审批工具'), findsOneWidget);
+    expect(providers.resolveAgent(original.id).harness, 'codex');
+    expect(providers.resolveAgent(original.id).harnessModel, 'codex-model');
+    await tap(tester, '保存');
+    final saved = providers.resolveAgent(original.id);
+    expect(saved.harness, 'opencode');
+    expect(saved.harnessCwd, '~/workspace/Field notes');
+    expect(saved.harnessModel, isEmpty);
+    expect(providers.currentAgent.toJson(), _agent.toJson());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Linux 从 Agent 设置选本机目录、读取 CLI、保存后重开', (tester) async {
     const channel = MethodChannel('orionekox/file_picker');

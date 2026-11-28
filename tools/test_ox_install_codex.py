@@ -124,7 +124,7 @@ class InstallerTests(unittest.TestCase):
         self.store.mkdir(parents=True)
         with (self.store.parent / "install.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            for backend in ("codex", "opencode", "claude", "grok"):
+            for backend in ("codex", "opencode", "claude", "grok", "pi", "agy"):
                 with self.subTest(backend=backend):
                     result = self.run_installer(backend)
                     self.assertNotEqual(result.returncode, 0)
@@ -136,6 +136,8 @@ class InstallerTests(unittest.TestCase):
             "opencode": ("opencode-linux-x64-baseline.tar.gz", "opencode-linux-arm64.tar.gz"),
             "claude": ("/linux-x64/claude", "/linux-arm64/claude"),
             "grok": ("grok-1.0.89-linux-x86_64.gz", "grok-1.0.89-linux-aarch64.gz"),
+            "pi": ("pi-coding-agent-install-package.json",) * 2,
+            "agy": ("cli_linux_x64.tar.gz", "cli_linux_arm64.tar.gz"),
         }
         for backend, urls in assets.items():
             for arch, url in zip(("amd64", "arm64"), urls):

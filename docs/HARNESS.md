@@ -77,8 +77,14 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 | OpenCode 2.4.1 | 约 130 MB | [OpenCode 官方发行页](https://github.com/anomalyco/opencode/releases/tag/v2.4.1) |
 | Claude Code 2.1.325 | 约 366 MB | [Claude Code 官方发行清单](https://downloads.claude.ai/claude-code-releases/2.1.325/manifest.json) |
 | Grok Build 1.0.89 | 约 82 MB | [Grok Build 官方发行记录](https://x.ai/changelog/build) |
+| Pi 1.6.1 | 约 57 MB 的 Node.js，加上锁定的 Pi 依赖 | [Pi 官方发行文件](https://github.com/earendil-works/pi/releases/tag/v1.6.1) |
+| Antigravity 1.5.18 | 约 104 MB | [Antigravity CLI 官方发行文件](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) |
 
-安装中返回后，可点「打开 Ubuntu 终端」或再次进入「安装 CLI」接回正在运行的安装标签。终端显示「已就绪」后，回到「Ubuntu 容器」查看 CLI 清单。在后台完成安装时也可点「检测 CLI」刷新。选择「打开 CLI」或「登录」会进入当前 Ubuntu Agent 的工作目录。CLI 的账号配置由该 CLI 保存。登录完成后，回到 Agent 的「Harness 连接配置」，选择「本机 Ubuntu」和已装 CLI，测试连接并保存。
+安装中返回后，可点「打开 Ubuntu 终端」或再次进入「安装 CLI」接回正在运行的安装标签。终端显示「已就绪」后，回到「Ubuntu 容器」查看 CLI 清单。在后台完成安装时也可点「检测 CLI」刷新。
+
+从 Agent 的「Harness 连接配置 → 本机 Ubuntu」打开「Ubuntu 容器」时，「打开 CLI」和「登录」使用此连接草稿中的工作目录。对发现的 CLI 点「选用」可返回连接草稿，再测试连接和保存。CLI 的账号配置由该 CLI 保存。
+
+Antigravity 的「登录」会运行 `agy acp --login`。在浏览器打开终端给出的链接，按提示粘贴授权码。Linux 下复用 Google OAuth 凭据需要可用的 D-Bus 会话和已解锁的 Secret Service。 [Antigravity ACP 登录](https://antigravity.google/docs/ide/extensions/acp/) · [Linux 密钥环](https://antigravity.google/docs/cli/troubleshooting#authorize-keyring-permissions)
 
 安装中可用 `Ctrl+C` 或「结束会话」中断，再选择该 CLI 重试。若中断发生在 `dpkg` 写入期间，按终端中的 `dpkg` 提示检查包状态后再重试。
 
@@ -147,6 +153,8 @@ supports_websockets = false
 在 Android 7.1 x86_64 模拟器的 Ubuntu 22.04 中，Codex 0.172.0 可以返回正文并调用已配置的只读 MCP 工具。默认 shell 沙箱在此环境可能无法建立。若 `terminal` 卡片显示「失败」和 `error building bubblewrap command`，该命令未执行。需要运行 shell 命令时，可在支持该沙箱的 Linux 主机上连接 Codex。
 
 ### 在 Ubuntu 终端使用 Pi
+
+「安装 CLI → 安装 Pi」使用独立目录中的 Node.js 22.23.5 和锁定的 Pi 依赖。点击「打开 CLI」后可用 `/login` 配置模型账号。 [Pi 登录与配置](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/README.md)
 
 Pi 的 npm 发行包需要 Node.js 22.19 或更高版本。先在 Ubuntu 终端运行 `python3 --version` 和 `node --version`。下面的命令把 Pi 安装到当前 Ubuntu 用户的目录。已有 Pi 时可直接运行 `pi --version`。[Pi 安装说明](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/README.md) · [Node.js 下载](https://nodejs.org/en/download)
 

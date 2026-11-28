@@ -87,24 +87,26 @@ for previous in "$store/$version-$target."??????; do
 done
 stage=$(mktemp -d -- "$store/$version-$target.XXXXXX") || fail '无法创建安装暂存目录。'
 touch -- "$stage/.orionekox-installing"
-archive="$stage/$asset"
-download() {
+fetch_file() {
     curl --fail --location --show-error --progress-bar \
         --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-time 30 --speed-limit 1024 \
-        --output "$archive" "$1"
+        --output "$2" "$1"
 }
 
-printf '正在下载 %s %s（%s）。\n' "$cli_name" "$version" "$architecture"
-if ! download "$url"; then
-    [ -n "$fallback_url" ] || fail "无法下载 $cli_name。请检查网络后重试。"
-    printf '\n正在从备用发行地址下载。\n'
-    download "$fallback_url" || fail "无法下载 $cli_name。请检查网络后重试。"
-fi
+download_verified() {
+    printf '正在下载 %s。\n' "$1"
+    if ! fetch_file "$4" "$2"; then
+        [ -n "${5:-}" ] || fail "无法下载 $1。请检查网络后重试。"
+        printf '\n正在从备用发行地址下载。\n'
+        fetch_file "$5" "$2" || fail "无法下载 $1。请检查网络后重试。"
+    fi
+    printf '\n正在校验 %s 的 SHA-256。\n' "$1"
+    printf '%s  %s\n' "$3" "$2" | sha256sum --check --status ||
+        fail "$1 的 SHA-256 校验失败。请重新下载。"
+}
 
-printf '\n正在校验 %s 的 SHA-256。\n' "$cli_name"
-(
-    cd -- "$stage" && printf '%s  %s\n' "$digest" "$asset" | sha256sum --check --status
-) || fail "$cli_name 发行包的 SHA-256 校验失败。请重新下载。"
+archive="$stage/$asset"
+download_verified "$cli_name $version（$architecture）" "$archive" "$digest" "$url" "$fallback_url"
 printf '正在准备已校验的 %s。\n' "$cli_name"
 unpack_package "$archive" "$stage" || fail "无法准备 $cli_name。请检查磁盘空间和上方的错误提示。"
 rm -f -- "$archive"

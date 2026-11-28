@@ -265,6 +265,15 @@ const Set<String> oxHarnessBridgeBackends = <String>{
 /// 支持从 CLI 查询模型目录的后端。
 const oxHarnessCatalogBackends = {'agy', 'claude', 'codex', 'grok', 'opencode', 'pi'};
 
+/// CLI 的交互登录参数，用于终端入口和连接状态提示。
+const oxHarnessLoginArguments = <String, String>{
+  'codex': 'login --device-auth',
+  'claude': 'auth login',
+  'grok': 'login --device-auth',
+  'opencode': 'auth login',
+  'agy': 'acp --login',
+};
+
 /// 该后端能不能走宿主桥接。
 bool oxHarnessSupports(String? harness) =>
     harness != null && oxHarnessBridgeBackends.contains(harness);
