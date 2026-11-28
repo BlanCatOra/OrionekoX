@@ -113,7 +113,11 @@ class _Speech implements OxSpeechTransport {
 }
 
 class _Room {
-  _Room(String endpoint, {OxChatStreamService? streamService}) {
+  _Room(
+    String endpoint, {
+    OxChatStreamService? streamService,
+    OxVoiceAudio? channelAudio,
+  }) {
     directory = Directory.systemTemp.createTempSync('ox_voice_test_');
     final persistence = OxPersistenceService(
       filePath: '${directory.path}/state.json',
@@ -165,7 +169,7 @@ class _Room {
     conversation = OxVoiceConversation(
       chat,
       providers,
-      audio: audio,
+      audio: channelAudio ?? audio,
       transport: () => speech.removeAt(0),
     );
   }
@@ -309,6 +313,29 @@ void main() {
       expect(room.chat.messages, isEmpty);
     },
   );
+
+  test('取消等待释放的录音后，下一轮仍等前次音频释放', () async {
+    final room = _Room('http://127.0.0.1:8020/v1');
+    addTearDown(room.dispose);
+    await room.listen();
+    final release = room.audio.release = Completer<void>();
+    final stopped = room.conversation.cancel();
+    await Future<void>.delayed(Duration.zero);
+    expect(room.audio.stopped, hasLength(1));
+    room.audio.release = null;
+
+    final abandoned = room.conversation.start(room.settings);
+    final cancelled = room.conversation.cancel();
+    final next = room.conversation.start(room.settings);
+    await Future<void>.delayed(Duration.zero);
+    expect(room.audio.frames, hasLength(1));
+    expect(room.conversation.opening, isTrue);
+
+    release.complete();
+    await Future.wait([stopped, abandoned, cancelled, next]);
+    expect(room.audio.frames, hasLength(2));
+    expect(room.conversation.phase, OxVoicePhase.recording);
+  });
 
   testWidgets(
     'normal composer opens voice for the current session and returns without using the microphone',
@@ -777,8 +804,16 @@ void main() {
     late _Room room;
     late GlobalKey<NavigatorState> navigator;
 
-    Future<void> open(WidgetTester tester, {required bool continuous}) async {
-      room = _Room('http://127.0.0.1:8020/v1', streamService: _ReplyStream());
+    Future<void> open(
+      WidgetTester tester, {
+      required bool continuous,
+      OxVoiceAudio? channelAudio,
+    }) async {
+      room = _Room(
+        'http://127.0.0.1:8020/v1',
+        streamService: _ReplyStream(),
+        channelAudio: channelAudio,
+      );
       navigator = GlobalKey<NavigatorState>();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(
@@ -870,6 +905,142 @@ void main() {
       expect(tester.widget<OxSwitch>(toggle).value, isTrue);
       await close(tester);
     });
+
+    for (final (stage, phase) in [
+      ('收音', OxVoicePhase.recording),
+      ('转写', OxVoicePhase.recognizing),
+      ('合成', OxVoicePhase.synthesizing),
+      ('释放音频', OxVoicePhase.playing),
+    ]) {
+      testWidgets('$stage时原生音频中断，显示原因并等待重新说话', (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 640));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const channel = MethodChannel('orionekox/voice-audio');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final captures = <String>[], plays = <String>[], cancels = <String>[];
+        final release = phase == OxVoicePhase.playing
+            ? Completer<void>()
+            : null;
+        const reason = '系统正在通话，语音已停止。';
+        var inCall = false;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          final ticket = (call.arguments as Map)['ticket'] as String;
+          switch (call.method) {
+            case 'capture':
+              if (inCall) {
+                throw PlatformException(code: 'VOICE_AUDIO', message: reason);
+              }
+              captures.add(ticket);
+              return {'aec': false};
+            case 'play':
+              plays.add(ticket);
+            case 'cancel':
+              cancels.add(ticket);
+              await release?.future;
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        Future<void> emit(String name, Map<String, Object> arguments) =>
+            messenger.handlePlatformMessage(
+              channel.name,
+              channel.codec.encodeMethodCall(MethodCall(name, arguments)),
+              (_) {},
+            );
+
+        await open(
+          tester,
+          continuous: true,
+          channelAudio: OxAndroidVoiceAudio(),
+        );
+        expect(captures, isEmpty);
+        final speech = _Speech();
+        if (phase == OxVoicePhase.recognizing) {
+          speech.recognition = Completer<String>();
+        }
+        if (phase == OxVoicePhase.synthesizing) {
+          speech.synthesis = Completer<OxPcmAudio>();
+        }
+        room.speech.add(speech);
+        await tester.tap(find.text('开始录音'));
+        await tester.pumpAndSettle();
+        final ticket = captures.single;
+        await emit('frame', {'ticket': ticket, 'pcm': _samples(1600)});
+        await tester.pump();
+        final levels = find.byKey(const ValueKey('voice-input-levels'));
+        expect(levels, findsOneWidget);
+        if (phase != OxVoicePhase.recording) {
+          await tester.tap(find.text('结束录音并发送'));
+          await tester.pumpAndSettle();
+        }
+        expect(room.conversation.phase, phase);
+        expect(plays, hasLength(release == null ? 0 : 2));
+        expect(cancels, release == null ? isEmpty : [ticket]);
+
+        await emit('lost', {'ticket': ticket, 'reason': reason});
+        await tester.pump();
+        expect(find.text(reason), findsOneWidget);
+        final accessibleStatus = find.bySemanticsLabel(reason);
+        expect(accessibleStatus, findsOneWidget);
+        expect(
+          tester.getSemantics(accessibleStatus),
+          matchesSemantics(label: reason, isLiveRegion: true),
+        );
+        expect(levels, findsNothing);
+        expect(room.conversation.meter.value.$2, isEmpty);
+        expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+        expect(room.conversation.lastTurnEnd?.replyRevision, isNull);
+        expect(cancels, [ticket]);
+
+        speech.recognition?.complete('迟到的转写');
+        speech.synthesis?.complete(speech.clip);
+        release?.complete();
+        await tester.pumpAndSettle();
+        expect(captures, [ticket]);
+        expect(plays, hasLength(release == null ? 0 : 2));
+        final messages = room.chat.messagesOf('voice-room');
+        if (phase == OxVoicePhase.synthesizing || release != null) {
+          expect(messages.map((row) => row.text), [
+            'voice question',
+            'First sentence. Second sentence.',
+          ]);
+          expect(
+            messages.map((row) => row.deliveryState),
+            everyElement('sent'),
+          );
+          expect(find.text('Voice room'), findsOneWidget);
+        } else {
+          expect(messages, isEmpty);
+        }
+
+        final retry = find.text('重新说话');
+        if (phase == OxVoicePhase.recording) {
+          inCall = true;
+          await tester.tap(retry);
+          await tester.pumpAndSettle();
+          expect(find.text(reason), findsOneWidget);
+          expect(room.conversation.phase, OxVoicePhase.failed);
+          expect(captures, [ticket]);
+          expect(levels, findsNothing);
+          inCall = false;
+          await tester.pumpAndSettle();
+          expect(captures, [ticket]);
+        }
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(captures, hasLength(2));
+        expect(captures.last, isNot(ticket));
+        await emit('frame', {'ticket': ticket, 'pcm': _samples(1600)});
+        await emit('lost', {'ticket': ticket, 'reason': reason});
+        await tester.pumpAndSettle();
+        expect(room.conversation.phase, OxVoicePhase.recording);
+        expect(room.conversation.recordedMs, 0);
+        expect(find.text(reason), findsNothing);
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      });
+    }
 
     for (final interruption in [
       '后台',

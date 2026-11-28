@@ -88,12 +88,16 @@ class OxAndroidVoiceAudio implements OxVoiceAudio {
 
   @override
   Future<void> cancel(String ticket) async {
-    if (_ticket == ticket) {
-      _ticket = null;
-      _frame = null;
-      _lost = null;
+    if (_ticket == ticket) _frame = null;
+    // 释放确认前仍接收该轮次的中断原因。
+    try {
+      await _channel.invokeMethod<void>('cancel', {'ticket': ticket});
+    } finally {
+      if (_ticket == ticket) {
+        _ticket = null;
+        _lost = null;
+      }
     }
-    await _channel.invokeMethod<void>('cancel', {'ticket': ticket});
   }
 
   @override

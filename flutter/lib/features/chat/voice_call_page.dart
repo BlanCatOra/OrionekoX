@@ -271,27 +271,26 @@ class _VoiceCallPageState extends State<VoiceCallPage>
     final compact = height < 560 || scale > 1.35;
     final motion = OxMotionScope.of(context);
     final reduced = motion.isReduced || MediaQuery.disableAnimationsOf(context);
-    final status = call.opening
-        ? '正在打开麦克风'
-        : switch (call.phase) {
-            OxVoicePhase.idle =>
-              busy != null
-                  ? '会话忙碌'
-                  : ready
-                  ? '准备就绪'
-                  : '等待配置',
-            OxVoicePhase.failed => '语音已停止',
-            OxVoicePhase.interrupted => '已停止',
-            _ => call.statusLabel,
-          };
-    final detail =
+    final setupDetail =
         unavailable ??
         busy ??
-        (config == null
-            ? '请在「语音档案」中选择已配置的语音服务商。'
-            : destination == null
-            ? '请检查语音服务商的接口地址。'
-            : null);
+        switch ((config, destination)) {
+          (null, _) => '请在「语音档案」中选择已配置的语音服务商。',
+          (_, null) => '请检查语音服务商的接口地址。',
+          _ => null,
+        };
+    final retry = call.audioInterrupted || call.phase == OxVoicePhase.failed;
+    final status = switch (call.phase) {
+      _ when call.opening => '正在打开麦克风',
+      _ when call.notice.isNotEmpty => call.notice,
+      OxVoicePhase.idle =>
+        busy != null
+            ? '会话忙碌'
+            : ready
+            ? '准备就绪'
+            : '等待配置',
+      _ => call.statusLabel,
+    };
     final canReturnToCaller = widget.onReturnToCaller != null;
     final page = Scaffold(
       body: SafeArea(
@@ -370,17 +369,23 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                         spacing: space.sm,
                         children: [
                           Semantics(
+                            container: true,
+                            excludeSemantics: true,
                             liveRegion: true,
+                            label: status,
                             child: AnimatedSwitcher(
                               duration: reduced
                                   ? Duration.zero
                                   : motion.microDuration,
+                              switchInCurve: OxMotionSpec.microCurve,
+                              layoutBuilder: (current, _) =>
+                                  current ?? const SizedBox.shrink(),
                               child: Text(
                                 status,
                                 key: ValueKey(status),
                                 textAlign: TextAlign.center,
                                 style: theme.typography.label.copyWith(
-                                  color: call.phase == OxVoicePhase.failed
+                                  color: retry
                                       ? color.danger
                                       : color.inkPrimary,
                                 ),
@@ -402,7 +407,7 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                         children: [
                           if (!call.active)
                             OxButton(
-                              label: '开始录音',
+                              label: retry ? '重新说话' : '开始录音',
                               icon: Icons.mic_none_rounded,
                               onPressed: ready ? _start : null,
                             )
@@ -448,12 +453,14 @@ class _VoiceCallPageState extends State<VoiceCallPage>
                         ),
                       ],
                     ),
-                    if (call.notice.isNotEmpty || detail != null)
+                    if (!call.active &&
+                        call.phase == OxVoicePhase.idle &&
+                        call.notice.isEmpty &&
+                        setupDetail != null)
                       Padding(
                         padding: EdgeInsets.only(top: space.sm),
                         child: Text(
-                          busy ??
-                              (call.notice.isNotEmpty ? call.notice : detail!),
+                          setupDetail,
                           textAlign: TextAlign.center,
                           style: theme.typography.bodyMuted,
                         ),

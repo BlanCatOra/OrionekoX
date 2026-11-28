@@ -89,10 +89,12 @@ class OxVoiceConversation extends OxVoiceChainService {
   OxChatMessage? _reply;
   Object? _chatOperation;
   Completer<bool>? _answer;
-  Future<void> _closing = Future.value();
+  ({String ticket, Future<void> done})? _closing;
   bool _disposed = false, _opening = false, _ending = false;
+  bool _audioInterrupted = false;
   bool get opening => _opening;
   bool get active => _ticket != null;
+  bool get audioInterrupted => _audioInterrupted;
   int get recordedMs => _capture?.milliseconds ?? 0;
   String heard = '', spoken = '', notice = '';
   final meter = ValueNotifier<(int, List<double>)>((0, const []));
@@ -120,6 +122,12 @@ class OxVoiceConversation extends OxVoiceChainService {
   int _lastMeter = 0;
   void _update() {
     if (!_disposed) notifyListeners();
+  }
+
+  void _onAudioLost(String ticket, String reason) {
+    if (!_live(ticket)) return;
+    _audioInterrupted = true;
+    unawaited(cancel(reason));
   }
 
   bool _sameProvider(OxProviderConfig? live, OxProviderConfig? old) {
@@ -205,6 +213,7 @@ class OxVoiceConversation extends OxVoiceChainService {
     _chatDestination = _currentChatDestination();
     _opening = true;
     _ending = false;
+    _audioInterrupted = false;
     _lastMeter = 0;
     meter.value = (0, const []);
     heard = '';
@@ -212,29 +221,23 @@ class OxVoiceConversation extends OxVoiceChainService {
     notice = '';
     _update();
     try {
-      await _closing;
+      await _closing?.done;
       if (!_live(t)) return;
       if (canRecord?.call() == false) {
         await cancel('连续对话已停止。');
         return;
       }
       if (chatBusy case final busy?) throw FormatException(busy);
-      await audio.capture(
-        t,
-        (pcm) {
-          if (!_live(t) || _ending) return;
-          capture.add(pcm);
-          if (!_opening && capture.finished) {
-            unawaited(finish());
-          } else if (capture.milliseconds - _lastMeter >= 80) {
-            _lastMeter = capture.milliseconds;
-            meter.value = (_lastMeter, capture.recentLevels);
-          }
-        },
-        (reason) {
-          if (_live(t)) unawaited(cancel(reason));
-        },
-      );
+      await audio.capture(t, (pcm) {
+        if (!_live(t) || _ending) return;
+        capture.add(pcm);
+        if (!_opening && capture.finished) {
+          unawaited(finish());
+        } else if (capture.milliseconds - _lastMeter >= 80) {
+          _lastMeter = capture.milliseconds;
+          meter.value = (_lastMeter, capture.recentLevels);
+        }
+      }, (reason) => _onAudioLost(t, reason));
       if (!_live(t)) return;
       _opening = false;
       transitionTo(OxVoicePhase.recording);
@@ -301,10 +304,11 @@ class OxVoiceConversation extends OxVoiceChainService {
         final clip = await client.synthesize(settings, sentence);
         if (!_live(t)) return;
         transitionTo(OxVoicePhase.playing);
-        await audio.play(t, clip, (reason) {
-          if (_live(t)) unawaited(cancel(reason));
-        });
+        await audio.play(t, clip, (reason) => _onAudioLost(t, reason));
       }
+      if (!_live(t)) return;
+      // 原生确认释放前仍可能上报本轮的音频中断。
+      await _closeAudio(t);
       if (!_live(t)) return;
       final turnRevision = _turnRevision;
       transitionTo(OxVoicePhase.idle);
@@ -339,6 +343,17 @@ class OxVoiceConversation extends OxVoiceChainService {
     await _release(t);
   }
 
+  Future<void> _closeAudio(String ticket) {
+    final closing = _closing;
+    if (closing != null && closing.ticket == ticket) return closing.done;
+    final previous = closing?.done ?? Future<void>.value();
+    final done = previous
+        .then((_) => audio.cancel(ticket))
+        .catchError((Object _) {});
+    _closing = (ticket: ticket, done: done);
+    return done;
+  }
+
   Future<void> _release(String t) {
     _ticket = null;
     _capture = null;
@@ -353,12 +368,13 @@ class OxVoiceConversation extends OxVoiceChainService {
     _reply = null;
     final operation = _chatOperation;
     _chatOperation = null;
+    final closing = _closeAudio(t);
+    meter.value = (0, const []);
     if (operation != null && identical(chat.activeOperationToken, operation)) {
       chat.stopStream();
     }
-    _closing = audio.cancel(t).catchError((Object _) {});
     _update();
-    return _closing;
+    return closing;
   }
 
   Future<void> cancel([String reason = '已打断。']) {
@@ -372,7 +388,7 @@ class OxVoiceConversation extends OxVoiceChainService {
         _lastTurnEnd = (ticket: played, replyRevision: null);
         _update();
       }
-      return _closing;
+      return _closing?.done ?? Future.value();
     }
     notice = reason;
     _lastTurnEnd = (ticket: t, replyRevision: null);

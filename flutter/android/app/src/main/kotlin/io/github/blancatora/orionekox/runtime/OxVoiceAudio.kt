@@ -2,7 +2,10 @@ package io.github.blancatora.orionekox.runtime
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -16,6 +19,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -25,7 +30,7 @@ import io.github.blancatora.orionekox.runtime.wake.OxWakeRuntime
 import java.util.concurrent.Executors
 import kotlin.math.max
 
-/** 录音及播放由本次前台操作持有。停止后，迟到的音频帧不会进入下一轮。 */
+/** 语音轮次持有系统中断监听，录音和各段播报分别持有音频设备。 */
 class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "orionekox/voice-audio")
     private val main = Handler(Looper.getMainLooper())
@@ -33,14 +38,22 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+    // 主线程更新轮次与设备状态，音频线程读取 Job.live。
+    private var turn: Turn? = null
     private var active: Job? = null
-    private var permission: Pair<String, MethodChannel.Result>? = null
     private var permissionDialog = false
     private var closed = false
 
-    private class Job(val ticket: String, val recording: Boolean, var result: MethodChannel.Result?) {
+    private class Turn(val ticket: String) {
+        var pendingPermission: MethodChannel.Result? = null
+        var unwatchMode: (() -> Unit)? = null
+    }
+
+    private class Job(val turn: Turn, val recording: Boolean, var result: MethodChannel.Result?) {
         @Volatile var live = true
         var releaseFocus: (() -> Unit)? = null
+        var noisyReceiver: BroadcastReceiver? = null
         val waiting = mutableListOf<MethodChannel.Result>()
     }
 
@@ -55,17 +68,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
             return
         }
         when (call.method) {
-            "capture" -> {
-                if (OxSystemAssistant.isLocked(activity)) {
-                    result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
-                } else if (active != null || permissionDialog) {
-                    result.error("VOICE_BUSY", "系统音频操作仍在进行。", null)
-                } else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    permission = ticket to result
-                    permissionDialog = true
-                    activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), RECORD_PERMISSION)
-                } else start(ticket, true, result) { job -> capture(job) }
-            }
+            "capture" -> requestCapture(ticket, result)
             "play" -> {
                 val samples = call.argument<ByteArray>("pcm")
                 val channels = call.argument<Int>("channels") ?: 0
@@ -73,15 +76,18 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                 if (samples == null || channels !in 1..2 || rate !in 8000..96000 || samples.isEmpty() ||
                     samples.size > 16 * 1024 * 1024 || samples.size % (channels * 2) != 0) {
                     result.error("VOICE_FORMAT", "无法播放此音频格式。", null)
-                } else start(ticket, false, result) { play(it, samples, rate, channels) }
+                } else start(turn?.takeIf { it.ticket == ticket }, false, result) {
+                    play(it, samples, rate, channels)
+                }
             }
             "endCapture", "cancel" -> {
+                val cancel = call.method == "cancel"
                 val job = active
-                if (call.method == "cancel" && permission?.first == ticket) {
-                    permission?.second?.error("VOICE_CANCELLED", "录音已取消。", null)
-                    permission = null
+                if (cancel) {
+                    // 确认本轮结束前处理尚未派发的系统模式变化。
+                    turn?.takeIf { it.ticket == ticket }?.let { endTurn(it, currentModeInterruption()) }
                 }
-                if (job != null && job.ticket == ticket && (job.recording || call.method == "cancel")) {
+                if (job != null && job.turn.ticket == ticket && (job.recording || cancel)) {
                     job.waiting += result
                     job.live = false
                 } else result.success(null)
@@ -90,40 +96,133 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         }
     }
 
+    private fun requestCapture(ticket: String, result: MethodChannel.Result) {
+        val state = (activity as? LifecycleOwner)?.lifecycle?.currentState
+        if (state?.isAtLeast(Lifecycle.State.STARTED) == false) {
+            result.error("VOICE_CLOSED", BACKGROUND_INTERRUPTION, null)
+            return
+        }
+        if (OxSystemAssistant.isLocked(activity)) {
+            result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
+            return
+        }
+        if (!checkAudioMode(result)) return
+        if (active != null || permissionDialog) {
+            result.error("VOICE_BUSY", "系统音频操作仍在进行。", null)
+            return
+        }
+        turn?.let { endTurn(it) }
+        val next = Turn(ticket)
+        turn = next
+        try {
+            watchAudioMode(next)
+        } catch (_: RuntimeException) {
+            endTurn(next)
+            result.error("VOICE_AUDIO", "无法监听系统音频状态。", null)
+            return
+        }
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            start(next, true, result, ::capture)
+        } else if (checkAudioMode(result)) {
+            next.pendingPermission = result
+            permissionDialog = true
+            try {
+                activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), RECORD_PERMISSION)
+            } catch (_: RuntimeException) {
+                permissionDialog = false
+                next.pendingPermission = null
+                endTurn(next)
+                result.error("VOICE_PERMISSION", "无法请求麦克风权限。", null)
+            }
+        }
+    }
+
     fun permissionResult(requestCode: Int, results: IntArray): Boolean {
         if (requestCode != RECORD_PERMISSION) return false
         permissionDialog = false
-        val pending = permission ?: return true
-        permission = null
+        val owner = turn ?: return true
+        val pending = owner.pendingPermission ?: return true
+        owner.pendingPermission = null
         if (!closed && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            start(pending.first, true, pending.second) { capture(it) }
-        } else pending.second.error("VOICE_PERMISSION", "没有麦克风权限，可在系统设置中授权后重试。", null)
+            start(owner, true, pending, ::capture)
+        } else {
+            endTurn(owner)
+            pending.error("VOICE_PERMISSION", "没有麦克风权限，可在系统设置中授权后重试。", null)
+        }
         return true
     }
 
-    private fun start(ticket: String, recording: Boolean, result: MethodChannel.Result, run: (Job) -> Unit) {
+    private fun watchAudioMode(owner: Turn) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                modeInterruption(mode)?.let { endTurn(owner, it) }
+            }
+            audio.addOnModeChangedListener(activity.mainExecutor, listener)
+            owner.unwatchMode = { audio.removeOnModeChangedListener(listener) }
+        } else {
+            val poll = object : Runnable {
+                override fun run() {
+                    if (turn !== owner) return
+                    val reason = currentModeInterruption()
+                    if (reason != null) endTurn(owner, reason)
+                    else main.postDelayed(this, MODE_POLL_MS)
+                }
+            }
+            owner.unwatchMode = { main.removeCallbacks(poll) }
+            main.postDelayed(poll, MODE_POLL_MS)
+        }
+    }
+
+    private fun modeInterruption(mode: Int): String? = when (mode) {
+        AudioManager.MODE_NORMAL -> null
+        AudioManager.MODE_RINGTONE -> "来电响铃，语音已停止。"
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> "系统正在通话，语音已停止。"
+        else -> "系统音频模式已更改，语音已停止。"
+    }
+
+    private fun currentModeInterruption(): String? = try {
+        modeInterruption(audio.mode)
+    } catch (_: RuntimeException) {
+        "无法读取系统音频状态，语音已停止。"
+    }
+
+    private fun checkAudioMode(result: MethodChannel.Result): Boolean {
+        val reason = currentModeInterruption() ?: return true
+        turn?.let { endTurn(it, reason) }
+        result.error("VOICE_AUDIO", reason, null)
+        return false
+    }
+
+    private fun start(owner: Turn?, recording: Boolean, result: MethodChannel.Result, run: (Job) -> Unit) {
+        if (!checkAudioMode(result)) return
+        if (owner == null || turn !== owner) {
+            result.error("VOICE_CANCELLED", "语音轮次已结束。", null)
+            return
+        }
         if (active != null || permissionDialog || closed) {
             result.error("VOICE_BUSY", "系统音频设备仍在使用。", null)
             return
         }
         if (recording && OxSystemAssistant.isLocked(activity)) {
+            endTurn(owner)
             result.error("VOICE_LOCKED", UNLOCK_TO_RECORD, null)
             return
         }
         OxWakeRuntime.pauseForChat(activity)
-        val job = Job(ticket, recording, result)
+        val job = Job(owner, recording, result)
         active = job
         val focus = AudioManager.OnAudioFocusChangeListener { change ->
             main.post {
                 if (change < 0 && active === job && job.live) {
-                    lose(job, "音频焦点已转移，语音已停止。")
+                    endTurn(owner, "音频焦点已转移，语音已停止。")
                 }
             }
         }
         try {
             val granted = if (Build.VERSION.SDK_INT >= 26) {
                 val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(attributes).setOnAudioFocusChangeListener(focus, main).build()
+                    .setAudioAttributes(attributes).setOnAudioFocusChangeListener(focus, main)
+                    .setWillPauseWhenDucked(!recording).build()
                 job.releaseFocus = { audio.abandonAudioFocusRequest(request) }
                 audio.requestAudioFocus(request)
             } else {
@@ -136,6 +235,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                 finish(job, "系统未授予音频焦点。")
                 return
             }
+            if (!recording) watchPlaybackRoute(job)
             worker.execute {
                 val error = try {
                     if (job.live) run(job)
@@ -152,6 +252,36 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         } catch (_: Exception) {
             finish(job, "无法打开系统音频设备。")
         }
+    }
+
+    private fun watchPlaybackRoute(job: Job) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && active === job && job.live) {
+                    endTurn(job.turn, "音频输出设备已断开，语音已停止。")
+                }
+            }
+        }
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            activity.registerReceiver(receiver, filter)
+        }
+        job.noisyReceiver = receiver
+    }
+
+    private fun unwatchPlaybackRoute(job: Job) {
+        val receiver = job.noisyReceiver ?: return
+        job.noisyReceiver = null
+        try { activity.unregisterReceiver(receiver) } catch (_: RuntimeException) { }
+    }
+
+    private fun canStartAudio(job: Job): Boolean {
+        if (!job.live) return false
+        val reason = currentModeInterruption() ?: return job.live
+        main.post { endTurn(job.turn, reason) }
+        return false
     }
 
     private fun capture(job: Job) {
@@ -175,12 +305,13 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         var echo: AcousticEchoCanceler? = null
         try {
             check(input.state == AudioRecord.STATE_INITIALIZED)
-            echo = try {
-                if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(input.audioSessionId)?.also { it.enabled = true } else null
-            } catch (_: RuntimeException) { null }
-            val echoOn = echo?.enabled == true
-            if (!job.live) return
+            val echoOn = try {
+                if (AcousticEchoCanceler.isAvailable()) echo = AcousticEchoCanceler.create(input.audioSessionId)
+                echo?.enabled = true
+                echo?.enabled == true
+            } catch (_: RuntimeException) { false }
             if (OxSystemAssistant.isLocked(activity)) throw DeviceLockedException()
+            if (!canStartAudio(job)) return
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val startupDeadline = SystemClock.elapsedRealtime() + 8000
@@ -200,14 +331,13 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                     if (active === job && job.live) {
                         job.result?.success(mapOf("aec" to echoOn, "rate" to 16000))
                         job.result = null
-                        channel.invokeMethod("frame", mapOf("ticket" to job.ticket, "pcm" to frame))
+                        channel.invokeMethod("frame", mapOf("ticket" to job.turn.ticket, "pcm" to frame))
                     }
                 }
             }
         } finally {
             try { if (input.recordingState == AudioRecord.RECORDSTATE_RECORDING) input.stop() } finally {
-                echo?.release()
-                input.release()
+                try { echo?.release() } finally { input.release() }
             }
         }
     }
@@ -231,6 +361,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
                 check(offset == pcm.size)
             }
             check(track.state == AudioTrack.STATE_INITIALIZED)
+            if (!canStartAudio(job)) return
             track.play()
             val frames = pcm.size / (channels * 2)
             val deadline = SystemClock.elapsedRealtime() + frames * 1000L / rate + 8000L
@@ -252,9 +383,18 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         }
     }
 
-    private fun lose(job: Job, reason: String) {
-        job.live = false
-        channel.invokeMethod("lost", mapOf("ticket" to job.ticket, "reason" to reason))
+    private fun endTurn(owner: Turn, reason: String? = null) {
+        if (turn !== owner) return
+        turn = null
+        active?.takeIf { it.turn === owner }?.let {
+            it.live = false
+            unwatchPlaybackRoute(it)
+        }
+        try { owner.unwatchMode?.invoke() } catch (_: RuntimeException) { }
+        owner.unwatchMode = null
+        if (reason != null) channel.invokeMethod("lost", mapOf("ticket" to owner.ticket, "reason" to reason))
+        owner.pendingPermission?.error("VOICE_CANCELLED", reason ?: "录音已取消。", null)
+        owner.pendingPermission = null
     }
 
     private fun finish(job: Job, error: String?) {
@@ -262,13 +402,16 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
         active = null
         val wasLive = job.live
         job.live = false
+        unwatchPlaybackRoute(job)
         try {
             job.releaseFocus?.invoke()
         } catch (_: RuntimeException) { }
         if (error != null && wasLive) {
-            if (job.result != null) job.result?.error("VOICE_AUDIO", error, null)
-            else channel.invokeMethod("lost", mapOf("ticket" to job.ticket, "reason" to error))
+            val result = job.result
+            endTurn(job.turn, if (result == null) error else null)
+            result?.error("VOICE_AUDIO", error, null)
         } else if (job.recording && job.result != null) {
+            endTurn(job.turn)
             job.result?.error("VOICE_CANCELLED", "录音已取消。", null)
         } else job.result?.success(null)
         job.waiting.forEach { it.success(null) }
@@ -276,9 +419,7 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     fun stop() {
-        permission?.second?.error("VOICE_CANCELLED", "录音已取消。", null)
-        permission = null
-        active?.takeIf { it.live }?.let { lose(it, "应用已离开前台，语音已停止。") }
+        turn?.let { endTurn(it, BACKGROUND_INTERRUPTION) }
     }
 
     fun close() {
@@ -290,6 +431,8 @@ class OxVoiceAudio(private val activity: Activity, messenger: BinaryMessenger) {
 
     companion object {
         private const val RECORD_PERMISSION = 0x4f56
+        private const val MODE_POLL_MS = 160L
         private const val UNLOCK_TO_RECORD = "解锁设备后才能开始录音。"
+        private const val BACKGROUND_INTERRUPTION = "应用已离开前台，语音已停止。"
     }
 }
