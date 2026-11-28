@@ -234,7 +234,8 @@ abstract final class OxHarnessMemory {
     required OxHarnessMemoryScope scope,
     required Map<String, Set<String>> allowedTurns,
   }) {
-    if (scope == OxHarnessMemoryScope.off ||
+    if (record.sourceDeleted ||
+        scope == OxHarnessMemoryScope.off ||
         record.layer == OxMemoryLayer.l3 ||
         (scope == OxHarnessMemoryScope.session &&
             record.sourceSession != sessionId)) {
@@ -270,7 +271,8 @@ abstract final class OxHarnessMemory {
           ({OxMemoryRecord record, String key, int score, int start, int end})
         >[];
     for (final record in records) {
-      if (record.agentId != agentId ||
+      if (!record.canRecall ||
+          record.agentId != agentId ||
           !_validId(record.id) ||
           record.content.trim().isEmpty ||
           !allowsSource(

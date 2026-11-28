@@ -620,6 +620,56 @@ void main() {
     expect(turns.last.body, isNot(contains('memory_context')));
   });
 
+  test('旧版来源被标记为删除后，后续轮次换桥并重新选取记忆', () async {
+    final owner = runtime.activeSessionId;
+    final original = OxMemoryRecord(
+      id: 'old-harbor',
+      agentId: 'a',
+      layer: OxMemoryLayer.l2,
+      content: 'Harbor access at the north gate.',
+      javaSource: OxJavaMemorySource('legacy', 'memory.md', {'id': 'old-harbor'}),
+    );
+    providers.memoryStore.upsert(original);
+    put('current', 'Harbor opening hours.');
+    expect(
+      runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    await send('harbor');
+    expect(
+      memoryIds(turns.single.body),
+      unorderedEquals(['old-harbor', 'current']),
+    );
+    final previousBridge = turns.single.bridge;
+    final previousReply = runtime.messagesOf(owner).last;
+
+    final sourceDeleted = original.copyWith(
+      javaSource: OxJavaMemorySource('legacy', 'memory.md', {
+        'id': 'old-harbor',
+        'source_deleted': true,
+      }),
+    );
+    final current = providers.memoryStore.recordsOf('a').singleWhere(
+      (record) => record.id == 'current',
+    );
+    providers.memoryStore.restore({
+      'agents': {
+        'a': [sourceDeleted.toJson(), current.toJson()],
+      },
+    });
+    expect(providers.memoryStore.search('a', 'harbor'), hasLength(2));
+    final historicalSource = runtime
+        .inspectHarnessMemory(previousReply)!
+        .singleWhere((row) => row.source.id == 'old-harbor');
+    expect(historicalSource.state, '来源不可用');
+    expect(historicalSource.current, isNull);
+
+    await send('harbor');
+    expect(turns.last.bridge, isNot(previousBridge));
+    expect(memoryIds(turns.last.body), ['current']);
+    expect(jsonEncode(turns.last.body), isNot(contains(original.content)));
+  });
+
   test('中文召回片段符合 UTF-8 字节数与条数限制', () {
     final selected = OxHarnessMemory.select(
       agentId: 'a',

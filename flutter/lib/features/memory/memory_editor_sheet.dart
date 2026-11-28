@@ -442,7 +442,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
             _error = null;
           }),
         ),
-        if (_layer == OxMemoryLayer.l3) ...[
+        if (_layer == OxMemoryLayer.l3 && opened?.sourceDeleted != true) ...[
           SizedBox(height: sp.sm),
           Text('可随此 Agent 的 API 对话发送。', style: t.typography.bodyMuted),
         ],
@@ -470,11 +470,14 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                   widget.providers != null &&
                   _conflict == null) ...[
                 SizedBox(width: sp.sm),
-                OxButton(
-                  label: opened.recallPaused ? '恢复召回' : '暂停召回',
-                  size: OxButtonSize.compact,
-                  onPressed: () => _toggleRecall(opened),
-                ),
+                if (opened.sourceDeleted)
+                  const OxBadge(label: memorySourceDeletedLabel)
+                else
+                  OxButton(
+                    label: opened.recallPaused ? '恢复召回' : '暂停召回',
+                    size: OxButtonSize.compact,
+                    onPressed: () => _toggleRecall(opened),
+                  ),
               ],
             ],
           )

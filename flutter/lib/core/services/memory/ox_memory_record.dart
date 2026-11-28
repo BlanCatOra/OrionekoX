@@ -157,6 +157,9 @@ class OxMemoryRecord {
 
   final OxJavaMemorySource? javaSource;
 
+  bool get sourceDeleted => javaSource?.sourceDeleted == true;
+  bool get canRecall => !recallPaused && !sourceDeleted;
+
   int get version {
     final current = history.isEmpty ? 1 : history.last.number + 1;
     final imported = javaSource?.version ?? 1;

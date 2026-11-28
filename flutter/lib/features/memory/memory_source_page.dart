@@ -261,15 +261,16 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
             ),
           )
         else if (record != null) ...[
-          OxCard(
-            padding: EdgeInsets.zero,
-            child: OxListTile(
-              title: record.recallPaused ? '恢复召回' : '暂停召回',
-              subtitle: record.recallPaused ? memoryRecallPausedLabel : null,
-              onTap: () => _toggleRecall(record),
-              showDivider: false,
+          if (!record.sourceDeleted)
+            OxCard(
+              padding: EdgeInsets.zero,
+              child: OxListTile(
+                title: record.recallPaused ? '恢复召回' : '暂停召回',
+                subtitle: record.recallPaused ? memoryRecallPausedLabel : null,
+                onTap: () => _toggleRecall(record),
+                showDivider: false,
+              ),
             ),
-          ),
           if (record.javaSource case final source?)
             OxCard(
               child: Text(
@@ -280,7 +281,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                   if (record.sourceTurnId.isNotEmpty)
                     '旧版轮次 · ${record.sourceTurnId}',
                   if (source.sourceDeleted)
-                    '原始对话已删除'
+                    memorySourceDeletedLabel
                   else if (record.sourceTurnId.isNotEmpty)
                     '旧版对话原文未随记忆导入',
                   if (source.metadata['version'] == null) '旧版没有记录版本号',

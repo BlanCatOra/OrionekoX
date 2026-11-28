@@ -60,7 +60,10 @@ void main() {
     expect(recent.single['truncated'], true);
     expect(recent.single['content'], '叶' * 239);
     final pageReply = await read(target);
-    expect(pageReply.memorySources!.records, recentReply.memorySources!.records);
+    expect(
+      pageReply.memorySources!.records,
+      recentReply.memorySources!.records,
+    );
     var page = jsonDecode(pageReply.output);
     expect(page['content'], body.substring(0, 4095));
     final joined = StringBuffer(page['content']);
@@ -104,6 +107,46 @@ void main() {
     expect((await read(args)).error, contains('当前记忆版本'));
     expect(jsonDecode((await read(target)).output)['content'], '修订后的文章');
     expect((await read({...target, 'record_id': 'missing'})).ok, isFalse);
+  });
+
+  test('旧版来源已删除的条目保留手动搜索，自动检索返回当前条目', () async {
+    app.memoryStore.upsert(
+      OxMemoryRecord(
+        id: 'archive',
+        agentId: 'garden',
+        layer: OxMemoryLayer.l2,
+        content: 'orchard archive',
+        updatedAt: '2026-04-02T12:00:00Z',
+        javaSource: OxJavaMemorySource('legacy', 'memory.md', {
+          'id': 'archive',
+          'source_deleted': true,
+        }),
+      ),
+    );
+    note('current', 'orchard current', '2026-04-01T12:00:00Z');
+
+    final manual = app.memoryStore.search('garden', 'orchard');
+    expect(
+      manual.map((hit) => hit.id),
+      unorderedEquals(['archive', 'current']),
+    );
+    expect(
+      manual.singleWhere((hit) => hit.id == 'archive').recallPaused,
+      isFalse,
+    );
+    expect(
+      app.memoryStore
+          .search('garden', 'orchard', limit: 1, includePaused: false)
+          .single
+          .id,
+      'current',
+    );
+    final query = await read({'query': 'orchard', 'limit': 1});
+    expect(query.memorySources!.records.single.id, 'current');
+    final recent = await read({'limit': 1});
+    expect(recent.memorySources!.records.single.id, 'current');
+    final page = await read({'record_id': 'archive', 'layer': 'L2'});
+    expect(page.ok, isFalse);
   });
 
   test('升级旧记忆工具的参数后保留原来的停用状态与询问策略', () {

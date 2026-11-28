@@ -450,6 +450,7 @@ class _FailOnceFts extends OxMemoryFtsService {
     required String content,
     required String sourceSession,
     bool recallPaused = false,
+    bool sourceDeleted = false,
   }) {
     if (failNextWrite) {
       failNextWrite = false;
@@ -465,6 +466,7 @@ class _FailOnceFts extends OxMemoryFtsService {
       content: content,
       sourceSession: sourceSession,
       recallPaused: recallPaused,
+      sourceDeleted: sourceDeleted,
     );
   }
 }

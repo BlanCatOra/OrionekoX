@@ -68,6 +68,7 @@ class OxMemoryFtsService {
     required String content,
     required String sourceSession,
     bool recallPaused = false,
+    bool sourceDeleted = false,
   }) {
     final table = _tableName(agentId);
     _transaction(() {
@@ -80,6 +81,7 @@ class OxMemoryFtsService {
         sourceSession,
         _indexedTerms(content),
         recallPaused ? 1 : 0,
+        sourceDeleted ? 1 : 0,
       ]);
     });
   }
@@ -128,6 +130,7 @@ class OxMemoryFtsService {
   }
 
   /// 执行 FTS5 全文检索并返回高亮片段。
+  /// [includePaused] 为 false 时只检索可召回的记录。
   List<OxMemoryFtsHit> query(
     String keyword, {
     String agentId = '',
@@ -171,7 +174,7 @@ class OxMemoryFtsService {
         bm25($table) AS rank
       FROM $table
       WHERE $table MATCH ?
-      ${includePaused ? '' : 'AND recall_paused = 0'}
+      ${includePaused ? '' : 'AND recall_paused = 0 AND source_deleted = 0'}
       ${literal == null ? '' : 'AND instr(content, ?) > 0'}
       ORDER BY rank, id, layer
       LIMIT ?;
@@ -246,8 +249,11 @@ class OxMemoryFtsService {
     final recall = columns.contains('recall_paused')
         ? 'recall_paused'
         : '0 AS recall_paused';
+    final source = columns.contains('source_deleted')
+        ? 'source_deleted'
+        : '0 AS source_deleted';
     final previous = _db.select(
-      'SELECT id, layer, content, source_session, $recall FROM $table;',
+      'SELECT id, layer, content, source_session, $recall, $source FROM $table;',
     );
     _db.execute('DROP TABLE $table;');
     _createTable(table);
@@ -262,6 +268,7 @@ class OxMemoryFtsService {
           row['source_session'],
           _indexedTerms(content),
           row['recall_paused'],
+          row['source_deleted'],
         ]);
       }
     } finally {
@@ -275,7 +282,7 @@ class OxMemoryFtsService {
   };
 
   bool _currentColumns(Set<String> columns) =>
-      columns.containsAll(const ['han_terms', 'recall_paused']);
+      columns.containsAll(const ['han_terms', 'recall_paused', 'source_deleted']);
 
   void _createTable(String table) {
     _db.execute('''
@@ -285,7 +292,8 @@ class OxMemoryFtsService {
         content,
         source_session UNINDEXED,
         han_terms,
-        recall_paused UNINDEXED
+        recall_paused UNINDEXED,
+        source_deleted UNINDEXED
       );
     ''');
   }
@@ -296,7 +304,7 @@ class OxMemoryFtsService {
   ).isNotEmpty;
 
   String _insertSql(String table) =>
-      'INSERT INTO $table (id, layer, content, source_session, han_terms, recall_paused) VALUES (?, ?, ?, ?, ?, ?);';
+      'INSERT INTO $table (id, layer, content, source_session, han_terms, recall_paused, source_deleted) VALUES (?, ?, ?, ?, ?, ?, ?);';
 
   void _deleteRecord(String table, String id, String layer) {
     _db.execute('DELETE FROM $table WHERE id = ? AND layer = ?;', [id, layer]);
@@ -319,6 +327,7 @@ class OxMemoryFtsService {
           record.sourceSession,
           _indexedTerms(record.content),
           record.recallPaused ? 1 : 0,
+          record.sourceDeleted ? 1 : 0,
         ]);
       }
     } finally {

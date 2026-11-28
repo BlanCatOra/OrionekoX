@@ -267,7 +267,7 @@ class OxDreamingEvidence {
         continue;
       }
       final key = (r.sourceSession, r.sourceTurnId);
-      if (r.recallPaused) pausedTurns.add(key);
+      if (!r.canRecall) unavailableTurns.add(key);
       if (turns.containsKey(key)) {
         turns[key] = null;
       } else {
@@ -279,15 +279,15 @@ class OxDreamingEvidence {
   final OxDreamingChatSource? chatSource;
   final byKey = <(String, OxMemoryLayer), OxMemoryRecord>{};
   final turns = <(String, String), String?>{};
-  final pausedTurns = <(String, String)>{};
+  final unavailableTurns = <(String, String)>{};
 
   OxDreamingTurn? sourceOf(OxMemoryRecord r) {
-    if (r.recallPaused || r.sourceSession.isEmpty || r.sourceTurnId.isEmpty) {
+    if (!r.canRecall || r.sourceSession.isEmpty || r.sourceTurnId.isEmpty) {
       return null;
     }
     if (r.layer != OxMemoryLayer.l0 && r.layer != OxMemoryLayer.l1) return null;
     final key = (r.sourceSession, r.sourceTurnId);
-    if (pausedTurns.contains(key)) return null;
+    if (unavailableTurns.contains(key)) return null;
     if (turns.containsKey(key) && turns[key] != r.content) return null;
     final chat = chatSource?.call(r);
     if (chat != null) return chat.text == r.content ? chat : null;
@@ -301,7 +301,7 @@ class OxDreamingEvidence {
   String? verifiedText(OxDreamingSuggestion suggestion, {String owner = ''}) {
     String? text;
     for (final ref in suggestion.sources) {
-      if (pausedTurns.contains((ref.session, ref.turn))) return null;
+      if (unavailableTurns.contains((ref.session, ref.turn))) return null;
       final record = byKey[(ref.id, ref.layer)];
       final actual = ref.fromChat
           ? chatSource?.call(ref.chatRecord(owner))

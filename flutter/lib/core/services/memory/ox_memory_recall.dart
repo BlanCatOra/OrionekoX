@@ -39,6 +39,7 @@ typedef _Row = ({
   String content,
   String source,
   bool recallPaused,
+  bool canRecall,
 });
 _Row _row(OxMemoryRecord r) => (
   id: r.id,
@@ -46,6 +47,7 @@ _Row _row(OxMemoryRecord r) => (
   content: r.content,
   source: r.sourceSession,
   recallPaused: r.recallPaused,
+  canRecall: r.canRecall,
 );
 
 class _Request {
@@ -271,7 +273,7 @@ class _RecallIndex {
     final allRows = _source(r);
     final forModel = r.purpose == OxMemoryRecallPurpose.modelTool;
     final rows = forModel
-        ? allRows.where((row) => !row.recallPaused).toList()
+        ? allRows.where((row) => row.canRecall).toList()
         : allRows;
     if (r.rebuild || _agent != r.agent || !_same(_rows, rows)) {
       final next = OxMemoryFtsService();
@@ -356,7 +358,7 @@ class _RecallIndex {
           progress: progress,
         );
         final matches = forModel
-            ? ranked.where((match) => !allRows[match.row].recallPaused).toList()
+            ? ranked.where((match) => allRows[match.row].canRecall).toList()
             : ranked;
         final hits = <OxMemoryFtsHit>[];
         final keys = <(String, String)>{};

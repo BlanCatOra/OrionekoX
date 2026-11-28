@@ -179,7 +179,7 @@ class OxMemoryStore {
 
   /// 模型可使用的记录须保持当前 Agent 的归属与召回状态。
   List<OxMemoryRecord> recordsForSharing(String agentId) => List.unmodifiable(
-    readCurrentRecords(agentId).where((record) => !record.recallPaused),
+    readCurrentRecords(agentId).where((record) => record.canRecall),
   );
 
   List<OxMemoryRecord> get allRecords {
@@ -341,6 +341,7 @@ class OxMemoryStore {
       content: record.content,
       sourceSession: record.sourceSession,
       recallPaused: record.recallPaused,
+      sourceDeleted: record.sourceDeleted,
     );
   }
 

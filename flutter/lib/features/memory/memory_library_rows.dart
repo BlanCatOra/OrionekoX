@@ -202,7 +202,10 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
       matchQuery: hit == null ? '' : widget.query,
       subtitle: [
         widget.layerLabel(record.layer),
-        if (record.recallPaused) memoryRecallPausedLabel,
+        if (record.sourceDeleted)
+          memorySourceDeletedLabel
+        else if (record.recallPaused)
+          memoryRecallPausedLabel,
         if (source.isNotEmpty) source,
         if (record.updatedAt.isNotEmpty)
           memoryDateLabel(context, record.updatedAt),

@@ -1989,16 +1989,10 @@ class OxAppProviders extends ChangeNotifier {
             if (record == null ||
                 record.layer == OxMemoryLayer.l0 ||
                 record.layer == OxMemoryLayer.l3 ||
-                record.javaSource?.sourceDeleted == true ||
-                (record.javaSource != null && record.sourceTurnId.isNotEmpty) ||
+                !OxCoreMemory.hasSource(record, sourceAvailable) ||
                 record.content.trim().isEmpty) {
               continue;
             }
-            final available =
-                sourceAvailable?.call(record) ??
-                (record.sourceTurnId.isEmpty &&
-                    !record.sourceSession.startsWith('s_'));
-            if (!available) continue;
             rows.add(record);
             if (rows.length == 3) break;
           }

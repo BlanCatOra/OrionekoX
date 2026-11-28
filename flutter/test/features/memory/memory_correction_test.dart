@@ -5,6 +5,7 @@ import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
+
 import 'memory_editor_finders.dart';
 
 void main() {
@@ -112,6 +113,33 @@ void main() {
     expect(find.text('暂停召回'), findsOneWidget);
     expect(store.recordsOf('ox').single.toJson(), record.toJson());
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('来源已删除的旧版记忆保留正文和编辑入口', (tester) async {
+    final record = OxMemoryRecord(
+      id: 'archive',
+      agentId: 'ox',
+      layer: OxMemoryLayer.l2,
+      content: '北廊的旧记录。',
+      javaSource: OxJavaMemorySource('legacy', 'memory.md', {
+        'id': 'archive',
+        'source_deleted': true,
+      }),
+    );
+    store.upsert(record);
+    await tester.pumpWidget(
+      MaterialApp(home: MemoryWorkbenchPage(providers: app)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('来源已删除'), findsOneWidget);
+    await tap(tester, record.content);
+    expect(find.text('来源已删除'), findsOneWidget);
+    expect(find.text('恢复召回'), findsNothing);
+    expect(find.text('暂停召回'), findsNothing);
+    await tester.enterText(memoryEditorBody, '北廊的校订记录。');
+    await tap(tester, '保存');
+    expect(find.text('北廊的校订记录。'), findsOneWidget);
+    expect(store.recordsOf('ox').single.sourceDeleted, isTrue);
   });
 
   testWidgets('L0 在记忆库纠正后，来源显示聊天原话，定位仍指向原消息', (tester) async {
