@@ -3493,9 +3493,17 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   /// 导入备份 JSON：校验并加密凭据后再原子落盘，不让明文或他机损坏密文破坏本机数据。
-  Future<OxVaultImportResult> importBackupJson(String rawJson, {OxWorkspaceBackupCounts? reviewedWorkspace, OxWaifuBackupReview? reviewedWaifu}) {
+  Future<OxVaultImportResult> importBackupJson(
+    String rawJson, {
+    OxWorkspaceBackupCounts? reviewedWorkspace,
+    OxWaifuBackupReview? reviewedWaifu,
+    Map<String, String>? reviewedChatSources,
+  }) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
       final plan = await backupService.prepareDocument(rawJson);
+      if (reviewedChatSources != null && !mapEquals(reviewedChatSources, plan.chatSourceCopies)) {
+        throw const OxBackupChatSourcesChanged();
+      }
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
       final waifu = plan.waifu;
@@ -3552,6 +3560,9 @@ class OxAppProviders extends ChangeNotifier {
           }
           saved = true;
           await restoreFromDiskAsync(restoreWorkflows: workflowId != null, restoreWorkspace: false);
+          if (workflowId == null && plan.chatSourceCopies.isNotEmpty && plan.restoresChatSessions) {
+            onWorkflowBackupRestored?.call(svc.loadSync());
+          }
           if (waifu != null && _waifuRestoreError != null) throw FormatException(_waifuRestoreError!);
           if (workflowId != null && workflowId != _appliedWorkflowImport) {
             throw FormatException(workflowRestoreError ?? '备份已保存，工作流待恢复。');
@@ -3592,9 +3603,9 @@ class OxAppProviders extends ChangeNotifier {
           resolveMemoryValue: (_, rawVal) =>
               isOxVaultWrapped(rawVal) ? '' : rawVal,
         );
-        final rawMemory = hydrated[OxMemoryStore.backupKey];
-        if (rawMemory is Map<String, dynamic>) {
-          memoryStore.restore(rawMemory);
+        final rawMemory = plan.incomingMemory;
+        if (rawMemory != null) {
+          memoryStore.mergeBackupSnapshot(rawMemory);
         }
         _restoreSettings(hydrated);
         saved = true;

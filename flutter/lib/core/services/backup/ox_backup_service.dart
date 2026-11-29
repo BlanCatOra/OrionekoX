@@ -12,6 +12,8 @@ import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
+import 'ox_backup_chat_sources.dart';
+
 /// 备份导出范围。
 enum OxBackupScope {
   all('全部数据'),
@@ -47,12 +49,17 @@ class OxBackupPreflight {
     this.hasWallpaper = false,
     this.missingWallpaper = false,
     this.workflowSummary = '',
+    this.chatSourceCopies = const {},
     this.workspace,
     this.waifu,
   });
 
   /// 预检是否通过。
   final bool ok;
+  final Map<String, String> chatSourceCopies;
+  String get chatSourceSummary => chatSourceCopies.isEmpty
+      ? ''
+      : '${chatSourceCopies.length} 个来源会话将通过副本恢复，保留本机原话。';
 
   /// 面向用户的说明。
   final String message;
@@ -93,6 +100,7 @@ class OxBackupPreflight {
         if (hasWallpaper) 'hasWallpaper': true,
         if (missingWallpaper) 'missingWallpaper': true,
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
+        if (chatSourceSummary.isNotEmpty) 'chatSourceSummary': chatSourceSummary,
         if (waifu != null) 'waifuSummary': waifu!.summary,
         if (workspace != null) 'workspaceSummary': workspace!.summary,
       };
@@ -115,7 +123,12 @@ typedef OxBackupImportPlan = ({
   OxBackupWorkspace? workspace,
   OxBackupWaifu? waifu,
   bool restoresChatSessions,
+  Map<String, String> chatSourceCopies,
 });
+
+class OxBackupChatSourcesChanged extends FormatException {
+  const OxBackupChatSourcesChanged() : super('会话来源已变更，请重新确认导入方案。');
+}
 typedef _ArchiveInput = ({
   String raw,
   Map<String, dynamic> current,
@@ -279,13 +292,26 @@ class OxBackupService {
   // 短文本实时预检，含照片的大归档在工作 isolate 中解析和校验。
   static const _inlineLimit = 32 * 1024;
 
-  _ArchiveInput _archiveInput(String raw) =>
-      (raw: raw, current: readState(), statePath: _avatars.statePath);
+  _ArchiveInput _archiveInput(String raw, {bool includeMemory = false}) {
+    final current = readState();
+    return (
+      raw: raw,
+      current: includeMemory && readMemory != null && current['chatSessions'] is List
+          ? {...current, 'memoryStore': readMemory!()}
+          : current,
+      statePath: _avatars.statePath,
+    );
+  }
 
   Future<OxBackupPreflight> preflightDocument(String raw) async {
-    final inspected = raw.length <= _inlineLimit || _avatars.statePath == null
-        ? _inspectDocument(raw)
-        : await compute(_preflightDocument, _archiveInput(raw));
+    late final ({OxBackupPreflight preview, OxBackupWallpaperPlan? wallpaper}) inspected;
+    try {
+      inspected = raw.length <= _inlineLimit || _avatars.statePath == null
+          ? _inspectDocument(raw)
+          : await compute(_preflightDocument, _archiveInput(raw, includeMemory: true));
+    } on Exception {
+      return const OxBackupPreflight(ok: false, message: '无法读取本机备份资料，请稍后重试。');
+    }
     if (inspected.preview.ok && inspected.wallpaper != null) {
       try {
         await inspected.wallpaper!.validate();
@@ -344,17 +370,19 @@ class OxBackupService {
     OxWorkflowBackupCounts? workflowCounts;
     OxWorkspaceBackupCounts? workspace;
     OxWaifuBackupReview? waifu;
+    late OxBackupChatSources chatSources;
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
+      chatSources = _chatSourcePlan(current, data);
       waifu = OxBackupWaifu.inspect(decoded, data)?.review(_waifu);
       workspace = OxBackupWorkspace.inspect(decoded, data)?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
       wallpaper = OxBackupWallpaper.inspect(data);
       if (wallpaper.hasImage) onWallpaper?.call(wallpaper);
-      workflow = _workflows(decoded, data);
+      workflow = _workflows(decoded, chatSources.data);
       if (workflow != null) {
-        final filtered = _ownedChatData(current, data);
+        final filtered = _ownedChatData(current, chatSources.data);
         foreignSessions = filtered.foreign.length;
         workflowCounts = workflow.preview(_avatars.statePath, {
           for (final key in ['agents', 'chatSessions'])
@@ -437,6 +465,7 @@ class OxBackupService {
     return OxBackupPreflight(
       ok: true,
       workflowSummary: workflowSummary,
+      chatSourceCopies: chatSources.copies,
       workspace: workspace,
       waifu: waifu,
       message: [
@@ -503,10 +532,15 @@ class OxBackupService {
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     final merged = Map<String, dynamic>.of(current);
-    final hasArchives = archive.data.containsKey('chatMessages') &&
-        (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(archive.data));
-    final data = archive.workflows != null || hasArchives
-        ? _ownedChatData(current, archive.data).data : archive.data;
+    final chatSources = _chatSourcePlan(current, archive.data);
+    final sourceData = chatSources.data;
+    final workflows = chatSources.copies.isEmpty
+        ? archive.workflows
+        : OxWorkflowBackup.decode(sourceData[OxWorkflowBackup.key], owner: archive.workflows?.owner);
+    final hasArchives = sourceData.containsKey('chatMessages') &&
+        (OxLocalCompaction.containsArchives(current) || OxLocalCompaction.containsArchives(sourceData));
+    final data = workflows != null || hasArchives
+        ? _ownedChatData(current, sourceData).data : sourceData;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
       merged['memoryStore'] = readMemory!();
@@ -566,12 +600,20 @@ class OxBackupService {
       waifu: archive.waifu,
       avatars: archive.avatars,
       wallpaper: archive.wallpaper,
-      workflows: archive.workflows,
+      workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
+      chatSourceCopies: chatSources.copies,
       incomingMemory: incomingMemory is Map<String, dynamic>
           ? incomingMemory
           : null,
     );
+  }
+
+  OxBackupChatSources _chatSourcePlan(Map current, Map incoming) {
+    final localMemory = OxBackupChatSources.mayNeedCopies(current, incoming)
+        ? readMemory?.call() ?? current['memoryStore']
+        : current['memoryStore'];
+    return OxBackupChatSources.plan(current, incoming, localMemory);
   }
 
   static OxWorkflowBackup? _workflows(Map envelope, Map data) =>

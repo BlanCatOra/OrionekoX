@@ -587,10 +587,17 @@ class OxMemoryStore {
       _sameList(first.history, second.history) &&
       _sameList(first.layerChanges, second.layerChanges);
 
-  static bool _sameList<T>(List<T> first, List<T> second) {
+  static bool _sameList<T>(
+    List<T> first,
+    List<T> second, {
+    bool allowSuffix = false,
+  }) {
     if (identical(first, second)) return true;
-    if (first.length != second.length) return false;
-    for (var i = 0; i < first.length; i++) {
+    if (first.length < second.length ||
+        (!allowSuffix && first.length != second.length)) {
+      return false;
+    }
+    for (var i = 0; i < second.length; i++) {
       if (first[i] != second[i]) return false;
     }
     return true;
@@ -929,6 +936,12 @@ class OxMemoryStore {
     _commit(snapshot.records, reviews: _restoreReviews(snapshot.reviews));
   }
 
+  void mergeBackupSnapshot(Map<String, dynamic> json) {
+    _beforeWrite();
+    final snapshot = _decodeJson(json);
+    _mergeBackup(snapshot.records, snapshot.reviews);
+  }
+
   /// 将实时记忆投影为兼容旧版的备份结构。
   Map<String, dynamic> backupSnapshot() {
     _ensureLoaded();
@@ -994,18 +1007,78 @@ class OxMemoryStore {
     final pending = _decodePending(_pendingImport);
     if (pending == null) return;
     if (!hasAppliedImport(pending.id)) {
-      final next = Map.of(_byAgent);
-      for (final entry in pending.records.entries) {
-        final records = {
-          for (final record in _byAgent[entry.key] ?? const <OxMemoryRecord>[])
-            (record.id, record.layer): record,
-          for (final record in entry.value) (record.id, record.layer): record,
-        };
-        next[entry.key] = records.values.toList();
-      }
-      _commit(next, importId: pending.id, reviews: _restoreReviews(pending.reviews));
+      _mergeBackup(pending.records, pending.reviews, importId: pending.id);
     }
     _pendingImport = null;
+  }
+
+  void _mergeBackup(
+    _MemoryRecords incoming,
+    _Reviews reviews, {
+    String? importId,
+  }) {
+    final next = Map.of(_byAgent);
+    for (final entry in incoming.entries) {
+      final records = {
+        for (final row in _byAgent[entry.key] ?? const <OxMemoryRecord>[])
+          (row.id, row.layer): row,
+      };
+      final longTermIds = <String>{};
+      for (final row in entry.value) {
+        final key = (row.id, row.layer);
+        final local = records[key];
+        if (row.isLongTerm) {
+          longTermIds.add(row.id);
+          if (local != null && _continuesBackupHistory(local, row)) continue;
+        }
+        records[key] = row;
+      }
+      // 先合并同层记录，再根据保留下来的历史核对跨层移动。
+      for (final id in longTermIds) {
+        final l2 = records[(id, OxMemoryLayer.l2)];
+        final l3 = records[(id, OxMemoryLayer.l3)];
+        if (l2 == null || l3 == null) continue;
+        if (_continuesBackupHistory(l3, l2)) {
+          records.remove((id, OxMemoryLayer.l2));
+        } else if (_continuesBackupHistory(l2, l3)) {
+          records.remove((id, OxMemoryLayer.l3));
+        }
+      }
+      next[entry.key] = records.values.toList();
+    }
+    _commit(next, importId: importId, reviews: _restoreReviews(reviews));
+  }
+
+  /// 在同一 Agent 的同标识记录中，根据版本与层级变更核对延续关系。
+  static bool _continuesBackupHistory(OxMemoryRecord newer, OxMemoryRecord older) {
+    final earlier = older.currentVersion;
+    final versionNumber = newer.version;
+    if (versionNumber < earlier.number ||
+        (versionNumber == earlier.number &&
+            newer.layerChanges.length == older.layerChanges.length) ||
+        !_sameList(newer.history, older.history, allowSuffix: true) ||
+        !_sameList(newer.layerChanges, older.layerChanges, allowSuffix: true) ||
+        (older.javaSource == null
+            ? newer.javaSource != null
+            : !older.javaSource!.sameSource(newer.javaSource))) {
+      return false;
+    }
+    final move = newer.layerChanges.elementAtOrNull(older.layerChanges.length);
+    if (move == null) {
+      if (newer.layer != older.layer) return false;
+    } else if (move.from != older.layer ||
+        move.previousVersion < earlier.number ||
+        (move.previousVersion == earlier.number &&
+            move.sourceDigest != earlier.sourceFingerprint)) {
+      return false;
+    }
+    final version = versionNumber == earlier.number
+        ? newer.currentVersion
+        : newer.history.elementAtOrNull(older.history.length);
+    return version != null &&
+        version.number == earlier.number &&
+        version.content == earlier.content &&
+        version.sourceFingerprint == earlier.sourceFingerprint;
   }
 
   static _PendingImport? _decodePending(Object? raw) {

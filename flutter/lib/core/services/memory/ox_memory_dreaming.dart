@@ -22,6 +22,7 @@ class OxDreamingSuggestion {
     this.confirmedAt,
     this.editedText,
     this.update,
+    this.savedId,
   });
 
   final String digest;
@@ -29,7 +30,8 @@ class OxDreamingSuggestion {
   final String? confirmedAt;
   final String? editedText;
   final OxDreamingUpdate? update;
-  String get recordId => update?.id ?? 'dreaming-$digest';
+  final String? savedId;
+  String get recordId => update?.id ?? savedId ?? 'dreaming-$digest';
 
   OxMemoryVersion? appliedVersionOf(OxMemoryRecord record) {
     final applied = update;
@@ -80,6 +82,7 @@ class OxDreamingSuggestion {
     'sources': sources.map((s) => s.toJson()).toList(),
     if (confirmedAt != null) 'confirmedAt': confirmedAt,
     if (editedText != null) 'editedText': editedText,
+    if (savedId != null) 'savedId': savedId,
     if (update case final applied?)
       'update': [applied.id, applied.layer.key, applied.version],
   };
@@ -96,6 +99,7 @@ class OxDreamingSuggestion {
       ],
       confirmedAt: confirmedAt,
       editedText: editedText,
+      savedId: savedId,
     );
   }
 
@@ -104,6 +108,7 @@ class OxDreamingSuggestion {
       final provenance = OxDreamingProvenance.decode(value)!;
       final confirmed = value['confirmedAt'];
       final edit = value['editedText'];
+      final savedId = value['savedId'];
       final update = switch (value['update']) {
         null => null,
         [String id, String layer, int version]
@@ -115,13 +120,16 @@ class OxDreamingSuggestion {
         _ => throw const FormatException('整理更新的目标无效。'),
       };
       if ((confirmed == null || confirmed is String) &&
-          (edit == null || edit is String)) {
+          (edit == null || edit is String) &&
+          (savedId == null ||
+              savedId is String && savedId.isNotEmpty && confirmed != null && update == null)) {
         return OxDreamingSuggestion(
           provenance.digest,
           provenance.sources,
           confirmedAt: confirmed as String?,
           editedText: edit as String?,
           update: update,
+          savedId: savedId as String?,
         );
       }
     }

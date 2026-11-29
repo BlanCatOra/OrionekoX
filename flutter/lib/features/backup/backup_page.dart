@@ -408,6 +408,7 @@ class _BackupPageState extends State<BackupPage> {
           '将覆盖 ${preflight.conflicts} 项，保留本地 ${preflight.preservedLocal} 项，跳过 ${preflight.missingSources} 项缺失。',
         if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
+        if (preflight.chatSourceSummary.isNotEmpty) preflight.chatSourceSummary,
         if (preflight.workspace case final workspace?) workspace.summary,
         if (preflight.waifu case final rules?) rules.summary,
       ].join('\n'),
@@ -423,7 +424,12 @@ class _BackupPageState extends State<BackupPage> {
       _importWarning = null;
     });
     try {
-      final importRes = await providers.importBackupJson(raw, reviewedWorkspace: preflight.workspace, reviewedWaifu: preflight.waifu);
+      final importRes = await providers.importBackupJson(
+        raw,
+        reviewedWorkspace: preflight.workspace,
+        reviewedWaifu: preflight.waifu,
+        reviewedChatSources: preflight.chatSourceCopies,
+      );
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -435,7 +441,8 @@ class _BackupPageState extends State<BackupPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      if (e is FormatException && (e is OxWaifuBackupChanged || e is OxWorkspaceBackupChanged)) {
+      if (e is FormatException &&
+          (e is OxWaifuBackupChanged || e is OxWorkspaceBackupChanged || e is OxBackupChatSourcesChanged)) {
         setState(() => _importing = false);
         await _runPreflight();
         if (mounted) OxToast.show(context, e.message);
@@ -712,6 +719,8 @@ class _BackupPageState extends State<BackupPage> {
                                   Text(workspace.summary, style: t.typography.body),
                                 if (_preflight!.workflowSummary.isNotEmpty)
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
+                                if (_preflight!.chatSourceSummary.isNotEmpty)
+                                  Text(_preflight!.chatSourceSummary, style: t.typography.body),
                                 if (_preflight!.hasWallpaper)
                                   const OxBadge(label: '自定义壁纸', tone: OxBadgeTone.success),
                                 if (_preflight!.missingWallpaper)
