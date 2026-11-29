@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.os.Binder
@@ -24,10 +23,9 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal class OxSecondaryDisplayBridge(
     private val context: Context,
@@ -35,7 +33,7 @@ internal class OxSecondaryDisplayBridge(
 ) : MethodChannel.MethodCallHandler {
     private val main = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(messenger, "orionekox/secondary_display")
-    private val actions = Executors.newSingleThreadExecutor()
+    private val actions = Executors.newSingleThreadScheduledExecutor()
     // 接管和停止独立于输入队列，正在运行的手势也会重新检查授权。
     private val controls = Executors.newSingleThreadExecutor()
     private val unsupported = secondaryDisplayUnsupported(context)
@@ -114,6 +112,7 @@ internal class OxSecondaryDisplayBridge(
                 "rotate" -> rotate(call, result)
                 "switchApp" -> switchApp(call, result)
                 "openMonitor" -> openMonitor(call, result)
+                "watchFrame" -> watchFrame(call, result)
                 "capture", "tap", "swipe", "pinch", "longPress", "pressBack", "typeText", "pressKey" -> useSession(call, result)
                 "cancelOperation" -> cancelOperation(call, result)
                 "stop" -> stop(call, result)
@@ -697,6 +696,7 @@ internal class OxSecondaryDisplayBridge(
                     }
                     val jpeg = session.capture(
                         before.epoch, waitForInputFrame = actor != null, allowUnchanged = true, checkCurrent = ::verify,
+                        rememberAt = control.epoch.takeIf { actor != null },
                     )
                     if (!userPreview && refreshForeground(session).epoch != before.epoch) {
                         throw secondaryDisplayForegroundChanged()
@@ -754,7 +754,9 @@ internal class OxSecondaryDisplayBridge(
                             }
                         }
                     }
-                    if (observeAfter) observeDispatchedInput(session, foregroundEpoch, dispatchedAt, ::verify) else null
+                    if (observeAfter) {
+                        observeDispatchedInput(session, foregroundEpoch, control.epoch, dispatchedAt, ::verify)
+                    } else null
                 }
             }
             main.post {
@@ -783,6 +785,87 @@ internal class OxSecondaryDisplayBridge(
         }
     }
 
+    private fun watchFrame(call: MethodCall, result: MethodChannel.Result) {
+        val session = requireSession(call)
+        session.requireStableDisplay()
+        val actor = call.optionalActor() ?: throw ownerChanged()
+        val control = session.control
+        control.requireMatch(actor.agentId, call.controlEpoch() ?: -1, actor.chatSessionId)
+        val epoch = call.argument<Number>("foregroundEpoch")?.toLong() ?: session.foreground.epoch
+        val reference = call.argument<ByteArray>("viewFrame")?.takeIf { it.isNotEmpty() }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "请提供最近一张副屏画面。")
+        val region = call.watchRegion()
+        val wait = call.argument<Int>("waitMillis")?.takeIf { it in 0..MaxWatchMillis }
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏等待时间无效。")
+        val operation = trackOperation(call, session, actor, control.epoch)
+        val deadline = SystemClock.uptimeMillis() + wait
+        data class Observation(val image: ByteArray?)
+
+        fun verify() {
+            operation?.requireCurrent()
+            if (active !== session || !hasPermission()) throw expired()
+            requireSecondaryDisplayUnlocked(context)
+            session.requireStableDisplay()
+            session.control.requireMatch(actor.agentId, control.epoch, actor.chatSessionId)
+        }
+
+        fun verifyForeground() {
+            val foreground = refreshForeground(session)
+            if (!foreground.hasApp || foreground.epoch != epoch) throw secondaryDisplayForegroundChanged()
+        }
+
+        fun finish(sample: Result<Observation>) {
+            main.post {
+                operation?.let { session.agentOperations.remove(it.id) }
+                val accepted = sample.mapCatching {
+                    verify()
+                    if (session.foreground.epoch != epoch) throw secondaryDisplayForegroundChanged()
+                    it
+                }
+                val error = accepted.exceptionOrNull()
+                if (active === session && error is OxSecondaryDisplayFailure &&
+                    error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
+                ) {
+                    retire(session)
+                }
+                if (error == null) result.success(accepted.getOrThrow().image) else sendError(result, error)
+            }
+        }
+
+        fun sample() {
+            val outcome = runCatching<Observation?> {
+                verify()
+                verifyForeground()
+                val frame = session.frameAt(
+                    epoch, waitForInputFrame = wait == 0, allowUnchanged = true, checkCurrent = ::verify,
+                )
+                if (frame != null && !session.matchesView(frame, epoch, control.epoch, reference, region)) {
+                    val jpeg = session.encode(frame, epoch, control.epoch)
+                        ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "副屏画面还未就绪。")
+                    verifyForeground()
+                    Observation(jpeg)
+                } else if (SystemClock.uptimeMillis() >= deadline) {
+                    if (frame == null) {
+                        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "副屏画面还未就绪。")
+                    }
+                    Observation(null)
+                } else null
+            }
+            val error = outcome.exceptionOrNull()
+            val observation = outcome.getOrNull()
+            when {
+                error != null -> finish(Result.failure(error))
+                observation != null -> finish(Result.success(observation))
+                else -> runCatching {
+                    val delay = (deadline - SystemClock.uptimeMillis()).coerceIn(0L, WatchIntervalMillis)
+                    actions.schedule({ sample() }, delay, TimeUnit.MILLISECONDS)
+                }.onFailure { finish(Result.failure(expired())) }
+            }
+        }
+        // 每次取帧完成即归还操作线程，让预览和其他状态请求继续更新。
+        actions.execute { sample() }
+    }
+
     private fun verifyGestureView(
         session: Session, foregroundEpoch: Long, reference: ByteArray, targets: FloatArray, verify: () -> Unit,
     ) {
@@ -799,7 +882,7 @@ internal class OxSecondaryDisplayBridge(
     }
 
     private fun observeDispatchedInput(
-        session: Session, foregroundEpoch: Long, dispatchedAt: Long, verify: () -> Unit,
+        session: Session, foregroundEpoch: Long, controlEpoch: Long, dispatchedAt: Long, verify: () -> Unit,
     ): ByteArray? = try {
         verify()
         val before = refreshForeground(session)
@@ -808,6 +891,7 @@ internal class OxSecondaryDisplayBridge(
         } else {
             val jpeg = session.capture(
                 foregroundEpoch, waitForInputFrame = true, afterDispatch = dispatchedAt, checkCurrent = verify,
+                rememberAt = controlEpoch,
             )
             jpeg?.takeIf { refreshForeground(session).epoch == foregroundEpoch }
         }
@@ -965,6 +1049,17 @@ internal class OxSecondaryDisplayBridge(
         argument<String>(key)?.takeIf { it.isNotBlank() }
             ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏参数不完整。")
 
+    private fun MethodCall.watchRegion(): OxSecondaryDisplayRegion? {
+        val value = argument<Any>("watchRegion") ?: return null
+        if (value is List<*> && value.size == 4) {
+            val points = value.mapNotNull { (it as? Number)?.toDouble()?.takeIf { point -> point in 0.0..1.0 } }
+            if (points.size == 4 && points[0] < points[2] && points[1] < points[3]) {
+                return OxSecondaryDisplayRegion(points[0], points[1], points[2], points[3])
+            }
+        }
+        OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "副屏观察区域无效。")
+    }
+
     private fun MethodCall.controlEpoch(): Long? = when (val value = argument<Any>("controlEpoch")) {
         is Int -> value.toLong()
         is Long -> value
@@ -1069,8 +1164,10 @@ internal class OxSecondaryDisplayBridge(
         val textInputAvailable get() = foreground.textInputAvailable
         var width = reader.width
         var height = reader.height
-        private var jpeg: ByteArray? = null
-        private var jpegEpoch: Long? = null
+        private data class View(val frame: OxSecondaryDisplayFrame, val epoch: Long, val control: Long)
+        private var frame: OxSecondaryDisplayFrame? = null
+        private var frameEpoch: Long? = null
+        private var sentView: View? = null
         private var inputTime = 0L
         private var settleUntil = 0L
 
@@ -1104,7 +1201,8 @@ internal class OxSecondaryDisplayBridge(
         fun replaceReader(next: ImageReader) {
             val previous = reader
             reader = next
-            jpeg = null
+            frame = null
+            sentView = null
             inputTime = 0L
             settleUntil = 0L
             previous.close()
@@ -1122,35 +1220,71 @@ internal class OxSecondaryDisplayBridge(
             afterDispatch: Long? = null,
             allowUnchanged: Boolean = false,
             checkCurrent: () -> Unit,
+            rememberAt: Long? = null,
         ): ByteArray? {
-            if (jpegEpoch != epoch) {
-                jpeg = null
-                jpegEpoch = epoch
+            val beforeInput = sentView?.takeIf {
+                afterDispatch != null && it.epoch == epoch && it.control == rememberAt
+            }?.frame
+            return frameAt(epoch, waitForInputFrame, afterDispatch, allowUnchanged, checkCurrent, beforeInput)
+                ?.let { encode(it, epoch, rememberAt) }
+        }
+
+        fun encode(frame: OxSecondaryDisplayFrame, epoch: Long, rememberAt: Long?): ByteArray? =
+            frame.jpeg()?.also {
+                if (rememberAt != null) sentView = View(frame, epoch, rememberAt)
+            }
+
+        fun matchesView(
+            candidate: OxSecondaryDisplayFrame, epoch: Long, control: Long,
+            reference: ByteArray, region: OxSecondaryDisplayRegion?,
+        ): Boolean {
+            val view = sentView ?: return false
+            return view.epoch == epoch && view.control == control && view.frame.encodedAs(reference) &&
+                view.frame.matches(candidate, region)
+        }
+
+        fun frameAt(
+            epoch: Long,
+            waitForInputFrame: Boolean,
+            afterDispatch: Long? = null,
+            allowUnchanged: Boolean = false,
+            checkCurrent: () -> Unit,
+            differentFrom: OxSecondaryDisplayFrame? = null,
+        ): OxSecondaryDisplayFrame? {
+            if (frameEpoch != epoch) {
+                frame = null
+                sentView = null
+                frameEpoch = epoch
             }
             val pending = afterDispatch ?: inputTime
             if (pending == 0L) {
                 readFrame(0)
-                return jpeg
+                return frame
             }
             val settle = settleUntil - SystemClock.uptimeMillis()
             if (settle > 0) {
-                if (!waitForInputFrame) return jpeg
+                if (!waitForInputFrame) return frame
                 SystemClock.sleep(settle)
             }
             val deadline = settleUntil + 250
             while (true) {
                 checkCurrent()
-                if (readFrame(pending, requireTimestamp = afterDispatch != null)) {
+                if (readFrame(pending, requireTimestamp = afterDispatch != null) &&
+                    (differentFrom == null || !differentFrom.matches(requireNotNull(frame), region = null))
+                ) {
                     inputTime = 0
-                    return jpeg
+                    return frame
                 }
-                if (!waitForInputFrame) return jpeg
+                if (!waitForInputFrame) {
+                    if (afterDispatch == null && SystemClock.uptimeMillis() >= deadline) inputTime = 0
+                    return frame
+                }
                 val remaining = deadline - SystemClock.uptimeMillis()
                 if (remaining <= 0) break
                 SystemClock.sleep(minOf(16L, remaining))
             }
             if (afterDispatch == null) inputTime = 0
-            return if (allowUnchanged) jpeg else null
+            return if (allowUnchanged) frame else null
         }
 
         private fun readFrame(notBefore: Long, requireTimestamp: Boolean = false): Boolean {
@@ -1166,33 +1300,17 @@ internal class OxSecondaryDisplayBridge(
                 ) {
                     OxSecondaryDisplayError.fail(OxSecondaryDisplayError.DISPLAY_ERROR, "副屏画面格式已变更。")
                 }
-                val source = plane.buffer
-                val pixels = if (plane.rowStride == rowBytes) source else {
-                    ByteBuffer.allocateDirect(rowBytes * height).apply {
-                        for (row in 0 until height) {
-                            val offset = row * plane.rowStride
-                            source.limit(offset + rowBytes)
-                            source.position(offset)
-                            put(source)
-                        }
-                        flip()
-                    }
-                }
-                val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                try {
-                    frame.copyPixelsFromBuffer(pixels)
-                    jpeg = ByteArrayOutputStream().use { output ->
-                        if (frame.compress(Bitmap.CompressFormat.JPEG, 76, output)) output.toByteArray() else null
-                    }
-                } finally {
-                    frame.recycle()
-                }
+                val next = frame?.takeUnless { it === sentView?.frame } ?: OxSecondaryDisplayFrame(width, height)
+                next.read(plane.buffer, plane.rowStride)
+                frame = next
             }
-            return jpeg != null
+            return true
         }
     }
 
     private companion object {
+        const val MaxWatchMillis = 5000
+        const val WatchIntervalMillis = 100L
         const val PermissionRequest = 1903
         const val Width = 720
         const val Height = 1280

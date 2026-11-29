@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 
 import '../phone_display/ox_phone_display_capture_store.dart';
 import '../phone_display/ox_phone_display_service.dart';
-import '../phone_display/ox_phone_display_watch_region.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_tool_executor.dart';
 import 'ox_tool_registry.dart';
@@ -40,6 +39,7 @@ abstract final class OxPhoneDisplayTools {
     },
   };
   static const _maxSteps = 4;
+  static const _maxWaitMillis = 5000;
   static const _inputActions = [
     'tap',
     'long_press',
@@ -71,7 +71,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已授权给当前对话的手机副屏。view 获取画面，已有 view_id 时可传入，画面相同则复用。持续查看已知位置时，可同时指定 watch_region，仅在该区域变化时返回新画面。tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。sequence 按顺序派发 2 到 4 项输入，触控步骤共用本组的 view_id。触点附近变化或副屏前台、控制权变化时，本组停在受影响的步骤。把返回的已派发步骤用于判断后续动作。单项输入和 sequence 可设置 observe_after 回读画面。apps 列出获准切换的副屏应用，switch_app 切换已打开的任务。pinch 的 from 和 to 各有两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已授权给当前对话的手机副屏。view 获取画面，带上最近的 view_id 时可复用相同画面。可指定 watch_region 只关注画面的一部分，并设置 wait_for_change_ms，在一次请求中等待该区域变化。tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。sequence 按顺序派发 2 到 4 项输入，触控步骤共用本组的 view_id。触点附近变化或副屏前台、控制权变化时，本组停在受影响的步骤。把返回的已派发步骤用于判断后续动作。单项输入和 sequence 可设置 observe_after 回读画面。apps 列出获准切换的副屏应用，switch_app 切换已打开的任务。pinch 的 from 和 to 各有两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -113,6 +113,13 @@ abstract final class OxPhoneDisplayTools {
           },
           'required': ['left', 'top', 'right', 'bottom'],
           'additionalProperties': false,
+        },
+        'wait_for_change_ms': {
+          'type': 'integer',
+          'minimum': 1,
+          'maximum': _maxWaitMillis,
+          'description':
+              '搭配 view 和最近的 view_id，等待画面或 watch_region 内发生变化。到时仍相同则只返回文字。',
         },
         'observe_after': {
           'type': 'boolean',
@@ -169,6 +176,11 @@ abstract final class OxPhoneDisplayTools {
       }
       final reference = args['view_id'];
       final region = _watchRegion(action, reference, args['watch_region']);
+      final waitMillis = _waitMillis(
+        action,
+        reference,
+        args['wait_for_change_ms'],
+      );
       final latest = _latestView[executor];
       if (action != 'view' && reference != null && reference != latest?.id) {
         throw const OxToolExecutionError('副屏画面已变更。请先调用 view 重新定位。');
@@ -294,22 +306,24 @@ abstract final class OxPhoneDisplayTools {
               image: null,
             );
           case 'view':
-            final image = await capture();
-            if (image == null || image.isEmpty) {
-              throw const OxToolExecutionError('副屏画面还未就绪。');
-            }
             final summary =
                 '副屏 ${session.label} · ${session.width}×${session.height}';
+            Uint8List? image;
             if (latest != null && reference == latest.id) {
+              image = await invoke(
+                (id) => display.watchFrame(
+                  session.id,
+                  conversation: context,
+                  controlEpoch: epoch,
+                  foregroundEpoch: session.foregroundEpoch,
+                  operationId: id,
+                  reference: latest.image,
+                  region: region,
+                  waitMillis: waitMillis,
+                ),
+              );
               final unchanged =
-                  listEquals(image, latest.image) ||
-                  (region != null &&
-                      await oxPhoneDisplayRegionUnchanged(
-                        latest.image,
-                        image,
-                        region,
-                      ));
-              checkCurrent();
+                  image == null || listEquals(image, latest.image);
               if (unchanged && _latestView[executor]?.id == latest.id) {
                 final note = region == null
                     ? '画面未变化。可继续使用请求中的 view_id。'
@@ -320,6 +334,10 @@ abstract final class OxPhoneDisplayTools {
                   image: null,
                 );
               }
+            }
+            image ??= await capture();
+            if (image == null || image.isEmpty) {
+              throw const OxToolExecutionError('副屏画面还未就绪。');
             }
             return await frameOutput(
               image,
@@ -460,6 +478,15 @@ abstract final class OxPhoneDisplayTools {
         throw OxToolExecutionError(error.message ?? '副屏未收到此次操作。');
       }
     });
+  }
+
+  static int _waitMillis(Object? action, Object? reference, Object? value) {
+    if (value == null) return 0;
+    if (action != 'view' || reference is! String || reference.isEmpty) {
+      throw const OxToolExecutionError('请在 view 中同时提供 view_id 和等待时间。');
+    }
+    if (value is int && value >= 1 && value <= _maxWaitMillis) return value;
+    throw const OxToolExecutionError('请使用 1 到 5000 毫秒的整数等待时间。');
   }
 
   static Rect? _watchRegion(Object? action, Object? reference, Object? value) {

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -19,36 +18,6 @@ const _tap = {'action': 'tap', 'x': .42, 'y': .6};
 const _next = {'action': 'tap', 'x': .42, 'y': .8};
 final _before = Uint8List.fromList([255, 216, 7, 16, 96, 255, 217]);
 final _after = Uint8List.fromList([255, 216, 11, 24, 120, 255, 217]);
-
-Future<Uint8List> _scene({
-  bool headerChanged = false,
-  bool targetChanged = false,
-}) async {
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder);
-  canvas.drawColor(const ui.Color(0xfff0e7d7), ui.BlendMode.src);
-  if (headerChanged) {
-    canvas.drawRect(
-      const ui.Rect.fromLTWH(0, 0, 48, 12),
-      ui.Paint()..color = const ui.Color(0xff6544c5),
-    );
-  }
-  if (targetChanged) {
-    canvas.drawRect(
-      const ui.Rect.fromLTWH(24, 30, 1, 1),
-      ui.Paint()..color = const ui.Color(0xffb43c2f),
-    );
-  }
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(48, 48);
-  try {
-    final encoded = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-    return Uint8List.sublistView(encoded);
-  } finally {
-    image.dispose();
-    picture.dispose();
-  }
-}
 
 class _Loopback extends HttpOverrides {}
 
@@ -77,7 +46,16 @@ class _Display {
             },
           };
         case 'capture':
+          captures++;
           return image;
+        case 'watchFrame':
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          watches.add(args);
+          final watch = onWatch;
+          if (watch != null) return watch(args);
+          return listEquals(image, args['viewFrame'] as Uint8List)
+              ? null
+              : image;
         case 'tap':
           final args = Map<Object?, Object?>.from(call.arguments as Map);
           inputs.add(args);
@@ -99,9 +77,12 @@ class _Display {
   String thread = 'display-thread';
   bool controlled = true;
   Uint8List image = _before;
+  int captures = 0;
   final inputs = <Map<Object?, Object?>>[];
+  final watches = <Map<Object?, Object?>>[];
   final cancellations = <int>[];
   FutureOr<Uint8List?> Function(Map<Object?, Object?> args)? onTap;
+  FutureOr<Uint8List?> Function(Map<Object?, Object?> args)? onWatch;
 
   Future<OxToolExecutionResult> call(
     Map<String, dynamic> args, {
@@ -198,22 +179,37 @@ void main() {
     expect(result.image, isNull);
   });
 
-  test('观察区域外变化复用画面，区域内单像素变化返回完整新图', () async {
+  test('一次原生等待承接区域观察，超时只回文字，变化时回传完整新图', () async {
     final display = _Display();
-    display.image = await _scene();
     final reference = await display.view();
     final watch = {
       'action': 'view',
       'view_id': reference,
       'watch_region': {'left': .25, 'top': .5, 'right': .75, 'bottom': .9},
+      'wait_for_change_ms': 1800,
     };
-    display.image = await _scene(headerChanged: true);
-    final unchanged = await display.call(watch);
+    final started = Completer<Map<Object?, Object?>>();
+    final finished = Completer<Uint8List?>();
+    display.onWatch = (args) {
+      started.complete(args);
+      return finished.future;
+    };
+    final pending = display.call(watch);
+    expect(
+      await started.future,
+      containsPair('watchRegion', [.25, .5, .75, .9]),
+    );
+    expect(display.watches.single, containsPair('waitMillis', 1800));
+    expect(display.watches.single, containsPair('viewFrame', _before));
+    expect(display.captures, 1);
+    finished.complete(null);
+    final unchanged = await pending;
     expect(unchanged.ok, isTrue);
     expect(unchanged.output, contains('观察区域未变化'));
     expect(unchanged.image, isNull);
 
-    display.image = await _scene(headerChanged: true, targetChanged: true);
+    display.image = _after;
+    display.onWatch = null;
     final changed = await display.call(watch);
     expect(changed.ok, isTrue);
     expect(changed.output.split('view_id: ').last, isNot(reference));
@@ -221,12 +217,43 @@ void main() {
 
     final stale = await display.call(watch);
     expect(stale.image?.bytes, display.image);
+    expect(display.captures, 2);
+    expect(display.watches, hasLength(2));
     final invalid = await display.call({
       ...watch,
       'watch_region': {'left': .25, 'top': .9, 'right': .75, 'bottom': .5},
     });
     expect(invalid.error, contains('正宽高'));
     expect(invalid.image, isNull);
+    expect(
+      (await display.call({...watch, 'wait_for_change_ms': 6000})).error,
+      contains('1 到 5000 毫秒'),
+    );
+    expect(display.watches, hasLength(2));
+  });
+
+  test('停止生成取消等待中的副屏观察，迟到的图片不交付', () async {
+    final display = _Display();
+    final reference = await display.view();
+    final started = Completer<int>();
+    final finished = Completer<Uint8List?>();
+    display.onWatch = (args) {
+      started.complete(args['operationId'] as int);
+      return finished.future;
+    };
+    final cancel = OxToolCancellation();
+    final pending = display.call({
+      'action': 'view',
+      'view_id': reference,
+      'wait_for_change_ms': 2000,
+    }, cancellation: cancel);
+    final operation = await started.future;
+    cancel.cancel();
+    finished.complete(_after);
+    final stopped = await pending;
+    expect(stopped.deniedReason, '本轮工具调用已结束');
+    expect(stopped.image, isNull);
+    expect(display.cancellations, [operation]);
   });
 
   test('停止本轮只取消进行中的原生步骤', () async {

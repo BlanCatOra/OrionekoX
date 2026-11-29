@@ -37,6 +37,10 @@ class OxToolPresentation {
         final args = jsonDecode(trace.argsSummary);
         if (args is Map) {
           final (title, icon) = switch (args['action']) {
+            'view' when args['wait_for_change_ms'] != null => (
+              '等待副屏画面',
+              Icons.schedule_rounded,
+            ),
             'view' => ('查看手机副屏', Icons.visibility_outlined),
             'apps' => ('查看副屏应用', Icons.apps_rounded),
             'switch_app' => ('切换副屏应用', Icons.swap_horiz_rounded),

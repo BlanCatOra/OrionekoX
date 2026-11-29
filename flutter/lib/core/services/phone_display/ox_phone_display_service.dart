@@ -363,6 +363,29 @@ class OxPhoneDisplayService {
     ),
   );
 
+  Future<Uint8List?> watchFrame(
+    String sessionId, {
+    required OxPhoneDisplayConversation conversation,
+    required int controlEpoch,
+    required Uint8List reference,
+    required int waitMillis,
+    int? foregroundEpoch,
+    int? operationId,
+    Rect? region,
+  }) => channel.invokeMethod<Uint8List>('watchFrame', {
+    ..._sessionArguments(
+      sessionId,
+      conversation,
+      controlEpoch: controlEpoch,
+      foregroundEpoch: foregroundEpoch,
+      operationId: operationId,
+    ),
+    'viewFrame': reference,
+    'waitMillis': waitMillis,
+    if (region != null)
+      'watchRegion': [region.left, region.top, region.right, region.bottom],
+  });
+
   Future<Uint8List?> tap(
     String sessionId, {
     required double x,
