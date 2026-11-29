@@ -303,7 +303,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                 ),
               );
             });
-            OxToast.show(context, '已添加测评人设模块：${res.title}');
+            OxToast.show(context, '已添加偏好模块 · ${res.title}');
           },
         ),
       ),
@@ -586,7 +586,7 @@ class _PaperInkAgentEditPageState extends State<PaperInkAgentEditPage> {
                           onPressed: _previewDraft,
                         ),
                       OxButton(
-                        label: '性格测评',
+                        label: '互动偏好',
                         tone: OxButtonTone.secondary,
                         size: OxButtonSize.compact,
                         onPressed: _openQuizForThisAgent,

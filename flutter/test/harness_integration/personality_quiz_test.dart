@@ -49,42 +49,53 @@ void main() {
     await tester.tap(finder);
   }
 
-  testWidgets('渲染三套真实测评与题目', (tester) async {
+  testWidgets('显示三组互动偏好', (tester) async {
     await pump(tester, const PersonalityQuizPage());
-    expect(find.text('MBTI 理想型'), findsOneWidget);
-    expect(find.text('依恋陪伴'), findsOneWidget);
+    expect(find.text('相处方式'), findsOneWidget);
+    expect(find.text('陪伴风格'), findsOneWidget);
     expect(find.text('表达节奏'), findsOneWidget);
     expect(find.textContaining('聊天开场时'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未传 providers 时弹出测评结果', (tester) async {
+  testWidgets('预览只包含已选择的偏好', (tester) async {
     await pump(tester, const PersonalityQuizPage());
     await tapAfterScroll(tester, '主动展开话题、接住情绪');
     await tester.pump(const Duration(milliseconds: 100));
-    await tapAfterScroll(tester, '生成测评结果并写入人设');
+    await tapAfterScroll(tester, '保存所选偏好');
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('MBTI 人格倾向'), findsOneWidget);
+    expect(find.text('相处偏好'), findsOneWidget);
+    expect(find.textContaining('- 主动展开话题、接住情绪'), findsOneWidget);
+    expect(find.textContaining('- 热络鲜活'), findsNothing);
   });
 
   testWidgets('传入 providers 时写回当前 Agent 人设', (tester) async {
     providers.upsertAgent(
-      const OxAgentSummary(id: 'a1', name: '保留名', model: 'm1', systemPrompt: '整理资料。'),
+      const OxAgentSummary(
+        id: 'a1',
+        name: '保留名',
+        model: 'm1',
+        systemPrompt: '整理资料。',
+      ),
     );
     providers.setAgent('a1');
     await pump(tester, PersonalityQuizPage(providers: providers));
 
     await tapAfterScroll(tester, '主动展开话题、接住情绪');
     await tester.pump(const Duration(milliseconds: 100));
-    await tapAfterScroll(tester, '生成测评结果并写入人设');
+    await tapAfterScroll(tester, '保存所选偏好');
     await tester.pump(const Duration(milliseconds: 200));
 
     final agent = providers.resolveAgent('a1');
     expect(agent.systemPrompt, '整理资料。');
     final module = agent.promptModules.single;
-    expect(module.title, contains('MBTI 人格倾向'));
+    expect(module.title, '相处偏好');
+    expect(module.content, '与用户互动时采用以下偏好。\n- 主动展开话题、接住情绪');
     expect(module.enabled, isTrue);
-    expect(providers.composeModularSystemPrompt(agent), contains(module.content));
+    expect(
+      providers.composeModularSystemPrompt(agent),
+      contains(module.content),
+    );
     expect(agent.name, '保留名');
     expect(agent.model, 'm1');
   });

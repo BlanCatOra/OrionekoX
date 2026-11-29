@@ -1806,6 +1806,7 @@ class OxAppProviders extends ChangeNotifier {
   String buildAgentOxMdContext(
     OxAgentSummary agent, {
     Iterable<OxToolSpec>? offeredTools,
+    bool includeWorkspaceCounts = false,
   }) {
     if (!agent.allowsAppToolCalls || agentUsesHarness(agent)) {
       return '';
@@ -1814,9 +1815,9 @@ class OxAppProviders extends ChangeNotifier {
     return OxBuiltinTools.buildOxMdContext(
       registry: toolRegistry,
       disabledTools: agent.disabledTools,
-      memoryCount: tools.any((tool) => tool.name == 'memory_search')
-          ? memoryStore.recordsOf(agent.id).length : 0,
-      deskAppCount: homeAppsStore.apps.length,
+      memoryCount: includeWorkspaceCounts && tools.any((tool) => tool.name == 'memory_search')
+          ? memoryStore.recordsOf(agent.id).length : null,
+      deskAppCount: includeWorkspaceCounts ? homeAppsStore.apps.length : null,
       offeredTools: tools,
     );
   }

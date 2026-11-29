@@ -464,7 +464,7 @@ void main() {
       await tester.tap(find.text(ticket));
       await tester.pumpAndSettle();
       expect(opened?.sourceTurnId, 'ticket');
-      expect(find.text('当前原文无法与校订时核对，记忆暂不参与召回。'), findsOneWidget);
+      expect(find.text('当前关联消息无法核对，记忆暂不参与召回。'), findsOneWidget);
       expect(find.text('改用手动来源'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('返回'));
       await tester.pumpAndSettle();

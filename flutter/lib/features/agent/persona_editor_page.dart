@@ -497,7 +497,9 @@ class _PersonaEditorPageState extends State<PersonaEditorPage> {
     final agent = _targetAgent;
     final providers = widget.providers;
     final harness = agent != null && providers?.agentUsesHarness(agent) == true;
-    final oxMd = agent == null ? '' : providers!.buildAgentOxMdContext(agent);
+    final oxMd = agent == null
+        ? ''
+        : providers!.buildAgentOxMdContext(agent, includeWorkspaceCounts: true);
     final empty = agent == null
         ? '尚未选择 Agent'
         : (harness ? '此会话的工具由 Harness 提供' : '此 Agent 当前没有可用的本机工具');

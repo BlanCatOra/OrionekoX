@@ -283,7 +283,7 @@ class OxMemoryRecord {
   /// 来源消息或 L0 轮次的标识，用于回查原始对话。
   final String sourceTurnId;
 
-  /// 用户校订时所用消息正文的 SHA-256。原文按会话和消息标识读取。
+  /// 关联消息正文的 SHA-256。原文按会话和消息标识读取。
   final String sourceMessageDigest;
 
   static String digestSourceMessage(String text) =>

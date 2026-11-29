@@ -509,7 +509,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 onPressed: () => _openEditPage(agent),
               ),
               OxButton(
-                label: '性格测评',
+                label: '互动偏好',
                 tone: OxButtonTone.secondary,
                 size: OxButtonSize.compact,
                 onPressed: () => _openQuizForAgent(agent),

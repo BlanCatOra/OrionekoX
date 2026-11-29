@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
+import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -172,9 +173,9 @@ void main() {
     };
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
-    final request = Completer<Map<String, dynamic>>();
+    final requests = <Map<String, dynamic>>[];
     server.listen((req) async {
-      request.complete(
+      requests.add(
         jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>,
       );
       req.response.headers.contentType = ContentType(
@@ -207,9 +208,10 @@ void main() {
         'agentId': 'owner',
       }),
     );
-    final providers = OxAppProviders(
-      persistence: OxPersistenceService(filePath: state.path),
-    )..restoreFromDisk();
+    final providers =
+        OxAppProviders(persistence: OxPersistenceService(filePath: state.path))
+          ..restoreFromDisk()
+          ..ensureBuiltinTools();
     addTearDown(providers.dispose);
     final chat = OxChatRuntimeController(
       appProviders: providers,
@@ -217,17 +219,29 @@ void main() {
     );
     addTearDown(chat.dispose);
     chat.createSession('编目', agentId: 'owner');
-    final done = Completer<void>();
-    chat.addListener(() {
-      if (!done.isCompleted &&
-          chat.messages.lastOrNull?.text == '已录' &&
-          chat.messages.last.deliveryState == 'sent') {
-        done.complete();
+    Future<void> send(String message) async {
+      final done = Completer<void>();
+      final previous = chat.messages.length;
+      void completed() {
+        if (!done.isCompleted &&
+            chat.messages.length > previous &&
+            chat.messages.lastOrNull?.text == '已录' &&
+            chat.messages.last.deliveryState == 'sent') {
+          done.complete();
+        }
       }
-    });
-    expect(await chat.sendMessageWithActiveConfig('整理这本书。'), isTrue);
-    await done.future.timeout(const Duration(seconds: 5));
-    final wire = await request.future;
+
+      chat.addListener(completed);
+      try {
+        expect(await chat.sendMessageWithActiveConfig(message), isTrue);
+        await done.future.timeout(const Duration(seconds: 5));
+      } finally {
+        chat.removeListener(completed);
+      }
+    }
+
+    await send('整理这本书。');
+    final wire = requests.single;
     final messages = wire['messages'] as List;
     expect(
       messages.map((m) => m['content']).join('\n'),
@@ -236,6 +250,25 @@ void main() {
     expect(messages.map((m) => m['content']).join('\n'), contains('保留作者名。'));
     expect(wire['temperature'], 0.63);
     expect(wire['reasoning_effort'], 'xhigh');
+    expect(messages.first['content'], contains('`desk_list`'));
+    final agent = providers.resolveAgent('owner');
+    final preview = providers.buildAgentOxMdContext(
+      agent,
+      includeWorkspaceCounts: true,
+    );
+    providers.homeAppsStore.add(
+      OxHomeApp.create(type: OxHomeAppType.note, title: '待校对'),
+    );
+    expect(
+      providers.buildAgentOxMdContext(agent, includeWorkspaceCounts: true),
+      isNot(preview),
+    );
+    await send('核对装帧。');
+    expect(requests, hasLength(2));
+    final next = requests.last;
+    final nextMessages = next['messages'] as List;
+    expect(nextMessages.take(messages.length), messages);
+    expect(next['tools'], wire['tools']);
     expect(
       providers.resolveAgent('owner').toJson()['promptProfiles'],
       isNotNull,

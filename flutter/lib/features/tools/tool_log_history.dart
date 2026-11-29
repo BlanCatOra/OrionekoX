@@ -184,7 +184,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
 
   bool _ownsSources(OxToolCallTrace trace) {
     final runtime = widget.runtime;
-    return trace.toolName == 'memory_search' &&
+    return (trace.toolName == 'memory_search' || trace.toolName == 'memory_add') &&
         trace.resolvedOutcome == OxToolCallOutcome.success &&
         trace.mcpLabel.isEmpty &&
         trace.memorySources?.agent == widget.agentId &&
@@ -198,6 +198,8 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     final runtime = widget.runtime;
     final providers = widget.providers;
     final sources = opened.memorySources!;
+    final write = opened.toolName == 'memory_add';
+    final unverified = write ? '保存时版本无法核对' : '调用时版本无法核对';
     final revision = runtime.sessionSelectionRevision;
     bool current() {
       if (!mounted ||
@@ -250,14 +252,14 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
           ? body.trim().characters.take(48).join()
           : record == null
           ? '这条记忆已不在原层级'
-          : '调用时版本无法核对';
+          : unverified;
       final detail = source == null
           ? '调用时版本未记录'
           : version != null && record!.layer.key != ref.layer
           ? '第 ${source.version} 版 · 已移至 ${record.layer.key}'
           : version != null && version.number == record?.version
           ? '第 ${source.version} 版 · 查看当前记忆'
-          : '第 ${source.version} 版 · 调用时版本';
+          : '第 ${source.version} 版 · ${write ? '保存时版本' : '调用时版本'}';
       return OxListTile(
         title: title,
         subtitle: '${ref.layer} · $detail',
@@ -268,7 +270,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
 
     final ref = await OxSheet.show<OxMemoryToolRef>(
       context,
-      title: '记忆来源',
+      title: write ? '记忆保存回执' : '记忆来源',
       child: ListenableBuilder(
         listenable: Listenable.merge([runtime, providers]),
         builder: (context, _) {
@@ -303,7 +305,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     if (source != null) {
       if (version == null) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('调用时版本无法核对')));
+            .showSnackBar(SnackBar(content: Text(unverified)));
         return;
       }
       if (version.number != record.version || record.layer != source.layer) {
@@ -314,6 +316,7 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
           runtime: runtime,
           active: current,
           toolSource: source,
+          savedByTool: write,
         );
         return;
       }

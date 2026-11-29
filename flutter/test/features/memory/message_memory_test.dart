@@ -280,7 +280,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(shared(), isEmpty);
     expect(find.text('阅读来源消息'), findsNothing);
-    expect(find.text('当前原文无法与校订时核对，记忆暂不参与召回。'), findsOneWidget);
+    expect(find.text('当前关联消息无法核对，记忆暂不参与召回。'), findsOneWidget);
     expect(find.text('图册改放在阅览室。'), findsNothing);
 
     chat.editMessage('turn', source);

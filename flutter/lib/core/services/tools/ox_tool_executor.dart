@@ -12,6 +12,14 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 /// 发起工具调用的会话归属，由应用提供。
 typedef OxToolContext = ({String agentId, String sessionId});
 
+/// API 对话提供的消息校验值、服务商调用标识和此前写入回执。
+typedef OxChatToolInvocation = ({
+  String turnId,
+  String sourceMessageDigest,
+  String? replayId,
+  Iterable<OxMemoryToolSources> previousWrites,
+});
+
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
     {OxOperitLinuxTrial? linuxRun, void Function()? checkCurrent});
 
@@ -20,6 +28,7 @@ typedef OxCancellableLocalToolHandler = Future<OxLocalToolOutput> Function(
   OxToolContext? context,
   OxToolCancellation? cancellation,
   void Function() checkCurrent,
+  OxChatToolInvocation? invocation,
 );
 
 class OxToolCancellation {
@@ -161,7 +170,7 @@ class OxToolExecutor {
     String toolName,
     Future<OxLocalToolOutput> Function(Map<String, dynamic>, OxToolContext?) handler,
   ) {
-    _handlers[toolName] = (args, context, _, _) => handler(args, context);
+    _handlers[toolName] = (args, context, _, _, _) => handler(args, context);
   }
 
   void registerCancellableLocalHandler(
@@ -190,6 +199,7 @@ class OxToolExecutor {
     Map<String, dynamic> arguments = const <String, dynamic>{},
     bool confirmed = false,
     OxToolContext? context,
+    OxChatToolInvocation? chatInvocation,
     OxOperitLinuxTrial? linuxOperitRun,
     OxToolRegistration? expectedRegistration,
     bool Function()? ownsCall,
@@ -274,7 +284,13 @@ class OxToolExecutor {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? linuxOperitRun ?? OxOperitLinuxTrial() : linuxOperitRun;
     final handler = spec.source == OxToolSource.operit
-        ? (Map<String, dynamic> args, OxToolContext? _, OxToolCancellation? _, void Function() _) async => (
+        ? (
+            Map<String, dynamic> args,
+            OxToolContext? _,
+            OxToolCancellation? _,
+            void Function() _,
+            OxChatToolInvocation? _,
+          ) async => (
             text: await _operit!(spec, args, linuxRun: linuxRun, checkCurrent: checkCurrent),
             memorySources: null,
             image: null,
@@ -283,7 +299,13 @@ class OxToolExecutor {
     if (handler != null && spec.source != OxToolSource.mcp) {
       lifecycle?.started();
       try {
-        final out = await handler(arguments, context, cancellation, checkCurrent);
+        final out = await handler(
+          arguments,
+          context,
+          cancellation,
+          checkCurrent,
+          chatInvocation,
+        );
         if (cancellation != null) checkCurrent();
         return OxToolExecutionResult(
           callId: callId,

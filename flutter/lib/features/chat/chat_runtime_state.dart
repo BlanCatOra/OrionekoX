@@ -295,8 +295,9 @@ enum OxToolCallOutcome {
 /// 这是可变的工作副本，不是不可变数据模型。
 // ignore: must_be_immutable
 class _ToolCallSlot {
-  /// 后端给出的稳定调用标识；首片携带，后续分片为空。
+  /// 配对调用和结果。服务商未给出标识时可使用本地生成值。
   String callId = '';
+  bool hasProviderCallId = false;
 
   /// 函数名；首片携带。
   String name = '';
@@ -336,11 +337,17 @@ class _MutableContentBlock {
 
 /// 单轮工具调用在 `reply.toolChain` 中的位置与调用快照。
 class _RoundToolCall {
-  _RoundToolCall({required this.traceIndex, required this.trace, required this.registration});
+  _RoundToolCall({
+    required this.traceIndex,
+    required this.trace,
+    required this.registration,
+    this.replayId,
+  });
 
   final int traceIndex;
   final OxToolCallTrace trace;
   final OxToolRegistration? registration;
+  final String? replayId;
   bool get declared => registration != null;
   bool lifecycleInitialized = false;
   OxOperitToolInvocation? lifecycle;
@@ -361,6 +368,7 @@ class _SseConversation {
     required this.inputSource,
     required this.pet,
     required this.currentInput,
+    required this.sourceMessageDigest,
     this.planClarification,
   });
 
@@ -374,6 +382,7 @@ class _SseConversation {
   final OxChatInputSource inputSource;
   final OxPetBinding? pet;
   final OxOperitInputText currentInput;
+  final String sourceMessageDigest;
   final ({OxChatPlanClarificationSubmission send, void Function() check})?
       planClarification;
   void Function()? checkInputAuthorization;
@@ -532,7 +541,9 @@ class OxToolCallTrace {
       id: json['id'] as String? ?? '',
       toolName: name,
       mcpLabel: json['mcpLabel'] is String ? json['mcpLabel'] as String : '',
-      memorySources: allowLocalSources && name == 'memory_search' && (json['mcpLabel'] == null || json['mcpLabel'] == '')
+      memorySources: allowLocalSources &&
+              (name == 'memory_search' || name == 'memory_add') &&
+              (json['mcpLabel'] == null || json['mcpLabel'] == '')
           ? OxMemoryToolSources.restore(json['localMemorySources'])
           : null,
       operitHooks: allowLocalSources
@@ -5565,6 +5576,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       _enrollDreamingTurn(originSession.agentId, userMsg);
       _appendUserMessage(list, userMsg);
     }
+    final sourceMessageDigest = !userMsg.inputSource.isBackground &&
+            !userMsg.fromTranscript &&
+            oxHasAuthoredPrompt(
+              trimmed,
+              hasAttachments: userMsg.attachments.isNotEmpty,
+              suppliedCaption: userMsg._suppliedAttachmentCaption,
+            )
+        ? OxMemoryRecord.digestSourceMessage(trimmed)
+        : '';
     final reply = OxChatMessage(
       id: workflow?.message ?? 'a_${now + 1}',
       isUser: false,
@@ -5663,6 +5683,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         turnPrompt: turnPrompt,
         inputSource: userMsg.inputSource,
         pet: pet,
+        sourceMessageDigest: sourceMessageDigest,
         planClarification: planClarification == null
             ? null
             : (
@@ -6303,12 +6324,17 @@ class OxChatRuntimeController extends ChangeNotifier {
           );
           return;
         }
+        final replayIds = {
+          for (final slot in _toolCallSlots.values)
+            if (slot.hasProviderCallId) slot.traceIndex: slot.callId,
+        };
         roundCalls = <_RoundToolCall>[
           for (var i = roundStartTraceIndex; i < reply.toolChain.length; i++)
             _RoundToolCall(
               traceIndex: i,
               trace: reply.toolChain[i],
               registration: offeredTools[reply.toolChain[i].toolName]?.registration,
+              replayId: replayIds[i],
             ),
         ];
         roundContentBlocks = _finalizeRoundContentBlocks(roundCalls);
@@ -6370,6 +6396,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           entry,
           context: toolContext,
           reply: reply,
+          sourceMessageDigest: conversation.sourceMessageDigest,
           ownsExecution: ownsExecution,
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
@@ -6412,11 +6439,15 @@ class OxChatRuntimeController extends ChangeNotifier {
         _updateToolTraceOutcome(reply, entry.traceIndex, result,
             durationMs: result.denied ? null : timer.elapsedMilliseconds);
         if (result.memorySources case final sources?) {
-          conversation.memoryToolResults.add((
-            sources: sources,
-            registration: entry.registration!,
-            confirmed: confirmed,
-          ));
+          if (result.toolName == 'memory_add') {
+            _persistSafely();
+          } else {
+            conversation.memoryToolResults.add((
+              sources: sources,
+              registration: entry.registration!,
+              confirmed: confirmed,
+            ));
+          }
         }
         entry.lifecycle?.finish(
           success: result.ok,
@@ -6710,7 +6741,10 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
     }
 
-    if (delta.id.isNotEmpty) slot.callId = delta.id;
+    if (delta.id.isNotEmpty) {
+      slot.callId = delta.id;
+      slot.hasProviderCallId = true;
+    }
     if (delta.name.isNotEmpty) slot.name = delta.name;
     final mcpLabel = offeredTools[slot.name]?.mcpLabel ?? '';
 
@@ -6934,8 +6968,9 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 携带工具在注册表中的完整参数 Schema（含 `properties` 与 `required`）；
   /// 没有可用工具时返回空列表，调用方据此不发 `tools` 字段。
   List<Map<String, dynamic>> _toolDeclarations(Iterable<OxToolSpec> tools) {
+    final ordered = tools.toList()..sort((a, b) => a.name.compareTo(b.name));
     return <Map<String, dynamic>>[
-      for (final t in tools)
+      for (final t in ordered)
         <String, dynamic>{
           'type': 'function',
           'function': <String, dynamic>{
@@ -6952,6 +6987,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _RoundToolCall entry, {
     required OxToolContext context,
     required OxChatMessage reply,
+    required String sourceMessageDigest,
     required bool Function() ownsExecution,
     bool confirmed = false,
     required bool workflow,
@@ -7074,6 +7110,21 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (displayCancellation != null) {
       _activePhoneDisplayCall = (reply: reply, cancellation: displayCancellation);
     }
+    final replayId = entry.replayId;
+    final memoryWrite =
+        spec.source == OxToolSource.builtin && spec.name == 'memory_add';
+    final previousWrites = <OxMemoryToolSources>[
+      if (memoryWrite && replayId != null)
+        for (final message in messagesOf(context.sessionId))
+          if (!message.isUser && message.turnId == reply.turnId)
+            for (final step in message.toolChain)
+              if (step.memorySources case final sources?
+                  when step.callId == replayId &&
+                      step.toolName == 'memory_add' &&
+                      step.mcpLabel.isEmpty &&
+                      step.resolvedOutcome == OxToolCallOutcome.success)
+                sources,
+    ];
     try {
       return await providers.toolExecutor.execute(
         callId: trace.callId,
@@ -7081,6 +7132,14 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
+        chatInvocation: memoryWrite
+            ? (
+                turnId: reply.turnId,
+                sourceMessageDigest: sourceMessageDigest,
+                replayId: replayId,
+                previousWrites: previousWrites,
+              )
+            : null,
         linuxOperitRun: linuxRun,
         expectedRegistration: entry.registration,
         ownsCall: ownsExecution,

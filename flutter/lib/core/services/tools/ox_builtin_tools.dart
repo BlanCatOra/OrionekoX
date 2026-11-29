@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/home_apps/ox_home_apps_store.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_reader.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
@@ -343,7 +345,13 @@ abstract final class OxBuiltinTools {
       );
     });
 
-    executor.registerContextHandler('memory_add', (args, context) async {
+    executor.registerCancellableLocalHandler('memory_add', (
+      args,
+      context,
+      _,
+      checkCurrent,
+      invocation,
+    ) async {
       final content = (args['content']?.toString() ?? '').trim();
       if (content.isEmpty) {
         throw ArgumentError('记忆内容不能为空。');
@@ -357,24 +365,91 @@ abstract final class OxBuiltinTools {
       final section = OxMemorySection.read(args['section']);
       final agentId = context?.agentId ?? activeAgentId();
       if (agentId.isEmpty) throw StateError('缺少记忆库的 Agent 归属');
+
+      final sessionId = context?.sessionId ?? '';
+      final turnId = invocation?.turnId ?? '';
+      final replayId = invocation?.replayId;
       final now = DateTime.now();
-      final id = 'mem_${now.microsecondsSinceEpoch}';
+      final replayable =
+          sessionId.isNotEmpty && turnId.isNotEmpty && replayId != null;
+      final identity = jsonEncode([agentId, sessionId, turnId, replayId]);
+      final id = replayable
+          ? 'mem_tool_${OxCoreMemorySource.fingerprint(identity)}'
+          : 'mem_${now.microsecondsSinceEpoch}';
+
+      OxLocalToolOutput receipt(
+        OxCoreMemorySource source, {
+        bool replay = false,
+        bool removed = false,
+      }) => (
+        text:
+            '${replay ? '此调用已保存记忆' : '已写入记忆'} $id'
+            '（${source.layer.key} · 第 ${source.version} 版）'
+            '${removed ? '。这条记忆已删除。' : ''}',
+        memorySources: OxMemoryToolSources.versioned(agentId, [source]),
+        image: null,
+      );
+
+      if (replayable) {
+        final matching = memoryStore
+            .readCurrentRecords(agentId)
+            .where((record) => record.id == id)
+            .toList();
+        final prior = invocation!.previousWrites
+            .where((sources) => sources.agent == agentId)
+            .map((sources) =>
+                sources.versionOf((id: id, layer: 'L2')) ??
+                sources.versionOf((id: id, layer: 'L3')))
+            .nonNulls
+            .firstOrNull;
+        if (prior != null) {
+          checkCurrent();
+          return receipt(prior, replay: true, removed: matching.isEmpty);
+        }
+        if (matching.isNotEmpty) {
+          final previous = matching.singleOrNull;
+          if (previous == null || !previous.isLongTerm) {
+            throw const OxToolExecutionError('无法核对同一调用的既有记忆。');
+          }
+          checkCurrent();
+          return receipt(
+            OxCoreMemorySource.captureVersion(
+              id,
+              previous.layerChanges.firstOrNull?.from ?? previous.layer,
+              previous.history.firstOrNull ?? previous.currentVersion,
+            ),
+            replay: true,
+          );
+        }
+      }
+
       final stamp =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
           '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      final result = memoryStore.saveNote(
-        OxMemoryRecord(
-          id: id,
-          layer: layer,
-          content: content,
-          agentId: agentId,
-          sourceSession: context?.sessionId ?? '',
-          updatedAt: stamp,
-          section: section,
-        ),
+      final sourceDigest = invocation?.sourceMessageDigest ?? '';
+      final hasSource = sourceDigest.isNotEmpty;
+      final record = OxMemoryRecord(
+        id: id,
+        layer: layer,
+        content: content,
+        agentId: agentId,
+        sourceSession: hasSource || invocation == null ? sessionId : '',
+        sourceTurnId: hasSource ? turnId : '',
+        sourceMessageDigest: sourceDigest,
+        updatedAt: stamp,
+        section: section,
       );
+      if (hasSource &&
+          !OxDreamingEvidence.recallCheck(
+            const [],
+            chatSource: readChatEvidence?.call(agentId),
+          )(record)) {
+        throw const OxToolExecutionError('关联消息无法核对，请重新发送后保存记忆。');
+      }
+      checkCurrent();
+      final result = memoryStore.saveNote(record, createOnly: true);
       (onMemoryMutated ?? onMutated)();
-      return '已写入记忆 $id（${result.saved.layer.key}）：$content';
+      return receipt(OxCoreMemorySource.capture(result.saved));
     });
 
     executor.registerHandler('desk_list', (_) async {
@@ -554,21 +629,24 @@ abstract final class OxBuiltinTools {
     });
   }
 
-  /// 生成实时注入模型上下文的 `OX.md` 能力说明文档。
+  /// 生成 `OX.md` 工具说明。资料预览可以附上当前工作区统计。
   ///
   /// 清晰告知模型当前运行在 OrionekoX 本地客户端内，以及当下已启用的真实工具清单。
   static String buildOxMdContext({
     required OxToolRegistry registry,
     Set<String> disabledTools = const <String>{},
-    int memoryCount = 0,
-    int deskAppCount = 0,
+    int? memoryCount,
+    int? deskAppCount,
     Iterable<OxToolSpec>? offeredTools,
   }) {
-    final enabled = offeredTools ?? registry.availableTo(disabledTools);
+    final enabled = (offeredTools ?? registry.availableTo(disabledTools)).toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
     if (enabled.isEmpty) return '';
     final counts = [
-      if (enabled.any((tool) => tool.name == 'memory_search')) '记忆库 $memoryCount 条',
-      if (enabled.any((tool) => tool.name == 'desk_list')) '应用桌面 $deskAppCount 张卡片',
+      if (memoryCount != null && enabled.any((tool) => tool.name == 'memory_search'))
+        '记忆库 $memoryCount 条',
+      if (deskAppCount != null && enabled.any((tool) => tool.name == 'desk_list'))
+        '应用桌面 $deskAppCount 张卡片',
     ];
     final buf = StringBuffer()
       ..writeln('# OX.md — OrionekoX 运行环境与可用工具')

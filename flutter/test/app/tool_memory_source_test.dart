@@ -8,12 +8,15 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_source_page.dart';
+import 'package:orionekox/features/tools/tool_execution_chain_page.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 class _HttpBinding extends AutomatedTestWidgetsFlutterBinding {
@@ -85,6 +88,94 @@ void main() {
       expect(trace.outputSummary, spoof);
       expect(trace.memorySources, isNull);
     }
+  });
+
+  testWidgets('写入回执按保存版本显示正文和关联消息', (tester) async {
+    final providers = OxAppProviders();
+    final runtime = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+      seedCardGreeting: false,
+    );
+    addTearDown(() {
+      runtime.dispose();
+      providers.dispose();
+    });
+    final owner = runtime.activeSession.agentId;
+    final session = runtime.activeSessionId;
+    const prompt = '请整理第一批地图的位置。';
+    const noteBody = '第一批地图存于目录柜。';
+    const currentBody = '第一批地图改放资料柜。';
+    const promptId = 'message-question';
+    const replyId = 'message-answer';
+    runtime.messages.add(
+      OxChatMessage(id: promptId, isUser: true, text: prompt),
+    );
+    final note = providers.memoryStore
+        .saveNote(
+          OxMemoryRecord(
+            id: 'catalogue',
+            layer: OxMemoryLayer.l2,
+            agentId: owner,
+            content: noteBody,
+            sourceSession: session,
+            sourceTurnId: promptId,
+            sourceMessageDigest: OxMemoryRecord.digestSourceMessage(prompt),
+          ),
+        )
+        .saved;
+    runtime.messages.add(
+      OxChatMessage(
+        id: replyId,
+        turnId: promptId,
+        isUser: false,
+        text: '已经登记。',
+        toolChain: [
+          OxToolCallTrace(
+            id: 'step',
+            toolName: 'memory_add',
+            callId: 'register',
+            argsSummary: '',
+            outputSummary: '已写入记忆',
+            durationMs: 1,
+            success: true,
+            memorySources: OxMemoryToolSources.versioned(owner, [
+              OxCoreMemorySource.capture(note),
+            ]),
+          ),
+        ],
+      ),
+    );
+    providers.memoryStore.saveNote(
+      note.copyWith(layer: OxMemoryLayer.l3, content: currentBody),
+      replacing: note,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MessageToolLogsPage(
+          providers: providers,
+          runtime: runtime,
+          agentId: owner,
+          sessionId: session,
+          messageId: replyId,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('记忆保存回执'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(noteBody));
+    await tester.pumpAndSettle();
+
+    expect(find.text('保存时的记忆正文'), findsOneWidget);
+    expect(find.text('L2 · 第 1 版'), findsOneWidget);
+    expect(find.text(noteBody), findsOneWidget);
+    expect(find.text(currentBody), findsNothing);
+    expect(find.text('阅读来源消息'), findsOneWidget);
+    runtime.editMessage(promptId, '请先核对新的地图目录。');
+    await tester.pumpAndSettle();
+    expect(find.text('阅读来源消息'), findsNothing);
+    expect(find.text(noteBody), findsOneWidget);
   });
 
   testWidgets('从本轮记忆检索核对迁移前的原文，返回调用和草稿', (tester) async {

@@ -50,10 +50,15 @@ class MemoryDiffPage extends StatefulWidget {
     bool Function()? active,
     OxDreamingChatSource? Function()? chatSource,
     OxCoreMemorySource? toolSource,
+    bool savedByTool = false,
   }) async {
     await OxSheet.show<void>(
       context,
-      title: toolSource == null ? '记忆版本' : '调用时原文',
+      title: toolSource == null
+          ? '记忆版本'
+          : savedByTool
+          ? '保存时的记忆正文'
+          : '调用时原文',
       child: ListenableBuilder(
         listenable: Listenable.merge([providers, runtime]),
         builder: (sheet, _) {
@@ -77,7 +82,11 @@ class MemoryDiffPage extends StatefulWidget {
                 record.agentId,
                 store.readCurrentRecords(record.agentId),
               );
-              if (verified == null) return const Text('调用时版本无法核对。');
+              if (verified == null) {
+                return Text(
+                  savedByTool ? '保存时版本无法核对。' : '调用时版本无法核对。',
+                );
+              }
               current = verified.record;
               toolVersion = verified.version;
             } else {
@@ -102,6 +111,7 @@ class MemoryDiffPage extends StatefulWidget {
             record: current,
             toolSource: toolSource,
             toolVersion: toolVersion,
+            savedByTool: savedByTool,
             libraryScoped: scoped,
             dreamingUpdate: update,
             active: active,
@@ -215,6 +225,7 @@ class _MemoryVersions extends StatefulWidget {
     this.chatSource,
     this.toolSource,
     this.toolVersion,
+    this.savedByTool = false,
   }) : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
   final OxAppProviders providers;
@@ -228,6 +239,7 @@ class _MemoryVersions extends StatefulWidget {
   final OxDreamingChatSource? Function()? chatSource;
   final OxCoreMemorySource? toolSource;
   final OxMemoryVersion? toolVersion;
+  final bool savedByTool;
 
   @override
   State<_MemoryVersions> createState() => _MemoryVersionsState();
@@ -415,7 +427,10 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
             style: t.typography.cardTitle,
           ),
           SizedBox(height: t.spacing.sm),
-          _VersionText(text: version.content, label: '查找调用时原文'),
+          _VersionText(
+            text: version.content,
+            label: widget.savedByTool ? '查找保存时的记忆正文' : '查找调用时原文',
+          ),
           if (version.dreaming != null)
             MemoryDreamingSourceReview(
               providers: widget.providers,

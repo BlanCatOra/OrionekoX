@@ -1280,7 +1280,9 @@ class _ToolLogCard extends StatelessWidget {
           ],
           if (onSources != null)
             OxButton(
-              label: '记忆来源 · ${log.memorySources!.records.length}',
+              label: log.toolName == 'memory_add'
+                  ? '记忆保存回执'
+                  : '记忆来源 · ${log.memorySources!.records.length}',
               icon: Icons.menu_book_outlined,
               size: OxButtonSize.compact,
               tone: OxButtonTone.secondary,

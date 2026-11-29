@@ -330,13 +330,13 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         : _original(store!, record);
     final linked = record == null ? null : _linkedMessage(record, original);
     final sourceDigest = record?.sourceMessageDigest ?? '';
-    final fromCorrection = sourceDigest.isNotEmpty;
+    final hasMessageSource = sourceDigest.isNotEmpty;
     final chat = matchesMemoryMessageSource(linked, sourceDigest) ? linked : null;
     final needsCorrection =
         record != null &&
         record.isLongTerm &&
         !record.sourceDeleted &&
-        fromCorrection &&
+        hasMessageSource &&
         chat == null;
     final replacement = needsCorrection ? _completeMessage(linked) : null;
     final canLocate =
@@ -360,7 +360,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
         : original?.content;
     final excerpt =
-        (identical(original, record) || fromCorrection) &&
+        (identical(original, record) || hasMessageSource) &&
             sourceBody == record?.content
         ? null
         : sourceBody;
@@ -548,7 +548,11 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    chat == null && excerpt != null ? '来源记忆摘录' : '对话来源',
+                    chat == null && excerpt != null
+                        ? '来源记忆摘录'
+                        : hasMessageSource
+                        ? '关联消息'
+                        : '对话来源',
                     style: t.typography.cardTitle,
                   ),
                   SizedBox(height: sp.xs),
@@ -577,8 +581,8 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                     Text(
                       record.sourceDeleted
                           ? memorySourceDeletedLabel
-                          : fromCorrection && widget.runtime != null
-                          ? '当前原文无法与校订时核对，记忆暂不参与召回。'
+                          : hasMessageSource && widget.runtime != null
+                          ? '当前关联消息无法核对，记忆暂不参与召回。'
                           : record.sourceTurnId.isNotEmpty || original != null
                           ? '关联消息当前不可用。'
                           : '这条记忆没有关联到具体消息。',
