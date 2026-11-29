@@ -250,7 +250,7 @@ Host 默认在本机 `127.0.0.1:8765` 等待连接。配对手机时，按下方
 
 ### 使用源码启动
 
-在装有 CLI 的电脑上，从 OrionekoX 源码目录运行以下命令。将路径换成需要开放给该 Agent 的工作区。
+在装有 CLI 的 Linux 或 macOS 电脑上，从 OrionekoX 源码目录运行以下命令。将路径换成需要开放给该 Agent 的工作区。
 
 ```bash
 python3 tools/ox-harness-bridge.py \
@@ -258,7 +258,18 @@ python3 tools/ox-harness-bridge.py \
   --allow-root "$HOME/agent-workspace"
 ```
 
-桥接默认监听 `127.0.0.1:8765`。使用同样的运行用户读取桥接令牌。
+在 Windows 11 上安装 Python 3，将所选 CLI 的原生 `.exe` 所在目录加入 `PATH`。在 PowerShell 中使用 `Get-Command codex.exe` 检查 Codex 的位置。Host 的 CLI 清单读取 `PATH` 中的 `.exe`。
+
+从 OrionekoX 源码目录运行以下 PowerShell 命令。将 `$workspace` 换成需要开放给该 Agent 的工作区。后文的 `python3 tools/ox-harness-bridge.py` 在 PowerShell 中使用 `py -3 -X utf8 tools/ox-harness-bridge.py`，其余参数照用。
+
+```powershell
+$workspace = Join-Path $env:USERPROFILE 'agent workspace'
+py -3 -X utf8 tools/ox-harness-bridge.py --workdir "$workspace" --allow-root "$workspace"
+```
+
+桥接默认监听 `127.0.0.1:8765`。在启动 Host 的终端按 `Ctrl+C` 停止。Windows 上，Host 停止时会结束由它启动的 CLI 及其进程树。重新启动时沿用原 `--state-dir` 和 `--token-file`，即可读取已有 Host 会话。
+
+使用同样的运行用户读取桥接令牌。
 
 ```bash
 python3 tools/ox-harness-bridge.py --print-token
@@ -281,7 +292,7 @@ python3 tools/ox-harness-bridge.py --connection-code https://host.example.com
 
 复制输出，在「Harness 连接配置 → 远端主机」点「粘贴连接码」，核对地址后测试并保存。连接码含桥接令牌，请像令牌一样保管。如果桥接使用了自定义令牌文件，生成连接码时也使用同一个 `--token-file`。
 
-「测试连接」检查当前地址和所选 CLI 的启动状态。超时、退出码或终止信号会显示在连接结果中。更换地址后可以测试另一台主机，切回原地址可查看各自的结果。Linux 和 macOS 主机还会通过 `codex login status` 或 `claude auth status --json` 查询本机认证方式。账号未登录时，页面会显示登录命令。API key、访问令牌和外部认证分别标注。其他 CLI、旧版 Host 或无法确认的结果显示「主机 CLI 登录状态未知」。「读取已安装 CLI」只列出命令。
+「测试连接」检查当前地址和所选 CLI 的启动状态。超时、退出码或终止信号会显示在连接结果中。更换地址后可以测试另一台主机，切回原地址可查看各自的结果。Host 通过 `codex login status` 或 `claude auth status --json` 查询本机认证方式。账号未登录时，页面会显示登录命令。API key、访问令牌和外部认证分别标注。其他 CLI、旧版 Host 或无法确认的结果显示「主机 CLI 登录状态未知」。「读取已安装 CLI」只列出命令。
 
 在「设备 → 远程会话」可查看这台设备发起的远端对话。点选会话会打开对应的回复。每轮保留当时使用的主机和 CLI，更换 Agent 的主机后仍可查看先前记录。
 

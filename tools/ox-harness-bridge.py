@@ -286,9 +286,12 @@ def parse_memory_context(value) -> list[dict]:
 
 
 def replace_sibling(source: Path, target: Path) -> None:
-    """Commit an atomic rename via renameat, available to Android app processes."""
+    """Commit a sibling rename. Android app processes use renameat."""
     if source.parent != target.parent:
         raise ValueError("atomic commit requires sibling paths")
+    if os.name == "nt":
+        os.replace(source, target)
+        return
     parent_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.replace(source.name, target.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
@@ -305,7 +308,7 @@ class Registry:
 
     def load(self) -> None:
         try:
-            raw = json.loads(self.path.read_text())
+            raw = json.loads(self.path.read_text(encoding="utf-8" if os.name == "nt" else None))
             for obj in raw.get("sessions", []):
                 try:
                     s = Session.from_json(obj)
@@ -330,7 +333,7 @@ class Registry:
         fd, name = tempfile.mkstemp(prefix=".sessions-", dir=self.path.parent)
         tmp = Path(name)
         try:
-            with os.fdopen(fd, "w") as fh:
+            with os.fdopen(fd, "w", encoding="utf-8" if os.name == "nt" else None) as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -553,7 +556,7 @@ def system_file_args(system, flag):
 
 
 def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
-    claude = shutil.which("claude")
+    claude = find_cli("claude")
     if not claude:
         yield {"type": "error", "message": "claude CLI not found on bridge host"}
         return
@@ -818,7 +821,7 @@ def parse_claude_event(obj: dict, state: dict):
 
 
 def claude_compact(sess: Session, timeout: int) -> dict:
-    claude = shutil.which("claude")
+    claude = find_cli("claude")
     if not claude:
         return {"ok": False, "harness": "claude", "error": "claude CLI not found"}
     if not sess.native:
@@ -860,7 +863,7 @@ def claude_compact(sess: Session, timeout: int) -> dict:
 
 
 def commandcode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
-    binary = shutil.which("commandcode")
+    binary = find_cli("commandcode")
     if not binary:
         yield {"type": "error", "message": "commandcode CLI not found on bridge host"}
         return
@@ -961,7 +964,7 @@ def parse_commandcode_event(obj: dict, state: dict):
 
 
 def commandcode_compact(sess: Session, timeout: int) -> dict:
-    binary = shutil.which("commandcode")
+    binary = find_cli("commandcode")
     if not binary:
         return {"ok": False, "harness": "commandcode",
                 "error": "commandcode CLI not found"}
@@ -1052,7 +1055,7 @@ def commandcode_compact(sess: Session, timeout: int) -> dict:
 
 
 def opencode_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
-    binary = shutil.which("opencode")
+    binary = find_cli("opencode")
     if not binary:
         yield {"type": "error", "message": "opencode CLI not found on bridge host"}
         return
@@ -1156,7 +1159,7 @@ class OpencodeServer:
             if entry:
                 self._stop(entry[0])
                 self.servers.pop(cwd, None)
-            binary = shutil.which("opencode")
+            binary = find_cli("opencode")
             if not binary:
                 return None
             sock = socket.socket()
@@ -1328,7 +1331,7 @@ def opencode_compact(sess: Session, timeout: int) -> dict:
 
 
 def openclaw_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int):
-    binary = shutil.which("openclaw")
+    binary = find_cli("openclaw")
     if not binary:
         yield {"type": "error", "message": "openclaw CLI not found on bridge host"}
         return
@@ -1409,7 +1412,7 @@ def openclaw_turn(sess: Session, prompt: str, attachments: list[dict], timeout: 
 
 
 def openclaw_compact(sess: Session, timeout: int) -> dict:
-    binary = shutil.which("openclaw")
+    binary = find_cli("openclaw")
     if not binary:
         return {"ok": False, "harness": "openclaw",
                 "error": "openclaw CLI not found"}
@@ -1453,6 +1456,157 @@ def strip_ansi(text: str) -> str:
 _current_host = ContextVar("ox_host", default=None)
 
 
+def find_cli(command, *, mode=None):
+    if os.name != "nt":
+        return shutil.which(command) if mode is None else shutil.which(command, mode=mode)
+    directory, name = os.path.split(command)
+    extension = os.path.splitext(name)[1].lower()
+    # Batch launchers interpret prompt arguments as cmd.exe syntax.
+    if extension not in ("", ".exe"):
+        return None
+    name = name if extension else name + ".exe"
+    for folder in [directory] if directory else os.get_exec_path():
+        if folder:
+            path = os.path.abspath(os.path.join(folder.strip('"'), name))
+            if os.path.isfile(path) and os.access(path, os.X_OK if mode is None else mode):
+                return path
+    return None
+
+
+if os.name == "nt":
+    import _winapi
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class JobBasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+            ("flags", wintypes.DWORD), ("working_set_min", ctypes.c_size_t),
+            ("working_set_max", ctypes.c_size_t), ("active_processes", wintypes.DWORD),
+            ("affinity", ctypes.c_size_t), ("priority_class", wintypes.DWORD),
+            ("scheduling_class", wintypes.DWORD),
+        ]
+
+    class JobExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ("basic", JobBasicLimits), ("io_counters", ctypes.c_uint64 * 6),
+            ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+            ("peak_process_memory", ctypes.c_size_t), ("peak_job_memory", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                 wintypes.LPVOID, wintypes.DWORD]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.SetNamedPipeHandleState.argtypes = [wintypes.HANDLE, wintypes.LPDWORD,
+                                                 wintypes.LPDWORD, wintypes.LPDWORD]
+    kernel32.SetNamedPipeHandleState.restype = wintypes.BOOL
+
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_SET_QUOTA = 0x0100
+    PIPE_NOWAIT = 0x00000001
+    ERROR_NO_DATA = 232
+    ERROR_PIPE_NOT_CONNECTED = 233
+
+    class WindowsCliJob:
+        def __init__(self):
+            self.handle = kernel32.CreateJobObjectW(None, None)
+            if not self.handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            limits = JobExtendedLimits()
+            limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not kernel32.SetInformationJobObject(self.handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                                                    ctypes.byref(limits), ctypes.sizeof(limits)):
+                error = ctypes.WinError(ctypes.get_last_error())
+                self.close()
+                raise error
+
+        def assign(self, pid):
+            process = _winapi.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
+            try:
+                if not kernel32.AssignProcessToJobObject(self.handle, process):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            finally:
+                _winapi.CloseHandle(process)
+
+        def close(self):
+            if self.handle:
+                _winapi.CloseHandle(self.handle)
+                self.handle = None
+
+    # The launcher waits before creating the CLI so every CLI descendant inherits the job.
+    WINDOWS_CLI_LAUNCHER = """
+import ctypes
+import msvcrt
+import os
+import subprocess
+import sys
+
+with os.fdopen(msvcrt.open_osfhandle(int(sys.argv[1]), os.O_RDONLY), 'rb') as gate:
+    if gate.read(1) != b'\\x01':
+        sys.exit(126)
+try:
+    code = subprocess.call(sys.argv[2:])
+except OSError as exc:
+    print(exc, file=sys.stderr)
+    code = 126
+sys.exit(ctypes.c_int32(code).value)
+"""
+
+    def windows_cli_popen(args, **options):
+        if not os.path.isabs(args[0]) or not args[0].lower().endswith(".exe"):
+            raise OSError("Windows Host requires an absolute path to a CLI .exe")
+        job = WindowsCliJob()
+        process = None
+        try:
+            gate_read, gate_write = os.pipe()
+            with ExitStack() as gates:
+                gates.callback(os.close, gate_read)
+                gates.callback(os.close, gate_write)
+                os.set_inheritable(gate_read, True)
+                gate_handle = msvcrt.get_osfhandle(gate_read)
+                startup = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [gate_handle]})
+                options.pop("start_new_session", None)
+                command = [sys.executable, "-I", "-S", "-c", WINDOWS_CLI_LAUNCHER, str(gate_handle), *args]
+                process = subprocess.Popen(command, startupinfo=startup, close_fds=True,
+                                           creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, **options)
+                job.assign(process.pid)
+                os.write(gate_write, b"\x01")
+        except BaseException:
+            job.close()
+            if process is not None:
+                process.kill()
+                with process:
+                    process.wait()
+            raise
+        process.ox_job = job
+        return process
+
+    def set_windows_pipe_nonblocking(pipe):
+        mode = wintypes.DWORD(PIPE_NOWAIT)
+        if not kernel32.SetNamedPipeHandleState(msvcrt.get_osfhandle(pipe.fileno()),
+                                                ctypes.byref(mode), None, None):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def read_windows_pipe(pipe):
+        try:
+            chunk, _ = _winapi.ReadFile(msvcrt.get_osfhandle(pipe.fileno()), 65536)
+            return chunk
+        except OSError as exc:
+            if exc.winerror == ERROR_NO_DATA:
+                return None
+            if isinstance(exc, BrokenPipeError) or exc.winerror == ERROR_PIPE_NOT_CONNECTED:
+                return b""
+            raise
+
+
 class HostChildren:
     def __init__(self):
         self.lock = threading.Lock()
@@ -1463,8 +1617,11 @@ class HostChildren:
         with self.lock:
             if self.stopping:
                 raise OSError("Host is stopping")
-            options["start_new_session"] = True
-            proc = subprocess.Popen(args, **options)
+            if os.name == "nt":
+                proc = windows_cli_popen(args, **options)
+            else:
+                options["start_new_session"] = True
+                proc = subprocess.Popen(args, **options)
             proc.ox_owner = self
             self.processes.add(proc)
             return proc
@@ -1484,18 +1641,24 @@ class HostChildren:
         except ProcessLookupError:
             return False
 
+    def terminate(self, proc, *, force=False):
+        if os.name == "nt":
+            proc.ox_job.close()
+        else:
+            self.signal_group(proc, signal.SIGKILL if force else signal.SIGTERM)
+
     def finish(self, proc):
         with self.lock:
             if proc not in self.processes:
                 return
-            self.signal_group(proc, signal.SIGTERM)
+            self.terminate(proc)
         try:
             proc.wait(timeout=.35)
         except subprocess.TimeoutExpired:
             pass
         with self.lock:
             if proc in self.processes:
-                self.signal_group(proc, signal.SIGKILL)
+                self.terminate(proc, force=True)
                 self.processes.remove(proc)
         proc.wait()
 
@@ -1504,10 +1667,10 @@ class HostChildren:
             self.stopping = True
             children = list(self.processes)
             for proc in children:
-                self.signal_group(proc, signal.SIGTERM)
+                self.terminate(proc)
         # All groups share a grace period, including descendants of a finished CLI.
         deadline = time.monotonic() + .35
-        while time.monotonic() < deadline:
+        while os.name == "posix" and time.monotonic() < deadline:
             with self.lock:
                 for proc in self.processes:
                     proc.poll()
@@ -1516,7 +1679,7 @@ class HostChildren:
             time.sleep(.02)
         with self.lock:
             for proc in self.processes:
-                self.signal_group(proc, signal.SIGKILL)
+                self.terminate(proc, force=True)
             self.processes.clear()
         deadline = time.monotonic() + .5
         for proc in children:
@@ -1528,14 +1691,15 @@ class HostChildren:
 
 def cli_popen(args, **options):
     host = _current_host.get()
-    if host is None or os.name != "posix":
-        return subprocess.Popen(args, **options)
-    return host.children.spawn(args, **options)
+    if host is not None:
+        return host.children.spawn(args, **options)
+    if os.name == "nt":
+        return windows_cli_popen(args, **options)
+    return subprocess.Popen(args, **options)
 
 
 def cli_run(args, *, input=None, capture_output=False, timeout=None, check=False, **options):
-    host = _current_host.get()
-    if host is None or os.name != "posix":
+    if _current_host.get() is None and os.name != "nt":
         return subprocess.run(args, input=input, capture_output=capture_output,
                               timeout=timeout, check=check, **options)
     if input is not None:
@@ -1550,21 +1714,60 @@ def cli_run(args, *, input=None, capture_output=False, timeout=None, check=False
                 result.check_returncode()
             return result
         finally:
-            host.children.finish(proc)
+            owned_cli_closed(proc)
 
 
 def owned_cli_closed(proc):
     owner = getattr(proc, "ox_owner", None)
-    if owner is None:
-        return False
-    owner.finish(proc)
-    return True
+    if owner is not None:
+        owner.finish(proc)
+        return True
+    job = getattr(proc, "ox_job", None)
+    if job is not None:
+        job.close()
+        proc.wait()
+        return True
+    return False
+
+
+def read_process_pipes(pipes, wait):
+    if not pipes:
+        time.sleep(wait)
+        return []
+    if os.name != "nt":
+        ready, _, _ = select.select(list(pipes), [], [], wait)
+        return [(pipe, os.read(pipe.fileno(), 65536)) for pipe in ready]
+    deadline = time.monotonic() + wait
+    while True:
+        chunks = [(pipe, chunk) for pipe in pipes if (chunk := read_windows_pipe(pipe)) is not None]
+        remaining = deadline - time.monotonic()
+        if chunks or remaining <= 0:
+            return chunks
+        time.sleep(min(remaining, .02))
+
+
+def write_process_pipe(pipe, payload, wait):
+    fd = pipe.fileno()
+    if os.name == "nt":
+        written, _ = _winapi.WriteFile(msvcrt.get_osfhandle(fd), payload[:65536])
+        if not written:
+            time.sleep(min(wait, .02))
+        return written
+    if select.select([], [fd], [], wait)[1]:
+        try:
+            return os.write(fd, payload)
+        except BlockingIOError:
+            pass
+    return 0
 
 
 def process_output(process, timeout, on_idle):
     deadline = time.monotonic() + timeout
     next_check = time.monotonic() + 0.5
     pipes = {process.stdout: True, process.stderr: False}
+    if os.name == "nt":
+        for pipe in pipes:
+            set_windows_pipe_nonblocking(pipe)
     while pipes or process.poll() is None:
         now = time.monotonic()
         if now >= deadline:
@@ -1575,9 +1778,7 @@ def process_output(process, timeout, on_idle):
         wait = min(deadline - now, 0.5 if pipes else 0.1)
         if on_idle:
             wait = min(wait, next_check - now)
-        ready, _, _ = select.select(list(pipes), [], [], wait)
-        for pipe in ready:
-            chunk = os.read(pipe.fileno(), 65536)
+        for pipe, chunk in read_process_pipes(pipes, wait):
             if chunk:
                 yield pipes[pipe], chunk
             else:
@@ -1599,8 +1800,9 @@ def close_cli_process(process):
             pass
         process.wait()
     finally:
-        process.stdout.close()
-        process.stderr.close()
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
 
 
 def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
@@ -1793,7 +1995,7 @@ class PiTurnEvents:
 
 
 def pi_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int, on_idle=None):
-    binary = shutil.which(sess.binary_override or "pi")
+    binary = find_cli(sess.binary_override or "pi")
     if not binary:
         yield {"type": "error", "message": "Pi CLI not found on bridge host"}
         return
@@ -1826,8 +2028,7 @@ def generic_cli_turn(sess: Session, prompt: str, attachments: list[dict],
         yield {"type": "error",
                "message": f"{harness} needs a binary path; set it in the agent config"}
         return
-    resolved = shutil.which(binary) if not os.path.isabs(binary) else (
-        binary if os.access(binary, os.X_OK) else None)
+    resolved = find_cli(binary)
     if not resolved:
         yield {"type": "error",
                "message": f"{harness} CLI not found on bridge host: {binary}"}
@@ -1970,7 +2171,15 @@ class StdioRpcConnection:
         )
         self.jsonrpc = jsonrpc
         self.on_idle = on_idle
-        os.set_blocking(self.proc.stdin.fileno(), False)
+        try:
+            if os.name == "nt":
+                set_windows_pipe_nonblocking(self.proc.stdin)
+                set_windows_pipe_nonblocking(self.proc.stdout)
+            else:
+                os.set_blocking(self.proc.stdin.fileno(), False)
+        except BaseException:
+            close_cli_process(self.proc)
+            raise
         self.buffer = bytearray()
         self.deadline = time.monotonic() + timeout
         self.request_id = 0
@@ -1982,15 +2191,17 @@ class StdioRpcConnection:
             (json.dumps(message, ensure_ascii=False) + "\n").encode()
         )
         deadline = self.deadline if deadline is None else deadline
-        fd = self.proc.stdin.fileno()
+        next_check = time.monotonic() + 0.5
         while payload:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
                 raise TimeoutError("Harness request write timed out")
-            try:
-                payload = payload[os.write(fd, payload):]
-            except BlockingIOError:
-                continue
+            if self.on_idle and now >= next_check:
+                self.on_idle()
+                next_check = now + 0.5
+            wait = min(remaining, next_check - now) if self.on_idle else remaining
+            payload = payload[write_process_pipe(self.proc.stdin, payload, wait):]
 
     def request(self, method, params):
         self.request_id += 1
@@ -2016,13 +2227,13 @@ class StdioRpcConnection:
             if len(self.buffer) > self.frame_limit:
                 raise RpcFrameLimit("Harness frame is too large")
             wait = min(remaining, 0.5) if self.on_idle else remaining
-            ready, _, _ = select.select([self.proc.stdout], [], [], wait)
-            if not ready:
+            chunks = read_process_pipes([self.proc.stdout], wait)
+            if not chunks:
                 if self.on_idle and deadline > time.monotonic():
                     self.on_idle()
                     continue
                 raise TimeoutError("Harness turn timed out")
-            chunk = os.read(self.proc.stdout.fileno(), 65536)
+            chunk = chunks[0][1]
             if not chunk:
                 raise EOFError("Harness process exited before the response")
             self.buffer.extend(chunk)
@@ -2055,21 +2266,8 @@ class StdioRpcConnection:
             self.proc.stdin.close()
         except BrokenPipeError:
             pass
-        try:
-            if owned_cli_closed(self.proc):
-                return
-            os.killpg(self.proc.pid, signal.SIGTERM)
-            self.proc.wait(timeout=1)
-        except ProcessLookupError:
-            self.proc.wait()
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            self.proc.wait()
         finally:
-            self.proc.stdout.close()
+            close_cli_process(self.proc)
 
 
 ACP_COMMANDS = {
@@ -2133,7 +2331,7 @@ class AcpConnection(StdioRpcConnection):
 
 def acp_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
              on_idle=None, approve=None):
-    binary = shutil.which(sess.harness)
+    binary = find_cli(sess.harness)
     if not binary:
         yield {"type": "error", "message": f"{sess.harness} is not installed on the host"}
         return
@@ -2473,7 +2671,7 @@ class CodexTurnUsage:
 
 def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int,
                on_idle=None, approve=None):
-    binary = shutil.which("codex")
+    binary = find_cli("codex")
     if not binary:
         yield {"type": "error", "message": "Codex CLI is not installed on the host"}
         return
@@ -2649,7 +2847,7 @@ def codex_turn(sess: Session, prompt: str, attachments: list[dict], timeout: int
 def codex_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "message": "请先完成一轮 Codex 对话"}
-    binary = shutil.which("codex")
+    binary = find_cli("codex")
     if not binary:
         return {"ok": False, "message": "Codex CLI is not installed on the host"}
     connection = None
@@ -2788,7 +2986,7 @@ def installed_backends() -> list[str]:
         if harness in ("fake", "generic"):
             continue
         binary = CLI_TEMPLATES.get(harness, {}).get("binary", harness)
-        path = shutil.which(binary)
+        path = find_cli(binary)
         if path and os.path.isfile(path):
             installed.append(harness)
     return installed
@@ -2962,7 +3160,7 @@ def backend_models(harness: str, cwd: str, timeout: int = 12) -> list[dict]:
     reader = MODEL_CATALOGS.get(harness)
     if reader is None:
         raise SessionOperationError(422, "unsupported_catalog", "CLI does not expose a model catalog")
-    binary = shutil.which(harness)
+    binary = find_cli(harness)
     if not binary:
         raise SessionOperationError(409, "missing_cli", "CLI is not installed")
     models = {}
@@ -2984,24 +3182,16 @@ CLI_STARTUP_TIMEOUT = 6
 def probe_cli_startup(harness, binary):
     flags = ["--no-auto-update", "--version"] if harness == "grok" else ["--version"]
     try:
-        if os.name == "posix":
-            proc = cli_popen([binary, *flags], stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            streams = [bytearray(), bytearray()]
-            try:
-                for stdout, chunk in process_output(proc, CLI_STARTUP_TIMEOUT, None):
-                    captured = streams[0 if stdout else 1]
-                    captured.extend(chunk[:4096 - len(captured)])
-                code = proc.wait()
-            finally:
-                close_cli_process(proc)
-        else:
-            with tempfile.TemporaryFile() as output:
-                result = cli_run([binary, *flags], stdin=subprocess.DEVNULL, stdout=output,
-                                        stderr=subprocess.STDOUT, timeout=CLI_STARTUP_TIMEOUT)
-                code = result.returncode
-                output.seek(0)
-                streams = [output.read(4096)]
+        proc = cli_popen([binary, *flags], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        streams = [bytearray(), bytearray()]
+        try:
+            for stdout, chunk in process_output(proc, CLI_STARTUP_TIMEOUT, None):
+                captured = streams[0 if stdout else 1]
+                captured.extend(chunk[:4096 - len(captured)])
+            code = proc.wait()
+        finally:
+            close_cli_process(proc)
     except (TimeoutError, subprocess.TimeoutExpired):
         return "", {"state": "failed", "reason": "timeout", "seconds": CLI_STARTUP_TIMEOUT}
     except PermissionError:
@@ -3067,7 +3257,7 @@ def cli_login_state(harness, code, output, diagnostics):
 
 def probe_cli_login(harness, binary):
     commands = {"codex": ["login", "status"], "claude": ["auth", "status", "--json"]}
-    if os.name != "posix" or harness not in commands:
+    if harness not in commands:
         return "unknown"
     env = {**os.environ, "NO_COLOR": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
     try:
@@ -3096,7 +3286,7 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         cap = dict(CAPABILITIES[harness])
         if harness == "opencode" and opencode_acp:
             cap.update(transport="acp", multimodal="path-handoff")
-        binary = None if harness == "fake" else shutil.which(harness)
+        binary = None if harness == "fake" else find_cli(harness)
         found = enable_fake if harness == "fake" else binary is not None
         version = ""
         startup = {"state": "found" if found else "missing"}
@@ -3105,7 +3295,7 @@ def harness_status(enable_fake: bool, selected: str | None = None, *, opencode_a
         elif selected and probe_startup and harness != "fake":
             if binary:
                 version, startup = probe_cli_startup(harness, binary)
-            elif shutil.which(harness, mode=os.F_OK):
+            elif find_cli(harness, mode=os.F_OK):
                 startup = {"state": "failed", "reason": "not_executable"}
         cap.update({
             "found": found,
@@ -5641,7 +5831,7 @@ class Bridge:
         state = "unsupported"
         binary = None
         if backend in ACP_COMMANDS or backend == "codex" or backend in NATIVE_READ_ONLY:
-            binary = shutil.which(backend)
+            binary = find_cli(backend)
             state = "not_installed"
         if not binary:
             if action == "capabilities":

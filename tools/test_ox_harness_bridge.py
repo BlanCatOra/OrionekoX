@@ -5718,7 +5718,7 @@ if name != "agy":
             self.assertFalse(result.stdout)
 
     def test_closing_launcher_pipe_stops_bridge_and_restart_keeps_session(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(prefix="ox host 工作区 ") as temp:
             command = [
                 sys.executable, str(ROOT / "ox-harness-bridge.py"),
                 "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
@@ -5742,8 +5742,10 @@ if name != "agy":
                                       stderr=subprocess.DEVNULL,
                                       env={**os.environ, "OX_BRIDGE_TOKEN": ""}) as process:
                     try:
-                        self.assertTrue(select.select([process.stdout], [], [], 3)[0])
-                        port = json.loads(process.stdout.readline())["port"]
+                        announced = queue.Queue(1)
+                        threading.Thread(target=lambda: announced.put(process.stdout.readline()),
+                                         daemon=True).start()
+                        port = json.loads(announced.get(timeout=5))["port"]
                         token = Path(temp, "token").read_text().strip()
                         if launch == 0:
                             first_token = token
@@ -5760,6 +5762,103 @@ if name != "agy":
                     finally:
                         if process.poll() is None:
                             process.kill()
+
+
+class PortableCliProcessTest(unittest.TestCase):
+    def test_stdio_rpc_transfers_utf8_beyond_pipe_capacity(self):
+        script = """
+import json, sys
+request = json.loads(sys.stdin.buffer.readline())
+reply = json.dumps(request, ensure_ascii=False).encode('utf-8')
+sys.stdout.buffer.write(reply + b'\\n')
+sys.stdout.buffer.flush()
+"""
+        with tempfile.TemporaryDirectory(prefix="ox cli 工作区 ") as cwd:
+            payload = {"message": '内容 " \\ %PATH% & ' * 8000}
+            with closing(bridge.StdioRpcConnection(
+                    [sys.executable, "-c", script], cwd, 8, jsonrpc=False)) as rpc:
+                rpc.send(payload)
+                self.assertEqual(rpc.read(), payload)
+                with self.assertRaises(EOFError):
+                    rpc.read()
+
+    def test_stdio_rpc_times_out_when_the_cli_does_not_read_stdin(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            command = [sys.executable, "-c", "import time; time.sleep(30)"]
+            with closing(bridge.StdioRpcConnection(command, cwd, 1, jsonrpc=False)) as rpc:
+                with self.assertRaisesRegex(TimeoutError, "write timed out"):
+                    rpc.send({"message": "x" * 250000})
+            self.assertIsNotNone(rpc.proc.poll())
+
+    def test_streamed_process_drains_stderr_and_preserves_exit_code(self):
+        script = """
+import sys
+sys.stderr.buffer.write(b'e' * 132000)
+sys.stderr.buffer.flush()
+sys.stdout.buffer.write(b'answer')
+sys.stdout.buffer.flush()
+sys.exit(7)
+"""
+        process = bridge.cli_popen([sys.executable, "-c", script], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        output = {True: bytearray(), False: bytearray()}
+        try:
+            for stdout, chunk in bridge.process_output(process, 8, None):
+                output[stdout].extend(chunk)
+        finally:
+            bridge.close_cli_process(process)
+        self.assertEqual((output[True], output[False], process.returncode), (b"answer", b"e" * 132000, 7))
+
+
+@unittest.skipUnless(os.name == "nt", "requires Windows process jobs and executable paths")
+class WindowsCliProcessTest(unittest.TestCase):
+    def test_windows_cli_lookup_accepts_exe_in_quoted_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as temp:
+            first = Path(temp, "command shims")
+            second = Path(temp, "原生 CLI")
+            first.mkdir()
+            second.mkdir()
+            shim = first / "codex.cmd"
+            binary = second / "codex.exe"
+            shim.touch()
+            binary.touch()
+            with mock.patch.object(os, "get_exec_path", return_value=[str(first), f'"{second}"']):
+                self.assertEqual(bridge.find_cli("codex"), str(binary))
+                self.assertIsNone(bridge.find_cli(str(shim)))
+                binary.unlink()
+                self.assertNotIn("codex", bridge.installed_backends())
+
+    def test_stop_reaps_job_descendant_after_cli_exit_and_leaves_other_process_running(self):
+        import _winapi
+
+        descendant_script = "import os, sys, time; from pathlib import Path; " \
+            "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)"
+        cli_script = """
+import subprocess, sys
+subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]],
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+"""
+        with tempfile.TemporaryDirectory() as cwd, ExitStack() as cleanup:
+            marker = Path(cwd, "descendant.pid")
+            external = cleanup.enter_context(subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            cleanup.callback(external.kill)
+            host = bridge.HostChildren()
+            cleanup.callback(host.stop)
+            cli = host.spawn([sys.executable, "-c", cli_script, descendant_script, str(marker)],
+                             cwd=cwd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.assertEqual(cli.wait(timeout=5), 0)
+            deadline = time.monotonic() + 4
+            while not (marker.exists() and marker.stat().st_size) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, int(marker.read_text()))
+            cleanup.callback(_winapi.CloseHandle, handle)
+            self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_TIMEOUT)
+            host.stop()
+            self.assertEqual(_winapi.WaitForSingleObject(handle, 3000), _winapi.WAIT_OBJECT_0)
+            self.assertIsNone(external.poll())
 
 
 class ParserTest(unittest.TestCase):
