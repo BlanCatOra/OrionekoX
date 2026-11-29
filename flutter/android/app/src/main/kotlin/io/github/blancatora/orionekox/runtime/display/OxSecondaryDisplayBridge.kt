@@ -647,7 +647,9 @@ internal class OxSecondaryDisplayBridge(
         val keyPress = call.method == "pressKey"
         val longPress = call.method == "longPress"
         val pinch = call.method == "pinch"
-        val userPreview = call.method == "capture" && actor == null
+        val capture = call.method == "capture"
+        val userPreview = capture && actor == null
+        val observeAfter = !capture && actor != null && call.argument<Boolean>("observeAfter") == true
         val requestedForeground = call.argument<Number>("foregroundEpoch")?.toLong()
         val foregroundEpoch = requestedForeground ?: session.foreground.epoch
         if (!userPreview) {
@@ -687,7 +689,7 @@ internal class OxSecondaryDisplayBridge(
         actions.execute {
             val performed = runCatching {
                 verify()
-                if (call.method == "capture") {
+                if (capture) {
                     val before = refreshForeground(session)
                     if ((!userPreview || requestedForeground != null) && before.epoch != foregroundEpoch) {
                         throw secondaryDisplayForegroundChanged()
@@ -701,7 +703,8 @@ internal class OxSecondaryDisplayBridge(
                     val inputSequence = operation?.beginInput() ?: 0L
                     val inputStarted = System.nanoTime()
                     val agentId = actor?.agentId
-                    try {
+                    var acknowledged = false
+                    val dispatchedAt = try {
                         // 先投递手势登记，再调用 Binder。主线程据此核对触点和完成回执。
                         if (gesture != null) main.post {
                             if (isCurrentAgentGesture(session, gesture)) session.agentGesture = gesture
@@ -721,36 +724,39 @@ internal class OxSecondaryDisplayBridge(
                                 session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe, observer,
                             )
                         }.requireDisplaySuccess()
+                        acknowledged = true
+                        System.nanoTime()
                     } finally {
                         session.inputApplied(inputStarted)
+                        if (gesture != null) main.post {
+                            if (session.agentGesture !== gesture) return@post
+                            if (acknowledged && runCatching { verify() }.isSuccess && isCurrentAgentGesture(session, gesture)) {
+                                session.agentGesture = null
+                                val points = when {
+                                    pinch -> requireNotNull(to)
+                                    swipe -> floatArrayOf(x, y, toX, toY)
+                                    else -> floatArrayOf(x, y)
+                                }
+                                publishAgentGesture(session, gesture, "completed", points)
+                            } else {
+                                cancelAgentGesture(session)
+                            }
+                        }
                     }
-                    null
+                    if (observeAfter) observeDispatchedInput(session, foregroundEpoch, dispatchedAt, ::verify) else null
                 }
             }
             main.post {
                 val accepted = performed.mapCatching { value ->
                     verify()
-                    if (call.method == "capture" && (!userPreview || requestedForeground != null) &&
+                    if (capture && (!userPreview || requestedForeground != null) &&
                         session.foreground.epoch != foregroundEpoch
                     ) {
                         throw secondaryDisplayForegroundChanged()
                     }
-                    value
+                    if (observeAfter && session.foreground.epoch != foregroundEpoch) null else value
                 }
                 val error = accepted.exceptionOrNull()
-                if (gesture != null && session.agentGesture === gesture) {
-                    if (error == null && isCurrentAgentGesture(session, gesture)) {
-                        session.agentGesture = null
-                        val points = when {
-                            pinch -> requireNotNull(to)
-                            swipe -> floatArrayOf(x, y, toX, toY)
-                            else -> floatArrayOf(x, y)
-                        }
-                        publishAgentGesture(session, gesture, "completed", points)
-                    } else {
-                        cancelAgentGesture(session)
-                    }
-                }
                 operation?.let { session.agentOperations.remove(it.id) }
                 if (active === session && error is OxSecondaryDisplayFailure &&
                     error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
@@ -764,6 +770,24 @@ internal class OxSecondaryDisplayBridge(
                 }
             }
         }
+    }
+
+    private fun observeDispatchedInput(
+        session: Session, foregroundEpoch: Long, dispatchedAt: Long, verify: () -> Unit,
+    ): ByteArray? = try {
+        verify()
+        val before = refreshForeground(session)
+        if (!before.hasApp || before.epoch != foregroundEpoch) {
+            null
+        } else {
+            val jpeg = session.capture(
+                foregroundEpoch, waitForInputFrame = true, afterDispatch = dispatchedAt, checkCurrent = verify,
+            )
+            jpeg?.takeIf { refreshForeground(session).epoch == foregroundEpoch }
+        }
+    } catch (_: Exception) {
+        // 输入已派发。读取画面失败时仍交付输入回执，便于先查看再继续操作。
+        null
     }
 
     private fun observeAgentGesture(session: Session, gesture: AgentGesture): IOxSecondaryDisplayGestureObserver =
@@ -1066,12 +1090,14 @@ internal class OxSecondaryDisplayBridge(
             settleUntil = SystemClock.uptimeMillis() + 35
         }
 
-        fun capture(epoch: Long, waitForInputFrame: Boolean, checkCurrent: () -> Unit): ByteArray? {
+        fun capture(
+            epoch: Long, waitForInputFrame: Boolean, afterDispatch: Long? = null, checkCurrent: () -> Unit,
+        ): ByteArray? {
             if (jpegEpoch != epoch) {
                 jpeg = null
                 jpegEpoch = epoch
             }
-            val pending = inputTime
+            val pending = afterDispatch ?: inputTime
             if (pending == 0L) {
                 readFrame(0)
                 return jpeg
@@ -1084,23 +1110,23 @@ internal class OxSecondaryDisplayBridge(
             val deadline = settleUntil + 250
             do {
                 checkCurrent()
-                if (readFrame(pending)) {
+                if (readFrame(pending, requireTimestamp = afterDispatch != null)) {
                     inputTime = 0
                     return jpeg
                 }
                 if (!waitForInputFrame) return jpeg
                 SystemClock.sleep(16)
             } while (SystemClock.uptimeMillis() < deadline)
-            inputTime = 0
+            if (afterDispatch == null) inputTime = 0
             return null
         }
 
-        private fun readFrame(notBefore: Long): Boolean {
+        private fun readFrame(notBefore: Long, requireTimestamp: Boolean = false): Boolean {
             val width = reader.width
             val height = reader.height
             val latest = reader.acquireLatestImage() ?: return false
             latest.use { image ->
-                if (image.timestamp > 0 && image.timestamp < notBefore) return false
+                if (image.timestamp < notBefore && (requireTimestamp || image.timestamp > 0)) return false
                 val plane = image.planes.single()
                 val rowBytes = width * 4
                 if (image.width != width || image.height != height || plane.pixelStride != 4 ||

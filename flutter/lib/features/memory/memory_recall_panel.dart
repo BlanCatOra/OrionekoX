@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 import 'memory_labels.dart';
 import 'memory_recall_controller.dart';
@@ -28,6 +30,7 @@ class MemoryRecallPanel extends StatelessWidget {
     this.onOpenSource,
     this.onSearch,
     this.openConversationHit,
+    this.runtime,
   });
 
   final OxMemoryStore? store;
@@ -40,6 +43,23 @@ class MemoryRecallPanel extends StatelessWidget {
   final ValueChanged<OxMemoryRecord>? onOpenSource;
   final ValueChanged<String>? onSearch;
   final bool Function(OxMemoryFtsHit hit, String query)? openConversationHit;
+  final OxChatRuntimeController? runtime;
+
+  Set<(String, String)> _sourcesNeedingReview(Iterable<OxMemoryFtsHit> hits) {
+    final runtime = this.runtime;
+    final store = this.store;
+    if (runtime == null || store == null) return const {};
+    final targets = {for (final hit in hits) (hit.id, hit.layer)};
+    if (targets.isEmpty) return const {};
+    final records = store.recordsOf(agent);
+    late final available = runtime.memorySourceCheck(agent, records);
+    return {
+      for (final record in records)
+        if (targets.contains((record.id, record.layer.key)) &&
+            OxCoreMemory.sourceNeedsReview(record, available))
+          (record.id, record.layer.key),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,10 +68,7 @@ class MemoryRecallPanel extends StatelessWidget {
     final comparison = result?.comparison;
     final query = recall.query;
     final hits = result?.hits ?? const <OxMemoryFtsHit>[];
-    final titles =
-        hits.isNotEmpty || (comparison?.bgeCandidates.isNotEmpty ?? false)
-        ? chatTitles?.call(agent) ?? const <String, String>{}
-        : const <String, String>{};
+    Map<String, String> sourceTitles() => chatTitles?.call(agent) ?? const {};
     final canOpen =
         onOpenMatch != null ||
         onOpenSource != null ||
@@ -110,7 +127,7 @@ class MemoryRecallPanel extends StatelessWidget {
         context,
         title: 'BGE 与关键词对照',
         child: ListenableBuilder(
-          listenable: Listenable.merge([recall, input]),
+          listenable: Listenable.merge([recall, input, runtime]),
           builder: (sheet, _) {
             if (result != recall.result || input.text.trim() != query) {
               return Text('查询结果已更新，请重新打开对照。', style: t.typography.bodyMuted);
@@ -120,7 +137,10 @@ class MemoryRecallPanel extends StatelessWidget {
               documents: result.documents,
               bgeProblem: result.bgeProblem,
               query: query,
-              titles: titles,
+              titles: sourceTitles(),
+              sourcesNeedingReview: _sourcesNeedingReview(
+                comparison.keywords.followedBy(comparison.bgeCandidates),
+              ),
               onOpen: canOpen ? (hit) => Navigator.of(sheet).pop(hit) : null,
             );
           },
@@ -196,11 +216,15 @@ class MemoryRecallPanel extends StatelessWidget {
           if (hits.isEmpty)
             Text('未命中相关记忆', style: t.typography.body)
           else
-            _RecallHitList(
-              hits: hits,
-              query: query,
-              titles: titles,
-              onOpen: canOpen ? open : null,
+            ListenableBuilder(
+              listenable: Listenable.merge([runtime]),
+              builder: (_, _) => _RecallHitList(
+                hits: hits,
+                query: query,
+                titles: sourceTitles(),
+                sourcesNeedingReview: _sourcesNeedingReview(hits),
+                onOpen: canOpen ? open : null,
+              ),
             ),
         ],
       ],
@@ -216,6 +240,7 @@ class _RecallComparison extends StatelessWidget {
     required this.query,
     required this.titles,
     required this.onOpen,
+    required this.sourcesNeedingReview,
   });
 
   final OxMemoryRecallComparison comparison;
@@ -224,6 +249,7 @@ class _RecallComparison extends StatelessWidget {
   final String query;
   final Map<String, String> titles;
   final ValueChanged<OxMemoryFtsHit>? onOpen;
+  final Set<(String, String)> sourcesNeedingReview;
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +280,7 @@ class _RecallComparison extends StatelessWidget {
             query: query,
             titles: titles,
             onOpen: onOpen,
+            sourcesNeedingReview: sourcesNeedingReview,
           ),
         SizedBox(height: t.spacing.md),
         Text('BGE 语义候选', style: t.typography.cardTitle),
@@ -273,6 +300,7 @@ class _RecallComparison extends StatelessWidget {
             query: query,
             titles: titles,
             onOpen: onOpen,
+            sourcesNeedingReview: sourcesNeedingReview,
             threshold: threshold,
           ),
         ],
@@ -287,6 +315,7 @@ class _RecallHitList extends StatelessWidget {
     required this.query,
     required this.titles,
     required this.onOpen,
+    required this.sourcesNeedingReview,
     this.threshold,
   });
 
@@ -294,6 +323,7 @@ class _RecallHitList extends StatelessWidget {
   final String query;
   final Map<String, String> titles;
   final ValueChanged<OxMemoryFtsHit>? onOpen;
+  final Set<(String, String)> sourcesNeedingReview;
   final double? threshold;
 
   @override
@@ -307,6 +337,8 @@ class _RecallHitList extends StatelessWidget {
             matchQuery: query,
             subtitle: [
               if (hit.recallPaused) memoryRecallPausedLabel,
+              if (sourcesNeedingReview.contains((hit.id, hit.layer)))
+                memorySourceReviewLabel,
               if (hit.sourceSession.isNotEmpty)
                 memorySourceLabel(hit.sourceSession, titles),
               hit.layer,

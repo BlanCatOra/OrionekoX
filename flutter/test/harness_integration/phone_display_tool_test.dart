@@ -15,6 +15,8 @@ import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 
 class _Loopback extends HttpOverrides {}
 
+enum _Observation { frame, noFrame, revoked, textOnly }
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(OxPhoneDisplayService.channelName);
@@ -742,6 +744,167 @@ void main() {
           final finalMessages = received.last['messages'] as List;
           expect(jsonEncode(finalMessages), isNot(contains('data:image/jpeg')));
           expect(finalMessages.last['tool_call_id'], 'screen-back');
+        }
+      }, _Loopback());
+    });
+  }
+
+  for (final observation in _Observation.values) {
+    final name = switch (observation) {
+      _Observation.frame => '动作回执随下一次模型请求带回画面，保存摘要',
+      _Observation.noFrame => '新画面超时后保留动作回执，无额外派发',
+      _Observation.revoked => '回读后接管会在模型请求前撤回画面',
+      _Observation.textOnly => '纯文字模型的回读请求在派发前结束',
+    };
+    test(name, () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      var controlled = true;
+      late String authorizedThread;
+      final dispatched = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'status') {
+          return {
+            'supported': true,
+            'connection': 'ready',
+            'session': {
+              'id': screen,
+              'displayId': 9,
+              'width': 576,
+              'height': 1024,
+              'label': '副屏样本',
+              'owner': controlled ? 'agent' : 'user',
+              'controlEpoch': controlled ? 4 : 5,
+              'foregroundEpoch': 9,
+              if (controlled) 'agentId': agent,
+              if (controlled) 'chatSessionId': authorizedThread,
+            },
+          };
+        }
+        expect(call.method, 'tap');
+        dispatched.add(call);
+        if (observation == _Observation.revoked) controlled = false;
+        return observation == _Observation.noFrame ? null : pixels;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final requests = <Map<String, dynamic>>[];
+        server.listen((request) async {
+          requests.add(
+            jsonDecode(await utf8.decoder.bind(request).join())
+                as Map<String, dynamic>,
+          );
+          final delta = requests.length == 1
+              ? {
+                  'tool_calls': [
+                    {
+                      'index': 0,
+                      'id': 'tap-with-observation',
+                      'type': 'function',
+                      'function': {
+                        'name': 'phone_display',
+                        'arguments': jsonEncode({
+                          'action': 'tap',
+                          'x': .35,
+                          'y': .6,
+                          'observe_after': true,
+                        }),
+                      },
+                    },
+                  ],
+                }
+              : {'content': '已读取副屏回执。'};
+          request.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+            charset: 'utf-8',
+          );
+          final frame = jsonEncode({
+            'choices': [
+              {'delta': delta},
+            ],
+          });
+          request.response.write('data: $frame\n\ndata: [DONE]\n\n');
+          await request.response.close();
+        });
+        final app = OxAppProviders()..ensureBuiltinTools();
+        addTearDown(app.dispose);
+        app.upsertProvider(
+          OxProviderConfig(
+            id: 'screen-provider',
+            name: '回环 Provider',
+            endpoint: 'http://127.0.0.1:${server.port}/v1',
+            selectedModel: 'screen-model',
+            models: const ['screen-model'],
+            supportsVision: observation != _Observation.textOnly,
+          ),
+        );
+        app.upsertAgent(
+          const OxAgentSummary(
+            id: agent,
+            name: '副屏读者',
+            providerId: 'screen-provider',
+          ),
+        );
+        final chat = OxChatRuntimeController(
+          appProviders: app,
+          seedInitialDemo: false,
+        );
+        addTearDown(chat.dispose);
+        chat.createSession('副屏点按', agentId: agent);
+        authorizedThread = chat.activeSessionId;
+        await chat.sendMessageWithActiveConfig('点按并查看结果');
+
+        if (observation == _Observation.textOnly) {
+          expect(dispatched, isEmpty);
+        } else {
+          expect(dispatched.single.arguments, {
+            'sessionId': screen,
+            'agentId': agent,
+            'chatSessionId': authorizedThread,
+            'controlEpoch': 4,
+            'foregroundEpoch': 9,
+            'operationId': isA<int>(),
+            'observeAfter': true,
+            'x': .35,
+            'y': .6,
+          });
+        }
+        final reply = chat.messages.last;
+        final encoded = base64Encode(pixels);
+        expect(jsonEncode(reply.toJson()), isNot(contains(encoded)));
+        if (observation == _Observation.revoked) {
+          expect(requests, hasLength(1));
+          expect(chat.lastErrorMessage, contains('画面未发送'));
+          return;
+        }
+        expect(requests, hasLength(2));
+        final messages = requests.last['messages'] as List;
+        final output = messages.whereType<Map>().singleWhere(
+          (row) => row['tool_call_id'] == 'tap-with-observation',
+        )['content'];
+        switch (observation) {
+          case _Observation.frame:
+            expect(output, contains('已向副屏「副屏样本」派发点按，已取得新画面。\nview_id: '));
+            expect(
+              jsonEncode(messages.last),
+              contains('data:image/jpeg;base64,$encoded'),
+            );
+            expect(reply.toolChain.single.outputSummary, endsWith('已取得新画面。'));
+          case _Observation.noFrame:
+            expect(output, contains('已向副屏「副屏样本」派发点按，暂未取得新画面。'));
+            expect(output, contains('调用 view'));
+            expect(jsonEncode(messages), isNot(contains('data:image/jpeg')));
+          case _Observation.textOnly:
+            expect(output, contains('省略 observe_after'));
+            expect(jsonEncode(messages), isNot(contains('data:image/jpeg')));
+          case _Observation.revoked:
+            break;
         }
       }, _Loopback());
     });

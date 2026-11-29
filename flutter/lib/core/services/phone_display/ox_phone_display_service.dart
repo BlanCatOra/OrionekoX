@@ -363,7 +363,7 @@ class OxPhoneDisplayService {
     ),
   );
 
-  Future<void> tap(
+  Future<Uint8List?> tap(
     String sessionId, {
     required double x,
     required double y,
@@ -371,19 +371,21 @@ class OxPhoneDisplayService {
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>('tap', {
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>('tap', {
     ..._sessionArguments(
       sessionId,
       conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
     'x': x,
     'y': y,
   });
 
-  Future<void> longPress(
+  Future<Uint8List?> longPress(
     String sessionId, {
     required double x,
     required double y,
@@ -391,19 +393,21 @@ class OxPhoneDisplayService {
     OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>('longPress', {
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>('longPress', {
     ..._sessionArguments(
       sessionId,
       conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
     'x': x,
     'y': y,
   });
 
-  Future<void> swipe(
+  Future<Uint8List?> swipe(
     String sessionId, {
     required double x,
     required double y,
@@ -413,13 +417,15 @@ class OxPhoneDisplayService {
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>('swipe', {
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>('swipe', {
     ..._sessionArguments(
       sessionId,
       conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
     'x': x,
     'y': y,
@@ -427,7 +433,7 @@ class OxPhoneDisplayService {
     'toY': toY,
   });
 
-  Future<void> pinch(
+  Future<Uint8List?> pinch(
     String sessionId, {
     required OxPhoneDisplayContacts from,
     required OxPhoneDisplayContacts to,
@@ -435,25 +441,28 @@ class OxPhoneDisplayService {
     OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>('pinch', {
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>('pinch', {
     ..._sessionArguments(
       sessionId,
       conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
     'from': [from.first.dx, from.first.dy, from.second.dx, from.second.dy],
     'to': [to.first.dx, to.first.dy, to.second.dx, to.second.dy],
   });
 
-  Future<void> pressBack(
+  Future<Uint8List?> pressBack(
     String sessionId, {
     OxPhoneDisplayConversation? conversation,
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>(
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>(
     'pressBack',
     _sessionArguments(
       sessionId,
@@ -461,45 +470,50 @@ class OxPhoneDisplayService {
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
   );
 
-  Future<void> pressKey(
+  Future<Uint8List?> pressKey(
     String sessionId, {
     required OxPhoneDisplayKey key,
     required int controlEpoch,
     OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
-  }) => channel.invokeMethod<void>('pressKey', {
+    bool observeAfter = false,
+  }) => channel.invokeMethod<Uint8List>('pressKey', {
     ..._sessionArguments(
       sessionId,
       conversation,
       controlEpoch: controlEpoch,
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
+      observeAfter: observeAfter,
     ),
     'key': key.name,
   });
 
-  Future<void> typeText(
+  Future<Uint8List?> typeText(
     String sessionId, {
     required String text,
     required int controlEpoch,
     OxPhoneDisplayConversation? conversation,
     int? foregroundEpoch,
     int? operationId,
+    bool observeAfter = false,
   }) {
     if (text.isEmpty || text.length > maxTextLength) {
       throw const FormatException('请输入文字，较长的内容可以分段发送。');
     }
-    return channel.invokeMethod<void>('typeText', {
+    return channel.invokeMethod<Uint8List>('typeText', {
       ..._sessionArguments(
         sessionId,
         conversation,
         controlEpoch: controlEpoch,
         foregroundEpoch: foregroundEpoch,
         operationId: operationId,
+        observeAfter: observeAfter,
       ),
       'text': text,
     });
@@ -545,6 +559,7 @@ class OxPhoneDisplayService {
     int? controlEpoch,
     int? foregroundEpoch,
     int? operationId,
+    bool observeAfter = false,
   }) => {
     'sessionId': sessionId,
     if (conversation != null) ...{
@@ -554,5 +569,6 @@ class OxPhoneDisplayService {
     'controlEpoch': ?controlEpoch,
     'foregroundEpoch': ?foregroundEpoch,
     'operationId': ?operationId,
+    if (observeAfter) 'observeAfter': true,
   };
 }

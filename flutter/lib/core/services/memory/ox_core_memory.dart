@@ -31,6 +31,15 @@ class OxCoreMemory {
               record.sourceTurnId.isEmpty &&
               !record.sourceSession.startsWith('s_')));
 
+  static bool sourceNeedsReview(
+    OxMemoryRecord record,
+    bool Function(OxMemoryRecord) available,
+  ) =>
+      record.isLongTerm &&
+      record.requiresSourceReview &&
+      !record.sourceDeleted &&
+      !hasSource(record, available);
+
   static OxCoreMemory select(
     String agentId,
     Iterable<OxMemoryRecord> records, {

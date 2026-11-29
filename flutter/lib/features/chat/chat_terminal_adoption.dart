@@ -255,17 +255,18 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
 
   OxTerminalReconnectTarget? terminalReconnectTarget(String owner) {
     final session = sessions.where((row) => row.id == owner).firstOrNull;
-    final link = session?._terminalLink;
-    if (session == null ||
-        link == null ||
-        link.fromUbuntu ||
-        link.agent != session.agentId) {
+    return session == null ? null : _terminalReconnectTargetFor(session);
+  }
+
+  OxTerminalReconnectTarget? _terminalReconnectTargetFor(OxChatSessionMeta session) {
+    final link = session._terminalLink;
+    if (link == null || link.fromUbuntu || link.agent != session.agentId) {
       return null;
     }
     final config = _terminalConfig(link.agent);
     if (config == null || config.harness != link.harness) return null;
     return (
-      owner: owner,
+      owner: session.id,
       agent: link.agent,
       endpoint: config.normalizedEndpoint,
       binding: config.memoryBinding,
@@ -405,8 +406,9 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
         replay: parked,
         stillCurrent: current,
         commit: (rebound) {
-          _commitTerminalConnection(session, link, target, messages,
-              rebound: rebound, pendingReply: pendingReply);
+          _commitTerminalConnection(
+            session, link, target, messages, rebound: rebound,
+          );
           resumed = rebound;
         },
         call: call,
@@ -426,7 +428,6 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     OxTerminalReconnectTarget target,
     List<OxChatMessage> messages, {
     required OxHarnessReplay? rebound,
-    required OxChatMessage? pendingReply,
   }) {
     String desktopKey(String binding) => '${_desktopKey((
       owner: session.id,
@@ -439,7 +440,6 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     final oldKey = desktopKey(link.binding), newKey = desktopKey(target.binding);
     final oldSync = session._desktopSync, oldReceipt = session._desktopReceipt;
     final parked = session._parkedTerminalReplay;
-    final oldOrigin = pendingReply?.remoteOrigin;
     final sources = {
       for (final row in messages)
         if (row._desktopSource case final source? when source.owner == session.id &&
@@ -448,9 +448,6 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     };
     session._terminalLink = link.reconnect(target.binding);
     session._parkedTerminalReplay = rebound;
-    if (pendingReply != null) {
-      pendingReply.remoteOrigin = OxAppProviders.harnessEndpointOrigin(target.endpoint)!;
-    }
     if (oldSync == oldKey) session._desktopSync = newKey;
     if (oldReceipt == oldKey) session._desktopReceipt = newKey;
     for (final entry in sources.entries) {
@@ -465,7 +462,6 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     if (!_persistDesktopChat()) {
       session._terminalLink = link;
       session._parkedTerminalReplay = parked;
-      if (pendingReply != null) pendingReply.remoteOrigin = oldOrigin!;
       session._desktopSync = oldSync;
       session._desktopReceipt = oldReceipt;
       for (final entry in sources.entries) {

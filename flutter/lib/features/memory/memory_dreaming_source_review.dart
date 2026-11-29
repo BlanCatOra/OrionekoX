@@ -11,7 +11,11 @@ import 'memory_dreaming_revision_sheet.dart';
 import 'memory_editor_sheet.dart';
 import 'memory_labels.dart';
 
-typedef _SourceReading = ({OxMemoryRecord? record, OxChatReadingSource? chat});
+typedef _SourceReading = ({
+  OxMemoryRecord? record,
+  OxChatReadingSource? chat,
+  OxDreamingTurn? checked,
+});
 
 class MemoryDreamingSourceReview extends StatefulWidget {
   MemoryDreamingSourceReview({
@@ -105,7 +109,7 @@ class _MemoryDreamingSourceReviewState
             sessionId: ref.session,
             messageId: ref.turn,
           );
-    return (record: record, chat: chat);
+    return (record: record, chat: chat, checked: checked);
   }
 
   _SourceReading? _resolve(
@@ -147,12 +151,8 @@ class _MemoryDreamingSourceReviewState
     }
   }
 
-  String _sourceStatus(
-    _SourceReading source,
-    OxDreamingTurn? checked,
-    String digest,
-  ) {
-    if (checked != null) {
+  String _sourceStatus(_SourceReading source, String digest) {
+    if (source.checked case final checked?) {
       return oxDreamingDigest(checked.text) == digest ? '与审核时一致' : '原文已更改';
     }
     if (source.record?.sourceDeleted == true) return memorySourceDeletedLabel;
@@ -179,6 +179,7 @@ class _MemoryDreamingSourceReviewState
     if (!_canRead(opened) || ModalRoute.isCurrentOf(context) != true) return;
     final providers = opened.providers;
     final owner = opened.record.agentId;
+    final digest = opened._version.dreaming!.digest;
     bool canJump(_SourceReading? source) =>
         source?.chat?.archived == false &&
         providers.currentAgentId == owner &&
@@ -210,30 +211,40 @@ class _MemoryDreamingSourceReviewState
               chat!.message.visibleTextAt(
                 DateTime.now().millisecondsSinceEpoch,
               );
-          return OxExcerptReader(
-            text: text.isEmpty ? '这条来源没有可阅读的正文。' : text,
-            style: t.typography.body,
-            searchLabel: '查找来源原文',
-            footer: OxListTile(
-              title: canOpenChat
-                  ? '定位来源消息'
-                  : chat?.session.title ?? ref.session,
-              subtitle: chat?.archived == true
-                  ? '压缩前原文'
-                  : canOpenChat
-                  ? chat?.session.title
-                  : null,
-              showDivider: false,
-              showChevron: canOpenChat,
-              onTap: canOpenChat
-                  ? () {
-                      if (sheet.mounted &&
-                          ModalRoute.isCurrentOf(sheet) == true) {
-                        Navigator.of(sheet).pop(true);
-                      }
-                    }
-                  : null,
-            ),
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(_sourceStatus(source, digest), style: t.typography.bodyMuted),
+              SizedBox(height: t.spacing.sm),
+              Flexible(
+                child: OxExcerptReader(
+                  text: text.isEmpty ? '这条来源没有可阅读的正文。' : text,
+                  style: t.typography.body,
+                  searchLabel: '查找来源原文',
+                  footer: OxListTile(
+                    title: canOpenChat
+                        ? '定位来源消息'
+                        : chat?.session.title ?? ref.session,
+                    subtitle: chat?.archived == true
+                        ? '压缩前原文'
+                        : canOpenChat
+                        ? chat?.session.title
+                        : null,
+                    showDivider: false,
+                    showChevron: canOpenChat,
+                    onTap: canOpenChat
+                        ? () {
+                            if (sheet.mounted &&
+                                ModalRoute.isCurrentOf(sheet) == true) {
+                              Navigator.of(sheet).pop(true);
+                            }
+                          }
+                        : null,
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -368,7 +379,7 @@ class _MemoryDreamingSourceReviewState
                   title:
                       '${ref.layer.key} · ${source.chat?.session.title ?? ref.session}',
                   subtitle:
-                      '${_sourceStatus(source, checked, provenance.digest)} · ${ref.turn}',
+                      '${_sourceStatus(source, provenance.digest)} · ${ref.turn}',
                   showChevron: canOpen,
                   onTap: canOpen ? () => _readSource(opened, ref) : null,
                 );

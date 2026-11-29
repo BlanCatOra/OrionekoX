@@ -1549,6 +1549,9 @@ class OxHarnessTransport {
       stream: stream,
       call: call,
       onReconnectingChanged: callbacks.onReconnectingChanged,
+      onResponseOrigin: boundNativeSession == null
+          ? null
+          : callbacks.onResponseOrigin,
       routing: routing,
       responseRoute: responseRoute,
     );
@@ -1617,11 +1620,20 @@ class OxHarnessTransport {
     required OxHarnessEventStream stream,
     required OxHarnessCall call,
     required void Function(bool reconnecting)? onReconnectingChanged,
+    required void Function(String origin)? onResponseOrigin,
     _TerminalReplayRouting? routing,
     OxHarnessConnectionConfig? responseRoute,
   }) async {
+    void acceptRoute(OxHarnessConnectionConfig route) {
+      call.throwIfCancelled();
+      routing?.connected(route);
+      if (onResponseOrigin == null || route.usesManagedHost) return;
+      final origin = parseOxRemoteHarnessEndpoint(route.normalizedEndpoint)?.origin;
+      if (origin != null) onResponseOrigin(origin);
+    }
+
     HttpClientResponse? response = initial;
-    if (initial != null) routing?.connected(responseRoute ?? config);
+    if (initial != null) acceptRoute(responseRoute ?? config);
     Object? connectionError;
     final readTimeout = replayId != null && turnReadTimeout > _replayHeartbeatTimeout
         ? _replayHeartbeatTimeout
@@ -1671,7 +1683,7 @@ class OxHarnessTransport {
           if (status == HttpStatus.ok &&
               _turnReplayId(resumed.response) == replayId) {
             response = resumed.response;
-            routing?.connected(resumed.route);
+            acceptRoute(resumed.route);
           } else {
             final failure = OxHarnessException(
               status == HttpStatus.notFound || status == HttpStatus.conflict

@@ -484,6 +484,7 @@ void main() {
 
   group('备用电脑连接', () {
     const sessionPath = '/v1/sessions/$bridge';
+    const alternatePrefix = '/project-share';
     final primaryToken = 'oxdt_${'A' * 43}';
     final backupToken = 'oxdt_${'B' * 43}';
     final approvalId = '9' * 32;
@@ -495,7 +496,7 @@ void main() {
       {'type': 'tool_result', 'name': 'read', 'id': 'read-1', 'content': 'Reference'},
       {'type': 'done', 'text': fullText, 'native_session': 'pi-test-session'},
     ];
-    late String endpoint, owner, requestId;
+    late String endpoint, alternateOrigin, owner, requestId;
     late List<String> alternateCalls, submissions;
     late List<({String requestId, Map<String, dynamic> body})> backupSubmissions;
     late Completer<void> received, approved, closePrimaryStream;
@@ -537,7 +538,8 @@ void main() {
       owner = await chat.acceptTerminalConversation(agent.id, preview);
       chat.switchSession(owner);
       final alternate = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      endpoint = 'http://127.0.0.1:${alternate.port}';
+      alternateOrigin = 'http://127.0.0.1:${alternate.port}';
+      endpoint = '$alternateOrigin$alternatePrefix';
       alternateCalls = [];
       submissions = [];
       backupSubmissions = [];
@@ -556,8 +558,9 @@ void main() {
       beforeBackupSession = null;
       alternate.listen((req) async {
         final response = req.response;
-        final path = req.uri.path;
-        alternateCalls.add('${req.method} ${req.uri}');
+        expect(req.uri.path, startsWith('$alternatePrefix/'));
+        final path = req.uri.path.substring(alternatePrefix.length);
+        alternateCalls.add('${req.method} ${req.uri.replace(path: path)}');
         final auth = req.headers.value(HttpHeaders.authorizationHeader);
         if (path == '/v1/pairing/redeem') {
           expect(req.method, 'POST');
@@ -640,6 +643,27 @@ void main() {
       alternateCalls.clear();
     }
 
+    void expectReplyOrigin(String origin) {
+      final entry = chat.remoteConversations.single;
+      final saved = persistence.loadSync()['chatMessages'][owner] as List;
+      expect(entry.session.id, owner);
+      expect(entry.reply.id, chat.messages.last.id);
+      expect(entry.reply.remoteOrigin, origin);
+      expect(saved.last['remoteOrigin'], origin);
+    }
+
+    Widget remoteConversationsPage() => OxMotionScope(
+      config: const OxMotionConfig(reduceMotion: true),
+      child: OxThemeScope(
+        tokens: OxThemes.paperInk,
+        child: MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: OxRemoteConversations(
+            providers: providers, runtime: chat, onOpen: null,
+          ))),
+        ),
+      ),
+    );
+
     Future<OxChatMessage> submit({required bool headers, bool denyReplay = false}) async {
       sourceRequest = (req) async {
         final path = req.uri.path;
@@ -684,6 +708,7 @@ void main() {
       chat.saveDraft(draft);
       chat.flushDraftNow();
       await waitFor('备用连接已收到新轮次的审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+      expectReplyOrigin(alternateOrigin);
 
       final primary = providers.resolveHarnessConfig(providers.activeAgentById(agent.id)!);
       final replay = persistence.loadSync()['chatHarnessReplay'] as Map;
@@ -696,6 +721,7 @@ void main() {
       });
       chat.resolveApproval(reply.id, OxApprovalStatus.approved);
       await waitFor('新轮次已完成', () => reply.deliveryState == 'sent');
+      expectReplyOrigin(alternateOrigin);
       expect(alternateCalls.map((entry) => entry.split('?').first), [
         'GET /v1/host-identity', 'GET $sessionPath', 'POST $sessionPath/turns',
         'POST $sessionPath/permissions/$approvalId',
@@ -728,6 +754,7 @@ void main() {
       expect(await chat.sendMessageWithActiveConfig(question), isTrue);
       final reply = chat.messages.last;
       await waitFor('按备用提交编号接回审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+      expectReplyOrigin(alternateOrigin);
       final backupRequest = backupSubmissions.single;
       expect(backupRequest.requestId, matches(r'^[a-f0-9]{32}$'));
       expect(backupRequest.body['text'], question);
@@ -753,6 +780,8 @@ void main() {
       expect(await chat.sendMessageWithActiveConfig(followup), isTrue);
       await waitFor('主连接恢复后的新轮已完成', () => chat.messages.last.deliveryState == 'sent');
       expect(chat.messages.last.text, 'Next section');
+      expectReplyOrigin(agent.harnessEndpoint);
+      expect(reply.remoteOrigin, alternateOrigin);
       expect(submissions, [followup]);
       expect(backupSubmissions, hasLength(1));
     }, skip: !opensslAvailable());
@@ -782,6 +811,8 @@ void main() {
         await waitFor('主连接错误已显示', () => chat.activeOperationToken == null);
         final error = reply.harnessError.isEmpty ? reply.text : reply.harnessError;
         expect(error, contains(submitFirst ? '正在执行另一项操作' : 'HTTP $status'));
+        expect(reply.remoteOrigin, isEmpty);
+        expect(chat.remoteConversations.single.reply, same(reply));
         expect(chat.hasParkedTerminalReply, isFalse);
         expect(alternateCalls, isEmpty);
         expect(submissions, submitFirst ? equals([question]) : isEmpty);
@@ -893,6 +924,12 @@ void main() {
       }, () async {
         await pair();
         final reply = await submit(headers: headers);
+        if (headers) {
+          expectReplyOrigin(agent.harnessEndpoint);
+        } else {
+          expect(reply.remoteOrigin, isEmpty);
+          expect(chat.remoteConversations.single.reply, same(reply));
+        }
         final tools = reply.toolChain.map((trace) => trace.id).toList();
         if (cold) {
           await persistence.flush(throwOnError: true);
@@ -906,8 +943,10 @@ void main() {
             : 'GET $sessionPath/turn-requests/$requestId?after=0';
         await waitFor('备用连接已恢复该审批', () => alternateCalls.contains(replayGet) &&
             chat.messages.last.approvalStatus == OxApprovalStatus.pending);
+        expectReplyOrigin(alternateOrigin);
         chat.resolveApproval(reply.id, OxApprovalStatus.approved);
         await waitFor('原轮次已完成', () => chat.messages.last.deliveryState == 'sent');
+        expectReplyOrigin(alternateOrigin);
         expect(submissions, [question]);
         expect(alternateCalls.map((entry) => entry.split('?').first), [
           'GET /v1/host-identity', 'GET $sessionPath', replayGet.split('?').first,
@@ -961,21 +1000,52 @@ void main() {
       expect(submissions, [question]);
     }, skip: !opensslAvailable());
 
+    testWidgets('远程会话在收到备用回复后显示接收地址', (tester) async {
+      late Completer<void> finishVerification;
+      await tester.runAsync(() async {
+        final verifying = Completer<void>();
+        finishVerification = Completer<void>();
+        addTearDown(() {
+          if (!finishVerification.isCompleted) finishVerification.complete();
+        });
+        await pair();
+        beforeBackupSession = () async {
+          verifying.complete();
+          await finishVerification.future;
+        };
+        sourceRequest = (req) async {
+          if (req.uri.path != sessionPath) return false;
+          req.response.statusCode = HttpStatus.serviceUnavailable;
+          await req.response.close();
+          return true;
+        };
+        expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+        await verifying.future.timeout(const Duration(seconds: 5));
+      });
+
+      await tester.pumpWidget(remoteConversationsPage());
+      final cli = oxHarnessLabel('pi');
+      final primaryLabel = '$cli · ${Uri.parse(agent.harnessEndpoint).authority}';
+      expect(find.text(cli), findsOneWidget);
+      expect(find.text(primaryLabel), findsNothing);
+
+      await tester.runAsync(() async {
+        finishVerification.complete();
+        final reply = chat.messages.last;
+        await waitFor('备用连接已经返回审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+        chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+        await waitFor('备用回复已完成', () => reply.deliveryState == 'sent');
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('$cli · ${Uri.parse(alternateOrigin).authority}'), findsOneWidget);
+      expect(find.text(primaryLabel), findsNothing);
+    }, skip: !opensslAvailable());
+
     testWidgets('从远程会话保存配对邀请并移除备用连接', (tester) async {
       tester.view.physicalSize = const Size(320, 700);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(OxMotionScope(
-        config: const OxMotionConfig(reduceMotion: true),
-        child: OxThemeScope(
-          tokens: OxThemes.paperInk,
-          child: MaterialApp(
-            home: Scaffold(body: SingleChildScrollView(child: OxRemoteConversations(
-              providers: providers, runtime: chat, onOpen: null,
-            ))),
-          ),
-        ),
-      ));
+      await tester.pumpWidget(remoteConversationsPage());
       await tester.pumpAndSettle();
 
       Future<void> tap(String label) async {
@@ -1362,6 +1432,8 @@ void main() {
         final turn = 'e' * 32;
         final submissions = <String>[];
         final sourceEnded = Completer<void>();
+        final destinationRequested = Completer<void>();
+        final sendDestinationHeaders = Completer<void>();
         final destinationEntered = Completer<void>();
         final destinationEnded = Completer<void>();
         void unblock(Completer<void> signal) {
@@ -1369,6 +1441,7 @@ void main() {
         }
         addTearDown(() {
           unblock(sourceEnded);
+          unblock(sendDestinationHeaders);
           unblock(destinationEnded);
         });
 
@@ -1457,6 +1530,8 @@ void main() {
           } else if (path == '/v1/sessions/$bridge/turns/$turn') {
             if (request.method == 'GET') {
               expect(request.uri.queryParameters['after'], '0');
+              destinationRequested.complete();
+              await sendDestinationHeaders.future;
               startTurn(response);
               await response.flush();
               destinationEntered.complete();
@@ -1506,7 +1581,11 @@ void main() {
         }
 
         await confirm();
+        await destinationRequested.future.timeout(const Duration(seconds: 5));
+        expect(chat.messages.last.remoteOrigin, source.endpoint);
+        unblock(sendDestinationHeaders);
         await destinationEntered.future.timeout(const Duration(seconds: 5));
+        await waitFor('新地址已接回原回复', () => chat.messages.last.remoteOrigin == address);
         expect(await chat.sendMessageWithActiveConfig('Stop duplicate input.'), isFalse);
         final rebound = await service.sessions.read(owner, newConfig);
         expect(rebound.pending?['replayTurn'], turn);
@@ -1529,6 +1608,7 @@ void main() {
         expect(chat.activeSessionId, owner);
         expect(chat.currentDraft, 'A separate local draft.');
         expect(chat.messages.last.deliveryState, finalState);
+        expect(chat.messages.last.remoteOrigin, address);
         expect(chat.messages.where((row) => row.isUser).map((row) => row.text), ['Terminal history', question]);
         expect(routes.where((route) => route == 'GET /v1/sessions/$bridge/turns/$turn'), hasLength(1));
         expect(submissions, [question]);

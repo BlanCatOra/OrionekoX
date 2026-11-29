@@ -3552,6 +3552,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       case OxSubRouteId.memoryRecall:
         final recall = _recallViewFor(entry);
         return RecallTestPage(
+          runtime: _chatRuntime,
           chatTitles: _chatRuntime.memoryChatTitles,
           initialQuery: recall?.query ?? '', initialScrollOffset: recall?.offset ?? 0,
           onOpenMatch: _openRecallMatch,

@@ -834,6 +834,7 @@ class OxHarnessTurnCallbacks {
     this.onEvent,
     this.onStatus,
     this.onReconnectingChanged,
+    this.onResponseOrigin,
     this.onPermissionSender,
     this.onReplayDisconnected,
     this.onSubmissionChanged,
@@ -881,6 +882,9 @@ class OxHarnessTurnCallbacks {
 
   /// 远端事件流断开或成功续接。
   final void Function(bool reconnecting)? onReconnectingChanged;
+
+  /// 已接入的电脑会话收到回复流时使用的协议、主机和端口。
+  final void Function(String origin)? onResponseOrigin;
 
   /// 审批操作使用接收本轮事件的已验证地址。
   final void Function(OxHarnessPermissionSender submit)? onPermissionSender;

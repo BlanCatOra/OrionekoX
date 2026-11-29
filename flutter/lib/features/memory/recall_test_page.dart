@@ -4,12 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 
 class RecallTestPage extends StatefulWidget {
   const RecallTestPage({
-    super.key, this.providers, this.onOpenSource, this.onOpenMatch,
+    super.key, this.providers, this.runtime, this.onOpenSource, this.onOpenMatch,
     this.initialQuery = '', this.initialScrollOffset = 0, this.chatTitles,
   });
   final OxMemoryChatTitles? chatTitles;
@@ -20,6 +21,7 @@ class RecallTestPage extends StatefulWidget {
 
   /// 共享状态；传入后执行真实检索。
   final OxAppProviders? providers;
+  final OxChatRuntimeController? runtime;
 
   @override
   State<RecallTestPage> createState() => _RecallTestPageState();
@@ -95,6 +97,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
         store: widget.providers?.memoryStore,
         agent: widget.providers?.currentAgentId ?? '',
         model: _model,
+        runtime: widget.runtime,
         recall: _recall, input: _queryCtrl, chatTitles: widget.chatTitles,
         onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
       ),

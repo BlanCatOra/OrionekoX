@@ -961,7 +961,7 @@ class OxChatMessage {
   /// 产出这条消息的后端标识；空串表示本地 Provider。
   String backend;
 
-  /// 发起这轮对话的远端来源，只保存协议、主机与端口。
+  /// 远端来源的协议、主机与端口。接入的电脑会话记录最近接收回复的地址。
   String remoteOrigin;
 
   /// 发起本轮请求时选用的模型。旧消息可能没有记录。
@@ -1955,11 +1955,13 @@ class OxChatRuntimeController extends ChangeNotifier {
       _sessionMessages[sessionId] ?? <OxChatMessage>[];
 
   /// 旧对话从本机已保存的桥接回执找回来源。回执对应同一连接、轮次和回复正文。
+  /// 接入的电脑会话可跨地址续收，来源由回复流记录。
   Future<void> recoverRemoteOrigins() async {
     final providers = _appProviders;
     if (_disposed || providers == null) return;
     var changed = false;
     for (final session in List.of(sessions)) {
+      if (session.usesDesktopSettings) continue;
       final agent = providers.activeAgentById(session.agentId);
       if (agent == null || !oxHarnessSupports(agent.harness) || agent.harness == 'fake') continue;
       final config = providers.resolveHarnessConfig(agent);
@@ -2008,10 +2010,17 @@ class OxChatRuntimeController extends ChangeNotifier {
     for (final session in sessions) {
       final providers = _appProviders;
       if (providers != null && providers.activeAgentById(session.agentId) == null) continue;
+      late final remoteTerminal =
+          _terminalReconnectTargetFor(session)?.connectionChanged == false;
       for (final reply in messagesOf(session.id).reversed) {
-        if (reply.isUser || reply.remoteOrigin.isEmpty ||
+        if (reply.isUser ||
             reply.turnId.isEmpty || !oxHarnessSupports(reply.backend) ||
             reply.backend == 'fake' || reply._activitySource != null) {
+          continue;
+        }
+        // 接入的远程会话收到回复流前仍显示本轮状态。
+        if (reply.remoteOrigin.isEmpty &&
+            (!remoteTerminal || reply.fromTranscript || reply.backend != session.desktopHarness)) {
           continue;
         }
         records.add((session: session, reply: reply));
@@ -3571,7 +3580,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       turnId: userMessage.id,
       replyRules: rules.mode == 'off' ? null : rules,
       backend: config.harness,
-      remoteOrigin: OxAppProviders.harnessEndpointOrigin(config.endpoint) ?? '',
+      remoteOrigin: adopted
+          ? ''
+          : OxAppProviders.harnessEndpointOrigin(config.endpoint) ?? '',
       model: config.model.trim(),
     );
     list.add(reply);
@@ -4076,6 +4087,13 @@ class OxChatRuntimeController extends ChangeNotifier {
         }
       },
       onPermissionSender: (sender) => permissionSender = sender,
+      onResponseOrigin: (origin) {
+        if (!isCurrent() || reply.remoteOrigin == origin) return;
+        reply.remoteOrigin = origin;
+        if (!visible) prior!.remoteOrigin = origin;
+        _persistSafely();
+        _notifySafely();
+      },
       onReconnectingChanged: (reconnecting) {
         if (!isCurrent()) return;
         if ((prior != null || permissionSender != null) && reconnecting && visible && approvalsLive) {
@@ -6627,12 +6645,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     var arguments = parsed.args!;
     if (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name &&
-        arguments['action'] == 'view' && !supportsToolImages) {
+        !supportsToolImages && (arguments['action'] == 'view' || arguments['observe_after'] == true)) {
       return OxToolExecutionResult(
         callId: trace.callId,
         toolName: trace.toolName,
         ok: false,
-        error: '当前模型未启用视觉，无法接收副屏画面。',
+        error: arguments['action'] == 'view'
+            ? '当前模型未启用视觉，无法接收副屏画面。'
+            : '当前模型未启用视觉。可省略 observe_after 执行副屏动作。',
       );
     }
     if (pet != null) {

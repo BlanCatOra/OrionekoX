@@ -7,6 +7,8 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_passage.dart';
 import 'package:orionekox/features/memory/memory_timeline_page.dart';
 import 'package:orionekox/main.dart';
@@ -155,12 +157,26 @@ void main() {
         OxMemoryRecord(agentId: providers.currentAgentId, id: id,
             layer: OxMemoryLayer.l2, content: text, sourceSession: '书签'),
       );
-      record('old', 'orchard · 苗圃记录');
       for (var i = 0; i < 18; i++) {
         record('harbor-$i', 'harbor · 港口记录 ${i.toString().padLeft(2, '0')}');
       }
       await tester.pumpWidget(OxApp(router: router, providers: providers));
       await tester.pumpAndSettle();
+      final runtime = tester.widget<ChatWorkbenchPage>(
+        find.byType(ChatWorkbenchPage),
+      ).runtime!;
+      runtime.createSession('苗圃会话', agentId: providers.currentAgentId);
+      const origin = '苗圃里保留两排新苗。';
+      runtime.messages.add(OxChatMessage(id: 'seed', isUser: true, text: origin));
+      providers.memoryStore.upsert(OxMemoryRecord(
+        agentId: providers.currentAgentId,
+        id: 'old',
+        layer: OxMemoryLayer.l2,
+        content: 'orchard · 苗圃记录',
+        sourceSession: runtime.activeSessionId,
+        sourceTurnId: 'seed',
+        sourceMessageDigest: OxMemoryRecord.digestSourceMessage(origin),
+      ));
       router.pushSubRoute(route);
       await tester.pumpAndSettle();
       if (route == OxSubRouteId.memoryWorkbench) {
@@ -172,6 +188,10 @@ void main() {
       await tester.enterText(field, 'orchard');
       await pumpMemoryRecall(tester);
       expect(old, findsOneWidget);
+      expect(find.textContaining('来源待核对 · 苗圃会话'), findsNothing);
+      runtime.editMessage('seed', '苗圃里的新苗已移入温室。');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('来源待核对 · 苗圃会话'), findsOneWidget);
       await tester.enterText(field, 'harbor');
       await tester.pump();
       expect(old, findsNothing);

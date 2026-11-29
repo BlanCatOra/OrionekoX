@@ -206,8 +206,11 @@ class _OxRemoteConversationsState extends State<OxRemoteConversations> {
         children: [
           OxListTile(
             title: session.title,
-            subtitle:
-                '${oxHarnessLabel(reply.backend)} · ${Uri.parse(reply.remoteOrigin).authority}',
+            subtitle: [
+              oxHarnessLabel(reply.backend),
+              if (reply.remoteOrigin.isNotEmpty)
+                Uri.parse(reply.remoteOrigin).authority,
+            ].join(' · '),
             trailing: OxBadge(label: label, tone: tone),
             showDivider: false,
             showChevron: open != null,

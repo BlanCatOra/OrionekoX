@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -327,27 +329,38 @@ void main() {
 
   final archive = Platform.environment['OX_BGE_TEST_ZIP'];
   testWidgets(
-    '记忆工作台用真实 BGE 对照同一查询的关键词并打开候选来源',
+    '记忆工作台用真实 BGE 对照关键词并实时核对候选来源',
     (tester) async {
       final dir = Directory.systemTemp.createTempSync('ox-recall-comparison-');
-      final providers = OxAppProviders(
-        persistence: OxPersistenceService(filePath: '${dir.path}/state.json'),
-      );
+      final disk = OxPersistenceService(filePath: '${dir.path}/state.json');
+      final providers = OxAppProviders(persistence: disk)..restoreFromDisk();
       addTearDown(() {
         providers.dispose();
         dir.deleteSync(recursive: true);
       });
       final store = providers.memoryStore;
       final agent = providers.currentAgentId;
+      final runtime = OxChatRuntimeController(
+        persistence: disk,
+        appProviders: providers,
+        seedInitialDemo: false,
+      );
+      addTearDown(runtime.dispose);
       const query = '看音乐会要出示什么凭证？';
       const ticket = '演出入场时出示纸质票。';
+      const changed = '本场演出仅查验电子票。';
+      runtime.createSession('票务会话', agentId: agent);
+      final session = runtime.activeSessionId;
+      runtime.messages.add(OxChatMessage(id: 'ticket', isUser: true, text: ticket));
       store.upsert(
         OxMemoryRecord(
           id: 'concert',
           agentId: agent,
           layer: OxMemoryLayer.l2,
           content: ticket,
-          sourceSession: 's_ticket',
+          sourceSession: session,
+          sourceTurnId: 'ticket',
+          sourceMessageDigest: OxMemoryRecord.digestSourceMessage(ticket),
         ),
       );
       store.upsert(
@@ -379,13 +392,28 @@ void main() {
           ),
           home: OxThemeHost(
             controller: providers.themeController,
-            child: MemoryWorkbenchPage(
-              providers: providers,
-              chatTitles: (_) => const {
-                's_ticket': '票务会话',
-                's_clock': '钟表会话',
-              },
-              onOpenSource: (record) => opened = record,
+            child: Builder(
+              builder: (context) => MemoryWorkbenchPage(
+                providers: providers,
+                runtime: runtime,
+                chatTitles: (owner) => {
+                  ...runtime.memoryChatTitles(owner),
+                  's_clock': '钟表会话',
+                },
+                onOpenSource: (record) {
+                  opened = record;
+                  if (record.id != 'concert') return;
+                  Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (context) => MemorySourcePage(
+                      providers: providers,
+                      runtime: runtime,
+                      agentId: record.agentId,
+                      memoryId: record.id,
+                      layer: record.layer.key,
+                    ),
+                  ));
+                },
+              ),
             ),
           ),
         ),
@@ -403,6 +431,22 @@ void main() {
       expect(find.textContaining('2 条候选中有 1 条达到召回阈值'), findsOneWidget);
       expect(find.textContaining('票务会话 · L2 · 余弦相似度'), findsOneWidget);
       expect(find.textContaining('其他记忆库的答案'), findsNothing);
+      expect(find.textContaining('来源待核对'), findsNothing);
+      final markdown = File(store.markdownPath!).readAsStringSync();
+      final saved = store.recordsOf(agent).where((row) => row.id == 'concert').single;
+      expect(runtime.memorySourceAvailable(saved), isTrue);
+      runtime.editMessage('ticket', changed);
+      await tester.pumpAndSettle();
+      expect(runtime.memorySourceAvailable(saved), isFalse);
+      expect(find.textContaining('来源待核对 · 票务会话 · L2 · 余弦相似度'), findsOneWidget);
+      runtime.editMessage('ticket', ticket);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('来源待核对'), findsNothing);
+      runtime.deleteMessage('ticket');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('来源待核对 · 票务会话 · L2 · 余弦相似度'), findsOneWidget);
+      expect(File(store.markdownPath!).readAsStringSync(), markdown);
+
       final candidate = find.ancestor(
         of: find.textContaining('低于召回阈值'),
         matching: find.byType(OxListTile),
@@ -416,6 +460,14 @@ void main() {
         's_clock',
       ));
       expect(find.text('BGE 与关键词对照'), findsNothing);
+      expect(find.textContaining('来源待核对 · 票务会话'), findsOneWidget);
+      await tester.tap(find.text(ticket));
+      await tester.pumpAndSettle();
+      expect(opened?.sourceTurnId, 'ticket');
+      expect(find.text('当前原文无法与校订时核对，记忆暂不参与召回。'), findsOneWidget);
+      expect(find.text('改用手动来源'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('返回'));
+      await tester.pumpAndSettle();
 
       final tokenizer = File('${package.directory.path}/tokenizer.json');
       tokenizer.writeAsBytesSync(List<int>.filled(tokenizer.lengthSync(), 0));

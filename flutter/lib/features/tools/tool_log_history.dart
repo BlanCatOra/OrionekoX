@@ -122,7 +122,6 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
     final revision = runtime.sessionSelectionRevision;
     final query = widget.focusCall?.query ?? '';
     final pattern = query.isEmpty ? null : OxSearchText.literal(query);
-    final style = OxThemeScope.of(context).typography.mono;
     final title = result ? '调用结果' : '调用输入';
     OxSheet.show<void>(
       context,
@@ -140,10 +139,9 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
           final live = traces![at];
           final text = result ? live.visibleOutput : live.argsSummary;
           if (text.isEmpty) return Text(result ? '当前没有可查看的结果' : '当前没有可查看的输入');
-          return OxExcerptReader(
-            text: text,
-            style: style,
-            searchLabel: '查找$title',
+          return OxToolPayloadReader(
+            label: title,
+            rawContent: text,
             initialOffset: pattern?.firstMatch(text)?.start ?? 0,
           );
         },

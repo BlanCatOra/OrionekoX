@@ -1071,6 +1071,29 @@ class _PayloadReaderState extends State<_PayloadReader> {
   }
 
   @override
+  Widget build(BuildContext context) => OxToolPayloadReader(
+    label: widget.label,
+    rawContent: _raw,
+    displayText: _text,
+  );
+}
+
+/// 分段阅读工具记录，复制时保留原始文本。
+class OxToolPayloadReader extends StatelessWidget {
+  const OxToolPayloadReader({
+    super.key,
+    required this.label,
+    required this.rawContent,
+    this.displayText,
+    this.initialOffset = 0,
+  });
+
+  final String label;
+  final String rawContent;
+  final String? displayText;
+  final int initialOffset;
+
+  @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final c = t.colors;
@@ -1091,12 +1114,13 @@ class _PayloadReaderState extends State<_PayloadReader> {
             child: Padding(
               padding: EdgeInsets.all(sp.sm),
               child: OxExcerptReader(
-                text: _text,
+                text: displayText ?? rawContent,
                 style: t.typography.mono.copyWith(
                   height: 1.5,
                   color: c.contentPrimary,
                 ),
-                searchLabel: '查找${widget.label}',
+                searchLabel: '查找$label',
+                initialOffset: initialOffset,
               ),
             ),
           ),
@@ -1109,7 +1133,7 @@ class _PayloadReaderState extends State<_PayloadReader> {
               message: '复制原文',
               excludeFromSemantics: true,
               child: OxCopyFeedbackButton.clipboard(
-                textToCopy: _raw,
+                textToCopy: rawContent,
                 semanticLabel: '复制原文',
                 badgeBackgroundColor: c.contentPrimary,
                 badgeTextColor: c.surface,

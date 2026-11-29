@@ -282,11 +282,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
     }
     final records = {
       for (final record in saved)
-        if (record.isLongTerm &&
-            record.requiresSourceReview &&
-            !record.sourceDeleted &&
-            !OxCoreMemory.hasSource(record, available))
-          record,
+        if (OxCoreMemory.sourceNeedsReview(record, available)) record,
     };
     _sourceReview = (revision: revision, records: records);
     return records;
@@ -554,6 +550,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
               onSearch: _runRecall,
               openConversationHit: widget.runtime == null ? null : _openConversationHit,
+              runtime: widget.runtime,
             ),
             _MemoryViewTab.embedding => _buildEmbeddingTab(t),
             _MemoryViewTab.dreaming =>
