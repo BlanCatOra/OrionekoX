@@ -1,0 +1,265 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/backup/ox_backup_service.dart';
+import 'package:orionekox/core/services/migration/ox_legacy_android_migration.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+import 'synthetic_keyed_vault.dart';
+
+const receiptKey = OxPersistenceService.legacyAndroidImportKey;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory files;
+  late File state;
+  late SyntheticKeyedVault vault;
+  late OxPersistenceService persistence;
+
+  setUp(() {
+    files = Directory.systemTemp.createTempSync('ox-legacy-state-');
+    addTearDown(() => files.deleteSync(recursive: true));
+    state = File('${files.path}/orionekox_state.json');
+    vault = SyntheticKeyedVault();
+    persistence = OxPersistenceService(
+      filePath: state.path,
+      vaultClient: vault,
+    );
+  });
+
+  test('首次迁移同时保存配置、对话和收据，重启后保留用户删除', () async {
+    final agent = Directory('${files.path}/oxagents/willow')
+      ..createSync(recursive: true);
+    final source = File('${agent.path}/agent.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'spec': '1',
+          'id': 'willow',
+          'name': 'Willow',
+          'provider_id': 'gemini',
+          'agents_md': 'Keep the willow notes.',
+        }),
+      );
+    final history = File('${agent.path}/chat.json')
+      ..writeAsStringSync(
+        jsonEncode([
+          {
+            'id': 'past-user',
+            'role': 'user',
+            'content': 'Keep this note.',
+            'ts': 1010,
+          },
+          {
+            'id': 'past-reply',
+            'role': 'assistant',
+            'content': 'Saved.',
+            'ts': 1020,
+          },
+        ]),
+      );
+    final drafts = Directory('${files.path}/oxdrafts')..createSync();
+    File('${drafts.path}/willow.txt').writeAsStringSync('Unsent draft');
+    final originalSource = source.readAsStringSync();
+    final originalHistory = history.readAsStringSync();
+    const secret = 'sample enrollment phrase';
+    final sealed = vault.encodeForCurrentDevice(secret);
+    final preferences = <String, String>{
+      'ox.provider.id': 'gemini',
+      'ox.provider.base_url': 'https://models.example.invalid/v1',
+      'ox.provider.model': 'notes-model',
+      'ox.provider.api_key': sealed,
+      'ox.active_agent_id': 'willow',
+      'chat_split_mode': 'short',
+    };
+    var nativeReads = 0;
+    OxLegacyAndroidMigration migrate(OxPersistenceService storage) =>
+        OxLegacyAndroidMigration(
+          storage,
+          readPreferences: () async {
+            nativeReads++;
+            return preferences;
+          },
+          unwrapCredentials: (values) async => {
+            for (final entry in values.entries)
+              entry.key: entry.value == sealed ? secret : null,
+          },
+        );
+
+    await migrate(persistence).run(files);
+    final current = persistence.loadSync();
+    final receipt = current[receiptKey] as Map;
+    final agentId = (receipt['agentIds'] as Map)['willow'];
+    final sessionId = current['activeChatSessionId'] ?? current['sessionId'];
+    expect(receipt['completed'], isTrue);
+    expect(agentId, 'willow');
+    expect(current['agentId'], agentId);
+    expect(current['chatSplitMode'], 'short');
+    expect((current['chatDrafts'] as Map)[sessionId], 'Unsent draft');
+    expect((current['chatMessages'] as Map)[sessionId], hasLength(2));
+    final provider = (current['providers'] as List).whereType<Map>().firstWhere(
+      (item) => item['id'] == receipt['globalProviderId'],
+    );
+    expect(provider['apiKey'], secret);
+    expect(provider['protocol'], 'openai');
+    expect(state.readAsStringSync(), isNot(contains(secret)));
+    expect(source.readAsStringSync(), originalSource);
+    expect(history.readAsStringSync(), originalHistory);
+
+    await persistence.saveConfirmed({
+      ...current,
+      'chatSessions': [],
+      'chatMessages': <String, dynamic>{},
+      'chatDrafts': <String, dynamic>{},
+    });
+    final reopened = OxPersistenceService(
+      filePath: state.path,
+      vaultClient: vault,
+    );
+    await reopened.initializeVault();
+    await migrate(reopened).run(files);
+    expect(nativeReads, 1);
+    expect(reopened.loadSync()['chatSessions'], isEmpty);
+    expect(reopened.loadSync()['chatDrafts'], isEmpty);
+  });
+
+  test('迁移加密期间发现并行更新时保留目标原件', () async {
+    state.writeAsStringSync('{"theme":"paperInk"}');
+    await persistence.initializeVault();
+    vault.wrapStarted = Completer<void>();
+    vault.wrapGate = Completer<void>();
+    final started = vault.wrapStarted!.future;
+    final importing = persistence.migrateLegacyAndroidState(
+      (current) async => {
+        ...current,
+        receiptKey: {'version': 1, 'completed': true},
+        'providers': [
+          {
+            'id': 'imported',
+            'name': 'Imported',
+            'apiKey': 'test fixture phrase',
+          },
+        ],
+      },
+    );
+    final rejected = expectLater(importing, throwsStateError);
+    await started;
+    state.writeAsStringSync('{"theme":"obsidianGlass","fontScale":1.2}');
+    vault.wrapGate!.complete();
+    await rejected;
+    expect(jsonDecode(state.readAsStringSync()), {
+      'theme': 'obsidianGlass',
+      'fontScale': 1.2,
+    });
+  });
+
+  test('已选中的 Flutter 会话优先于旧版活跃 Agent', () async {
+    await persistence.saveConfirmed({
+      'agents': [
+        {'id': 'current', 'name': 'Current'},
+      ],
+      'agentId': 'unavailable',
+      'activeChatSessionId': 'existing',
+      'chatSessions': [
+        {'id': 'existing', 'agentId': 'current', 'title': 'Existing'},
+      ],
+    });
+    final folder = Directory('${files.path}/oxagents/willow')
+      ..createSync(recursive: true);
+    File('${folder.path}/agent.json').writeAsStringSync(
+      jsonEncode({'spec': '1', 'id': 'willow', 'name': 'Willow'}),
+    );
+    await OxLegacyAndroidMigration(
+      persistence,
+      readPreferences: () async => const {'ox.active_agent_id': 'willow'},
+    ).run(files);
+
+    final saved = persistence.loadSync();
+    expect(saved['activeChatSessionId'], 'existing');
+    expect(saved['agentId'], 'current');
+    expect((saved[receiptKey] as Map)['agentIds'], contains('willow'));
+  });
+
+  test('无法读取目标 JSON 时保留字节，恢复后可以重新导入', () async {
+    state.writeAsStringSync('{"chatDrafts":');
+    var reads = 0;
+    final migration = OxLegacyAndroidMigration(
+      persistence,
+      readPreferences: () async {
+        reads++;
+        return const {'chat_split_mode': 'short'};
+      },
+    );
+    await migration.run(files);
+    expect(persistence.legacyTargetUnavailable, isTrue);
+    expect(reads, 0);
+    expect(() => persistence.saveSync({'theme': 'paperInk'}), throwsStateError);
+    expect(state.readAsStringSync(), '{"chatDrafts":');
+
+    state.writeAsStringSync('{"theme":"paperInk"}');
+    await migration.run(files);
+    expect(persistence.legacyTargetUnavailable, isFalse);
+    expect(state.readAsStringSync(), contains('"chatSplitMode":"short"'));
+  });
+
+  test('安装导入收据留在本地备份之外', () {
+    final backup = OxBackupService(
+      readState: () => {
+        receiptKey: {'version': 1, 'completed': true},
+        'theme': 'paperInk',
+      },
+    ).exportSnapshot(OxBackupScope.all);
+    expect(backup['data'], isNot(contains(receiptKey)));
+    expect((backup['data'] as Map)['theme'], 'paperInk');
+  });
+
+  test('归档会话保留记录，已删除的迁入 Provider 保持原会话绑定', () {
+    const archivedSession = '${oxLegacyChatSessionPrefix}archive';
+    const originalProvider = '${oxLegacyProviderPrefix}removed';
+    persistence.saveSync({
+      'agentId': 'active',
+      'activeProviderId': 'current',
+      'agents': [
+        {'id': 'active', 'name': 'Active', 'providerId': originalProvider},
+        {'id': 'archive', 'name': 'Archive', 'archived': true},
+      ],
+      'providers': [
+        {
+          'id': 'current',
+          'name': 'Current',
+          'endpoint': 'https://current.example.invalid',
+          'models': ['local'],
+          'selectedModel': 'local',
+        },
+      ],
+      'chatSessions': [
+        {'id': archivedSession, 'agentId': 'archive', 'title': 'Archive'},
+      ],
+      'chatMessages': {
+        archivedSession: [
+          {'id': 'stored', 'text': 'Stored reply', 'isUser': false},
+        ],
+      },
+    });
+    final providers = OxAppProviders(persistence: persistence)
+      ..restoreFromDisk();
+    addTearDown(providers.dispose);
+    final chat = OxChatRuntimeController(
+      appProviders: providers,
+      seedInitialDemo: false,
+      seedCardGreeting: false,
+      resumeHarness: false,
+    );
+    addTearDown(chat.dispose);
+    expect(chat.activeSession.agentId, 'active');
+    expect(
+      chat.sessions.map((session) => session.id),
+      contains(archivedSession),
+    );
+    expect(providers.resolveProviderForAgent(providers.currentAgent), isNull);
+    expect(providers.activeProvider?.id, 'current');
+  });
+}

@@ -91,6 +91,7 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
             if (original['activitySource'] != null ||
                 original['cardGreeting'] != null ||
                 original['transcriptSummary'] == true ||
+                original['historicalOnly'] == true ||
                 original['imageGeneration'] != null ||
                 (original['deliveryState'] ?? 'sent') != 'sent' ||
                 const ['workflow', 'desktopPet'].contains(original['inputSource'])) {

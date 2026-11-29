@@ -830,6 +830,7 @@ class OxChatMessage {
     this.fromTranscript = false,
     this.transcriptAuthor,
     this.isTranscriptSummary = false,
+    this.isHistoricalOnly = false,
     this.rawMarkdown = '',
     this.thinkingText = '',
     this.characterBookSources = const [],
@@ -902,12 +903,16 @@ class OxChatMessage {
   final bool fromTranscript;
   final String? transcriptAuthor;
   final bool isTranscriptSummary;
+  final bool isHistoricalOnly;
   final OxImageGenerationRequest? imageGenerationRequest;
   bool get isImageGenerationReply => !isUser && imageGenerationRequest != null;
   String _imageGenerationError = '';
   String get imageGenerationError => _imageGenerationError;
   bool get isModelHistory =>
-      !isCardGreeting && !isTranscriptSummary && imageGenerationRequest == null;
+      !isCardGreeting &&
+      !isTranscriptSummary &&
+      !isHistoricalOnly &&
+      imageGenerationRequest == null;
   OxLocalCompaction? _localCompaction;
   bool get isLocalSummary => _localCompaction != null ||
       (!isUser && !fromTranscript && !isTranscriptSummary &&
@@ -918,6 +923,11 @@ class OxChatMessage {
     final author = transcriptAuthor;
     if (isTranscriptSummary) {
       return author == null || author.trim().isEmpty ? '会话摘要' : '$author · 会话摘要';
+    }
+    if (isHistoricalOnly && isUser && deliveryState == 'interrupted') {
+      return author == null || author.trim().isEmpty
+          ? '发送中断'
+          : '$author · 发送中断';
     }
     if (author == null) return null;
     return author.trim().isEmpty ? (isUser ? '用户' : '助手') : author;
@@ -1123,6 +1133,7 @@ class OxChatMessage {
     if (fromTranscript) 'fromTranscript': true,
     if (transcriptAuthor != null) 'transcriptAuthor': transcriptAuthor,
     if (isTranscriptSummary) 'transcriptSummary': true,
+    if (isHistoricalOnly) 'historicalOnly': true,
     if (cardGreeting case final source?)
       'cardGreeting': {
         'agentId': source.agentId,
@@ -1201,6 +1212,8 @@ class OxChatMessage {
       isUser: json['isUser'] as bool? ?? false,
       fromTranscript: json['fromTranscript'] == true,
       isTranscriptSummary: json['fromTranscript'] == true && json['transcriptSummary'] == true,
+      isHistoricalOnly: json['fromTranscript'] == true &&
+          json['historicalOnly'] == true,
       transcriptAuthor: json['fromTranscript'] == true && json['transcriptAuthor'] is String
           ? json['transcriptAuthor'] as String : null,
       cardGreeting: switch (json['cardGreeting']) {
@@ -1364,6 +1377,8 @@ class OxChatMessage {
   }
 }
 
+const oxLegacyChatSessionPrefix = 'legacy-android-chat-';
+
 class OxChatRuntimeController extends ChangeNotifier {
   OxChatRuntimeController({
     OxAppProviders? appProviders,
@@ -1383,9 +1398,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     final restored = _restoreFromPersistence();
     if (!restored && seedInitialDemo) {
       _seedDemoConversation();
-    } else if (sessions.isEmpty) {
+    } else if (sessions.isEmpty || activeSessionId.isEmpty) {
       const defaultId = 's_main';
-      sessions.add(
+      sessions.insert(
+        0,
         OxChatSessionMeta(
           id: defaultId,
           title: '新对话',
@@ -1395,7 +1411,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
       activeSessionId = defaultId;
       final initial = seedCardGreeting
-          ? _newChatMessages(defaultId, sessions.single.agentId)
+          ? _newChatMessages(defaultId, sessions.first.agentId)
           : <OxChatMessage>[];
       _sessionMessages[defaultId] = initial;
       if (initial.isNotEmpty) _persistSafely();
@@ -1829,16 +1845,17 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
-    final savedActive =
-        data['sessionId'] as String? ??
-        data['activeChatSessionId'] as String? ??
-        '';
-    if (savedActive.isNotEmpty && sessions.any((s) => s.id == savedActive)) {
-      activeSessionId = savedActive;
-    } else if (sessions.isNotEmpty) {
-      activeSessionId = sessions.first.id;
-    }
+    final savedActive = [data['sessionId'], data['activeChatSessionId']]
+        .whereType<String>()
+        .where((id) => sessions.any((session) => session.id == id))
+        .firstOrNull;
+    final fallback = sessions.where((session) =>
+        !session.id.startsWith(oxLegacyChatSessionPrefix) ||
+        _appProviders == null ||
+        _appProviders.activeAgentById(session.agentId) != null).firstOrNull;
+    activeSessionId = savedActive ?? fallback?.id ?? '';
     if (sessions.isNotEmpty &&
+        activeSessionId.isNotEmpty &&
         data['chatHarnessReplay'] != null &&
         _harnessReplay == null) {
       _persistSafely();

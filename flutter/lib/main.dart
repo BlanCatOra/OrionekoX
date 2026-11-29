@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, FileSystemException, Platform;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +11,7 @@ import 'app/ox_router.dart';
 import 'app/ox_shell.dart';
 import 'core/design_tokens/ox_theme_scope.dart';
 import 'core/design_tokens/ox_themes.dart';
+import 'core/services/migration/ox_legacy_android_migration.dart';
 import 'core/services/ox_persistence_service.dart';
 import 'core/services/memory/ox_dreaming_scheduler.dart';
 import 'core/services/phone_display/ox_phone_display_service.dart';
@@ -39,7 +40,18 @@ Future<void> workflowWorker() async {
   const channel = MethodChannel('orionekox/workflows');
   final path = await channel.invokeMethod<String>('files');
   if (path == null) throw StateError('无法定位工作流存储。');
-  final persistence = await OxPersistenceService.create(overrideFilePath: path);
+  final persistence = await _openAppPersistence(overrideFilePath: path);
+  if (persistence.legacyTargetUnavailable) {
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'showUi') {
+        runApp(const _OxStateRecovery(onRetry: workflowWorker));
+      }
+      if (call.method == 'runDue') return false;
+      return null;
+    });
+    await channel.invokeMethod<void>('ready');
+    return;
+  }
   final providers = OxAppProviders(persistence: persistence)
     ..restoreFromDisk()
     ..ensureBuiltinTools();
@@ -70,8 +82,83 @@ Future<void> workflowWorker() async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   OxFrameTelemetry.instance.attach();
-  final persistence = await OxPersistenceService.create();
-  runApp(OxApp(persistence: persistence));
+  final persistence = await _openAppPersistence();
+  runApp(
+    persistence.legacyTargetUnavailable
+        ? const _OxStateRecovery(onRetry: main)
+        : OxApp(persistence: persistence),
+  );
+}
+
+Future<OxPersistenceService> _openAppPersistence({
+  String? overrideFilePath,
+}) async {
+  final persistence = await OxPersistenceService.create(
+    overrideFilePath: overrideFilePath,
+  );
+  if (!Platform.isAndroid ||
+      const String.fromEnvironment('OX_STATE_DIR').isNotEmpty) {
+    return persistence;
+  }
+  final nativeDir = await OxPersistenceService.queryNativeFilesDir();
+  if (nativeDir != null && File(persistence.filePath).parent.path == nativeDir) {
+    try {
+      await OxLegacyAndroidMigration(persistence).run(Directory(nativeDir));
+    } on MissingPluginException {
+      // 旧宿主将在支持迁移的版本启动后接续。
+    } on PlatformException {
+      // 源凭据或应用偏好暂不可用，保留现有状态并等待下次启动。
+    } on FileSystemException {
+      // 源文件读取或目标写入中断时，在下次启动继续。
+    } on StateError {
+      // 目标在导入期间更新，或凭据尚未落盘。
+    }
+  }
+  return persistence;
+}
+
+class _OxStateRecovery extends StatefulWidget {
+  const _OxStateRecovery({required this.onRetry});
+
+  final Future<void> Function() onRetry;
+
+  @override
+  State<_OxStateRecovery> createState() => _OxStateRecoveryState();
+}
+
+class _OxStateRecoveryState extends State<_OxStateRecovery> {
+  bool _retrying = false;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('无法读取本机数据'),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _retrying
+                    ? null
+                    : () async {
+                        setState(() => _retrying = true);
+                        try {
+                          await widget.onRetry();
+                        } finally {
+                          if (mounted) setState(() => _retrying = false);
+                        }
+                      },
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// 应用根节点。

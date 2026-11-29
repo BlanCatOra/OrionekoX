@@ -33,6 +33,7 @@ class OxPersistenceService {
 
   static const MethodChannel _storageChannel =
       MethodChannel('orionekox/storage');
+  static const legacyAndroidImportKey = 'legacyAndroidImport';
 
   /// 临时文件后缀：写入先落到独立临时文件，再原子改名到目标路径。
   static const String _tempSuffix = '.tmp';
@@ -147,23 +148,6 @@ class OxPersistenceService {
     );
     await service.discardInterruptedWrite();
     await service.initializeVault();
-    if (Platform.isAndroid &&
-        overrideFilePath == null &&
-        const String.fromEnvironment('OX_STATE_DIR').isEmpty) {
-      final state = service.loadSync();
-      if (!state.containsKey('chatSplitMode')) {
-        try {
-          final old = await _storageChannel.invokeMethod<String>(
-            'getLegacyChatSplitMode',
-          );
-          if (const {'off', 'short', 'longform', 'auto'}.contains(old)) {
-            service.saveSync({...state, 'chatSplitMode': old});
-          }
-        } on MissingPluginException {
-          // 较早的 Flutter 宿主只有私有存储目录通道。
-        }
-      }
-    }
     return service;
   }
 
@@ -247,9 +231,46 @@ class OxPersistenceService {
   }
 
   Map<String, dynamic> loadSync() {
+    if (_legacyTargetUnavailable) return <String, dynamic>{};
     final raw = _readRawDiskMapSync();
     if (raw.isEmpty) return <String, dynamic>{};
     return _hydrateFromDiskMap(raw, scheduleMigrationIfNeeded: true);
+  }
+
+  bool _legacyTargetUnavailable = false;
+  bool get legacyTargetUnavailable => _legacyTargetUnavailable;
+
+  /// 在应用启动期间读取旧版数据，并把导入收据和记录一起提交。
+  Future<void> migrateLegacyAndroidState(
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic> current) plan,
+  ) async {
+    final Map<String, dynamic> raw;
+    try {
+      raw = _readMigrationTarget();
+      _legacyTargetUnavailable = false;
+    } on FileSystemException {
+      _legacyTargetUnavailable = true;
+      return;
+    } on FormatException {
+      _legacyTargetUnavailable = true;
+      return;
+    }
+    final current = _hydrateFromDiskMap(
+      raw,
+      scheduleMigrationIfNeeded: false,
+    );
+    final next = await plan(current);
+    if (next == null) return;
+    await _saveConfirmed(next, migrationBase: raw);
+  }
+
+  Map<String, dynamic> _readMigrationTarget() {
+    final type = FileSystemEntity.typeSync(_filePath, followLinks: false);
+    if (type != FileSystemEntityType.notFound &&
+        type != FileSystemEntityType.file) {
+      throw FileSystemException('无法读取应用状态');
+    }
+    return _readRawDiskMapSync(strict: true);
   }
 
   /// 原子更新动效偏好，保留磁盘中的其他字段和正在加密的凭据修订。
@@ -380,6 +401,7 @@ class OxPersistenceService {
     Set<String> deletedSlots = const <String>{},
     ({String key, Map<String, dynamic> Function() value})? liveField,
     void Function()? publish,
+    Map<String, dynamic>? migrationBase,
   }) {
     _ensureDiskStateInitializedSync();
     final snapshot = OxStateSecretCodec.deepCopyMap(state);
@@ -431,6 +453,12 @@ class OxPersistenceService {
           _setVaultError(_formatVaultError(e));
           rethrow;
         }
+      }
+      if (migrationBase != null && toWrap.entries.any((entry) {
+        final value = wrappedBatch[entry.key];
+        return value == null || !isOxVaultWrapped(value);
+      })) {
+        throw StateError('旧版凭据尚未保存，请重试。');
       }
 
       // 将本次确认快照与加密等待期间可能到达的较新修订按顶层键版本合并。
@@ -506,6 +534,10 @@ class OxPersistenceService {
       );
 
       try {
+        if (migrationBase != null &&
+            !OxStateSecretCodec.deepEquals(migrationBase, _readMigrationTarget())) {
+          throw StateError('应用状态已更新，请在下次启动时接续导入。');
+        }
         _writeAtomicSync(diskState);
       } catch (e) {
         _lastQueueError = e;
@@ -1392,6 +1424,9 @@ class OxPersistenceService {
   }
 
   void _writeAtomicSync(Map<String, dynamic> diskSafeState) {
+    if (_legacyTargetUnavailable) {
+      throw StateError('应用状态暂时无法读取。');
+    }
     OxStateSecretCodec.assertNoPlaintextSecrets(diskSafeState);
     final file = File(_filePath);
     file.parent.createSync(recursive: true);

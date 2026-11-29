@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/backup/ox_backup_workspace.dart';
 import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
+import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 import '../memory/ox_memory_deleted_lineages.dart';
@@ -332,6 +333,7 @@ class OxBackupService {
     if (scope != OxBackupScope.settingsOnly) ensureWorkflows?.call();
     final raw = Map<String, dynamic>.of(readState());
     final workspace = raw.remove(OxBackupWorkspace.localKey);
+    raw.remove(OxPersistenceService.legacyAndroidImportKey);
     raw..remove(OxBackupWorkspace.key)..remove(OxBackupWaifu.key)..remove(OxBackupWaifu.pendingKey);
     final state = OxStateSecretCodec.sanitizeForBackupExport(raw);
     if (workspaceFiles.isNotEmpty) {
@@ -663,6 +665,7 @@ class OxBackupService {
     }
     for (final entry in data.entries) {
       final key = entry.key.toString();
+      if (key == OxPersistenceService.legacyAndroidImportKey) continue;
       if (key == OxBackupWaifu.key || key == OxWorkflowBackup.key || key == OxBackupWorkspace.key || key == OxBackupWorkspace.localKey) continue;
       final incoming = key == 'mcpServers' && entry.value is List
           ? [for (final s in (entry.value as List).whereType<Map>()) Map<String, dynamic>.from(s)..remove('launchGrant')]

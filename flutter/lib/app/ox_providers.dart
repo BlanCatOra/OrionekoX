@@ -121,6 +121,9 @@ class OxConnectionSummary {
   }
 }
 
+const oxLegacyProviderPrefix = 'legacy-android-provider-';
+const oxLegacyOfflineProviderId = '${oxLegacyProviderPrefix}offline';
+
 @immutable
 class OxProviderConfig {
   const OxProviderConfig({
@@ -3035,12 +3038,16 @@ class OxAppProviders extends ChangeNotifier {
 
   OxProviderConfig? get activeProvider {
     if (_providers.isEmpty) return null;
-    final selected = _providers.firstWhere(
-      (p) => p.id == _activeProviderId,
-      orElse: () => _providers.first,
+    final available = _providers.where(
+      (p) => !p.id.startsWith(oxLegacyProviderPrefix),
     );
-    if (selected.isConfigured) return selected;
-    final configured = _providers.where(
+    final selected = _providers.where((p) => p.id == _activeProviderId)
+        .firstOrNull ?? available.firstOrNull;
+    if (selected == null || selected.isConfigured ||
+        selected.id.startsWith(oxLegacyProviderPrefix)) {
+      return selected;
+    }
+    final configured = available.where(
       (p) => p.id != 'ollama_local' && p.isConfigured,
     );
     if (configured.isNotEmpty) return configured.first;
@@ -3072,8 +3079,10 @@ class OxAppProviders extends ChangeNotifier {
   OxProviderConfig? resolveProviderForAgent(OxAgentSummary agent) {
     if (_providers.isEmpty) return null;
     if (agent.providerId.isNotEmpty) {
+      if (agent.providerId == oxLegacyOfflineProviderId) return null;
       final matched = _providers.where((p) => p.id == agent.providerId);
       if (matched.isNotEmpty) return matched.first;
+      if (agent.providerId.startsWith(oxLegacyProviderPrefix)) return null;
     }
     return activeProvider;
   }
