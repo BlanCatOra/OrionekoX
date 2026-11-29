@@ -50,8 +50,10 @@ import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_user_question_card.dart';
 import 'package:orionekox/features/integrations/mcp_connection_card.dart';
+import 'package:orionekox/features/integrations/mcp_elicitation_sheet.dart';
 import 'package:orionekox/features/integrations/authorization_card.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
+import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/features/integrations/mcp_connection_sheet.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
@@ -1994,9 +1996,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
         m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
-    final hasToolCard = m.toolChain.any(
-      (trace) => trace.mcpConnection == null && trace.credentialRequest == null,
-    );
+    final hasToolCard = m.toolChain.any((trace) => trace.showsInToolCallCard);
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
     final hostApprovalPanel = approval != null && approval.tool == null
@@ -2032,6 +2032,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final credentialCards = [
       for (final trace in m.toolChain)
         if (_runtime.credentialRequestViewFor(m, trace) case final request?)
+          (trace.id, request),
+    ];
+    final mcpElicitationCards = [
+      for (final trace in m.toolChain)
+        if (_runtime.mcpElicitationViewFor(m, trace) case final request?)
           (trace.id, request),
     ];
     final metaTokens = <String>[
@@ -2138,7 +2143,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               ),
             if (hasToolCard ||
                 mcpConnections.isNotEmpty ||
-                credentialCards.isNotEmpty) ...[
+                credentialCards.isNotEmpty ||
+                mcpElicitationCards.isNotEmpty) ...[
               if (hasToolCard)
                 _buildToolCallCard(
                   t,
@@ -2168,6 +2174,16 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                         : 0,
                   ),
                   child: _buildCredentialRequestCard(id, request),
+                ),
+              for (final (index, (id, request)) in mcpElicitationCards.indexed)
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: hasToolCard || mcpConnections.isNotEmpty ||
+                            credentialCards.isNotEmpty || index > 0
+                        ? t.spacing.sm
+                        : 0,
+                  ),
+                  child: _buildMcpElicitationCard(id, request),
                 ),
               if (hasReply) const SizedBox(height: 12),
             ],
@@ -2948,6 +2964,64 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ),
         ),
       ),
+    );
+  }
+
+  Widget _buildMcpElicitationCard(String id, OxChatMcpElicitationView view) {
+    final request = view.pending;
+    final revision = _runtime.sessionSelectionRevision;
+    final owner = widget.providers.activeAgentById(_runtime.activeSession.agentId);
+    final canAct = widget.chatVisible &&
+        !_runtime.multiSelect &&
+        request != null &&
+        !request.presenting;
+    final isUrl = view.mode == OxMcpElicitationMode.url;
+    final label = switch ((view.status, isUrl)) {
+      (OxChatMcpElicitationStatus.waiting, true) => '等你授权',
+      (OxChatMcpElicitationStatus.answered, true) => '已继续',
+      (final status, _) => status.label,
+    };
+    final icon = switch (view.status) {
+      OxChatMcpElicitationStatus.waiting =>
+        isUrl ? Icons.open_in_new_rounded : Icons.chat_bubble_outline_rounded,
+      OxChatMcpElicitationStatus.answered => Icons.check_circle_outline,
+      OxChatMcpElicitationStatus.declined ||
+      OxChatMcpElicitationStatus.cancelled => Icons.close_rounded,
+      OxChatMcpElicitationStatus.expired => Icons.timer_off_outlined,
+    };
+    return OxAuthorizationCard(
+      key: ValueKey('mcp-elicitation-$id'),
+      label: view.label,
+      statusLabel: label,
+      statusIcon: icon,
+      actionLabel: isUrl ? '查看授权' : '答复',
+      onAction: canAct && owner != null
+          ? () {
+              if (!mounted || !widget.chatVisible ||
+                  ModalRoute.of(context)?.isCurrent == false) {
+                return;
+              }
+              unawaited(_runtime.presentMcpElicitationFromChat(
+                request,
+                selectionRevision: revision,
+                present: (stillCurrent) => showOxMcpElicitationSheet(
+                  context,
+                  request: request.request,
+                  serverLabel: request.serverLabel,
+                  toolLabel: request.toolLabel,
+                  agentName: owner.name,
+                  stillCurrent: () => mounted && widget.chatVisible && stillCurrent(),
+                  requestChanges: _runtime,
+                ),
+              ));
+            }
+          : null,
+      onCancel: canAct
+          ? () => _runtime.cancelMcpElicitationFromChat(
+                request,
+                selectionRevision: revision,
+              )
+          : null,
     );
   }
 

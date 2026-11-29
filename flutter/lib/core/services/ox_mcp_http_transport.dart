@@ -42,6 +42,7 @@ class _HttpMcpConnection extends _McpConnection {
     Map<String, dynamic> params,
     Duration timeout, {
     bool Function()? current,
+    _McpToolCall? tool,
   }) async {
     final id = ++_nextId;
     final probing =
@@ -57,6 +58,7 @@ class _HttpMcpConnection extends _McpConnection {
       responseId: id,
       probing: probing,
       current: current,
+      tool: tool,
     ))!;
     if (reply['error'] case {'code': final int code}
         when probing && (code == -32020 || code == -32021)) {
@@ -110,60 +112,91 @@ class _HttpMcpConnection extends _McpConnection {
     int? responseId,
     bool probing = false,
     bool Function()? current,
+    _McpToolCall? tool,
   }) async {
     if (_closed) throw const OxMcpProtocolException('远端 MCP 连接已停止');
+    tool?.check();
     if (current?.call() == false) {
       throw const OxMcpProtocolException('MCP 资源选择已更改');
     }
     final client = _client(timeout);
     final cancelled = Completer<Never>();
+    final expired = Completer<Never>();
+    final deadline = _McpNetworkDeadline(
+      timeout,
+      () => expired.completeError(TimeoutException('远端 MCP 请求超时')),
+    );
     _inFlight[client] = cancelled;
     void checkCurrent([bool checkSelection = true]) {
       if (_closed || !_inFlight.containsKey(client)) {
         throw const OxMcpProtocolException('远端 MCP 请求已结束');
       }
-      if (checkSelection && current?.call() == false) {
-        throw const OxMcpProtocolException('MCP 资源选择已更改');
+      if (checkSelection) {
+        tool?.check();
+        if (current?.call() == false) {
+          throw const OxMcpProtocolException('MCP 资源选择已更改');
+        }
       }
     }
 
     try {
-      return await Future.any<Map<String, dynamic>?>([
-        _exchange(client, packet, timeout, responseId, probing, checkCurrent),
+      final reply = Future.any<Map<String, dynamic>?>([
+        _exchange(
+          client,
+          packet,
+          deadline,
+          responseId,
+          probing,
+          checkCurrent,
+          tool,
+        ),
         cancelled.future,
-      ]).timeout(timeout);
-    } on TimeoutException {
-      if (!_closed && _legacyVersion != null && responseId != null) {
-        _post({
-          'jsonrpc': '2.0',
-          'method': 'notifications/cancelled',
-          'params': {'requestId': responseId},
-        }, _cleanupTimeout).ignore();
-      }
+        expired.future,
+      ]);
+      return await (tool?.untilEnded(reply) ?? reply);
+    } on TimeoutException catch (error) {
+      _cancelLegacyRequest(responseId);
+      if (error is _McpUserTimeout) rethrow;
       throw TimeoutException('远端 MCP 请求超时');
+    } on _McpCallEnded {
+      _cancelLegacyRequest(responseId);
+      rethrow;
     } on OxMcpProtocolException {
       rethrow;
     } on FormatException {
       throw const OxMcpProtocolException('远端 MCP 响应格式无效');
     } catch (_) {
+      tool?.check();
       throw const OxMcpProtocolException('无法与远端 MCP 服务通信');
     } finally {
+      deadline.close();
       _inFlight.remove(client);
       client.close(force: true);
     }
   }
 
+  void _cancelLegacyRequest(int? id) {
+    if (_closed || _legacyVersion == null || id == null) return;
+    _post({
+      'jsonrpc': '2.0',
+      'method': 'notifications/cancelled',
+      'params': {'requestId': id},
+    }, _cleanupTimeout).ignore();
+  }
+
   Future<Map<String, dynamic>?> _exchange(
     HttpClient client,
     Map<String, dynamic> packet,
-    Duration timeout,
+    _McpNetworkDeadline deadline,
     int? responseId,
     bool probing,
     void Function([bool]) checkCurrent,
+    _McpToolCall? tool,
   ) async {
     final method = packet['method'];
     final params = packet['params'];
     final modernRequest = modern || probing;
+    final readLegacyUrls = tool?.legacyUrl == true && tool?.handler != null;
     final request = await client.postUrl(endpoint);
     checkCurrent();
     _setHeaders(request, modernRequest: modernRequest);
@@ -187,6 +220,8 @@ class _HttpMcpConnection extends _McpConnection {
       }
     }
     final bytes = utf8.encode(jsonEncode(packet));
+    checkCurrent();
+    tool?.check(writing: true);
     request.contentLength = bytes.length;
     request.add(bytes);
     final response = await request.close();
@@ -216,7 +251,12 @@ class _HttpMcpConnection extends _McpConnection {
     if (responseId == null || status < 200 || status >= 300) {
       if (responseId != null && status >= 400) {
         final remoteError = mime == 'application/json'
-            ? await _readError(response, responseId, probing: probing)
+            ? await _readError(
+                response,
+                responseId,
+                probing: probing,
+                readLegacyUrls: readLegacyUrls,
+              )
             : null;
         checkCurrent();
         if (remoteError != null) return remoteError;
@@ -232,15 +272,20 @@ class _HttpMcpConnection extends _McpConnection {
         : _responseLimit;
     final Map<String, dynamic> reply;
     if (mime == 'application/json') {
-      reply = _checkedResponse(await _readJson(response, limit), responseId);
+      reply = _checkedResponse(
+        await _readJson(response, limit),
+        responseId,
+        readLegacyUrls: readLegacyUrls,
+      );
     } else if (mime == 'text/event-stream') {
       reply = await _readEvents(
         response,
         responseId,
         limit,
         modernRequest,
-        timeout,
+        deadline,
         checkCurrent,
+        tool,
       );
     } else {
       throw const OxMcpProtocolException('远端 MCP 响应的内容类型不受支持');
@@ -363,6 +408,7 @@ class _HttpMcpConnection extends _McpConnection {
     HttpClientResponse response,
     int id, {
     required bool probing,
+    required bool readLegacyUrls,
   }) async {
     final Object? packet;
     try {
@@ -383,7 +429,7 @@ class _HttpMcpConnection extends _McpConnection {
         throw OxMcpProtocolException(_rpcErrorMessage(code), code: code);
       }
     }
-    return _checkedResponse(packet, id);
+    return _checkedResponse(packet, id, readLegacyUrls: readLegacyUrls);
   }
 
   Future<Map<String, dynamic>> _readEvents(
@@ -391,10 +437,12 @@ class _HttpMcpConnection extends _McpConnection {
     int id,
     int limit,
     bool modernRequest,
-    Duration timeout,
+    _McpNetworkDeadline deadline,
     void Function() checkCurrent,
+    _McpToolCall? tool,
   ) async {
     final data = StringBuffer();
+    final elicitationIds = <Object>{};
     await for (final line in _boundedBody(
       response,
       limit,
@@ -405,7 +453,10 @@ class _HttpMcpConnection extends _McpConnection {
         data.clear();
         if (body.trim().isEmpty) continue;
         final packet = jsonDecode(body);
-        if (packet case {'jsonrpc': '2.0', 'method': final String method}) {
+        if (packet is Map<String, dynamic> &&
+            packet['jsonrpc'] == '2.0' &&
+            packet['method'] is String) {
+          final method = packet['method'] as String;
           if (!packet.containsKey('id')) {
             if (method == 'notifications/tools/list_changed') {
               _toolHeaders.clear();
@@ -414,29 +465,33 @@ class _HttpMcpConnection extends _McpConnection {
           } else if (modernRequest) {
             throw const OxMcpProtocolException('远端 MCP 发送了不支持的服务器请求');
           } else {
-            final serverId = packet['id'];
-            if (serverId is! int && serverId is! String) {
-              throw const OxMcpProtocolException('远端 MCP 请求编号无效');
+            if (method == 'elicitation/create' &&
+                tool?.legacyInteractive == true) {
+              final id = packet['id'];
+              if (!_validMcpServerId(id) ||
+                  elicitationIds.length >= _maxToolElicitations ||
+                  !elicitationIds.add(id!)) {
+                throw const OxMcpProtocolException('远端 MCP 补问编号无效、重复或超限');
+              }
             }
+            final answer = await _answerLegacyRequest(packet, tool, deadline);
             await _post(
-              {
-                'jsonrpc': '2.0',
-                'id': serverId,
-                if (method == 'ping')
-                  'result': <String, dynamic>{}
-                else
-                  'error': {'code': -32601, 'message': 'Method not supported'},
-              },
-              timeout,
+              answer,
+              deadline.budget,
               current: () {
                 checkCurrent();
                 return true;
               },
+              tool: tool,
             );
           }
           continue;
         }
-        return _checkedResponse(packet, id);
+        return _checkedResponse(
+          packet,
+          id,
+          readLegacyUrls: tool?.legacyUrl == true && tool?.handler != null,
+        );
       }
       if (line.startsWith('data:')) {
         final prefix = line.startsWith('data: ') ? 6 : 5;
@@ -465,7 +520,11 @@ class _HttpMcpConnection extends _McpConnection {
     }
   }
 
-  static Map<String, dynamic> _checkedResponse(Object? packet, int id) {
+  static Map<String, dynamic> _checkedResponse(
+    Object? packet,
+    int id, {
+    required bool readLegacyUrls,
+  }) {
     if (packet is! Map<String, dynamic> ||
         packet['jsonrpc'] != '2.0' ||
         packet.containsKey('method') ||
@@ -476,18 +535,34 @@ class _HttpMcpConnection extends _McpConnection {
       throw const OxMcpProtocolException('远端 MCP 响应与请求编号不匹配');
     }
     if (packet.containsKey('error')) {
-      if (packet['error'] case {'code': final int code, 'message': String _}) {
-        return _rpcError(id, code);
+      if (packet['error'] case final Map error
+          when error['code'] is int && error['message'] is String) {
+        final code = error['code'] as int;
+        return _rpcError(
+          id,
+          code,
+          legacyUrls: readLegacyUrls && code == _urlElicitationRequired
+              ? error['data']
+              : null,
+        );
       }
       throw const OxMcpProtocolException('远端 MCP 错误响应格式无效');
     }
     return packet;
   }
 
-  static Map<String, dynamic> _rpcError(int id, int code) => {
+  static Map<String, dynamic> _rpcError(
+    int id,
+    int code, {
+    Object? legacyUrls,
+  }) => {
     'jsonrpc': '2.0',
     'id': id,
-    'error': {'code': code, 'message': _rpcErrorMessage(code)},
+    'error': {
+      'code': code,
+      'message': _rpcErrorMessage(code),
+      'data': ?legacyUrls,
+    },
   };
 
   static String _rpcErrorMessage(int code) => switch (code) {
@@ -495,6 +570,7 @@ class _HttpMcpConnection extends _McpConnection {
     -32020 => '远端 MCP 服务拒绝请求头',
     -32021 => '远端 MCP 服务要求额外的客户端能力',
     -32022 => '远端 MCP 服务不支持此协议版本',
+    _urlElicitationRequired => '远端 MCP 服务要求链接补问',
     _ => '远端 MCP 服务返回错误',
   };
 
@@ -513,6 +589,7 @@ class _HttpMcpConnection extends _McpConnection {
       entry.value.completeError(failure);
       entry.key.close(force: true);
     }
+    endToolCalls();
   }
 
   @override

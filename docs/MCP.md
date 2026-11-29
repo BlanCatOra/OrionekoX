@@ -27,6 +27,14 @@
 
 在「设置 → 工具与 MCP → 调用记录」可按工具名称、显示名、输入或结果查找当前会话中的调用。点开一条记录可查看它所属的回复和步骤。长输入与长结果可展开查找，返回后继续浏览原来的搜索结果。
 
+## 回答工具补问
+
+工具需要补充信息时，原对话会显示「等你回答」，Agent 的「今天」也可以打开这条消息。点「答复」，按服务要求填写文字、数字或选择选项，再提交。可以拒绝或取消。Ox 把答复交给发起请求的服务，并在对话中保留处理状态。
+
+需要到外部网站授权时，先点「查看授权」核对服务和完整地址，再用系统浏览器打开。完成网站上的步骤后，回到 Ox 点「继续」。原工具继续执行后会返回结果。
+
+聊天工具支持现代 MCP 的补问续接和兼容版本的 `elicitation/create`。连接停用或会话结束时，等待中的请求会关闭。 [MCP 补问规范](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation) · [兼容版本](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+
 ## 在聊天中使用提示词模板
 
 已连接的服务器提供提示词模板，且当前对话的 Agent 已获授权时，打开聊天右上角「更多操作 → 聊天插件」，选择服务器和模板。按声明填写必填参数，点「预览模板」查看服务器返回的用户消息与助手消息。预览会把填写的参数交给所选服务器。
@@ -47,4 +55,4 @@
 
 「测试连接」会重新读取服务器的工具清单。程序退出、协商失败或超时时，页面会显示服务器的状态。检查命令和依赖、确认程序使用 stdio MCP 并将普通日志写到标准错误，再点击「重试连接」。点击「停用」会关闭该服务器的进程并撤回工具。
 
-Ox 支持 `2026-07-28` 的 stdio 发现协议，以及 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` 的初始化握手。交互式追加输入会在工具结果中提示。[stdio 传输与兼容规则](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) · [2025-11-25 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+Ox 支持 `2026-07-28` 的 stdio 发现协议，以及 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` 的初始化握手。 [stdio 传输与兼容规则](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) · [2025-11-25 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)

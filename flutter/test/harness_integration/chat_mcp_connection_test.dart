@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
+import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
@@ -16,6 +17,7 @@ const _agent = 'reader';
 const _other = 'editor';
 const _model = 'test-model';
 const _secret = 'credential-fixture';
+const _lookupState = ' eyJwYWdlIjozfQ==\n';
 const _deadline = Duration(seconds: 5);
 
 Map<String, dynamic> _call(
@@ -60,20 +62,24 @@ Future<T> _chatEvent<T>(
 class _LocalHttp extends HttpOverrides {}
 
 class _Fixture {
-  _Fixture(this.host, this.app, this.chat, this.disk);
+  _Fixture(this.host, this.app, this.chat, this.disk, this.respondToTool);
 
   final HttpServer host;
   final OxAppProviders app;
   final OxChatRuntimeController chat;
   final OxPersistenceService disk;
+  final Map<String, Object?> Function(Map<String, dynamic> request)?
+  respondToTool;
   final providerBodies = <Map<String, dynamic>>[];
+  final toolRequests = <Map<String, dynamic>>[];
   final rpcCalls = <String>[];
   final listReceived = Completer<void>();
   Completer<void>? releaseList;
 
   static Future<_Fixture> start(
-    Map<String, dynamic> Function(Map<String, dynamic>, int) respond,
-  ) async {
+    Map<String, dynamic> Function(Map<String, dynamic>, int) respond, {
+    Map<String, Object?> Function(Map<String, dynamic>)? respondToTool,
+  }) async {
     final directory = await Directory.systemTemp.createTemp('ox-chat-mcp-');
     final host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final disk = OxPersistenceService(filePath: '${directory.path}/state.json');
@@ -99,7 +105,7 @@ class _Fixture {
       seedInitialDemo: false,
       seedCardGreeting: false,
     )..updateActiveSessionBinding(agentId: _agent);
-    final fixture = _Fixture(host, app, chat, disk);
+    final fixture = _Fixture(host, app, chat, disk, respondToTool);
     host.listen((req) async {
       final body = jsonDecode(
         await utf8.decoder.bind(req).join(),
@@ -151,6 +157,7 @@ class _Fixture {
     expect(req.headers.value('authorization'), 'Bearer $_secret');
     final method = body['method'] as String;
     rpcCalls.add(method);
+    if (method == 'tools/call') toolRequests.add(body);
     if (method == 'tools/list') {
       if (!listReceived.isCompleted) listReceived.complete();
       await releaseList?.future;
@@ -170,12 +177,14 @@ class _Fixture {
           },
         ],
       },
-      'tools/call' => {
-        'resultType': 'complete',
-        'content': [
-          {'type': 'text', 'text': '已核对目录'},
-        ],
-      },
+      'tools/call' =>
+        respondToTool?.call(body) ??
+            {
+              'resultType': 'complete',
+              'content': [
+                {'type': 'text', 'text': '已核对目录'},
+              ],
+            },
       _ => throw StateError('意外的 MCP 夹具方法 $method'),
     };
     req.response.headers.contentType = ContentType.json;
@@ -196,7 +205,208 @@ class _Fixture {
       );
 }
 
+Map<String, Object?> _lookupWithQuestion(Map<String, dynamic> request) {
+  final params = request['params'] as Map;
+  if (!params.containsKey('inputResponses')) {
+    return {
+      'resultType': 'input_required',
+      'requestState': _lookupState,
+      'inputRequests': {
+        'selection': {
+          'method': 'elicitation/create',
+          'params': {
+            'message': '请选择要核对的分类。',
+            'requestedSchema': {
+              'type': 'object',
+              'properties': {
+                'category': {
+                  'type': 'string',
+                  'enum': ['observatory', 'library'],
+                },
+                'limit': {'type': 'integer', 'minimum': 1},
+              },
+              'required': ['category'],
+            },
+          },
+        },
+      },
+    };
+  }
+  return {
+    'resultType': 'complete',
+    'content': [
+      {'type': 'text', 'text': '目录已核对。'},
+    ],
+  };
+}
+
+Future<_Fixture> _startWithToolQuestion() async {
+  final fixture = await _Fixture.start(
+    (body, round) => round == 1
+        ? {
+            'tool_calls': [
+              _call(
+                'lookup',
+                _toolNames(body)
+                    .singleWhere((name) => name.startsWith('mcp_lookup_')),
+                {'section': 'evening'},
+              ),
+            ],
+          }
+        : {'content': '核对结束。'},
+    respondToTool: _lookupWithQuestion,
+  );
+  final config = fixture.config('directory', '目录服务', _agent);
+  expect(await fixture.app.saveMcpServer(config, approveLaunch: true), isTrue);
+  expect(await fixture.app.mcpChatTools.connect(config.id), isTrue);
+  return fixture;
+}
+
 void main() {
+  test(
+    '已批准的 MCP 工具等候答复，Agent 状态可回原轮，答复只发给该服务',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final fixture = await _startWithToolQuestion();
+      final chat = fixture.chat;
+      final origin = chat.activeSessionId;
+      final sent = chat.sendMessageWithActiveConfig('核对晚间目录。');
+      await sent.timeout(_deadline);
+      final reply = chat.messages.last;
+      expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(fixture.toolRequests, isEmpty);
+      chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+      final question = await _chatEvent(chat, () => chat.pendingMcpElicitation);
+      final request = fixture.app.agentPresence.requestsFor(_agent).single;
+      expect(request.kind, OxAgentRequestKind.answer);
+      expect(request.task.session, origin);
+      expect(request.task.message, reply.id);
+      expect(fixture.app.agentPresence.requestsFor(_other), isEmpty);
+      expect(question.request.fields.map((field) => field.id), [
+        'category',
+        'limit',
+      ]);
+      expect(fixture.providerBodies, hasLength(1));
+      expect(fixture.toolRequests, hasLength(1));
+      final revision = chat.sessionSelectionRevision;
+      chat.createSession('旁侧笔记', agentId: _agent);
+      expect(chat.pendingMcpElicitation, isNull);
+      expect(fixture.app.agentPresence.requestsFor(_agent).single, request);
+      chat.switchSession(origin);
+      expect(chat.pendingMcpElicitation, same(question));
+      expect(
+        await chat.presentMcpElicitationFromChat(
+          question,
+          selectionRevision: revision,
+          present: (_) async => throw StateError('stale selection'),
+        ),
+        isFalse,
+      );
+      expect(
+        await chat.presentMcpElicitationFromChat(
+          question,
+          selectionRevision: chat.sessionSelectionRevision,
+          present: (_) async =>
+              const OxMcpElicitationResponse.accept({'category': 'unknown'}),
+        ),
+        isFalse,
+      );
+      expect(fixture.toolRequests, hasLength(1));
+      expect(
+        await chat.presentMcpElicitationFromChat(
+          question,
+          selectionRevision: chat.sessionSelectionRevision,
+          present: (current) async {
+            expect(current(), isTrue);
+            return const OxMcpElicitationResponse.accept({
+              'category': 'observatory',
+              'limit': 17,
+            });
+          },
+        ),
+        isTrue,
+      );
+      await _chatEvent(
+        chat,
+        () => reply.deliveryState == 'sent' && reply.text == '核对结束。'
+            ? reply
+            : null,
+      );
+      expect(fixture.toolRequests, hasLength(2));
+      final original = fixture.toolRequests.first;
+      final resumed = fixture.toolRequests.last;
+      expect(original['id'], isNot(resumed['id']));
+      expect(resumed['params'], {
+        ...(original['params'] as Map),
+        'requestState': _lookupState,
+        'inputResponses': {
+          'selection': {
+            'action': 'accept',
+            'content': {'category': 'observatory', 'limit': 17},
+          },
+        },
+      });
+      expect(
+        _toolResponses(fixture.providerBodies.last).single,
+        containsPair('content', '目录已核对。'),
+      );
+      expect(
+        jsonEncode(fixture.providerBodies),
+        isNot(contains('observatory')),
+      );
+      expect(fixture.app.agentPresence.requestsFor(_agent), isEmpty);
+      final trace = reply.toolChain.single;
+      final stored = trace.toJson();
+      expect(jsonEncode(stored), isNot(contains('observatory')));
+      expect(jsonEncode(stored), isNot(contains('请选择要核对的分类')));
+      expect(
+        OxToolCallTrace.fromJson(stored).mcpElicitation?.status,
+        OxChatMcpElicitationStatus.answered,
+      );
+      expect(
+        OxToolCallTrace.fromJson(
+          stored,
+          allowLocalSources: false,
+        ).mcpElicitation,
+        isNull,
+      );
+    }, _LocalHttp()),
+  );
+
+  test(
+    '关闭 MCP 连接会撤回进行中的补问，迟到答复不会提交',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final fixture = await _startWithToolQuestion();
+      final chat = fixture.chat;
+      await chat.sendMessageWithActiveConfig('核对晚间目录。').timeout(_deadline);
+      final reply = chat.messages.last;
+      chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+      final question = await _chatEvent(chat, () => chat.pendingMcpElicitation);
+      final answer = Completer<OxMcpElicitationResponse>();
+      final presentation = chat.presentMcpElicitationFromChat(
+        question,
+        selectionRevision: chat.sessionSelectionRevision,
+        present: (_) => answer.future,
+      );
+      fixture.app.setMcpServerEnabled('directory', false);
+      answer.complete(
+        const OxMcpElicitationResponse.accept({'category': 'observatory'}),
+      );
+      expect(await presentation.timeout(_deadline), isFalse);
+      await _chatEvent(
+        chat,
+        () => chat.activeStreamingReply == null ? reply : null,
+      );
+      expect(fixture.toolRequests, hasLength(1));
+      expect(fixture.providerBodies, hasLength(1));
+      expect(chat.pendingMcpElicitation, isNull);
+      expect(fixture.app.agentPresence.requestsFor(_agent), isEmpty);
+      expect(
+        reply.toolChain.single.mcpElicitation?.status,
+        OxChatMcpElicitationStatus.expired,
+      );
+    }, _LocalHttp()),
+  );
+
   test('MCP 工具只接受通用模式与已知标识', () {
     expect(OxMcpConnectTool.parse({'action': 'connect'}).connectionId, isNull);
     for (final preset in OxMcpConnectorPreset.values) {

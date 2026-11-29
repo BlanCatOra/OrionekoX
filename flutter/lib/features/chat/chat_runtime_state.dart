@@ -33,6 +33,7 @@ import 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart';
 import 'package:orionekox/core/services/chat_features/ox_chat_transcript_import.dart';
 import 'package:orionekox/core/services/chat_features/ox_attachment_prompt.dart';
 import 'package:orionekox/core/services/ox_chat_stream_service.dart';
+import 'package:orionekox/core/services/ox_mcp_elicitation.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/providers/ox_image_generation.dart';
@@ -53,6 +54,7 @@ import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart' show OxMcpCatalog;
 import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connector_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
@@ -82,6 +84,7 @@ part 'chat_quote_draft.dart';
 part 'chat_plan_handoff.dart';
 part 'chat_user_question.dart';
 part 'chat_mcp_connection.dart';
+part 'chat_mcp_elicitation.dart';
 part 'chat_credential_request.dart';
 part 'chat_api_attachments.dart';
 part 'chat_image_generation.dart';
@@ -415,6 +418,7 @@ class _SseConversation {
   // 工具结果会随同轮历史重发，每次写入前都核对来源。
   final memoryToolResults = <_MemoryToolResult>[];
   final userQuestionResults = <_UserQuestionAuthorization>[];
+  final mcpElicitationCatalogs = <OxToolRegistration, OxMcpCatalog>{};
   final mcpConnectionResults = <_McpConnectionResult>[];
   final mcpListedConnections = <String>{};
   final credentialGrants = <OxAgentAccount>[];
@@ -491,6 +495,7 @@ class OxToolCallTrace {
     this.memorySources,
     this.workspaceArtifact,
     this.mcpConnection,
+    this.mcpElicitation,
     this.credentialRequest,
     this.operitHooks = const [],
     this.isError = false,
@@ -504,6 +509,7 @@ class OxToolCallTrace {
   final OxMemoryToolSources? memorySources;
   final OxWorkspaceArtifactLink? workspaceArtifact;
   final OxChatMcpConnection? mcpConnection;
+  final OxChatMcpElicitationReceipt? mcpElicitation;
   final OxChatCredentialRequest? credentialRequest;
   final List<OxOperitToolHookReceipt> operitHooks;
   final String _arguments;
@@ -557,10 +563,16 @@ class OxToolCallTrace {
   /// 配对用的键：优先后端调用标识。
   String get pairingKey => callId.isNotEmpty ? callId : id;
 
+  bool get showsInToolCallCard => mcpConnection == null &&
+      credentialRequest == null &&
+      (mcpElicitation?.status != OxChatMcpElicitationStatus.waiting ||
+          resolvedOutcome.isTerminal);
+
   OxToolCallTrace copyWith({
     OxMemoryToolSources? memorySources,
     OxWorkspaceArtifactLink? workspaceArtifact,
     OxChatMcpConnection? mcpConnection,
+    OxChatMcpElicitationReceipt? mcpElicitation,
     OxChatCredentialRequest? credentialRequest,
     List<OxOperitToolHookReceipt>? operitHooks,
     String? argsSummary,
@@ -577,6 +589,7 @@ class OxToolCallTrace {
       memorySources: memorySources ?? this.memorySources,
       workspaceArtifact: workspaceArtifact ?? this.workspaceArtifact,
       mcpConnection: mcpConnection ?? this.mcpConnection,
+      mcpElicitation: mcpElicitation ?? this.mcpElicitation,
       credentialRequest: credentialRequest ?? this.credentialRequest,
       operitHooks: operitHooks ?? this.operitHooks,
       argsSummary: argsSummary ?? _arguments,
@@ -597,6 +610,8 @@ class OxToolCallTrace {
     if (memorySources != null) 'localMemorySources': memorySources!.toJson(),
     if (workspaceArtifact != null) 'localWorkspaceArtifact': workspaceArtifact!.toJson(),
     if (mcpConnection != null) 'localMcpConnection': mcpConnection!.toJson(),
+    if (mcpElicitation != null)
+      'localMcpElicitation': mcpElicitation!.toJson(),
     if (credentialRequest != null)
       'localCredentialRequest': credentialRequest!.toJson(),
     if (operitHooks.isNotEmpty)
@@ -612,6 +627,7 @@ class OxToolCallTrace {
 
   factory OxToolCallTrace.fromJson(Map<String, dynamic> json, {bool allowLocalSources = true}) {
     final name = json['toolName'] as String? ?? '';
+    final mcpLabel = json['mcpLabel'] is String ? json['mcpLabel'] as String : '';
     final output = json['outputSummary'] as String? ?? '';
     final rawOutcome = json['outcome'] as String?;
     // 旧版的 rejected 同时保存人工拒绝和权限拦截，只识别宿主当时写入的明确原因。
@@ -631,7 +647,7 @@ class OxToolCallTrace {
     return OxToolCallTrace(
       id: json['id'] as String? ?? '',
       toolName: name,
-      mcpLabel: json['mcpLabel'] is String ? json['mcpLabel'] as String : '',
+      mcpLabel: mcpLabel,
       memorySources: allowLocalSources &&
               (name == 'memory_search' || name == 'memory_add') &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '')
@@ -647,6 +663,9 @@ class OxToolCallTrace {
       mcpConnection: allowLocalSources && name == OxMcpConnectTool.name &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '')
           ? OxChatMcpConnection.read(json['localMcpConnection'])
+          : null,
+      mcpElicitation: allowLocalSources && mcpLabel.isNotEmpty
+          ? OxChatMcpElicitationReceipt.read(json['localMcpElicitation'])
           : null,
       credentialRequest: allowLocalSources && name == OxCredentialRequestTool.name &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '')
@@ -1463,6 +1482,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.addListener(_checkPendingUserQuestion);
     _appProviders?.addListener(_checkPendingMcpConnection);
     _appProviders?.addListener(_checkPendingCredentialRequest);
+    _appProviders?.addListener(_checkPendingMcpElicitation);
     _appProviders?.addListener(_syncRemoteHarnessActivity);
     if (resumeHarness) _resumeSavedHarnessTurn();
     _syncRemoteHarnessActivity();
@@ -1511,6 +1531,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   OxPendingUserQuestion? _pendingUserQuestion;
   OxPendingMcpConnection? _pendingMcpConnection;
   OxPendingCredentialRequest? _pendingCredentialRequest;
+  OxPendingMcpElicitation? _pendingMcpElicitation;
 
   /// 当前进行中的 Harness 轮次句柄。
   OxHarnessTurnHandle? _activeHarnessCall;
@@ -1523,7 +1544,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   Object? _activeOperationToken;
   OxOperitLinuxTrial? _activeOperitRun;
   OxOperitToolInvocation? _activeOperitToolHook;
-  ({OxChatMessage reply, OxToolCancellation cancellation})? _activePhoneDisplayCall;
+  ({OxChatMessage reply, OxToolCancellation cancellation})? _activeCancellableToolCall;
   bool _desktopSaving = false;
   OxHarnessCall? _nativeHistoryCall;
 
@@ -1682,6 +1703,14 @@ class OxChatRuntimeController extends ChangeNotifier {
       _finishCredentialRequest(
         request,
         OxChatCredentialRequestStatus.expired,
+        publish: false,
+      );
+    }
+    if (_pendingMcpElicitation case final request?
+        when request._selectionRevision != null) {
+      _finishMcpElicitation(
+        request,
+        OxChatMcpElicitationStatus.cancelled,
         publish: false,
       );
     }
@@ -3050,6 +3079,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _checkPendingUserQuestion();
     _checkPendingMcpConnection();
     _checkPendingCredentialRequest();
+    _checkPendingMcpElicitation();
     _discardInvalidQuotes();
     _persistNow();
     notifyListeners();
@@ -3401,7 +3431,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   );
 
   String? inputBusyReason(String session) {
-    if (_pendingUserQuestion?.sessionId == session) return '此会话正在等待答复。';
+    if (_pendingUserQuestion?.sessionId == session ||
+        _pendingMcpElicitation?.sessionId == session) {
+      return '此会话正在等待答复。';
+    }
     if (_pendingMcpConnection?.sessionId == session) return '此会话正在等待 MCP 连接。';
     if (_pendingCredentialRequest?.sessionId == session) {
       return '此会话正在等待授权。';
@@ -6763,7 +6796,23 @@ class OxChatRuntimeController extends ChangeNotifier {
           context: toolContext,
           reply: reply,
           sourceMessageDigest: conversation.sourceMessageDigest,
-          ownsExecution: ownsExecution,
+          ownsExecution: () {
+            if (!ownsExecution()) return false;
+            if (!conversation.mcpElicitationCatalogs.containsKey(entry.registration)) {
+              return true;
+            }
+            try {
+              _checkUserQuestionRecipient(
+                providers: providers,
+                owner: toolContext,
+                recipient: conversation.imageRecipient!,
+                model: model,
+              );
+              return true;
+            } on FormatException {
+              return false;
+            }
+          },
           confirmed: confirmed,
           workflow: conversation.inputSource == OxChatInputSource.workflow,
           enableLifecycle: !conversation.inputSource.isBackground,
@@ -6821,6 +6870,31 @@ class OxChatRuntimeController extends ChangeNotifier {
                     model: model,
                     checkCurrent: checkCurrent,
                     recordGrant: conversation.credentialGrants.add,
+                  );
+                }
+              : null,
+          onMcpElicitation: conversation.supportsUserQuestions
+              ? (request, checkCurrent) {
+                  checkCurrent();
+                  final registration = entry.registration!;
+                  final catalog = providers.mcpChatTools.catalog(registration.server);
+                  if (catalog == null) {
+                    throw const FormatException('发起补问的 MCP 连接已更改。');
+                  }
+                  if (!conversation.mcpElicitationCatalogs.containsKey(registration)) {
+                    conversation.mcpElicitationCatalogs[registration] = catalog;
+                    conversation.userQuestionResults.add((
+                      registration: registration,
+                      confirmed: confirmed,
+                    ));
+                  }
+                  providers.agentPresence.end(operation);
+                  return _requestMcpElicitation(
+                    request: request,
+                    owner: toolContext,
+                    reply: reply,
+                    entry: entry,
+                    checkCurrent: checkCurrent,
                   );
                 }
               : null,
@@ -7198,7 +7272,8 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   List<OxAgentRequest> _agentRequests() {
     if (_pendingUserQuestion == null && _pendingMcpConnection == null &&
-        _pendingCredentialRequest == null && _pendingApprovals.isEmpty &&
+        _pendingCredentialRequest == null && _pendingMcpElicitation == null &&
+        _pendingApprovals.isEmpty &&
         _harnessApproval == null) {
       return const [];
     }
@@ -7226,6 +7301,16 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_pendingUserQuestion case final pending?) {
       add(
         OxAgentRequestKind.answer,
+        sessions.where((row) => row.id == pending.sessionId).firstOrNull,
+        pending._reply,
+        agentId: pending.agentId,
+      );
+    }
+    if (_pendingMcpElicitation case final pending?) {
+      add(
+        pending.request.mode == OxMcpElicitationMode.form
+            ? OxAgentRequestKind.answer
+            : OxAgentRequestKind.credential,
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,
@@ -7579,6 +7664,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     )? requestUserAnswers,
     OxRequestMcpConnection? requestMcpConnection,
     OxRequestCredential? requestCredential,
+    OxMcpElicitationHandler? onMcpElicitation,
     void Function(OxDeviceUsageRead)? onDeviceUsageRead,
     OxSharedDiaryToolAccess? sharedDiary,
     void Function(OxAgentReadingPage)? onReadingPage,
@@ -7709,10 +7795,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
         ? OxOperitLinuxTrial() : null;
     if (linuxRun != null) _activeOperitRun = linuxRun;
-    final displayCancellation = spec.source == OxToolSource.builtin &&
-        spec.name == OxPhoneDisplayTools.spec.name ? OxToolCancellation() : null;
-    if (displayCancellation != null) {
-      _activePhoneDisplayCall = (reply: reply, cancellation: displayCancellation);
+    final canCancel = spec.source == OxToolSource.mcp ||
+        (spec.source == OxToolSource.builtin && spec.name == OxPhoneDisplayTools.spec.name);
+    final toolCancellation = canCancel ? OxToolCancellation() : null;
+    if (toolCancellation != null) {
+      _activeCancellableToolCall = (reply: reply, cancellation: toolCancellation);
     }
     final replayId = entry.replayId;
     final memoryWrite =
@@ -7775,9 +7862,10 @@ class OxChatRuntimeController extends ChangeNotifier {
         linuxOperitRun: linuxRun,
         expectedRegistration: entry.registration,
         ownsCall: ownsExecution,
-        cancellation: displayCancellation,
+        cancellation: toolCancellation,
         lifecycle: lifecycle,
         requestUserAnswers: requestUserAnswers,
+        onMcpElicitation: onMcpElicitation,
       );
     } catch (_) {
       lifecycle?.finish(success: false, error: '工具执行失败。', threw: true);
@@ -7785,9 +7873,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     } finally {
       if (identical(_activeOperitRun, linuxRun)) _activeOperitRun = null;
       if (identical(_activeOperitToolHook, lifecycle)) _activeOperitToolHook = null;
-      if (displayCancellation != null &&
-          identical(_activePhoneDisplayCall?.cancellation, displayCancellation)) {
-        _activePhoneDisplayCall = null;
+      if (toolCancellation != null &&
+          identical(_activeCancellableToolCall?.cancellation, toolCancellation)) {
+        _activeCancellableToolCall = null;
+      }
+      if (_pendingMcpElicitation case final pending?
+          when identical(pending._reply, reply) && identical(pending._entry, entry)) {
+        _finishMcpElicitation(pending, OxChatMcpElicitationStatus.expired);
       }
     }
   }
@@ -7873,6 +7965,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _clearUserQuestion(onlyReply: onlyReply);
     _clearMcpConnection(onlyReply: onlyReply);
     _clearCredentialRequest(onlyReply: onlyReply);
+    _clearMcpElicitation(onlyReply: onlyReply);
     final streamReply =
         onlyReply == null || identical(_streamingTarget, onlyReply)
         ? _streamingTarget
@@ -7888,10 +7981,10 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (onlyReply == null || streamReply != null) {
       _activeOperitToolHook?.cancel('工具调用已取消。');
     }
-    final displayCall = _activePhoneDisplayCall;
-    if (displayCall != null && (onlyReply == null || identical(displayCall.reply, onlyReply))) {
-      _activePhoneDisplayCall = null;
-      displayCall.cancellation.cancel();
+    final toolCall = _activeCancellableToolCall;
+    if (toolCall != null && (onlyReply == null || identical(toolCall.reply, onlyReply))) {
+      _activeCancellableToolCall = null;
+      toolCall.cancellation.cancel();
     }
     _cancelContainerReplySave();
     streamReply?._endRequest();
@@ -8608,11 +8701,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeHarnessPrompt?.cancel();
     _activeOperitRun?.cancel();
     _activeOperitToolHook?.cancel('工具调用已取消。');
-    _activePhoneDisplayCall?.cancellation.cancel();
-    _activePhoneDisplayCall = null;
+    _activeCancellableToolCall?.cancellation.cancel();
+    _activeCancellableToolCall = null;
     _clearUserQuestion();
     _clearMcpConnection();
     _clearCredentialRequest();
+    _clearMcpElicitation();
     _nativeHistoryCall?.cancel();
     _disposed = true;
     _appProviders?.unbindChatMemory(this);
@@ -8625,6 +8719,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _appProviders?.removeListener(_checkPendingUserQuestion);
     _appProviders?.removeListener(_checkPendingMcpConnection);
     _appProviders?.removeListener(_checkPendingCredentialRequest);
+    _appProviders?.removeListener(_checkPendingMcpElicitation);
     _appProviders?.removeListener(_syncRemoteHarnessActivity);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;

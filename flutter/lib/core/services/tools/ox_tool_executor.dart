@@ -9,6 +9,7 @@ import '../agents/ox_agent_presence.dart';
 import '../agents/ox_agent_reading_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
 import '../diary/ox_agent_diary_store.dart';
+import '../ox_mcp_elicitation.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
@@ -291,6 +292,7 @@ class OxToolExecutor {
       OxUserQuestionnaire questions,
       void Function() checkCurrent,
     )? requestUserAnswers,
+    OxMcpElicitationHandler? onMcpElicitation,
   }) async {
     OxToolExecutionResult denied(String reason, {bool checked = true}) {
       if (checked) lifecycle?.permission(false, reason: reason);
@@ -363,12 +365,18 @@ class OxToolExecutor {
         error: 'Operit 工具执行环境未就绪',
       );
     }
-    void checkCurrent() {
+    void checkCurrent({bool allowMissingTool = false}) {
       final live = _registry.byName(toolName);
-      final reason = changedAuthorization() ?? (live?.registration != spec.registration
-          ? '本轮请求中的工具已移除或更改'
-          : _registry.denyReason(toolName) ?? agentDenyReason?.call(toolName, context) ??
-              (!confirmed && _registry.needsConfirmation(toolName) ? '工具授权已改为需要确认' : null));
+      final removedAfterSend = live == null && allowMissingTool;
+      final reason = changedAuthorization() ??
+          (!removedAfterSend && live?.registration != spec.registration
+              ? '本轮请求中的工具已移除或更改'
+              : null) ??
+          (removedAfterSend ? null : _registry.denyReason(toolName)) ??
+          agentDenyReason?.call(toolName, context) ??
+          (!confirmed && _registry.needsConfirmation(toolName)
+              ? '工具授权已改为需要确认'
+              : null);
       if (reason != null) throw _ToolAuthorizationChanged(reason);
     }
     final linuxRun = spec.source == OxToolSource.operit && defaultTargetPlatform == TargetPlatform.linux
@@ -509,14 +517,29 @@ class OxToolExecutor {
       return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: '工具 $toolName 没有可用执行通道');
     }
     lifecycle?.started();
+    final cancelled = cancellation == null ? null : Completer<void>();
+    if (cancelled != null) cancellation!.onCancel = cancelled.complete;
     try {
-      final result = await _mcp!.call(spec, arguments, context!.agentId);
+      checkCurrent();
+      final result = await _mcp!.call(
+        spec,
+        arguments,
+        context!.agentId,
+        onElicitation: onMcpElicitation,
+        // 目录刷新可移除已发送调用的旧工具名。续问写入仍由 MCP 连接核对目录修订。
+        checkCurrent: () => checkCurrent(allowMissingTool: true),
+        cancelled: cancelled?.future,
+      );
       return OxToolExecutionResult(callId: callId, toolName: toolName, ok: !result.isError,
         output: result.isError ? '' : result.content, error: result.isError ? 'MCP 工具报告错误：${result.content}' : '');
+    } on _ToolAuthorizationChanged catch (e) {
+      return denied(e.reason);
     } catch (e) {
       final error = 'MCP 调用失败：$e';
       lifecycle?.finish(success: false, error: error, threw: true);
       return OxToolExecutionResult(callId: callId, toolName: toolName, ok: false, error: error);
+    } finally {
+      cancellation?.onCancel = null;
     }
   }
 }

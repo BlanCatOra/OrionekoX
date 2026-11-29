@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'ox_mcp_elicitation.dart';
 import 'tools/ox_mcp_server_config.dart';
 
+export 'ox_mcp_elicitation.dart' show OxMcpElicitationHandler;
+
 part 'ox_mcp_http_transport.dart';
+part 'ox_mcp_tool_call.dart';
 part 'ox_mcp_prompts.dart';
 part 'ox_mcp_resources.dart';
 
@@ -251,6 +255,7 @@ class OxMcpProcessService {
             resourceRevision++;
           case 'notifications/tools/list_changed':
             catalogRevision++;
+            link.endToolCalls(interactingOnly: true);
           default:
             return;
         }
@@ -319,7 +324,7 @@ class OxMcpProcessService {
     final data = _result(
       await link.request('initialize', {
         'protocolVersion': legacyVersions.first,
-        'capabilities': <String, dynamic>{},
+        'capabilities': _elicitationCapabilities,
         'clientInfo': _client,
       }, requestTimeout),
     );
@@ -568,20 +573,126 @@ class OxMcpProcessService {
     String name,
     Map<String, dynamic> args, {
     Duration timeout = const Duration(seconds: 30),
+    OxMcpElicitationHandler? onElicitation,
+    void Function()? checkCurrent,
+    Future<void>? cancelled,
   }) async {
-    if (!supportsTools) throw const OxMcpProtocolException('该服务器未提供工具能力');
-    final generation = _generation;
-    final origin = _connection;
-    final result = _result(
-      await sendRequest(
-        'tools/call',
-        params: {'name': name, 'arguments': args},
-        timeout: timeout,
-      ),
-    );
-    if (generation != _generation || origin != _connection) {
-      throw StateError('MCP 服务已更换');
+    final link = _connection;
+    if (!supportsTools || link == null) {
+      throw const OxMcpProtocolException('该服务器未提供工具能力');
     }
+    final generation = _generation, revision = catalogRevision;
+    final tool = _McpToolCall(
+      legacyVersion: link.modern ? null : protocolVersion,
+      handler: onElicitation,
+      cancelled: cancelled,
+      validate: () {
+        if (generation != _generation || link != _connection) {
+          throw const _McpCallEnded();
+        }
+        checkCurrent?.call();
+      },
+      validateDeclaration: () {
+        if (revision != catalogRevision) throw const _McpCallEnded();
+      },
+    );
+    link.toolCalls.add(tool);
+    try {
+      tool.check(writing: true);
+      final Map<String, dynamic> arguments;
+      try {
+        arguments = jsonDecode(jsonEncode(args)) as Map<String, dynamic>;
+      } catch (_) {
+        throw const OxMcpProtocolException('MCP 工具参数格式无效');
+      }
+      final original = <String, dynamic>{
+        'name': name,
+        'arguments': arguments,
+        if (link.modern)
+          '_meta': {
+            ..._modernMeta,
+            if (onElicitation != null)
+              'io.modelcontextprotocol/clientCapabilities':
+                  _elicitationCapabilities,
+          },
+      };
+      final result = await _invokeTool(link, tool, original, timeout);
+      tool.check();
+      return _toolResult(result);
+    } finally {
+      link.toolCalls.remove(tool);
+      tool.end();
+    }
+  }
+
+  Future<Map<String, dynamic>> _invokeTool(
+    _McpConnection link,
+    _McpToolCall tool,
+    Map<String, dynamic> original,
+    Duration timeout,
+  ) async {
+    var params = original;
+    for (var round = 0; ; round++) {
+      tool.check(writing: true);
+      final reply = await link.request(
+        'tools/call',
+        params,
+        timeout,
+        tool: tool,
+      );
+      tool.check();
+      if (reply['result'] case final Map<String, dynamic> raw
+          when link.modern && raw['resultType'] == 'input_required') {
+        if (tool.handler == null) return _result(reply);
+        if (round >= _maxToolContinuations) {
+          throw const OxMcpProtocolException('MCP 工具补问轮数超过限制');
+        }
+        final input = _modernToolInput(raw, tool);
+        final questions = input.questions;
+        final responses = <String, Map<String, Object?>>{};
+        if (questions != null) {
+          for (final entry in questions.entries) {
+            responses[entry.key] = await tool.answer(entry.value);
+          }
+        }
+        params = {
+          ...original,
+          if (questions != null) 'inputResponses': responses,
+          'requestState': ?input.state,
+        };
+        continue;
+      }
+      if (reply['error']
+          case {'code': _urlElicitationRequired, 'data': final data}
+          when tool.legacyUrl && tool.handler != null) {
+        if (round >= _maxToolContinuations) {
+          throw const OxMcpProtocolException('MCP 工具补问轮数超过限制');
+        }
+        for (final request in _requiredLegacyUrls(data, tool)) {
+          final answer = await tool.answer(request);
+          if (answer['action'] != 'accept') {
+            throw const OxMcpProtocolException(
+              '用户未继续 MCP 链接补问',
+              code: _urlElicitationRequired,
+            );
+          }
+        }
+        // 旧版在用户主动确认完成链接操作后使用相同参数重试原请求。
+        continue;
+      }
+      if (reply['error'] case {'code': _urlElicitationRequired}) {
+        throw const OxMcpProtocolException(
+          'MCP 服务要求链接补问',
+          code: _urlElicitationRequired,
+        );
+      }
+      return _result(reply);
+    }
+  }
+
+  static ({bool isError, String content}) _toolResult(
+    Map<String, dynamic> result,
+  ) {
     final content = result['content'];
     if (content is! List ||
         content.any((block) => block is! Map || block['type'] is! String) ||
@@ -633,6 +744,13 @@ class OxMcpProcessService {
 
 abstract class _McpConnection {
   bool modern = false;
+  final toolCalls = <_McpToolCall>{};
+
+  void endToolCalls({bool interactingOnly = false}) {
+    for (final tool in toolCalls) {
+      if (!interactingOnly || tool.interacting) tool.end();
+    }
+  }
 
   void listen({
     required void Function(String method) onListChanged,
@@ -644,6 +762,7 @@ abstract class _McpConnection {
     Map<String, dynamic> params,
     Duration timeout, {
     bool Function()? current,
+    _McpToolCall? tool,
   });
 
   Future<void> initialized(String version, Duration timeout);
@@ -653,11 +772,11 @@ abstract class _McpConnection {
 class _StdioConnection extends _McpConnection {
   _StdioConnection(this.process);
   final Process process;
-  final _pending = <int, Completer<Map<String, dynamic>>>{};
+  final _pending = <int, _StdioMcpRequest>{};
   int _nextId = 0;
   bool ended = false;
   Future<void> _writes = Future.value();
-  Future<void>? _resourceSlot;
+  Future<void>? _exclusiveSlot;
   bool _resourceOnWire = false;
   late void Function(String, int?) _end;
 
@@ -671,6 +790,7 @@ class _StdioConnection extends _McpConnection {
       if (ended) return;
       ended = true;
       _failPending(reason);
+      endToolCalls();
       onEnd(reason, code);
     }
 
@@ -700,25 +820,15 @@ class _StdioConnection extends _McpConnection {
                   onListChanged(method as String);
                 }
               } else if (!modern) {
-                unawaited(
-                  write({
-                    'jsonrpc': '2.0',
-                    'id': data['id'],
-                    if (method == 'ping')
-                      'result': <String, dynamic>{}
-                    else
-                      'error': {
-                        'code': -32601,
-                        'message': 'Method not supported',
-                      },
-                  }).catchError((Object _) {}),
-                );
+                _handleServerRequest(data).ignore();
               }
               return;
             }
             if (data['id'] is int &&
                 (data.containsKey('result') != data.containsKey('error'))) {
-              _pending.remove(data['id'])?.complete(data);
+              final pending = _pending.remove(data['id']);
+              pending?.end();
+              pending?.response.complete(data);
             }
           },
           onError: (Object error) {
@@ -753,10 +863,15 @@ class _StdioConnection extends _McpConnection {
     }
   }
 
-  Future<void> write(Map<String, dynamic> packet) {
+  Future<void> write(
+    Map<String, dynamic> packet, {
+    void Function()? checkCurrent,
+  }) {
     final output = _writes.then((_) async {
       if (ended) throw StateError('MCP 服务已断开');
-      process.stdin.writeln(jsonEncode(packet));
+      final line = jsonEncode(packet);
+      checkCurrent?.call();
+      process.stdin.writeln(line);
       await process.stdin.flush();
     });
     _writes = output.catchError((Object _) {});
@@ -773,6 +888,7 @@ class _StdioConnection extends _McpConnection {
     Map<String, dynamic> params,
     Duration timeout, {
     bool Function()? current,
+    _McpToolCall? tool,
   }) async {
     final elapsed = Stopwatch()..start();
     Duration remaining() {
@@ -781,36 +897,41 @@ class _StdioConnection extends _McpConnection {
       return left;
     }
 
-    while (_resourceSlot != null) {
-      await _resourceSlot!.timeout(remaining());
+    Future<T> within<T>(Future<T> future) {
+      final bounded = future.timeout(remaining());
+      return tool?.untilEnded(bounded) ?? bounded;
     }
-    if (method != 'resources/list' && method != 'resources/read') {
-      return _send(method, params, remaining());
+
+    while (_exclusiveSlot != null) {
+      await within(_exclusiveSlot!);
     }
+    final resource = method == 'resources/list' || method == 'resources/read';
+    if (!resource && tool?.legacyInteractive != true) {
+      return _send(method, params, remaining(), tool: tool);
+    }
+    // 旧 stdio 补问没有原客户端请求 ID，待此前请求结束后独占这一段交互。
     final slot = Completer<void>();
-    _resourceSlot = slot.future;
+    _exclusiveSlot = slot.future;
     try {
       final earlier = [..._pending.values];
       if (earlier.isNotEmpty) {
-        await Future.wait(
-          earlier.map(
-            (p) => p.future.then<void>((_) {}, onError: (Object _) {}),
-          ),
-        ).timeout(remaining());
+        await within(
+          Future.wait(earlier.map((pending) => pending.finished.future)),
+        );
       }
       if (current?.call() == false) throw StateError('资源选择已更改');
       final left = remaining();
-      _resourceOnWire = true;
+      _resourceOnWire = resource;
       try {
-        return await _send(method, params, left);
+        return await _send(method, params, left, tool: tool, current: current);
       } on TimeoutException {
         // 超时后仍可能收到大帧。关闭这一代连接，避免把迟到的内容当成下一轮 RPC。
-        _end('读取资源超时，连接已关闭', null);
+        if (resource) _end('读取资源超时，连接已关闭', null);
         rethrow;
       }
     } finally {
       _resourceOnWire = false;
-      _resourceSlot = null;
+      _exclusiveSlot = null;
       slot.complete();
     }
   }
@@ -818,40 +939,129 @@ class _StdioConnection extends _McpConnection {
   Future<Map<String, dynamic>> _send(
     String method,
     Map<String, dynamic> params,
-    Duration timeout,
-  ) {
+    Duration timeout, {
+    _McpToolCall? tool,
+    bool Function()? current,
+  }) async {
     if (ended) throw StateError('MCP 服务已断开');
+    tool?.check();
     final id = ++_nextId;
-    final pending = Completer<Map<String, dynamic>>();
+    final pending = _StdioMcpRequest(tool);
     _pending[id] = pending;
-    final timer = Timer(timeout, () {
-      _pending.remove(id)?.completeError(TimeoutException('MCP 请求超时（$method）'));
-      if (!modern && method != 'server/discover' && method != 'initialize') {
-        unawaited(
-          write({
-            'jsonrpc': '2.0',
-            'method': 'notifications/cancelled',
-            'params': {'requestId': id},
-          }).catchError((Object _) {}),
-        );
-      }
-    });
-    unawaited(
-      write({
+    final notifyCancel =
+        !modern && method != 'server/discover' && method != 'initialize';
+    pending.deadline = _McpNetworkDeadline(
+      timeout,
+      () => _failRequest(
+        id,
+        pending,
+        TimeoutException('MCP 请求超时（$method）'),
+        cancelled: notifyCancel,
+      ),
+    );
+    write(
+      {
         'jsonrpc': '2.0',
         'id': id,
         'method': method,
         if (params.isNotEmpty) 'params': params,
-      }).catchError((Object e) {
-        _pending.remove(id)?.completeError(e);
-      }),
-    );
-    return pending.future.whenComplete(timer.cancel);
+      },
+      checkCurrent: () {
+        if (_pending[id] != pending) throw const _McpCallEnded();
+        tool?.check(writing: true);
+        if (current?.call() == false) throw StateError('资源选择已更改');
+        pending.sent = true;
+      },
+    ).catchError((Object error) => _failRequest(id, pending, error)).ignore();
+    try {
+      final reply = pending.response.future;
+      return await (tool?.untilEnded(reply) ?? reply);
+    } on _McpCallEnded catch (error) {
+      _failRequest(id, pending, error, cancelled: notifyCancel);
+      rethrow;
+    }
+  }
+
+  Future<void> _handleServerRequest(Map<String, dynamic> packet) async {
+    final serverId = packet['id'];
+    if (!_validMcpServerId(serverId)) return;
+    final method = packet['method'];
+    if (method == 'ping') {
+      await write(_legacyServerReply(serverId!, result: const {}));
+      return;
+    }
+    final entry = _pending.length == 1 ? _pending.entries.single : null;
+    final rpc = entry?.value;
+    final tool = rpc?.tool;
+    if (method != 'elicitation/create' ||
+        rpc?.sent != true ||
+        tool?.legacyInteractive != true) {
+      await write(_legacyServerReply(serverId!));
+      return;
+    }
+    final request = rpc!;
+    final id = entry!.key;
+    if (request.promptIds.contains(serverId)) return;
+    if (request.awaitingInput ||
+        request.promptIds.length >= _maxToolElicitations) {
+      await write(_legacyServerReply(serverId!, code: -32602));
+      return;
+    }
+    void checkOrigin() {
+      if (ended || _pending[id] != request) throw const _McpCallEnded();
+    }
+
+    request.promptIds.add(serverId!);
+    request.awaitingInput = true;
+    try {
+      final answer = await _answerLegacyRequest(
+        packet,
+        tool,
+        request.deadline,
+        checkOrigin: checkOrigin,
+        originEnded: request.finished.future,
+      );
+      await write(
+        answer,
+        checkCurrent: () {
+          checkOrigin();
+          tool!.check(writing: true);
+        },
+      );
+    } catch (error) {
+      _failRequest(id, request, error, cancelled: true);
+    } finally {
+      request.awaitingInput = false;
+    }
+  }
+
+  void _failRequest(
+    int id,
+    _StdioMcpRequest rpc,
+    Object error, {
+    bool cancelled = false,
+  }) {
+    if (_pending[id] != rpc) return;
+    _pending.remove(id);
+    rpc.end();
+    rpc.response.completeError(error);
+    if (!cancelled || !rpc.sent || ended) return;
+    if (rpc.tool?.legacyInteractive == true) {
+      // 中止后无法证明晚到的旧版 stdio 补问属于哪次调用。
+      _end('MCP 交互已中止，旧连接已结束', null);
+      return;
+    }
+    write({
+      'jsonrpc': '2.0',
+      'method': 'notifications/cancelled',
+      'params': {'requestId': id},
+    }).ignore();
   }
 
   void _failPending(String message) {
-    for (final completer in _pending.values) {
-      completer.completeError(StateError(message));
+    for (final request in _pending.values) {
+      request.end();
+      request.response.completeError(StateError(message));
     }
     _pending.clear();
   }
@@ -863,6 +1073,7 @@ class _StdioConnection extends _McpConnection {
   Future<void> _close() async {
     ended = true;
     _failPending('MCP 服务已停止');
+    endToolCalls();
     try {
       await process.stdin.close().timeout(const Duration(milliseconds: 230));
     } catch (_) {}
@@ -878,5 +1089,21 @@ class _StdioConnection extends _McpConnection {
       process.kill(ProcessSignal.sigkill);
       await process.exitCode.timeout(const Duration(seconds: 1));
     }
+  }
+}
+
+class _StdioMcpRequest {
+  _StdioMcpRequest(this.tool);
+
+  final _McpToolCall? tool;
+  final response = Completer<Map<String, dynamic>>();
+  final finished = Completer<void>();
+  final promptIds = <Object>{};
+  late final _McpNetworkDeadline deadline;
+  bool sent = false, awaitingInput = false;
+
+  void end() {
+    deadline.close();
+    finished.complete();
   }
 }

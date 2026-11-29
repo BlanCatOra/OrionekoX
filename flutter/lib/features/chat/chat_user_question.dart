@@ -192,11 +192,18 @@ extension OxChatUserQuestion on OxChatRuntimeController {
     final registry = providers.toolRegistry;
     for (final entry in conversation.userQuestionResults) {
       final name = entry.registration.name;
-      if (registry.byName(name)?.registration != entry.registration ||
+      final spec = registry.byName(name);
+      if (spec == null || spec.registration != entry.registration ||
           registry.denyReason(name) != null ||
           providers.toolExecutor.agentDenyReason?.call(name, owner) != null ||
           (!entry.confirmed && registry.needsConfirmation(name))) {
         throw const FormatException('结构化答复的工具授权已更改。');
+      }
+      final catalog = conversation.mcpElicitationCatalogs[entry.registration];
+      if (catalog != null &&
+          (!identical(providers.mcpChatTools.catalog(spec.server), catalog) ||
+              !providers.mcpChatTools.available(spec, owner.agentId))) {
+        throw const FormatException('补问对应的 MCP 连接已更改。');
       }
     }
   }

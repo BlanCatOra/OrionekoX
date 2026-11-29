@@ -430,7 +430,7 @@ class OxToolCallCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final steps = message.toolChain
-        .where((trace) => trace.mcpConnection == null && trace.credentialRequest == null)
+        .where((trace) => trace.showsInToolCallCard)
         .toList(growable: false);
     if (steps.isEmpty) return const SizedBox.shrink();
 

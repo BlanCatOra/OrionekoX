@@ -284,18 +284,31 @@ class OxMcpChatTools {
   Future<({bool isError, String content})> call(
     OxToolSpec spec,
     Map<String, dynamic> args,
-    String agentId,
-  ) async {
-    if (!available(spec, agentId)) throw StateError('这项工具的连接或 Agent 授权已更改');
-    final entry = _sessions[spec.server]!;
-    final result = await entry.process.callTool(
-      entry.tools[spec.name]!.remoteName,
-      args,
-    );
-    if (!identical(_sessions[spec.server], entry) ||
-        !(_config(spec.server)?.sameGrant(entry.config) ?? false)) {
-      throw StateError('此工具所属的连接已更改');
+    String agentId, {
+    OxMcpElicitationHandler? onElicitation,
+    void Function()? checkCurrent,
+    Future<void>? cancelled,
+  }) async {
+    if (!available(spec, agentId)) {
+      throw StateError('这项工具的连接或 Agent 授权已更改');
     }
+    final entry = _sessions[spec.server]!;
+    void check() {
+      checkCurrent?.call();
+      if (!_canRead(entry, agentId)) {
+        throw const FormatException('这项工具的连接或 Agent 授权已更改。');
+      }
+    }
+
+    check();
+    final result = await entry.process.callTool(
+      spec.remoteName,
+      args,
+      checkCurrent: check,
+      onElicitation: onElicitation,
+      cancelled: cancelled,
+    );
+    check();
     return result;
   }
 
