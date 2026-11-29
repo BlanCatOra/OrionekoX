@@ -7,10 +7,9 @@ or (at your option) any later version** (AGPL-3.0-or-later).
 
 See [LICENSE](../LICENSE) for the project's license text and [NOTICE](../NOTICE)
 for upstream attribution, original copyright notices and third-party
-components. The license texts for bundled native components are under
-[TMessagesProj/src/main/assets/oxlicenses](../TMessagesProj/src/main/assets/oxlicenses).
-The [PRoot source notice](../TMessagesProj/src/main/assets/oxlicenses/proot-SOURCE-OFFER.md)
-lists its source location.
+components. The [Android license assets](../flutter/android/app/src/main/assets/licenses)
+include the licenses for PRoot, talloc and libandroid-shmem. The [PRoot source notice](../flutter/android/app/src/main/assets/licenses/proot-SOURCE-OFFER.md)
+lists its source location. The terminal module supplies the [libvterm license](../TMessagesProj_Terminal/src/main/assets/oxlicenses/libvterm.txt).
 
 Some older versions include code and resources from Telegram for Android.
 Use the license and attribution that shipped with the version you are

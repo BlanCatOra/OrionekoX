@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export application identity assets from ox_ears_white.xml (requires rsvg-convert and Pillow).
+"""Export brand assets from flutter/assets/branding/ox_ears_white.xml (requires rsvg-convert and Pillow).
 
 No runtime/build dependency: Android consumes the checked-in XML and raster exports.
 The existing launcher alias names and bitmap resource contracts remain compatible.
@@ -12,8 +12,9 @@ from PIL import Image
 
 ROOT=Path(__file__).resolve().parents[1]
 RES=ROOT/'TMessagesProj/src/main/res'
+MARK = ROOT / 'flutter/assets/branding/ox_ears_white.xml'
 NS='{http://schemas.android.com/apk/res/android}'
-paths=[p.attrib[NS+'pathData'] for p in ET.parse(RES/'drawable/ox_ears_white.xml').getroot().iter('path')]
+paths=[p.attrib[NS+'pathData'] for p in ET.parse(MARK).getroot().iter('path')]
 DARK='#111315'
 def svg(canvas=48,background=None,round_icon=False,foreground=False,empty=False):
     back=''
@@ -84,6 +85,7 @@ if parser.parse_args().flutter:
     export_flutter()
     raise SystemExit(0)
 
+write(RES / 'drawable/ox_ears_white.xml', MARK.read_bytes())
 xml(RES/'drawable/ox_launcher_foreground.xml',vector)
 xml(RES/'drawable/icon_plane.xml',vector)
 for name in ['icon_background','icon_background_round','icon_background_sa']:

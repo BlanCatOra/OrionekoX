@@ -5,10 +5,10 @@
 本应用（OrionekoX）分发了 PRoot 的预编译二进制：
 
 ```
-TMessagesProj/src/main/jniLibs/arm64-v8a/libproot.so
-TMessagesProj/src/main/jniLibs/arm64-v8a/libproot-loader.so
-TMessagesProj/src/main/jniLibs/x86_64/libproot.so
-TMessagesProj/src/main/jniLibs/x86_64/libproot-loader.so
+flutter/android/app/src/main/jniLibs/arm64-v8a/libproot.so
+flutter/android/app/src/main/jniLibs/arm64-v8a/libproot-loader.so
+flutter/android/app/src/main/jniLibs/x86_64/libproot.so
+flutter/android/app/src/main/jniLibs/x86_64/libproot-loader.so
 ```
 
 PRoot 采用 **GNU General Public License v2.0 or later**（GPL-2.0-or-later）授权。
@@ -83,9 +83,10 @@ Termux 的 loader 包装（`loader/loader.c`），编译方式相同。
 
 | 文件 | 内容 |
 |---|---|
-| `assets/oxlicenses/proot.txt` | GPL-2.0 全文 + PRoot 版权声明（372 行） |
-| `assets/oxlicenses/proot-SOURCE-OFFER.md` | 本文件（源码要约） |
-| `tools/normalize-proot-dependencies.py` | 本项目对 proot 依赖的规范化脚本 |
+| [proot.txt](proot.txt) | GPL-2.0 全文 + PRoot 版权声明（372 行） |
+| [GPL-2.0.txt](GPL-2.0.txt) | GPL-2.0 全文 |
+| [proot-SOURCE-OFFER.md](proot-SOURCE-OFFER.md) | 本文件（源码要约） |
+| [tools/normalize-proot-dependencies.py](../../../../../../../tools/normalize-proot-dependencies.py) | 本项目对 proot 依赖的规范化脚本 |
 
 ## 变更记录
 

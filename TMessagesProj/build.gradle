@@ -89,6 +89,7 @@ dependencies {
 
 android {
     sourceSets.main.java.srcDir(rootProject.file("shared/android/src/main/java"))
+    sourceSets.main.jniLibs.srcDir(rootProject.file("flutter/android/app/src/main/jniLibs"))
     compileSdkVersion 36
     buildToolsVersion '36.0.0'
 
@@ -243,6 +244,39 @@ android {
     namespace 'org.telegram.ox'
 
 }
+
+abstract class StageLegacyNativeLicenses extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getLicenseFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void stage() {
+        fileSystemOperations.sync {
+            into(outputDirectory)
+            from(licenseFiles) {
+                into("oxlicenses")
+            }
+        }
+    }
+}
+
+def nativeLicensesDir = rootProject.file("flutter/android/app/src/main/assets/licenses")
+androidComponents.onVariants(androidComponents.selector().all(), { variant ->
+    def stageNativeLicenses = tasks.register(
+            "stage${variant.name.capitalize()}NativeLicenses", StageLegacyNativeLicenses) {
+        licenseFiles.from(["GPL-2.0.txt", "libandroid-shmem.txt", "proot.txt", "proot-SOURCE-OFFER.md", "talloc.txt"]
+                .collect { new File(nativeLicensesDir, it) })
+        outputDirectory.set(layout.buildDirectory.dir("generated/oxNativeLicenseAssets/${variant.name}"))
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(stageNativeLicenses) { it.outputDirectory }
+} as Action)
 
 
 def getProps(String propName) {

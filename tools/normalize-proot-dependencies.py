@@ -49,6 +49,6 @@ def normalize(path):
 
 
 if __name__ == '__main__':
-    root = Path(__file__).resolve().parents[1] / 'TMessagesProj/src/main/jniLibs'
+    root = Path(__file__).resolve().parents[1] / 'flutter/android/app/src/main/jniLibs'
     for abi in ['arm64-v8a', 'x86_64']:
         normalize(root / abi / 'libproot.so')
