@@ -1,4 +1,16 @@
-# 在聊天中使用本地 MCP 工具
+# 在聊天中使用 MCP 工具
+
+## 连接远端服务
+
+打开「设置 → 工具与 MCP → MCP 与技能 → MCP 服务器」，点「添加远端」。选择 GitHub、Gmail、Slack，或填入自己的 Streamable HTTP 地址。可粘贴包含 `url` 和 `headers` 的服务器 JSON。令牌可填在 `Authorization` 请求头，也可在预设入口直接填入。Ox 将请求头保存在本机凭据库。
+
+- **GitHub** 预设使用官方只读入口，可查看仓库、Issue 和 Pull Request。填写已获访问目标仓库权限的 PAT。 [GitHub MCP 远端配置](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
+- **Gmail** 预设使用 Google 的 `v1self` 入口。填写已启用 Gmail MCP、拥有相应邮件权限的 Google OAuth access token。 [Google Workspace MCP 设置](https://developers.google.com/workspace/guides/configure-mcp-servers)
+- **Slack** 预设连接官方 Slack MCP。填写获准访问所在工作区的 Slack 应用签发的 user access token。 [Slack MCP 授权](https://docs.slack.dev/ai/slack-mcp-server/)
+
+连接表单显示本次授权的 Agent。服务器完成协议协商和工具发现后显示「已连接」，Gmail 还会读取一次邮件标签来验证令牌。Agent 在聊天里提出连接时，可以在卡片打开同一表单，原对话接着使用已发现的工具。每次工具调用沿用聊天确认。令牌过期时，在对应连接中更新凭据并重连。
+
+## 连接本机 stdio 服务
 
 打开「设置 → 工具与 MCP → MCP 与技能 → MCP 服务器」。点击「添加服务器」，填写本机已安装的程序，或点击「粘贴配置」填入 stdio 服务器 JSON。配置含多个服务器时，选择要添加的那一个。
 

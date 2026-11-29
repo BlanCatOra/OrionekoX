@@ -9,6 +9,8 @@ import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 
+import 'ox_mcp_connector_presets.dart';
+
 Object? _orderedJson(Object? value) {
   if (value is Map<String, dynamic>) {
     final keys = value.keys.toList()..sort();
@@ -18,7 +20,7 @@ Object? _orderedJson(Object? value) {
   return value;
 }
 
-/// 当前安装已授权的 stdio 连接。每个模型工具名只指向产生清单的进程与声明。
+/// 当前安装已授权的 MCP 连接。工具名称绑定生成其声明的连接与清单版本。
 class OxMcpChatTools {
   OxMcpChatTools(
     this.registry, {
@@ -92,8 +94,9 @@ class OxMcpChatTools {
   List<OxMcpCatalog> promptServers(String owner) =>
       _sessions.values.where((entry) => canReadPrompts(entry, owner)).toList();
 
-  List<OxMcpCatalog> resourceServers(String owner) =>
-      _sessions.values.where((entry) => canReadResources(entry, owner)).toList();
+  List<OxMcpCatalog> resourceServers(String owner) => _sessions.values
+      .where((entry) => canReadResources(entry, owner))
+      .toList();
 
   bool canReadPrompts(OxMcpCatalog entry, String owner) =>
       entry.process.supportsPrompts && _canRead(entry, owner);
@@ -104,8 +107,11 @@ class OxMcpChatTools {
   bool _canRead(OxMcpCatalog entry, String owner) {
     final config = _config(entry.config.id);
     return identical(_sessions[entry.config.id], entry) &&
-        config != null && config.approved && config.agentIds.contains(owner) &&
-        config.sameGrant(entry.config) && blockReason?.call(config.id) == null &&
+        config != null &&
+        config.approved &&
+        config.agentIds.contains(owner) &&
+        config.sameGrant(entry.config) &&
+        blockReason?.call(config.id) == null &&
         entry.process.status == OxMcpProcessStatus.running;
   }
 
@@ -156,16 +162,24 @@ class OxMcpChatTools {
     }
     if (entry == null) {
       late final OxMcpCatalog created;
-      final process = OxMcpProcessService(
-        command: config.command,
-        arguments: config.arguments,
-        environment: config.env,
-        launch: _launch,
-        prepare: Platform.isAndroid ? _prepareUbuntu : null,
-        onChanged: () {
-          if (identical(_sessions[id], created)) onChanged();
-        },
-      );
+      void connectionChanged() {
+        if (identical(_sessions[id], created)) onChanged();
+      }
+
+      final process = config.usesHttp
+          ? OxMcpProcessService.remote(
+              endpoint: config.remoteUri!,
+              headers: config.headers,
+              onChanged: connectionChanged,
+            )
+          : OxMcpProcessService(
+              command: config.command,
+              arguments: config.arguments,
+              environment: config.env,
+              launch: _launch,
+              prepare: Platform.isAndroid ? _prepareUbuntu : null,
+              onChanged: connectionChanged,
+            );
       created = OxMcpCatalog(config, process);
       _sessions[id] = entry = created;
     }
@@ -184,6 +198,18 @@ class OxMcpChatTools {
       final revision = entry.process.catalogRevision;
       final rows = await entry.process.listTools();
       if (!identical(_sessions[cfg.id], entry)) return false;
+      // Gmail 的公开目录需要用已授权的只读请求核对凭据。
+      if (cfg.remoteUri?.host ==
+          Uri.parse(OxMcpConnectorPreset.gmail.endpoint).host) {
+        if (!rows.any((row) => row['name'] == 'list_labels')) {
+          throw const OxMcpProtocolException('Gmail 未提供读取标签的工具');
+        }
+        final proof = await entry.process.callTool('list_labels', const {});
+        if (proof.isError) {
+          throw const OxMcpProtocolException('Gmail 拒绝读取邮件标签，请检查令牌及权限');
+        }
+        if (!identical(_sessions[cfg.id], entry)) return false;
+      }
       if (revision != entry.process.catalogRevision) {
         throw const OxMcpProtocolException('工具清单在读取时已更新，请重新读取');
       }

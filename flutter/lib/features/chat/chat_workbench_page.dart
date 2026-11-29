@@ -49,6 +49,8 @@ import 'package:orionekox/features/chat/widgets/ox_thinking_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_user_question_card.dart';
+import 'package:orionekox/features/integrations/mcp_connection_card.dart';
+import 'package:orionekox/features/integrations/mcp_connection_sheet.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_chat/ox_chat.dart';
@@ -2016,6 +2018,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             when trace.resolvedOutcome == OxToolCallOutcome.success)
           link.id: (link, trace.toolName == OxAgentActivityTool.shareName),
     };
+    final mcpConnections = [
+      for (final trace in m.toolChain)
+        if (_runtime.mcpConnectionViewFor(m, trace) case final connection?)
+          (trace.id, connection),
+    ];
     final metaTokens = <String>[
       if (widget.providers.showChatTokenStats && m.hasLatency)
         m.formatLatency(fractionDigits: 1),
@@ -2132,6 +2139,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       : _expandedToolCards.add(m.id);
                 }),
               ),
+              for (final (id, connection) in mcpConnections)
+                Padding(
+                  padding: EdgeInsets.only(top: t.spacing.sm),
+                  child: _buildMcpConnectionCard(id, connection),
+                ),
               if (hasReply) const SizedBox(height: 12),
             ],
             AnimatedSwitcher(
@@ -2834,6 +2846,46 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           final reason = _runtime.lastErrorMessage;
           if (reason != null) OxToast.show(context, reason);
         }
+      },
+    );
+  }
+
+  Widget _buildMcpConnectionCard(String id, OxChatMcpConnectionView connection) {
+    final request = connection.pending;
+    final revision = _runtime.sessionSelectionRevision;
+    final canAct = widget.chatVisible && !_runtime.multiSelect && request != null;
+    final status = switch (connection.status) {
+      OxChatMcpConnectionStatus.waiting => OxMcpConnectionCardStatus.waiting,
+      OxChatMcpConnectionStatus.connecting => OxMcpConnectionCardStatus.connecting,
+      OxChatMcpConnectionStatus.connected => OxMcpConnectionCardStatus.connected,
+      OxChatMcpConnectionStatus.cancelled => OxMcpConnectionCardStatus.cancelled,
+      OxChatMcpConnectionStatus.failed => OxMcpConnectionCardStatus.failed,
+      OxChatMcpConnectionStatus.expired => OxMcpConnectionCardStatus.expired,
+      OxChatMcpConnectionStatus.revoked => OxMcpConnectionCardStatus.revoked,
+      OxChatMcpConnectionStatus.disabled => OxMcpConnectionCardStatus.disabled,
+    };
+    return OxMcpConnectionCard(
+      key: ValueKey('mcp-connection-$id'),
+      label: connection.name,
+      status: status,
+      detail: connection.detail,
+      onConnect: !canAct || status != OxMcpConnectionCardStatus.waiting ? null : () {
+        if (!mounted || !widget.chatVisible || ModalRoute.of(context)?.isCurrent == false) return;
+        unawaited(_runtime.connectMcpFromChat(
+          request,
+          selectionRevision: revision,
+          authorize: (stillCurrent) => showOxMcpConnectionSheet(
+            context,
+            app: widget.providers,
+            agentId: request.agentId,
+            preset: request.preset,
+            connection: request.connection,
+            stillCurrent: stillCurrent,
+          ),
+        ));
+      },
+      onCancel: !canAct ? null : () {
+        _runtime.cancelMcpFromChat(request, selectionRevision: revision);
       },
     );
   }

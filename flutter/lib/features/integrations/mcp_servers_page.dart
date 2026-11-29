@@ -5,11 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_connector_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/features/terminal/container_manage_page.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+import 'mcp_connection_card.dart';
+import 'mcp_connection_sheet.dart';
 
 class McpServersPage extends StatefulWidget {
   const McpServersPage({super.key, this.providers});
@@ -27,6 +31,65 @@ class _McpServersPageState extends State<McpServersPage> {
         child: _Editor(app: app, initial: initial),
       );
 
+  bool _remoteCurrent(OxAppProviders app, String agentId) =>
+      mounted &&
+      widget.providers == app &&
+      app.currentAgentId == agentId &&
+      app.activeAgentById(agentId) != null;
+
+  Future<void> _addRemote(OxAppProviders app) async {
+    final agentId = app.currentAgentId;
+    if (!_remoteCurrent(app, agentId)) return;
+    final choice = await OxSheet.show<String>(
+      context,
+      title: '添加远端 MCP',
+      child: Builder(
+        builder: (sheet) => Column(
+          children: [
+            for (final preset in OxMcpConnectorPreset.values)
+              OxListTile(
+                title: preset.label,
+                subtitle: preset.description,
+                showChevron: true,
+                onTap: () => Navigator.of(sheet).pop(preset.name),
+              ),
+            OxListTile(
+              title: '自定义 Streamable HTTP',
+              showChevron: true,
+              showDivider: false,
+              onTap: () => Navigator.of(sheet).pop(''),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted || !_remoteCurrent(app, agentId)) return;
+    await showOxMcpConnectionSheet(
+      context,
+      app: app,
+      agentId: agentId,
+      preset: OxMcpConnectorPreset.fromId(choice),
+      stillCurrent: () => _remoteCurrent(app, agentId),
+    );
+  }
+
+  Future<void> _remoteForm(
+    OxAppProviders app,
+    OxMcpServerConfig cfg,
+    String agentId, {
+    bool edit = false,
+  }) async {
+    if (!_remoteCurrent(app, agentId)) return;
+    await showOxMcpConnectionSheet(
+      context,
+      app: app,
+      agentId: agentId,
+      connection: cfg,
+      edit: edit || cfg.agentIds.isEmpty,
+      stillCurrent: () => _remoteCurrent(app, agentId),
+    );
+  }
+
   Future<void> _action(
     OxAppProviders app,
     OxMcpServerConfig cfg,
@@ -39,9 +102,11 @@ class _McpServersPageState extends State<McpServersPage> {
       if (!saved && mounted && widget.providers == app) {
         final reason =
             app.mcpChatTools.blockReason?.call(cfg.id) ??
-            app.mcpChatTools.catalog(cfg.id)?.failure ??
-            app.lastCredentialError ??
-            '配置已变更，请重新打开后重试';
+            (cfg.usesHttp
+                ? '远端连接操作未完成，请检查设置后重试。'
+                : app.mcpChatTools.catalog(cfg.id)?.failure ??
+                    app.lastCredentialError ??
+                    '配置已变更，请重新打开后重试');
         OxToast.show(context, reason);
       }
     } finally {
@@ -81,6 +146,7 @@ class _McpServersPageState extends State<McpServersPage> {
   }
 
   Future<void> _remove(OxAppProviders app, OxMcpServerConfig cfg) async {
+    final agentId = app.currentAgentId;
     final ok = await OxDialog.confirm(
       context,
       title: '删除 MCP 服务器？',
@@ -89,6 +155,7 @@ class _McpServersPageState extends State<McpServersPage> {
       destructive: true,
     );
     if (!ok || !mounted || widget.providers != app) return;
+    if (cfg.usesHttp && !_remoteCurrent(app, agentId)) return;
     await _action(
       app,
       cfg,
@@ -175,7 +242,10 @@ class _McpServersPageState extends State<McpServersPage> {
 
   Widget _content(OxAppProviders? app) {
     final t = OxThemeScope.of(context);
-    final configs = app?.mcpServers ?? const [];
+    final agentId = app?.currentAgentId;
+    final configs = app?.mcpServers.where((cfg) =>
+        !cfg.usesHttp || cfg.agentIds.isEmpty || cfg.agentIds.contains(agentId))
+        ?? const <OxMcpServerConfig>[];
     return OxPageScaffold(
       title: 'MCP 服务器管理',
       children: [
@@ -188,6 +258,12 @@ class _McpServersPageState extends State<McpServersPage> {
                 label: '添加服务器',
                 icon: Icons.add_rounded,
                 onPressed: () => _edit(app),
+              ),
+              OxButton(
+                label: '添加远端',
+                icon: Icons.link_rounded,
+                tone: OxButtonTone.secondary,
+                onPressed: () => _addRemote(app),
               ),
               if (Platform.isAndroid)
                 OxButton(
@@ -209,8 +285,91 @@ class _McpServersPageState extends State<McpServersPage> {
         for (final cfg in configs)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: _serverCard(app!, cfg),
+            child: cfg.usesHttp
+                ? _remoteCard(app!, cfg, agentId!)
+                : _serverCard(app!, cfg),
           ),
+      ],
+    );
+  }
+
+  Widget _remoteCard(OxAppProviders app, OxMcpServerConfig cfg, String agentId) {
+    final catalog = app.mcpChatTools.catalog(cfg.id);
+    final busy = _busy.contains(cfg.id);
+    final failed = app.mcpChatTools.blockReason?.call(cfg.id) ?? catalog?.failure;
+    final authorizationRequired = catalog?.process.authorizationRequired == true;
+    final ready = cfg.approved && catalog?.ready == true &&
+        failed == null && cfg.sameGrant(catalog!.config);
+    final status = !cfg.enabled
+        ? OxMcpConnectionCardStatus.disabled
+        : busy || catalog?.pending != null
+        ? OxMcpConnectionCardStatus.connecting
+        : failed != null
+        ? OxMcpConnectionCardStatus.failed
+        : ready
+        ? OxMcpConnectionCardStatus.connected
+        : OxMcpConnectionCardStatus.waiting;
+    return OxMcpConnectionCard(
+      label: cfg.name,
+      status: status,
+      detail: [
+        if (cfg.remoteUri case final uri?) uri.host,
+        if (ready) '${catalog.tools.length} 项工具',
+        if (authorizationRequired) '需要更新凭据或权限',
+      ].join(' · '),
+      connectLabel: authorizationRequired
+          ? '更新凭据'
+          : !cfg.approved
+          ? '连接并授权'
+          : ready
+          ? '测试连接'
+          : '重连',
+      onConnect: busy
+          ? null
+          : authorizationRequired
+          ? () => _remoteForm(app, cfg, agentId, edit: true)
+          : !cfg.approved
+          ? () => _remoteForm(app, cfg, agentId)
+          : () => _action(app, cfg, () async {
+              if (!_remoteCurrent(app, agentId) ||
+                  !app.mcpServers.any((current) => identical(current, cfg))) {
+                return false;
+              }
+              return app.mcpChatTools.connect(cfg.id, retry: true);
+            }),
+      actions: [
+        if (ready)
+          OxButton(
+            label: '查看工具',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.secondary,
+            onPressed: busy ? null : () => _tools(app, cfg),
+          ),
+        if (cfg.approved)
+          OxButton(
+            label: '停用',
+            size: OxButtonSize.compact,
+            tone: OxButtonTone.secondary,
+            onPressed: busy
+                ? null
+                : () => _action(app, cfg, () => app.saveMcpServer(
+                      cfg.copyWith(enabled: false),
+                      expected: cfg,
+                      stillCurrent: () => _remoteCurrent(app, agentId),
+                    )),
+          ),
+        OxButton(
+          label: '编辑',
+          size: OxButtonSize.compact,
+          tone: OxButtonTone.ghost,
+          onPressed: busy ? null : () => _remoteForm(app, cfg, agentId, edit: true),
+        ),
+        OxButton(
+          label: '删除',
+          size: OxButtonSize.compact,
+          tone: OxButtonTone.ghost,
+          onPressed: busy ? null : () => _remove(app, cfg),
+        ),
       ],
     );
   }

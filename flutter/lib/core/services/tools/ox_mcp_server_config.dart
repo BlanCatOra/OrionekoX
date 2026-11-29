@@ -4,15 +4,20 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 
-/// 一条 MCP 服务器配置。
-///
-/// 程序与参数按原值传入 stdio。启动授权只在当前安装中生效。
+import 'ox_mcp_connector_presets.dart';
+
+enum OxMcpTransport { stdio, streamableHttp }
+
+/// MCP 服务的地址、凭据和本机授权。
 class OxMcpServerConfig {
   const OxMcpServerConfig({
     required this.id,
     required this.name,
     this.description = '',
     required this.command,
+    this.transport = OxMcpTransport.stdio,
+    this.endpoint = '',
+    this.presetId = '',
     this.arguments = const <String>[],
     this.headers = const <String, String>{},
     this.env = const <String, String>{},
@@ -32,6 +37,9 @@ class OxMcpServerConfig {
 
   /// 启动命令。
   final String command;
+  final OxMcpTransport transport;
+  final String endpoint;
+  final String presetId;
 
   /// 启动参数。
   final List<String> arguments;
@@ -47,14 +55,48 @@ class OxMcpServerConfig {
   final String launchGrant;
   final Set<String> agentIds;
 
+  bool get usesHttp => transport == OxMcpTransport.streamableHttp;
+
+  Uri? get remoteUri => usesHttp ? parseRemoteEndpoint(endpoint) : null;
+
+  OxMcpConnectorPreset? get connectorPreset {
+    final preset = OxMcpConnectorPreset.fromId(presetId);
+    return preset != null && remoteUri == Uri.parse(preset.endpoint)
+        ? preset
+        : null;
+  }
+
+  bool get hasTarget {
+    if (!usesHttp) return command.trim().isNotEmpty;
+    final uri = remoteUri;
+    return uri != null && canConnectRemote(uri, headers);
+  }
+
   bool get approved =>
-      enabled &&
-      launchGrant.isNotEmpty &&
-      agentIds.isNotEmpty &&
-      command.trim().isNotEmpty;
+      enabled && launchGrant.isNotEmpty && agentIds.isNotEmpty && hasTarget;
+
+  bool sameTarget(OxMcpServerConfig other) =>
+      transport == other.transport &&
+      (usesHttp
+          ? endpoint == other.endpoint
+          : command == other.command && listEquals(arguments, other.arguments));
+
+  static bool sameStoredTarget(Map left, Map right) {
+    final a = left['transport'] ?? OxMcpTransport.stdio.name;
+    final b = right['transport'] ?? OxMcpTransport.stdio.name;
+    if (a != b) return false;
+    return switch (a) {
+      'streamableHttp' => left['endpoint'] == right['endpoint'],
+      'stdio' =>
+        left['command'] == right['command'] &&
+            jsonEncode(left['arguments'] ?? []) ==
+                jsonEncode(right['arguments'] ?? []),
+      _ => false,
+    };
+  }
+
   bool sameProgram(OxMcpServerConfig other) =>
-      command == other.command &&
-      listEquals(arguments, other.arguments) &&
+      sameTarget(other) &&
       mapEquals(env, other.env) &&
       mapEquals(headers, other.headers);
   bool sameGrant(OxMcpServerConfig other) =>
@@ -62,6 +104,78 @@ class OxMcpServerConfig {
       enabled == other.enabled &&
       setEquals(agentIds, other.agentIds) &&
       sameProgram(other);
+
+  static Uri? parseRemoteEndpoint(String value) {
+    final raw = value.trim();
+    if (raw.contains(RegExp(r'[\s\x00-\x1f\x7f]'))) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@') ||
+        uri.hasFragment ||
+        uri.queryParameters.keys.any(
+          (key) => _credentialQueryKeys.contains(key.toLowerCase()),
+        ) ||
+        uri.port < 1 ||
+        uri.port > 65535) {
+      return null;
+    }
+    return uri;
+  }
+
+  static bool canConnectRemote(Uri endpoint, Map<String, String> headers) =>
+      parseRemoteEndpoint(endpoint.toString()) != null &&
+      validRemoteHeaders(headers) &&
+      (headers.isEmpty ||
+          endpoint.scheme == 'https' ||
+          _isLoopback(endpoint.host));
+
+  static bool _isLoopback(String host) =>
+      host == '127.0.0.1' || host == '::1' || host == 'localhost';
+
+  static const _credentialQueryKeys = {
+    'access_token',
+    'token',
+    'api_key',
+    'apikey',
+    'authorization',
+  };
+  static final _headerName = RegExp(r"^[a-zA-Z0-9!#$%&'*+.^_`|~-]+$");
+  static final _headerValue = RegExp(r'^[\x20-\x7e]*$');
+  static const _transportHeaders = {
+    'host',
+    'origin',
+    'content-length',
+    'content-type',
+    'accept',
+    'connection',
+    'transfer-encoding',
+    'upgrade',
+    'expect',
+    'te',
+    'trailer',
+    'keep-alive',
+    'proxy-authorization',
+    'proxy-connection',
+    'last-event-id',
+    'mcp-protocol-version',
+    'mcp-session-id',
+    'mcp-method',
+    'mcp-name',
+  };
+
+  static bool validRemoteHeaders(Map<String, String> headers) {
+    final names = <String>{};
+    return headers.entries.every((entry) {
+      final name = entry.key.toLowerCase();
+      return _headerName.hasMatch(entry.key) &&
+          _headerValue.hasMatch(entry.value) &&
+          !_transportHeaders.contains(name) &&
+          !name.startsWith('mcp-param-') &&
+          names.add(name);
+    });
+  }
 
   static String newGrant() {
     final random = Random.secure();
@@ -72,6 +186,9 @@ class OxMcpServerConfig {
     String? name,
     String? description,
     String? command,
+    OxMcpTransport? transport,
+    String? endpoint,
+    String? presetId,
     List<String>? arguments,
     Map<String, String>? headers,
     Map<String, String>? env,
@@ -84,6 +201,9 @@ class OxMcpServerConfig {
       name: name ?? this.name,
       description: description ?? this.description,
       command: command ?? this.command,
+      transport: transport ?? this.transport,
+      endpoint: endpoint ?? this.endpoint,
+      presetId: presetId ?? this.presetId,
       arguments: arguments ?? this.arguments,
       headers: headers ?? this.headers,
       env: env ?? this.env,
@@ -97,8 +217,14 @@ class OxMcpServerConfig {
     'id': id,
     'name': name,
     'description': description,
-    'command': command,
-    'arguments': arguments,
+    if (usesHttp) ...{
+      'transport': transport.name,
+      'endpoint': endpoint,
+      if (connectorPreset != null) 'presetId': presetId,
+    } else ...{
+      'command': command,
+      'arguments': arguments,
+    },
     if (headers.isNotEmpty) 'headers': headers,
     if (env.isNotEmpty) 'env': env,
     'enabled': enabled,
@@ -109,17 +235,26 @@ class OxMcpServerConfig {
   /// 从持久记录还原；字段类型异常时回退到安全默认值。
   factory OxMcpServerConfig.fromJson(Map<String, dynamic> json) {
     final rawArgs = json['arguments'];
+    final rawTransport = json['transport'];
+    final transport = OxMcpTransport.values
+        .where((mode) => mode.name == rawTransport)
+        .firstOrNull;
     return OxMcpServerConfig(
       id: _str(json, 'id', fallback: 'mcp'),
       name: _str(json, 'name', fallback: 'MCP 服务器'),
       description: _str(json, 'description'),
       command: _str(json, 'command'),
+      transport: transport ?? OxMcpTransport.stdio,
+      endpoint: _str(json, 'endpoint'),
+      presetId: _str(json, 'presetId'),
       arguments: rawArgs is List
           ? rawArgs.whereType<String>().toList(growable: false)
           : const <String>[],
       headers: OxStateSecretCodec.decodeSecretMap(json['headers']),
       env: OxStateSecretCodec.decodeSecretMap(json['env']),
-      launchGrant: _str(json, 'launchGrant'),
+      launchGrant: rawTransport == null || transport != null
+          ? _str(json, 'launchGrant')
+          : '',
       agentIds: json['agentIds'] is List
           ? (json['agentIds'] as List)
                 .whereType<String>()

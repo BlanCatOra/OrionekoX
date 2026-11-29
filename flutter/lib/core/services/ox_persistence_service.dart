@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 
 /// 备份导入合并凭据后的落盘结果。
 class OxVaultImportResult {
@@ -377,6 +378,18 @@ class OxPersistenceService {
     publish: publish,
   );
 
+  Future<void> saveMcpServersConfirmed(
+    Map<String, dynamic> state, {
+    required Set<String> deletedSlots,
+    required List<Map<String, dynamic>> Function() serversAtCommit,
+    required void Function() publish,
+  }) => _saveConfirmed(
+    state,
+    deletedSlots: deletedSlots,
+    liveField: (key: 'mcpServers', value: serversAtCommit),
+    publish: publish,
+  );
+
   Future<void> saveTerminalHistoryConfirmed(
     Map<String, dynamic> state, {
     required Map<String, dynamic> Function() historyAtCommit,
@@ -410,7 +423,7 @@ class OxPersistenceService {
   Future<void> _saveConfirmed(
     Map<String, dynamic> state, {
     Set<String> deletedSlots = const <String>{},
-    ({String key, Map<String, dynamic> Function() value})? liveField,
+    ({String key, Object? Function() value})? liveField,
     void Function()? publish,
     Map<String, dynamic>? migrationBase,
   }) {
@@ -887,8 +900,7 @@ class OxPersistenceService {
         final old = {for (final s in previousServers.whereType<Map>()) s['id']: s};
         for (final s in incomingServers.whereType<Map>()) {
           final previous = old[s['id']];
-          if (previous != null && (s['command'] != previous['command'] ||
-              jsonEncode(s['arguments'] ?? []) != jsonEncode(previous['arguments'] ?? []))) {
+          if (previous != null && !OxMcpServerConfig.sameStoredTarget(s, previous)) {
             deletedSlots.addAll(OxStateSecretCodec.slotsForMcpServer(s['id'].toString()));
           }
         }

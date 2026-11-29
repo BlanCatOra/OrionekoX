@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/backup/ox_backup_wallpaper.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
 import '../memory/ox_memory_deleted_lineages.dart';
@@ -951,7 +952,7 @@ class OxBackupService {
       }
     }
     if (collection == 'mcpServers' &&
-        (incoming['command'] != existing['command'] || jsonEncode(incoming['arguments'] ?? []) != jsonEncode(existing['arguments'] ?? []))) {
+        !OxMcpServerConfig.sameStoredTarget(incoming, existing)) {
       return merged..remove('headers')..remove('env');
     }
     final secretKeys = switch (collection) {

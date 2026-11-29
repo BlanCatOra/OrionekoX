@@ -11,6 +11,7 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -36,6 +37,7 @@ abstract final class OxBuiltinTools {
 
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxAskUserQuestion.spec,
+    OxMcpConnectTool.spec,
     OxAssessmentChat.catalogTool,
     OxWorkspacePublish.spec,
     OxAgentActivityTool.spec,

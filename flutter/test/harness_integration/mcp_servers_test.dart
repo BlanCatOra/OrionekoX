@@ -83,6 +83,30 @@ void main() {
       expect(d.arguments, <String>['x']);
       expect(d.enabled, isFalse);
     });
+
+    test('远端配置校验地址和请求头，并绑定授权范围', () {
+      const server = OxMcpServerConfig(
+        id: 'remote-documents',
+        name: 'Documents',
+        command: '',
+        transport: OxMcpTransport.streamableHttp,
+        endpoint: 'https://mcp.example.test/documents?workspace=sample',
+        headers: {'Authorization': 'Bearer synthetic-document-token'},
+        agentIds: {'ox'},
+        launchGrant: 'fixture-grant',
+      );
+      final restored = OxMcpServerConfig.fromJson(server.toJson());
+      expect(restored.approved, isTrue);
+      expect(restored.sameGrant(server), isTrue);
+      expect(restored.remoteUri?.path, '/documents');
+      expect(restored.copyWith(endpoint: 'http://mcp.example.test/documents').approved, isFalse);
+      expect(restored.copyWith(endpoint: 'https://mcp.example.test/documents?access_token=example').approved, isFalse);
+      expect(restored.copyWith(endpoint: 'https://user@mcp.example.test/documents').approved, isFalse);
+      expect(restored.copyWith(headers: {'Authorization': 'token\r\nX-Foo: data'}).approved, isFalse);
+      expect(restored.copyWith(headers: {'Mcp-Session-Id': 'session'}).approved, isFalse);
+      expect(restored.copyWith(headers: {'X-Key': 'v', 'x-key': 'w'}).approved, isFalse);
+      expect(restored.sameTarget(restored.copyWith(endpoint: 'https://mcp.example.test/another')), isFalse);
+    });
   });
 
   group('providers 持久化', () {

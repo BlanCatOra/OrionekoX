@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'tools/ox_mcp_server_config.dart';
+
+part 'ox_mcp_http_transport.dart';
 part 'ox_mcp_prompts.dart';
 part 'ox_mcp_resources.dart';
 
@@ -33,7 +37,7 @@ class OxMcpProtocolException implements Exception {
   String toString() => code == null ? message : 'MCP 协议错误（$code） $message';
 }
 
-/// 一个服务器配置拥有一个子进程。每一代进程独立关联请求、输出和退出事件。
+/// 一个服务器配置拥有一代连接。请求、响应和目录跟随该连接的生命周期。
 class OxMcpProcessService {
   OxMcpProcessService({
     required this.command,
@@ -44,7 +48,23 @@ class OxMcpProcessService {
     this.requestTimeout = const Duration(seconds: 5),
     this.probeTimeout = const Duration(seconds: 2),
     this.onChanged,
-  }) : _launch = launch ?? launchDesktop;
+  }) : _launch = launch ?? launchDesktop,
+       _remoteEndpoint = null,
+       _remoteHeaders = const {};
+
+  OxMcpProcessService.remote({
+    required Uri endpoint,
+    Map<String, String> headers = const {},
+    this.requestTimeout = const Duration(seconds: 12),
+    this.probeTimeout = const Duration(seconds: 2),
+    this.onChanged,
+  }) : command = '',
+       arguments = const [],
+       environment = const {},
+       _launch = launchDesktop,
+       prepare = null,
+       _remoteEndpoint = endpoint,
+       _remoteHeaders = Map.unmodifiable(headers);
 
   static const modernVersion = '2026-07-28';
   static const legacyVersions = [
@@ -65,6 +85,8 @@ class OxMcpProcessService {
   final Map<String, String> environment;
   final OxMcpLauncher _launch;
   final OxMcpPrepare? prepare;
+  final Uri? _remoteEndpoint;
+  final Map<String, String> _remoteHeaders;
   final _opening = <Future<void>>{};
   final _retiring = <Future<void>>{};
   final Duration requestTimeout, probeTimeout;
@@ -72,6 +94,8 @@ class OxMcpProcessService {
   OxMcpProcessStatus status = OxMcpProcessStatus.stopped;
   int? lastExitCode;
   String? lastError, protocolVersion;
+  bool _authorizationRequired = false;
+  bool get authorizationRequired => _authorizationRequired;
   bool supportsTools = false,
       supportsPrompts = false,
       supportsResources = false;
@@ -79,7 +103,7 @@ class OxMcpProcessService {
   final _listedResources = Expando<int>();
   int promptRevision = 0;
   int catalogRevision = 0;
-  _StdioConnection? _connection;
+  _McpConnection? _connection;
   Future<bool>? _starting;
   int _generation = 0;
 
@@ -118,7 +142,11 @@ class OxMcpProcessService {
 
   Future<bool> start() {
     if (status == OxMcpProcessStatus.running) return Future.value(true);
-    return _starting ??= _start(++_generation);
+    if (_starting case final starting?) return starting;
+    final started = Completer<bool>();
+    _starting = started.future;
+    started.complete(_start(++_generation));
+    return started.future;
   }
 
   Future<bool> _start(int generation) async {
@@ -129,14 +157,24 @@ class OxMcpProcessService {
     status = OxMcpProcessStatus.starting;
     lastError = null;
     lastExitCode = null;
+    _authorizationRequired = false;
     onChanged?.call();
-    _StdioConnection? connection;
+    _McpConnection? connection;
     try {
-      final plan = prepare == null
-          ? (command: command, arguments: arguments, environment: environment)
-          : await prepare!(command, arguments, environment);
       if (generation != _generation) return false;
-      connection = await _open(generation, plan);
+      if (_remoteEndpoint case final endpoint?) {
+        if (!OxMcpServerConfig.canConnectRemote(endpoint, _remoteHeaders)) {
+          throw const OxMcpProtocolException('MCP 端点或请求头配置无效');
+        }
+        connection = _HttpMcpConnection(endpoint, _remoteHeaders);
+        _attach(generation, connection);
+      } else {
+        final plan = prepare == null
+            ? (command: command, arguments: arguments, environment: environment)
+            : await prepare!(command, arguments, environment);
+        if (generation != _generation) return false;
+        connection = await _openStdio(generation, plan);
+      }
       if (connection == null ||
           _connection != connection ||
           generation != _generation) {
@@ -153,13 +191,17 @@ class OxMcpProcessService {
       onChanged?.call();
       return true;
     } catch (error) {
-      if (generation == _generation) {
+      if (generation == _generation && status != OxMcpProcessStatus.crashed) {
         _connection = null;
         status = OxMcpProcessStatus.crashed;
         supportsTools = supportsPrompts = supportsResources = false;
-        lastError = error is ProcessException
-            ? '命令启动失败（${error.errorCode}）'
-            : error.toString();
+        lastError = switch (error) {
+          OxMcpProtocolException() => error.toString(),
+          TimeoutException() when _remoteEndpoint != null => '远端 MCP 握手超时',
+          _ when _remoteEndpoint != null => '无法建立远端 MCP 连接',
+          ProcessException(:final errorCode) => '命令启动失败（$errorCode）',
+          _ => error.toString(),
+        };
         onChanged?.call();
       }
       if (connection != null) await _retire(connection);
@@ -169,7 +211,7 @@ class OxMcpProcessService {
     }
   }
 
-  Future<_StdioConnection?> _open(
+  Future<_StdioConnection?> _openStdio(
     int generation,
     OxMcpLaunchCommand plan,
   ) async {
@@ -186,35 +228,10 @@ class OxMcpProcessService {
         await _retire(link);
         return null;
       }
-      _connection = link;
       process.exitCode.then((code) {
         if (generation == _generation) lastExitCode = code;
       });
-      link.listen(
-        onListChanged: (method) {
-          if (_connection == link) {
-            switch (method) {
-              case 'notifications/prompts/list_changed':
-                promptRevision++;
-              case 'notifications/resources/list_changed':
-                resourceRevision++;
-              case 'notifications/tools/list_changed':
-                catalogRevision++;
-            }
-            onChanged?.call();
-          }
-        },
-        onEnd: (message, code) {
-          if (_connection != link || generation != _generation) return;
-          _connection = null;
-          lastExitCode = code ?? lastExitCode;
-          lastError = message;
-          status = OxMcpProcessStatus.crashed;
-          supportsTools = supportsPrompts = supportsResources = false;
-          _retire(link).ignore();
-          onChanged?.call();
-        },
-      );
+      _attach(generation, link);
       return link;
     } finally {
       _opening.remove(settled.future);
@@ -222,7 +239,44 @@ class OxMcpProcessService {
     }
   }
 
-  Future<void> _retire(_StdioConnection link) {
+  void _attach(int generation, _McpConnection link) {
+    _connection = link;
+    link.listen(
+      onListChanged: (method) {
+        if (_connection != link) return;
+        switch (method) {
+          case 'notifications/prompts/list_changed':
+            promptRevision++;
+          case 'notifications/resources/list_changed':
+            resourceRevision++;
+          case 'notifications/tools/list_changed':
+            catalogRevision++;
+          default:
+            return;
+        }
+        onChanged?.call();
+      },
+      onEnd: (message, code) {
+        if (_connection != link || generation != _generation) return;
+        _connection = null;
+        lastExitCode = code ?? lastExitCode;
+        lastError = message;
+        status = OxMcpProcessStatus.crashed;
+        supportsTools = supportsPrompts = supportsResources = false;
+        if (link is _HttpMcpConnection) {
+          protocolVersion = null;
+          _authorizationRequired = link.authorizationRequired;
+          catalogRevision++;
+          promptRevision++;
+          resourceRevision++;
+        }
+        _retire(link).ignore();
+        onChanged?.call();
+      },
+    );
+  }
+
+  Future<void> _retire(_McpConnection link) {
     final cleanup = link.close();
     if (_retiring.add(cleanup)) {
       cleanup.whenComplete(() => _retiring.remove(cleanup)).ignore();
@@ -231,7 +285,7 @@ class OxMcpProcessService {
   }
 
   Future<({String version, bool tools, bool prompts, bool resources})>
-  _negotiate(_StdioConnection link) async {
+  _negotiate(_McpConnection link) async {
     Map<String, dynamic>? advertised;
     try {
       final response = await link.request('server/discover', {
@@ -280,7 +334,7 @@ class OxMcpProcessService {
         info['version'] is! String) {
       throw const OxMcpProtocolException('服务器未完成兼容的 initialize 握手');
     }
-    await link.write({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
+    await link.initialized(version, requestTimeout);
     return (
       version: version,
       tools: caps['tools'] is Map,
@@ -331,6 +385,8 @@ class OxMcpProcessService {
   }) async {
     if (status != OxMcpProcessStatus.running) throw StateError('MCP 服务未就绪');
     if (!supportsTools) return const [];
+    final link = _connection;
+    final revision = catalogRevision;
     final tools = await _listCatalog('tools', '工具', timeout);
     if (tools.any(
       (tool) =>
@@ -338,6 +394,12 @@ class OxMcpProcessService {
           (tool['inputSchema'] as Map)['type'] != 'object',
     )) {
       throw const OxMcpProtocolException('工具参数 Schema 无效');
+    }
+    if (link is _HttpMcpConnection && link.modern) {
+      if (link != _connection || revision != catalogRevision) {
+        throw const OxMcpProtocolException('工具清单在读取时已更新，请重新读取');
+      }
+      return link.acceptToolCatalog(tools);
     }
     return tools;
   }
@@ -452,6 +514,7 @@ class OxMcpProcessService {
     final all = <Map<String, dynamic>>[],
         seen = <String>{},
         cursors = <String>{};
+    var remoteCatalogBudget = 8 * 1024 * 1024;
     String? cursor;
     do {
       if (origin != _connection) throw StateError('MCP 服务已更换');
@@ -474,6 +537,12 @@ class OxMcpProcessService {
       }
       final rows = data[field];
       if (rows is! List) throw OxMcpProtocolException('$label清单格式无效');
+      if (origin is _HttpMcpConnection) {
+        remoteCatalogBudget -= jsonEncode(rows).length;
+        if (remoteCatalogBudget < 0) {
+          throw OxMcpProtocolException('远端 MCP $label清单超过大小限制');
+        }
+      }
       for (final row in rows) {
         if (row is! Map<String, dynamic> ||
             row['name'] is! String ||
@@ -502,6 +571,7 @@ class OxMcpProcessService {
   }) async {
     if (!supportsTools) throw const OxMcpProtocolException('该服务器未提供工具能力');
     final generation = _generation;
+    final origin = _connection;
     final result = _result(
       await sendRequest(
         'tools/call',
@@ -509,7 +579,9 @@ class OxMcpProcessService {
         timeout: timeout,
       ),
     );
-    if (generation != _generation) throw StateError('MCP 服务已更换');
+    if (generation != _generation || origin != _connection) {
+      throw StateError('MCP 服务已更换');
+    }
     final content = result['content'];
     if (content is! List ||
         content.any((block) => block is! Map || block['type'] is! String) ||
@@ -538,6 +610,7 @@ class OxMcpProcessService {
     status = OxMcpProcessStatus.stopped;
     supportsTools = supportsPrompts = supportsResources = false;
     protocolVersion = null;
+    _authorizationRequired = false;
     if (link != null) _retire(link).ignore();
     final remaining = [..._opening, ..._retiring];
     onChanged?.call();
@@ -558,17 +631,37 @@ class OxMcpProcessService {
   }
 }
 
-class _StdioConnection {
+abstract class _McpConnection {
+  bool modern = false;
+
+  void listen({
+    required void Function(String method) onListChanged,
+    required void Function(String, int?) onEnd,
+  });
+
+  Future<Map<String, dynamic>> request(
+    String method,
+    Map<String, dynamic> params,
+    Duration timeout, {
+    bool Function()? current,
+  });
+
+  Future<void> initialized(String version, Duration timeout);
+  Future<void> close();
+}
+
+class _StdioConnection extends _McpConnection {
   _StdioConnection(this.process);
   final Process process;
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   int _nextId = 0;
-  bool ended = false, modern = false;
+  bool ended = false;
   Future<void> _writes = Future.value();
   Future<void>? _resourceSlot;
   bool _resourceOnWire = false;
   late void Function(String, int?) _end;
 
+  @override
   void listen({
     required void Function(String method) onListChanged,
     required void Function(String, int?) onEnd,
@@ -670,6 +763,11 @@ class _StdioConnection {
     return output;
   }
 
+  @override
+  Future<void> initialized(String version, Duration timeout) =>
+      write({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
+
+  @override
   Future<Map<String, dynamic>> request(
     String method,
     Map<String, dynamic> params,
@@ -759,6 +857,7 @@ class _StdioConnection {
   }
 
   Future<void>? _closing;
+  @override
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {

@@ -70,6 +70,7 @@ import 'package:orionekox/core/services/terminal_features/ox_container_exchange.
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
+import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
@@ -1356,6 +1357,24 @@ class OxAppProviders extends ChangeNotifier {
     toolExecutor.registerHandler(
       OxAssessmentChat.catalogTool.name,
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxMcpConnectTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final request = invocation?.requestMcpConnection;
+        if (owner == null || invocation == null || invocation.workflow || request == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的聊天中连接 MCP 服务。');
+        }
+        try {
+          final task = OxMcpConnectTool.parse(arguments);
+          checkCurrent();
+          final result = await request(task, checkCurrent);
+          checkCurrent();
+          return (text: result, memorySources: null, image: null);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
     );
     toolExecutor.registerCancellableLocalHandler(
       OxScheduleReminderTool.name,
@@ -3007,48 +3026,68 @@ class OxAppProviders extends ChangeNotifier {
     return draft.copyWith(launchGrant: retain ? old.launchGrant : '');
   }
 
-  Future<bool> saveMcpServer(OxMcpServerConfig draft, {OxMcpServerConfig? expected, bool approveLaunch = false, bool createOnly = false}) {
+  Future<bool> saveMcpServer(
+    OxMcpServerConfig draft, {
+    OxMcpServerConfig? expected,
+    bool approveLaunch = false,
+    bool createOnly = false,
+    bool Function()? stillCurrent,
+  }) {
     return _enqueueConfirmedMutation<bool>(() async {
+      if (_disposed || stillCurrent?.call() == false) return false;
       final index = _mcpServers.indexWhere((s) => s.id == draft.id);
       final old = index >= 0 ? _mcpServers[index] : null;
       if ((createOnly && old != null) || (expected != null && !identical(expected, old))) return false;
-      if (approveLaunch && (!draft.enabled || draft.command.trim().isEmpty || draft.agentIds.isEmpty ||
+      if (draft.usesHttp && !draft.hasTarget) return false;
+      if (approveLaunch && (!draft.enabled || !draft.hasTarget || draft.agentIds.isEmpty ||
           draft.agentIds.any((id) => activeAgentById(id) == null))) {
         return false;
       }
       final config = approveLaunch ? draft.copyWith(launchGrant: OxMcpServerConfig.newGrant()) : _mcpDraft(draft, old);
       final deleted = _deletedMcpSlots(old, config);
-      final nextList = List<OxMcpServerConfig>.of(_mcpServers);
-      if (index >= 0) {
-        nextList[index] = config;
-      } else {
-        nextList.add(config);
+      List<OxMcpServerConfig> replace() => [
+        for (final server in _mcpServers) server.id == draft.id ? config : server,
+        if (old == null) config,
+      ];
+      var nextList = replace();
+      bool current() => !_disposed && stillCurrent?.call() != false &&
+          identical(old, _mcpServers.where((row) => row.id == draft.id).firstOrNull) &&
+          (!approveLaunch || draft.agentIds.every((id) => activeAgentById(id) != null));
+
+      void publish() {
+        _mcpServers
+          ..clear()
+          ..addAll(nextList);
+        mcpChatTools.configurationChanged();
+        _lastCredentialError = persistence?.lastVaultError;
+        notifyListeners();
       }
 
       final svc = persistence;
-      if (svc != null) {
-        try {
-          await svc.saveConfirmed(
-            _composeStateMap(mcpServersOverride: nextList),
-            deletedSlots: deleted,
-          );
-        } catch (e) {
-          _lastCredentialError = _describeVaultError(e);
-          if (!_disposed) notifyListeners();
-          return false;
-        }
+      if (svc == null) {
+        if (!current()) return false;
+        publish();
+        return true;
       }
-
-      final commitIndex = _mcpServers.indexWhere((s) => s.id == config.id);
-      if (commitIndex >= 0) {
-        _mcpServers[commitIndex] = config;
-      } else {
-        _mcpServers.add(config);
+      final expired = StateError('连接授权已失效');
+      try {
+        await svc.saveMcpServersConfirmed(
+          _composeStateMap(mcpServersOverride: nextList),
+          deletedSlots: deleted,
+          serversAtCommit: () {
+            if (!current()) throw expired;
+            nextList = replace();
+            return nextList.map((server) => server.toJson()).toList();
+          },
+          publish: publish,
+        );
+        return true;
+      } catch (error) {
+        if (identical(error, expired)) return false;
+        _lastCredentialError = _describeVaultError(error);
+        if (!_disposed) notifyListeners();
+        return false;
       }
-      mcpChatTools.configurationChanged();
-      _lastCredentialError = persistence?.lastVaultError;
-      if (!_disposed) notifyListeners();
-      return true;
     });
   }
 
@@ -3507,7 +3546,7 @@ class OxAppProviders extends ChangeNotifier {
         final idx = _mcpServers.indexWhere((s) => s.id == parsed.id);
         if (idx < 0) continue;
         final cur = _mcpServers[idx];
-        if (cur.launchGrant != parsed.launchGrant || cur.command != parsed.command || !listEquals(cur.arguments, parsed.arguments)) continue;
+        if (cur.launchGrant != parsed.launchGrant || !cur.sameTarget(parsed)) continue;
         _mcpServers[idx] = cur.copyWith(
           headers: cur.headers.isEmpty && parsed.headers.isNotEmpty
               ? parsed.headers

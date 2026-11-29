@@ -14,6 +14,7 @@ import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_agent_reading_tool.dart';
 import 'ox_ask_user_question.dart';
+import 'ox_mcp_connect_tool.dart';
 import 'ox_device_usage_tool.dart';
 import 'ox_schedule_reminder_tool.dart';
 import 'ox_local_tool_output.dart';
@@ -44,6 +45,7 @@ class OxChatToolInvocation {
     this.onDeviceUsageRead,
     this.sharedDiary,
     this.onReadingPage,
+    this.requestMcpConnection,
   });
 
   final String turnId;
@@ -56,6 +58,7 @@ class OxChatToolInvocation {
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
   final OxSharedDiaryToolAccess? sharedDiary;
   final void Function(OxAgentReadingPage)? onReadingPage;
+  final OxRequestMcpConnection? requestMcpConnection;
 }
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,

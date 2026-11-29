@@ -191,6 +191,79 @@ void main() {
   });
 
   group('Provider, Agent, Harness, and MCP credential encryption and restart recovery', () {
+    test('凭据加密期间关闭连接请求会撤销本次保存', () async {
+      final vault = SyntheticKeyedVault();
+      final persistence = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: vault,
+      );
+      final providers = OxAppProviders(persistence: persistence);
+      addTearDown(providers.dispose);
+      final entered = Completer<void>(), release = Completer<void>();
+      vault.wrapStarted = entered;
+      vault.wrapGate = release;
+      var current = true;
+      final saving = providers.saveMcpServer(
+        OxMcpServerConfig(
+          id: 'remote-source',
+          name: 'Reference',
+          command: '',
+          transport: OxMcpTransport.streamableHttp,
+          endpoint: 'https://mcp.example.test/reference',
+          headers: const {'Authorization': 'Bearer synthetic-pending'},
+          agentIds: {providers.currentAgentId},
+        ),
+        approveLaunch: true,
+        stillCurrent: () => current,
+      );
+      try {
+        await entered.future.timeout(const Duration(seconds: 2));
+        current = false;
+      } finally {
+        release.complete();
+      }
+      expect(await saving, isFalse);
+      expect(providers.mcpServers, isEmpty);
+      expect(persistence.loadSync()['mcpServers'], isNull);
+      await persistence.flush(throwOnError: true);
+    });
+
+    test('备份恢复只向相同地址保留 MCP 凭据', () async {
+      final persistence = await OxPersistenceService.create(
+        overrideFilePath: statePath,
+        vaultClient: SyntheticKeyedVault(),
+      );
+      const original = OxMcpServerConfig(
+        id: 'remote-mcp',
+        name: 'Documents',
+        command: '',
+        transport: OxMcpTransport.streamableHttp,
+        endpoint: 'https://mcp.example.test/documents',
+        headers: {'Authorization': 'Bearer synthetic-remote-mcp'},
+      );
+      await persistence.saveConfirmed({'mcpServers': [original.toJson()]});
+      expect(await File(statePath).readAsString(), isNot(contains('synthetic-remote-mcp')));
+      final backup = OxBackupService(readState: persistence.loadSync);
+      Future<void> restore(OxMcpServerConfig incoming) async {
+        final source = OxBackupService(readState: () => {
+          'mcpServers': [incoming.toJson()],
+        });
+        final archive = source.exportJson(OxBackupScope.all);
+        await persistence.importMergedState(backup.merge(archive));
+      }
+
+      OxMcpServerConfig saved() => OxMcpServerConfig.fromJson(
+        (persistence.loadSync()['mcpServers'] as List).single as Map<String, dynamic>,
+      );
+      final imported = original.copyWith(name: 'Reference', headers: const {});
+      await restore(imported);
+      expect(saved().headers, original.headers);
+      final replacement = imported.copyWith(endpoint: 'https://mcp.example.test/calendar');
+      await restore(replacement);
+      expect(saved().remoteUri, Uri.parse(replacement.endpoint));
+      expect(saved().headers, isEmpty);
+    });
+
     test('encrypts all credential fields on disk with zero plaintext in state or tmp files and recovers on restart', () async {
       final vault = SyntheticKeyedVault();
       final persistence1 = await OxPersistenceService.create(
