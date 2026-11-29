@@ -4,7 +4,7 @@ import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 typedef _Versions = (String, bool, String?, bool, bool);
 
 class OxWorkspaceBackupChanged extends FormatException {
-  const OxWorkspaceBackupChanged() : super('共享工作区已更改，请核对最新预检后再导入。');
+  const OxWorkspaceBackupChanged() : super('工作区已更改，请核对最新预检后再导入。');
 }
 
 class OxWorkspaceBackupCounts {
@@ -25,7 +25,7 @@ class OxWorkspaceBackupCounts {
       retainedLocal == other.retainedLocal;
 
   String get summary => [
-    '共享工作区文本将新增 $added 份',
+    '工作区文本将新增 $added 份',
     if (copies > 0) '其中 $copies 份重名，另存副本并保留本机版本',
     if (duplicates > 0) '$duplicates 份已有相同版本',
     if (unavailable > 0) '跳过 $unavailable 条缺少可用文本的旧记录',
@@ -44,6 +44,7 @@ class OxBackupWorkspace {
   static bool eligible(OxWorkspaceFile file) {
     final name = displayName(file);
     return file.status.usable &&
+        file.original == null &&
         file.kind.isText &&
         name != null &&
         OxWorkspaceFileKind.fromPath(name).isText;
@@ -61,19 +62,30 @@ class OxBackupWorkspace {
     dynamic local,
     List<OxWorkspaceFile> selected,
   ) {
-    final paths = selected.map((file) => file.path).toSet();
-    final stored = <String, List<OxWorkspaceFile>>{};
+    final paths = selected.map((file) => (file.ownerId, file.path)).toSet();
+    final stored = <(String, String), List<OxWorkspaceFile>>{};
     if (local is Map && local['files'] is List) {
       for (final row
           in (local['files'] as List).whereType<Map<String, dynamic>>()) {
-        if (!paths.contains(row['path'])) continue;
-        final file = OxWorkspaceFile.fromJson(row);
-        (stored[file.path] ??= []).add(file);
+        final owner = row.containsKey('ownerId') ? row['ownerId'] : '';
+        final path = row['path'];
+        if (owner is! String ||
+            !OxWorkspaceFile.validOwnerId(owner) ||
+            path is! String ||
+            !paths.contains((owner, path))) {
+          continue;
+        }
+        try {
+          final file = OxWorkspaceFile.fromJson(row);
+          (stored[(file.ownerId, file.path)] ??= []).add(file);
+        } on FormatException {
+          continue;
+        }
       }
     }
     final rows = <Map<String, dynamic>>[];
     for (final selection in selected) {
-      final file = stored[selection.path]
+      final file = stored[(selection.ownerId, selection.path)]
           ?.where(
             (candidate) =>
                 eligible(candidate) &&
@@ -86,6 +98,10 @@ class OxBackupWorkspace {
       }
       rows.add({
         'name': displayName(file),
+        if (file.ownerId.isNotEmpty) ...{
+          'ownerId': file.ownerId,
+          'path': _validatePath(file.path),
+        },
         'content': file.content,
         'utf8Bom': file.utf8Bom,
         if (file.isArtifact) 'artifact': true,
@@ -96,26 +112,38 @@ class OxBackupWorkspace {
           },
       });
     }
-    return {'version': 1, 'files': rows};
+    return {
+      'version': selected.any((file) => file.ownerId.isNotEmpty) ? 2 : 1,
+      'files': rows,
+    };
   }
 
   static OxBackupWorkspace? inspect(Map envelope, Map data) {
     if (!data.containsKey(key) && !data.containsKey(localKey)) return null;
     final legacy = data.containsKey(localKey);
+    final section = data[legacy ? localKey : key];
+    final scoped = !legacy && section is Map && section['version'] == 2;
+    final agentScope = envelope['scope'] == 'selectedAgent';
     if ((legacy && data.containsKey(key)) ||
         (envelope['scope'] != 'all' &&
+            !(scoped && agentScope) &&
             !(legacy &&
                 envelope['scope'] == null &&
                 !envelope.containsKey('agentId')))) {
-      throw const FormatException('共享工作区文本只适用于全部数据备份。');
+      throw const FormatException('工作区文件与备份范围不匹配。');
     }
-    final section = data[legacy ? localKey : key];
     if (section is! Map ||
         section['files'] is! List ||
-        (!legacy && section['version'] != 1)) {
-      throw const FormatException('备份中的共享文本清单无效。');
+        (!legacy && !scoped && section['version'] != 1)) {
+      throw const FormatException('备份中的工作区文本清单无效。');
     }
     final files = <OxWorkspaceFile>[];
+    final profiles = data['agents'];
+    final owners = {
+      if (profiles is List)
+        for (final profile in profiles.whereType<Map>())
+          if (profile['id'] is String) profile['id'] as String,
+    };
     var skipped = 0;
     for (final row in section['files'] as List) {
       if (legacy) {
@@ -135,7 +163,9 @@ class OxBackupWorkspace {
             throw const FormatException();
           }
           final original = OxWorkspaceFile.fromJson(row);
-          if (!eligible(original)) throw const FormatException();
+          if (!eligible(original) || original.ownerId.isNotEmpty) {
+            throw const FormatException();
+          }
           files.add(
             _portable(
               displayName(original)!,
@@ -156,6 +186,17 @@ class OxBackupWorkspace {
             row['utf8Bom'] is! bool) {
           throw const FormatException('备份中的工作区文本格式无效。');
         }
+        final owner = row['ownerId'];
+        final owned =
+            owner is String &&
+            owner.isNotEmpty &&
+            OxWorkspaceFile.validOwnerId(owner);
+        if ((row.containsKey('ownerId') &&
+                (!scoped || !owned || !owners.contains(owner))) ||
+            (agentScope && (!owned || owner != envelope['agentId'])) ||
+            (row.containsKey('path') && (!owned || row['path'] is! String))) {
+          throw const FormatException('备份中的工作区文件缺少有效的 Agent 归属。');
+        }
         final previous = row['previous'];
         if (row.containsKey('previous') &&
             (previous is! Map ||
@@ -171,6 +212,10 @@ class OxBackupWorkspace {
             previous?['content'] as String?,
             previous?['utf8Bom'] as bool? ?? false,
             row['artifact'] == true,
+            ownerId: owned ? owner : '',
+            path: row['path'] is String
+                ? _validatePath(row['path'] as String)
+                : null,
           ),
         );
       }
@@ -186,14 +231,17 @@ class OxBackupWorkspace {
     bool bom,
     String? previous,
     bool previousBom,
-    bool isArtifact,
-  ) {
+    bool isArtifact, {
+    String ownerId = '',
+    String? path,
+  }) {
     OxWorkspaceDocuments.validateVersion(name, content, bom: bom);
     if (previous != null) {
       OxWorkspaceDocuments.validateVersion(name, previous, bom: previousBom);
     }
     return OxWorkspaceFile(
-      path: name,
+      path: path ?? name,
+      ownerId: ownerId,
       sourceName: name,
       kind: OxWorkspaceFileKind.fromPath(name),
       content: content,
@@ -206,6 +254,18 @@ class OxBackupWorkspace {
     );
   }
 
+  static String _validatePath(String path) {
+    for (final segment in path.split('/')) {
+      OxWorkspaceDocuments.filename(segment);
+    }
+    return path;
+  }
+
+  static String _documentName(OxWorkspaceFile file, String display) {
+    final slash = file.ownerId.isEmpty ? -1 : file.path.lastIndexOf('/');
+    return slash < 0 ? display : '${file.path.substring(0, slash + 1)}$display';
+  }
+
   ({Map<String, dynamic> state, OxWorkspaceBackupCounts counts}) merge(
     dynamic local,
   ) {
@@ -216,24 +276,37 @@ class OxBackupWorkspace {
         ? List<dynamic>.of(state['files'] as List)
         : <dynamic>[];
     final retainedLocal = rows.length;
-    final known = <String, Set<_Versions>>{}, occupied = <String>{};
+    final known = <(String, String), Set<_Versions>>{};
+    final occupied = <String, Set<String>>{};
     for (final row in rows.whereType<Map<String, dynamic>>()) {
-      final file = OxWorkspaceFile.fromJson(row), name = displayName(file);
-      occupied.add(file.path);
+      final OxWorkspaceFile file;
+      try {
+        file = OxWorkspaceFile.fromJson(row);
+      } on FormatException {
+        continue;
+      }
+      final name = displayName(file);
+      final paths = occupied.putIfAbsent(file.ownerId, () => <String>{});
+      paths.add(file.path);
       if (name == null) continue;
-      occupied.add(name);
-      if (eligible(file)) (known[name] ??= {}).add(_versions(file));
+      final documentName = _documentName(file, name);
+      paths.add(documentName);
+      if (eligible(file)) {
+        (known[(file.ownerId, documentName)] ??= {}).add(_versions(file));
+      }
     }
     var added = 0, copies = 0, duplicates = 0;
     for (final file in files) {
-      final name = file.name;
-      if (!(known[name] ??= {}).add(_versions(file))) {
+      final name = _documentName(file, file.name);
+      if (!(known[(file.ownerId, name)] ??= {}).add(_versions(file))) {
         duplicates++;
         continue;
       }
-      final path = OxWorkspaceStore.availableKey(name, occupied.contains);
-      if (path != name) copies++;
-      occupied.add(path);
+      final requested = file.ownerId.isEmpty ? name : file.path;
+      final paths = occupied.putIfAbsent(file.ownerId, () => <String>{});
+      final path = OxWorkspaceStore.availableKey(requested, paths.contains);
+      if (path != requested) copies++;
+      paths.add(path);
       rows.add(file.copyWith(path: path).toJson());
       added++;
     }

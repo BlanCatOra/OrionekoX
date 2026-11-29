@@ -1,0 +1,87 @@
+package io.github.blancatora.orionekox.runtime
+
+import java.io.File
+import java.security.MessageDigest
+
+internal class OxWorkspaceOriginalExport private constructor(
+    val name: String,
+    private val sourceAgentId: String,
+    private val relativePath: String,
+    private val byteCount: Long,
+    private val modifiedAt: Long?,
+    private val sha256: String?,
+) {
+    private fun source(files: File): File {
+        val root = File(files.canonicalFile, "oxworkspace")
+        val original = File(File(root, sourceAgentId), relativePath)
+        require(original.absoluteFile == original.canonicalFile &&
+            original.isFile && original.length() == byteCount &&
+            (modifiedAt == null || original.lastModified() == modifiedAt))
+        return original
+    }
+
+    fun snapshot(files: File, cache: File): File {
+        val original = source(files)
+        val lastModified = original.lastModified()
+        val temporary = File.createTempFile("ox-workspace-", ".tmp", cache)
+        try {
+            val digest = sha256?.let { MessageDigest.getInstance("SHA-256") }
+            var remaining = byteCount
+            original.inputStream().use { input ->
+                temporary.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val length = input.read(buffer)
+                        if (length < 0) break
+                        remaining -= length.toLong()
+                        require(remaining >= 0)
+                        output.write(buffer, 0, length)
+                        digest?.update(buffer, 0, length)
+                    }
+                }
+            }
+            require(remaining == 0L && source(files).lastModified() == lastModified)
+            if (digest != null) {
+                val actual = digest.digest().joinToString("") {
+                    (it.toInt() and 0xff).toString(16).padStart(2, '0')
+                }
+                require(actual == sha256)
+            }
+            return temporary
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        }
+    }
+
+    companion object {
+        private val digestPattern = Regex("[a-f0-9]{64}")
+
+        private fun segment(value: String): Boolean =
+            value.isNotBlank() && value != "." && value != ".." &&
+                value.none { it < ' ' || it == '\u007f' || it == '/' || it == '\\' }
+
+        private fun integer(value: Any?) = when (value) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> null
+        }
+
+        fun parse(arguments: Any?): OxWorkspaceOriginalExport? {
+            val args = arguments as? Map<*, *> ?: return null
+            val name = args["name"] as? String ?: return null
+            val agent = args["sourceAgentId"] as? String ?: return null
+            val path = args["relativePath"] as? String ?: return null
+            val size = integer(args["byteCount"]) ?: return null
+            val modifiedAt = integer(args["modifiedAt"])
+            val sha256 = args["sha256"] as? String
+            if (!segment(name) || !segment(agent) || path.length > 4096 ||
+                path.split('/').any { !segment(it) } || size < 0L ||
+                (args.containsKey("modifiedAt") && modifiedAt == null) ||
+                (args.containsKey("sha256") && (sha256 == null || !digestPattern.matches(sha256)))) {
+                return null
+            }
+            return OxWorkspaceOriginalExport(name, agent, path, size, modifiedAt, sha256)
+        }
+    }
+}

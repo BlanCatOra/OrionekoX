@@ -28,6 +28,12 @@ import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 ///
 /// 工具由本机存储、执行器和当前聊天的答题入口提供结果。
 abstract final class OxBuiltinTools {
+  static const _workspaceScopeSchema = <String, dynamic>{
+    'type': 'string',
+    'enum': <String>['agent', 'shared'],
+    'description': 'agent 指发起调用的 Agent 工作区，shared 指共享工作区。',
+  };
+
   static const List<OxToolSpec> specs = <OxToolSpec>[
     OxAskUserQuestion.spec,
     OxAssessmentChat.catalogTool,
@@ -175,17 +181,17 @@ abstract final class OxBuiltinTools {
     ),
     OxToolSpec(
       name: 'workspace_list',
-      description: '列出当前本地工作区内的全部文档路径与状态。',
+      description: '列出发起调用的 Agent 工作区与共享工作区中的文件。结果中的 scope 标识文件所在工作区。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
         'type': 'object',
-        'properties': <String, dynamic>{},
+        'properties': <String, dynamic>{'scope': _workspaceScopeSchema},
       },
     ),
     OxToolSpec(
       name: 'workspace_read',
-      description: '按路径读取本地工作区内的指定文件内容。',
+      description: '按路径读取工作区文本。省略 scope 时优先读取调用者 Agent 的文件，再查找共享文件。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.auto,
       inputSchema: <String, dynamic>{
@@ -195,13 +201,16 @@ abstract final class OxBuiltinTools {
             'type': 'string',
             'description': '工作区文件相对路径',
           },
+          'scope': _workspaceScopeSchema,
         },
         'required': <String>['path'],
       },
     ),
     OxToolSpec(
       name: 'workspace_write',
-      description: '在本地工作区新建或更新指定路径的文本文件内容。',
+      description:
+          '新建或更新工作区文本。省略 scope 时先查找调用者 Agent 的同路径文件，再查找共享文件。'
+          '新建文件默认保存在共享工作区。将 scope 设为 agent 可在发起方的工作区新建文件。',
       source: OxToolSource.builtin,
       policy: OxToolPolicy.ask,
       inputSchema: <String, dynamic>{
@@ -215,6 +224,7 @@ abstract final class OxBuiltinTools {
             'type': 'string',
             'description': '写入的完整文本内容',
           },
+          'scope': _workspaceScopeSchema,
         },
         'required': <String>['path', 'content'],
       },
@@ -244,7 +254,14 @@ abstract final class OxBuiltinTools {
       if (saved == null) {
         registry.upsert(spec);
       } else if (saved.source == OxToolSource.builtin &&
-          const {'memory_search', 'memory_add', OxAskUserQuestion.name}.contains(saved.name) &&
+          const {
+            'memory_search',
+            'memory_add',
+            OxAskUserQuestion.name,
+            'workspace_list',
+            'workspace_read',
+            'workspace_write',
+          }.contains(saved.name) &&
           !identical(saved.inputSchema, spec.inputSchema)) {
         registry.upsert(saved.copyWith(
           description: spec.description,
@@ -596,64 +613,124 @@ abstract final class OxBuiltinTools {
       return '已在应用桌面创建并绘制桌宠「${app.title}」（SVG ${svg.length} 字符）。';
     });
 
-    executor.registerHandler('workspace_list', (_) async {
-      final files = workspaceStore.files;
-      if (files.isEmpty) return '当前工作区暂无文件。';
-      return jsonEncode(
-        files
-            .map(
-              (f) => <String, dynamic>{
-                'path': f.path,
-                'kind': f.kind.name,
-                'status': f.status.name,
-                'chars': f.content.length,
-              },
-            )
-            .toList(),
-      );
+    executor.registerCancellableLocalHandler('workspace_list', (
+      args,
+      context,
+      _,
+      checkCurrent,
+      _,
+    ) async {
+      checkCurrent();
+      final owners = _workspaceOwners(args, context);
+      final files = [
+        for (final owner in owners)
+          for (final file in workspaceStore.filesForOwner(owner))
+            {
+              'path': file.path,
+              'scope': file.ownerId.isEmpty ? 'shared' : 'agent',
+              'kind': file.kind.name,
+              'status': file.status.name,
+              if (file.original case final original?) ...{
+                'original_only': true,
+                'bytes': original.byteCount,
+              } else
+                'chars': file.content.length,
+            },
+      ];
+      return _workspaceOutput(files.isEmpty ? '当前工作区暂无文件。' : jsonEncode(files));
     });
 
-    executor.registerHandler('workspace_read', (args) async {
+    executor.registerCancellableLocalHandler('workspace_read', (
+      args,
+      context,
+      _,
+      checkCurrent,
+      _,
+    ) async {
+      checkCurrent();
+      final owners = _workspaceOwners(args, context);
       final requested = args['path']?.toString() ?? '';
-      final path = workspaceStore.byPath(requested)?.path ?? requested.trim();
-      if (path.isEmpty) return '错误：path 不能为空。';
-      final match = workspaceStore.files.where((f) => f.path == path);
-      if (match.isEmpty) return '未找到文件：$path';
-      return match.first.content;
+      final match = _findWorkspaceFile(workspaceStore, requested, owners);
+      final path = match?.path ?? requested.trim();
+      if (path.isEmpty) return _workspaceOutput('错误：path 不能为空。');
+      if (match == null) return _workspaceOutput('未找到文件：$path');
+      if (match.original case final original?) {
+        throw OxToolExecutionError(
+          '该条目仅有原件（${original.byteCount} 字节），没有可读取的文本版本。',
+        );
+      }
+      return _workspaceOutput(match.content);
     });
 
-    executor.registerCancellableLocalHandler('workspace_write', (args, _, _, checkCurrent, _) async {
+    executor.registerCancellableLocalHandler('workspace_write', (
+      args,
+      context,
+      _,
+      checkCurrent,
+      _,
+    ) async {
+      checkCurrent();
+      final owners = _workspaceOwners(args, context);
       final requested = args['path']?.toString() ?? '';
-      final path = workspaceStore.byPath(requested)?.path ?? requested.trim();
+      final existing = _findWorkspaceFile(workspaceStore, requested, owners);
+      final path = existing?.path ?? requested.trim();
       final content = args['content']?.toString() ?? '';
-      if (path.isEmpty) return (text: '错误：path 不能为空。', memorySources: null, image: null);
-      final existing = workspaceStore.byPath(path);
-      if (existing != null && existing.isArtifact && saveWorkspace != null) {
+      if (path.isEmpty) return _workspaceOutput('错误：path 不能为空。');
+      if (existing?.original != null) {
+        throw const OxToolExecutionError('该条目仅有只读原件。可使用其他路径新建文本文件。');
+      }
+      // 新文件使用查询范围的末项。省略 scope 时末项为共享工作区。
+      final ownerId = existing?.ownerId ?? owners.last;
+      final isArtifact = existing?.isArtifact == true;
+      if (ownerId.isNotEmpty || (isArtifact && saveWorkspace != null)) {
+        if (saveWorkspace == null) {
+          throw const OxToolExecutionError('Agent 工作区保存服务未就绪。');
+        }
         if (args['content'] is! String) {
           throw const OxToolExecutionError('请提供要保存的完整正文。');
         }
         try {
-          OxWorkspaceDocuments.validateVersion(existing.name, content, bom: existing.utf8Bom);
-          await saveWorkspace(
-            existing.copyWith(
+          final OxWorkspaceFile next;
+          if (existing == null) {
+            for (final segment in path.split('/')) {
+              OxWorkspaceDocuments.filename(segment);
+            }
+            next = OxWorkspaceFile(
+              path: path,
+              ownerId: ownerId,
+              kind: OxWorkspaceFileKind.fromPath(path),
+              origin: OxWorkspaceOrigin.agentModified,
+              content: content,
+            );
+          } else {
+            next = existing.copyWith(
               content: content,
               previousVersion: existing.content,
               previousUtf8Bom: existing.utf8Bom,
               hasPreviousVersion: true,
               origin: OxWorkspaceOrigin.agentModified,
               selectedExcerpt: '',
-            ),
-            expected: existing,
-            checkCurrent: checkCurrent,
+            );
+          }
+          OxWorkspaceDocuments.validateVersion(
+            next.name,
+            content,
+            bom: next.utf8Bom,
           );
+          await saveWorkspace(next, expected: existing, checkCurrent: checkCurrent);
         } on OxWorkspaceConflict {
-          throw const OxToolExecutionError('作品已有更新，请重新读取当前版本。');
+          throw OxToolExecutionError(
+            isArtifact ? '作品已有更新，请重新读取当前版本。' : '文件已有更新，请重新读取当前版本。',
+          );
         } on FormatException catch (error) {
           throw OxToolExecutionError(error.message);
         } on FileSystemException {
-          throw const OxToolExecutionError('作品未保存，请检查文件权限与存储空间。');
+          throw OxToolExecutionError(
+            isArtifact ? '作品未保存，请检查文件权限与存储空间。' : '文件未保存，请检查文件权限与存储空间。',
+          );
         }
-        return (text: '已保存作品的当前版本。', memorySources: null, image: null);
+        if (isArtifact) return _workspaceOutput('已保存作品的当前版本。');
+        return _workspaceOutput('已写入 Agent 工作区文件 $path（${content.length} 字符）。');
       }
       if (existing != null) {
         workspaceStore.updateContent(path, content);
@@ -667,7 +744,7 @@ abstract final class OxBuiltinTools {
         );
       }
       onMutated();
-      return (text: '已写入工作区文件 $path（${content.length} 字符）。', memorySources: null, image: null);
+      return _workspaceOutput('已写入工作区文件 $path（${content.length} 字符）。');
     });
 
     executor.registerHandler('shell_exec', (args) async {
@@ -697,6 +774,39 @@ abstract final class OxBuiltinTools {
       }
     });
   }
+
+  static List<String> _workspaceOwners(
+    Map<String, dynamic> args,
+    OxToolContext? context,
+  ) {
+    final agentId = context?.agentId ?? '';
+    if (!args.containsKey('scope')) {
+      return [if (agentId.isNotEmpty) agentId, ''];
+    }
+    return switch (args['scope']) {
+      'agent' when agentId.isNotEmpty => [agentId],
+      'agent' => throw const OxToolExecutionError('当前调用缺少所属 Agent。'),
+      'shared' => [''],
+      _ => throw const OxToolExecutionError('scope 必须为 agent 或 shared。'),
+    };
+  }
+
+  static OxWorkspaceFile? _findWorkspaceFile(
+    OxWorkspaceStore store,
+    String requested,
+    List<String> owners,
+  ) {
+    for (final path in {requested, requested.trim()}) {
+      for (final owner in owners) {
+        final file = store.byPath(path, ownerId: owner);
+        if (file != null) return file;
+      }
+    }
+    return null;
+  }
+
+  static OxLocalToolOutput _workspaceOutput(String text) =>
+      (text: text, memorySources: null, image: null);
 
   /// 生成 `OX.md` 工具说明。资料预览可以附上当前工作区统计。
   ///

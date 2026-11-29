@@ -142,26 +142,115 @@ class OxWorkspaceArtifactLink {
   }
 }
 
+/// 旧版应用目录中的只读原件。使用角色标识和相对路径定位文件。
+class OxWorkspaceOriginal {
+  const OxWorkspaceOriginal({
+    required this.sourceAgentId,
+    required this.relativePath,
+    required this.byteCount,
+    this.modifiedAt,
+    this.sha256,
+  });
+
+  final String sourceAgentId;
+  final String relativePath;
+  final int byteCount;
+
+  /// 原件最后修改时间，Unix 毫秒。
+  final int? modifiedAt;
+  final String? sha256;
+
+  static final _unsafeComponent = RegExp(r'[\x00-\x1f\x7f/\\]');
+  static const _maxDateTimeMs = 8640000000000000;
+
+  static bool _validComponent(String value) =>
+      value.trim().isNotEmpty &&
+      value != '.' &&
+      value != '..' &&
+      !_unsafeComponent.hasMatch(value);
+
+  static bool validRelativePath(String value) =>
+      value.split('/').every(_validComponent);
+
+  bool get isValid =>
+      sourceAgentId.isNotEmpty &&
+      OxWorkspaceFile.validOwnerId(sourceAgentId) &&
+      validRelativePath(relativePath) &&
+      byteCount >= 0 &&
+      (modifiedAt == null ||
+          (modifiedAt! >= -_maxDateTimeMs && modifiedAt! <= _maxDateTimeMs)) &&
+      (sha256 == null || OxWorkspacePublication._digest.hasMatch(sha256!));
+
+  Map<String, Object> toJson() => {
+    'sourceAgentId': sourceAgentId,
+    'relativePath': relativePath,
+    'byteCount': byteCount,
+    'modifiedAt': ?modifiedAt,
+    'sha256': ?sha256,
+  };
+
+  static OxWorkspaceOriginal? read(Object? raw) {
+    if (raw case {
+      'sourceAgentId': final String source,
+      'relativePath': final String path,
+      'byteCount': final int bytes,
+    }) {
+      final map = raw as Map;
+      final modified = map['modifiedAt'];
+      final digest = map['sha256'];
+      if ((map.containsKey('modifiedAt') && modified is! int) ||
+          (map.containsKey('sha256') && digest is! String)) {
+        return null;
+      }
+      final original = OxWorkspaceOriginal(
+        sourceAgentId: source,
+        relativePath: path,
+        byteCount: bytes,
+        modifiedAt: modified as int?,
+        sha256: digest as String?,
+      );
+      if (original.isValid) return original;
+    }
+    return null;
+  }
+}
+
 /// 一个工作区文件。
 class OxWorkspaceFile {
   const OxWorkspaceFile({
     required this.path,
+    this.ownerId = '',
+    this.original,
     this.kind = OxWorkspaceFileKind.code,
-    this.origin = OxWorkspaceOrigin.originalReadOnly,
+    OxWorkspaceOrigin origin = OxWorkspaceOrigin.originalReadOnly,
     this.status = OxWorkspaceStatus.ready,
-    this.content = '',
-    this.previousVersion = '',
-    this.selectedExcerpt = '',
+    String content = '',
+    String previousVersion = '',
+    String selectedExcerpt = '',
     this.sourceName,
-    this.utf8Bom = false,
-    this.previousUtf8Bom = false,
-    this.hasSavedPrevious = false,
-    this.isArtifact = false,
-    this.artifactSource,
-    this.publication,
-  });
+    bool utf8Bom = false,
+    bool previousUtf8Bom = false,
+    bool hasSavedPrevious = false,
+    bool isArtifact = false,
+    OxWorkspaceArtifactSource? artifactSource,
+    OxWorkspacePublication? publication,
+  }) : origin = original == null ? origin : OxWorkspaceOrigin.originalReadOnly,
+       content = original == null ? content : '',
+       previousVersion = original == null ? previousVersion : '',
+       selectedExcerpt = original == null ? selectedExcerpt : '',
+       utf8Bom = original == null && utf8Bom,
+       previousUtf8Bom = original == null && previousUtf8Bom,
+       hasSavedPrevious = original == null && hasSavedPrevious,
+       isArtifact = original == null && isArtifact,
+       artifactSource = original == null ? artifactSource : null,
+       publication = original == null ? publication : null;
 
   final String path;
+
+  /// 空字符串表示共享工作区。
+  final String ownerId;
+  final OxWorkspaceOriginal? original;
+
   final OxWorkspaceFileKind kind;
   final OxWorkspaceOrigin origin;
   final OxWorkspaceStatus status;
@@ -175,6 +264,10 @@ class OxWorkspaceFile {
   final OxWorkspacePublication? publication;
   bool get hasPreviousVersion => hasSavedPrevious || previousVersion.isNotEmpty;
   String get name => sourceName ?? path.split('/').last;
+
+  static bool validOwnerId(String value) =>
+      value.isEmpty ||
+      (value.trim() == value && OxWorkspaceOriginal._validComponent(value));
 
   OxWorkspaceFileKind get displayKind {
     if (!kind.isText) return kind;
@@ -210,6 +303,8 @@ class OxWorkspaceFile {
   }) {
     return OxWorkspaceFile(
       path: path ?? this.path,
+      ownerId: ownerId,
+      original: original,
       kind: kind ?? this.kind,
       origin: origin ?? this.origin,
       status: status ?? this.status,
@@ -227,38 +322,50 @@ class OxWorkspaceFile {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'path': path,
-        'kind': kind.name,
-        'origin': origin.name,
-        'status': status.name,
-        'content': content,
-        'previousVersion': previousVersion,
-        'selectedExcerpt': selectedExcerpt,
-        if (sourceName != null) 'sourceName': sourceName,
-        if (utf8Bom) 'utf8Bom': true,
-        if (previousUtf8Bom) 'previousUtf8Bom': true,
-        if (hasPreviousVersion) 'hasPreviousVersion': true,
-        if (isArtifact) 'artifact': true,
-        if (publication != null) 'publication': publication!.toJson(),
-        if (artifactSource case final source?)
-          'artifactSource': {
-            'agentId': source.agentId,
-            'sessionId': source.sessionId,
-            'messageId': source.messageId,
-            'digest': source.digest,
-          },
-      };
+    'path': path,
+    if (ownerId.isNotEmpty) 'ownerId': ownerId,
+    if (original != null) 'original': original!.toJson(),
+    'kind': kind.name,
+    'origin': origin.name,
+    'status': status.name,
+    'content': content,
+    'previousVersion': previousVersion,
+    'selectedExcerpt': selectedExcerpt,
+    if (sourceName != null) 'sourceName': sourceName,
+    if (utf8Bom) 'utf8Bom': true,
+    if (previousUtf8Bom) 'previousUtf8Bom': true,
+    if (hasPreviousVersion) 'hasPreviousVersion': true,
+    if (isArtifact) 'artifact': true,
+    if (publication != null) 'publication': publication!.toJson(),
+    if (artifactSource case final source?)
+      'artifactSource': {
+        'agentId': source.agentId,
+        'sessionId': source.sessionId,
+        'messageId': source.messageId,
+        'digest': source.digest,
+      },
+  };
 
   static OxWorkspaceFile fromJson(Map<String, dynamic> json) {
     final path = json['path']?.toString() ?? '';
+    final ownerId = json.containsKey('ownerId') ? json['ownerId'] : '';
+    if (ownerId is! String || !validOwnerId(ownerId)) {
+      throw const FormatException('工作区文件归属无效。');
+    }
+    final original = OxWorkspaceOriginal.read(json['original']);
+    if (json.containsKey('original') && (ownerId.isEmpty || original == null)) {
+      throw const FormatException('工作区原件记录无效。');
+    }
     final isArtifact = json['artifact'] == true;
     final OxWorkspaceArtifactSource? source;
-    if (json['artifactSource'] case {
-      'agentId': final String agentId,
-      'sessionId': final String sessionId,
-      'messageId': final String messageId,
-      'digest': final String digest,
-    } when isArtifact) {
+    if (json['artifactSource']
+        case {
+          'agentId': final String agentId,
+          'sessionId': final String sessionId,
+          'messageId': final String messageId,
+          'digest': final String digest,
+        }
+        when isArtifact) {
       source = (
         agentId: agentId,
         sessionId: sessionId,
@@ -270,6 +377,8 @@ class OxWorkspaceFile {
     }
     return OxWorkspaceFile(
       path: path,
+      ownerId: ownerId,
+      original: original,
       kind: json['kind'] == null
           ? OxWorkspaceFileKind.fromPath(path)
           : OxWorkspaceFileKind.fromKey(json['kind']?.toString()),
@@ -278,13 +387,17 @@ class OxWorkspaceFile {
       content: json['content']?.toString() ?? '',
       previousVersion: json['previousVersion']?.toString() ?? '',
       selectedExcerpt: json['selectedExcerpt']?.toString() ?? '',
-      sourceName: json['sourceName'] is String ? json['sourceName'] as String : null,
+      sourceName: json['sourceName'] is String
+          ? json['sourceName'] as String
+          : null,
       utf8Bom: json['utf8Bom'] == true,
       previousUtf8Bom: json['previousUtf8Bom'] == true,
       hasSavedPrevious: json['hasPreviousVersion'] == true,
       isArtifact: isArtifact,
       artifactSource: source,
-      publication: source == null ? null : OxWorkspacePublication.read(json['publication']),
+      publication: source == null
+          ? null
+          : OxWorkspacePublication.read(json['publication']),
     );
   }
 }
@@ -295,40 +408,46 @@ class OxWorkspaceConflict implements Exception {
 
 /// 工作区存储：保存文件对象、来源状态与选中摘录。
 ///
-/// 路径是唯一键：同一路径再次登记视为更新。原件缺失或无权限时保留记录，
-/// 由状态字段表达，不静默丢弃。
+/// 同一归属下的同一路径再次登记时更新。原件缺失或无权限时保留记录和状态。
 class OxWorkspaceStore extends ChangeNotifier {
-  final List<OxWorkspaceFile> _files = <OxWorkspaceFile>[];
+  final _files = <(String, String), OxWorkspaceFile>{};
 
-  bool get hasFiles => _files.isNotEmpty;
+  bool get hasFiles => _files.values.any((file) => file.ownerId.isEmpty);
 
-  /// 全部文件，按登记顺序。
-  List<OxWorkspaceFile> get files =>
-      List<OxWorkspaceFile>.unmodifiable(_files);
+  /// 共享文件，按登记顺序。
+  List<OxWorkspaceFile> get files => filesForOwner('');
 
-  /// 可用于编辑与发送的文件。
-  List<OxWorkspaceFile> get usableFiles =>
-      _files.where((f) => f.status.usable).toList(growable: false);
+  /// 指定归属的文件，按登记顺序。
+  List<OxWorkspaceFile> filesForOwner(String ownerId) =>
+      List.unmodifiable(_files.values.where((file) => file.ownerId == ownerId));
 
-  /// 按路径取文件；不存在时为 null。
-  OxWorkspaceFile? byPath(String path) {
-    final index = _files.indexWhere((f) => f.path == path);
-    return index < 0 ? null : _files[index];
-  }
+  /// 持久化用的完整清单，按登记顺序。
+  List<OxWorkspaceFile> get allFiles => List.unmodifiable(_files.values);
+
+  /// 可用于编辑与发送的共享文件。
+  List<OxWorkspaceFile> get usableFiles => _files.values
+      .where((file) => file.ownerId.isEmpty && file.status.usable)
+      .toList(growable: false);
+
+  /// 在指定归属下按路径取文件。
+  OxWorkspaceFile? byPath(String path, {String ownerId = ''}) =>
+      _files[(ownerId, path)];
+
+  bool _valid(OxWorkspaceFile file) =>
+      file.path.trim().isNotEmpty &&
+      OxWorkspaceFile.validOwnerId(file.ownerId) &&
+      (file.original == null ||
+          (file.ownerId.isNotEmpty && file.original!.isValid));
 
   /// 登记或更新一个文件。
   void upsert(OxWorkspaceFile file) {
-    if (file.path.trim().isEmpty) return;
-    final index = _files.indexWhere((f) => f.path == file.path);
-    if (index >= 0) {
-      _files[index] = file;
-    } else {
-      _files.add(file);
-    }
+    if (!_valid(file)) return;
+    _files[(file.ownerId, file.path)] = file;
     notifyListeners();
   }
 
-  String availablePath(String name) => availableKey(name, (path) => byPath(path) != null);
+  String availablePath(String name, {String ownerId = ''}) =>
+      availableKey(name, (path) => byPath(path, ownerId: ownerId) != null);
 
   static String availableKey(String name, bool Function(String) occupied) {
     if (!occupied(name)) return name;
@@ -344,51 +463,53 @@ class OxWorkspaceStore extends ChangeNotifier {
   }
 
   /// 移除一个文件。
-  void remove(String path) {
-    final length = _files.length;
-    _files.removeWhere((f) => f.path == path);
-    if (_files.length != length) notifyListeners();
+  void remove(String path, {String ownerId = ''}) {
+    if (_files.remove((ownerId, path)) != null) notifyListeners();
   }
 
   /// 更新文件内容，并把原内容记入 previousVersion。
-  void updateContent(String path, String content) {
-    final index = _files.indexWhere((f) => f.path == path);
-    if (index < 0) return;
-    final old = _files[index];
-    _files[index] = old.copyWith(
-      content: content,
-      previousVersion: old.content,
-      hasPreviousVersion: true,
-      previousUtf8Bom: old.utf8Bom,
-      origin: OxWorkspaceOrigin.agentModified,
+  void updateContent(String path, String content, {String ownerId = ''}) {
+    final old = byPath(path, ownerId: ownerId);
+    if (old == null || old.original != null) return;
+    upsert(
+      old.copyWith(
+        content: content,
+        previousVersion: old.content,
+        hasPreviousVersion: true,
+        previousUtf8Bom: old.utf8Bom,
+        origin: OxWorkspaceOrigin.agentModified,
+      ),
     );
-    notifyListeners();
   }
 
   /// 设置选中摘录。
-  void setExcerpt(String path, String excerpt) {
-    final index = _files.indexWhere((f) => f.path == path);
-    if (index < 0) return;
-    _files[index] = _files[index].copyWith(selectedExcerpt: excerpt);
-    notifyListeners();
+  void setExcerpt(String path, String excerpt, {String ownerId = ''}) {
+    final old = byPath(path, ownerId: ownerId);
+    if (old == null || old.original != null) return;
+    upsert(old.copyWith(selectedExcerpt: excerpt));
   }
 
   /// 设置状态。
-  void setStatus(String path, OxWorkspaceStatus status) {
-    final index = _files.indexWhere((f) => f.path == path);
-    if (index < 0) return;
-    _files[index] = _files[index].copyWith(status: status);
-    notifyListeners();
+  void setStatus(String path, OxWorkspaceStatus status, {String ownerId = ''}) {
+    final old = byPath(path, ownerId: ownerId);
+    if (old == null) return;
+    upsert(old.copyWith(status: status));
   }
 
-  /// 序列化。
-  Map<String, dynamic> toJson({OxWorkspaceFile? replacing}) => <String, dynamic>{
-        'files': [
-          for (final file in _files)
-            (replacing?.path == file.path ? replacing! : file).toJson(),
-          if (replacing != null && byPath(replacing.path) == null) replacing.toJson(),
-        ],
-      };
+  /// 序列化所有归属，可同时暂存一条更新。
+  Map<String, dynamic> toJson({OxWorkspaceFile? replacing}) {
+    if (replacing != null && !_valid(replacing)) {
+      throw const FormatException('工作区文件记录无效。');
+    }
+    final key = replacing == null ? null : (replacing.ownerId, replacing.path);
+    return {
+      'files': [
+        for (final entry in _files.entries)
+          (entry.key == key ? replacing! : entry.value).toJson(),
+        if (replacing != null && !_files.containsKey(key)) replacing.toJson(),
+      ],
+    };
+  }
 
   /// 恢复。损坏条目跳过。
   void restore(Map<String, dynamic> json) {
@@ -397,10 +518,10 @@ class OxWorkspaceStore extends ChangeNotifier {
     for (final item in raw is List ? raw : const []) {
       if (item is! Map) continue;
       try {
-        final file = OxWorkspaceFile.fromJson(
-          Map<String, dynamic>.from(item),
-        );
-        if (file.path.isNotEmpty) _files.add(file);
+        final file = OxWorkspaceFile.fromJson(Map<String, dynamic>.from(item));
+        if (_valid(file)) {
+          _files.putIfAbsent((file.ownerId, file.path), () => file);
+        }
       } catch (_) {
         // 单条损坏不影响其他文件。
       }

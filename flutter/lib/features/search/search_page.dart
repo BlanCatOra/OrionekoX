@@ -119,7 +119,7 @@ class _SearchPageState extends State<SearchPage> {
     }
     _syncWorkspace();
     _workspace.addListener(_onChanged);
-    widget.providers?.addListener(_onChanged);
+    widget.providers?.addListener(_onProvidersChanged);
     widget.runtime?.addListener(_onChanged);
   }
 
@@ -128,6 +128,7 @@ class _SearchPageState extends State<SearchPage> {
         ? widget.providers?.workspaceStore
         : null,
     _query,
+    ownerId: widget.providers?.currentAgentId ?? '',
   );
 
   @override
@@ -135,8 +136,8 @@ class _SearchPageState extends State<SearchPage> {
     super.didUpdateWidget(oldWidget);
     _resultsChanged = true;
     if (!identical(oldWidget.providers, widget.providers)) {
-      oldWidget.providers?.removeListener(_onChanged);
-      widget.providers?.addListener(_onChanged);
+      oldWidget.providers?.removeListener(_onProvidersChanged);
+      widget.providers?.addListener(_onProvidersChanged);
       _syncWorkspace();
     }
     if (!identical(oldWidget.runtime, widget.runtime)) {
@@ -147,7 +148,7 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
-    widget.providers?.removeListener(_onChanged);
+    widget.providers?.removeListener(_onProvidersChanged);
     widget.runtime?.removeListener(_onChanged);
     _workspace.dispose();
     _queryFocus.dispose();
@@ -157,6 +158,11 @@ class _SearchPageState extends State<SearchPage> {
 
   void _onChanged() {
     if (mounted) setState(() => _resultsChanged = true);
+  }
+
+  void _onProvidersChanged() {
+    _syncWorkspace();
+    _onChanged();
   }
 
   void _editQuery(String value) {
@@ -289,9 +295,16 @@ class _SearchPageState extends State<SearchPage> {
 
   void _openHit(SearchResultHit hit) {
     final file = hit.workspace?.file;
-    if (file != null &&
-        !identical(widget.providers?.workspaceStore.byPath(file.path), file)) {
-      return;
+    if (file != null) {
+      final providers = widget.providers;
+      if ((file.ownerId.isNotEmpty &&
+              file.ownerId != providers?.currentAgentId) ||
+          !identical(
+            providers?.workspaceStore.byPath(file.path, ownerId: file.ownerId),
+            file,
+          )) {
+        return;
+      }
     }
     widget.history?.writeState(context, (
       query: _query,
@@ -408,10 +421,12 @@ class _SearchPageState extends State<SearchPage> {
         for (final file in _workspace.hits) {
           hits.add(
             SearchResultHit(
-              id: 'workspace_${file.file.path}',
+              id: 'workspace_${file.file.ownerId.length}:${file.file.ownerId}:${file.file.path}',
               scope: SearchScope.file,
               title: file.title,
-              locationPath: file.location,
+              locationPath: file.file.ownerId.isEmpty
+                  ? file.location
+                  : '${providers.workspaceAgent(file.file.ownerId)?.name ?? '专属工作区'} · ${file.location}',
               snippet: file.snippet,
               score: 0.85,
               workspace: file,

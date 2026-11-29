@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/migration/ox_legacy_android_migration.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -29,6 +30,50 @@ void main() {
       filePath: state.path,
       vaultClient: vault,
     );
+  });
+
+  test('已有旧版迁移收据时仅补迁专属文件，移除后保持收据', () async {
+    final oldWorkspace = Directory('${files.path}/oxworkspace/willow')
+      ..createSync(recursive: true);
+    final note = File('${oldWorkspace.path}/garden.txt')
+      ..writeAsStringSync('Private garden');
+    await persistence.saveConfirmed({
+      'agents': [
+        {'id': 'willow-copy', 'name': 'Willow'},
+      ],
+      'chatDrafts': {'willow-session': 'draft from previous upgrade'},
+      receiptKey: {
+        'version': 1,
+        'completed': true,
+        'agentIds': {'willow': 'willow-copy'},
+      },
+    });
+    final migration = OxLegacyAndroidMigration(
+      persistence,
+      readPreferences: () async => throw StateError('已保存的设置不再迁移'),
+    );
+    await migration.run(files);
+    final current = persistence.loadSync();
+    final store = OxWorkspaceStore()..restore(current['workspaceStore']);
+    addTearDown(store.dispose);
+    expect(store.files, isEmpty);
+    expect(
+      store.byPath('garden.txt', ownerId: 'willow-copy')?.content,
+      note.readAsStringSync(),
+    );
+    expect(current['chatDrafts'], {
+      'willow-session': 'draft from previous upgrade',
+    });
+    expect(current[receiptKey]['workspacesCompleted'], isTrue);
+
+    store.remove('garden.txt', ownerId: 'willow-copy');
+    await persistence.saveConfirmed({
+      ...current,
+      'workspaceStore': store.toJson(),
+    });
+    await migration.run(files);
+    expect(persistence.loadSync()['workspaceStore']['files'], isEmpty);
+    expect(note.readAsStringSync(), 'Private garden');
   });
 
   test('首次迁移同时保存配置、对话和收据，重启后保留用户删除', () async {

@@ -41,6 +41,18 @@ const local = OxWorkspaceFile(
   previousVersion: '本机上版\r\n',
   selectedExcerpt: '本机选区',
 );
+const readerDocument = OxWorkspaceFile(
+  ownerId: 'reader',
+  path: 'library/note.txt',
+  content: '读者的资料',
+  previousVersion: '读者的上一版\r\n',
+  previousUtf8Bom: true,
+);
+const writerDocument = OxWorkspaceFile(
+  ownerId: 'writer',
+  path: 'library/note.txt',
+  content: '作者的资料',
+);
 
 class _Gate extends OxPersistenceService {
   _Gate(String path) : super(filePath: path);
@@ -82,6 +94,76 @@ class _Gate extends OxPersistenceService {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('两位 Agent 的同名文本和上一版可在全量备份中独立恢复', () {
+    const shared = OxWorkspaceFile(path: 'note.txt', content: '共享的资料');
+    final source = OxBackupService(
+      readState: () => {
+        ..._state([readerDocument, writerDocument, shared]),
+        'agents': [
+          {'id': 'reader', 'name': 'Reader'},
+          {'id': 'writer', 'name': 'Writer'},
+        ],
+      },
+    );
+    final archive = source.exportJson(
+      OxBackupScope.all,
+      workspaceFiles: [readerDocument, writerDocument, shared],
+    );
+    final target = OxBackupService(readState: () => _state([]));
+    final restored = OxWorkspaceStore()
+      ..restore(target.merge(archive)['workspaceStore']);
+    addTearDown(restored.dispose);
+    final reader = restored.byPath(readerDocument.path, ownerId: 'reader')!;
+    expect(reader.content, readerDocument.content);
+    expect(reader.previousVersion, readerDocument.previousVersion);
+    expect(reader.previousUtf8Bom, isTrue);
+    expect(
+      restored.byPath(writerDocument.path, ownerId: 'writer')?.content,
+      writerDocument.content,
+    );
+    expect(restored.byPath(shared.path)?.content, shared.content);
+    expect(restored.files, hasLength(1));
+  });
+
+  test('单 Agent 归档拒绝其他 Agent 的文件与篡改的归属', () {
+    final source = OxBackupService(
+      readState: () => _state([readerDocument, writerDocument]),
+    );
+    expect(
+      () => source.exportSnapshot(
+        OxBackupScope.selectedAgent,
+        agentId: 'reader',
+        workspaceFiles: [writerDocument],
+      ),
+      throwsFormatException,
+    );
+    final snapshot = source.exportSnapshot(
+      OxBackupScope.selectedAgent,
+      agentId: 'reader',
+      workspaceFiles: [readerDocument],
+    );
+    final target = OxBackupService(readState: () => _state([writerDocument]));
+    final encoded = jsonEncode(snapshot);
+    final restored = OxWorkspaceStore()
+      ..restore(target.merge(encoded)['workspaceStore']);
+    addTearDown(restored.dispose);
+    expect(
+      restored.filesForOwner('reader').single.content,
+      readerDocument.content,
+    );
+    expect(
+      restored.filesForOwner('writer').single.content,
+      writerDocument.content,
+    );
+    final workspace = snapshot['data']['workspaceDocuments'] as Map;
+    final row = (workspace['files'] as List).single as Map;
+    row['ownerId'] = 'writer';
+    expect(() => target.merge(jsonEncode(snapshot)), throwsFormatException);
+    row['ownerId'] = 'reader';
+    workspace['version'] = 1;
+    expect(() => target.merge(jsonEncode(snapshot)), throwsFormatException);
+  });
 
   test('归档默认省略共享区，明确选取时只输出可移植的快照', () async {
     var source = _state([selected, other]);

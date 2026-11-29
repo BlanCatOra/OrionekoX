@@ -35,6 +35,17 @@ class OxPersistenceService {
       MethodChannel('orionekox/storage');
   static const legacyAndroidImportKey = 'legacyAndroidImport';
 
+  static Map<String, String> legacyAndroidAgentIds(Object? receipt) {
+    if (receipt is! Map || receipt['version'] != 1) return const {};
+    final aliases = receipt['agentIds'];
+    return {
+      if (aliases is Map)
+        for (final entry in aliases.entries)
+          if (entry.key is String && entry.value is String)
+            entry.key as String: entry.value as String,
+    };
+  }
+
   /// 临时文件后缀：写入先落到独立临时文件，再原子改名到目标路径。
   static const String _tempSuffix = '.tmp';
 

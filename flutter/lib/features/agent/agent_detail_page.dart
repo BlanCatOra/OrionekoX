@@ -5,6 +5,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_avatar_photo.dart';
@@ -23,6 +24,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 class AgentDetailPage extends StatefulWidget {
@@ -413,6 +415,32 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                   ),
                 ),
               ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  title: '专属文件',
+                  leading: Icon(
+                    Icons.folder_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  showChevron: true,
+                  onTap: () => oxPushPage<void>(
+                    context,
+                    Theme(
+                      data: Theme.of(context),
+                      child: OxThemeScope(
+                        tokens: t,
+                        child: OxMotionScope(
+                          config: OxMotionScope.of(context),
+                          child: WorkspacePage(
+                            providers: providers!,
+                            agentId: targetAgent.id,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (providers != null && targetAgent != null)
                 OxListTile(
                   leading: Icon(

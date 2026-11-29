@@ -43,6 +43,8 @@ Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装�
 - 在「个人资料 → 心理测评」开始大五人格自测、续答或修改已保存的答案。 [心理测评](assessments.md)
 - 在「Agent」选择或新建角色，然后修改名称、人设和模型。 [提示词配置](prompt-profiles.md) · [角色卡](character-cards.md)
 - API Agent 可在应用工作区新建或导入资料。CLI Agent 在 Harness 连接中选择它执行命令的工作目录。
+- 「Agent 详情 → 专属文件」可导入或编辑该 Agent 的资料。共享工作区与各 Agent 的同名文件可独立保存。API Agent 可以指定 `scope: "agent"` 或 `scope: "shared"` 访问对应的文件。
+- 从旧版 Android 升级后，支持的文件可在原 Agent 的专属工作区打开。二进制及只读原件可点「导出原件」另存。备份时可以勾选专属文本，同时保留已保存的上一版。
 - 对话完成后，在回复的「更多 → Markdown 预览」中点「保存为作品」。之后从「文件工作区 → 作品」打开排版、编辑版本或保存到文件。
 - 支持工具调用的 API Agent 可用 `workspace_publish` 保存完整文档。确认发布后，在回复中点开作品。Agent 的「作品库」显示该 Agent 保存在共享工作区的作品。Markdown、静态 HTML 和 CSV 支持排版预览。
 - 在 Agent 资料中打开「个人空间」，按日期查看作品、日记入口和社区活动。点按条目可打开原记录。今天页还会显示该 Agent 正在处理的工作流和下一次已安排的运行。

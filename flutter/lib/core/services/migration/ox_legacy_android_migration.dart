@@ -6,6 +6,7 @@ import '../credentials/ox_credential_vault.dart';
 import '../ox_persistence_service.dart';
 import 'ox_legacy_conversations.dart';
 import 'ox_legacy_profiles.dart';
+import 'ox_legacy_workspaces.dart';
 
 class OxLegacyAndroidMigration {
   const OxLegacyAndroidMigration(
@@ -42,65 +43,100 @@ class OxLegacyAndroidMigration {
         return null;
       }
       final prior = saved as Map?;
-      if (prior?['completed'] == true) return null;
-      final preferences = await readPreferences();
-      final agentsDir = Directory(
-        '${files.path}${Platform.pathSeparator}oxagents',
-      );
-      if (preferences.isEmpty && !await agentsDir.exists()) return null;
-
-      final priorAgents = prior?['agentIds'];
-      final priorConversations = prior?['conversations'];
-      final oldProvider = prior?['globalProviderId'];
-      final profiles = await oxPlanLegacyProfiles(
-        files: files,
-        current: current,
-        preferences: preferences,
-        statePath: persistence.filePath,
-        priorAgentIds: {
-          if (priorAgents is Map)
-            for (final entry in priorAgents.entries)
-              if (entry.key is String && entry.value is String)
-                entry.key as String: entry.value as String,
-        },
-        priorGlobalProviderId: oldProvider is String ? oldProvider : null,
-        unwrapCredentials: unwrapCredentials,
-      );
-      final selected = preferences['ox.active_agent_id'];
-      final sourceActive = selected is String && selected.trim().isNotEmpty
-          ? selected
-          : 'ox';
-      final conversations = await oxPlanLegacyConversations(
-        files: files,
-        current: profiles.state,
-        agentIds: profiles.agentIds,
-        completedSourceIds: {
-          if (priorConversations is List)
-            ...priorConversations.whereType<String>(),
-        },
-        sourceActiveAgentId: sourceActive,
-      );
-
-      final next = Map<String, dynamic>.of(conversations.state);
-      if (!_hasActiveProfile(current, current['agentId'])) {
-        final activeAgent =
-            _selectedSessionOwner(current) ?? profiles.agentIds[sourceActive];
-        if (_hasActiveProfile(next, activeAgent)) next['agentId'] = activeAgent;
+      if (prior?['completed'] == true &&
+          prior?['workspacesCompleted'] == true) {
+        return null;
       }
-      final split = preferences['chat_split_mode'];
-      if (!next.containsKey('chatSplitMode') &&
-          const {'off', 'short', 'longform', 'auto'}.contains(split)) {
-        next['chatSplitMode'] = split;
-      }
-      next[key] = {
-        'version': _revision,
-        'completed': !profiles.hasPending && !conversations.hasPending,
-        'agentIds': profiles.agentIds,
-        'globalProviderId': ?profiles.globalProviderId,
-        'conversations': conversations.completedSourceIds.toList()..sort(),
+      final profilesState = prior?['completed'] == true
+          ? current
+          : await _planProfiles(files, current, prior);
+      if (profilesState == null) return null;
+      final receipt = profilesState[key] as Map;
+      final savedPaths = receipt['workspacePaths'];
+      final workspaces = await oxPlanLegacyWorkspaces(
+        files: files,
+        current: profilesState,
+        agentIds: OxPersistenceService.legacyAndroidAgentIds(receipt),
+        completedPaths: {
+          if (savedPaths is Map)
+            for (final entry in savedPaths.entries)
+              if (entry.key is String && entry.value is List)
+                entry.key as String: (entry.value as List)
+                    .whereType<String>()
+                    .toList(),
+        },
+      );
+      final next = <String, dynamic>{
+        ...workspaces.state,
+        key: {
+          ...receipt,
+          'workspacesCompleted':
+              receipt['completed'] == true && !workspaces.hasPending,
+          if (workspaces.completedPaths.isNotEmpty)
+            'workspacePaths': workspaces.completedPaths,
+        },
       };
       return OxStateSecretCodec.deepEquals(next, current) ? null : next;
     });
+  }
+
+  Future<Map<String, dynamic>?> _planProfiles(
+    Directory files,
+    Map<String, dynamic> current,
+    Map? prior,
+  ) async {
+    final preferences = await readPreferences();
+    final agentsDir = Directory(
+      '${files.path}${Platform.pathSeparator}oxagents',
+    );
+    if (preferences.isEmpty && !await agentsDir.exists()) return null;
+
+    final priorConversations = prior?['conversations'];
+    final oldProvider = prior?['globalProviderId'];
+    final profiles = await oxPlanLegacyProfiles(
+      files: files,
+      current: current,
+      preferences: preferences,
+      statePath: persistence.filePath,
+      priorAgentIds: OxPersistenceService.legacyAndroidAgentIds(prior),
+      priorGlobalProviderId: oldProvider is String ? oldProvider : null,
+      unwrapCredentials: unwrapCredentials,
+    );
+    final selected = preferences['ox.active_agent_id'];
+    final sourceActive = selected is String && selected.trim().isNotEmpty
+        ? selected
+        : 'ox';
+    final conversations = await oxPlanLegacyConversations(
+      files: files,
+      current: profiles.state,
+      agentIds: profiles.agentIds,
+      completedSourceIds: {
+        if (priorConversations is List)
+          ...priorConversations.whereType<String>(),
+      },
+      sourceActiveAgentId: sourceActive,
+    );
+
+    final next = Map<String, dynamic>.of(conversations.state);
+    if (!_hasActiveProfile(current, current['agentId'])) {
+      final activeAgent =
+          _selectedSessionOwner(current) ?? profiles.agentIds[sourceActive];
+      if (_hasActiveProfile(next, activeAgent)) next['agentId'] = activeAgent;
+    }
+    final split = preferences['chat_split_mode'];
+    if (!next.containsKey('chatSplitMode') &&
+        const {'off', 'short', 'longform', 'auto'}.contains(split)) {
+      next['chatSplitMode'] = split;
+    }
+    next[OxPersistenceService.legacyAndroidImportKey] = {
+      ...?prior,
+      'version': _revision,
+      'completed': !profiles.hasPending && !conversations.hasPending,
+      'agentIds': profiles.agentIds,
+      'globalProviderId': ?profiles.globalProviderId,
+      'conversations': conversations.completedSourceIds.toList()..sort(),
+    };
+    return next;
   }
 
   bool _hasActiveProfile(Map<String, dynamic> state, Object? id) {

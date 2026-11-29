@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
@@ -24,17 +26,21 @@ part 'workspace_csv_table.dart';
 enum _VersionView { current, previous, diff }
 
 class WorkspacePage extends StatefulWidget {
-  const WorkspacePage({super.key, this.providers, this.searchHit})
+  const WorkspacePage({super.key, this.providers, this.searchHit, this.agentId})
     : _initialArtifact = null;
 
-  const WorkspacePage._editArtifact({
+  WorkspacePage._editArtifact({
     required OxAppProviders this.providers,
     required _WorkspaceArtifactTarget target,
   }) : searchHit = null,
-      _initialArtifact = target;
+       agentId = target.initial.ownerId.isEmpty ? null : target.initial.ownerId,
+       _initialArtifact = target;
 
   final OxWorkspaceSearchHit? searchHit;
   final OxAppProviders? providers;
+
+  /// 为 null 时打开共享工作区。
+  final String? agentId;
   final _WorkspaceArtifactTarget? _initialArtifact;
 
   @override
@@ -43,8 +49,8 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   static const _previewLimit = 32768;
-  static const _sharedHint =
-      '获准的 Agent 工具可在共享工作区读写文件。导入 UTF-8 文本的上限为 16 MiB。';
+  static const _importHint = '导入 UTF-8 文本的上限为 16 MiB。';
+  static const _sharedHint = '获准的 Agent 工具可在共享工作区读写文件。$_importHint';
   final _editor = TextEditingController();
   String? _selectedPath;
   OxWorkspaceSearchHit? _focus;
@@ -72,12 +78,18 @@ class _WorkspacePageState extends State<WorkspacePage> {
     super.initState();
     _setInitialFocus();
     widget.providers?.workspaceStore.addListener(_changed);
+    if (widget.agentId != null) widget.providers?.addListener(_changed);
   }
 
+  String get _ownerId => widget.agentId ?? '';
+
   void _setInitialFocus() {
-    _focus = widget.searchHit;
+    final hit = widget.searchHit;
+    _focus = hit;
     _focusedArtifact = widget._initialArtifact;
-    _selectedPath = _focus?.file.path ?? _focusedArtifact?.initial.path;
+    _selectedPath = hit != null && hit.file.ownerId == _ownerId
+        ? hit.file.path
+        : _focusedArtifact?.initial.path;
     _indexMatches();
     final target = _focusedArtifact;
     if (target == null) return;
@@ -93,7 +105,13 @@ class _WorkspacePageState extends State<WorkspacePage> {
     _selectedMatch = null;
     _matchIndex = 0;
     final hit = _focus;
-    if (hit == null || hit.start == null || hit.end == null || !hit.readable) return;
+    if (hit == null ||
+        hit.file.ownerId != _ownerId ||
+        hit.start == null ||
+        hit.end == null ||
+        !hit.readable) {
+      return;
+    }
     final text = hit.file.content;
     final query = hit.query.isNotEmpty ? hit.query : text.substring(hit.start!, hit.end!);
     if (query.isEmpty) return;
@@ -102,7 +120,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
       _matches = OxTextMatches.scan(text, query);
     } else {
       OxTextMatches.scanLong(text, query).then((matches) {
-        if (mounted && identical(_focus, hit)) setState(() => _matches = matches);
+        if (mounted && identical(_focus, hit) && hit.file.ownerId == _ownerId) {
+          setState(() => _matches = matches);
+        }
       });
     }
   }
@@ -110,19 +130,26 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void didUpdateWidget(WorkspacePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.providers, widget.providers)) {
+    final providersChanged = !identical(oldWidget.providers, widget.providers);
+    final scopeChanged =
+        providersChanged || oldWidget.agentId != widget.agentId;
+    if (providersChanged) {
       oldWidget.providers?.workspaceStore.removeListener(_changed);
       widget.providers?.workspaceStore.addListener(_changed);
-      _selectedPath = null;
-      _focus = null;
+    }
+    if (scopeChanged) {
+      if (oldWidget.agentId != null) {
+        oldWidget.providers?.removeListener(_changed);
+      }
+      if (widget.agentId != null) widget.providers?.addListener(_changed);
       _editBase = null;
       _view = _VersionView.current;
       _artifactsOnly = false;
       _error = null;
     }
-    if (!identical(oldWidget.searchHit, widget.searchHit) ||
-        !identical(oldWidget._initialArtifact, widget._initialArtifact) ||
-        !identical(oldWidget.providers, widget.providers)) {
+    if (scopeChanged ||
+        !identical(oldWidget.searchHit, widget.searchHit) ||
+        !identical(oldWidget._initialArtifact, widget._initialArtifact)) {
       _setInitialFocus();
     }
   }
@@ -130,6 +157,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void dispose() {
     widget.providers?.workspaceStore.removeListener(_changed);
+    if (widget.agentId != null) widget.providers?.removeListener(_changed);
     _editor.dispose();
     super.dispose();
   }
@@ -138,10 +166,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (mounted) setState(() {});
   }
 
-  bool _active(OxAppProviders owner) =>
-      mounted && identical(widget.providers, owner);
+  bool _active(OxAppProviders owner, String? agentId) =>
+      mounted &&
+      identical(widget.providers, owner) &&
+      widget.agentId == agentId &&
+      (agentId == null || owner.workspaceAgent(agentId) != null);
+
   bool get _canPick =>
       widget.providers != null && OxWorkspaceDocuments.supported;
+  bool get _canExportOriginal =>
+      _canPick && defaultTargetPlatform == TargetPlatform.android;
   bool get _dirty => _editBase != null && _editor.text != _editSource;
   bool get _hasFocus => _focus != null || _focusedArtifact != null;
 
@@ -156,13 +190,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
       );
 
   Future<void> _select(OxWorkspaceFile file) async {
-    if (_busy) return;
+    final owner = widget.providers;
+    final agentId = widget.agentId;
+    if (owner == null || _busy || file.ownerId != _ownerId) return;
     final read = _artifactsOnly &&
         file.isArtifact &&
         file.status.usable &&
         file.displayKind.isText;
     if (!read && file.path == _selectedPath && _editBase == null) return;
-    if (!await _discard() || !mounted) return;
+    if (!await _discard() || !_active(owner, agentId)) return;
     setState(() => _display(file.path));
     if (read) await _readArtifact(file);
   }
@@ -176,62 +212,71 @@ class _WorkspacePageState extends State<WorkspacePage> {
     _error = null;
   }
 
-  Future<void> _action(Future<void> Function(OxAppProviders) run) async {
+  Future<void> _action(
+    Future<void> Function(OxAppProviders, String? agentId) run,
+  ) async {
     final owner = widget.providers;
-    if (owner == null || _busy) return;
+    final agentId = widget.agentId;
+    if (owner == null || _busy || !_active(owner, agentId)) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await run(owner);
+      await run(owner, agentId);
     } on OxWorkspaceConflict {
-      if (_active(owner)) _error = '文件已在工作区更改。';
+      if (_active(owner, agentId)) _error = '文件已在工作区更改。';
     } on FormatException catch (error) {
-      if (_active(owner)) _error = error.message;
+      if (_active(owner, agentId)) _error = error.message;
     } on PlatformException catch (error) {
-      if (_active(owner)) _error = error.message ?? '文件操作未完成，请重试。';
+      if (_active(owner, agentId)) _error = error.message ?? '文件操作未完成，请重试。';
     } catch (_) {
-      if (_active(owner)) _error = '无法完成文件操作，请检查文件权限和存储空间后重试。';
+      if (_active(owner, agentId)) _error = '无法完成文件操作，请检查文件权限和存储空间后重试。';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _import([OxWorkspaceFile? missing]) => _action((owner) async {
-    if (_editBase != null && !await _discard()) return;
-    if (!_active(owner)) return;
-    final doc = await OxWorkspaceDocuments.open();
-    if (doc == null ||
-        !mounted ||
-        !_active(owner) ||
-        ModalRoute.of(context)?.isCurrent == false) {
-      return;
-    }
-    if (missing != null && doc.name != missing.name) {
-      final confirm = await OxDialog.confirm(
-        context,
-        title: '使用所选文件？',
-        message: '将「${doc.name}」的内容读入工作区的「${missing.path}」。',
-        confirmLabel: '使用此文件',
-      );
-      if (!confirm || !_active(owner)) return;
-    }
-    final file = missing == null
-        ? doc
-        : doc.copyWith(
-            path: missing.path,
-            previousVersion: missing.previousVersion,
-            previousUtf8Bom: missing.previousUtf8Bom,
-            hasPreviousVersion: missing.hasPreviousVersion,
+  Future<void> _import([OxWorkspaceFile? missing]) =>
+      _action((owner, agentId) async {
+        if (_editBase != null && !await _discard()) return;
+        if (!_active(owner, agentId)) return;
+        final doc = await OxWorkspaceDocuments.open();
+        if (doc == null ||
+            !mounted ||
+            !_active(owner, agentId) ||
+            ModalRoute.of(context)?.isCurrent == false) {
+          return;
+        }
+        if (missing != null && doc.name != missing.name) {
+          final confirm = await OxDialog.confirm(
+            context,
+            title: '使用所选文件？',
+            message: '将「${doc.name}」的内容读入工作区的「${missing.path}」。',
+            confirmLabel: '使用此文件',
           );
-    final saved = await owner.saveWorkspaceFile(
-      file,
-      expected: missing,
-      newCopy: missing == null,
-    );
-    if (_active(owner)) setState(() => _display(saved.path));
-  });
+          if (!confirm || !_active(owner, agentId)) return;
+        }
+        final file = OxWorkspaceFile(
+          ownerId: agentId ?? '',
+          path: missing?.path ?? doc.path,
+          kind: doc.kind,
+          origin: doc.origin,
+          status: doc.status,
+          content: doc.content,
+          sourceName: doc.sourceName,
+          utf8Bom: doc.utf8Bom,
+          previousVersion: missing?.previousVersion ?? '',
+          previousUtf8Bom: missing?.previousUtf8Bom ?? false,
+          hasSavedPrevious: missing?.hasPreviousVersion ?? false,
+        );
+        final saved = await owner.saveWorkspaceFile(
+          file,
+          expected: missing,
+          newCopy: missing == null,
+        );
+        if (_active(owner, agentId)) setState(() => _display(saved.path));
+      });
 
   void _startEditing(OxWorkspaceFile file, {required bool previous}) {
     _selectedPath = file.path;
@@ -242,7 +287,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
     _error = null;
   }
 
-  Future<void> _saveEdit({bool asCopy = false}) => _action((owner) async {
+  Future<void> _saveEdit({bool asCopy = false}) => _action((
+    owner,
+    agentId,
+  ) async {
     final base = _editBase!;
     final content = OxWorkspaceDocuments.fromEditor(_editSource, _editor.text);
     OxWorkspaceDocuments.encode(content, bom: _editBom);
@@ -260,7 +308,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       expected: base,
       newCopy: asCopy,
     );
-    if (_active(owner)) {
+    if (_active(owner, agentId)) {
       setState(() {
         if (_focusedArtifact != null && saved.path == base.path) {
           _focusedArtifact = _WorkspaceArtifactTarget(saved, previous: false);
@@ -270,16 +318,42 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   });
 
-  Future<void> _export(OxWorkspaceFile file) => _action((owner) async {
+  Future<void> _export(OxWorkspaceFile file) => _action((owner, agentId) async {
     final previous = _view == _VersionView.previous;
     final saved = await OxWorkspaceDocuments.save(
       file.name,
       previous ? file.previousVersion : file.content,
       bom: previous ? file.previousUtf8Bom : file.utf8Bom,
     );
-    if (saved && mounted && _active(owner)) {
+    if (saved && mounted && _active(owner, agentId)) {
       OxToast.show(context, '文件已保存', tone: OxToastTone.success);
     }
+  });
+
+  Future<void> _exportOriginal(OxWorkspaceFile file) =>
+      _action((owner, agentId) async {
+        final saved = await owner.exportWorkspaceOriginal(file);
+        if (saved && mounted && _active(owner, agentId)) {
+          OxToast.show(context, '原件已保存', tone: OxToastTone.success);
+        }
+      });
+
+  Future<void> _remove(OxWorkspaceFile file) => _action((owner, agentId) async {
+    final confirmed = await OxDialog.confirm(
+      context,
+      title: '移除工作区文件？',
+      message: '从当前工作区移除「${_fileTitle(file)}」。',
+      confirmLabel: '移除文件',
+      destructive: true,
+    );
+    if (!confirmed || !_active(owner, agentId)) return;
+    await owner.removeWorkspaceFile(
+      file,
+      checkCurrent: () {
+        if (!_active(owner, agentId)) throw const OxWorkspaceConflict();
+      },
+    );
+    if (_active(owner, agentId)) setState(() => _display(null));
   });
 
   Future<void> _readArtifact(OxWorkspaceFile file, {bool previous = false}) =>
@@ -287,17 +361,24 @@ class _WorkspacePageState extends State<WorkspacePage> {
         context,
         providers: widget.providers!,
         path: file.path,
+        ownerId: file.ownerId,
         publicationId: file.publication?.id,
         expectedSource: file.artifactSource,
         previous: previous,
       );
 
-  IconData _icon(OxWorkspaceFileKind kind) => switch (kind) {
-    OxWorkspaceFileKind.code => Icons.code_rounded,
-    OxWorkspaceFileKind.html => Icons.language_rounded,
-    OxWorkspaceFileKind.image => Icons.image_outlined,
-    OxWorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
-  };
+  IconData _icon(OxWorkspaceFile file) {
+    if (file.isArtifact) return Icons.article_outlined;
+    return switch (file.displayKind) {
+      OxWorkspaceFileKind.code =>
+        file.original == null
+            ? Icons.code_rounded
+            : Icons.insert_drive_file_outlined,
+      OxWorkspaceFileKind.html => Icons.language_rounded,
+      OxWorkspaceFileKind.image => Icons.image_outlined,
+      OxWorkspaceFileKind.pdf => Icons.picture_as_pdf_outlined,
+    };
+  }
 
   String _origin(OxWorkspaceFile file) =>
       file.origin == OxWorkspaceOrigin.originalReadOnly &&
@@ -305,12 +386,33 @@ class _WorkspacePageState extends State<WorkspacePage> {
       ? '导入副本'
       : file.origin.label;
 
+  String _fileTitle(OxWorkspaceFile file) => file.original == null
+      ? file.path
+      : OxWorkspaceDocuments.displayName(file) ?? '原件';
+
+  String _fileSubtitle(OxWorkspaceFile file) {
+    if (!file.status.usable) return file.status.label;
+    if (file.original case final original?) return '${original.byteCount} 字节';
+    return file.isArtifact ? '对话作品' : _origin(file);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
-    final store = widget.providers?.workspaceStore;
-    final captures = widget.providers?.phoneDisplayCaptures;
-    final allFiles = store?.files ?? const <OxWorkspaceFile>[];
+    final owner = widget.providers;
+    final agentId = widget.agentId;
+    final agent = agentId == null ? null : owner?.workspaceAgent(agentId);
+    if (agentId != null && agent == null) {
+      return const OxPageScaffold(
+        title: '专属文件',
+        children: [Text('Agent 资料已不可用。')],
+      );
+    }
+    final store = owner?.workspaceStore;
+    final captures = agentId == null ? owner?.phoneDisplayCaptures : null;
+    final hint = agentId == null ? _sharedHint : _importHint;
+    final allFiles =
+        store?.filesForOwner(_ownerId) ?? const <OxWorkspaceFile>[];
     final hasArtifacts = allFiles.any((file) => file.isArtifact);
     final files = _artifactsOnly && hasArtifacts
         ? allFiles.where((file) => file.isArtifact).toList(growable: false)
@@ -318,7 +420,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final target = _focusedArtifact;
     final selected = target != null && store != null
         ? target.read(store)
-        : store?.byPath(_selectedPath ?? '');
+        : store?.byPath(_selectedPath ?? '', ownerId: _ownerId);
     final file = _editBase ?? selected ?? (_hasFocus ? null : files.firstOrNull);
     final importing = OxButton(
       label: '导入文本',
@@ -327,7 +429,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
       onPressed: !_busy && _canPick ? _import : null,
     );
     final page = OxPageScaffold(
-      title: '文件工作区',
+      title: agentId == null ? '文件工作区' : '专属文件',
+      subtitle: agent?.name,
+      showSubtitle: agent != null,
       trailing: files.isNotEmpty && _canPick ? importing : null,
       children: [
         if (captures != null) ...[
@@ -346,7 +450,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
         if (_hasFocus) ...[
           if (file == null)
             Text(
-              target?.removedLabel ?? '这个工作区文件已移除。',
+              target?.removedLabel ??
+                  (_focus?.file.ownerId == _ownerId
+                      ? '这个工作区文件已移除。'
+                      : '此文件在当前工作区不可用。'),
               style: t.typography.bodyMuted,
             )
           else
@@ -360,14 +467,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
               children: [
                 Text('暂无工作区文件', style: t.typography.cardTitle),
                 SizedBox(height: t.spacing.sm),
-                Text(_sharedHint, style: t.typography.bodyMuted),
+                Text(hint, style: t.typography.bodyMuted),
                 SizedBox(height: t.spacing.md),
                 importing,
               ],
             ),
           )
         else if (files.isNotEmpty) ...[
-          Text(_sharedHint, style: t.typography.bodyMuted),
+          Text(hint, style: t.typography.bodyMuted),
           SizedBox(height: t.spacing.sm),
           if (hasArtifacts) ...[
             OxSegmentedControl<bool>(
@@ -377,8 +484,13 @@ class _WorkspacePageState extends State<WorkspacePage> {
               ],
               selectedValue: _artifactsOnly,
               onChanged: (next) async {
-                if (next == _artifactsOnly || _busy || !await _discard()) return;
-                if (mounted) {
+                if (owner == null ||
+                    next == _artifactsOnly ||
+                    _busy ||
+                    !await _discard()) {
+                  return;
+                }
+                if (_active(owner, agentId)) {
                   setState(() {
                     _artifactsOnly = next;
                     _display(null);
@@ -394,15 +506,19 @@ class _WorkspacePageState extends State<WorkspacePage> {
               children: [
                 for (final item in files)
                   OxListTile(
-                    leading: Icon(
-                      item.isArtifact ? Icons.article_outlined : _icon(item.displayKind),
-                      size: 19,
-                    ),
-                    title: item.path,
-                    subtitle: item.status.usable
-                        ? (item.isArtifact ? '对话作品' : _origin(item))
-                        : item.status.label,
+                    leading: Icon(_icon(item), size: 19),
+                    title: _fileTitle(item),
+                    subtitle: _fileSubtitle(item),
                     selected: file?.path == item.path,
+                    trailing: agentId != null && file?.path == item.path
+                        ? IconButton(
+                            tooltip: '移除文件',
+                            icon: const Icon(Icons.delete_outline, size: 19),
+                            onPressed: _busy || _editBase != null
+                                ? null
+                                : () => _remove(item),
+                          )
+                        : null,
                     showDivider: !identical(item, files.last),
                     onTap: () => _select(item),
                   ),
@@ -423,7 +539,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
         ],
       ],
     );
-    if (widget._initialArtifact == null) return page;
+    if (agentId == null && widget._initialArtifact == null) return page;
     return ValueListenableBuilder(
       valueListenable: _editor,
       child: page,
@@ -437,7 +553,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   Widget _panel(OxWorkspaceFile file, OxThemeTokens t) {
     if (_editBase != null) {
       final conflict = !identical(
-        widget.providers?.workspaceStore.byPath(file.path),
+        widget.providers?.workspaceStore.byPath(file.path, ownerId: _ownerId),
         _editBase,
       );
       return OxCard(
@@ -473,12 +589,38 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   onPressed: _busy
                       ? null
                       : () async {
-                          if (await _discard() && mounted) {
+                          if (await _discard() &&
+                              mounted &&
+                              identical(_editBase, file)) {
                             setState(() => _display(file.path));
                           }
                         },
                 ),
               ],
+            ),
+          ],
+        ),
+      );
+    }
+    if (file.original case final original?) {
+      return OxCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_fileTitle(file), style: t.typography.cardTitle),
+            SizedBox(height: t.spacing.xs),
+            Text(
+              '${original.byteCount} 字节 · ${file.status.usable ? '只读原件' : file.status.label}',
+              style: t.typography.bodyMuted,
+            ),
+            SizedBox(height: t.spacing.md),
+            OxButton(
+              label: '导出原件',
+              icon: Icons.save_alt_rounded,
+              size: OxButtonSize.compact,
+              onPressed: !_busy && _canExportOriginal && file.status.usable
+                  ? () => _exportOriginal(file)
+                  : null,
             ),
           ],
         ),

@@ -91,6 +91,7 @@ class OxWorkspaceSearch extends ChangeNotifier {
   final OxWorkspaceSearchRunner _runSearch;
   OxWorkspaceStore? _store;
   String _query = '';
+  String _ownerId = '';
   int _generation = 0;
   Timer? _debounce;
   bool _running = false, _disposed = false;
@@ -98,12 +99,15 @@ class OxWorkspaceSearch extends ChangeNotifier {
   bool pending = false;
   String? error;
 
-  void update(OxWorkspaceStore? store, String query) {
+  void update(OxWorkspaceStore? store, String query, {String ownerId = ''}) {
     query = query.trim();
-    if (identical(store, _store) && query == _query) return;
+    if (identical(store, _store) && query == _query && ownerId == _ownerId) {
+      return;
+    }
     _store?.removeListener(_queue);
     _store = store;
     _query = query;
+    _ownerId = ownerId;
     if (query.isNotEmpty) _store?.addListener(_queue);
     _queue();
   }
@@ -113,7 +117,11 @@ class OxWorkspaceSearch extends ChangeNotifier {
     _debounce?.cancel();
     hits = const [];
     error = null;
-    pending = _query.isNotEmpty && (_store?.hasFiles ?? false);
+    pending =
+        _query.isNotEmpty &&
+        (_store?.hasFiles == true ||
+            (_ownerId.isNotEmpty &&
+                _store?.filesForOwner(_ownerId).isNotEmpty == true));
     if (pending) {
       _debounce = Timer(const Duration(milliseconds: 120), _scan);
     }
@@ -124,7 +132,10 @@ class OxWorkspaceSearch extends ChangeNotifier {
     if (_running || _disposed || !pending) return;
     _running = true;
     final generation = _generation;
-    final files = _store!.files;
+    final files = [
+      ..._store!.files,
+      if (_ownerId.isNotEmpty) ..._store!.filesForOwner(_ownerId),
+    ];
     final docs = <OxWorkspaceSearchDocument>[];
     final counts = <(String, String), int>{};
     final ordinals = <int>[];
@@ -134,7 +145,10 @@ class OxWorkspaceSearch extends ChangeNotifier {
       docs.add((
         name: name,
         keyName: keyName,
-        text: file.status.usable && file.displayKind.isText
+        text:
+            file.status.usable &&
+                file.displayKind.isText &&
+                file.original == null
             ? file.content
             : null,
       ));

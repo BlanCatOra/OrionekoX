@@ -41,6 +41,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
     private var binaryDocumentContents: ByteArray? = null
     private var returnBackupName = false
     private var exchangeName: String? = null
+    private var workspaceOriginal: OxWorkspaceOriginalExport? = null
     private val exchange = OxContainerExchange(activity.applicationContext)
 
     /** 请求码，避开 MainActivity 已用的。 */
@@ -98,7 +99,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             "openThemeJson", "saveThemeJson", "openTranscript", "saveTranscript" -> pickDocument(call, result)
             "pickJavaMemoryDirectory", "pickJavaMemoryBackup", "pickEmbeddingArchive", "pickGraniteEmbeddingArchive",
             "openOxBackup", "saveOxBackup", "openCharacterCard", "saveCharacterCard" -> pickDocument(call, result)
-            "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment",
+            "openWorkspaceText", "saveWorkspaceText", "saveSharedAttachment", "exportWorkspaceOriginal",
             "pickUbuntuArchive" -> pickDocument(call, result)
             "pickOperitRoleDocuments" -> pickFiles(call, result, operitRoles = true)
             "readOperitToolPackage" -> readOperitToolPackage(call, result)
@@ -275,6 +276,19 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     putExtra(Intent.EXTRA_TITLE, name)
                 }
             }
+            "exportWorkspaceOriginal" -> {
+                val source = OxWorkspaceOriginalExport.parse(call.arguments)
+                if (source == null) {
+                    result.error("WORKSPACE_ORIGINAL", "原件记录无效，请重新打开该文件。", null)
+                    return
+                }
+                workspaceOriginal = source
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_TITLE, source.name)
+                }
+            }
             "saveSharedAttachment" -> {
                 val name = call.argument<String>("name")
                 val bytes = call.argument<ByteArray>("bytes")
@@ -383,6 +397,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
             textDocumentContents = null
             backupContents = null
             binaryDocumentContents = null
+            workspaceOriginal = null
             result.error("PICKER_UNAVAILABLE", "无法打开系统文件选择器", null)
         }
     }
@@ -429,6 +444,8 @@ class OxFilePickerRuntime(private val activity: Activity) {
         val document = pendingDocument
         val outgoingFile = exchangeName
         exchangeName = null
+        val original = workspaceOriginal
+        workspaceOriginal = null
         val includeBackupName = returnBackupName
         returnBackupName = false
         val contents = backupContents
@@ -444,9 +461,16 @@ class OxFilePickerRuntime(private val activity: Activity) {
         pending = null
         pendingOperitRoles = false
 
-        if (document == "saveSharedAttachment" && resultCode == Activity.RESULT_OK && data?.data == null) {
-            result.error("SHARED_ATTACHMENT_DOCUMENT", "系统未返回保存位置，请重新选择。", null)
-            return true
+        if (resultCode == Activity.RESULT_OK && data?.data == null) {
+            val code = when (document) {
+                "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
+                "exportWorkspaceOriginal" -> "WORKSPACE_ORIGINAL"
+                else -> null
+            }
+            if (code != null) {
+                result.error(code, "系统未返回保存位置，请重新选择。", null)
+                return true
+            }
         }
         if (resultCode != Activity.RESULT_OK || data == null) {
             result.success(if (document != null || photo == TemporaryPhoto.WALLPAPER) null else emptyList<String>())
@@ -469,6 +493,19 @@ class OxFilePickerRuntime(private val activity: Activity) {
                     val value: Any = when (document) {
                         "importUbuntuFile" -> exchange.receive(uri, displayName(uri))
                         "exportUbuntuFile" -> exchange.send(requireNotNull(outgoingFile), uri)
+                        "exportWorkspaceOriginal" -> {
+                            val snapshot = requireNotNull(original).snapshot(activity.filesDir, activity.cacheDir)
+                            try {
+                                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                    ?: throw IllegalStateException("无法打开保存位置")
+                                output.use { stream ->
+                                    snapshot.inputStream().use { it.copyTo(stream, 64 * 1024) }
+                                }
+                                true
+                            } finally {
+                                snapshot.delete()
+                            }
+                        }
                         "pickUbuntuArchive" -> {
                             val release = OxUbuntuRelease.current()
                             release.verifyDocument(activity, uri)
@@ -517,6 +554,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "openTranscript" || document == "saveTranscript" -> "TRANSCRIPT_DOCUMENT"
                                 document == "openWorkspaceText" || document == "saveWorkspaceText" -> "WORKSPACE_DOCUMENT"
                                 document == "saveSharedAttachment" -> "SHARED_ATTACHMENT_DOCUMENT"
+                                document == "exportWorkspaceOriginal" -> "WORKSPACE_ORIGINAL"
                                 archive -> "BACKUP_DOCUMENT"
                                 document == "pickUbuntuArchive" -> "UBUNTU_ARCHIVE_READ"
                                 embedding -> "EMBEDDING_ARCHIVE_READ"
@@ -526,6 +564,7 @@ class OxFilePickerRuntime(private val activity: Activity) {
                                 document == "openWorkspaceText" -> if (error is IllegalArgumentException) error.message else "无法读取所选文件"
                                 document == "saveWorkspaceText" -> "无法保存文件，请检查目标位置"
                                 document == "saveSharedAttachment" -> "无法保存附件副本，请检查保存位置。"
+                                document == "exportWorkspaceOriginal" -> "无法导出原件，请检查原件和保存位置。"
                                 document == "importUbuntuFile" -> "无法传入文件，请检查存储空间及所选文件"
                                 document == "exportUbuntuFile" -> "无法保存文件，请重新选择文件和位置"
                                 document == "openTranscript" -> "无法读取对话文件，请选择聊天 JSON、JSONL、Markdown 或 ZIP、SQLite 备份"

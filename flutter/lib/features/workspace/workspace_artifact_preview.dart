@@ -6,6 +6,7 @@ Future<void> showOxWorkspaceArtifact(
   BuildContext context, {
   required OxAppProviders providers,
   required String path,
+  String ownerId = '',
   String? publicationId,
   OxWorkspaceArtifactSource? expectedSource,
   String? expectedAgentId,
@@ -14,7 +15,7 @@ Future<void> showOxWorkspaceArtifact(
   bool previous = false,
 }) async {
   final store = providers.workspaceStore;
-  final current = store.byPath(path);
+  final current = store.byPath(path, ownerId: ownerId);
   final target =
       current != null &&
           current.isArtifact &&
@@ -79,7 +80,7 @@ class _WorkspaceArtifactTarget {
   String get removedLabel => previous ? '上一版本已移除。' : '作品已移除。';
 
   OxWorkspaceFile? read(OxWorkspaceStore store) {
-    final file = store.byPath(initial.path);
+    final file = store.byPath(initial.path, ownerId: initial.ownerId);
     if (file == null ||
         !file.isArtifact ||
         file.publication?.id != initial.publication?.id ||

@@ -9,7 +9,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show Directory, FileSystemException;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
@@ -35,6 +35,8 @@ import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/migration/ox_legacy_workspaces.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
@@ -1777,6 +1779,8 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 工作区存储：文件对象、来源状态与选中摘录。
   final OxWorkspaceStore workspaceStore = OxWorkspaceStore();
+  OxAgentSummary? workspaceAgent(String id) =>
+      _agents.where((agent) => agent.id == id).firstOrNull;
   late final OxPhoneDisplayCaptureStore? phoneDisplayCaptures =
       persistence == null || !OxPhoneDisplayTools.isAndroid
       ? null
@@ -1790,9 +1794,16 @@ class OxAppProviders extends ChangeNotifier {
     void Function()? checkCurrent,
   }) => _enqueueConfirmedMutation(() async {
     checkCurrent?.call();
+    final owner = file.ownerId;
+    if ((expected != null && expected.ownerId != owner) ||
+        (owner.isNotEmpty && workspaceAgent(owner) == null) ||
+        file.original != null ||
+        expected?.original != null) {
+      throw const OxWorkspaceConflict();
+    }
     final publication = file.publication;
     if (reuseArtifactSource && file.artifactSource != null) {
-      final existing = workspaceStore.files.where(
+      final existing = workspaceStore.filesForOwner(owner).where(
         (candidate) => publication == null
             ? candidate.status.usable && candidate.artifactSource == file.artifactSource
             : candidate.publication?.id == publication.id,
@@ -1811,13 +1822,18 @@ class OxAppProviders extends ChangeNotifier {
     Map<String, dynamic> stage() {
       if (_disposed) throw StateError('工作区已关闭');
       checkCurrent?.call();
-      if (!newCopy && !identical(workspaceStore.byPath(file.path), expected)) {
+      if ((owner.isNotEmpty && workspaceAgent(owner) == null) ||
+          (!newCopy &&
+              !identical(
+                workspaceStore.byPath(file.path, ownerId: owner),
+                expected,
+              ))) {
         throw const OxWorkspaceConflict();
       }
       next = file;
       if (newCopy) {
         next = file.copyWith(
-          path: workspaceStore.availablePath(file.path),
+          path: workspaceStore.availablePath(file.path, ownerId: owner),
           clearPublication: !reuseArtifactSource,
           publication: publication != null && reuseArtifactSource
               ? OxWorkspacePublication(
@@ -1842,6 +1858,71 @@ class OxAppProviders extends ChangeNotifier {
     if (!_disposed) notifyListeners();
     return next;
   });
+
+  Future<void> removeWorkspaceFile(
+    OxWorkspaceFile expected, {
+    void Function()? checkCurrent,
+  }) => _enqueueConfirmedMutation(() async {
+    final owner = expected.ownerId;
+    Map<String, dynamic> stage() {
+      checkCurrent?.call();
+      if (_disposed ||
+          (owner.isNotEmpty && workspaceAgent(owner) == null) ||
+          !identical(
+            workspaceStore.byPath(expected.path, ownerId: owner),
+            expected,
+          )) {
+        throw const OxWorkspaceConflict();
+      }
+      return {
+        'files': [
+          for (final file in workspaceStore.allFiles)
+            if (!identical(file, expected)) file.toJson(),
+        ],
+      };
+    }
+
+    void publish() => workspaceStore.remove(expected.path, ownerId: owner);
+    final disk = persistence;
+    if (disk == null) {
+      stage();
+      publish();
+    } else {
+      await disk.saveWorkspaceConfirmed(
+        _composeStateMap(),
+        workspaceAtCommit: stage,
+        publish: publish,
+      );
+    }
+    if (!_disposed) notifyListeners();
+  });
+
+  Future<bool> exportWorkspaceOriginal(OxWorkspaceFile file) async {
+    final source = file.original;
+    final disk = persistence;
+    bool current() =>
+        !_disposed &&
+        file.ownerId.isNotEmpty &&
+        workspaceAgent(file.ownerId) != null &&
+        identical(workspaceStore.byPath(file.path, ownerId: file.ownerId), file);
+    if (source == null || disk == null || !current()) {
+      throw const OxWorkspaceConflict();
+    }
+    final root = await OxPersistenceService.queryNativeFilesDir();
+    if (root == null) throw const FormatException('无法定位旧版工作区。');
+    final aliases = OxPersistenceService.legacyAndroidAgentIds(
+      disk.loadSync()[OxPersistenceService.legacyAndroidImportKey],
+    );
+    if (await oxResolveLegacyWorkspaceOriginal(
+      files: Directory(root),
+      document: file,
+      agentIds: aliases,
+    ) == null) {
+      throw const FormatException('原件已更改或无法读取。');
+    }
+    if (!current()) throw const OxWorkspaceConflict();
+    return OxWorkspaceDocuments.exportOriginal(file.name, source);
+  }
 
 
   /// 收藏存储：卡片、引用、文件与项目。

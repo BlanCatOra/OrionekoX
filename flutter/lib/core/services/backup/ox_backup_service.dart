@@ -327,8 +327,11 @@ class OxBackupService {
   }
 
   Map<String, dynamic> _scopedSnapshot(OxBackupScope scope, String agentId, List<OxWorkspaceFile> workspaceFiles) {
-    if (scope != OxBackupScope.all && workspaceFiles.isNotEmpty) {
-      throw const FormatException('共享工作区文本只适用于全部数据备份。');
+    if (workspaceFiles.isNotEmpty &&
+        (scope == OxBackupScope.settingsOnly ||
+            (scope == OxBackupScope.selectedAgent &&
+                (agentId.isEmpty || workspaceFiles.any((file) => file.ownerId != agentId))))) {
+      throw const FormatException('所选工作区文件与备份范围不匹配。');
     }
     if (scope != OxBackupScope.settingsOnly) ensureWorkflows?.call();
     final raw = Map<String, dynamic>.of(readState());
@@ -389,6 +392,8 @@ class OxBackupService {
               if (a is Map && a['id']?.toString() == agentId) a,
           ],
           'memoryStore': _memoryForAgent(state, agentId),
+          if (state.containsKey(OxBackupWorkspace.key))
+            OxBackupWorkspace.key: state[OxBackupWorkspace.key],
         };
     }
     return snapshot;
@@ -804,7 +809,12 @@ class OxBackupService {
     final agents = data['agents'];
     const invalid = FormatException('备份数据与所选 Agent 不符');
     if (selected is! String || selected.isEmpty ||
-        data.keys.any((key) => key != 'agents' && key != 'memoryStore' && key != OxWorkflowBackup.key && key != OxBackupWaifu.key)) {
+        data.keys.any((key) =>
+          key != 'agents' &&
+          key != 'memoryStore' &&
+          key != OxWorkflowBackup.key &&
+          key != OxBackupWaifu.key &&
+          key != OxBackupWorkspace.key)) {
       throw invalid;
     }
     if (agents != null && (agents is! List ||

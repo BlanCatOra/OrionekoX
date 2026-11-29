@@ -4043,7 +4043,11 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 if (file != null) {
                   FocusManager.instance.primaryFocus?.unfocus();
                   Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => WorkspacePage(providers: widget.providers, searchHit: file),
+                    builder: (_) => WorkspacePage(
+                      providers: widget.providers,
+                      searchHit: file,
+                      agentId: file.file.ownerId.isEmpty ? null : file.file.ownerId,
+                    ),
                   ));
                 } else {
                   widget.router.switchTab(OxMainTab.life);

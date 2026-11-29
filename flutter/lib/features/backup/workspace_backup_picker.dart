@@ -4,8 +4,10 @@ Future<List<OxWorkspaceFile>?> _chooseWorkspaceFiles(
   BuildContext context,
   List<OxWorkspaceFile> existing,
   List<OxWorkspaceFile> previousSelection,
+  String Function(OxWorkspaceFile) scopeLabel,
 ) {
   final files = existing.where(OxBackupWorkspace.eligible).toList();
+  final hasOwned = files.any((file) => file.ownerId.isNotEmpty);
   final selected = previousSelection.where(files.contains).toSet();
   final names = {
     for (final file in files) file: OxBackupWorkspace.displayName(file)!,
@@ -16,16 +18,21 @@ Future<List<OxWorkspaceFile>?> _chooseWorkspaceFiles(
   }
   String detail(OxWorkspaceFile file) {
     final versions = file.hasPreviousVersion ? '当前版和上一版' : '仅当前版';
-    if (counts[names[file]]! == 1) return versions;
+    final scope = hasOwned ? '${scopeLabel(file)} · ' : '';
+    if (counts[names[file]]! == 1) {
+      return file.ownerId.isNotEmpty && file.path != names[file]
+          ? '$scope${file.path} · $versions'
+          : '$scope$versions';
+    }
     final firstLine = String.fromCharCodes(
       file.content.runes.take(72).takeWhile((c) => c != 10 && c != 13),
     );
-    return '$versions · ${firstLine.isEmpty ? '${file.content.length} 字符' : firstLine}';
+    return '$scope$versions · ${firstLine.isEmpty ? '${file.content.length} 字符' : firstLine}';
   }
 
   return OxSheet.show<List<OxWorkspaceFile>>(
     context,
-    title: '选择要备份的共享文本',
+    title: hasOwned ? '选择要备份的工作区文本' : '选择要备份的共享文本',
     child: StatefulBuilder(
       builder: (sheet, update) => Column(
         mainAxisSize: MainAxisSize.min,

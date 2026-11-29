@@ -196,4 +196,19 @@ abstract final class OxWorkspaceDocuments {
     await OxLinuxDocumentWriter.write(path, bytes);
     return true;
   }
+
+  static Future<bool> exportOriginal(String name, OxWorkspaceOriginal source) async {
+    filename(name);
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      throw const FormatException('原件保存在原 Android 设备。');
+    }
+    return await _channel.invokeMethod<bool>('exportWorkspaceOriginal', {
+      'name': name,
+      'sourceAgentId': source.sourceAgentId,
+      'relativePath': source.relativePath,
+      'byteCount': source.byteCount,
+      'modifiedAt': ?source.modifiedAt,
+      'sha256': ?source.sha256,
+    }) ?? false;
+  }
 }

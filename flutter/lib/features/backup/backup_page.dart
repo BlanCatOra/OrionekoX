@@ -168,14 +168,58 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _pickWorkspace(OxAppProviders app) async {
     final revision = _exportRevision;
-    final result = await _chooseWorkspaceFiles(context, app.workspaceStore.files, _workspaceFiles);
-    if (!mounted || result == null || _exportRevision != revision || widget.providers != app) return;
+    final agent = _scope == ExportScope.selectedAgent ? _exportAgent(app)?.id : null;
+    final result = await _chooseWorkspaceFiles(
+      context,
+      _workspaceChoices(app),
+      _workspaceFiles,
+      (file) => file.ownerId.isEmpty
+          ? '共享'
+          : app.workspaceAgent(file.ownerId)?.name ?? '',
+    );
+    if (!mounted ||
+        result == null ||
+        _exportRevision != revision ||
+        widget.providers != app ||
+        (_scope == ExportScope.selectedAgent && agent != _exportAgent(app)?.id)) {
+      return;
+    }
     setState(() {
       _workspaceFiles = result;
       _exportRevision++;
       _lastDocument = null;
       _exportMessage = null;
     });
+  }
+
+  List<OxWorkspaceFile> _workspaceChoices(OxAppProviders app) {
+    if (_scope == ExportScope.settingsOnly) return const [];
+    if (_scope == ExportScope.selectedAgent) {
+      final agent = _exportAgent(app);
+      return agent == null ? const [] : app.workspaceStore.filesForOwner(agent.id);
+    }
+    return app.workspaceStore.allFiles.where(
+      (file) => file.ownerId.isEmpty || app.workspaceAgent(file.ownerId) != null,
+    ).toList();
+  }
+
+  List<Widget> _workspaceExportRows(OxAppProviders app) {
+    final choices = _workspaceChoices(app).where(OxBackupWorkspace.eligible);
+    if (choices.isEmpty && _workspaceFiles.isEmpty) return const [];
+    final title = switch (_scope) {
+      ExportScope.selectedAgent => '专属工作区文本',
+      _ => choices.any((file) => file.ownerId.isNotEmpty)
+          ? '工作区文本'
+          : '共享工作区文本',
+    };
+    return [
+      OxListTile(
+        title: title,
+        subtitle: _workspaceFiles.isEmpty ? '未选择' : '已选 ${_workspaceFiles.length} 份',
+        showChevron: true,
+        onTap: _exporting ? null : () => _pickWorkspace(app),
+      ),
+    ];
   }
 
   /// 执行导出：有 providers 时生成真实快照。
@@ -214,7 +258,8 @@ class _BackupPageState extends State<BackupPage> {
       setState(() {
         _exportMessage = [
           '已生成快照 ${document.size} 字节',
-          if (_workspaceFiles.isNotEmpty) '含 ${_workspaceFiles.length} 份共享文本',
+          if (_workspaceFiles.isNotEmpty)
+            '含 ${_workspaceFiles.length} 份${_workspaceFiles.any((file) => file.ownerId.isNotEmpty) ? '工作区文本' : '共享文本'}',
           if (missing > 0) '$missing 张头像的原图不可读取',
           if (document.missingWallpaper) '缺少壁纸原图',
           if (document.waifuFiles > 0) '含 ${document.waifuFiles} 份切句规则',
@@ -555,12 +600,6 @@ class _BackupPageState extends State<BackupPage> {
                             _setExportTarget(scope, _exportAgentId ?? widget.providers?.currentAgentId);
                           },
                         ),
-                        if (_scope == ExportScope.all && app != null && (app.workspaceStore.files.any(OxBackupWorkspace.eligible) || _workspaceFiles.isNotEmpty))
-                          OxListTile(
-                            title: '共享工作区文本',
-                            subtitle: _workspaceFiles.isEmpty ? '未选择' : '已选 ${_workspaceFiles.length} 份',
-                            showChevron: true, onTap: _exporting ? null : () => _pickWorkspace(app),
-                          ),
                         if (_scope == ExportScope.selectedAgent && app != null)
                           OxListTile(
                             title: agent?.name ?? '选择 Agent',
@@ -568,6 +607,8 @@ class _BackupPageState extends State<BackupPage> {
                             showChevron: app.agents.length > 1 || agent == null,
                             onTap: app.agents.length > 1 || agent == null ? () => _pickExportAgent(app) : null,
                           ),
+                        if (_scope != ExportScope.settingsOnly && app != null)
+                          ..._workspaceExportRows(app),
                         SizedBox(height: sp.md),
                         OxButton(
                           label: _exporting ? '正在生成备份' : '导出为 .oxbak',
