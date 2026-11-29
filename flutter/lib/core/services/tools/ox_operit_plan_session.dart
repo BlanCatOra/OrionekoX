@@ -18,7 +18,8 @@ class OxOperitPlanSession {
     family: OxOperitPromptFamily.toolCompose,
     id: 'plan_mode_tool_prompt',
   );
-  static const _excludedTools = {
+  static const requiredHooks = [composeHook, catalogHook];
+  static const restrictedTools = {
     'apply_file',
     'create_file',
     'edit_file',
@@ -30,6 +31,11 @@ class OxOperitPlanSession {
   static bool supports(OxInstalledOperitPackage installed) =>
       installed.package.id == packageId && installed.package.version == '0.1.0';
 
+  static bool canPreview(
+    OxInstalledOperitPackage installed,
+    Iterable<OxOperitPromptHookId> hooks,
+  ) => supports(installed) && requiredHooks.every(hooks.contains);
+
   final OxOperitPromptGrants _grants;
   final OxOperitPromptGrant _compose, _catalog;
   final String _chatId;
@@ -39,7 +45,7 @@ class OxOperitPlanSession {
   List<String> get _identity => [_compose.token, _catalog.token, _chatId];
 
   bool get enabled => _token != null;
-  Set<String> get excludedTools => enabled ? _excludedTools : const {};
+  Set<String> get excludedTools => enabled ? restrictedTools : const {};
   late final String? requestFingerprint = _token == null
       ? null
       : sha256.convert(utf8.encode(_token)).toString();

@@ -503,6 +503,7 @@ void main() {
     Future<void> Function()? beforeBackupSession;
     late bool revoked, sameHost, sameProject, sameNative, hideBackupHeaders;
     late int? backupTurnStatus;
+    late int backupStopStatus;
 
     void writeEvent(HttpResponse response, int index) {
       response.writeln(jsonEncode({
@@ -555,6 +556,7 @@ void main() {
       revoked = hideBackupHeaders = false;
       sameHost = sameProject = sameNative = true;
       backupTurnStatus = null;
+      backupStopStatus = HttpStatus.ok;
       beforeBackupSession = null;
       alternate.listen((req) async {
         final response = req.response;
@@ -612,9 +614,15 @@ void main() {
               await streamTurn(response, 0);
             }
           } else if (path == '$sessionPath/turn-requests/$requestId' || path == replayPath) {
-            expect(req.method, 'GET');
             expect(requestId, isNotEmpty);
-            await streamTurn(response, int.parse(req.uri.queryParameters['after']!));
+            if (req.method == 'DELETE') {
+              expect(req.uri.hasQuery, isFalse);
+              response.statusCode = backupStopStatus;
+              response.write(jsonEncode({'ok': backupStopStatus == HttpStatus.ok}));
+            } else {
+              expect(req.method, 'GET');
+              await streamTurn(response, int.parse(req.uri.queryParameters['after']!));
+            }
           } else if (path == '$sessionPath/permissions/$approvalId') {
             expect(req.method, 'POST');
             expect(jsonDecode(await utf8.decoder.bind(req).join()), {'decision': 'allow_once'});
@@ -962,6 +970,81 @@ void main() {
         expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
       }, skip: !opensslAvailable());
     }
+
+    for (final headers in [true, false]) {
+      test(headers ? '轮次断流时通过备用连接停止' : '首响应头丢失时通过备用连接停止', () async {
+        await pair();
+        final reply = await submit(headers: headers);
+        final checking = Completer<void>();
+        final continueChecking = Completer<void>();
+        beforeBackupSession = () async {
+          if (checking.isCompleted) return;
+          checking.complete();
+          await continueChecking.future;
+        };
+        addTearDown(() {
+          if (!continueChecking.isCompleted) continueChecking.complete();
+        });
+        await server.close(force: true);
+        await checking.future.timeout(const Duration(seconds: 5));
+        expect(chat.isHarnessReconnecting, isTrue);
+
+        chat.stopStream();
+        continueChecking.complete();
+
+        final stopPath = headers ? replayPath : '$sessionPath/turn-requests/$requestId';
+        await waitFor('备用地址收到原轮次的停止请求', () => alternateCalls.contains('DELETE $stopPath'));
+        expect(alternateCalls.map((entry) => entry.split('?').first), [
+          'GET /v1/host-identity', 'GET $sessionPath',
+          'GET /v1/host-identity', 'GET $sessionPath', 'DELETE $stopPath',
+        ]);
+        expect(submissions, [question]);
+        expect(backupSubmissions, isEmpty);
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.text, headers ? partialText : '');
+        expect(chat.currentDraft, draft);
+        expect(chat.hasSavedHarnessTurn, isFalse);
+        expect(persistence.loadSync()['chatHarnessReplay'], isNull);
+      }, skip: !opensslAvailable());
+    }
+
+    test('备用连接暂时无法停止时核验已恢复的主地址', () async {
+      await pair();
+      final primaryCalls = <String>[];
+      var primaryAvailable = false;
+      sourceRequest = (req) async {
+        final path = req.uri.path;
+        primaryCalls.add('${req.method} $path');
+        if (path == sessionPath && !primaryAvailable) {
+          req.response.statusCode = HttpStatus.serviceUnavailable;
+        } else if (path == replayPath && req.method == 'DELETE') {
+          expect(req.headers.value(HttpHeaders.authorizationHeader), 'Bearer $primaryToken');
+          expect(req.uri.hasQuery, isFalse);
+          req.response.write(jsonEncode({'ok': true}));
+        } else {
+          return false;
+        }
+        await req.response.close();
+        return true;
+      };
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      await waitFor('备用连接已接到正文和审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+      expectReplyOrigin(alternateOrigin);
+
+      primaryAvailable = true;
+      backupStopStatus = HttpStatus.badGateway;
+      chat.stopStream();
+
+      await waitFor('主地址收到原轮次的停止请求', () => primaryCalls.contains('DELETE $replayPath'));
+      expect(primaryCalls, ['GET $sessionPath', 'GET $sessionPath', 'DELETE $replayPath']);
+      expect(alternateCalls.last, 'DELETE $replayPath');
+      expect(backupSubmissions.single.body['text'], question);
+      expect(submissions, isEmpty);
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.text, partialText);
+      expect(chat.hasSavedHarnessTurn, isFalse);
+    }, skip: !opensslAvailable());
 
     test('地址签名或项目错配时保留原备用设置', () async {
       final target = chat.terminalReconnectTarget(owner)!;

@@ -230,6 +230,29 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
         .singleOrNull ?? (ref.layer == 'L1'
             ? providers.memorySessionSummary(sources.agent, ref.id)
             : null);
+    Widget sourceTile(BuildContext sheet, OxMemoryToolRef ref) {
+      final record = locate(ref);
+      final source = sources.versionOf(ref);
+      final version = record == null ? null : sources.versionIn(ref, record);
+      final body = source == null ? record?.content : version?.content;
+      final title = body != null
+          ? body.trim().characters.take(48).join()
+          : record == null
+          ? '这条记忆已不在原层级'
+          : '调用时版本无法核对';
+      final detail = source == null
+          ? '调用时版本未记录'
+          : version != null && version.number == record?.version
+          ? '第 ${source.version} 版 · 查看当前记忆'
+          : '第 ${source.version} 版 · 调用时版本';
+      return OxListTile(
+        title: title,
+        subtitle: '${ref.layer} · $detail',
+        showChevron: body != null,
+        onTap: body == null ? null : () => Navigator.of(sheet).pop(ref),
+      );
+    }
+
     final ref = await OxSheet.show<OxMemoryToolRef>(
       context,
       title: '记忆来源',
@@ -237,33 +260,16 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
         listenable: Listenable.merge([runtime, providers]),
         builder: (context, _) {
           if (!current()) return const Text('这次调用已不可用');
-          final available = {
-            for (final ref in sources.records) ref: locate(ref),
-          };
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final ref in sources.records)
-                OxListTile(
-                  title:
-                      available[ref]?.content
-                          .trim()
-                          .characters
-                          .take(48)
-                          .join() ??
-                      '这条记忆已不在原层级',
-                  subtitle: '${ref.layer} · ${ref.id}',
-                  showChevron: available[ref] != null,
-                  onTap: available[ref] == null
-                      ? null
-                      : () => Navigator.of(context).pop(ref),
-                ),
+              for (final ref in sources.records) sourceTile(context, ref),
             ],
           );
         },
       ),
     );
-    if (ref == null || !current() || !refresh()) return;
+    if (ref == null || !mounted || !current() || !refresh()) return;
     final record = locate(ref);
     if (record == null) {
       if (mounted) {
@@ -271,6 +277,26 @@ class _MessageToolLogsPageState extends State<MessageToolLogsPage> {
             .showSnackBar(const SnackBar(content: Text('这条记忆已不在原层级')));
       }
       return;
+    }
+    final source = sources.versionOf(ref);
+    if (source != null) {
+      final version = sources.versionIn(ref, record);
+      if (version == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('调用时版本无法核对')));
+        return;
+      }
+      if (version.number != record.version) {
+        await MemoryDiffPage.showRecord(
+          context,
+          providers,
+          record,
+          runtime: runtime,
+          active: current,
+          toolSource: source,
+        );
+        return;
+      }
     }
     final open = widget.onOpenMemory;
     if (open != null) {

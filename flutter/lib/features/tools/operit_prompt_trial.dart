@@ -8,6 +8,7 @@ class _PromptTrial extends StatefulWidget {
     required this.pipeline,
     required this.defaultModel,
     required this.hasToolCompose,
+    required this.canTryPlan,
     required this.ownsPreview,
   });
 
@@ -16,6 +17,7 @@ class _PromptTrial extends StatefulWidget {
   final OxOperitPromptPipeline pipeline;
   final String defaultModel;
   final bool hasToolCompose;
+  final bool canTryPlan;
   final bool Function() ownsPreview;
 
   @override
@@ -24,13 +26,23 @@ class _PromptTrial extends StatefulWidget {
 
 class _PromptTrialState extends State<_PromptTrial> {
   final _input = TextEditingController();
-  bool _expanded = false, _json = false;
+  bool _expanded = false, _json = false, _planMode = false;
   OxOperitPromptCancellation? _pending;
   OxOperitPromptPreview? _result;
   String? _status;
   static const _pageSize = 20;
   int _shown = _pageSize;
   int _shownTools = _pageSize;
+
+  @override
+  void didUpdateWidget(covariant _PromptTrial oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_planMode && !widget.canTryPlan) {
+      _pending?.cancel();
+      _planMode = false;
+      _clearResult();
+    }
+  }
 
   @override
   void dispose() {
@@ -52,6 +64,7 @@ class _PromptTrialState extends State<_PromptTrial> {
     setState(() {
       _expanded = false;
       _json = false;
+      _planMode = false;
       _clearResult();
     });
   }
@@ -79,6 +92,7 @@ class _PromptTrialState extends State<_PromptTrial> {
         defaultModel: widget.defaultModel,
         ownsPreview: isCurrent,
         cancellation: attempt,
+        planMode: _planMode,
       );
       if (isCurrent() && !attempt.cancelled) {
         setState(() => _result = result);
@@ -271,6 +285,22 @@ class _PromptTrialState extends State<_PromptTrial> {
             ),
           ),
           SizedBox(height: t.spacing.sm),
+          if (widget.canTryPlan)
+            OxListTile(
+              title: '计划模式',
+              showDivider: false,
+              horizontalPadding: 0,
+              trailing: OxSwitch(
+                value: _planMode,
+                semanticLabel: '计划模式',
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() {
+                        _planMode = value;
+                        _clearResult();
+                      }),
+              ),
+            ),
           OxTextField(
             label: '样本消息',
             hint: _json ? '[{"role":"user","content":"样本文字"}]' : null,

@@ -290,6 +290,10 @@ class _PromptSettingsState extends State<_PromptSettings> {
             hasToolCompose: _saved.keys.any(
               (hook) => hook.family == OxOperitPromptFamily.toolCompose,
             ),
+            canTryPlan: OxOperitPlanSession.canPreview(
+              widget.installed,
+              _hooks.where(_saved.containsKey),
+            ),
             ownsPreview: () =>
                 mounted &&
                 _agent == owner &&

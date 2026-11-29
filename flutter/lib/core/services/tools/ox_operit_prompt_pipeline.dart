@@ -116,6 +116,7 @@ class OxOperitPromptPipeline {
     required String defaultModel,
     required bool Function() ownsPreview,
     required OxOperitPromptCancellation cancellation,
+    bool planMode = false,
   }) async {
     bool current() => !cancellation.cancelled && ownsPreview();
     if (!current()) throw const FormatException('预处理试跑已取消。');
@@ -126,6 +127,18 @@ class OxOperitPromptPipeline {
         .toList();
     if (enabled.isEmpty) {
       throw const FormatException('请先为所选 Agent 授权此工具包的预处理项。');
+    }
+    final planGrants = [
+      if (planMode)
+        for (final grant in enabled)
+          if (OxOperitPlanSession.requiredHooks.contains(grant.hook)) grant,
+    ];
+    if (planMode &&
+        !OxOperitPlanSession.canPreview(
+          installed,
+          planGrants.map((grant) => grant.hook),
+        )) {
+      throw const FormatException('请核对计划模式工具包和两项预处理授权。');
     }
     final rewrites = Expando<Map<String, dynamic>>();
     final prepared = await _prepare(
@@ -143,6 +156,7 @@ class OxOperitPromptPipeline {
       separateCurrentInput: true,
       rewrittenFrom: rewrites,
       cancellation: cancellation,
+      trialPlanGrants: planGrants,
     );
     prepared.checkCurrent();
     return OxOperitPromptPreview(
@@ -180,13 +194,21 @@ class OxOperitPromptPipeline {
     bool recordReceipt = false,
     OxOperitPromptCancellation? cancellation,
     OxOperitPlanSession? plan,
+    List<OxOperitPromptGrant> trialPlanGrants = const [],
   }) async {
     final languageTag = runner.languageTag;
     // Operit 的双语提示词在中文以外的语言下使用英文。
     final useEnglish = !languageTag.toLowerCase().startsWith('zh');
     final modules = <String, OxOperitPromptModule>{};
     final installations = <String, OxInstalledOperitPackage>{};
-    void checkAuthorization(List<OxOperitPromptGrant> snapshot) {
+    // 计划模式试跑在没有样本工具时仍需核对两项回调授权。
+    final authorized = trialPlanGrants.isEmpty
+        ? enabled
+        : {...enabled, ...trialPlanGrants};
+    bool seedsPlan(OxOperitPromptGrant grant) =>
+        plan?.seeds(grant) == true || trialPlanGrants.contains(grant);
+
+    void checkAuthorization(Iterable<OxOperitPromptGrant> snapshot) {
       if (snapshot.any((grant) => !grants.isCurrent(grant))) {
         throw const FormatException('对话预处理授权已更改，请重试。');
       }
@@ -202,7 +224,7 @@ class OxOperitPromptPipeline {
         throw const FormatException('对话预处理已停止。');
       }
       if (!ownsTurn()) throw const FormatException('本轮对话已结束');
-      checkAuthorization(enabled);
+      checkAuthorization(authorized);
       plan?.checkCurrent();
     }
 
@@ -247,7 +269,7 @@ class OxOperitPromptPipeline {
         family: grant.family,
         checkCurrent: checkCurrent,
         cancellation: cancellation,
-        planPrompt: plan?.seeds(grant) ?? false,
+        planPrompt: seedsPlan(grant),
         languageTag: languageTag,
       );
       checkCurrent();
@@ -361,7 +383,7 @@ class OxOperitPromptPipeline {
               }
           }
           if (composedPrompt case final String prompt
-              when plan?.seeds(grant) == true && prompt != previous) {
+              when seedsPlan(grant) && prompt != previous) {
             final base = previous.trim();
             final added = prompt.startsWith(base)
                 ? prompt.substring(base.length).trim()
@@ -448,12 +470,12 @@ class OxOperitPromptPipeline {
         } on Exception {
           // 继续使用已组合的声明。授权和安装发生变化时终止本轮。
           checkCurrent();
-          if (plan?.seeds(grant) == true) rethrow;
+          if (seedsPlan(grant)) rethrow;
           toolPrompt.failed++;
         }
       }
-      if (plan case final mode? when mode.enabled) {
-        toolPrompt.exclude(mode.excludedTools);
+      if (plan?.enabled == true || trialPlanGrants.isNotEmpty) {
+        toolPrompt.exclude(OxOperitPlanSession.restrictedTools);
       }
       composedTools = toolPrompt.result;
     }

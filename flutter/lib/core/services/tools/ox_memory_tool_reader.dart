@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 
 import '../chat_features/ox_search_text.dart';
+import '../memory/ox_core_memory_receipt.dart';
 import '../memory/ox_memory_record.dart';
 import 'ox_memory_tool_sources.dart';
 import 'ox_local_tool_output.dart';
@@ -12,7 +13,7 @@ import 'ox_local_tool_output.dart';
 abstract final class OxMemoryToolReader {
   static const _previewSize = 240;
   static const _pageSize = 4096;
-  static final _revisions = Expando<String>();
+  static final _pageSources = Expando<OxMemoryToolSources>();
 
   static OxLocalToolOutput recent(
     List<OxMemoryRecord> records,
@@ -26,9 +27,9 @@ abstract final class OxMemoryToolReader {
     }
     return (
       image: null,
-      memorySources: OxMemoryToolSources(
+      memorySources: OxMemoryToolSources.versioned(
         sorted.first.agentId,
-        sorted.map((record) => (id: record.id, layer: record.layer.key)),
+        sorted.map(OxCoreMemorySource.capture),
       ),
       text: jsonEncode([
         for (final record in sorted)
@@ -72,9 +73,12 @@ abstract final class OxMemoryToolReader {
     }
     final text = record.content;
     final cursor = args['cursor'];
-    String revision() => _revisions[record] ??= sha256
-        .convert(utf8.encode(jsonEncode([record.agentId, layer, id, text])))
-        .toString();
+    final sources = _pageSources[record] ??= OxMemoryToolSources.versioned(
+      record.agentId,
+      [OxCoreMemorySource.capture(record)],
+    );
+    String revision() =>
+        sha256.convert(utf8.encode(jsonEncode(sources.toJson()))).toString();
     var offset = 0;
     if (cursor != null) {
       if (cursor is! String || cursor.length > 85) {
@@ -99,9 +103,7 @@ abstract final class OxMemoryToolReader {
     );
     return (
       image: null,
-      memorySources: OxMemoryToolSources(record.agentId, [
-        (id: id, layer: layer),
-      ]),
+      memorySources: sources,
       text: jsonEncode({
         'id': id,
         'layer': layer,

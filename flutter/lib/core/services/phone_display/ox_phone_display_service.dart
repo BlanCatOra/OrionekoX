@@ -372,6 +372,7 @@ class OxPhoneDisplayService {
     int? foregroundEpoch,
     int? operationId,
     bool observeAfter = false,
+    Uint8List? viewFrame,
   }) => channel.invokeMethod<Uint8List>('tap', {
     ..._sessionArguments(
       sessionId,
@@ -380,6 +381,7 @@ class OxPhoneDisplayService {
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
       observeAfter: observeAfter,
+      viewFrame: viewFrame,
     ),
     'x': x,
     'y': y,
@@ -394,6 +396,7 @@ class OxPhoneDisplayService {
     int? foregroundEpoch,
     int? operationId,
     bool observeAfter = false,
+    Uint8List? viewFrame,
   }) => channel.invokeMethod<Uint8List>('longPress', {
     ..._sessionArguments(
       sessionId,
@@ -402,6 +405,7 @@ class OxPhoneDisplayService {
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
       observeAfter: observeAfter,
+      viewFrame: viewFrame,
     ),
     'x': x,
     'y': y,
@@ -418,6 +422,7 @@ class OxPhoneDisplayService {
     int? foregroundEpoch,
     int? operationId,
     bool observeAfter = false,
+    Uint8List? viewFrame,
   }) => channel.invokeMethod<Uint8List>('swipe', {
     ..._sessionArguments(
       sessionId,
@@ -426,6 +431,7 @@ class OxPhoneDisplayService {
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
       observeAfter: observeAfter,
+      viewFrame: viewFrame,
     ),
     'x': x,
     'y': y,
@@ -442,6 +448,7 @@ class OxPhoneDisplayService {
     int? foregroundEpoch,
     int? operationId,
     bool observeAfter = false,
+    Uint8List? viewFrame,
   }) => channel.invokeMethod<Uint8List>('pinch', {
     ..._sessionArguments(
       sessionId,
@@ -450,6 +457,7 @@ class OxPhoneDisplayService {
       foregroundEpoch: foregroundEpoch,
       operationId: operationId,
       observeAfter: observeAfter,
+      viewFrame: viewFrame,
     ),
     'from': [from.first.dx, from.first.dy, from.second.dx, from.second.dy],
     'to': [to.first.dx, to.first.dy, to.second.dx, to.second.dy],
@@ -560,6 +568,7 @@ class OxPhoneDisplayService {
     int? foregroundEpoch,
     int? operationId,
     bool observeAfter = false,
+    Uint8List? viewFrame,
   }) => {
     'sessionId': sessionId,
     if (conversation != null) ...{
@@ -570,5 +579,6 @@ class OxPhoneDisplayService {
     'foregroundEpoch': ?foregroundEpoch,
     'operationId': ?operationId,
     if (observeAfter) 'observeAfter': true,
+    'viewFrame': ?viewFrame,
   };
 }

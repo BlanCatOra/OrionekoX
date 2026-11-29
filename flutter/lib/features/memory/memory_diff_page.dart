@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/memory/ox_core_memory_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
@@ -48,10 +49,11 @@ class MemoryDiffPage extends StatefulWidget {
     OxDreamingSuggestion? dreamingUpdate,
     bool Function()? active,
     OxDreamingChatSource? Function()? chatSource,
+    OxCoreMemorySource? toolSource,
   }) async {
     await OxSheet.show<void>(
       context,
-      title: '记忆版本',
+      title: toolSource == null ? '记忆版本' : '调用时原文',
       child: ListenableBuilder(
         listenable: Listenable.merge([providers, runtime]),
         builder: (sheet, _) {
@@ -66,6 +68,7 @@ class MemoryDiffPage extends StatefulWidget {
           final OxDreamingUpdateReview? update;
           final OxMemoryRecord? current;
           try {
+            if (toolSource != null) store.readCurrentRecords(record.agentId);
             update = dreamingUpdate == null
                 ? null
                 : store.reviewDreamingUpdate(record.agentId, dreamingUpdate);
@@ -81,27 +84,31 @@ class MemoryDiffPage extends StatefulWidget {
           } on OxMemoryStorageException catch (error) {
             return Text(error.message);
           }
-          return current == null
-              ? const Text('这条记忆当前不可用。')
-              : _MemoryVersions(
-                  providers: providers,
-                  runtime: runtime,
-                  record: current,
-                  libraryScoped: scoped,
-                  dreamingUpdate: update,
-                  active: active,
-                  chatSource: chatSource,
-                  onOpenMessage: onOpenMessage == null
-                      ? null
-                      : (agent, session, message) {
-                          if (!context.mounted ||
-                              ModalRoute.isCurrentOf(sheet) != true) {
-                            return;
-                          }
-                          Navigator.of(sheet).pop();
-                          onOpenMessage(agent, session, message);
-                        },
-                );
+          if (current == null) return const Text('这条记忆当前不可用。');
+          final toolVersion = toolSource?.versionWithSourceIn(current);
+          if (toolSource != null && toolVersion == null) {
+            return const Text('调用时版本无法核对。');
+          }
+          return _MemoryVersions(
+            providers: providers,
+            runtime: runtime,
+            record: current,
+            toolVersion: toolVersion,
+            libraryScoped: scoped,
+            dreamingUpdate: update,
+            active: active,
+            chatSource: chatSource,
+            onOpenMessage: onOpenMessage == null
+                ? null
+                : (agent, session, message) {
+                    if (!context.mounted ||
+                        ModalRoute.isCurrentOf(sheet) != true) {
+                      return;
+                    }
+                    Navigator.of(sheet).pop();
+                    onOpenMessage(agent, session, message);
+                  },
+          );
         },
       ),
     );
@@ -198,6 +205,7 @@ class _MemoryVersions extends StatefulWidget {
     this.dreamingUpdate,
     this.active,
     this.chatSource,
+    this.toolVersion,
   }) : super(key: ValueKey((record.agentId, record.layer, record.id)));
 
   final OxAppProviders providers;
@@ -209,6 +217,7 @@ class _MemoryVersions extends StatefulWidget {
   final OxDreamingUpdateReview? dreamingUpdate;
   final bool Function()? active;
   final OxDreamingChatSource? Function()? chatSource;
+  final OxMemoryVersion? toolVersion;
 
   @override
   State<_MemoryVersions> createState() => _MemoryVersionsState();
@@ -289,7 +298,8 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
                     record.sourceDeleted ||
                     (record.javaSource != null &&
                         version.sourceMessageDigest.isEmpty) ||
-                    !record.history.contains(version)) {
+                    (record.currentVersion != version &&
+                        !record.history.contains(version))) {
                   return null;
                 }
                 return locate();
@@ -378,6 +388,32 @@ class _MemoryVersionsState extends State<_MemoryVersions> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final record = widget.record;
+    if (widget.toolVersion case final version?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${record.layer.key} · 第 ${version.number} 版',
+            style: t.typography.cardTitle,
+          ),
+          SizedBox(height: t.spacing.sm),
+          _VersionText(text: version.content, label: '查找调用时原文'),
+          if (version.dreaming != null)
+            MemoryDreamingSourceReview(
+              providers: widget.providers,
+              runtime: widget.runtime,
+              record: record,
+              history: version.number == record.version ? null : version,
+              showVersion: false,
+              allowRevision: false,
+            )
+          else if (version.sourceSession.isNotEmpty ||
+              version.sourceTurnId.isNotEmpty)
+            _historicalSource(version),
+        ],
+      );
+    }
     final versions = record.history;
     final update = widget.dreamingUpdate;
     final selected =

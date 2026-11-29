@@ -27,7 +27,9 @@ class OxOperitTsUnit {
 }
 
 class OxOperitTypeScript {
-  const OxOperitTypeScript();
+  const OxOperitTypeScript({this._newLinuxTrial = OxOperitLinuxTrial.new});
+
+  final OxOperitLinuxTrial Function() _newLinuxTrial;
 
   static const _version = '5.9.3';
   // SHA-256 of the compiler, a NUL, the adapter, and the NUL-delimited operit-cjs-1 format.
@@ -61,7 +63,7 @@ class OxOperitTypeScript {
     }
     checkCurrent?.call();
     final raw = switch (defaultTargetPlatform) {
-      TargetPlatform.linux => await OxOperitLinuxTrial().transpile(
+      TargetPlatform.linux => await _newLinuxTrial().transpile(
         fileName: fileName,
         source: source,
         inspectOnly: inspectOnly,

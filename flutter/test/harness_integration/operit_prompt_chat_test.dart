@@ -23,6 +23,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_preview.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
+import 'package:orionekox/core/services/tools/ox_operit_typescript.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
@@ -108,6 +109,9 @@ class _LinuxChatProviders extends OxAppProviders {
     OxOperitPackageStore(
       statePath: persistence!.filePath,
       vault: SyntheticKeyedVault(),
+      transpile: OxOperitTypeScript(
+        newLinuxTrial: () => OxOperitLinuxTrial.forExecutable(worker),
+      ).transpile,
     ),
     toolRegistry,
   );
@@ -412,6 +416,183 @@ void main() {
     f.response = (_) => {'content': _planAsk};
     return f;
   }
+
+  testWidgets(
+    '原版计划模式试跑可预览两态，正式请求仍按会话开关发送',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      final f = (await tester.runAsync(() async {
+        final fixture = await _Chat.open(worker: linuxWorker!);
+        fixture.app.ensureBuiltinTools();
+        fixture.installed = await fixture.installArchive(File(planArchive!));
+        return fixture;
+      }))!;
+      final pipeline = f.app.operitPromptPipeline!;
+      const compose = OxOperitPlanSession.composeHook;
+      const catalog = OxOperitPlanSession.catalogHook;
+      pipeline.grants.setEnabled(
+        'a',
+        f.installed,
+        compose.id,
+        family: compose.family,
+        enabled: true,
+      );
+      OxOperitPlanSession plan() =>
+          pipeline.captureAuthorization('a', f.session).plan!;
+
+      late BuildContext pageContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: f.app.themeController,
+            child: Builder(
+              builder: (context) {
+                pageContext = context;
+                return const Scaffold();
+              },
+            ),
+          ),
+        ),
+      );
+      Future<void> waitFor(Finder finder) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (finder.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        expect(finder, findsOneWidget);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(finder), alignment: 0.18);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      final planSwitch = find.byWidgetPredicate(
+        (widget) => widget is OxSwitch && widget.semanticLabel == '计划模式',
+      );
+      await tester.runAsync(() async {
+        unawaited(
+          showOperitPromptSettings(
+            pageContext,
+            f.app,
+            f.installed,
+            isCurrentPage: () => true,
+          ),
+        );
+        await waitFor(find.text('试跑预处理'));
+      });
+      await tap(find.text('试跑预处理'));
+      expect(planSwitch, findsNothing);
+      await tap(find.text(catalog.id));
+      expect(planSwitch, findsOneWidget);
+      expect(tester.widget<OxSwitch>(planSwitch).value, isFalse);
+      final sample = find.byType(EditableText);
+      await tap(find.text('消息 JSON'));
+      await tester.ensureVisible(sample);
+      await tester.enterText(
+        sample,
+        jsonEncode({
+          'messages': [
+            {'role': 'system', 'content': '保留原始系统指令。'},
+            {'role': 'user', 'content': '请拟定归档步骤。'},
+          ],
+          'tools': [
+            for (final name in [
+              'workspace_read',
+              'workspace_write',
+              'shell_exec',
+              'create_file',
+            ])
+              {
+                'type': 'function',
+                'function': {'name': name},
+              },
+          ],
+        }),
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      Future<void> trial(String count) async {
+        await tester.runAsync(() async {
+          await tap(find.text('运行预处理'));
+          await waitFor(find.text(count));
+        });
+      }
+
+      Finder previewText(String content) => find.byWidgetPredicate(
+        (widget) => widget is SelectableText &&
+            widget.data?.contains(content) == true,
+      );
+
+      final chinese = previewText('当前处于计划模式。');
+      await trial('保留 4 · 改写说明 0 · 移除 0');
+      expect(chinese, findsNothing);
+      await tap(planSwitch);
+      await trial('保留 1 · 改写说明 0 · 移除 3');
+      expect(chinese, findsOneWidget);
+      expect(previewText('保留原始系统指令。'), findsOneWidget);
+      expect(find.text('已移除的工具'), findsOneWidget);
+      expect(plan().enabled, isFalse);
+      expect(f.bodies, isEmpty);
+
+      f.app.updateAppLanguage('en');
+      await trial('保留 1 · 改写说明 0 · 移除 3');
+      final english = previewText(
+        'The conversation is currently in plan mode.',
+      );
+      expect(english, findsOneWidget);
+      expect(chinese, findsNothing);
+      expect(plan().enabled, isFalse);
+      expect(f.bodies, isEmpty);
+
+      Future<void> send() async {
+        expect(
+          await tester.runAsync(
+            () => HttpOverrides.runWithHttpOverrides(
+              () => f.send('核对目录'),
+              _Loopback(),
+            ),
+          ),
+          isTrue,
+        );
+      }
+
+      await send();
+      expect(
+        jsonEncode(f.bodies.single),
+        isNot(contains('currently in plan mode')),
+      );
+      expect(jsonEncode(f.bodies.single['tools']), contains('workspace_write'));
+      plan().setEnabled(true);
+      await tap(planSwitch);
+      await trial('保留 4 · 改写说明 0 · 移除 0');
+      expect(english, findsNothing);
+      expect(plan().enabled, isTrue);
+      expect(f.bodies, hasLength(1));
+      await send();
+      expect(jsonEncode(f.bodies.last), contains('currently in plan mode'));
+      expect(
+        jsonEncode(f.bodies.last['tools']),
+        isNot(contains('workspace_write')),
+      );
+
+      await tap(planSwitch);
+      await trial('保留 1 · 改写说明 0 · 移除 3');
+      await tap(find.text(catalog.id));
+      expect(planSwitch, findsNothing);
+      expect(english, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
 
   test(
     '原版问答在 HTTP 已连接且未写正文时撤权会撤回本地待发轮次',

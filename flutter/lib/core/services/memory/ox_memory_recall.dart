@@ -34,12 +34,14 @@ class OxMemoryRecallResult {
     this.documents, {
     this.comparison,
     this.bgeProblem,
+    this.hitSources = const {},
   });
   final List<OxMemoryFtsHit> hits;
   final String description;
   final int documents;
   final OxMemoryRecallComparison? comparison;
   final String? bgeProblem;
+  final Map<(String, String), OxCoreMemorySource> hitSources;
 }
 
 class OxMemoryRecallComparison {
@@ -57,20 +59,18 @@ class OxMemoryRecallComparison {
 typedef _Row = ({
   String id,
   OxMemoryLayer layer,
-  String content,
-  String source,
+  OxMemoryVersion version,
   bool recallPaused,
   bool canRecall,
-  OxMemoryVersion? reviewedVersion,
+  bool requiresSourceReview,
 });
 _Row _row(OxMemoryRecord r) => (
   id: r.id,
   layer: r.layer,
-  content: r.content,
-  source: r.sourceSession,
+  version: r.currentVersion,
   recallPaused: r.recallPaused,
   canRecall: r.canRecall,
-  reviewedVersion: r.requiresSourceReview ? r.currentVersion : null,
+  requiresSourceReview: r.requiresSourceReview,
 );
 
 class _Request {
@@ -330,14 +330,14 @@ class _RecallIndex {
       final key = (row.id, row.layer.key);
       if (forModel &&
           (!row.canRecall ||
-              (row.reviewedVersion != null &&
-                  r.verifiedVersions[key] != row.reviewedVersion))) {
+              (row.requiresSourceReview &&
+                  r.verifiedVersions[key] != row.version))) {
         return false;
       }
       if (recordDigests == null) return true;
       final digest = recordDigests[key];
       return digest != null &&
-          digest == OxCoreMemorySource.fingerprint(row.content);
+          digest == OxCoreMemorySource.fingerprint(row.version.content);
     }
 
     final eligibleRows = forModel || recordDigests != null
@@ -355,8 +355,8 @@ class _RecallIndex {
               id: row.id,
               agentId: r.agent,
               layer: row.layer,
-              content: row.content,
-              sourceSession: row.source,
+              content: row.version.content,
+              sourceSession: row.version.sourceSession,
               recallPaused: row.recallPaused,
             ),
         ]);
@@ -373,7 +373,7 @@ class _RecallIndex {
     }
     if (_model != r.model) {
       _space = r.model == OxLocalLsa.model
-          ? OxLocalLsa.train(_rows.map((r) => r.content).toList())
+          ? OxLocalLsa.train(_rows.map((r) => r.version.content).toList())
           : null;
       _model = r.model;
     }
@@ -385,13 +385,14 @@ class _RecallIndex {
       if (r.query.isEmpty || r.limit <= 0) return;
       final pattern = OxSearchText.literal(r.query);
       for (final row in rows) {
-        final match = pattern.firstMatch(row.content);
+        final content = row.version.content;
+        final match = pattern.firstMatch(content);
         if (match == null) continue;
         yield OxMemoryFtsHit(
           id: row.id,
           layer: row.layer.key,
-          sourceSession: row.source,
-          snippet: OxSearchText.snippet(row.content, match),
+          sourceSession: row.version.sourceSession,
+          snippet: OxSearchText.snippet(content, match),
           rank: 0,
           isLiteral: true,
           recallPaused: row.recallPaused,
@@ -422,19 +423,38 @@ class _RecallIndex {
       String description, {
       List<OxMemoryFtsHit> bgeCandidates = const [],
       String? bgeProblem,
-    }) => OxMemoryRecallResult(
-      hits,
-      description,
-      rows.length,
-      bgeProblem: bgeProblem,
-      comparison: compareBge
-          ? OxMemoryRecallComparison(
-              keywords: keywords,
-              bgeCandidates: bgeCandidates,
-              limit: r.limit,
-            )
-          : null,
-    );
+    }) {
+      final keys = <(String, String)>{
+        if (forModel)
+          for (final hit in hits) (hit.id, hit.layer),
+      };
+      final sources = <(String, String), OxCoreMemorySource>{};
+      for (final row in rows) {
+        if (keys.isEmpty) break;
+        final key = (row.id, row.layer.key);
+        if (keys.remove(key)) {
+          sources[key] = OxCoreMemorySource.captureVersion(
+            row.id,
+            row.layer,
+            row.version,
+          );
+        }
+      }
+      return OxMemoryRecallResult(
+        hits,
+        description,
+        rows.length,
+        bgeProblem: bgeProblem,
+        comparison: compareBge
+            ? OxMemoryRecallComparison(
+                keywords: keywords,
+                bgeCandidates: bgeCandidates,
+                limit: r.limit,
+              )
+            : null,
+        hitSources: sources,
+      );
+    }
 
     if (r.model == OxBgePackage.model) {
       OxMemoryRecallResult fallback(String problem) =>
@@ -448,7 +468,7 @@ class _RecallIndex {
           agent: r.agent,
           rows: [
             for (final row in allRows)
-              (id: row.id, layer: row.layer.key, content: row.content),
+              (id: row.id, layer: row.layer.key, content: row.version.content),
           ],
           query: r.limit > 0 ? r.query : '',
           rebuild: r.rebuild,
@@ -482,8 +502,8 @@ class _RecallIndex {
           return OxMemoryFtsHit(
             id: row.id,
             layer: row.layer.key,
-            sourceSession: row.source,
-            snippet: String.fromCharCodes(row.content.runes.take(160)),
+            sourceSession: row.version.sourceSession,
+            snippet: String.fromCharCodes(row.version.content.runes.take(160)),
             rank: -match.similarity,
             similarity: match.similarity,
             recallPaused: row.recallPaused,
@@ -538,13 +558,13 @@ class _RecallIndex {
       if (hits.length >= r.limit) break;
       final row = rows[match.row];
       if (!keys.add((row.id, row.layer.key))) continue;
-      final end = row.content.runes.take(160);
+      final end = row.version.content.runes.take(160);
       hits.add(
         OxMemoryFtsHit(
           id: row.id,
           layer: row.layer.key,
           snippet: String.fromCharCodes(end),
-          sourceSession: row.source,
+          sourceSession: row.version.sourceSession,
           rank: -match.similarity,
           similarity: match.similarity,
           recallPaused: row.recallPaused,

@@ -47,6 +47,15 @@ void main() {
         {'layer': 'L2', 'id': 'book'},
       ],
     };
+    final oldLocal = OxToolCallTrace.fromJson({
+      ...old,
+      'localMemorySources': tag,
+    });
+    expect(oldLocal.memorySources?.records.single, (id: 'book', layer: 'L2'));
+    expect(
+      oldLocal.memorySources?.versionOf((id: 'book', layer: 'L2')),
+      isNull,
+    );
     for (final row in [
       old,
       {...old, 'mcpLabel': 'Catalog', 'localMemorySources': tag},
@@ -56,6 +65,15 @@ void main() {
           'agent': agent,
           'records': [
             {'id': 'book', 'layer': 'L7'},
+          ],
+        },
+      },
+      {
+        ...old,
+        'localMemorySources': {
+          'agent': agent,
+          'records': [
+            {'id': 'book', 'layer': 'L2', 'version': 1},
           ],
         },
       },
@@ -221,12 +239,36 @@ void main() {
     expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatToolLogs);
     expect(find.text('另一项工具结果'), findsNothing);
     expect(find.text('查看本轮全部调用'), findsOneWidget);
+    final opened = providers.memoryStore
+        .recordsForLink(owner, id: id, layer: 'L2')
+        .single;
+    const edited = '周二画册改放资料室';
+    providers.memoryStore.saveNote(
+      opened.copyWith(content: edited),
+      replacing: opened,
+    );
+    await tap(sources);
+    expect(find.text(second), findsOneWidget);
+    expect(find.text(edited), findsNothing);
+    await tap(find.text(second));
+    expect(find.text('调用时原文'), findsOneWidget);
+    expect(find.text('L2 · 第 1 版'), findsOneWidget);
+    expect(find.text(second), findsOneWidget);
+    expect(find.text(edited), findsNothing);
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.chatToolLogs);
+    await back();
     providers.memoryStore.remove(owner, id, OxMemoryLayer.l2);
     record(owner, OxMemoryLayer.l3, '周二画册已移往三楼');
     await tap(sources);
     expect(find.text('这条记忆已不在原层级'), findsOneWidget);
     expect(find.text('周二画册已移往三楼'), findsNothing);
     expect(find.text(first), findsOneWidget);
+    const summary = '周二画册摘要已修订';
+    record(owner, OxMemoryLayer.l1, summary);
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('调用时版本无法核对'), findsOneWidget);
+    expect(find.text(summary), findsNothing);
     await back();
     await back();
     expect(router.activeSubEntry, isNull);

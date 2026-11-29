@@ -1923,26 +1923,44 @@ class OxHarnessTransport {
     bool byRequest = false,
     _TerminalReplayRouting? routing,
   }) async {
-    final client = HttpClient()..connectionTimeout = connectTimeout;
+    final path =
+        '/v1/sessions/$bridge/${byRequest ? 'turn-requests' : 'turns'}/$replayId';
+    const timeout = _reconnectTimeout;
+    Future<bool> stopRouteUnavailable(OxHarnessConnectionConfig route) async {
+      final client = HttpClient()
+        ..connectionTimeout = connectTimeout < timeout ? connectTimeout : timeout;
+      try {
+        await routing?.checkSavedRoute(route);
+        final response = await _open(
+          client,
+          route,
+          path,
+          'DELETE',
+          timeout,
+          followRedirects: false,
+          onConnection: (current) => _checkReplayConnection(
+            identical(route, config) ? binding : route.memoryBinding, current,
+          ),
+        ).timeout(timeout);
+        return _retryableTurnStatus(response.statusCode);
+      } catch (error) {
+        return _temporaryRouteFailure(error);
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    final route = routing?.lastActive ?? config;
+    if (!await stopRouteUnavailable(route) || routing == null) return;
     try {
-      final route = routing?.lastActive ?? config;
-      await routing?.checkSavedRoute(route);
-      final response = await _open(
-        client,
-        route,
-        '/v1/sessions/$bridge/${byRequest ? 'turn-requests' : 'turns'}/$replayId',
-        'DELETE',
-        const Duration(seconds: 4),
-        followRedirects: false,
-        onConnection: (current) => _checkReplayConnection(
-          identical(route, config) ? binding : route.memoryBinding, current,
-        ),
+      final alternate = await routing.verifyRoute(
+        OxHarnessCall(),
+        timeout,
+        backup: identical(route, config),
       );
-      await _readAll(response, const Duration(seconds: 4));
+      await stopRouteUnavailable(alternate);
     } catch (_) {
-      // 失联时桥接会在续接窗口到期后停止本轮。
-    } finally {
-      client.close(force: true);
+      // 失联的轮次按 Host 的续接窗口收尾。
     }
   }
 
@@ -2594,20 +2612,29 @@ class _TerminalReplayRouting {
     if (!identical(route, source)) await checkSaved();
   }
 
+  Future<OxHarnessConnectionConfig> verifyRoute(
+    OxHarnessCall check,
+    Duration timeout, {
+    required bool backup,
+  }) {
+    Future<OxHarnessConnectionConfig> verify() async {
+      if (backup) return (await verifyBackup(check)).config;
+      await verifyPrimary(check);
+      return source;
+    }
+
+    return verify().timeout(timeout, onTimeout: () {
+      check.cancel();
+      throw TimeoutException('核验电脑连接超时。');
+    });
+  }
+
   Future<OxHarnessConnectionConfig> verifyForReplay(OxHarnessCall call, Duration timeout) async {
     verifyOwner();
     final check = OxHarnessCall();
     final hook = call.attachCancelHook(check.cancel);
     try {
-      Future<OxHarnessConnectionConfig> verify() async {
-        if (_tryBackup) return (await verifyBackup(check)).config;
-        await verifyPrimary(check);
-        return source;
-      }
-      final route = await verify().timeout(timeout, onTimeout: () {
-        check.cancel();
-        throw TimeoutException('核验续收连接超时。');
-      });
+      final route = await verifyRoute(check, timeout, backup: _tryBackup);
       verifyOwner();
       return route;
     } finally {

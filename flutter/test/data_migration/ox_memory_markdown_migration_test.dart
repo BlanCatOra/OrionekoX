@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 const _orchard = OxMemoryRecord(
@@ -192,6 +193,46 @@ void main() {
     final third = open();
     expect(third.memoryStore.search('a', 'fresh index').single.id, 'shared');
     expect(third.memoryStore.search('a', 'workshop').single.id, 'imported');
+  });
+
+  test('工具读取的版本可在冷启动后从 Markdown 历史回读', () async {
+    final first = open()..ensureBuiltinTools();
+    first.memoryStore.upsert(_orchard);
+    first.memoryStore.upsert(_orchard.copyWith(agentId: 'b'));
+    final query = await first.toolExecutor.execute(
+      callId: 'orchard-location',
+      toolName: 'memory_search',
+      arguments: const {'query': 'trail marker'},
+      context: const (agentId: 'a', sessionId: 'session-a'),
+    );
+    expect(query.ok, isTrue, reason: query.error);
+    final receipt = jsonEncode(query.memorySources!.toJson());
+    expect(receipt, isNot(contains('trail marker')));
+    final before = first.memoryStore.readCurrentRecords('a').single;
+    first.memoryStore.saveNote(
+      before.copyWith(
+        content: 'creek footbridge',
+        sourceSession: 'session-a-revision',
+        sourceTurnId: 'revision-turn',
+      ),
+      replacing: before,
+    );
+
+    final reopened = open().memoryStore;
+    reopened.rebuildIndex('a');
+    expect(reopened.search('a', 'trail marker'), isEmpty);
+    expect(reopened.search('a', 'footbridge').single.id, _orchard.id);
+    final sources = OxMemoryToolSources.restore(jsonDecode(receipt))!;
+    expect(sources.agent, 'a');
+    final reference = sources.records.single;
+    final current = reopened.readCurrentRecords(sources.agent).single;
+    expect(current.version, 2);
+    final called = sources.versionIn(reference, current);
+    expect(called, before.currentVersion);
+    expect(
+      sources.versionIn(reference, reopened.readCurrentRecords('b').single),
+      isNull,
+    );
   });
 
   test('暂停召回通过 Markdown、索引重建和实际备份往返，旧记录默认为开启', () async {

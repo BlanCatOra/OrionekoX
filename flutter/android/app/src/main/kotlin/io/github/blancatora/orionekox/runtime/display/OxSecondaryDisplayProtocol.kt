@@ -42,6 +42,7 @@ internal object OxSecondaryDisplayError {
     const val TEXT_INPUT_FAILED = 13
     const val FOREGROUND_CHANGED = 14
     const val CANCELLED = 15
+    const val CONTENT_CHANGED = 16
 
     fun fail(code: Int, message: String): Nothing = throw OxSecondaryDisplayFailure(code, message)
 
@@ -60,6 +61,7 @@ internal object OxSecondaryDisplayError {
         TEXT_INPUT_FAILED -> "text_input_failed"
         FOREGROUND_CHANGED -> "foreground_changed"
         CANCELLED -> "cancelled"
+        CONTENT_CHANGED -> "content_changed"
         else -> "display_error"
     }
 }

@@ -36,6 +36,7 @@ void main() {
     final calls = <MethodCall>[];
     final gestures = <MethodCall>[];
     final captures = <MethodCall>[];
+    var captureBytes = pixels;
     var component = notes;
     var epoch = 16;
     var foregroundEpoch = 23;
@@ -79,7 +80,7 @@ void main() {
         case 'capture':
           expect((call.arguments as Map)['foregroundEpoch'], foregroundEpoch);
           captures.add(call);
-          return pixels;
+          return captureBytes;
         case 'tap':
           gestures.add(call);
           return null;
@@ -131,23 +132,33 @@ void main() {
     final firstFrame = await execute({'action': 'view'});
     expect(await firstFrame.image!.stillAuthorized(), isTrue);
     expect((captures.single.arguments as Map)['chatSessionId'], thread);
-    chatSessionId = 'other-thread';
-    expect(await firstFrame.image!.stillAuthorized(), isFalse);
-    chatSessionId = thread;
     expect(firstFrame.traceOutput, '副屏 记事 · 720×1280');
     final reference = firstFrame.output.split('view_id: ').last;
     final tap = {'action': 'tap', 'x': .25, 'y': .5, 'view_id': reference};
     expect((await execute(tap, conversation: 'other-thread')).ok, isFalse);
     expect(gestures, isEmpty);
+    OxPhoneDisplayTools.bind(executor);
     expect((await execute(tap)).ok, isTrue);
     expect((gestures.single.arguments as Map)['foregroundEpoch'], 23);
     expect((gestures.single.arguments as Map)['chatSessionId'], thread);
+    expect((gestures.single.arguments as Map)['viewFrame'], pixels);
+
+    captureBytes = Uint8List.fromList([...pixels.reversed]);
+    final newFrame = await execute({'action': 'view'});
+    final newReference = newFrame.output.split('view_id: ').last;
+    expect(newReference, isNot(reference));
+    expect((await execute(tap)).error, contains('先调用 view'));
+    expect((await execute({...tap, 'view_id': newReference})).ok, isTrue);
+    expect((gestures.last.arguments as Map)['viewFrame'], captureBytes);
+    chatSessionId = 'other-thread';
+    expect(await newFrame.image!.stillAuthorized(), isFalse);
+    chatSessionId = thread;
     foregroundEpoch++;
     expect(await firstFrame.image!.stillAuthorized(), isFalse);
     final stale = await execute(tap);
     expect(stale.ok, isFalse);
     expect(stale.error, contains('先调用 view'));
-    expect(gestures, hasLength(1));
+    expect(gestures, hasLength(2));
     expect((await execute(switchToBoard)).output, '副屏已切换至「画板」。');
     expect(calls.single.arguments, {
       'sessionId': screen,

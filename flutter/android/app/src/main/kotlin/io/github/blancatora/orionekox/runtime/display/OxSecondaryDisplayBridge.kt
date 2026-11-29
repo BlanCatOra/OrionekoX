@@ -666,6 +666,7 @@ internal class OxSecondaryDisplayBridge(
         val toY = if (swipe) call.coordinate("toY") else y
         val from = if (pinch) call.pinchContacts("from") else null
         val to = if (pinch) call.pinchContacts("to") else null
+        val viewFrame = if (actor != null && (touch || pinch)) call.argument<ByteArray>("viewFrame") else null
         val text = if (typing) requireSecondaryDisplayText(call.argument("text")) else null
         val key = if (keyPress) call.required("key").also { requireSecondaryDisplayKey(it) } else null
         // 使用 Android 应用进程当前的触摸设置，副屏服务运行在独立进程中。
@@ -700,6 +701,14 @@ internal class OxSecondaryDisplayBridge(
                     }
                     jpeg
                 } else {
+                    if (viewFrame != null) {
+                        val targets = when {
+                            pinch -> requireNotNull(from) + requireNotNull(to)
+                            swipe -> floatArrayOf(x, y, toX, toY)
+                            else -> floatArrayOf(x, y)
+                        }
+                        verifyGestureView(session, foregroundEpoch, viewFrame, targets, ::verify)
+                    }
                     val inputSequence = operation?.beginInput() ?: 0L
                     val inputStarted = System.nanoTime()
                     val agentId = actor?.agentId
@@ -770,6 +779,19 @@ internal class OxSecondaryDisplayBridge(
                 }
             }
         }
+    }
+
+    private fun verifyGestureView(
+        session: Session, foregroundEpoch: Long, reference: ByteArray, targets: FloatArray, verify: () -> Unit,
+    ) {
+        val foreground = refreshForeground(session)
+        if (!foreground.hasApp || foreground.epoch != foregroundEpoch) throw secondaryDisplayForegroundChanged()
+        val frame = session.capture(foregroundEpoch, waitForInputFrame = true, checkCurrent = verify)
+            ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "副屏画面还未就绪。请调用 view 重新定位。")
+        if (!secondaryDisplayViewMatches(reference, frame, targets)) {
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.CONTENT_CHANGED, "触点附近的画面已变化。请调用 view 重新定位。")
+        }
+        verify()
     }
 
     private fun observeDispatchedInput(

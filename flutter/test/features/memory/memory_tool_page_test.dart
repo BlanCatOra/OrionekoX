@@ -103,8 +103,25 @@ void main() {
     app.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
     expect((await read(args)).denied, isTrue);
     app.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
-    note('note', '修订后的文章', '');
+    final opened = app.memoryStore
+        .recordsForLink('garden', id: 'note', layer: 'L2')
+        .single;
+    final relabeled = app.memoryStore
+        .saveNote(
+          opened.copyWith(sourceSession: 'paper catalogue'),
+          replacing: opened,
+        )
+        .saved;
+    expect(relabeled.version, opened.version);
+    expect(relabeled.content, body);
     expect((await read(args)).error, contains('当前记忆版本'));
+    final newCursor = jsonDecode((await read(target)).output)['next_cursor'];
+    expect((await read({...target, 'cursor': newCursor})).ok, isTrue);
+    note('note', '修订后的文章', '');
+    expect(
+      (await read({...target, 'cursor': newCursor})).error,
+      contains('当前记忆版本'),
+    );
     expect(jsonDecode((await read(target)).output)['content'], '修订后的文章');
     expect((await read({...target, 'record_id': 'missing'})).ok, isFalse);
   });

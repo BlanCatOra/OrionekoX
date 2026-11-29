@@ -315,13 +315,12 @@ abstract final class OxBuiltinTools {
           final candidate = candidates[key];
           if (record == null ||
               candidate == null ||
-              record.content != candidate.content ||
+              record.currentVersion != candidate.currentVersion ||
               !stillEligible(record)) {
             return false;
           }
-          return (!record.requiresSourceReview &&
-                  !candidate.requiresSourceReview) ||
-              record.currentVersion == candidate.currentVersion;
+          return response.hitSources[key]?.versionWithSourceIn(record) ==
+              record.currentVersion;
         }).toList();
       }
       if (hits.isEmpty) {
@@ -329,7 +328,9 @@ abstract final class OxBuiltinTools {
       }
       return (
         image: null,
-        memorySources: OxMemoryToolSources(agentId, hits.map((hit) => (id: hit.id, layer: hit.layer))),
+        memorySources: OxMemoryToolSources.versioned(agentId, [
+          for (final hit in hits) response.hitSources[(hit.id, hit.layer)]!,
+        ]),
         text: jsonEncode([
           for (final hit in hits) {
             'id': hit.id,

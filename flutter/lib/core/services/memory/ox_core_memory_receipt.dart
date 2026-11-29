@@ -84,15 +84,29 @@ class OxCoreMemorySource {
     OxMemoryRecord record, {
     OxMemoryExcerptRange? range,
     bool semantic = false,
-  }) => OxCoreMemorySource(
+  }) => OxCoreMemorySource.captureVersion(
     record.id,
-    record.version,
-    fingerprint(record.content),
-    layer: record.layer,
+    record.layer,
+    record.currentVersion,
+    range: range,
+    semantic: semantic,
+  );
+
+  factory OxCoreMemorySource.captureVersion(
+    String id,
+    OxMemoryLayer layer,
+    OxMemoryVersion version, {
+    OxMemoryExcerptRange? range,
+    bool semantic = false,
+  }) => OxCoreMemorySource(
+    id,
+    version.number,
+    fingerprint(version.content),
+    layer: layer,
     excerpt: range != null,
     semantic: semantic,
     range: range,
-    sourceDigest: fingerprintSource(record.currentVersion),
+    sourceDigest: fingerprintSource(version),
   );
 
   final String id;
@@ -135,6 +149,13 @@ class OxCoreMemorySource {
       return null;
     }
     return candidate;
+  }
+
+  OxMemoryVersion? versionWithSourceIn(OxMemoryRecord record) {
+    final version = versionIn(record);
+    return version != null && sourceDigest == fingerprintSource(version)
+        ? version
+        : null;
   }
 
   String? sentText(OxMemoryVersion verified) {
