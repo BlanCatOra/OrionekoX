@@ -69,6 +69,8 @@ import 'package:orionekox/core/services/terminal_features/ox_terminal_history_st
 import 'package:orionekox/core/services/terminal_features/ox_container_exchange.dart';
 import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/services/credentials/ox_mcp_oauth_models.dart';
+import 'package:orionekox/core/services/credentials/ox_mcp_oauth_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
@@ -999,7 +1001,9 @@ class OxAppProviders extends ChangeNotifier {
     OxHarnessService? harnessService,
     this._providedAgentAccounts,
     this._providedDeviceUsage,
+    OxMcpOAuthService? mcpOAuth,
   }) : themeController = OxThemeController(initialTheme),
+       mcpOAuth = mcpOAuth ?? OxMcpOAuthService(),
        // ignore: prefer_initializing_formals
        _harnessService = harnessService {
     themeController.addListener(_handleThemeChanged);
@@ -1009,6 +1013,7 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   final OxThemeController themeController;
+  final OxMcpOAuthService mcpOAuth;
   late final OxThemeSkinService themeSkinService =
       OxThemeSkinService.fromStatePath(persistence?.filePath ?? '');
   final OxPersistenceService? persistence;
@@ -1672,10 +1677,17 @@ class OxAppProviders extends ChangeNotifier {
 
   late final mcpChatTools = OxMcpChatTools(toolRegistry, configs: () => mcpServers,
     onChanged: () { if (!_disposed) notifyListeners(); },
-    blockReason: (id) => OxStateSecretCodec.slotsForMcpServer(id).any(corruptedCredentialSlots.containsKey)
-        ? '此服务器的凭据无法读取，请编辑配置后重试'
-        : persistence?.hasPendingUnlock == true ? '正在读取已保存的凭据' : null);
+    blockReason: _mcpBlockReason);
   Future<void>? _unlockingCredentials;
+  final _mcpOAuthRenewals = <String, ({
+    OxMcpServerConfig config,
+    OxMcpOAuthOperation operation,
+    Future<bool> result,
+  })>{};
+  final _mcpOAuthFailures = <String, ({
+    OxMcpOAuthGrant oauth,
+    OxMcpOAuthError error,
+  })>{};
 
   Iterable<OxToolSpec> registeredForAgent(String id) =>
       toolRegistry.tools.where((t) => mcpChatTools.available(t, id));
@@ -1691,12 +1703,145 @@ class OxAppProviders extends ChangeNotifier {
   }
 
   Future<void>? prepareMcpTools(String owner) {
-    if (activeAgentById(owner)?.allowsAppToolCalls != true || !mcpChatTools.hasOwner(owner)) return null;
+    if (!_mayPrepareMcp(owner)) return null;
     final unlocking = _unlockingCredentials;
-    if (unlocking == null) return mcpChatTools.prepare(owner);
-    return unlocking.then((_) async {
-      if (!_disposed && activeAgentById(owner)?.allowsAppToolCalls == true) await mcpChatTools.prepare(owner);
+    final owned = unlocking == null
+        ? mcpChatTools.hasOwner(owner)
+        : _mcpServers.any((server) => server.enabled &&
+            server.launchGrant.isNotEmpty && server.agentIds.contains(owner));
+    if (!owned) return null;
+    if (unlocking == null && !_mcpServers.any((server) =>
+        server.usesOAuth && server.approved && server.agentIds.contains(owner))) {
+      return mcpChatTools.prepare(owner);
+    }
+    return _prepareMcpOwner(owner, unlocking);
+  }
+
+  bool _mayPrepareMcp(String owner) =>
+      !_disposed && activeAgentById(owner)?.allowsAppToolCalls == true;
+
+  Future<void> _prepareMcpOwner(String owner, Future<void>? unlocking) async {
+    if (unlocking != null) await unlocking;
+    if (!_mayPrepareMcp(owner)) return;
+    final accounts = {
+      for (final server in _mcpServers)
+        if (server.usesOAuth && server.approved && server.agentIds.contains(owner))
+          server.id,
+    };
+    await Future.wait([
+      if (mcpChatTools.prepare(owner, skip: accounts) case final loading?) loading,
+      for (final id in accounts)
+        connectMcpServer(id, retry: false, stillCurrent: () => _mayPrepareMcp(owner)),
+    ]);
+  }
+
+  OxMcpServerConfig? _mcpServer(String id) =>
+      _mcpServers.where((server) => server.id == id).firstOrNull;
+
+  OxMcpOAuthError? mcpOAuthFailure(String id) {
+    final failure = _mcpOAuthFailures[id];
+    return failure != null && identical(_mcpServer(id)?.oauth, failure.oauth)
+        ? failure.error
+        : null;
+  }
+
+  String? _mcpBlockReason(String id) {
+    if (OxStateSecretCodec.slotsForMcpServer(id).any(corruptedCredentialSlots.containsKey)) {
+      return '此服务器的凭据无法读取，请编辑配置后重试';
+    }
+    if (persistence?.hasPendingUnlock == true) return '正在读取已保存的凭据';
+    final config = _mcpServer(id);
+    if (config?.usesOAuth != true) return null;
+    if (config?.oauth == null) return '此连接需要重新授权';
+    final failure = mcpOAuthFailure(id);
+    if (failure?.reauthorize == true ||
+        config!.oauth!.expiresAt?.isAfter(DateTime.now()) == false) {
+      return failure?.message ?? '此连接的账号授权已到期';
+    }
+    return null;
+  }
+
+  /// 续期前核对本机权限。401 只重试目录协商，已经发出的工具动作仍按原回执处理。
+  Future<bool> connectMcpServer(
+    String id, {
+    bool Function()? stillCurrent,
+    bool retry = true,
+  }) async {
+    final unlocking = _unlockingCredentials;
+    if (unlocking != null) await unlocking;
+    final original = _mcpServer(id);
+    if (_disposed || original?.approved != true) return false;
+    final source = original!;
+    bool current() {
+      final target = _mcpServer(id);
+      return !_disposed && stillCurrent?.call() != false && target?.approved == true &&
+          target!.launchGrant == source.launchGrant && target.sameTarget(source) &&
+          setEquals(target.agentIds, source.agentIds);
+    }
+
+    bool needsRenewal() => mcpChatTools.catalog(id)?.process.authorizationRequired == true;
+    final force = needsRenewal();
+    if (!current() || !await _renewMcpOAuth(source, force: force) || !current()) return false;
+    final active = _mcpServer(id)!;
+    final ready = await mcpChatTools.connect(id, retry: retry);
+    if (!current()) return false;
+    if (ready || force || !identical(source.oauth, active.oauth) ||
+        active.oauth == null || !needsRenewal() || !identical(_mcpServer(id), active)) {
+      return ready;
+    }
+    if (!await _renewMcpOAuth(active, force: true) || !current()) return false;
+    return await mcpChatTools.connect(id, retry: true) && current();
+  }
+
+  Future<bool> _renewMcpOAuth(OxMcpServerConfig config, {required bool force}) {
+    final grant = config.oauth;
+    if (grant == null) return Future.value(!config.usesOAuth);
+    if (mcpOAuthFailure(config.id)?.reauthorize == true) return Future.value(false);
+    final inProgress = _mcpOAuthRenewals[config.id];
+    if (inProgress != null && identical(inProgress.config, config)) return inProgress.result;
+    if (!force && grant.expiresAt?.isAfter(DateTime.now().add(const Duration(minutes: 1))) != false) {
+      return Future.value(true);
+    }
+    inProgress?.operation.cancel();
+    final operation = OxMcpOAuthOperation(stillCurrent: () =>
+        !_disposed && identical(_mcpServer(config.id), config));
+    final result = _commitMcpRenewal(config, grant, operation, force: force).whenComplete(() {
+      if (identical(_mcpOAuthRenewals[config.id]?.operation, operation)) {
+        _mcpOAuthRenewals.remove(config.id);
+      }
     });
+    _mcpOAuthRenewals[config.id] = (config: config, operation: operation, result: result);
+    return result;
+  }
+
+  Future<bool> _commitMcpRenewal(
+    OxMcpServerConfig config,
+    OxMcpOAuthGrant grant,
+    OxMcpOAuthOperation operation, {
+    required bool force,
+  }) async {
+    try {
+      final renewed = await mcpOAuth.refresh(grant, operation: operation);
+      operation.check();
+      if (force && renewed.accessToken == grant.accessToken) {
+        throw const OxMcpOAuthError('账号授权仍不可用，请重新授权。', reauthorize: true);
+      }
+      if (await saveMcpServer(
+        config.copyWith(oauth: renewed),
+        expected: config,
+        renewOAuth: true,
+        stillCurrent: () => !operation.isCancelled,
+      )) return true;
+      throw const OxMcpOAuthError('无法保存续期凭据，请重新连接。');
+    } catch (error) {
+      if (operation.isCancelled) return false;
+      final failure = error is OxMcpOAuthError
+          ? error
+          : const OxMcpOAuthError('账号续期失败，请重试。');
+      _mcpOAuthFailures[config.id] = (oauth: grant, error: failure);
+      if (!_disposed) notifyListeners();
+      return !force && !failure.reauthorize && grant.expiresAt?.isAfter(DateTime.now()) == true;
+    }
   }
 
   /// 技能存储：已安装技能包与启用状态。
@@ -3015,6 +3160,8 @@ class OxAppProviders extends ChangeNotifier {
     } else {
       _mcpServers.add(config);
     }
+    _mcpOAuthRenewals.remove(config.id)?.operation.cancel();
+    _mcpOAuthFailures.remove(config.id);
     mcpChatTools.configurationChanged();
     persistNow(deletedSlots: deleted);
     notifyListeners();
@@ -3032,6 +3179,7 @@ class OxAppProviders extends ChangeNotifier {
     bool approveLaunch = false,
     bool createOnly = false,
     bool Function()? stillCurrent,
+    bool renewOAuth = false,
   }) {
     return _enqueueConfirmedMutation<bool>(() async {
       if (_disposed || stillCurrent?.call() == false) return false;
@@ -3039,11 +3187,22 @@ class OxAppProviders extends ChangeNotifier {
       final old = index >= 0 ? _mcpServers[index] : null;
       if ((createOnly && old != null) || (expected != null && !identical(expected, old))) return false;
       if (draft.usesHttp && !draft.hasTarget) return false;
+      if (renewOAuth &&
+          (expected == null || old == null || !old.approved || !draft.enabled ||
+              !old.sameTarget(draft) || !setEquals(old.agentIds, draft.agentIds) ||
+              !mapEquals(old.headers, draft.headers) || !mapEquals(old.env, draft.env) ||
+              draft.oauth == null || old.oauth?.sameAccount(draft.oauth!) != true ||
+              old.oauth?.sameRegistration(draft.oauth!) != true ||
+              old.oauth?.scopes.toSet().containsAll(draft.oauth!.scopes) != true)) return false;
       if (approveLaunch && (!draft.enabled || !draft.hasTarget || draft.agentIds.isEmpty ||
           draft.agentIds.any((id) => activeAgentById(id) == null))) {
         return false;
       }
-      final config = approveLaunch ? draft.copyWith(launchGrant: OxMcpServerConfig.newGrant()) : _mcpDraft(draft, old);
+      final config = renewOAuth
+          ? draft.copyWith(launchGrant: old!.launchGrant)
+          : approveLaunch
+          ? draft.copyWith(launchGrant: OxMcpServerConfig.newGrant())
+          : _mcpDraft(draft, old);
       final deleted = _deletedMcpSlots(old, config);
       List<OxMcpServerConfig> replace() => [
         for (final server in _mcpServers) server.id == draft.id ? config : server,
@@ -3052,12 +3211,15 @@ class OxAppProviders extends ChangeNotifier {
       var nextList = replace();
       bool current() => !_disposed && stillCurrent?.call() != false &&
           identical(old, _mcpServers.where((row) => row.id == draft.id).firstOrNull) &&
-          (!approveLaunch || draft.agentIds.every((id) => activeAgentById(id) != null));
+          (!approveLaunch || draft.agentIds.every((id) => activeAgentById(id) != null)) &&
+          (!renewOAuth || draft.agentIds.any((id) => activeAgentById(id) != null));
 
       void publish() {
         _mcpServers
           ..clear()
           ..addAll(nextList);
+        _mcpOAuthFailures.remove(config.id);
+        if (!renewOAuth) _mcpOAuthRenewals.remove(config.id)?.operation.cancel();
         mcpChatTools.configurationChanged();
         _lastCredentialError = persistence?.lastVaultError;
         notifyListeners();
@@ -3096,6 +3258,8 @@ class OxAppProviders extends ChangeNotifier {
     final before = _mcpServers.length;
     _mcpServers.removeWhere((s) => s.id == id);
     if (_mcpServers.length == before) return;
+    _mcpOAuthRenewals.remove(id)?.operation.cancel();
+    _mcpOAuthFailures.remove(id);
     mcpChatTools.configurationChanged();
     persistNow(deletedSlots: OxStateSecretCodec.slotsForMcpServer(id));
     notifyListeners();
@@ -3122,6 +3286,8 @@ class OxAppProviders extends ChangeNotifier {
         }
       }
       _mcpServers.removeWhere((s) => s.id == id);
+      _mcpOAuthRenewals.remove(id)?.operation.cancel();
+      _mcpOAuthFailures.remove(id);
       mcpChatTools.configurationChanged();
       _lastCredentialError = persistence?.lastVaultError;
       if (!_disposed) notifyListeners();
@@ -3135,6 +3301,8 @@ class OxAppProviders extends ChangeNotifier {
     if (index < 0) return;
     if (_mcpServers[index].enabled == enabled) return;
     _mcpServers[index] = _mcpServers[index].copyWith(enabled: enabled, launchGrant: '');
+    _mcpOAuthRenewals.remove(id)?.operation.cancel();
+    _mcpOAuthFailures.remove(id);
     mcpChatTools.configurationChanged();
     persistNow();
     notifyListeners();
@@ -3552,6 +3720,11 @@ class OxAppProviders extends ChangeNotifier {
               ? parsed.headers
               : null,
           env: cur.env.isEmpty && parsed.env.isNotEmpty ? parsed.env : null,
+          oauth: cur.usesOAuth && cur.oauth == null &&
+                  cur.connectorPreset == parsed.connectorPreset &&
+                  setEquals(cur.agentIds, parsed.agentIds)
+              ? parsed.oauth
+              : null,
         );
       }
     }
@@ -4942,6 +5115,11 @@ class OxAppProviders extends ChangeNotifier {
             corruptedCredentialSlots.containsKey(envSlot))) {
       out.add(envSlot);
     }
+    final oauthSlot = OxStateSecretCodec.mcpOAuthSlot(next.id);
+    if (!next.usesOAuth && ((old?.usesOAuth ?? false) ||
+        corruptedCredentialSlots.containsKey(oauthSlot))) {
+      out.add(oauthSlot);
+    }
     return out;
   }
 
@@ -5237,6 +5415,11 @@ class OxAppProviders extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final renewal in _mcpOAuthRenewals.values) {
+      renewal.operation.cancel();
+    }
+    _mcpOAuthRenewals.clear();
+    _mcpOAuthFailures.clear();
     mcpChatTools.dispose();
     if (identical(persistence?.onVaultErrorChanged, _handleVaultErrorChanged)) {
       persistence?.onVaultErrorChanged = null;

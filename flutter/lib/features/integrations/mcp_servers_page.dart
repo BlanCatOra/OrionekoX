@@ -78,6 +78,7 @@ class _McpServersPageState extends State<McpServersPage> {
     OxMcpServerConfig cfg,
     String agentId, {
     bool edit = false,
+    bool reauthorize = false,
   }) async {
     if (!_remoteCurrent(app, agentId)) return;
     await showOxMcpConnectionSheet(
@@ -86,6 +87,7 @@ class _McpServersPageState extends State<McpServersPage> {
       agentId: agentId,
       connection: cfg,
       edit: edit || cfg.agentIds.isEmpty,
+      reauthorize: reauthorize,
       stillCurrent: () => _remoteCurrent(app, agentId),
     );
   }
@@ -96,17 +98,22 @@ class _McpServersPageState extends State<McpServersPage> {
     Future<bool> Function() run,
   ) async {
     if (_busy.contains(cfg.id)) return;
+    final agentId = app.currentAgentId;
     setState(() => _busy.add(cfg.id));
     try {
       final saved = await run();
-      if (!saved && mounted && widget.providers == app) {
+      if (!saved &&
+          mounted &&
+          widget.providers == app &&
+          (!cfg.usesHttp || _remoteCurrent(app, agentId))) {
         final reason =
+            app.mcpOAuthFailure(cfg.id)?.message ??
             app.mcpChatTools.blockReason?.call(cfg.id) ??
             (cfg.usesHttp
                 ? '远端连接操作未完成，请检查设置后重试。'
                 : app.mcpChatTools.catalog(cfg.id)?.failure ??
-                    app.lastCredentialError ??
-                    '配置已变更，请重新打开后重试');
+                      app.lastCredentialError ??
+                      '配置已变更，请重新打开后重试');
         OxToast.show(context, reason);
       }
     } finally {
@@ -243,9 +250,14 @@ class _McpServersPageState extends State<McpServersPage> {
   Widget _content(OxAppProviders? app) {
     final t = OxThemeScope.of(context);
     final agentId = app?.currentAgentId;
-    final configs = app?.mcpServers.where((cfg) =>
-        !cfg.usesHttp || cfg.agentIds.isEmpty || cfg.agentIds.contains(agentId))
-        ?? const <OxMcpServerConfig>[];
+    final configs =
+        app?.mcpServers.where(
+          (cfg) =>
+              !cfg.usesHttp ||
+              cfg.agentIds.isEmpty ||
+              cfg.agentIds.contains(agentId),
+        ) ??
+        const <OxMcpServerConfig>[];
     return OxPageScaffold(
       title: 'MCP 服务器管理',
       children: [
@@ -293,16 +305,36 @@ class _McpServersPageState extends State<McpServersPage> {
     );
   }
 
-  Widget _remoteCard(OxAppProviders app, OxMcpServerConfig cfg, String agentId) {
+  Widget _remoteCard(
+    OxAppProviders app,
+    OxMcpServerConfig cfg,
+    String agentId,
+  ) {
     final catalog = app.mcpChatTools.catalog(cfg.id);
     final busy = _busy.contains(cfg.id);
-    final failed = app.mcpChatTools.blockReason?.call(cfg.id) ?? catalog?.failure;
-    final authorizationRequired = catalog?.process.authorizationRequired == true;
-    final ready = cfg.approved && catalog?.ready == true &&
-        failed == null && cfg.sameGrant(catalog!.config);
+    final connecting = busy || catalog?.pending != null;
+    final account = cfg.agentIds.contains(agentId) ? cfg.oauth : null;
+    final oauthFailure = app.mcpOAuthFailure(cfg.id);
+    final blockReason = app.mcpChatTools.blockReason?.call(cfg.id);
+    final failed = blockReason ?? catalog?.failure;
+    final authorizationRequired =
+        catalog?.process.authorizationRequired == true;
+    final reauthorize =
+        cfg.usesOAuth &&
+        (cfg.oauth == null ||
+            oauthFailure?.reauthorize == true ||
+            (authorizationRequired && oauthFailure == null));
+    final ready =
+        cfg.approved &&
+        catalog?.ready == true &&
+        failed == null &&
+        cfg.sameGrant(catalog!.config);
+    final detailError = cfg.enabled && !ready
+        ? oauthFailure?.message ?? blockReason
+        : null;
     final status = !cfg.enabled
         ? OxMcpConnectionCardStatus.disabled
-        : busy || catalog?.pending != null
+        : connecting
         ? OxMcpConnectionCardStatus.connecting
         : failed != null
         ? OxMcpConnectionCardStatus.failed
@@ -312,21 +344,30 @@ class _McpServersPageState extends State<McpServersPage> {
     return OxMcpConnectionCard(
       label: cfg.name,
       status: status,
+      accountLabel: account?.accountLabel ?? '',
+      workspaceLabel: account?.workspaceLabel ?? '',
       detail: [
         if (cfg.remoteUri case final uri?) uri.host,
         if (ready) '${catalog.tools.length} 项工具',
-        if (authorizationRequired) '需要更新凭据或权限',
+        if (detailError case final error?)
+          error
+        else if (authorizationRequired)
+          '服务器拒绝授权，请检查凭据和权限。',
       ].join(' · '),
-      connectLabel: authorizationRequired
+      connectLabel: reauthorize
+          ? '重新授权'
+          : authorizationRequired && !cfg.usesOAuth
           ? '更新凭据'
           : !cfg.approved
           ? '连接并授权'
           : ready
           ? '测试连接'
           : '重连',
-      onConnect: busy
+      onConnect: connecting
           ? null
-          : authorizationRequired
+          : reauthorize
+          ? () => _remoteForm(app, cfg, agentId, reauthorize: true)
+          : authorizationRequired && !cfg.usesOAuth
           ? () => _remoteForm(app, cfg, agentId, edit: true)
           : !cfg.approved
           ? () => _remoteForm(app, cfg, agentId)
@@ -335,7 +376,10 @@ class _McpServersPageState extends State<McpServersPage> {
                   !app.mcpServers.any((current) => identical(current, cfg))) {
                 return false;
               }
-              return app.mcpChatTools.connect(cfg.id, retry: true);
+              return app.connectMcpServer(
+                cfg.id,
+                stillCurrent: () => _remoteCurrent(app, agentId),
+              );
             }),
       actions: [
         if (ready)
@@ -352,17 +396,23 @@ class _McpServersPageState extends State<McpServersPage> {
             tone: OxButtonTone.secondary,
             onPressed: busy
                 ? null
-                : () => _action(app, cfg, () => app.saveMcpServer(
+                : () => _action(
+                    app,
+                    cfg,
+                    () => app.saveMcpServer(
                       cfg.copyWith(enabled: false),
                       expected: cfg,
                       stillCurrent: () => _remoteCurrent(app, agentId),
-                    )),
+                    ),
+                  ),
           ),
         OxButton(
           label: '编辑',
           size: OxButtonSize.compact,
           tone: OxButtonTone.ghost,
-          onPressed: busy ? null : () => _remoteForm(app, cfg, agentId, edit: true),
+          onPressed: busy
+              ? null
+              : () => _remoteForm(app, cfg, agentId, edit: true),
         ),
         OxButton(
           label: '删除',

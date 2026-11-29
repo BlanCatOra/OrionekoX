@@ -2,13 +2,15 @@
 
 ## 连接远端服务
 
-打开「设置 → 工具与 MCP → MCP 与技能 → MCP 服务器」，点「添加远端」。选择 GitHub、Gmail、Slack，或填入自己的 Streamable HTTP 地址。可粘贴包含 `url` 和 `headers` 的服务器 JSON。令牌可填在 `Authorization` 请求头，也可在预设入口直接填入。Ox 将请求头保存在本机凭据库。
+打开「设置 → 工具与 MCP → MCP 与技能 → MCP 服务器」，点「添加远端」。选择 GitHub、Gmail、Slack，或填入自己的 Streamable HTTP 地址。预设提供「账号授权」和「手动令牌」。自定义服务器可粘贴包含 `url` 和 `headers` 的 JSON。OAuth 凭据和请求头经本机凭据库加密保存。
 
-- **GitHub** 预设使用官方只读入口，可查看仓库、Issue 和 Pull Request。填写已获访问目标仓库权限的 PAT。 [GitHub MCP 远端配置](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
-- **Gmail** 预设使用 Google 的 `v1self` 入口。填写已启用 Gmail MCP、拥有相应邮件权限的 Google OAuth access token。 [Google Workspace MCP 设置](https://developers.google.com/workspace/guides/configure-mcp-servers)
-- **Slack** 预设连接官方 Slack MCP。填写获准访问所在工作区的 Slack 应用签发的 user access token。 [Slack MCP 授权](https://docs.slack.dev/ai/slack-mcp-server/)
+- **GitHub** 使用官方只读入口。准备启用 Device Flow 的 GitHub App 或 OAuth App，填写 Client ID，在浏览器登录并输入连接卡上的设备码。访问私有仓库时，先按应用类型配置相应仓库权限。也可使用适用的 PAT。 [GitHub 设备授权](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [GitHub MCP 远端配置](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
+- **Gmail** 使用 Google Workspace MCP，申请邮件只读权限。在 Google Cloud 启用 Gmail API 和 MCP，创建供 AI Agent 使用的 OAuth 客户端。Android 版按当前 APK 的包名和签名证书登记 Android 客户端，再通过系统 Google 账号选择窗口授权。桌面版填写 Desktop app 的 Client ID 和 Client Secret，浏览器回到本机完成授权。也可手动填写有邮件读取权限的 Google access token。 [Google Workspace MCP 设置](https://developers.google.com/workspace/guides/configure-mcp-servers) · [Android 账号授权](https://developer.android.com/identity/authorization) · [桌面 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)
+- **Slack** 使用获准访问 MCP 的内部应用或 Marketplace 应用。登记自己管理的 HTTPS 回调地址，填写 Client ID、Client Secret 和同一个回调地址。浏览器同意授权后，将返回的完整地址粘贴到连接表单。默认请求公开频道读取和搜索。也可填写已授权的 Slack user access token。 [Slack MCP 授权](https://docs.slack.dev/ai/slack-mcp-server/)
 
-连接表单显示本次授权的 Agent。服务器完成协议协商和工具发现后显示「已连接」，Gmail 还会读取一次邮件标签来验证令牌。Agent 在聊天里提出连接时，可以在卡片打开同一表单，原对话接着使用已发现的工具。每次工具调用沿用聊天确认。令牌过期时，在对应连接中更新凭据并重连。
+连接表单显示本次授权的 Agent。账号授权返回后，Ox 会核对实际账号或工作区，服务器完成协议协商和工具发现后才显示「已连接」。Gmail 还会读取一次邮件标签来验证令牌。Agent 在聊天里提出连接时，可在卡片打开同一表单，原对话接着使用已发现的工具。每次工具调用沿用聊天确认。
+
+连接需要更新凭据时，Ox 会尝试续期并核对原账号和授权范围。服务要求重新登录时，可从连接详情选择「重新授权」。更换账号时在表单内确认新的授权。移除连接会清除本机保存的凭据，撤销整个应用的授权可使用对应服务的账号设置。
 
 ## 连接本机 stdio 服务
 

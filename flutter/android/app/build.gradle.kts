@@ -267,6 +267,7 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.hjson:hjson:3.1.0")
     implementation("io.github.dokar3:quickjs-kt-android:1.0.18")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     if (sherpaEngineAar != null) debugImplementation(files(sherpaEngineAar))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.mockito:mockito-core:5.20.0")

@@ -902,6 +902,8 @@ class OxPersistenceService {
           final previous = old[s['id']];
           if (previous != null && !OxMcpServerConfig.sameStoredTarget(s, previous)) {
             deletedSlots.addAll(OxStateSecretCodec.slotsForMcpServer(s['id'].toString()));
+          } else if (previous != null && !OxMcpServerConfig.sameStoredOAuthBinding(s, previous)) {
+            deletedSlots.add(OxStateSecretCodec.mcpOAuthSlot(s['id'].toString()));
           }
         }
       }

@@ -24,6 +24,8 @@ class OxMcpConnectionCard extends StatelessWidget {
     required this.label,
     required this.status,
     this.detail = '',
+    this.accountLabel = '',
+    this.workspaceLabel = '',
     this.onConnect,
     this.onCancel,
     this.connectLabel = '连接',
@@ -33,6 +35,8 @@ class OxMcpConnectionCard extends StatelessWidget {
   final String label;
   final OxMcpConnectionCardStatus status;
   final String detail;
+  final String accountLabel;
+  final String workspaceLabel;
   final VoidCallback? onConnect;
   final VoidCallback? onCancel;
   final String connectLabel;
@@ -75,6 +79,10 @@ class OxMcpConnectionCard extends StatelessWidget {
             child: Text(status.label, style: t.typography.label),
           ),
           if (detail.isNotEmpty) Text(detail, style: t.typography.bodyMuted),
+          if (accountLabel.isNotEmpty)
+            Text('账号 · $accountLabel', style: t.typography.bodyMuted),
+          if (workspaceLabel.isNotEmpty)
+            Text('工作区 · $workspaceLabel', style: t.typography.bodyMuted),
           if (buttons.isNotEmpty) ...[
             SizedBox(height: t.spacing.sm),
             Wrap(

@@ -55,6 +55,7 @@ class MainActivity : FlutterActivity() {
     private var containerRuntime: OxContainerRuntime? = null
     private var vaultRuntime: OxVaultRuntime? = null
     private var diaryHost: OxAgentDiaryHost? = null
+    private var googleWorkspaceAuthorization: OxGoogleWorkspaceAuthorization? = null
     private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
     private var localSpeech: OxLocalSpeechBridge? = null
@@ -107,6 +108,8 @@ class MainActivity : FlutterActivity() {
         OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
         diaryHost?.close()
         diaryHost = OxAgentDiaryHost(this, flutterEngine.dartExecutor.binaryMessenger)
+        releaseGoogleWorkspaceAuthorization()
+        googleWorkspaceAuthorization = OxGoogleWorkspaceAuthorization(this, flutterEngine.dartExecutor.binaryMessenger)
         systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         releaseLocalSpeech()
@@ -376,6 +379,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         if (OxSystemAssistant.isRoleRequestResult(requestCode)) return
+        if (googleWorkspaceAuthorization?.onActivityResult(requestCode, resultCode, data) == true) return
         if (diaryHost?.onActivityResult(requestCode, resultCode) == true) return
         if (requestCode == OxLocalSpeechBridge.MODEL_PICKER_REQUEST) {
             localSpeech?.modelPickerResult(resultCode, data?.data)
@@ -418,6 +422,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        releaseGoogleWorkspaceAuthorization()
         diaryHost?.close()
         diaryHost = null
         systemAssistant.detach()
@@ -478,6 +483,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        releaseGoogleWorkspaceAuthorization()
         secondaryDisplay?.close()
         secondaryDisplay = null
         releaseVoiceAudio()
@@ -497,6 +503,11 @@ class MainActivity : FlutterActivity() {
     private fun releaseVoiceAudio() {
         voiceAudio?.close()
         voiceAudio = null
+    }
+
+    private fun releaseGoogleWorkspaceAuthorization() {
+        googleWorkspaceAuthorization?.dispose()
+        googleWorkspaceAuthorization = null
     }
 
     private fun releaseLocalSpeech() {

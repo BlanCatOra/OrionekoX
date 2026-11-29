@@ -118,6 +118,8 @@ typedef _McpConnectionResult = ({
 typedef OxChatMcpConnectionView = ({
   String name,
   String detail,
+  String accountLabel,
+  String workspaceLabel,
   OxChatMcpConnectionStatus status,
   OxPendingMcpConnection? pending,
 });
@@ -509,6 +511,8 @@ extension OxChatMcpConnections on OxChatRuntimeController {
         (final config?, true)
             when !config.approved || _mcpGrant(config) != saved._grant =>
           OxChatMcpConnectionStatus.revoked,
+        (final config?, true) when app?.mcpOAuthFailure(config.id)?.reauthorize == true =>
+          OxChatMcpConnectionStatus.expired,
         (final config?, true) when !_mcpCatalogReady(app!, config) =>
           app.mcpChatTools.catalog(config.id)?.error != null
               ? OxChatMcpConnectionStatus.failed
@@ -523,6 +527,7 @@ extension OxChatMcpConnections on OxChatRuntimeController {
     final count = config == null
         ? null
         : app?.mcpChatTools.catalog(config.id)?.tools.length;
+    final oauth = status == OxChatMcpConnectionStatus.connected ? config?.oauth : null;
     final detail = switch ((status, count)) {
       (OxChatMcpConnectionStatus.connected, final tools?) => '$tools 项工具',
       (OxChatMcpConnectionStatus.failed, _) => '未能读取可用工具目录。',
@@ -534,6 +539,8 @@ extension OxChatMcpConnections on OxChatRuntimeController {
     return (
       name: name,
       detail: detail,
+      accountLabel: oauth?.accountLabel ?? '',
+      workspaceLabel: oauth?.workspaceLabel ?? '',
       status: status,
       pending: isThisRequest ? pending : null,
     );

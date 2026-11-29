@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/credentials/ox_mcp_oauth_models.dart';
 
 import 'ox_mcp_connector_presets.dart';
 
@@ -21,10 +22,12 @@ class OxMcpServerConfig {
     this.arguments = const <String>[],
     this.headers = const <String, String>{},
     this.env = const <String, String>{},
+    this.oauth,
+    bool oauthRequired = false,
     this.enabled = true,
     this.launchGrant = '',
     this.agentIds = const {},
-  });
+  }) : _oauthRequired = oauthRequired;
 
   /// 稳定标识，用于增删改与去重。
   final String id;
@@ -49,6 +52,9 @@ class OxMcpServerConfig {
 
   /// 本地子进程环境变量凭据（持久化时经 OxVault 加密存储）。
   final Map<String, String> env;
+  final OxMcpOAuthGrant? oauth;
+  final bool _oauthRequired;
+  bool get usesOAuth => _oauthRequired || oauth != null;
 
   /// 是否启用；停用的服务器不会被启动。
   final bool enabled;
@@ -67,10 +73,20 @@ class OxMcpServerConfig {
   }
 
   bool get hasTarget {
-    if (!usesHttp) return command.trim().isNotEmpty;
+    if (!usesHttp) return !usesOAuth && command.trim().isNotEmpty;
     final uri = remoteUri;
-    return uri != null && canConnectRemote(uri, headers);
+    if (uri == null) return false;
+    if (usesOAuth && !_validOAuthTarget) return false;
+    return canConnectRemote(uri, connectionHeaders);
   }
+
+  bool get _validOAuthTarget => oauth != null && oauth!.valid &&
+      connectorPreset == oauth!.preset &&
+      !headers.keys.any((key) => key.toLowerCase() == 'authorization');
+
+  Map<String, String> get connectionHeaders => _validOAuthTarget
+      ? {...headers, 'Authorization': 'Bearer ${oauth!.accessToken}'}
+      : headers;
 
   bool get approved =>
       enabled && launchGrant.isNotEmpty && agentIds.isNotEmpty && hasTarget;
@@ -95,10 +111,23 @@ class OxMcpServerConfig {
     };
   }
 
+  static bool sameStoredOAuthBinding(Map left, Map right) {
+    Set<String> owners(Map row) => switch (row['agentIds']) {
+      final List values => values.whereType<String>().toSet(),
+      _ => const {},
+    };
+
+    return left['authMode'] == 'oauth' && right['authMode'] == 'oauth' &&
+        left['presetId'] == right['presetId'] && sameStoredTarget(left, right) &&
+        setEquals(owners(left), owners(right));
+  }
+
   bool sameProgram(OxMcpServerConfig other) =>
       sameTarget(other) &&
       mapEquals(env, other.env) &&
-      mapEquals(headers, other.headers);
+      mapEquals(headers, other.headers) &&
+      usesOAuth == other.usesOAuth &&
+      (oauth?.sameCredential(other.oauth) ?? other.oauth == null);
   bool sameGrant(OxMcpServerConfig other) =>
       launchGrant == other.launchGrant &&
       enabled == other.enabled &&
@@ -192,6 +221,8 @@ class OxMcpServerConfig {
     List<String>? arguments,
     Map<String, String>? headers,
     Map<String, String>? env,
+    OxMcpOAuthGrant? oauth,
+    bool clearOAuth = false,
     bool? enabled,
     String? launchGrant,
     Set<String>? agentIds,
@@ -207,6 +238,8 @@ class OxMcpServerConfig {
       arguments: arguments ?? this.arguments,
       headers: headers ?? this.headers,
       env: env ?? this.env,
+      oauth: clearOAuth ? null : oauth ?? this.oauth,
+      oauthRequired: !clearOAuth && usesOAuth,
       enabled: enabled ?? this.enabled,
       launchGrant: launchGrant ?? this.launchGrant,
       agentIds: agentIds ?? this.agentIds,
@@ -227,6 +260,8 @@ class OxMcpServerConfig {
     },
     if (headers.isNotEmpty) 'headers': headers,
     if (env.isNotEmpty) 'env': env,
+    if (usesOAuth) 'authMode': 'oauth',
+    if (oauth case final grant?) 'oauth': grant.toSecretMap(),
     'enabled': enabled,
     if (launchGrant.isNotEmpty) 'launchGrant': launchGrant,
     if (agentIds.isNotEmpty) 'agentIds': agentIds.toList(),
@@ -252,6 +287,10 @@ class OxMcpServerConfig {
           : const <String>[],
       headers: OxStateSecretCodec.decodeSecretMap(json['headers']),
       env: OxStateSecretCodec.decodeSecretMap(json['env']),
+      oauth: OxMcpOAuthGrant.fromSecretMap(
+        OxStateSecretCodec.decodeSecretMap(json['oauth']),
+      ),
+      oauthRequired: json['authMode'] == 'oauth' || json.containsKey('oauth'),
       launchGrant: rawTransport == null || transport != null
           ? _str(json, 'launchGrant')
           : '',

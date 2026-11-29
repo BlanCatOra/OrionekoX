@@ -1,20 +1,26 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/credentials/ox_mcp_oauth_models.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connector_presets.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'mcp_oauth_panel.dart';
 
 OxMcpServerConfig? _findServer(OxAppProviders app, String id) =>
     app.mcpServers.where((server) => server.id == id).firstOrNull;
 
 bool _readyFor(OxAppProviders app, OxMcpServerConfig cfg, String agentId) {
   final catalog = app.mcpChatTools.catalog(cfg.id);
+  final expiry = cfg.oauth?.expiresAt;
   return cfg.approved &&
       cfg.agentIds.contains(agentId) &&
+      (expiry == null || expiry.isAfter(DateTime.now())) &&
       catalog != null &&
       catalog.ready &&
       cfg.sameGrant(catalog.config) &&
@@ -29,6 +35,7 @@ Future<OxMcpServerConfig?> showOxMcpConnectionSheet(
   OxMcpConnectorPreset? preset,
   OxMcpServerConfig? connection,
   bool edit = false,
+  bool reauthorize = false,
   bool Function()? stillCurrent,
 }) async {
   final agent = app.activeAgentById(agentId);
@@ -51,7 +58,10 @@ Future<OxMcpServerConfig?> showOxMcpConnectionSheet(
     );
     if (matches.length == 1) current = matches.single;
   }
-  if (!edit && current != null && _readyFor(app, current, agentId)) {
+  if (!edit &&
+      !reauthorize &&
+      current != null &&
+      _readyFor(app, current, agentId)) {
     return current;
   }
   final choice = preset ?? current?.connectorPreset;
@@ -69,6 +79,7 @@ Future<OxMcpServerConfig?> showOxMcpConnectionSheet(
       agent: agent,
       preset: choice,
       initial: current,
+      reauthorize: reauthorize,
       stillCurrent: () => context.mounted && stillCurrent?.call() != false,
     ),
   );
@@ -80,6 +91,7 @@ class _ConnectionForm extends StatefulWidget {
     required this.agent,
     required this.preset,
     required this.initial,
+    required this.reauthorize,
     required this.stillCurrent,
   });
 
@@ -87,6 +99,7 @@ class _ConnectionForm extends StatefulWidget {
   final OxAgentSummary agent;
   final OxMcpConnectorPreset? preset;
   final OxMcpServerConfig? initial;
+  final bool reauthorize;
   final bool Function() stillCurrent;
 
   @override
@@ -100,6 +113,13 @@ class _ConnectionFormState extends State<_ConnectionForm> {
   late final _endpoint = TextEditingController(text: widget.initial?.endpoint);
   final _credential = TextEditingController();
   late OxMcpServerConfig? _current = widget.initial;
+  late bool _accountMode =
+      widget.preset != null &&
+      (widget.reauthorize ||
+          widget.initial == null ||
+          widget.initial!.usesOAuth);
+  ModalRoute<dynamic>? _route;
+  bool _authorizing = false;
   bool _busy = false;
   String? _error;
 
@@ -107,9 +127,15 @@ class _ConnectionFormState extends State<_ConnectionForm> {
 
   bool _canContinue() =>
       mounted &&
-      ModalRoute.isCurrentOf(context) != false &&
+      _route?.isCurrent != false &&
       widget.stillCurrent() &&
       widget.app.activeAgentById(widget.agent.id) != null;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
 
   @override
   void dispose() {
@@ -229,11 +255,13 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     }
   }
 
-  Map<String, String> _headers(Uri uri) {
+  Map<String, String> _savedHeaders(Uri uri) {
     final old = _current;
-    final previous = old?.remoteUri == uri
-        ? old!.headers
-        : const <String, String>{};
+    return old?.remoteUri == uri ? old!.headers : const {};
+  }
+
+  Map<String, String> _headers(Uri uri) {
+    final previous = _savedHeaders(uri);
     final input = _credential.text.trim();
     if (widget.preset == null) {
       return input.isEmpty ? previous : _parseHeaders(_parseObject(input));
@@ -259,7 +287,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     };
   }
 
-  OxMcpServerConfig _remoteDraft() {
+  OxMcpServerConfig _remoteDraft(OxMcpOAuthGrant? authorization) {
     final old = _current;
     final preset = widget.preset;
     final endpoint = preset?.endpoint ?? _endpoint.text.trim();
@@ -267,7 +295,21 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     if (uri == null) {
       throw const FormatException('请填写有效的 HTTP 或 HTTPS 地址。');
     }
-    final headers = _headers(uri);
+    final credentialUnchanged = _credential.text.trim().isEmpty;
+    final oauth = authorization ?? (credentialUnchanged ? old?.oauth : null);
+    if (oauth == null && old?.usesOAuth == true && credentialUnchanged) {
+      throw const FormatException('请重新授权或填写访问令牌。');
+    }
+    if (oauth != null && (oauth.preset != preset || !oauth.valid)) {
+      throw const FormatException('请选择与服务器匹配的账号授权。');
+    }
+    final headers = oauth == null
+        ? _headers(uri)
+        : {
+            for (final header in _savedHeaders(uri).entries)
+              if (header.key.toLowerCase() != 'authorization')
+                header.key: header.value,
+          };
     final name = _name.text.trim();
     final draft = OxMcpServerConfig(
       id: old?.id ?? 'mcp-${OxMcpServerConfig.newGrant()}',
@@ -278,6 +320,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
       endpoint: endpoint,
       presetId: preset?.name ?? '',
       headers: headers,
+      oauth: oauth,
       agentIds: {widget.agent.id, ...?old?.agentIds},
     );
     if (!OxMcpServerConfig.validRemoteHeaders(headers)) {
@@ -289,9 +332,27 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     return draft;
   }
 
-  Future<void> _connect() async {
+  bool _matchesConnection(OxMcpServerConfig current, OxMcpServerConfig stored) {
+    final oauth = stored.oauth;
+    if (oauth == null) return current.sameGrant(stored);
+    final renewed = current.oauth;
+    return renewed != null &&
+        current.approved &&
+        current.launchGrant == stored.launchGrant &&
+        setEquals(current.agentIds, stored.agentIds) &&
+        current.sameTarget(stored) &&
+        current.connectorPreset == stored.connectorPreset &&
+        oauth.sameAccount(renewed) &&
+        oauth.sameRegistration(renewed);
+  }
+
+  Future<void> _connect({
+    OxMcpOAuthGrant? oauth,
+    bool Function()? authorizationCurrent,
+  }) async {
     if (_busy) return;
-    if (!_canContinue()) {
+    bool current() => _canContinue() && authorizationCurrent?.call() != false;
+    if (!current()) {
       setState(() => _error = '当前连接请求已失效，请重新打开。');
       return;
     }
@@ -299,7 +360,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
     final old = _current;
     final OxMcpServerConfig draft;
     try {
-      draft = _isLocal ? old! : _remoteDraft();
+      draft = _isLocal ? old! : _remoteDraft(oauth);
     } on FormatException catch (error) {
       setState(() => _error = error.message);
       return;
@@ -311,41 +372,56 @@ class _ConnectionFormState extends State<_ConnectionForm> {
       _error = null;
     });
     try {
-      final saved =
+      final reuse =
           _isLocal ||
+          (old != null &&
+              old.approved &&
+              old.oauth != null &&
+              old.name == draft.name &&
+              old.sameProgram(draft) &&
+              setEquals(old.agentIds, draft.agentIds));
+      final saved =
+          reuse ||
           await app.saveMcpServer(
             draft,
             expected: old,
             approveLaunch: true,
             createOnly: old == null,
-            stillCurrent: _canContinue,
+            stillCurrent: current,
           );
       if (!mounted) return;
       final stored = saved ? _findServer(app, draft.id) : null;
       if (stored == null ||
           !stored.approved ||
           !stored.agentIds.contains(widget.agent.id) ||
-          !(_isLocal ? stored.sameGrant(draft) : stored.sameProgram(draft))) {
+          !setEquals(stored.agentIds, draft.agentIds) ||
+          !(reuse ? stored.sameGrant(old!) : stored.sameProgram(draft))) {
         _error = _isLocal ? '本机服务器的授权已更改，请重新打开。' : '无法保存连接，请检查凭据库和 Agent 授权。';
         return;
       }
       _current = stored;
-      if (!_canContinue()) {
+      if (!current()) {
         _error = '当前连接请求已失效，请重新打开。';
         return;
       }
-      final connected = await app.mcpChatTools.connect(stored.id, retry: true);
+      final connected = await app.connectMcpServer(
+        stored.id,
+        stillCurrent: current,
+      );
       if (!mounted) return;
-      final current = _findServer(app, stored.id);
-      if (!_canContinue()) {
+      final latest = _findServer(app, stored.id);
+      final sameConnection =
+          latest != null && _matchesConnection(latest, stored);
+      if (sameConnection) _current = latest;
+      if (!current()) {
         _error = '当前连接请求已失效，请重新打开。';
-      } else if (connected &&
-          current != null &&
-          current.sameGrant(stored) &&
-          _readyFor(app, current, widget.agent.id)) {
-        Navigator.of(context).pop(current);
+      } else if (!sameConnection) {
+        _error = '服务器授权已更改，请重新打开。';
+      } else if (connected && _readyFor(app, latest, widget.agent.id)) {
+        Navigator.of(context).pop(latest);
       } else {
         _error =
+            app.mcpOAuthFailure(stored.id)?.message ??
             app.mcpChatTools.blockReason?.call(stored.id) ??
             (app.mcpChatTools
                         .catalog(stored.id)
@@ -382,7 +458,17 @@ class _ConnectionFormState extends State<_ConnectionForm> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final preset = widget.preset;
-    final savedCredential = _current?.headers.isNotEmpty == true;
+    final savedCredential =
+        _current?.headers.keys.any(
+          (name) => preset == null || name.toLowerCase() == 'authorization',
+        ) ==
+        true;
+    final savedAccount = _current?.oauth;
+    final reauthorize =
+        widget.reauthorize ||
+        (_current != null &&
+            widget.app.mcpOAuthFailure(_current!.id)?.reauthorize == true);
+    final locked = _busy || _authorizing;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -402,7 +488,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
           ),
         ] else ...[
           if (preset == null || widget.initial != null)
-            OxTextField(label: '名称', controller: _name, enabled: !_busy),
+            OxTextField(label: '名称', controller: _name, enabled: !locked),
           if (preset == null) ...[
             OxTextField(
               label: '服务器地址',
@@ -417,24 +503,62 @@ class _ConnectionFormState extends State<_ConnectionForm> {
               label: '官方配置指引',
               tone: OxButtonTone.ghost,
               size: OxButtonSize.compact,
-              onPressed: _busy ? null : () => _guide(preset),
+              onPressed: locked ? null : () => _guide(preset),
             ),
+            IgnorePointer(
+              ignoring: locked,
+              child: OxSegmentedControl<bool>(
+                items: const [
+                  OxSegmentItem(value: true, label: '账号授权'),
+                  OxSegmentItem(value: false, label: '手动令牌'),
+                ],
+                selectedValue: _accountMode,
+                onChanged: (accountMode) {
+                  if (_busy || _authorizing) return;
+                  setState(() {
+                    _accountMode = accountMode;
+                    _error = null;
+                  });
+                },
+              ),
+            ),
+            SizedBox(height: t.spacing.sm),
           ],
-          OxTextField(
-            label: preset == null ? '请求头（JSON，可选）' : '访问令牌',
-            controller: _credential,
-            obscureText: true,
-            showPasswordToggle: false,
-            mono: true,
-            enabled: !_busy,
-            helperText: savedCredential
-                ? preset == null
-                      ? '原地址留空保留凭据，输入 {} 清除。'
-                      : '留空保留已保存的令牌。'
-                : preset == null
-                ? '请求头保存在凭据库。'
-                : '填写按官方指引取得的令牌，保存到凭据库。',
-          ),
+          if (preset != null && _accountMode)
+            OxMcpOAuthPanel(
+              app: widget.app,
+              preset: preset,
+              grant: savedAccount,
+              stillCurrent: _canContinue,
+              reauthorize: reauthorize,
+              disabled: _busy,
+              onConnect: (grant, authorizationCurrent) => _connect(
+                oauth: grant,
+                authorizationCurrent: authorizationCurrent,
+              ),
+              onBusyChanged: (busy) => setState(() {
+                _authorizing = busy;
+                if (busy) _error = null;
+              }),
+            )
+          else
+            OxTextField(
+              label: preset == null ? '请求头（JSON，可选）' : '访问令牌',
+              controller: _credential,
+              obscureText: true,
+              showPasswordToggle: false,
+              mono: true,
+              enabled: !_busy,
+              helperText: savedAccount != null
+                  ? '留空保留账号授权，填写令牌可切换凭据。'
+                  : savedCredential
+                  ? preset == null
+                        ? '原地址留空保留凭据，输入 {} 清除。'
+                        : '留空保留已保存的令牌。'
+                  : preset == null
+                  ? '请求头保存在凭据库。'
+                  : '填写按官方指引取得的令牌。',
+            ),
           if (preset == null)
             OxButton(
               label: '导入 JSON',
@@ -453,17 +577,18 @@ class _ConnectionFormState extends State<_ConnectionForm> {
           spacing: t.spacing.sm,
           runSpacing: t.spacing.xs,
           children: [
+            if (!_accountMode)
+              OxButton(
+                label: _busy
+                    ? '正在连接'
+                    : _isLocal
+                    ? '连接服务器'
+                    : '连接并授权',
+                onPressed: _busy ? null : _connect,
+                busy: _busy,
+              ),
             OxButton(
-              label: _busy
-                  ? '正在连接'
-                  : _isLocal
-                  ? '连接服务器'
-                  : '连接并授权',
-              onPressed: _busy ? null : _connect,
-              busy: _busy,
-            ),
-            OxButton(
-              label: _busy ? '关闭' : '取消',
+              label: locked ? '关闭' : '取消',
               tone: OxButtonTone.ghost,
               onPressed: () => Navigator.of(context).pop(),
             ),

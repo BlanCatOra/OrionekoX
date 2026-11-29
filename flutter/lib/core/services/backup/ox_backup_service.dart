@@ -951,9 +951,15 @@ class OxBackupService {
         }
       }
     }
-    if (collection == 'mcpServers' &&
-        !OxMcpServerConfig.sameStoredTarget(incoming, existing)) {
-      return merged..remove('headers')..remove('env');
+    if (collection == 'mcpServers') {
+      if (!OxMcpServerConfig.sameStoredTarget(incoming, existing)) {
+        return merged..remove('headers')..remove('env')..remove('oauth');
+      }
+      if (!OxMcpServerConfig.sameStoredOAuthBinding(incoming, existing)) {
+        merged.remove('oauth');
+      } else if (existing['oauth'] case final current?) {
+        merged['oauth'] = current;
+      }
     }
     final secretKeys = switch (collection) {
       'providers' => const <String>['apiKey', 'customHeaders'],

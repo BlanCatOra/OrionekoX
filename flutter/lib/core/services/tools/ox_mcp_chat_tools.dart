@@ -126,11 +126,12 @@ class OxMcpChatTools {
         (_config(spec.server)?.sameGrant(session.config) ?? false);
   }
 
-  Future<void>? prepare(String owner) {
+  Future<void>? prepare(String owner, {Set<String> skip = const {}}) {
     final pending = <Future<bool>>[];
     for (final config in configs()) {
       if (!config.approved ||
           !config.agentIds.contains(owner) ||
+          skip.contains(config.id) ||
           blockReason?.call(config.id) != null) {
         continue;
       }
@@ -169,7 +170,7 @@ class OxMcpChatTools {
       final process = config.usesHttp
           ? OxMcpProcessService.remote(
               endpoint: config.remoteUri!,
-              headers: config.headers,
+              headers: config.connectionHeaders,
               onChanged: connectionChanged,
             )
           : OxMcpProcessService(

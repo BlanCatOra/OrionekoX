@@ -2873,6 +2873,8 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       label: connection.name,
       status: status,
       detail: connection.detail,
+      accountLabel: connection.accountLabel,
+      workspaceLabel: connection.workspaceLabel,
       onConnect: !canAct || status != OxMcpConnectionCardStatus.waiting ? null : () {
         if (!mounted || !widget.chatVisible || ModalRoute.of(context)?.isCurrent == false) return;
         unawaited(_runtime.connectMcpFromChat(

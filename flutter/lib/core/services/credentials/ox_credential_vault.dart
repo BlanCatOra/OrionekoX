@@ -331,6 +331,10 @@ class OxStateSecretCodec {
   static String agentLegacyApiKeySlot(String id) => 'agent:$id:apiKey';
   static String mcpHeadersSlot(String id) => 'mcp:$id:headers';
   static String mcpEnvSlot(String id) => 'mcp:$id:env';
+  static String mcpOAuthSlot(String id) => 'mcp:$id:oauth';
+  static const _mcpSecretFields = ['headers', 'env', 'oauth'];
+
+  static String _mcpSlot(String id, String field) => 'mcp:$id:$field';
 
   static Set<String> slotsForProvider(String id) => <String>{
     providerApiKeySlot(id),
@@ -347,6 +351,7 @@ class OxStateSecretCodec {
   static Set<String> slotsForMcpServer(String id) => <String>{
     mcpHeadersSlot(id),
     mcpEnvSlot(id),
+    mcpOAuthSlot(id),
   };
 
   /// 深拷贝 JSON 状态对象，隔离读写两侧的可变集合引用。
@@ -434,11 +439,10 @@ class OxStateSecretCodec {
         final item = mcpServers[i];
         if (item is! Map) continue;
         final id = _entityId(item, i);
-        if (item.containsKey('headers')) {
-          out[mcpHeadersSlot(id)] = _encodeMapOrRawSecret(item['headers']);
-        }
-        if (item.containsKey('env')) {
-          out[mcpEnvSlot(id)] = _encodeMapOrRawSecret(item['env']);
+        for (final field in _mcpSecretFields) {
+          if (item.containsKey(field)) {
+            out[_mcpSlot(id, field)] = _encodeMapOrRawSecret(item[field]);
+          }
         }
       }
     }
@@ -541,9 +545,9 @@ class OxStateSecretCodec {
         final item = mcpServers[i];
         if (item is! Map<String, dynamic>) continue;
         final id = _entityId(item, i);
-        for (final field in const <String>['headers', 'env']) {
+        for (final field in _mcpSecretFields) {
           if (!item.containsKey(field)) continue;
-          final slot = field == 'headers' ? mcpHeadersSlot(id) : mcpEnvSlot(id);
+          final slot = _mcpSlot(id, field);
           final encoded = _encodeMapOrRawSecret(item[field]);
           final resolved = _checkedDiskSecret(
             slot,
@@ -655,9 +659,9 @@ class OxStateSecretCodec {
         final item = mcpServers[i];
         if (item is! Map<String, dynamic>) continue;
         final id = _entityId(item, i);
-        for (final field in const <String>['headers', 'env']) {
+        for (final field in _mcpSecretFields) {
           if (!item.containsKey(field)) continue;
-          final slot = field == 'headers' ? mcpHeadersSlot(id) : mcpEnvSlot(id);
+          final slot = _mcpSlot(id, field);
           final raw = _encodeMapOrRawSecret(item[field]);
           final resolved = resolveMemoryValue(slot, raw);
           final decodedMap = decodeSecretMap(resolved);
