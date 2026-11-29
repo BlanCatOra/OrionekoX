@@ -6,6 +6,7 @@ import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/phone_display/ox_phone_display_service.dart';
 import 'package:orionekox/core/services/settings/ox_wireless_pairing.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/core/widgets/ox_badge.dart';
@@ -261,6 +262,12 @@ class OxToolPresentation {
       case 'agent_diary_append':
         return const OxToolPresentation(
           title: '写入日记',
+          icon: Icons.menu_book_outlined,
+          category: '日记本',
+        );
+      case OxAgentDiaryTool.readName:
+        return const OxToolPresentation(
+          title: '查阅共享日记',
           icon: Icons.menu_book_outlined,
           category: '日记本',
         );

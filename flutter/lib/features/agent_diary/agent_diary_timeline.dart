@@ -1,5 +1,16 @@
 part of 'agent_diary_page.dart';
 
+typedef _DiarySharingActions = ({
+  List<OxDiaryConversationChoice> Function() choices,
+  Set<OxAgentDiaryShareScope> Function(String id) sharedScopes,
+  Future<String?> Function(
+    String id,
+    OxAgentDiaryShareScope scope, {
+    OxDiaryConversationChoice? shareWith,
+  })
+  update,
+});
+
 class _DiaryCover extends StatelessWidget {
   const _DiaryCover({
     required this.title,
@@ -53,6 +64,7 @@ SliverChildBuilderDelegate _diaryTimeline({
   required bool busy,
   required String? error,
   required Future<void> Function(String id) onRemove,
+  required _DiarySharingActions? shareActions,
   required VoidCallback onLoadMore,
 }) {
   final count = entries.length > limit ? limit : entries.length;
@@ -97,6 +109,7 @@ SliverChildBuilderDelegate _diaryTimeline({
             ),
         busy: busy,
         onRemove: onRemove,
+        shareActions: shareActions,
       );
     },
     childCount: start + count + (hasMore ? 1 : 0),
@@ -117,6 +130,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
     required this.initiallyExpanded,
     required this.busy,
     required this.onRemove,
+    required this.shareActions,
   });
 
   final OxAgentDiaryEntry entry;
@@ -125,6 +139,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
   final bool initiallyExpanded;
   final bool busy;
   final Future<void> Function(String id) onRemove;
+  final _DiarySharingActions? shareActions;
 
   @override
   State<_DiaryTimelineEntry> createState() => _DiaryTimelineEntryState();
@@ -133,6 +148,7 @@ class _DiaryTimelineEntry extends StatefulWidget {
 class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
   late bool _expanded = widget.initiallyExpanded;
   bool _confirming = false;
+  bool _sharing = false;
 
   @override
   Widget build(BuildContext context) {
@@ -179,6 +195,7 @@ class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
                     onTap: () => setState(() {
                       _expanded = !_expanded;
                       _confirming = false;
+                      _sharing = false;
                     }),
                     child: Padding(
                       padding: EdgeInsets.symmetric(
@@ -231,6 +248,7 @@ class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final motion = OxMotionScope.of(context);
+    final shareActions = widget.shareActions;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: motion.isReduced ? Duration.zero : motion.microDuration,
@@ -275,21 +293,195 @@ class _DiaryTimelineEntryState extends State<_DiaryTimelineEntry> {
                   ),
                 ],
               ),
-            ] else
-              Align(
-                alignment: Alignment.centerRight,
-                child: OxIconButton(
-                  icon: Icons.delete_outline_rounded,
-                  semanticLabel: '删除日记',
-                  tooltip: '删除日记',
-                  onPressed: widget.busy
-                      ? null
-                      : () => setState(() => _confirming = true),
-                ),
+            ] else if (_sharing && shareActions != null)
+              _DiarySharePanel(
+                entryId: widget.entry.id,
+                actions: shareActions,
+                busy: widget.busy,
+                onClose: () => setState(() => _sharing = false),
+              )
+            else
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: sp.xs,
+                children: [
+                  if (shareActions != null)
+                    OxButton(
+                      label: '聊聊这篇',
+                      tone: OxButtonTone.secondary,
+                      size: OxButtonSize.compact,
+                      onPressed: widget.busy
+                          ? null
+                          : () => setState(() => _sharing = true),
+                    ),
+                  OxIconButton(
+                    icon: Icons.delete_outline_rounded,
+                    semanticLabel: '删除日记',
+                    tooltip: '删除日记',
+                    onPressed: widget.busy
+                        ? null
+                        : () => setState(() => _confirming = true),
+                  ),
+                ],
               ),
           ],
         ),
       ),
     );
   }
+}
+
+class _DiarySharePanel extends StatefulWidget {
+  const _DiarySharePanel({
+    required this.entryId,
+    required this.actions,
+    required this.busy,
+    required this.onClose,
+  });
+
+  final String entryId;
+  final _DiarySharingActions actions;
+  final bool busy;
+  final VoidCallback onClose;
+
+  @override
+  State<_DiarySharePanel> createState() => _DiarySharePanelState();
+}
+
+class _DiarySharePanelState extends State<_DiarySharePanel> {
+  OxDiaryConversationChoice? _target;
+  String? _message;
+  bool _submitting = false;
+
+  bool get _busy => widget.busy || _submitting;
+
+  Future<void> _update(
+    OxAgentDiaryShareScope scope, {
+    OxDiaryConversationChoice? shareWith,
+  }) async {
+    if (_busy) return;
+    setState(() {
+      _submitting = true;
+      _message = null;
+    });
+    final error = await widget.actions.update(
+      widget.entryId,
+      scope,
+      shareWith: shareWith,
+    );
+    if (!mounted) return;
+    setState(() {
+      _submitting = false;
+      _target = null;
+      _message = error ?? (shareWith == null ? '已撤回分享。' : '已分享至所选对话。');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
+    if (_target case final target?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('分享这篇日记？', style: t.typography.label),
+          SizedBox(height: sp.xs),
+          Text(target.title, style: t.typography.body),
+          Text(
+            '此对话中的 Agent 可通过 ${target.providerLabel} 读取这篇日记，直到你撤回。',
+            style: t.typography.bodyMuted,
+          ),
+          SizedBox(height: sp.xs),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: sp.xs,
+            children: [
+              OxButton(
+                label: '返回',
+                tone: OxButtonTone.secondary,
+                onPressed: _busy ? null : () => setState(() => _target = null),
+              ),
+              OxButton(
+                label: '确认分享',
+                busy: _submitting,
+                onPressed: _busy
+                    ? null
+                    : () => _update(target.scope, shareWith: target),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+    final choices = widget.actions.choices();
+    final availableScopes = {for (final choice in choices) choice.scope};
+    Set<OxAgentDiaryShareScope> shared = const {};
+    String? message = _message;
+    try {
+      shared = widget.actions.sharedScopes(widget.entryId);
+    } on OxAgentDiaryException catch (error) {
+      message = error.message;
+    }
+    final unavailable = shared.difference(availableScopes);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('分享至对话', style: t.typography.label)),
+            OxIconButton(
+              icon: Icons.close_rounded,
+              semanticLabel: '关闭分享选项',
+              tooltip: '关闭分享选项',
+              onPressed: _busy ? null : widget.onClose,
+            ),
+          ],
+        ),
+        if (message != null)
+          Semantics(
+            liveRegion: true,
+            child: Text(message, style: t.typography.bodyMuted),
+          ),
+        if (choices.isNotEmpty) ...[
+          Text('选择对话', style: t.typography.label),
+          ...choices.map((choice) {
+            final isShared = shared.contains(choice.scope);
+            return OxListTile(
+              key: ValueKey(choice.scope),
+              title: choice.title,
+              subtitle: isShared
+                  ? '${choice.providerLabel} · 已分享'
+                  : choice.providerLabel,
+              horizontalPadding: 0,
+              showChevron: !isShared,
+              trailing: isShared
+                  ? _revokeButton(choice.scope, choice.title)
+                  : null,
+              onTap: _busy ? null : () => setState(() => _target = choice),
+            );
+          }),
+        ] else
+          Text('暂无可分享的对话。', style: t.typography.bodyMuted),
+        for (final scope in unavailable)
+          Row(
+            key: ValueKey(scope),
+            children: [
+              Expanded(child: Text('原分享目标已不可用', style: t.typography.body)),
+              SizedBox(width: sp.xs),
+              _revokeButton(scope, '原分享目标'),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _revokeButton(OxAgentDiaryShareScope scope, String title) => OxButton(
+    label: '撤回',
+    semanticLabel: '撤回「$title」的日记分享',
+    tone: OxButtonTone.secondary,
+    size: OxButtonSize.compact,
+    onPressed: _busy ? null : () => _update(scope),
+  );
 }

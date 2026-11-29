@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
+import '../diary/ox_agent_diary_store.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
@@ -22,6 +23,11 @@ import 'ox_workspace_publish.dart';
 /// 发起工具调用的会话归属，由应用提供。
 typedef OxToolContext = ({String agentId, String sessionId});
 
+typedef OxSharedDiaryToolAccess = ({
+  OxAgentDiaryShareScope scope,
+  void Function(List<OxAgentDiarySharedEntry>) record,
+});
+
 /// API 对话提供的消息校验值、服务商调用标识和此前写入回执。
 class OxChatToolInvocation {
   const OxChatToolInvocation({
@@ -33,6 +39,7 @@ class OxChatToolInvocation {
     required this.previousWrites,
     required this.workflow,
     this.onDeviceUsageRead,
+    this.sharedDiary,
   });
 
   final String turnId;
@@ -43,6 +50,7 @@ class OxChatToolInvocation {
   final Iterable<OxMemoryToolSources> previousWrites;
   final bool workflow;
   final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
+  final OxSharedDiaryToolAccess? sharedDiary;
 }
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
@@ -396,6 +404,10 @@ class OxToolExecutor {
             spec.source == OxToolSource.builtin && toolName == OxAgentDiaryTool.name
             ? (jsonDecode(out.text) as Map)['status']
             : null;
+        final diaryRead = spec.source == OxToolSource.builtin &&
+            toolName == OxAgentDiaryTool.readName
+            ? (jsonDecode(out.text) as Map)['status']
+            : null;
         final accountSummary =
             spec.source == OxToolSource.builtin && toolName == OxAgentAccountsTool.name
             ? OxAgentAccountsTool.traceSummary(out.text)
@@ -418,6 +430,8 @@ class OxToolExecutor {
           userQuestionOutcome: userQuestionOutcome,
           traceOutput: usageRead ? OxDeviceUsageTool.traceSummary
               : activityRead ? OxAgentActivityTool.traceSummary
+              : diaryRead == 'read' || diaryRead == 'listed' ? OxAgentDiaryTool.readSummary
+              : diaryRead == 'empty' ? '暂无可以读取的共享日记'
               : reminderStatus == 'scheduled' ? '已预约提醒'
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : accountSummary ?? switch (diaryStatus) {

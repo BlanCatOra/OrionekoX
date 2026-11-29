@@ -30,6 +30,28 @@ class OxAgentDiaryEntry {
   final int createdAtMs;
 }
 
+/// 日记分享对应的 Agent、会话与接收方指纹。
+typedef OxAgentDiaryShareScope = ({
+  String agentId,
+  String sessionId,
+  String recipient,
+});
+
+@immutable
+final class OxAgentDiarySharedEntry {
+  const OxAgentDiarySharedEntry._({
+    required this.scope,
+    required this.entry,
+    required this._grantId,
+    required this._ciphertext,
+  });
+
+  final OxAgentDiaryShareScope scope;
+  final OxAgentDiaryEntry entry;
+  final int _grantId;
+  final String _ciphertext;
+}
+
 class OxAgentDiaryReceipt {
   const OxAgentDiaryReceipt({
     required this.id,
@@ -63,7 +85,7 @@ class OxAgentDiaryDayPreview {
 
 typedef _Protection = ({bool enabled, int revision});
 
-/// 一次日记预览的读取与删除权限。关闭页面时调用 [close]。
+/// 一次日记预览的读取、删除与分享管理权限。关闭页面时调用 [close]。
 class OxAgentDiaryAccess {
   OxAgentDiaryAccess._(this._store, this._agentId, this._protection);
 
@@ -84,10 +106,40 @@ class OxAgentDiaryAccess {
 
   Future<void> remove(String id) => _store._remove(this, id);
 
+  /// 查询此篇日记已分享的会话与接收方。
+  Set<OxAgentDiaryShareScope> sharedScopes(String entryId) =>
+      _store._sharedScopes(this, entryId);
+
+  /// 随当前预览保存一条授权。再次分享会将该条目移至当前范围首位。
+  Future<void> shareEntry(
+    String entryId, {
+    required OxAgentDiaryShareScope scope,
+    void Function()? checkCurrent,
+  }) => _store._setShared(
+    this,
+    entryId,
+    scope,
+    shared: true,
+    checkCurrent: checkCurrent,
+  );
+
+  /// 撤回指定范围的授权，支持撤回以前使用的接收方。
+  Future<void> revokeEntry(
+    String entryId, {
+    required OxAgentDiaryShareScope scope,
+    void Function()? checkCurrent,
+  }) => _store._setShared(
+    this,
+    entryId,
+    scope,
+    shared: false,
+    checkCurrent: checkCurrent,
+  );
+
   void close() => _closed = true;
 }
 
-/// 本机 Agent 日记。标题与正文由系统密钥加密，访问只在预览期间有效。
+/// 本机 Agent 日记。标题与正文由系统密钥加密，分享授权按会话与接收方保存。
 class OxAgentDiaryStore extends ChangeNotifier {
   OxAgentDiaryStore(
     String? statePath, {
@@ -107,6 +159,18 @@ class OxAgentDiaryStore extends ChangeNotifier {
   static const _closedPreview = OxAgentDiaryException('日记预览已关闭，请重新打开。');
   static const _invalidEntry = OxAgentDiaryException('无法验证日记内容。');
   static const _encryptionFailed = OxAgentDiaryException('无法加密日记，请检查本机密钥后重试。');
+  static const _invalidLimit = OxAgentDiaryException('日记数量必须大于或等于零。');
+  static const _invalidShareScope = OxAgentDiaryException('日记分享范围无效。');
+  static final _recipientPattern = RegExp(r'^[0-9a-fA-F]{64}$');
+  static const _liveShares = '''
+    FROM diary_shares AS s
+    JOIN diary_entries AS e USING (agent_id, entry_id)
+    WHERE e.ciphertext IS NOT NULL
+  ''';
+  static const _scopedShares =
+      '''
+    $_liveShares AND s.agent_id=? AND s.session_id=? AND s.recipient=?
+  ''';
 
   final OxVaultClient _vault;
   final Future<String> Function() _resolveDirectory;
@@ -272,13 +336,194 @@ class OxAgentDiaryStore extends ChangeNotifier {
     return receipt;
   }
 
+  /// 查询指定会话与接收方是否有可读取的分享。
+  Future<bool> hasSharedEntries(OxAgentDiaryShareScope scope) async {
+    _checkShareScope(scope);
+    final db = await _database();
+    _checkActive();
+    return _sql(
+      () => db
+          .select('SELECT 1 $_scopedShares LIMIT 1', _scopeArguments(scope))
+          .isNotEmpty,
+    );
+  }
+
+  /// 按授权顺序读取最新分享，并在解密后复核每条授权。
+  Future<List<OxAgentDiarySharedEntry>> readSharedEntries(
+    OxAgentDiaryShareScope scope, {
+    String? entryId,
+    int limit = 1,
+    int offset = 0,
+    void Function()? checkCurrent,
+  }) async {
+    if (limit < 0) throw _invalidLimit;
+    if (offset < 0) throw const OxAgentDiaryException('日记读取位置必须大于或等于零。');
+    if (entryId != null) _checkId(entryId);
+    _checkShareScope(scope);
+    checkCurrent?.call();
+    final db = await _database();
+    checkCurrent?.call();
+    _checkActive();
+    final rows = _sql(
+      () => db.select(
+        '''
+        SELECT s.grant_id, e.entry_id, e.created_at_ms, e.ciphertext
+        $_scopedShares
+        ${entryId == null ? '' : 'AND e.entry_id=?'}
+        ORDER BY s.grant_id DESC LIMIT ? OFFSET ?
+        ''',
+        [..._scopeArguments(scope), ?entryId, limit, offset],
+      ),
+    );
+    if (rows.isEmpty) return const [];
+
+    final plaintexts = await _unwrapEntries(scope.agentId, rows);
+    checkCurrent?.call();
+    _checkActive();
+    return _sql(
+      () => _transaction(db, () {
+        final entries = <OxAgentDiarySharedEntry>[];
+        for (final row in rows) {
+          final id = row['entry_id'] as String;
+          final createdAtMs = row['created_at_ms'] as int;
+          final ciphertext = row['ciphertext'] as String;
+          final grantId = row['grant_id'] as int;
+          if (!_hasLiveShare(
+            db,
+            scope,
+            entryId: id,
+            createdAtMs: createdAtMs,
+            ciphertext: ciphertext,
+            grantId: grantId,
+          )) {
+            continue;
+          }
+          entries.add(
+            OxAgentDiarySharedEntry._(
+              scope: scope,
+              entry: _decode(
+                scope.agentId,
+                id,
+                createdAtMs,
+                plaintexts[_slot(scope.agentId, id)],
+              ),
+              grantId: grantId,
+              ciphertext: ciphertext,
+            ),
+          );
+        }
+        return List<OxAgentDiarySharedEntry>.unmodifiable(entries);
+      }, write: false),
+    );
+  }
+
+  /// 核对读取时的授权与加密记录是否仍有效。
+  bool stillShared(OxAgentDiarySharedEntry read) {
+    final db = _db;
+    if (db == null) return false;
+    try {
+      return _hasLiveShare(
+        db,
+        read.scope,
+        entryId: read.entry.id,
+        createdAtMs: read.entry.createdAtMs,
+        ciphertext: read._ciphertext,
+        grantId: read._grantId,
+      );
+    } on SqliteException {
+      return false;
+    }
+  }
+
+  static bool _hasLiveShare(
+    Database db,
+    OxAgentDiaryShareScope scope, {
+    required String entryId,
+    required int createdAtMs,
+    required String ciphertext,
+    required int grantId,
+  }) => db
+      .select(
+        '''
+        SELECT 1 $_scopedShares
+        AND e.entry_id=? AND e.created_at_ms=? AND e.ciphertext=? AND s.grant_id=?
+        ''',
+        [..._scopeArguments(scope), entryId, createdAtMs, ciphertext, grantId],
+      )
+      .isNotEmpty;
+
+  Set<OxAgentDiaryShareScope> _sharedScopes(
+    OxAgentDiaryAccess access,
+    String entryId,
+  ) {
+    _checkId(entryId);
+    final agentId = access._agentId;
+    return _duringAccess(access, (db) {
+      final rows = db.select(
+        '''
+        SELECT s.session_id, s.recipient $_liveShares
+        AND s.agent_id=? AND s.entry_id=? ORDER BY s.grant_id DESC
+        ''',
+        [agentId, entryId],
+      );
+      return Set<OxAgentDiaryShareScope>.unmodifiable(
+        rows.map(
+          (row) => (
+            agentId: agentId,
+            sessionId: row['session_id'] as String,
+            recipient: row['recipient'] as String,
+          ),
+        ),
+      );
+    });
+  }
+
+  Future<void> _setShared(
+    OxAgentDiaryAccess access,
+    String entryId,
+    OxAgentDiaryShareScope scope, {
+    required bool shared,
+    required void Function()? checkCurrent,
+  }) async {
+    _checkId(entryId);
+    _checkShareScope(scope);
+    if (access._agentId != scope.agentId) throw _invalidShareScope;
+    final changed = _duringAccess(
+      access,
+      (db) {
+        final args = [..._scopeArguments(scope), entryId];
+        if (shared) {
+          final entry = _receipt(db, scope.agentId, entryId);
+          if (entry == null || entry.removed) {
+            throw const OxAgentDiaryException('这条日记已不存在。');
+          }
+          db.execute('''
+            INSERT INTO diary_shares(agent_id, session_id, recipient, entry_id)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(agent_id, entry_id, session_id, recipient)
+            DO UPDATE SET grant_id=excluded.grant_id
+            ''', args);
+        } else {
+          db.execute('''
+            DELETE FROM diary_shares
+            WHERE agent_id=? AND session_id=? AND recipient=? AND entry_id=?
+            ''', args);
+        }
+        return db.updatedRows != 0;
+      },
+      write: true,
+      checkCurrent: checkCurrent,
+    );
+    if (changed) notifyListeners();
+  }
+
   Future<List<OxAgentDiaryEntry>> _list(
     OxAgentDiaryAccess access, {
     required int limit,
     String? entryId,
     ({int startMs, int endMs})? day,
   }) async {
-    if (limit < 0) throw const OxAgentDiaryException('日记数量必须大于或等于零。');
+    if (limit < 0) throw _invalidLimit;
     if (entryId != null) _checkId(entryId);
     final agentId = access._agentId;
     final rows = _duringAccess(
@@ -301,18 +546,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
     );
     if (rows.isEmpty) return const [];
 
-    final ciphertexts = <String, String>{};
-    for (final row in rows) {
-      final ciphertext = row['ciphertext'] as String;
-      if (!_isCiphertext(ciphertext)) throw _invalidEntry;
-      ciphertexts[_slot(agentId, row['entry_id'] as String)] = ciphertext;
-    }
-    final Map<String, OxUnwrapItem> plaintexts;
-    try {
-      plaintexts = await _vault.unwrapBatch(ciphertexts);
-    } catch (_) {
-      throw const OxAgentDiaryException('无法解密日记，请检查本机密钥后重试。');
-    }
+    final plaintexts = await _unwrapEntries(agentId, rows);
 
     // 解密结束后复核会话与记录，避免返回在此期间撤销访问或删除的内容。
     return _duringAccess(access, (db) {
@@ -324,7 +558,7 @@ class OxAgentDiaryStore extends ChangeNotifier {
           '''
           SELECT 1 FROM diary_entries WHERE agent_id=? AND entry_id=? AND created_at_ms=? AND ciphertext=?
         ''',
-          [agentId, id, row['created_at_ms'], ciphertexts[slot]],
+          [agentId, id, row['created_at_ms'], row['ciphertext']],
         );
         if (current.isEmpty) continue;
         entries.add(
@@ -333,6 +567,23 @@ class OxAgentDiaryStore extends ChangeNotifier {
       }
       return List<OxAgentDiaryEntry>.unmodifiable(entries);
     });
+  }
+
+  Future<Map<String, OxUnwrapItem>> _unwrapEntries(
+    String agentId,
+    ResultSet rows,
+  ) async {
+    final ciphertexts = <String, String>{};
+    for (final row in rows) {
+      final ciphertext = row['ciphertext'] as String;
+      if (!_isCiphertext(ciphertext)) throw _invalidEntry;
+      ciphertexts[_slot(agentId, row['entry_id'] as String)] = ciphertext;
+    }
+    try {
+      return await _vault.unwrapBatch(ciphertexts);
+    } catch (_) {
+      throw const OxAgentDiaryException('无法解密日记，请检查本机密钥后重试。');
+    }
   }
 
   Future<void> _remove(OxAgentDiaryAccess access, String id) async {
@@ -345,7 +596,12 @@ class OxAgentDiaryStore extends ChangeNotifier {
       ''',
         [access._agentId, id],
       );
-      return db.updatedRows != 0;
+      if (db.updatedRows == 0) return false;
+      db.execute('DELETE FROM diary_shares WHERE agent_id=? AND entry_id=?', [
+        access._agentId,
+        id,
+      ]);
+      return true;
     }, write: true);
     if (changed) notifyListeners();
   }
@@ -426,12 +682,15 @@ class OxAgentDiaryStore extends ChangeNotifier {
     OxAgentDiaryAccess access,
     T Function(Database) action, {
     bool write = false,
+    void Function()? checkCurrent,
   }) {
     final db = _db;
     if (db == null || access._closed) throw _closedPreview;
     return _sql(
       () => _transaction(db, () {
-        if (_protection(db, access._agentId) != access._protection) {
+        checkCurrent?.call();
+        if (access._closed ||
+            _protection(db, access._agentId) != access._protection) {
           access.close();
           throw _closedPreview;
         }
@@ -459,6 +718,21 @@ class OxAgentDiaryStore extends ChangeNotifier {
       throw const OxAgentDiaryException('日记标识无效。');
     }
   }
+
+  static void _checkShareScope(OxAgentDiaryShareScope scope) {
+    _checkId(scope.agentId);
+    _checkId(scope.sessionId);
+    if (scope.recipient.length != 64 ||
+        !_recipientPattern.hasMatch(scope.recipient)) {
+      throw _invalidShareScope;
+    }
+  }
+
+  static List<String> _scopeArguments(OxAgentDiaryShareScope scope) => [
+    scope.agentId,
+    scope.sessionId,
+    scope.recipient,
+  ];
 
   static String _slot(String agentId, String id) =>
       jsonEncode(['diary', agentId, id]);
@@ -525,29 +799,49 @@ class OxAgentDiaryStore extends ChangeNotifier {
       db.execute('PRAGMA busy_timeout=1500');
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA secure_delete=ON');
-      if (db.userVersion == 0) {
+      db.execute('PRAGMA foreign_keys=ON');
+      if (db.userVersion < 2) {
         _transaction(db, () {
-          if (db.userVersion != 0) return;
-          db.execute('''
-            CREATE TABLE diary_entries(
-              agent_id TEXT NOT NULL,
-              entry_id TEXT NOT NULL,
-              created_at_ms INTEGER NOT NULL,
-              ciphertext TEXT,
-              PRIMARY KEY(agent_id, entry_id)
-            ) STRICT;
-            CREATE INDEX diary_recent ON diary_entries(agent_id, created_at_ms DESC)
-              WHERE ciphertext IS NOT NULL;
-            CREATE TABLE diary_protection(
-              agent_id TEXT PRIMARY KEY NOT NULL,
-              enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
-              revision INTEGER NOT NULL CHECK(revision > 0)
-            ) STRICT;
-          ''');
-          db.userVersion = 1;
+          if (db.userVersion == 0) {
+            db.execute('''
+              CREATE TABLE diary_entries(
+                agent_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                ciphertext TEXT,
+                PRIMARY KEY(agent_id, entry_id)
+              ) STRICT;
+              CREATE INDEX diary_recent ON diary_entries(agent_id, created_at_ms DESC)
+                WHERE ciphertext IS NOT NULL;
+              CREATE TABLE diary_protection(
+                agent_id TEXT PRIMARY KEY NOT NULL,
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                revision INTEGER NOT NULL CHECK(revision > 0)
+              ) STRICT;
+            ''');
+            db.userVersion = 1;
+          }
+          if (db.userVersion == 1) {
+            db.execute('''
+              CREATE TABLE diary_shares(
+                grant_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                recipient TEXT NOT NULL
+                  CHECK(length(recipient)=64 AND recipient NOT GLOB '*[^0-9a-fA-F]*'),
+                UNIQUE(agent_id, entry_id, session_id, recipient),
+                FOREIGN KEY(agent_id, entry_id)
+                  REFERENCES diary_entries(agent_id, entry_id) ON DELETE CASCADE
+              ) STRICT;
+              CREATE INDEX diary_shares_scope
+                ON diary_shares(agent_id, session_id, recipient, grant_id DESC);
+            ''');
+            db.userVersion = 2;
+          }
         });
       }
-      if (db.userVersion != 1) {
+      if (db.userVersion != 2) {
         throw const OxAgentDiaryException('此版本无法读取本机日记存储。');
       }
       return db;

@@ -14,6 +14,22 @@ import 'package:ox_chat/ox_chat.dart';
 
 part 'agent_diary_timeline.dart';
 
+typedef OxDiaryConversationChoice = ({
+  OxAgentDiaryShareScope scope,
+  String title,
+  String providerLabel,
+});
+
+class OxDiaryConversationSharing {
+  const OxDiaryConversationSharing({
+    required this.choices,
+    required this.openConversation,
+  });
+
+  final List<OxDiaryConversationChoice> Function(String agentId) choices;
+  final void Function(String sessionId) openConversation;
+}
+
 /// 打开日记。传入 [entryId] 时展开对应条目，否则按 [day] 限定本地日期。
 Future<void> showOxAgentDiary(
   BuildContext context, {
@@ -21,6 +37,7 @@ Future<void> showOxAgentDiary(
   required String agentId,
   String? entryId,
   DateTime? day,
+  OxDiaryConversationSharing? sharing,
 }) async {
   await Navigator.of(context).push<void>(
     _DiaryPageRoute(
@@ -29,6 +46,7 @@ Future<void> showOxAgentDiary(
         agentId: agentId,
         entryId: entryId,
         day: day,
+        sharing: sharing,
       ),
       motionConfig: OxMotionScope.of(context),
     ),
@@ -49,12 +67,14 @@ class AgentDiaryPage extends StatelessWidget {
     required this.agentId,
     this.entryId,
     this.day,
+    this.sharing,
   });
 
   final OxAppProviders providers;
   final String agentId;
   final String? entryId;
   final DateTime? day;
+  final OxDiaryConversationSharing? sharing;
 
   @override
   Widget build(BuildContext context) => _DiaryBook(
@@ -63,6 +83,7 @@ class AgentDiaryPage extends StatelessWidget {
     agentId: agentId,
     entryId: entryId,
     day: day,
+    sharing: sharing,
   );
 }
 
@@ -73,12 +94,14 @@ class _DiaryBook extends StatefulWidget {
     required this.agentId,
     required this.entryId,
     required this.day,
+    required this.sharing,
   });
 
   final OxAppProviders providers;
   final String agentId;
   final String? entryId;
   final DateTime? day;
+  final OxDiaryConversationSharing? sharing;
 
   @override
   State<_DiaryBook> createState() => _DiaryBookState();
@@ -200,7 +223,12 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
 
   void _onAgentChanged() {
     final next = widget.providers.activeAgentById(widget.agentId);
-    if (identical(_agent, next)) return;
+    if (identical(_agent, next)) {
+      if (widget.sharing != null && _entries != null && _canRead(_generation)) {
+        setState(() {});
+      }
+      return;
+    }
     final wasAvailable = _agent != null;
     setState(() {
       _agent = next;
@@ -403,6 +431,78 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
     await _loadEntries(generation);
   });
 
+  List<OxDiaryConversationChoice> _conversationChoices() {
+    final sharing = widget.sharing;
+    if (sharing == null || !_canRead(_generation) || _access?.isOpen != true) {
+      return const [];
+    }
+    return sharing
+        .choices(widget.agentId)
+        .where((choice) => choice.scope.agentId == widget.agentId)
+        .toList(growable: false);
+  }
+
+  Set<OxAgentDiaryShareScope> _sharedScopes(String id) {
+    final access = _access;
+    if (!_canRead(_generation) || access == null || !access.isOpen) {
+      return const {};
+    }
+    return access.sharedScopes(id);
+  }
+
+  Future<String?> _updateSharing(
+    String id,
+    OxAgentDiaryShareScope scope, {
+    OxDiaryConversationChoice? shareWith,
+  }) async {
+    const unavailable = OxAgentDiaryException('日记状态已更改，请重试。');
+    String? message = unavailable.message;
+    await _run((generation) async {
+      final access = _access;
+      final sharing = widget.sharing;
+      if (access == null || sharing == null) return;
+
+      void checkAccess() {
+        if (!_canRead(generation) ||
+            !identical(_access, access) ||
+            !access.isOpen ||
+            !identical(widget.sharing, sharing)) {
+          throw unavailable;
+        }
+      }
+
+      void checkTarget() {
+        checkAccess();
+        if (shareWith?.scope != scope ||
+            !_conversationChoices().contains(shareWith)) {
+          throw const OxAgentDiaryException('对话或 Provider 已变更，请重新选择。');
+        }
+      }
+
+      try {
+        if (shareWith == null) {
+          checkAccess();
+          await access.revokeEntry(id, scope: scope, checkCurrent: checkAccess);
+          checkAccess();
+        } else {
+          checkTarget();
+          await access.shareEntry(id, scope: scope, checkCurrent: checkTarget);
+          checkTarget();
+          if (!access.sharedScopes(id).contains(scope)) {
+            throw const OxAgentDiaryException('分享状态已变更，请重试。');
+          }
+        }
+        message = null;
+      } on OxAgentDiaryException catch (error) {
+        message = error.message;
+        return;
+      }
+
+      if (shareWith != null) sharing.openConversation(scope.sessionId);
+    });
+    return message;
+  }
+
   Widget _closedPage() {
     if (_agent == null) {
       return const _DiaryCover(
@@ -500,6 +600,13 @@ class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
                 busy: _busy,
                 error: _error,
                 onRemove: _remove,
+                shareActions: widget.sharing == null
+                    ? null
+                    : (
+                        choices: _conversationChoices,
+                        sharedScopes: _sharedScopes,
+                        update: _updateSharing,
+                      ),
                 onLoadMore: () {
                   _limit += _pageSize;
                   _refresh();

@@ -42,6 +42,7 @@ import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
@@ -400,6 +401,9 @@ class _SseConversation {
   final userQuestionResults = <_UserQuestionAuthorization>[];
   final deviceUsageReads = <OxDeviceUsageRead>[];
   final agentActivityResults = <_AgentActivityResult>[];
+  final sharedDiaryReads =
+      <({List<OxAgentDiarySharedEntry> entries, bool confirmed})>[];
+  OxAgentDiaryShareScope? diaryShareScope;
   ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
@@ -484,7 +488,9 @@ class OxToolCallTrace {
       toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name ||
       toolName == oxDeviceUsageToolName ||
       (mcpLabel.isEmpty &&
-          (toolName == OxScheduleReminderTool.name || _agentActivityTools.contains(toolName)));
+          (toolName == OxScheduleReminderTool.name ||
+              toolName == OxAgentDiaryTool.readName ||
+              _agentActivityTools.contains(toolName)));
 
   /// 待确认提醒的正文仅交给该审批卡。
   String get reminderApprovalArguments =>
@@ -5994,6 +6000,24 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (depth == 0 && !conversation.inputSource.isBackground && providers != null) {
           await providers.deviceUsage.prepare();
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
+          final scope = providers.diaryShareScope(
+            toolContext.agentId, sessionId, modelOverride: model ?? '',
+          );
+          final owner = providers.activeAgentById(toolContext.agentId);
+          if (scope != null &&
+              owner != null &&
+              conversation.imageRecipient?.hasSameChatDestination(
+                providers.resolveProviderForAgent(owner),
+              ) == true) {
+            try {
+              if (await providers.agentDiaryStore.hasSharedEntries(scope)) {
+                conversation.diaryShareScope = scope;
+              }
+            } on OxAgentDiaryException {
+              // 会话可继续发送，日记存储恢复后重新读取分享范围。
+            }
+            if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
+          }
         }
         final checkInputAuthorization = conversation.checkInputAuthorization;
         checkInputAuthorization?.call();
@@ -6025,7 +6049,10 @@ class OxChatRuntimeController extends ChangeNotifier {
             ? null : providers?.operitPromptPipeline;
         final authorization = agent == null
             ? null : pipeline?.captureAuthorization(agent.id, sessionId);
-        final excludedTools = authorization?.plan?.excludedTools;
+        final excludedTools = <String>{
+          ...?authorization?.plan?.excludedTools,
+          if (conversation.diaryShareScope == null) OxAgentDiaryTool.readName,
+        };
         bool Function(OxAgentSummary)? recallAuthorized;
         OxProfileDelivery? prepareTurnPrompt(List<Map<String, dynamic>> history) {
           recallAuthorized = null;
@@ -6048,6 +6075,9 @@ class OxChatRuntimeController extends ChangeNotifier {
             for (final tool in providers!.toolsForAgent(agent))
               if ((!workflow || tool.availableToWorkflow) &&
                   (conversation.pet == null || tool.availableToDesktopPet) &&
+                  (tool.name != OxAgentDiaryTool.readName ||
+                      tool.source != OxToolSource.builtin ||
+                      conversation.diaryShareScope != null) &&
                   (conversation.supportsUserQuestions || !providers.toolExecutor.requiresUserAnswers(tool)))
                 tool.name: tool,
         };
@@ -6219,6 +6249,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   conversation.userQuestionResults.isEmpty &&
                   conversation.deviceUsageReads.isEmpty &&
                   conversation.agentActivityResults.isEmpty &&
+                  conversation.sharedDiaryReads.isEmpty &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -6329,6 +6360,23 @@ class OxChatRuntimeController extends ChangeNotifier {
                             providers.workspaceStore, current.id, link,
                           ))) {
                         throw const FormatException('个人空间中的作品已更改，请重新发送。');
+                      }
+                    }
+                  }
+                  if (conversation.sharedDiaryReads.isNotEmpty) {
+                    const changed = FormatException('日记分享已更改，请重新发送。');
+                    if (providers == null || !ownsTurn()) throw changed;
+                    final live = providers.diaryShareScope(
+                      toolContext.agentId, sessionId, modelOverride: model ?? '',
+                    );
+                    if (live == null || live != conversation.diaryShareScope) throw changed;
+                    final needsConfirmation = providers.toolRegistry.needsConfirmation(
+                      OxAgentDiaryTool.readName,
+                    );
+                    for (final read in conversation.sharedDiaryReads) {
+                      if ((needsConfirmation && !read.confirmed) ||
+                          read.entries.any((entry) => !providers.agentDiaryStore.stillShared(entry))) {
+                        throw changed;
                       }
                     }
                   }
@@ -6544,6 +6592,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           sessionId: sessionId,
           reply: reply,
         ) && sessions.any((s) => s.id == sessionId && s.agentId == toolContext.agentId);
+        final diaryShare = conversation.diaryShareScope;
         final result = await _executeSingleToolCall(
           providers,
           entry,
@@ -6569,6 +6618,12 @@ class OxChatRuntimeController extends ChangeNotifier {
           onDeviceUsageRead: conversation.imageRecipient != null && !conversation.inputSource.isBackground
               ? conversation.deviceUsageReads.add
               : null,
+          sharedDiary: diaryShare == null ? null : (
+            scope: diaryShare,
+            record: (entries) => conversation.sharedDiaryReads.add((
+              entries: entries, confirmed: confirmed,
+            )),
+          ),
           pet: conversation.pet,
         );
 
@@ -6638,6 +6693,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         final output = result.toolName == OxAgentAccountsTool.name ||
                 result.toolName == oxDeviceUsageToolName ||
                 result.toolName == OxScheduleReminderTool.name ||
+                result.toolName == OxAgentDiaryTool.readName ||
                 _agentActivityTools.contains(result.toolName)
             ? result.traceOutput
             : result.output;
@@ -6687,6 +6743,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           else if ((r.toolName == OxAgentAccountsTool.name ||
                   r.toolName == oxDeviceUsageToolName ||
                   r.toolName == OxScheduleReminderTool.name ||
+                  r.toolName == OxAgentDiaryTool.readName ||
                   _agentActivityTools.contains(r.toolName)) &&
               r.traceOutput != null)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
@@ -7200,6 +7257,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       void Function() checkCurrent,
     )? requestUserAnswers,
     void Function(OxDeviceUsageRead)? onDeviceUsageRead,
+    OxSharedDiaryToolAccess? sharedDiary,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
@@ -7339,6 +7397,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxWorkspacePublish.name;
     final writesDiary =
         spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.name;
+    final readsDiary =
+        spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.readName;
     final usesAccount =
         spec.source == OxToolSource.builtin && spec.name == OxAgentAccountsTool.name;
     final readsDeviceUsage =
@@ -7365,7 +7425,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         confirmed: confirmed,
         context: context,
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
-                usesAccount || readsDeviceUsage || schedulesReminder || usesAgentActivity
+                readsDiary || usesAccount || readsDeviceUsage || schedulesReminder || usesAgentActivity
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -7375,6 +7435,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 previousWrites: previousWrites,
                 workflow: workflow,
                 onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
+                sharedDiary: readsDiary ? sharedDiary : null,
               )
             : null,
         linuxOperitRun: linuxRun,

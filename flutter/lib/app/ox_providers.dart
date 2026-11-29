@@ -1440,6 +1440,30 @@ class OxAppProviders extends ChangeNotifier {
       },
     );
     toolExecutor.registerCancellableLocalHandler(
+      OxAgentDiaryTool.readName,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final share = invocation?.sharedDiary;
+        if (owner == null || share == null || invocation?.workflow == true ||
+            share.scope.agentId != owner.agentId || share.scope.sessionId != owner.sessionId) {
+          throw const OxToolExecutionError('请在日记已分享的对话中读取。');
+        }
+        try {
+          final output = await OxAgentDiaryTool.readShared(
+            agentDiaryStore,
+            share.scope,
+            arguments,
+            checkCurrent: checkCurrent,
+            record: share.record,
+          );
+          return (text: output, memorySources: null, image: null);
+        } on OxAgentDiaryException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
       OxAgentDiaryTool.name,
       (arguments, owner, _, checkCurrent, invocation) async {
         if (owner == null || invocation == null) {
@@ -3020,6 +3044,38 @@ class OxAppProviders extends ChangeNotifier {
       if (matched.isNotEmpty) return matched.first;
     }
     return activeProvider;
+  }
+
+  OxAgentDiaryShareScope? diaryShareScope(
+    String agentId,
+    String sessionId, {
+    String modelOverride = '',
+  }) {
+    final agent = activeAgentById(agentId);
+    if (sessionId.isEmpty || agent == null || agentUsesHarness(agent) ||
+        !agent.allowsAppToolCalls ||
+        !toolsForAgent(agent).any((tool) => tool.source == OxToolSource.builtin &&
+            tool.name == OxAgentDiaryTool.readName)) {
+      return null;
+    }
+    final provider = resolveProviderForAgent(agent);
+    final model = resolveEffectiveModel(agentId: agentId, modelOverride: modelOverride);
+    if (provider == null || provider.endpoint.trim().isEmpty || model.isEmpty ||
+        !provider.capabilitiesForModel(model).supportsTools) {
+      return null;
+    }
+    final headerNames = provider.customHeaders.keys.toList()..sort();
+    // 连到同一地址的不同账号各自拥有会话授权。
+    final recipient = OxHarnessDigest.sha256Hex(jsonEncode([
+      provider.id,
+      provider.endpoint,
+      provider.protocol,
+      provider.authType,
+      provider.authHeaderName,
+      provider.apiKey,
+      for (final name in headerNames) [name, provider.customHeaders[name]],
+    ]));
+    return (agentId: agentId, sessionId: sessionId, recipient: recipient);
   }
 
   String resolveEffectiveModel({

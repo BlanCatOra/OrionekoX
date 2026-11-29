@@ -33,6 +33,7 @@ class AgentDetailPage extends StatefulWidget {
     this.runtime,
     this.workflows,
     this.openWorkflowChat,
+    this.diarySharing,
   });
 
   /// 共享状态；为空时不显示需要读写配置的入口。
@@ -45,6 +46,7 @@ class AgentDetailPage extends StatefulWidget {
   final OxChatRuntimeController? runtime;
   final OxWorkflowRuntime? workflows;
   final void Function(OxChatTaskRef)? openWorkflowChat;
+  final OxDiaryConversationSharing Function(String agentId)? diarySharing;
 
   @override
   State<AgentDetailPage> createState() => _AgentDetailPageState();
@@ -317,6 +319,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                 agentId: targetAgent.id,
                 workflows: widget.workflows,
                 openChat: widget.openWorkflowChat,
+                diarySharing: widget.diarySharing?.call(targetAgent.id),
               ),
             ),
           ),
@@ -438,6 +441,7 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     context,
                     providers: providers!,
                     agentId: targetAgent.id,
+                    sharing: widget.diarySharing?.call(targetAgent.id),
                   ),
                 ),
               if (providers != null && targetAgent != null)

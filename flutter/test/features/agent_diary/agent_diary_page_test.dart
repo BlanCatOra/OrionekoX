@@ -112,14 +112,27 @@ void main() {
 
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
+    await tester.pump();
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
 
-  AgentDiaryPage book(OxAgentSummary agent) =>
-      AgentDiaryPage(providers: providers, agentId: agent.id);
+  AgentDiaryPage book(
+    OxAgentSummary agent, {
+    String? entryId,
+    OxDiaryConversationSharing? sharing,
+  }) => AgentDiaryPage(
+    providers: providers,
+    agentId: agent.id,
+    entryId: entryId,
+    sharing: sharing,
+  );
 
-  Widget launcher({String? entryId, DateTime? day}) => Scaffold(
+  Widget launcher({
+    String? entryId,
+    DateTime? day,
+    OxDiaryConversationSharing? sharing,
+  }) => Scaffold(
     body: Builder(
       builder: (context) => OxButton(
         label: '打开日记',
@@ -129,6 +142,7 @@ void main() {
           agentId: _north.id,
           entryId: entryId,
           day: day,
+          sharing: sharing,
         ),
       ),
     ),
@@ -145,6 +159,18 @@ void main() {
       skipOffstage: false,
     );
   }
+
+  OxDiaryConversationChoice destination(
+    String sessionId,
+    String title, {
+    OxAgentSummary agent = _north,
+    String recipient = 'a',
+    String providerLabel = '样例模型服务',
+  }) => (
+    scope: (agentId: agent.id, sessionId: sessionId, recipient: recipient * 64),
+    title: title,
+    providerLabel: providerLabel,
+  );
 
   testWidgets('详情与工作区打开各自所选的 Agent 日记', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -446,6 +472,176 @@ void main() {
     expect(find.text('复制'), findsNothing);
     await tap(tester, action('删除日记'));
     await tap(tester, find.text('取消'));
+  });
+
+  testWidgets('320dp 与两倍字号可确认分享、重新选择及撤回所选对话', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final entry = await append(_north);
+    final other = await store.append(
+      agentId: _north.id,
+      id: 'another-entry',
+      title: '研究札记',
+      markdown: '记录更多样品。',
+    );
+    final target = destination('notes', '样品登记与复核讨论');
+    final separate = destination('field', '现场记录');
+    final foreign = destination('external', '其他 Agent 的对话', agent: _south);
+    final access = (await store.open(_north.id))!;
+    addTearDown(access.close);
+    final opened = <String>[];
+    await mount(
+      tester,
+      book(
+        _north,
+        entryId: entry.id,
+        sharing: OxDiaryConversationSharing(
+          choices: (agentId) {
+            expect(agentId, _north.id);
+            return [target, separate, foreign];
+          },
+          openConversation: opened.add,
+        ),
+      ),
+      fontScale: 2,
+    );
+    final chooseTarget = find.text(target.title);
+    final confirm = find.text('确认分享');
+    await tap(tester, find.text('聊聊这篇'));
+    expect(find.text(foreign.title), findsNothing);
+    await tap(tester, chooseTarget);
+    expect(find.textContaining(target.providerLabel), findsOneWidget);
+    expect(access.sharedScopes(entry.id), isEmpty);
+    expect(opened, isEmpty);
+    await tap(tester, find.text('返回'));
+    expect(confirm, findsNothing);
+    expect(access.sharedScopes(entry.id), isEmpty);
+    await tap(tester, chooseTarget);
+    await tap(tester, confirm);
+    expect(access.sharedScopes(entry.id), {target.scope});
+    expect(access.sharedScopes(other.id), isEmpty);
+    expect(opened, [target.scope.sessionId]);
+    expect(find.text('已分享至所选对话。'), findsOneWidget);
+
+    await access.shareEntry(other.id, scope: target.scope);
+    await access.shareEntry(entry.id, scope: separate.scope);
+    await tester.pumpAndSettle();
+    await tap(tester, chooseTarget);
+    await tap(tester, confirm);
+    expect(opened, [target.scope.sessionId, target.scope.sessionId]);
+    expect(
+      (await store.readSharedEntries(target.scope)).single.entry.id,
+      entry.id,
+    );
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byKey(ValueKey(target.scope)),
+        matching: find.text('撤回'),
+      ),
+    );
+    expect(find.text('已撤回分享。'), findsOneWidget);
+    expect(access.sharedScopes(entry.id), {separate.scope});
+    expect(access.sharedScopes(other.id), {target.scope});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('提交时 Provider 已变更则保留原授权，失效目标可逐个撤回', (tester) async {
+    final entry = await append(_north);
+    final previous = destination('record', '观测对话');
+    final removed = destination('deleted', '已删除的对话');
+    final replacement = destination(
+      previous.scope.sessionId,
+      previous.title,
+      recipient: 'b',
+      providerLabel: '新模型服务',
+    );
+    final access = (await store.open(_north.id))!;
+    addTearDown(access.close);
+    await access.shareEntry(entry.id, scope: previous.scope);
+    await access.shareEntry(entry.id, scope: removed.scope);
+    final opened = <String>[];
+    int? checksBeforeChange;
+    await mount(
+      tester,
+      book(
+        _north,
+        entryId: entry.id,
+        sharing: OxDiaryConversationSharing(
+          choices: (_) {
+            if (checksBeforeChange case final remaining?) {
+              if (remaining == 0) return [replacement];
+              checksBeforeChange = remaining - 1;
+            }
+            return [previous];
+          },
+          openConversation: opened.add,
+        ),
+      ),
+    );
+    await tap(tester, find.text('聊聊这篇'));
+    await tap(tester, find.text(previous.title));
+    checksBeforeChange = 1;
+    await tap(tester, find.text('确认分享'));
+    expect(find.text('对话或 Provider 已变更，请重新选择。'), findsOneWidget);
+    expect(find.text('原分享目标已不可用'), findsNWidgets(2));
+    expect(find.text(removed.title), findsNothing);
+    expect(opened, isEmpty);
+    expect(access.sharedScopes(entry.id), {previous.scope, removed.scope});
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byKey(ValueKey(previous.scope)),
+        matching: find.text('撤回'),
+      ),
+    );
+    expect(access.sharedScopes(entry.id), {removed.scope});
+    await tap(tester, find.text('撤回'));
+    expect(access.sharedScopes(entry.id), isEmpty);
+    expect(find.text('原分享目标已不可用'), findsNothing);
+  });
+
+  testWidgets('受保护日记在确认分享后退到后台时不迟开对话', (tester) async {
+    final entry = await append(_north);
+    await store.setProtected(_north.id, true);
+    final target = destination('notes', '样品登记与复核讨论');
+    final opened = <String>[];
+    await mount(
+      tester,
+      launcher(
+        entryId: entry.id,
+        sharing: OxDiaryConversationSharing(
+          choices: (_) => [target],
+          openConversation: opened.add,
+        ),
+      ),
+    );
+    await tap(tester, find.text('打开日记'));
+    expect(find.text('聊聊这篇'), findsNothing);
+    await tap(tester, find.text('解锁日记'));
+    await tap(tester, find.text('聊聊这篇'));
+    await tap(tester, find.text(target.title));
+    expect(screenRequests.every((request) => request.enabled), isTrue);
+    expect(await store.hasSharedEntries(target.scope), isFalse);
+
+    void background() => tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.inactive,
+    );
+
+    // 授权提交后，日记的监听者可能先于导航回调收到状态变化。
+    store.addListener(background);
+    await tap(tester, find.text('确认分享'));
+    store.removeListener(background);
+    expect(await store.hasSharedEntries(target.scope), isTrue);
+    expect(opened, isEmpty);
+    expect(find.text(target.title), findsNothing);
+    expect(find.text(_northTitle, skipOffstage: false), findsNothing);
+    expect(find.byType(OxEditorialMarkdown, skipOffstage: false), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('日记已锁定'), findsOneWidget);
+    expect(opened, isEmpty);
   });
 }
 

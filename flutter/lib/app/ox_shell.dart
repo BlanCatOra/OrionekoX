@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -35,6 +36,7 @@ import 'package:orionekox/features/agent/agent_template_page.dart';
 import 'package:orionekox/features/agent/agent_workspace_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
+import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/appearance/appearance_center_page.dart';
 import 'package:orionekox/features/appearance/font_settings_page.dart';
 import 'package:orionekox/features/appearance/motion_settings_page.dart';
@@ -173,7 +175,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
   FocusNode? _drawerReturnFocus;
   double _drawerDragProgress = 0.0;
   bool _devicesInPairMode = false;
-  final int _focusChatEpoch = 0;
+  int _focusChatEpoch = 0;
   double _dragStartX = 0.0;
   double _dragStartProgress = 0.0;
   bool _draggingDrawer = false;
@@ -1176,6 +1178,111 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       widget.providers.setAgent(sessionAgent);
     }
     _selectDestination(OxV4NavDestination.chat);
+  }
+
+  OxAgentDiaryShareScope? _diaryShareScopeForSession(
+    String agentId,
+    OxChatSessionMeta session,
+  ) {
+    if (session.agentId != agentId || session.usesDesktopSettings) return null;
+    return widget.providers.diaryShareScope(
+      agentId,
+      session.id,
+      modelOverride: session.modelOverride,
+    );
+  }
+
+  List<OxDiaryConversationChoice> _diaryConversationChoices(String agentId) {
+    final providers = widget.providers;
+    final agent = providers.activeAgentById(agentId);
+    final provider = agent == null
+        ? null
+        : providers.resolveProviderForAgent(agent);
+    if (provider == null) return const [];
+
+    final activeId = _chatRuntime.activeSessionId;
+    final choices = <OxDiaryConversationChoice>[];
+    final titleCounts = <String, int>{};
+    for (final session in _chatRuntime.sessions) {
+      final scope = _diaryShareScopeForSession(agentId, session);
+      if (scope == null) continue;
+      final choice = (
+        scope: scope,
+        title: session.title,
+        providerLabel: provider.name,
+      );
+      titleCounts.update(session.title, (count) => count + 1, ifAbsent: () => 1);
+      if (session.id == activeId) {
+        choices.insert(0, choice);
+      } else {
+        choices.add(choice);
+      }
+    }
+    return [
+      for (final choice in choices)
+        if (titleCounts[choice.title] == 1)
+          choice
+        else
+          (
+            scope: choice.scope,
+            title: '${choice.title} · ${choice.scope.sessionId == activeId ? '当前会话' : choice.scope.sessionId}',
+            providerLabel: choice.providerLabel,
+          ),
+    ];
+  }
+
+  OxDiaryConversationSharing _diarySharingFor(
+    OxRouteEntry origin,
+    String agentId,
+  ) => OxDiaryConversationSharing(
+    choices: (owner) => mounted &&
+            widget.router.activeSubEntry == origin &&
+            owner == agentId
+        ? _diaryConversationChoices(owner)
+        : const [],
+    openConversation: (sessionId) =>
+        _openDiaryConversation(origin, agentId, sessionId),
+  );
+
+  void _openDiaryConversation(
+    OxRouteEntry origin,
+    String agentId,
+    String sessionId,
+  ) {
+    if (!mounted || widget.router.activeSubEntry != origin) return;
+    final session = _chatRuntime.sessions
+        .where((row) => row.id == sessionId)
+        .firstOrNull;
+    if (session == null || _diaryShareScopeForSession(agentId, session) == null) {
+      OxToast.show(context, '目标会话已不可用。');
+      return;
+    }
+    if (_popGuardCtrl.hasGuards) {
+      OxToast.show(context, '请先完成当前编辑，再打开会话。');
+      return;
+    }
+    final active = _chatRuntime.activeSessionId;
+    if (active != sessionId &&
+        (_chatPageKey.currentState?.visibleDraft(active)?.length ?? 0) >
+            OxChatRuntimeController.maxDraftChars) {
+      OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
+      return;
+    }
+
+    final shellRoute = ModalRoute.of(context);
+    if (shellRoute == null || !shellRoute.isActive) return;
+    Navigator.of(context).popUntil(
+      (route) => identical(route, shellRoute) ||
+          route.popDisposition != RoutePopDisposition.pop ||
+          route.willHandlePopInternally,
+    );
+    if (!shellRoute.isCurrent) {
+      OxToast.show(context, '请先完成当前操作，再打开会话。');
+      return;
+    }
+    if (widget.router.tab != OxMainTab.chat) widget.router.popToRootOfTab();
+    _selectChatSession(sessionId);
+    setState(() => _focusChatEpoch++);
   }
 
   Widget buildPhoneDisplayPage({VoidCallback? dismissPreview}) =>
@@ -3680,6 +3787,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
           workflows: _workflows,
           openWorkflowChat: _openReplyTask,
+          diarySharing: (agentId) => _diarySharingFor(entry, agentId),
         );
       case OxSubRouteId.agentDetail:
         return AgentDetailPage(
@@ -3688,6 +3796,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           runtime: _chatRuntime,
           workflows: _workflows,
           openWorkflowChat: _openReplyTask,
+          diarySharing: (agentId) => _diarySharingFor(entry, agentId),
         );
       case OxSubRouteId.agentPersona:
         return PersonaEditorPage(

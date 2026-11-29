@@ -152,6 +152,7 @@ class OxOperitPromptHistory {
     final function = call['function'];
     if (function is Map &&
         (function['name'] == OxAgentDiaryTool.name ||
+         function['name'] == OxAgentDiaryTool.readName ||
          function['name'] == OxAgentAccountsTool.name ||
          function['name'] == OxAgentActivityTool.name ||
          function['name'] == OxAgentActivityTool.shareName ||

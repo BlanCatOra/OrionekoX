@@ -31,12 +31,14 @@ class AgentWorkspacePage extends StatefulWidget {
     this.runtime,
     this.workflows,
     this.openWorkflowChat,
+    this.diarySharing,
   });
 
   final OxAppProviders? providers;
   final OxChatRuntimeController? runtime;
   final OxWorkflowRuntime? workflows;
   final void Function(OxChatTaskRef)? openWorkflowChat;
+  final OxDiaryConversationSharing Function(String agentId)? diarySharing;
 
   @override
   State<AgentWorkspacePage> createState() => _AgentWorkspacePageState();
@@ -523,6 +525,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     agentId: agent.id,
                     workflows: widget.workflows,
                     openChat: widget.openWorkflowChat,
+                    diarySharing: widget.diarySharing?.call(agent.id),
                   ),
                 ),
               OxButton(
@@ -556,6 +559,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     context,
                     providers: providers,
                     agentId: agent.id,
+                    sharing: widget.diarySharing?.call(agent.id),
                   ),
                 ),
                 OxButton(

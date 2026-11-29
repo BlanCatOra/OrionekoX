@@ -21,6 +21,7 @@ Future<void> showOxAgentToday(
   required String agentId,
   OxWorkflowRuntime? workflows,
   void Function(OxChatTaskRef)? openChat,
+  OxDiaryConversationSharing? diarySharing,
 }) async {
   await oxPushPage<void>(
     context,
@@ -29,6 +30,7 @@ Future<void> showOxAgentToday(
       agentId: agentId,
       workflows: workflows,
       openChat: openChat,
+      diarySharing: diarySharing,
     ),
   );
 }
@@ -40,6 +42,7 @@ class AgentTodayPage extends StatefulWidget {
     required this.agentId,
     this.workflows,
     this.openChat,
+    this.diarySharing,
     this.clock,
   });
 
@@ -47,6 +50,7 @@ class AgentTodayPage extends StatefulWidget {
   final String agentId;
   final OxWorkflowRuntime? workflows;
   final void Function(OxChatTaskRef)? openChat;
+  final OxDiaryConversationSharing? diarySharing;
   final DateTime Function()? clock;
 
   @override
@@ -214,6 +218,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
         agentId: widget.agentId,
         entryId: entryId,
         day: _day,
+        sharing: widget.diarySharing,
       );
 
   void _openWorkflowChat(OxChatTaskRef task) {
