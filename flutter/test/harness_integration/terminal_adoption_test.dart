@@ -104,14 +104,16 @@ void main() {
 
   Future<void> waitFor(
     String description,
-    bool Function() condition, {
+    FutureOr<bool> Function() condition, {
     Duration timeout = const Duration(seconds: 5),
   }) async {
     final watch = Stopwatch()..start();
-    while (!condition() && watch.elapsed < timeout) {
+    var reached = await condition();
+    while (!reached && watch.elapsed < timeout) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
+      reached = await condition();
     }
-    expect(condition(), isTrue, reason: description);
+    expect(reached, isTrue, reason: description);
   }
 
   setUp(() async {
@@ -1724,6 +1726,15 @@ void main() {
           await tester.tap(verify);
           await waitFor('原轮次结束', () => !chat.hasParkedTerminalReply &&
             chat.messages.last.deliveryState == (partial ? 'sent' : 'interrupted'));
+          if (!partial) {
+            final config = providers.resolveHarnessConfig(agent);
+            final sessions = providers.harnessService.sessions;
+            await waitFor('已保存过期轮次的游标变更', () async {
+              final record = await sessions.read(owner, config);
+              return record.pending?['replayTurn'] == null &&
+                  record.pending?['replayRequest'] == null;
+            });
+          }
         });
         await tester.pumpAndSettle();
         expect(find.text('继续接收'), findsNothing);
