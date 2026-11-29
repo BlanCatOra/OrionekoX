@@ -1,5 +1,7 @@
 import 'memory_labels.dart';
+import 'memory_message_source.dart';
 import 'memory_recall_panel.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
@@ -10,8 +12,14 @@ import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 
 class RecallTestPage extends StatefulWidget {
   const RecallTestPage({
-    super.key, this.providers, this.runtime, this.onOpenSource, this.onOpenMatch,
-    this.initialQuery = '', this.initialScrollOffset = 0, this.chatTitles,
+    super.key,
+    this.providers,
+    this.runtime,
+    this.onOpenSource,
+    this.onOpenMatch,
+    this.initialQuery = '',
+    this.initialScrollOffset = 0,
+    this.chatTitles,
   });
   final OxMemoryChatTitles? chatTitles;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
@@ -43,6 +51,7 @@ class _RecallTestPageState extends State<RecallTestPage> {
     _recall.addListener(_displayRecall);
     _shownAgentId = widget.providers?.currentAgentId;
     widget.providers?.addListener(_onAgentChanged);
+    widget.runtime?.addListener(_refreshRecallSummaries);
     if (widget.initialQuery.isNotEmpty) {
       _queryCtrl.text = widget.initialQuery;
       _recall.returnOffset = widget.initialScrollOffset;
@@ -53,15 +62,24 @@ class _RecallTestPageState extends State<RecallTestPage> {
   @override
   void didUpdateWidget(covariant RecallTestPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.providers, widget.providers)) return;
-    oldWidget.providers?.removeListener(_onAgentChanged);
-    widget.providers?.addListener(_onAgentChanged);
-    _resetRecall();
+    final runtimeChanged = !identical(oldWidget.runtime, widget.runtime);
+    if (runtimeChanged) {
+      oldWidget.runtime?.removeListener(_refreshRecallSummaries);
+      widget.runtime?.addListener(_refreshRecallSummaries);
+    }
+    if (!identical(oldWidget.providers, widget.providers)) {
+      oldWidget.providers?.removeListener(_onAgentChanged);
+      widget.providers?.addListener(_onAgentChanged);
+      _resetRecall();
+    } else if (runtimeChanged) {
+      _refreshRecallSummaries();
+    }
   }
 
   @override
   void dispose() {
     widget.providers?.removeListener(_onAgentChanged);
+    widget.runtime?.removeListener(_refreshRecallSummaries);
     _recall.dispose();
     _queryCtrl.dispose();
     super.dispose();
@@ -87,7 +105,36 @@ class _RecallTestPageState extends State<RecallTestPage> {
     widget.providers?.currentAgentId ?? '',
     _model,
     query,
+    runtime: widget.runtime,
   );
+
+  void _refreshRecallSummaries() {
+    _recall.refreshSummaries(
+      widget.providers?.memoryStore,
+      widget.providers?.currentAgentId ?? '',
+      _model,
+      widget.runtime,
+    );
+  }
+
+  void _openConversation(OxMemoryRecord record, String query) {
+    final runtime = widget.runtime;
+    final providers = widget.providers;
+    if (runtime == null || providers == null) return;
+    showMemoryConversationSource(
+      context,
+      providers: providers,
+      runtime: runtime,
+      record: record,
+      query: query,
+      expectedSourceText: record.content,
+      canRead: () =>
+          mounted &&
+          identical(widget.providers, providers) &&
+          identical(widget.runtime, runtime) &&
+          providers.currentAgentId == record.agentId,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => OxPageScaffold(
@@ -98,8 +145,12 @@ class _RecallTestPageState extends State<RecallTestPage> {
         agent: widget.providers?.currentAgentId ?? '',
         model: _model,
         runtime: widget.runtime,
-        recall: _recall, input: _queryCtrl, chatTitles: widget.chatTitles,
-        onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
+        recall: _recall,
+        input: _queryCtrl,
+        chatTitles: widget.chatTitles,
+        onOpenMatch: widget.onOpenMatch,
+        onOpenSource: widget.onOpenSource,
+        onOpenConversation: widget.runtime == null ? null : _openConversation,
       ),
     ],
   );

@@ -7,14 +7,11 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
-import 'package:orionekox/core/services/ox_memory_fts_service.dart';
 import 'memory_recall_panel.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
-import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
-import 'package:orionekox/features/context_governance/context_compaction_originals.dart';
 import 'package:orionekox/features/memory/memory_dreaming_panel.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/memory/memory_recall_controller.dart';
@@ -22,6 +19,7 @@ import 'package:orionekox/core/services/memory/ox_memory_recall.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
 import 'package:orionekox/core/services/memory/ox_bge_package.dart';
 import 'bge_model_page.dart';
+import 'memory_message_source.dart';
 
 typedef OxMemoryLibraryView = ({String query, String layer, int limit});
 
@@ -154,7 +152,8 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   @override
   void didUpdateWidget(covariant MemoryWorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.runtime, widget.runtime)) {
+    final runtimeChanged = !identical(oldWidget.runtime, widget.runtime);
+    if (runtimeChanged) {
       oldWidget.runtime?.removeListener(_onConversationChanged);
       widget.runtime?.addListener(_onConversationChanged);
       _conversationRevision++;
@@ -169,7 +168,12 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       oldWidget.providers?.removeListener(_onChanged);
       widget.providers?.addListener(_onChanged);
     }
-    if (!providersChanged && _shownAgentId == _agentId) return;
+    if (!providersChanged && _shownAgentId == _agentId) {
+      if (runtimeChanged && _tab == _MemoryViewTab.recall) {
+        _refreshRecallSummaries();
+      }
+      return;
+    }
     _resetRecall();
     if (_tab == _MemoryViewTab.embedding) _refreshBgeState();
   }
@@ -198,6 +202,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
   void _onConversationChanged() {
     if (!mounted) return;
+    if (_tab == _MemoryViewTab.recall) _refreshRecallSummaries();
     final phase = widget.runtime?.phase;
     if (phase == OxStreamPhase.streaming || phase == OxStreamPhase.reconnecting) return;
     _conversationRevision++;
@@ -325,55 +330,21 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   }) {
     final runtime = widget.runtime;
     if (runtime == null) return;
+    final providers = widget.providers;
     _rememberLibrary();
-    OxSheet.show<void>(
+    showMemoryConversationSource(
       context,
-      title: record.layer == OxMemoryLayer.l0 ? '对话原文' : '会话摘要',
-      bodyHandlesScroll: true,
-      child: ListenableBuilder(
-        listenable: runtime,
-        builder: (context, _) {
-          final source = runtime.locateMessageForReading(
-            agentId: record.agentId,
-            sessionId: record.sourceSession,
-            messageId: record.sourceTurnId,
-          );
-          final t = OxThemeScope.of(context);
-          if (source == null || record.agentId != _agentId) {
-            return Text('此条来源已变化。', style: t.typography.bodyMuted);
-          }
-          final message = source.message;
-          final text = message.text.isEmpty ? message.rawMarkdown : message.text;
-          if (expectedSourceText != null && text != expectedSourceText) {
-            return Text('此条来源已变化。', style: t.typography.bodyMuted);
-          }
-          final hasOriginals = record.layer == OxMemoryLayer.l1 && message.localOriginalCount > 0;
-          final canJump = !source.archived && widget.onOpenChat != null &&
-              record.agentId == widget.providers?.currentAgentId;
-          return OxExcerptReader(
-            text: text,
-            searchLabel: '查找正文',
-            initialQuery: query,
-            style: t.typography.body,
-            footer: OxListTile(
-              title: source.session.title,
-              subtitle: hasOriginals
-                  ? '${message.localOriginalCount} 条压缩前原文'
-                  : source.archived ? '压缩前原文' : null,
-              showChevron: hasOriginals || canJump,
-              onTap: hasOriginals
-                  ? () => showCompactionOriginals(context, runtime, source.session, message)
-                  : !canJump
-                    ? null
-                    : () {
-                        Navigator.of(context).pop();
-                        widget.onOpenChat!(record.agentId, source.session.id, message.id);
-                      },
-              showDivider: false,
-            ),
-          );
-        },
-      ),
+      providers: providers,
+      runtime: runtime,
+      record: record,
+      query: query,
+      expectedSourceText: expectedSourceText,
+      canRead: () =>
+          mounted &&
+          identical(widget.runtime, runtime) &&
+          identical(widget.providers, providers) &&
+          _agentId == record.agentId,
+      onOpenChat: widget.onOpenChat,
     );
   }
 
@@ -404,15 +375,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   ) ?? const [];
 
   Future<void> _runRecall(String q) => _recall.search(
-    _store, _agentId, _model, q, sessionSummaries: _sessionSummaries,
+    _store, _agentId, _model, q, runtime: widget.runtime,
   );
 
-  bool _openConversationHit(OxMemoryFtsHit hit, String query) {
-    if (hit.layer != OxMemoryLayer.l1.key) return false;
-    final summary = _sessionSummaries.where((record) => record.id == hit.id).singleOrNull;
-    if (summary == null) return false;
-    _readConversationRecord(summary, query);
-    return true;
+  void _refreshRecallSummaries() {
+    _recall.refreshSummaries(_store, _agentId, _model, widget.runtime);
   }
 
   Future<void> _rebuildIndex() async {
@@ -537,6 +504,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             setState(() => _tab = next);
             if (next == _MemoryViewTab.library) _rememberLibrary();
             if (next == _MemoryViewTab.embedding) _refreshBgeState();
+            if (next == _MemoryViewTab.recall) _refreshRecallSummaries();
           },
         ),
         SizedBox(height: sp.md),
@@ -548,8 +516,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
               store: _store, agent: _agentId, model: _model,
               recall: _recall, input: _recallCtrl, chatTitles: widget.chatTitles,
               onOpenMatch: widget.onOpenMatch, onOpenSource: widget.onOpenSource,
-              onSearch: _runRecall,
-              openConversationHit: widget.runtime == null ? null : _openConversationHit,
+              onOpenConversation: widget.runtime == null
+                  ? null
+                  : (record, query) => _readConversationRecord(
+                      record,
+                      query,
+                      expectedSourceText: record.content,
+                    ),
               runtime: widget.runtime,
             ),
             _MemoryViewTab.embedding => _buildEmbeddingTab(t),

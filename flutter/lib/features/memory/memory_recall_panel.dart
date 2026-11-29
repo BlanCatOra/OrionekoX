@@ -28,8 +28,7 @@ class MemoryRecallPanel extends StatelessWidget {
     this.chatTitles,
     this.onOpenMatch,
     this.onOpenSource,
-    this.onSearch,
-    this.openConversationHit,
+    this.onOpenConversation,
     this.runtime,
   });
 
@@ -41,8 +40,7 @@ class MemoryRecallPanel extends StatelessWidget {
   final OxMemoryChatTitles? chatTitles;
   final MemoryRecallOpenMatch? onOpenMatch;
   final ValueChanged<OxMemoryRecord>? onOpenSource;
-  final ValueChanged<String>? onSearch;
-  final bool Function(OxMemoryFtsHit hit, String query)? openConversationHit;
+  final void Function(OxMemoryRecord record, String query)? onOpenConversation;
   final OxChatRuntimeController? runtime;
 
   Set<(String, String)> _sourcesNeedingReview(Iterable<OxMemoryFtsHit> hits) {
@@ -72,7 +70,7 @@ class MemoryRecallPanel extends StatelessWidget {
     final canOpen =
         onOpenMatch != null ||
         onOpenSource != null ||
-        openConversationHit != null;
+        onOpenConversation != null;
 
     if (hits.isNotEmpty && recall.returnOffset > 0) {
       final offset = recall.returnOffset;
@@ -90,12 +88,7 @@ class MemoryRecallPanel extends StatelessWidget {
 
     void search() {
       if (store != null && input.text.trim().isNotEmpty && !recall.loading) {
-        final search = onSearch;
-        if (search != null) {
-          search(input.text);
-        } else {
-          recall.search(store, agent, model, input.text);
-        }
+        recall.search(store, agent, model, input.text, runtime: runtime);
       }
     }
 
@@ -104,7 +97,11 @@ class MemoryRecallPanel extends StatelessWidget {
       try {
         final record = store?.resolveRecallHit(agent, hit);
         if (record == null) {
-          if (openConversationHit?.call(hit, query) != true) {
+          final summary = recall.sessionSummary(hit);
+          final callback = onOpenConversation;
+          if (summary != null && callback != null) {
+            callback(summary, query);
+          } else {
             OxToast.show(context, '当前无法打开这条记忆。');
           }
         } else if (onOpenMatch case final callback?) {

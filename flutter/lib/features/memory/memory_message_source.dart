@@ -43,6 +43,97 @@ String memoryMessageAction(OxChatReadingSource source) {
   return source.archived ? '阅读压缩前原文' : '阅读来源消息';
 }
 
+Future<void> showMemoryConversationSource(
+  BuildContext context, {
+  required OxAppProviders? providers,
+  required OxChatRuntimeController runtime,
+  required OxMemoryRecord record,
+  required String query,
+  required bool Function() canRead,
+  String? expectedSourceText,
+  void Function(String agent, String session, String message)? onOpenChat,
+}) {
+  String body(OxChatMessage message) =>
+      message.text.isEmpty ? message.rawMarkdown : message.text;
+
+  OxChatReadingSource? resolve() {
+    if (!canRead()) return null;
+    final source = runtime.locateMessageForReading(
+      agentId: record.agentId,
+      sessionId: record.sourceSession,
+      messageId: record.sourceTurnId,
+    );
+    if (source == null ||
+        (expectedSourceText != null &&
+            body(source.message) != expectedSourceText)) {
+      return null;
+    }
+    return source;
+  }
+
+  return OxSheet.show<void>(
+    context,
+    title: record.layer == OxMemoryLayer.l0 ? '对话原文' : '会话摘要',
+    bodyHandlesScroll: true,
+    child: ListenableBuilder(
+      listenable: Listenable.merge([runtime, providers]),
+      builder: (context, _) {
+        final source = resolve();
+        final t = OxThemeScope.of(context);
+        if (source == null) {
+          return Text('此条来源已变化。', style: t.typography.bodyMuted);
+        }
+        final message = source.message;
+        final hasOriginals =
+            record.layer == OxMemoryLayer.l1 && message.localOriginalCount > 0;
+        VoidCallback? openSource;
+        if (hasOriginals) {
+          bool canReadArchive() => identical(resolve()?.message, message);
+          openSource = () {
+            if (!canReadArchive()) return;
+            showCompactionOriginals(
+              context,
+              runtime,
+              source.session,
+              message,
+              accessChanges: providers,
+              canRead: canReadArchive,
+            );
+          };
+        } else if (!source.archived &&
+            onOpenChat != null &&
+            record.agentId == providers?.currentAgentId) {
+          openSource = () {
+            if (record.agentId != providers?.currentAgentId ||
+                resolve() == null) {
+              return;
+            }
+            Navigator.of(context).pop();
+            onOpenChat(record.agentId, source.session.id, message.id);
+          };
+        }
+        return OxExcerptReader(
+          text: body(message),
+          searchLabel: '查找正文',
+          initialQuery: query,
+          style: t.typography.body,
+          footer: OxListTile(
+            title: source.session.title,
+            subtitle: hasOriginals
+                ? '${message.localOriginalCount} 条压缩前原文'
+                : source.archived
+                ? '压缩前原文'
+                : null,
+            showChevron: openSource != null,
+            onTap: openSource,
+            showDivider: false,
+          ),
+        );
+      },
+    ),
+  );
+}
+
 /// 面板打开前和每次状态变化时，从原会话重新读取同一条消息。
 Future<void> showMemoryMessageSource(
   BuildContext context, {
