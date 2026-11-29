@@ -294,21 +294,29 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     if (_day != _today) return null;
     final agentId = widget.agentId;
     final presence = widget.providers.agentPresence;
+    final remoteTasks = presence.remoteTasksFor(agentId);
+    final remoteApprovals = <OxChatTaskRef>{
+      for (final remote in remoteTasks)
+        if (remote.phase == OxAgentRemotePhase.awaitingApproval) remote.task,
+    };
     final runtime = widget.workflows;
     final overview = runtime?.todayOverview(agentId, now: _now());
     final rows = <Widget>[
       for (final activity in presence.activitiesFor(agentId))
         _activityRow(context, activity),
+      for (final remote in remoteTasks) _remoteTaskRow(context, remote),
       for (final request in presence.requestsFor(agentId))
-        OxListTile(
-          title: request.kind.label,
-          subtitle: request.sessionTitle,
-          leading: Icon(oxAgentRequestIcon(request.kind), size: 19),
-          showChevron: widget.openChat != null,
-          onTap: widget.openChat == null
-              ? null
-              : () => _openWorkflowChat(request.task),
-        ),
+        if (request.kind != OxAgentRequestKind.approval ||
+            !remoteApprovals.contains(request.task))
+          OxListTile(
+            title: request.kind.label,
+            subtitle: request.sessionTitle,
+            leading: Icon(oxAgentRequestIcon(request.kind), size: 19),
+            showChevron: widget.openChat != null,
+            onTap: widget.openChat == null
+                ? null
+                : () => _openWorkflowChat(request.task),
+          ),
       for (final run in overview?.active ?? const <OxWorkflowTodayRun>[])
         OxListTile(
           title: run.name,
@@ -348,6 +356,31 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     return OxCard(
       padding: EdgeInsets.zero,
       child: Column(children: rows),
+    );
+  }
+
+  Widget _remoteTaskRow(BuildContext context, OxAgentRemoteTask remote) {
+    final syncedAt = remote.lastSyncedAtMs;
+    final String syncLabel;
+    if (syncedAt == null) {
+      syncLabel = '同步时间未知';
+    } else {
+      final date = DateTime.fromMillisecondsSinceEpoch(syncedAt);
+      final time = _time(context, date);
+      final when = DateUtils.isSameDay(date, _today)
+          ? time
+          : '${_date(date)} $time';
+      syncLabel = '最近同步 $when';
+    }
+    return OxListTile(
+      title: remote.phase.label,
+      subtitle: '${remote.sessionTitle}\n$syncLabel',
+      subtitleMaxLines: null,
+      leading: Icon(oxAgentRemotePhaseIcon(remote.phase), size: 19),
+      showChevron: widget.openChat != null,
+      onTap: widget.openChat == null
+          ? null
+          : () => _openWorkflowChat(remote.task),
     );
   }
 

@@ -10,6 +10,7 @@ class OxListTile extends StatefulWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleMaxLines = 3,
     this.matchQuery = '',
     this.leading,
     this.trailing,
@@ -24,6 +25,9 @@ class OxListTile extends StatefulWidget {
 
   final String title, matchQuery;
   final String? subtitle;
+
+  /// 为 null 时按副标题内容换行。
+  final int? subtitleMaxLines;
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -114,7 +118,7 @@ class _OxListTileState extends State<OxListTile> {
                                 baseStyle: t.typography.bodyMuted.copyWith(
                                   color: c.contentSecondary,
                                 ),
-                                maxLines: 3,
+                                maxLines: widget.subtitleMaxLines,
                               ),
                             ],
                           ],

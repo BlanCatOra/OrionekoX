@@ -80,6 +80,7 @@ part 'chat_api_attachments.dart';
 part 'chat_image_generation.dart';
 part 'chat_local_compaction.dart';
 part 'chat_continuation.dart';
+part 'chat_remote_activity.dart';
 part 'chat_terminal_adoption.dart';
 part 'chat_native_adoption.dart';
 
@@ -1425,7 +1426,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     );
     _appProviders?.addListener(_checkPetAgents);
     _appProviders?.addListener(_checkPendingUserQuestion);
+    _appProviders?.addListener(_syncRemoteHarnessActivity);
     if (resumeHarness) _resumeSavedHarnessTurn();
+    _syncRemoteHarnessActivity();
   }
 
   void Function(String agent)? onHumanTurnAccepted;
@@ -1569,6 +1572,8 @@ class OxChatRuntimeController extends ChangeNotifier {
   _HarnessPendingApproval? _harnessApproval;
   OxHarnessReplay? _harnessReplay;
   OxHarnessReplay? _desktopWatchReplay;
+  ({int token, String agent, String binding, int? lastSyncedAtMs})?
+  _remoteHarnessRun;
   final _watchCodes = <(String, String), ({OxHarnessReplay replay, OxWatchCode code, Uri? endpoint})>{};
   final _finishedWatches = <(String, String), ({OxHarnessReplay replay, DateTime until, Timer timer})>{};
   final _watchRequests = <(String, String)>{};
@@ -1580,6 +1585,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   harnessApprovalFor(String messageId) {
     final approval = _harnessApproval;
     if (approval == null || approval.messageId != messageId ||
+        phase == OxStreamPhase.reconnecting ||
         _harnessSessionId != activeSessionId) {
       return null;
     }
@@ -1607,11 +1613,15 @@ class OxChatRuntimeController extends ChangeNotifier {
       );
     }
     final remote = _harnessApproval;
-    if (remote == null || remote.messageId != messageId || _harnessSessionId != activeSessionId) return null;
+    if (remote == null || remote.messageId != messageId ||
+        phase == OxStreamPhase.reconnecting || _harnessSessionId != activeSessionId) {
+      return null;
+    }
     return (
       tool: null,
       decide: (status) {
-        if (_harnessSessionId == activeSessionId &&
+        if (phase != OxStreamPhase.reconnecting &&
+            _harnessSessionId == activeSessionId &&
             identical(_harnessApproval, remote)) {
           resolveApproval(messageId, status);
         }
@@ -4210,6 +4220,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       }
     }
 
+    _beginRemoteHarnessActivity(reqToken, originAgentId, config);
+    _syncRemoteHarnessActivity();
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
@@ -4291,7 +4303,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
 
     void changed() {
-      if (visible) notifyListeners();
+      if (visible) {
+        notifyListeners();
+      } else {
+        _syncRemoteHarnessActivity();
+      }
     }
 
     void failed(String message, {bool hostInterrupted = false}) {
@@ -4399,6 +4415,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (!isCurrent()) return;
         final replay = receipt(bridge, attempt, connection, turn: turn);
         if (!_matchesReplayOwner(replay)) return;
+        _recordRemoteHarnessSync(reqToken, confirmed: replay);
         if (config.usesDesktop) {
           _desktopWatchReplay = replay;
         } else {
@@ -4409,6 +4426,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onSequence: (sequence) {
         if (!isCurrent()) return;
+        _recordRemoteHarnessSync(reqToken);
         if (!visible && sequence >= catchUp) {
           final rows = _sessionMessages[originSessionId]!;
           final index = rows.indexOf(prior!);
@@ -4420,14 +4438,19 @@ class OxChatRuntimeController extends ChangeNotifier {
           changed();
         }
         if (visible) _harnessReplay?.seen = sequence;
+        _syncRemoteHarnessActivity();
       },
       onHeartbeat: () {
-        if (!isCurrent() || approvalsLive) return;
+        if (!isCurrent()) return;
+        _recordRemoteHarnessSync(reqToken);
+        final restoreApproval = !approvalsLive && previewApproval != null;
         approvalsLive = true;
-        if (previewApproval != null) {
+        if (restoreApproval) {
           reply.approvalStatus = OxApprovalStatus.pending;
           if (visible) _harnessApproval = previewApproval;
           changed();
+        } else {
+          _syncRemoteHarnessActivity();
         }
       },
       onPermissionSender: (sender) => permissionSender = sender,
@@ -4440,7 +4463,8 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onReconnectingChanged: (reconnecting) {
         if (!isCurrent()) return;
-        if ((prior != null || permissionSender != null) && reconnecting && visible && approvalsLive) {
+        if (reconnecting && visible && approvalsLive &&
+            (!config.usesContainer || prior != null || permissionSender != null)) {
           previewApproval = _harnessApproval;
           _harnessApproval = null;
           approvalsLive = false;
@@ -4455,6 +4479,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (!isCurrent()) return;
         if (reply.deliveryState != 'streaming') return;
         if (piece.isNotEmpty) {
+          _recordRemoteHarnessSync(reqToken);
           reply._receivingThought = false;
           reply._harnessAttachmentProgress = null;
         }
@@ -4466,6 +4491,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onEvent: (event) {
         if (!isCurrent()) return;
+        _recordRemoteHarnessSync(reqToken);
         if (event.type == 'permission_request') {
           reply._receivingThought = false;
           reply._harnessAttachmentProgress = null;
@@ -4646,6 +4672,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onSession: (native) {
         if (!isCurrent()) return;
+        _recordRemoteHarnessSync(reqToken);
         reply.nativeSession = native;
         changed();
       },
@@ -4930,6 +4957,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     streamingSessionId = _harnessSessionId = replay.owner;
     _harnessReply = prior;
     phase = OxStreamPhase.reconnecting;
+    _beginRemoteHarnessActivity(
+      token, replay.agent, config, lastSyncedAtMs: replay.lastSyncedAtMs,
+    );
     final handle = _harnessService.resume(
       config: config,
       replay: replay,
@@ -4950,6 +4980,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       ),
     );
     _watchHarnessCall(handle);
+    _syncRemoteHarnessActivity();
   }
 
   void _watchHarnessCall(OxHarnessTurnHandle handle) {
@@ -5466,6 +5497,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void _clearHarnessTurn(int reqToken) {
     _cancelContainerReplySave();
     _forgetReplay();
+    _remoteHarnessRun = null;
     if (_activeStreamToken == reqToken) {
       _activeStreamToken = null;
       streamingSessionId = null;
@@ -7014,6 +7046,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void notifyListeners() {
+    _syncRemoteHarnessActivity();
     _appProviders?.agentPresence.updateRequests(this, _agentRequests());
     super.notifyListeners();
   }
@@ -7063,7 +7096,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final remote = _harnessApproval;
     final reply = _harnessReply;
-    if (remote != null && reply != null && remote.messageId == reply.id &&
+    if (phase != OxStreamPhase.reconnecting &&
+        remote != null && reply != null && remote.messageId == reply.id &&
         reply.approvalStatus == OxApprovalStatus.pending) {
       final session = sessions.where((row) => row.id == _harnessSessionId).firstOrNull;
       if (session != null) {
@@ -7695,6 +7729,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final replayConfig = _replayConfig;
     final parked = terminal != null && _parkTerminalReplay(stopping: true);
     _forgetReplay(invalidate: !parked);
+    _remoteHarnessRun = null;
     _streamTimer?.cancel();
     final imageCall = _activeImageGeneration;
     _activeImageGeneration = null;
@@ -8410,6 +8445,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _watchCodes.clear();
     _appProviders?.removeListener(_checkPetAgents);
     _appProviders?.removeListener(_checkPendingUserQuestion);
+    _appProviders?.removeListener(_syncRemoteHarnessActivity);
     for (final pending in _pendingApprovals.values) {
       pending.conversation.pet?.onRevoked = null;
     }
@@ -8435,6 +8471,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _harnessApproval = null;
     _pendingApprovals.clear();
     _appProviders?.agentPresence.updateRequests(this, const []);
+    _appProviders?.agentPresence.updateRemoteTasks(this, const []);
     final cancelled = _activeOperationToken;
     if (cancelled != null) _cancelledOperations.add(cancelled);
     _activeOperationToken = null;

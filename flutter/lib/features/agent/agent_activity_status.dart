@@ -14,6 +14,14 @@ IconData oxAgentRequestIcon(OxAgentRequestKind kind) => switch (kind) {
   OxAgentRequestKind.approval => Icons.check_circle_outline_rounded,
 };
 
+IconData oxAgentRemotePhaseIcon(OxAgentRemotePhase phase) => switch (phase) {
+  OxAgentRemotePhase.connecting => Icons.link_rounded,
+  OxAgentRemotePhase.running => Icons.desktop_windows_outlined,
+  OxAgentRemotePhase.awaitingApproval => Icons.check_circle_outline_rounded,
+  OxAgentRemotePhase.reconnecting => Icons.sync_rounded,
+  OxAgentRemotePhase.waitingToResume => Icons.pause_circle_outline_rounded,
+};
+
 class AgentActivityStatus extends StatelessWidget {
   const AgentActivityStatus({
     super.key,

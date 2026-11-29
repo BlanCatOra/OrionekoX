@@ -707,9 +707,11 @@ class OxHarnessReplay {
     this.requestId,
     this.watchSourceBinding = '',
     this.seen = 0,
+    int? lastSyncedAtMs,
     this.promptProfile,
     this.operitPrompt,
-  }) : assert(turn.isEmpty == (requestId != null));
+  }) : _lastSyncedAtMs = _validSyncTime(lastSyncedAtMs),
+       assert(turn.isEmpty == (requestId != null));
   final String owner, agent, user, reply, bridge, turn, attempt, connection;
   // 等待 Host 确认期间使用提交编号查询。同一记录只保存一种标识。
   final String? requestId;
@@ -718,8 +720,22 @@ class OxHarnessReplay {
   final OxPromptProfileReceipt? promptProfile;
   final OxOperitPromptReceipt? operitPrompt;
   int seen;
+  int? _lastSyncedAtMs;
 
-  /// 保留远端轮次和本机位置，更新已核验的连接指纹。
+  static const _maxDateTimeMs = 8640000000000000;
+
+  /// 最近一次与 Host 确认同步的时间，Unix 毫秒。
+  int? get lastSyncedAtMs => _lastSyncedAtMs;
+
+  void noteSync(DateTime at) {
+    final time = at.millisecondsSinceEpoch;
+    if (time > (_lastSyncedAtMs ?? 0)) _lastSyncedAtMs = time;
+  }
+
+  static int? _validSyncTime(int? time) =>
+      time != null && time > 0 && time <= _maxDateTimeMs ? time : null;
+
+  /// 保留远端轮次、本机位置和同步时间，更新已核验的连接指纹。
   OxHarnessReplay rebind(String connection) => OxHarnessReplay(
     owner: owner,
     agent: agent,
@@ -731,6 +747,7 @@ class OxHarnessReplay {
     attempt: attempt,
     connection: connection,
     seen: seen,
+    lastSyncedAtMs: lastSyncedAtMs,
     promptProfile: promptProfile,
     operitPrompt: operitPrompt,
   );
@@ -746,6 +763,7 @@ class OxHarnessReplay {
     'attempt': attempt,
     'connection': connection,
     'seen': seen,
+    'last_synced_at_ms': ?lastSyncedAtMs,
     if (promptProfile case final profile? when profile.hostContext)
       'prompt_profile': profile.toJson(),
     if (operitPrompt case final receipt?)
@@ -780,6 +798,7 @@ class OxHarnessReplay {
       return null;
     }
     final profile = OxPromptProfileReceipt.read(raw['prompt_profile']);
+    final syncedAt = raw['last_synced_at_ms'];
     return OxHarnessReplay(
       owner: raw['owner'],
       agent: raw['agent'],
@@ -791,6 +810,7 @@ class OxHarnessReplay {
       attempt: raw['attempt'],
       connection: raw['connection'],
       seen: seen,
+      lastSyncedAtMs: syncedAt is int ? syncedAt : null,
       promptProfile: profile?.hostContext == true ? profile : null,
       operitPrompt: OxOperitPromptReceipt.readHostContext(raw['operit_prompt']),
     );

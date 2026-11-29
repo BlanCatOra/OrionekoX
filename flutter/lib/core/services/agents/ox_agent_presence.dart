@@ -51,6 +51,25 @@ typedef OxAgentRequest = ({
   String sessionTitle,
 });
 
+enum OxAgentRemotePhase {
+  connecting('正在连接电脑'),
+  running('电脑正在执行'),
+  awaitingApproval('电脑端待确认'),
+  reconnecting('正在重连电脑'),
+  waitingToResume('电脑回复待续收');
+
+  const OxAgentRemotePhase(this.label);
+
+  final String label;
+}
+
+typedef OxAgentRemoteTask = ({
+  OxChatTaskRef task,
+  String sessionTitle,
+  OxAgentRemotePhase phase,
+  int? lastSyncedAtMs,
+});
+
 class OxAgentPresence extends ChangeNotifier {
   OxAgentPresence(this._reading, this._workspace) {
     _reading.addListener(_removeEndedReadings);
@@ -61,6 +80,7 @@ class OxAgentPresence extends ChangeNotifier {
   final OxWorkspaceStore _workspace;
   final _activities = <Object, OxAgentActivity>{};
   final _requests = <Object, List<OxAgentRequest>>{};
+  final _remoteTasks = <Object, List<OxAgentRemoteTask>>{};
   bool _disposed = false;
 
   List<OxAgentActivity> activitiesFor(String agentId) => [
@@ -90,6 +110,36 @@ class OxAgentPresence extends ChangeNotifier {
       _requests[source] = List.unmodifiable(requests);
     }
     notifyListeners();
+  }
+
+  List<OxAgentRemoteTask> remoteTasksFor(String agentId) => [
+    for (final tasks in _remoteTasks.values)
+      for (final task in tasks)
+        if (task.task.agent == agentId) task,
+  ];
+
+  void updateRemoteTasks(Object source, List<OxAgentRemoteTask> tasks) {
+    final previous = _remoteTasks[source] ?? const <OxAgentRemoteTask>[];
+    if (_disposed || listEquals(previous, tasks)) return;
+    if (tasks.isEmpty) {
+      _remoteTasks.remove(source);
+    } else {
+      _remoteTasks[source] = List.unmodifiable(tasks);
+    }
+    // 当前时间由传输回执更新，界面的时间精度为分钟。
+    int? minute(int? ms) =>
+        ms == null ? null : ms ~/ Duration.millisecondsPerMinute;
+    if (previous.length != tasks.length ||
+        tasks.indexed.any((entry) {
+          final (index, task) = entry;
+          final old = previous[index];
+          return old.task != task.task ||
+              old.phase != task.phase ||
+              old.sessionTitle != task.sessionTitle ||
+              minute(old.lastSyncedAtMs) != minute(task.lastSyncedAtMs);
+        })) {
+      notifyListeners();
+    }
   }
 
   void beginReading(
@@ -161,6 +211,7 @@ class OxAgentPresence extends ChangeNotifier {
     _reading.removeListener(_removeEndedReadings);
     _activities.clear();
     _requests.clear();
+    _remoteTasks.clear();
     super.dispose();
   }
 }

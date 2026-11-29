@@ -2478,15 +2478,20 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     }
                     final presence = widget.providers.agentPresence;
                     final activity = presence.activitiesFor(agentId).firstOrNull;
-                    final request = presence.requestsFor(agentId).firstOrNull;
-                    final workflows = activity == null && request == null
+                    final remote = presence.remoteTasksFor(agentId).firstOrNull;
+                    final request = presence.requestsFor(agentId)
+                        .where((row) => row.task != remote?.task)
+                        .firstOrNull;
+                    final workflows =
+                        activity == null && request == null && remote == null
                         ? _workflows?.todayOverview(agentId, now: DateTime.now())
                         : null;
-                    final status = switch ((activity, request, workflows?.current, workflows?.next)) {
-                      (final value?, _, _, _) => (value.label, oxAgentActivityIcon(value.kind)),
-                      (_, final value?, _, _) => (value.kind.label, oxAgentRequestIcon(value.kind)),
-                      (_, _, final run?, _) => ('${run.name} · ${run.status.label}', Icons.play_circle_outline),
-                      (_, _, _, final next?) => (
+                    final status = switch ((activity, request, remote, workflows?.current, workflows?.next)) {
+                      (final value?, _, _, _, _) => (value.label, oxAgentActivityIcon(value.kind)),
+                      (_, final value?, _, _, _) => (value.kind.label, oxAgentRequestIcon(value.kind)),
+                      (_, _, final task?, _, _) => (task.phase.label, oxAgentRemotePhaseIcon(task.phase)),
+                      (_, _, _, final run?, _) => ('${run.name} · ${run.status.label}', Icons.play_circle_outline),
+                      (_, _, _, _, final next?) => (
                         '${MaterialLocalizations.of(context).formatTimeOfDay(
                           TimeOfDay.fromDateTime(next.scheduledAt.toLocal()),
                           alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),

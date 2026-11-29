@@ -10,6 +10,7 @@ import 'package:orionekox/app/ox_router.dart';
 import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
@@ -1019,6 +1020,19 @@ void main() {
             }))!;
             final userId = reply.turnId;
             final toolId = reply.toolChain.single.id;
+            final initial = providers.agentPresence
+                .remoteTasksFor(agent.id)
+                .single;
+            expect(initial.task, (
+              agent: agent.id,
+              session: owner,
+              message: reply.id,
+              turn: userId,
+            ));
+            expect(initial.sessionTitle, chat.activeSession.title);
+            expect(initial.phase, OxAgentRemotePhase.awaitingApproval);
+            expect(initial.lastSyncedAtMs, greaterThan(0));
+            expect(chat.harnessApprovalFor(reply.id)?.id, approvalId);
 
             if (wasBackgrounded) await setLifecycle(AppLifecycleState.paused);
             await tester.runAsync(() async {
@@ -1033,10 +1047,22 @@ void main() {
             expect(reply.deliveryState, 'interrupted');
             expect(reply.text, partialText);
             expect(chat.currentDraft, draft);
-            final other = chat.sessions
-                .firstWhere((session) => session.id != owner)
-                .id;
-            chat.switchSession(other);
+            final parked = providers.agentPresence
+                .remoteTasksFor(agent.id)
+                .single;
+            expect(parked.task, initial.task);
+            expect(parked.phase, OxAgentRemotePhase.waitingToResume);
+            expect(parked.lastSyncedAtMs, initial.lastSyncedAtMs);
+            expect(chat.harnessApprovalFor(reply.id), isNull);
+            expect(providers.agentPresence.requestsFor(agent.id), isEmpty);
+            final otherSession = chat.sessions.firstWhere(
+              (session) => session.id != owner && session.agentId != agent.id,
+            );
+            expect(
+              providers.agentPresence.remoteTasksFor(otherSession.agentId),
+              isEmpty,
+            );
+            chat.switchSession(otherSession.id);
             final otherDraft = chat.currentDraft;
 
             alternateCalls.clear();
@@ -1054,7 +1080,20 @@ void main() {
                     OxApprovalStatus.pending,
                 timeout: const Duration(seconds: 8),
               );
-              expect(chat.activeSessionId, other);
+              final recovered = providers.agentPresence
+                  .remoteTasksFor(agent.id)
+                  .single;
+              expect(recovered.task, initial.task);
+              expect(recovered.phase, OxAgentRemotePhase.awaitingApproval);
+              expect(
+                recovered.lastSyncedAtMs,
+                greaterThanOrEqualTo(initial.lastSyncedAtMs!),
+              );
+              expect(
+                providers.agentPresence.remoteTasksFor(otherSession.agentId),
+                isEmpty,
+              );
+              expect(chat.activeSessionId, otherSession.id);
               expect(chat.currentDraft, otherDraft);
               chat.switchSession(owner);
               chat.resolveApproval(reply.id, OxApprovalStatus.approved);
@@ -1083,6 +1122,7 @@ void main() {
             expect(chat.currentDraft, draft);
             expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
             expect(chat.hasSavedHarnessTurn, isFalse);
+            expect(providers.agentPresence.remoteTasksFor(agent.id), isEmpty);
           } finally {
             await tester.pumpWidget(const SizedBox.shrink());
           }

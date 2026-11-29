@@ -415,6 +415,100 @@ void main() {
     });
   });
 
+  group('远端回放记录', () {
+    const turn = '0123456789abcdef0123456789abcdef';
+    const request = 'abcdef0123456789abcdef0123456789';
+    final legacy = <String, dynamic>{
+      'owner': 'conversation',
+      'agent': 'agent',
+      'user': 'question',
+      'reply': 'answer',
+      'bridge': 'bridge-42',
+      'attempt': 'attempt',
+      'connection': 'a' * 64,
+      'turn': turn,
+      'seen': 7,
+    };
+
+    test('保留旧回放形状与互斥的轮次标识', () {
+      final replay = OxHarnessReplay.fromJson(legacy)!;
+      expect(replay.lastSyncedAtMs, isNull);
+      expect(replay.toJson(), legacy);
+
+      final waiting = <String, dynamic>{
+        ...legacy,
+        'request_id': request,
+        'seen': 0,
+      }..remove('turn');
+      final pending = OxHarnessReplay.fromJson(waiting)!;
+      expect(pending.turn, isEmpty);
+      expect(pending.requestId, request);
+      expect(pending.lastSyncedAtMs, isNull);
+      expect(pending.toJson(), waiting);
+      expect(OxHarnessReplay.fromJson({...waiting, 'turn': turn}), isNull);
+      expect(OxHarnessReplay.fromJson({...waiting, 'seen': 1}), isNull);
+      expect(
+        OxHarnessReplay.fromJson({...waiting}..remove('request_id')),
+        isNull,
+      );
+    });
+
+    test('同步时间往返持久化，不能读取的时间保留未知状态', () {
+      const time = 1780000000000;
+      final saved = <String, dynamic>{...legacy, 'last_synced_at_ms': time};
+      final replay = OxHarnessReplay.fromJson(jsonDecode(jsonEncode(saved)))!;
+      expect(replay.lastSyncedAtMs, time);
+      expect(replay.toJson(), saved);
+
+      for (final bad in [
+        null,
+        0,
+        -1,
+        '$time',
+        time.toDouble(),
+        true,
+        8640000000000001,
+      ]) {
+        final restored = OxHarnessReplay.fromJson({
+          ...legacy,
+          'last_synced_at_ms': bad,
+        })!;
+        expect(restored.lastSyncedAtMs, isNull, reason: '$bad');
+        expect(restored.toJson(), legacy);
+      }
+    });
+
+    test('同步时间只接受正数并且单调前进，连接回绑保留已有时间', () {
+      final replay = OxHarnessReplay(
+        owner: 'conversation',
+        agent: 'agent',
+        user: 'question',
+        reply: 'answer',
+        bridge: 'bridge-42',
+        turn: turn,
+        attempt: 'attempt',
+        connection: 'a' * 64,
+        watchSourceBinding: 'local-source',
+        seen: 7,
+      );
+      replay.noteSync(DateTime.fromMillisecondsSinceEpoch(-1));
+      replay.noteSync(DateTime.fromMillisecondsSinceEpoch(0));
+      expect(replay.lastSyncedAtMs, isNull);
+      final later = DateTime.utc(2026, 6, 1);
+      replay.noteSync(later);
+      replay.noteSync(later.subtract(const Duration(seconds: 5)));
+      expect(replay.lastSyncedAtMs, later.millisecondsSinceEpoch);
+
+      final rebound = replay.rebind('d' * 64);
+      expect(rebound.watchSourceBinding, isEmpty);
+      expect(rebound.toJson(), {...replay.toJson(), 'connection': 'd' * 64});
+      final newest = later.add(const Duration(milliseconds: 1));
+      rebound.noteSync(newest);
+      expect(rebound.lastSyncedAtMs, newest.millisecondsSinceEpoch);
+      expect(replay.lastSyncedAtMs, later.millisecondsSinceEpoch);
+    });
+  });
+
   group('会话记录持久化', () {
     late Directory tempDir;
 

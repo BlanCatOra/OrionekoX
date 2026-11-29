@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/agents/ox_standalone_character_book.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
@@ -45,6 +46,7 @@ class _FaultBridge {
   bool holdPostHeaders = false;
   bool truncateLookup = false;
   bool holdReplayedPrefix = false;
+  Completer<void>? finishReplay;
   bool interruptReplay = false;
   String? partialNative;
   final prefixStarted = Completer<void>();
@@ -81,6 +83,9 @@ class _FaultBridge {
   Future<void> close() async {
     if (!release.isCompleted) release.complete();
     if (!remoteStopped.isCompleted) remoteStopped.complete();
+    if (finishReplay case final pending? when !pending.isCompleted) {
+      pending.complete();
+    }
     await _server.close(force: true);
   }
 
@@ -189,6 +194,10 @@ class _FaultBridge {
         'name': 'read',
         'content': '已读',
       });
+      if (finishReplay case final pending?) {
+        await request.response.flush();
+        await pending.future;
+      }
       send(5, {'type': 'done', 'native_session': 'n1'});
       await request.response.close();
       return;
@@ -681,7 +690,9 @@ void main() {
       final bridge = await setUpBridge();
       addTearDown(bridge.close);
       bridge.resumeEvents = true;
+      bridge.holdStream = true;
       bridge.replayStatuses.addAll([502, 503]);
+      final finishReplay = bridge.finishReplay = Completer<void>();
       final finished = Completer<void>();
       final phases = <OxStreamPhase>[];
       runtime.addListener(() {
@@ -694,9 +705,40 @@ void main() {
         }
       });
       await runtime.sendMessageWithActiveConfig('读取示例');
+      await waitForChat(() => runtime.messages.last.toolChain.isNotEmpty);
+      final original = runtime.messages.last;
+      final running = providers.agentPresence.remoteTasksFor('h').single;
+      expect(running.task, (
+        agent: 'h',
+        session: runtime.activeSessionId,
+        message: original.id,
+        turn: original.turnId,
+      ));
+      expect(running.sessionTitle, runtime.activeSession.title);
+      expect(running.phase, OxAgentRemotePhase.running);
+      expect(running.lastSyncedAtMs, greaterThan(0));
+
+      final disconnected = waitForChat(() => runtime.isHarnessReconnecting);
+      bridge.release.complete();
+      await disconnected;
+      final reconnecting = providers.agentPresence.remoteTasksFor('h').single;
+      expect(reconnecting.phase, OxAgentRemotePhase.reconnecting);
+      expect(reconnecting.task, running.task);
+      expect(reconnecting.lastSyncedAtMs, running.lastSyncedAtMs);
+      await waitForChat(
+        () => runtime.messages.last.toolChain.singleOrNull?.outputSummary == '已读',
+      );
+      final resumed = providers.agentPresence.remoteTasksFor('h').single;
+      expect(resumed.phase, OxAgentRemotePhase.running);
+      expect(resumed.task, running.task);
+      expect(resumed.lastSyncedAtMs, greaterThan(running.lastSyncedAtMs!));
+      finishReplay.complete();
       await finished.future.timeout(const Duration(seconds: 7));
 
       final reply = runtime.messages.firstWhere((m) => !m.isUser);
+      expect(reply.id, original.id);
+      expect(reply.turnId, original.turnId);
+      expect(providers.agentPresence.remoteTasksFor('h'), isEmpty);
       expect(reply.text, '首段续接正文');
       expect(reply.toolChain.single.outputSummary, '已读');
       expect(reply.toolChain.single.callId, 'call1');
@@ -778,6 +820,9 @@ void main() {
         final bridge = await setUpBridge();
         addTearDown(bridge.close);
         final requestId = await submitBeforeHeaders(bridge);
+        final connecting = providers.agentPresence.remoteTasksFor('h').single;
+        expect(connecting.phase, OxAgentRemotePhase.connecting);
+        expect(connecting.lastSyncedAtMs, isNull);
         bridge.resolveTurnRequest = true;
         bridge.holdReplayedPrefix = true;
         bridge.truncateLookup = true;
@@ -1127,6 +1172,9 @@ void main() {
       expect(await runtime.sendMessageWithActiveConfig('原始问题'), isTrue);
       await bridge.resumeRequested.future.timeout(const Duration(seconds: 4));
       final unfinished = runtime.messagesOf(owner).last;
+      final previous = providers.agentPresence.remoteTasksFor('h').single;
+      expect(previous.phase, OxAgentRemotePhase.reconnecting);
+      expect(previous.lastSyncedAtMs, greaterThan(0));
       expect(unfinished.hasPromptProfileDetails, isFalse);
       final bookSources = List<String>.of(unfinished.characterBookSources);
       expect(bookSources.single, contains('卷册'));
@@ -1150,6 +1198,10 @@ void main() {
         appProviders: providers,
         seedInitialDemo: false,
       );
+      final reopening = providers.agentPresence.remoteTasksFor('h').single;
+      expect(reopening.phase, OxAgentRemotePhase.reconnecting);
+      expect(reopening.task, previous.task);
+      expect(reopening.lastSyncedAtMs, previous.lastSyncedAtMs);
       final restored = Completer<void>();
       runtime.addListener(() {
         if (runtime.messagesOf(owner).last.deliveryState == 'sent' &&
@@ -1189,6 +1241,7 @@ void main() {
       expect(bridge.replayCursors, [2, 0]);
       expect(bridge.turnPosts, 1);
       expect(persistence.loadSync()['chatHarnessReplay'], isNull);
+      expect(providers.agentPresence.remoteTasksFor('h'), isEmpty);
     });
 
     test('等待远端补收期间修改连接，仅中断原会话并保留未确认工具', () async {

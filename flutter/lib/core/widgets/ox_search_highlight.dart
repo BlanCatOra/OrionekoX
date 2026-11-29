@@ -14,17 +14,18 @@ class OxSearchHighlight extends StatelessWidget {
   final String text;
   final String query;
   final TextStyle baseStyle;
-  final int maxLines;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final q = query.trim();
+    final overflow = maxLines == null ? TextOverflow.clip : TextOverflow.ellipsis;
     if (q.isEmpty) {
       return Text(
         text,
         maxLines: maxLines,
-        overflow: TextOverflow.ellipsis,
+        overflow: overflow,
         style: baseStyle,
       );
     }
@@ -50,7 +51,7 @@ class OxSearchHighlight extends StatelessWidget {
     return Text.rich(
       TextSpan(style: baseStyle, children: spans),
       maxLines: maxLines,
-      overflow: TextOverflow.ellipsis,
+      overflow: overflow,
     );
   }
 }
