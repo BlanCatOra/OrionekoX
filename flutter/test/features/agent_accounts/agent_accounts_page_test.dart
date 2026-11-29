@@ -19,6 +19,11 @@ const _token = 'sample-credential-input';
 const _body = '**观察记录**\n\n晴，详情见 https://news.example/notes';
 const _time = 1780000000000;
 const _tokenKey = ValueKey('mastodon-access-token');
+const _libraryKey = ValueKey('agent-credentials-library');
+const _savedSourceKey = ValueKey('mastodon-use-saved-credential');
+const _manualSourceKey = ValueKey('mastodon-use-access-token');
+const _selectCredentialKey = ValueKey('mastodon-select-credential');
+const _editCredentialKey = ValueKey('mastodon-edit-credential');
 
 void main() {
   late _FakeAccounts service;
@@ -117,6 +122,7 @@ void main() {
 
   testWidgets('保存授权、更新同一账号的令牌、暂停恢复及确认移除', (tester) async {
     await _mount(tester, page());
+    expect(find.byKey(_libraryKey), findsNothing);
     await _tap(tester, '添加账号');
     await _enter(tester, _field('实例地址（HTTPS）'), _instance);
     await _enter(tester, _field('账号别名（选填）'), _alias);
@@ -174,6 +180,182 @@ void main() {
     await _tapFinder(tester, find.widgetWithText(OxButton, '移除账号'));
     expect(service.bound, isEmpty);
     expect(find.text('暂无账号'), findsOneWidget);
+  });
+
+  testWidgets('账号和活动均可打开凭据库，新连接仅能选择本 Agent 的可用凭据', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final selected = _credential('main', '社区发帖');
+    final credentials = _FakeCredentialAccounts()
+      ..saved.addAll([
+        selected,
+        _credential('paused', '暂停凭据', paused: true),
+        _credential('foreign', '其他 Agent 凭据', agentId: 'south'),
+      ]);
+    addTearDown(credentials.dispose);
+    await _mount(tester, _credentialsPage(credentials), scale: 2, dark: true);
+    expect(find.byKey(_libraryKey), findsOneWidget);
+    await _tap(tester, '活动');
+    await _tapFinder(tester, find.byKey(_libraryKey));
+    expect(find.text('社区凭据库'), findsOneWidget);
+    expect(find.text(_agentName), findsOneWidget);
+    expect(find.text('其他 Agent 凭据'), findsNothing);
+    await _back(tester);
+    await _tap(tester, '账号');
+
+    await _tap(tester, '添加账号');
+    await _enter(tester, _field('账号别名（选填）'), _alias);
+    final tokenInput = find.descendant(
+      of: find.byKey(_tokenKey),
+      matching: find.byType(TextField),
+    );
+    await _enter(tester, find.byKey(_tokenKey), _token);
+    await _tapFinder(tester, find.byKey(_savedSourceKey), scroll: _sheetScroll);
+    expect(find.byKey(_tokenKey), findsNothing);
+    expect(_field('实例地址（HTTPS）'), findsNothing);
+    await _tapFinder(
+      tester,
+      find.byKey(_manualSourceKey),
+      scroll: _sheetScroll,
+    );
+    expect(tester.widget<TextField>(tokenInput).controller!.text, isEmpty);
+    await _tapFinder(tester, find.byKey(_savedSourceKey), scroll: _sheetScroll);
+    expect(
+      tester.widget<OxButton>(find.widgetWithText(OxButton, '验证并连接')).onPressed,
+      isNull,
+    );
+
+    await _tapFinder(
+      tester,
+      find.byKey(_selectCredentialKey),
+      scroll: _sheetScroll,
+    );
+    expect(
+      find.byKey(const ValueKey('mastodon-credential-paused')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('mastodon-credential-foreign')),
+      findsNothing,
+    );
+    await _tapFinder(
+      tester,
+      find.byKey(const ValueKey('mastodon-credential-main')),
+      scroll: _sheetScroll,
+    );
+    await _tapFinder(tester, find.byType(OxSwitch).at(1), scroll: _sheetScroll);
+    await _tap(tester, '验证并连接', scroll: _sheetScroll);
+    expect(credentials.credentialReads, everyElement(_agentId));
+    expect(credentials.connectionAttempts, isEmpty);
+    expect(credentials.bound.single.credentialId, selected.id);
+    expect(credentials.bound.single.allowDrafts, isTrue);
+    expect(find.text(_alias), findsOneWidget);
+    expect(find.text('social.example · 已连接 · 社区发帖'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('凭据暂停后草稿不可发布，账号只能换绑为同一实例和身份的凭据', (tester) async {
+    final original = _credential('main', '社区发帖');
+    final replacement = _credential('replacement', '社区备用');
+    final credentials = _FakeCredentialAccounts()
+      ..saved.addAll([
+        original,
+        replacement,
+        _credential('wrong-host', '不同实例', instance: 'https://other.example'),
+        _credential('wrong-id', '不同账号', remoteId: '99'),
+      ])
+      ..seedDraft(account: _account(credential: original));
+    addTearDown(credentials.dispose);
+    await _mount(tester, _credentialsPage(credentials));
+    await _tapFinder(tester, find.byKey(_libraryKey));
+    await _tapFinder(
+      tester,
+      find.byKey(const ValueKey('agent-credential-pause-main')),
+    );
+    await _back(tester);
+    expect(find.text('social.example · 凭据不可用 · 社区发帖'), findsOneWidget);
+
+    await _tap(tester, '公开草稿');
+    expect(find.text('凭据不可用。恢复或更换凭据后可发布此草稿。'), findsOneWidget);
+    expect(find.text('发布帖子'), findsNothing);
+    expect(credentials.published, isEmpty);
+    await _back(tester);
+
+    await _tap(tester, _alias);
+    expect(find.text('凭据不可用'), findsOneWidget);
+    await _tapFinder(tester, find.byKey(_editCredentialKey));
+    expect(find.byKey(_tokenKey), findsNothing);
+    expect(find.text('已选凭据不可用'), findsOneWidget);
+    await _tapFinder(
+      tester,
+      find.byKey(_selectCredentialKey),
+      scroll: _sheetScroll,
+    );
+    expect(
+      find.byKey(const ValueKey('mastodon-credential-main')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('mastodon-credential-wrong-host')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('mastodon-credential-wrong-id')),
+      findsNothing,
+    );
+    await _tapFinder(
+      tester,
+      find.byKey(const ValueKey('mastodon-credential-replacement')),
+      scroll: _sheetScroll,
+    );
+    credentials.bindError = StateError('synthetic binding failure');
+    await _tap(tester, '验证并更新', scroll: _sheetScroll);
+    expect(find.text('未能绑定凭据'), findsOneWidget);
+    expect(find.textContaining('synthetic binding failure'), findsNothing);
+    expect(credentials.bound.single.credentialId, original.id);
+
+    credentials.bindError = null;
+    await _tap(tester, '验证并更新', scroll: _sheetScroll);
+    expect(credentials.bound.single.credentialId, replacement.id);
+    expect(credentials.bound.single.id, _account().id);
+    expect(credentials.bound.single.allowDrafts, isTrue);
+    expect(find.text(replacement.label), findsOneWidget);
+    await _back(tester);
+    await _tap(tester, '公开草稿');
+    expect(find.text('发布帖子'), findsOneWidget);
+  });
+
+  testWidgets('凭据读取失败可重试，缺少匹配凭据时可改用手动令牌', (tester) async {
+    final unavailable = _credential('main', '社区发帖');
+    final credentials = _FakeCredentialAccounts()
+      ..bound.add(_account(credential: unavailable, credentialAvailable: false))
+      ..credentialReadError = StateError('synthetic read failure');
+    addTearDown(credentials.dispose);
+    await _mount(tester, _credentialsPage(credentials));
+
+    await _tap(tester, _alias);
+    await _tapFinder(tester, find.byKey(_editCredentialKey));
+    expect(find.text('无法读取凭据'), findsOneWidget);
+    expect(find.textContaining('synthetic read failure'), findsNothing);
+    credentials.credentialReadError = null;
+    await _tap(tester, '重试', scroll: _sheetScroll);
+    expect(find.text('暂无匹配的凭据'), findsOneWidget);
+    await _tapFinder(
+      tester,
+      find.byKey(_manualSourceKey),
+      scroll: _sheetScroll,
+    );
+    await _enter(tester, find.byKey(_tokenKey), _token);
+    await _tap(tester, '验证并更新', scroll: _sheetScroll);
+    expect(
+      credentials.connectionAttempts.single.replace?.credentialId,
+      unavailable.id,
+    );
+    expect(credentials.bound.single.credentialId, isNull);
+    expect(credentials.bound.single.credentialAvailable, isTrue);
+    expect(find.text('更新访问令牌'), findsOneWidget);
+    expect(find.text('凭据不可用'), findsNothing);
   });
 
   testWidgets('草稿显示完整纯文本，用户再次确认后才发布并展示帖子 ID', (tester) async {
@@ -399,6 +581,18 @@ Future<void> _mount(
   if (settle) await tester.pumpAndSettle();
 }
 
+AgentAccountsPage _credentialsPage(_FakeCredentialAccounts service) =>
+    AgentAccountsPage(
+      accounts: service,
+      agentId: _agentId,
+      agentName: _agentName,
+    );
+
+Future<void> _back(WidgetTester tester) async {
+  tester.state<NavigatorState>(find.byType(Navigator)).pop();
+  await tester.pumpAndSettle();
+}
+
 Finder get _sheetScroll => find
     .descendant(
       of: find.byType(SingleChildScrollView).last,
@@ -459,22 +653,43 @@ Future<void> _tapFinder(
   }
 }
 
-OxAgentAccount _account({String agentId = _agentId, String label = _alias}) =>
-    OxAgentAccount(
-      id: 'account-$agentId',
-      agentId: agentId,
-      label: label,
-      origin: Uri.parse(_instance),
-      identity: const OxAgentSocialIdentity(
-        remoteId: '45',
-        handle: '@observer',
-      ),
-      revision: 1,
-      paused: false,
-      allowRead: false,
-      allowDrafts: true,
-      allowAutomation: false,
-    );
+OxAgentCredential _credential(
+  String id,
+  String label, {
+  String agentId = _agentId,
+  String instance = _instance,
+  String remoteId = '45',
+  bool paused = false,
+}) => OxAgentCredential(
+  id: id,
+  agentId: agentId,
+  label: label,
+  origin: Uri.parse(instance),
+  identity: OxAgentSocialIdentity(remoteId: remoteId, handle: '@observer'),
+  revision: 1,
+  paused: paused,
+);
+
+OxAgentAccount _account({
+  String agentId = _agentId,
+  String label = _alias,
+  OxAgentCredential? credential,
+  bool credentialAvailable = true,
+}) => OxAgentAccount(
+  id: 'account-$agentId',
+  agentId: agentId,
+  label: label,
+  origin: Uri.parse(_instance),
+  identity: const OxAgentSocialIdentity(remoteId: '45', handle: '@observer'),
+  revision: 1,
+  paused: false,
+  allowRead: false,
+  allowDrafts: true,
+  allowAutomation: false,
+  credentialId: credential?.id,
+  credentialLabel: credential?.label,
+  credentialAvailable: credentialAvailable,
+);
 
 typedef _ConnectionAttempt = ({
   String agentId,
@@ -625,6 +840,7 @@ class _FakeAccounts extends ChangeNotifier implements OxAgentAccounts {
     bool? allowDrafts,
     bool? allowAutomation,
     bool? paused,
+    bool? credentialAvailable,
   }) {
     bound[bound.indexOf(account)] = OxAgentAccount(
       id: account.id,
@@ -637,6 +853,9 @@ class _FakeAccounts extends ChangeNotifier implements OxAgentAccounts {
       allowRead: allowRead ?? account.allowRead,
       allowDrafts: allowDrafts ?? account.allowDrafts,
       allowAutomation: allowAutomation ?? account.allowAutomation,
+      credentialId: account.credentialId,
+      credentialLabel: account.credentialLabel,
+      credentialAvailable: credentialAvailable ?? account.credentialAvailable,
     );
     notifyListeners();
   }
@@ -648,16 +867,17 @@ class _FakeAccounts extends ChangeNotifier implements OxAgentAccounts {
   }
 
   void seedDraft({
+    OxAgentAccount? account,
     OxAgentDraftState state = OxAgentDraftState.pending,
     String? detail,
   }) {
-    final account = _account();
-    bound.add(account);
+    final target = account ?? _account();
+    bound.add(target);
     drafts.add(
       OxAgentAccountDraft(
         id: 'note',
         agentId: _agentId,
-        accountId: account.id,
+        accountId: target.id,
         accountLabel: '公开草稿',
         visibility: OxAgentPostVisibility.unlisted,
         state: state,
@@ -753,4 +973,98 @@ class _FakeAccounts extends ChangeNotifier implements OxAgentAccounts {
     );
     notifyListeners();
   }
+}
+
+class _FakeCredentialAccounts extends _FakeAccounts
+    implements OxAgentCredentials {
+  final saved = <OxAgentCredential>[];
+  final credentialReads = <String>[];
+  Object? credentialReadError;
+  Object? bindError;
+
+  @override
+  Future<List<OxAgentCredential>> credentialsFor(String agentId) async {
+    credentialReads.add(agentId);
+    if (credentialReadError case final error?) throw error;
+    return saved.toList();
+  }
+
+  @override
+  Future<OxAgentAccount> connectWithCredential({
+    required String agentId,
+    required OxAgentCredential credential,
+    required String label,
+    required bool allowRead,
+    required bool allowDrafts,
+    required bool allowAutomation,
+    OxAgentAccount? replace,
+    void Function()? checkCurrent,
+  }) async {
+    checkCurrent?.call();
+    if (bindError case final error?) throw error;
+    final account = OxAgentAccount(
+      id: replace?.id ?? 'bound-${bound.length}',
+      agentId: agentId,
+      label: label.isEmpty ? credential.identity.handle : label,
+      origin: credential.origin,
+      identity: credential.identity,
+      revision: (replace?.revision ?? 0) + 1,
+      paused: replace?.paused ?? false,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      allowAutomation: allowAutomation,
+      credentialId: credential.id,
+      credentialLabel: credential.label,
+    );
+    if (replace == null) {
+      bound.add(account);
+    } else {
+      bound[bound.indexOf(replace)] = account;
+    }
+    notifyListeners();
+    return account;
+  }
+
+  @override
+  Future<void> setCredentialPaused(
+    OxAgentCredential credential,
+    bool paused,
+  ) async {
+    saved[saved.indexOf(credential)] = OxAgentCredential(
+      id: credential.id,
+      agentId: credential.agentId,
+      label: credential.label,
+      origin: credential.origin,
+      identity: credential.identity,
+      revision: credential.revision + 1,
+      paused: paused,
+    );
+    final linked = bound
+        .where((account) => account.credentialId == credential.id)
+        .toList();
+    if (linked.isEmpty) notifyListeners();
+    for (final account in linked) {
+      _replaceAccount(account, credentialAvailable: !paused);
+    }
+  }
+
+  @override
+  Future<OxAgentCredential> createMastodonCredential({
+    required String agentId,
+    required String label,
+    required String instance,
+    required String accessToken,
+    void Function()? checkCurrent,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<OxAgentCredential> rotateMastodonCredential(
+    OxAgentCredential credential,
+    String accessToken, {
+    void Function()? checkCurrent,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> revokeCredential(OxAgentCredential credential) =>
+      throw UnimplementedError();
 }

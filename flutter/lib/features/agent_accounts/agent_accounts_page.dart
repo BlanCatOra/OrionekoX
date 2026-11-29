@@ -5,6 +5,8 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 
+import 'agent_credentials_page.dart';
+
 part 'agent_account_activity.dart';
 part 'agent_account_settings.dart';
 part 'agent_draft_page.dart';
@@ -113,6 +115,19 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
     if (connected != null) _onAccountsChanged();
   }
 
+  Future<void> _openCredentials(OxAgentCredentials credentials) async {
+    if (_route?.isCurrent == false) return;
+    await oxPushPage<void>(
+      context,
+      AgentCredentialsPage(
+        credentials: credentials,
+        agentId: _agentId,
+        agentName: widget.page.agentName,
+      ),
+    );
+    _onAccountsChanged();
+  }
+
   Future<void> _openSettings(OxAgentAccount account) async {
     if (_route?.isCurrent == false || account.agentId != _agentId) return;
     await oxPushPage<void>(
@@ -138,10 +153,20 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
+    final credentials = _credentialsOf(_accounts);
     return FutureBuilder<OxAgentAccountsDashboard>(
       future: _dashboard,
       builder: (context, snapshot) => OxPageScaffold(
         title: 'Mastodon',
+        trailing: credentials == null
+            ? null
+            : OxButton(
+                key: const ValueKey('agent-credentials-library'),
+                label: '凭据库',
+                tone: OxButtonTone.ghost,
+                size: OxButtonSize.compact,
+                onPressed: () => _openCredentials(credentials),
+              ),
         onRefresh: _refresh,
         children: [
           Text(widget.page.agentName, style: t.typography.sectionTitle),
@@ -219,12 +244,13 @@ class _AgentAccountsViewState extends State<_AgentAccountsView> {
                 OxListTile(
                   key: ValueKey(account.id),
                   title: _accountName(account),
-                  subtitle:
-                      '${account.origin.host} · ${_accountStatus(account)}',
+                  subtitle: _accountSubtitle(account),
                   leading: Icon(
                     account.paused
                         ? Icons.pause_circle_outline_rounded
-                        : Icons.account_circle_outlined,
+                        : account.credentialAvailable
+                        ? Icons.account_circle_outlined
+                        : Icons.warning_amber_rounded,
                   ),
                   showDivider: index < accounts.length - 1,
                   showChevron: true,
@@ -320,7 +346,22 @@ String _activityTime(BuildContext context, int atMs) {
 String _accountName(OxAgentAccount account) =>
     account.label.trim().isEmpty ? account.identity.handle : account.label;
 
-String _accountStatus(OxAgentAccount account) => account.paused ? '已暂停' : '已连接';
+const _credentialUnavailable = '凭据不可用';
+
+String _accountStatus(OxAgentAccount account) {
+  if (account.paused) return '已暂停';
+  return account.credentialAvailable ? '已连接' : _credentialUnavailable;
+}
+
+String _accountSubtitle(OxAgentAccount account) => [
+  account.origin.host,
+  _accountStatus(account),
+  if (account.paused && !account.credentialAvailable) _credentialUnavailable,
+  ?account.credentialLabel,
+].join(' · ');
+
+OxAgentCredentials? _credentialsOf(OxAgentAccounts accounts) =>
+    accounts is OxAgentCredentials ? accounts as OxAgentCredentials : null;
 
 String _accountError(Object error, String fallback) =>
     error is OxAgentAccountException ? error.message : fallback;

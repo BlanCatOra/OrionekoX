@@ -20,7 +20,8 @@ bool _canPublish(OxAgentDraftReview review) =>
     (review.draft.state == OxAgentDraftState.pending ||
         review.draft.state == OxAgentDraftState.failed) &&
     review.account?.allowDrafts == true &&
-    review.account?.paused == false;
+    review.account?.paused == false &&
+    review.account?.credentialAvailable == true;
 
 class _AgentDraftPage extends StatefulWidget {
   const _AgentDraftPage({
@@ -203,6 +204,7 @@ class _AgentDraftPageState extends State<_AgentDraftPage> {
     final blockReason = switch (account) {
       null => '发布账号已移除。',
       OxAgentAccount(paused: true) => '恢复账号后可发布此草稿。',
+      OxAgentAccount(credentialAvailable: false) => '凭据不可用。恢复或更换凭据后可发布此草稿。',
       OxAgentAccount(allowDrafts: false) => '开启「起草帖子」授权后可发布。',
       _ => null,
     };

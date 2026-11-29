@@ -4,7 +4,8 @@ import 'ox_agent_account_models.dart';
 import 'ox_agent_account_store.dart';
 import 'ox_mastodon_client.dart';
 
-class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
+class OxAgentAccountsService extends ChangeNotifier
+    implements OxAgentAccounts, OxAgentCredentials {
   OxAgentAccountsService(
     this._store, {
     required this._isAgentActive,
@@ -52,6 +53,165 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
   }
 
   @override
+  Future<List<OxAgentCredential>> credentialsFor(String agentId) async {
+    _requireAgent(agentId);
+    final credentials = await _store.listCredentials(agentId);
+    _requireAgent(agentId);
+    return credentials;
+  }
+
+  @override
+  Future<OxAgentCredential> createMastodonCredential({
+    required String agentId,
+    required String label,
+    required String instance,
+    required String accessToken,
+    void Function()? checkCurrent,
+  }) async {
+    final origin = OxMastodonClient.instanceOrigin(instance.trim());
+    final token = accessToken.trim();
+    final alias = _connectionLabel(label, token);
+
+    void ensureCurrent() {
+      _requireAgent(agentId);
+      checkCurrent?.call();
+    }
+
+    ensureCurrent();
+    final identity = await _client.verify(
+      origin,
+      token,
+      checkCurrent: ensureCurrent,
+    );
+    ensureCurrent();
+    return _store.saveCredential(
+      agentId: agentId,
+      label: alias.isEmpty ? identity.handle : alias,
+      origin: origin,
+      identity: identity,
+      accessToken: token,
+      checkCurrent: ensureCurrent,
+    );
+  }
+
+  @override
+  Future<OxAgentCredential> rotateMastodonCredential(
+    OxAgentCredential credential,
+    String accessToken, {
+    void Function()? checkCurrent,
+  }) async {
+    final token = accessToken.trim();
+    _connectionLabel(credential.label, token);
+
+    void ensureCurrent() {
+      _requireAgent(credential.agentId);
+      checkCurrent?.call();
+      _store.checkCredentialCurrent(credential);
+    }
+
+    ensureCurrent();
+    final identity = await _client.verify(
+      credential.origin,
+      token,
+      checkCurrent: ensureCurrent,
+    );
+    ensureCurrent();
+    if (identity.remoteId != credential.identity.remoteId) {
+      throw const OxAgentAccountException('令牌对应另一个 Mastodon 账号。');
+    }
+    return _store.saveCredential(
+      agentId: credential.agentId,
+      label: credential.label,
+      origin: credential.origin,
+      identity: identity,
+      accessToken: token,
+      replace: credential,
+      checkCurrent: ensureCurrent,
+    );
+  }
+
+  @override
+  Future<void> setCredentialPaused(OxAgentCredential credential, bool paused) {
+    _requireAgent(credential.agentId);
+    return _store.setCredentialPaused(
+      credential,
+      paused,
+      checkCurrent: () => _requireAgent(credential.agentId),
+    );
+  }
+
+  @override
+  Future<void> revokeCredential(OxAgentCredential credential) {
+    _requireAgent(credential.agentId);
+    return _store.revokeCredential(
+      credential,
+      checkCurrent: () => _requireAgent(credential.agentId),
+    );
+  }
+
+  @override
+  Future<OxAgentAccount> connectWithCredential({
+    required String agentId,
+    required OxAgentCredential credential,
+    required String label,
+    required bool allowRead,
+    required bool allowDrafts,
+    required bool allowAutomation,
+    OxAgentAccount? replace,
+    void Function()? checkCurrent,
+  }) async {
+    if (credential.agentId != agentId) {
+      throw const OxAgentAccountException('请选用当前 Agent 的凭据。');
+    }
+    if (replace != null &&
+        (replace.agentId != agentId ||
+            replace.origin != credential.origin ||
+            replace.identity.remoteId != credential.identity.remoteId)) {
+      throw const OxAgentAccountException('请选用同一实例和账号的凭据。');
+    }
+    _checkPermissions(allowRead, allowDrafts, allowAutomation);
+
+    void ensureAgent() {
+      _requireAgent(agentId);
+      checkCurrent?.call();
+    }
+
+    void ensureCurrent() {
+      ensureAgent();
+      _store.checkCredentialCurrent(credential, requireAvailable: true);
+      if (replace != null) _store.checkCurrent(replace);
+    }
+
+    final token = await _store.accessCredential(
+      credential,
+      checkCurrent: ensureAgent,
+    );
+    final alias = _connectionLabel(label, token);
+    ensureCurrent();
+    final identity = await _client.verify(
+      credential.origin,
+      token,
+      checkCurrent: ensureCurrent,
+    );
+    ensureCurrent();
+    if (identity.remoteId != credential.identity.remoteId) {
+      throw const OxAgentAccountException('凭据对应的账号已变更。');
+    }
+    return _store.saveAccount(
+      agentId: agentId,
+      origin: credential.origin,
+      label: alias.isEmpty ? identity.handle : alias,
+      identity: identity,
+      credential: credential,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      allowAutomation: allowAutomation,
+      replace: replace,
+      checkCurrent: ensureCurrent,
+    );
+  }
+
+  @override
   Future<OxAgentAccount> connect({
     required String agentId,
     required String instance,
@@ -64,13 +224,8 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
     void Function()? checkCurrent,
   }) async {
     final origin = OxMastodonClient.instanceOrigin(instance.trim());
-    final alias = label.trim();
     final token = accessToken.trim();
-    if (alias.length > 60 ||
-        alias.contains(RegExp(r'[\x00-\x1F\x7F]')) ||
-        (token.isNotEmpty && alias.contains(token))) {
-      throw const OxAgentAccountException('请输入不超过 60 字的单行别名。');
-    }
+    final alias = _connectionLabel(label, token);
     if (replace != null &&
         (replace.agentId != agentId || replace.origin != origin)) {
       throw const OxAgentAccountException('请在原实例为同一账号更新令牌。');
@@ -153,7 +308,10 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
     final account = review.account;
     final draft = review.draft;
     _requireAgent(draft.agentId);
-    if (account == null || account.paused || !account.allowDrafts) {
+    if (account == null ||
+        account.paused ||
+        !account.credentialAvailable ||
+        !account.allowDrafts) {
       throw const OxAgentAccountException('账号当前无法发布，请检查授权。');
     }
     final current = await _store.reviewDraft(draft.agentId, draft.id);
@@ -250,6 +408,12 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
     final List<OxAgentPublicPost> posts;
     try {
       ensureCurrent();
+      if (!account.credentialAvailable) {
+        throw const OxAgentSocialException(
+          '账号的凭据不可用，请恢复或更换凭据。',
+          code: 'permission_denied',
+        );
+      }
       if (!_granted(account, actor) || !account.allowRead) {
         throw const OxAgentSocialException(
           '请在账号页查看关注流及工作流授权。',
@@ -349,8 +513,19 @@ class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
 
   static bool _granted(OxAgentAccount account, OxAgentAccountActor actor) =>
       !account.paused &&
+      account.credentialAvailable &&
       (account.allowRead || account.allowDrafts) &&
       (actor != OxAgentAccountActor.workflow || account.allowAutomation);
+
+  static String _connectionLabel(String label, String token) {
+    final alias = label.trim();
+    if (alias.length > 60 ||
+        alias.contains(RegExp(r'[\x00-\x1F\x7F]')) ||
+        (token.isNotEmpty && alias.contains(token))) {
+      throw const OxAgentAccountException('请输入不超过 60 字的单行别名。');
+    }
+    return alias;
+  }
 
   static void _checkPermissions(bool read, bool draft, bool workflow) {
     if (workflow && !read && !draft) {

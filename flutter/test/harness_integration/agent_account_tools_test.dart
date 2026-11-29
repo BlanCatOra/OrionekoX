@@ -14,14 +14,20 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import '../data_migration/synthetic_keyed_vault.dart';
 
 const _sampleToken = 'synthetic-stargazer-access';
+const _rotatedToken = 'synthetic-stargazer-replacement';
+const _otherIdentityToken = 'synthetic-astronomer-access';
 const _post = 'The sky cleared over the observatory.';
 const _draft = 'The observatory opens at seven this evening.';
 
 class _Social implements OxAgentSocialClient {
-  var reads = 0;
+  var verifications = 0;
   var publishes = 0;
+  final readTokens = <String>[];
+  Future<void> Function()? beforeRead;
   final posting = Completer<void>();
   final finishPost = Completer<void>();
+
+  int get reads => readTokens.length;
 
   @override
   Future<OxAgentSocialIdentity> verify(
@@ -30,8 +36,12 @@ class _Social implements OxAgentSocialClient {
     void Function()? checkCurrent,
   }) async {
     expect(origin.toString(), 'https://social.example');
-    expect(accessToken, _sampleToken);
     checkCurrent?.call();
+    verifications++;
+    if (accessToken == _otherIdentityToken) {
+      return const OxAgentSocialIdentity(remoteId: '203', handle: 'astronomer');
+    }
+    expect(accessToken, anyOf(_sampleToken, _rotatedToken));
     return const OxAgentSocialIdentity(remoteId: '101', handle: 'stargazer');
   }
 
@@ -42,10 +52,11 @@ class _Social implements OxAgentSocialClient {
     required int limit,
     void Function()? checkCurrent,
   }) async {
+    await beforeRead?.call();
     checkCurrent?.call();
-    expect(accessToken, _sampleToken);
+    expect(accessToken, anyOf(_sampleToken, _rotatedToken));
     expect(limit, 6);
-    reads++;
+    readTokens.add(accessToken);
     return const [
       OxAgentPublicPost(
         id: '102',
@@ -185,6 +196,26 @@ void main() {
     allowRead: true,
     allowDrafts: true,
     allowAutomation: automation,
+  );
+
+  Future<OxAgentCredential> createCredential() =>
+      accounts.createMastodonCredential(
+        agentId: first,
+        label: 'Observatory credential',
+        instance: 'https://social.example',
+        accessToken: _sampleToken,
+      );
+
+  Future<OxAgentAccount> bindCredential(
+    OxAgentCredential credential, {
+    String agentId = first,
+  }) => accounts.connectWithCredential(
+    agentId: agentId,
+    credential: credential,
+    label: 'Observatory',
+    allowRead: true,
+    allowDrafts: true,
+    allowAutomation: false,
   );
 
   test('API Agent 能读关注流和留草稿，只有人审的完整草稿可发布一次', () async {
@@ -331,5 +362,117 @@ void main() {
       isTrue,
     );
     expect(social.publishes, 0);
+  });
+
+  test('社区账号选用自己的凭据并跟随更新，工具只收到操作内容', () async {
+    final credential = await createCredential();
+    expect(await accounts.credentialsFor(second), isEmpty);
+    await expectLater(
+      bindCredential(credential, agentId: second),
+      throwsA(isA<OxAgentAccountException>()),
+    );
+    expect(social.verifications, 1);
+    final account = await bindCredential(credential);
+    expect(account.credentialId, credential.id);
+    expect(account.credentialLabel, credential.label);
+    model = (body) => _lastMessage(body)['role'] == 'tool'
+        ? {'content': '已查看结果。'}
+        : _call('home', {'action': 'home', 'account_id': account.id});
+
+    Future<String> read() async {
+      expect(
+        await chat.sendMessageWithActiveConfig('查看关注流。').timeout(timeout),
+        isTrue,
+      );
+      return _lastMessage(sent.last)['content'] as String;
+    }
+
+    expect(await read(), contains(_post));
+    await expectLater(
+      accounts.rotateMastodonCredential(credential, _otherIdentityToken),
+      throwsA(isA<OxAgentAccountException>()),
+    );
+    final rotated = await accounts.rotateMastodonCredential(
+      credential,
+      _rotatedToken,
+    );
+    expect(rotated.id, credential.id);
+    expect(rotated.revision, greaterThan(credential.revision));
+    expect(await read(), contains(_post));
+    expect(social.readTokens, [_sampleToken, _rotatedToken]);
+    for (final secret in [_sampleToken, _rotatedToken, _otherIdentityToken]) {
+      expect(jsonEncode(sent), isNot(contains(secret)));
+    }
+
+    await accounts.setCredentialPaused(rotated, true);
+    expect(await accounts.available(first, OxAgentAccountActor.agent), isEmpty);
+    final paused = (await accounts.credentialsFor(first)).single;
+    expect(paused.paused, isTrue);
+    await accounts.setCredentialPaused(paused, false);
+    expect(
+      (await accounts.available(first, OxAgentAccountActor.agent)).single.id,
+      account.id,
+    );
+
+    final current = (await accounts.credentialsFor(first)).single;
+    await accounts.revokeCredential(current);
+    expect(await accounts.credentialsFor(first), isEmpty);
+    final disconnected = (await accounts.dashboard(first)).accounts.single;
+    expect(disconnected.credentialAvailable, isFalse);
+    expect(await read(), contains('凭据不可用'));
+    expect(social.readTokens, [_sampleToken, _rotatedToken]);
+
+    final reconnected = await accounts.connect(
+      agentId: first,
+      instance: account.origin.toString(),
+      label: account.label,
+      accessToken: _sampleToken,
+      allowRead: true,
+      allowDrafts: true,
+      allowAutomation: false,
+      replace: disconnected,
+    );
+    expect(reconnected.id, account.id);
+    expect(reconnected.credentialId, isNull);
+    expect(await read(), contains(_post));
+    expect(social.readTokens, [_sampleToken, _rotatedToken, _sampleToken]);
+  });
+
+  test('撤回凭据使等待发送的关注流操作失效', () async {
+    final credential = await createCredential();
+    final account = await bindCredential(credential);
+    final ready = Completer<void>();
+    final release = Completer<void>();
+    social.beforeRead = () {
+      ready.complete();
+      return release.future;
+    };
+    final operation = accounts.readHome(
+      agentId: first,
+      accountId: account.id,
+      sessionId: chat.activeSessionId,
+      actor: OxAgentAccountActor.agent,
+      limit: 6,
+      checkCurrent: () {},
+    );
+    final rejected = expectLater(
+      operation,
+      throwsA(isA<OxAgentAccountException>()),
+    );
+    try {
+      await ready.future.timeout(timeout);
+      await accounts.revokeCredential(credential);
+    } finally {
+      release.complete();
+    }
+    await rejected;
+    expect(social.readTokens, isEmpty);
+    final activity = (await accounts.dashboard(first)).activity;
+    expect(
+      activity
+          .singleWhere((item) => item.action == OxAgentAccountAction.home)
+          .result,
+      OxAgentAccountResult.rejected,
+    );
   });
 }

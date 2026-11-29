@@ -8,6 +8,19 @@ _AccountPermissions _permissionsOf(OxAgentAccount? account) => (
   workflow: account?.allowAutomation ?? false,
 );
 
+enum _CredentialSource {
+  saved('使用已有凭据', 'mastodon-use-saved-credential'),
+  manual('输入访问令牌', 'mastodon-use-access-token');
+
+  const _CredentialSource(this.label, this.key);
+
+  final String label;
+  final String key;
+}
+
+String _credentialAction(OxAgentAccount account) =>
+    account.credentialId == null ? '更新访问令牌' : '更换凭据';
+
 Future<OxAgentAccount?> _showConnectionForm(
   BuildContext context, {
   required OxAgentAccounts accounts,
@@ -16,7 +29,7 @@ Future<OxAgentAccount?> _showConnectionForm(
   OxAgentAccount? replace,
 }) => OxSheet.show<OxAgentAccount>(
   context,
-  title: replace == null ? '添加 Mastodon 账号' : '更新访问令牌',
+  title: replace == null ? '添加 Mastodon 账号' : _credentialAction(replace),
   child: _ConnectionForm(
     accounts: accounts,
     agentId: agentId,
@@ -47,25 +60,115 @@ class _ConnectionFormState extends State<_ConnectionForm> {
   final _label = TextEditingController();
   final _token = TextEditingController();
   late _AccountPermissions _permissions = _permissionsOf(widget.replace);
+  late final OxAgentCredentials? _credentials = _credentialsOf(widget.accounts);
+  late _CredentialSource _source;
+  Future<List<OxAgentCredential>>? _savedCredentials;
+  String? _selectedCredentialId;
   bool _busy = false;
   String? _instanceError;
   String? _tokenError;
   String? _connectionError;
 
+  bool get _usesSaved => _source == _CredentialSource.saved;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCredentialId = widget.replace?.credentialId;
+    _source = _credentials != null && _selectedCredentialId != null
+        ? _CredentialSource.saved
+        : _CredentialSource.manual;
+    if (_usesSaved) _savedCredentials = _loadSavedCredentials()..ignore();
+    _credentials?.addListener(_reloadSavedCredentials);
+  }
+
   @override
   void dispose() {
+    _credentials?.removeListener(_reloadSavedCredentials);
     _instance.dispose();
     _label.dispose();
     _token.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    if (_busy || !widget.ownsPage()) return;
+  Future<List<OxAgentCredential>> _loadSavedCredentials() async {
+    final agentId = widget.agentId;
     final replace = widget.replace;
-    final instance = replace?.origin.toString() ?? _instance.text.trim();
+    final entries = await _credentials!.credentialsFor(agentId);
+    return [
+      for (final entry in entries)
+        if (entry.agentId == agentId &&
+            !entry.paused &&
+            (replace == null ||
+                (entry.origin == replace.origin &&
+                    entry.identity.remoteId == replace.identity.remoteId)))
+          entry,
+    ];
+  }
+
+  void _reloadSavedCredentials() {
+    if (!mounted || !widget.ownsPage() || !_usesSaved) return;
+    final saved = _loadSavedCredentials()..ignore();
+    setState(() {
+      _savedCredentials = saved;
+    });
+  }
+
+  void _changeSource(_CredentialSource source) {
+    if (_busy || _source == source) return;
+    FocusScope.of(context).unfocus();
+    _token.clear();
+    setState(() {
+      _source = source;
+      _instanceError = null;
+      _tokenError = null;
+      _connectionError = null;
+      if (_usesSaved) _savedCredentials = _loadSavedCredentials()..ignore();
+    });
+  }
+
+  Future<void> _pickCredential(List<OxAgentCredential> options) async {
+    final route = ModalRoute.of(context);
+    if (_busy || !widget.ownsPage() || route?.isCurrent == false) return;
+    FocusScope.of(context).unfocus();
+    final selected = await OxSheet.show<OxAgentCredential>(
+      context,
+      title: '选择已有凭据',
+      child: Builder(
+        builder: (context) => OxCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (index, entry) in options.indexed)
+                OxListTile(
+                  key: ValueKey('mastodon-credential-${entry.id}'),
+                  title: entry.label,
+                  subtitle: _credentialIdentity(entry),
+                  leading: const Icon(Icons.key_outlined),
+                  selected: entry.id == _selectedCredentialId,
+                  showDivider: index < options.length - 1,
+                  onTap: () => Navigator.of(context).pop(entry),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected == null ||
+        !mounted ||
+        !widget.ownsPage() ||
+        route?.isCurrent == false) {
+      return;
+    }
+    setState(() {
+      _selectedCredentialId = selected.id;
+      _connectionError = null;
+    });
+  }
+
+  bool _validateManualInput(String instance, String token) {
     final origin = Uri.tryParse(instance);
-    final token = _token.text.trim();
     final validOrigin =
         origin != null &&
         origin.scheme == 'https' &&
@@ -79,8 +182,11 @@ class _ConnectionFormState extends State<_ConnectionForm> {
       _tokenError = token.isEmpty ? '请粘贴访问令牌。' : null;
       _connectionError = null;
     });
-    if (!validOrigin || token.isEmpty) return;
+    return validOrigin && token.isNotEmpty;
+  }
 
+  Future<void> _submit(OxAgentCredential? credential) async {
+    if (_busy || (_usesSaved && credential == null)) return;
     final route = ModalRoute.of(context);
     bool isCurrent() =>
         mounted && widget.ownsPage() && route?.isCurrent != false;
@@ -88,28 +194,53 @@ class _ConnectionFormState extends State<_ConnectionForm> {
       if (!isCurrent()) throw const OxAgentAccountException('连接已取消。');
     }
 
+    if (!isCurrent()) return;
+    final replace = widget.replace;
+    final instance = replace?.origin.toString() ?? _instance.text.trim();
+    final token = _usesSaved ? null : _token.text.trim();
+    if (token != null && !_validateManualInput(instance, token)) return;
+    final label = replace?.label ?? _label.text.trim();
     FocusScope.of(context).unfocus();
     _token.clear();
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _connectionError = null;
+    });
     try {
-      final account = await widget.accounts.connect(
-        agentId: widget.agentId,
-        instance: instance,
-        label: replace?.label ?? _label.text.trim(),
-        accessToken: token,
-        allowRead: _permissions.read,
-        allowDrafts: _permissions.drafts,
-        allowAutomation: _permissions.workflow,
-        replace: replace,
-        checkCurrent: checkCurrent,
-      );
+      final account = token != null
+          ? await widget.accounts.connect(
+              agentId: widget.agentId,
+              instance: instance,
+              label: label,
+              accessToken: token,
+              allowRead: _permissions.read,
+              allowDrafts: _permissions.drafts,
+              allowAutomation: _permissions.workflow,
+              replace: replace,
+              checkCurrent: checkCurrent,
+            )
+          : await _credentials!.connectWithCredential(
+              agentId: widget.agentId,
+              credential: credential!,
+              label: label,
+              allowRead: _permissions.read,
+              allowDrafts: _permissions.drafts,
+              allowAutomation: _permissions.workflow,
+              replace: replace,
+              checkCurrent: checkCurrent,
+            );
       if (mounted && isCurrent()) Navigator.of(context).pop(account);
     } catch (error) {
       if (!isCurrent()) return;
-      final message = _accountError(error, '暂时无法验证访问令牌。');
       setState(() {
-        _connectionError =
-            '${message.replaceAll(token, '••••••••')} 请重新粘贴令牌后重试。';
+        if (token == null) {
+          _connectionError = _accountError(error, '暂时无法使用所选凭据。请重试，或输入访问令牌。');
+          _savedCredentials = _loadSavedCredentials()..ignore();
+        } else {
+          final message = _accountError(error, '暂时无法验证访问令牌。');
+          _connectionError =
+              '${message.replaceAll(token, '••••••••')} 请重新粘贴令牌后重试。';
+        }
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -117,10 +248,24 @@ class _ConnectionFormState extends State<_ConnectionForm> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FutureBuilder<List<OxAgentCredential>>(
+    future: _usesSaved ? _savedCredentials : null,
+    builder: _buildForm,
+  );
+
+  Widget _buildForm(
+    BuildContext context,
+    AsyncSnapshot<List<OxAgentCredential>> snapshot,
+  ) {
     final t = OxThemeScope.of(context);
     final sp = t.spacing;
     final replace = widget.replace;
+    final options = snapshot.connectionState == ConnectionState.done
+        ? snapshot.data
+        : null;
+    final selected = options
+        ?.where((entry) => entry.id == _selectedCredentialId)
+        .firstOrNull;
     final submitLabel = replace == null ? '验证并连接' : '验证并更新';
     return PopScope<OxAgentAccount>(
       onPopInvokedWithResult: (didPop, _) {
@@ -130,7 +275,35 @@ class _ConnectionFormState extends State<_ConnectionForm> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (replace == null) ...[
+          if (replace != null) ...[
+            _AccountIdentity(account: replace),
+            SizedBox(height: sp.lg),
+          ],
+          if (_credentials != null) ...[
+            Wrap(
+              spacing: sp.sm,
+              runSpacing: sp.xs,
+              children: [
+                for (final source in _CredentialSource.values)
+                  Semantics(
+                    selected: _source == source,
+                    child: OxButton(
+                      key: ValueKey(source.key),
+                      label: source.label,
+                      size: OxButtonSize.compact,
+                      tone: _source == source
+                          ? OxButtonTone.tintedCapsule
+                          : OxButtonTone.secondary,
+                      onPressed: _busy ? null : () => _changeSource(source),
+                    ),
+                  ),
+              ],
+            ),
+            SizedBox(height: sp.md),
+          ],
+          if (_usesSaved)
+            _savedCredentialField(context, snapshot, options, selected)
+          else if (replace == null)
             OxTextField(
               label: '实例地址（HTTPS）',
               hint: 'https://social.example',
@@ -139,6 +312,7 @@ class _ConnectionFormState extends State<_ConnectionForm> {
               errorText: _instanceError,
               enabled: !_busy,
             ),
+          if (replace == null) ...[
             SizedBox(height: sp.md),
             OxTextField(label: '账号别名（选填）', controller: _label, enabled: !_busy),
             SizedBox(height: sp.lg),
@@ -149,32 +323,33 @@ class _ConnectionFormState extends State<_ConnectionForm> {
                   ? null
                   : (value) => setState(() => _permissions = value),
             ),
-          ] else
-            _AccountIdentity(account: replace),
-          SizedBox(height: sp.lg),
-          Text(
-            '在 Mastodon 的「设置 → 开发」创建应用，按下列权限生成访问令牌。',
-            style: t.typography.bodyMuted,
-          ),
-          SizedBox(height: sp.xs),
-          _TokenScopes(permissions: _permissions),
-          SizedBox(height: sp.md),
-          OxTextField(
-            key: const ValueKey('mastodon-access-token'),
-            label: '访问令牌',
-            hint: '粘贴访问令牌',
-            controller: _token,
-            obscureText: true,
-            showPasswordToggle: false,
-            mono: true,
-            enabled: !_busy,
-            textInputAction: TextInputAction.done,
-            errorText: _tokenError,
-          ),
+          ],
+          if (!_usesSaved) ...[
+            if (replace == null) SizedBox(height: sp.lg),
+            Text(
+              '在 Mastodon 的「设置 → 开发」创建应用，按下列权限生成访问令牌。',
+              style: t.typography.bodyMuted,
+            ),
+            SizedBox(height: sp.xs),
+            _TokenScopes(permissions: _permissions),
+            SizedBox(height: sp.md),
+            OxTextField(
+              key: const ValueKey('mastodon-access-token'),
+              label: '访问令牌',
+              hint: '粘贴访问令牌',
+              controller: _token,
+              obscureText: true,
+              showPasswordToggle: false,
+              mono: true,
+              enabled: !_busy,
+              textInputAction: TextInputAction.done,
+              errorText: _tokenError,
+            ),
+          ],
           if (_connectionError case final error?) ...[
             SizedBox(height: sp.md),
             OxStatusBanner(
-              title: '验证失败',
+              title: _usesSaved ? '未能绑定凭据' : '验证失败',
               message: error,
               tone: OxStatusTone.error,
             ),
@@ -190,14 +365,66 @@ class _ConnectionFormState extends State<_ConnectionForm> {
                 tone: OxButtonTone.secondary,
                 onPressed: () => Navigator.of(context).pop(),
               ),
-              OxButton(label: submitLabel, onPressed: _submit, busy: _busy),
+              OxButton(
+                label: submitLabel,
+                onPressed: _usesSaved && selected == null
+                    ? null
+                    : () => _submit(selected),
+                busy: _busy,
+              ),
             ],
           ),
         ],
       ),
     );
   }
+
+  Widget _savedCredentialField(
+    BuildContext context,
+    AsyncSnapshot<List<OxAgentCredential>> snapshot,
+    List<OxAgentCredential>? options,
+    OxAgentCredential? selected,
+  ) {
+    if (snapshot.connectionState == ConnectionState.done && snapshot.hasError) {
+      return OxStatusBanner(
+        title: '无法读取凭据',
+        message: '请重试，或输入访问令牌。',
+        tone: OxStatusTone.error,
+        actionLabel: '重试',
+        onAction: _reloadSavedCredentials,
+      );
+    }
+    if (options == null) {
+      return Text(
+        '正在读取凭据',
+        style: OxThemeScope.of(context).typography.bodyMuted,
+      );
+    }
+    if (options.isEmpty) {
+      return OxStatusBanner(
+        title: widget.replace == null ? '暂无可用凭据' : '暂无匹配的凭据',
+        message: '请在凭据库检查凭据，或输入访问令牌。',
+      );
+    }
+    return OxCard(
+      padding: EdgeInsets.zero,
+      child: OxListTile(
+        key: const ValueKey('mastodon-select-credential'),
+        title: '选择凭据',
+        subtitle: selected == null
+            ? (_selectedCredentialId == null ? null : '已选凭据不可用')
+            : '${selected.label} · ${_credentialIdentity(selected)}',
+        leading: const Icon(Icons.key_outlined),
+        showDivider: false,
+        showChevron: true,
+        onTap: _busy ? null : () => _pickCredential(options),
+      ),
+    );
+  }
 }
+
+String _credentialIdentity(OxAgentCredential credential) =>
+    '${credential.identity.handle} · ${credential.origin.authority}';
 
 class _TokenScopes extends StatelessWidget {
   const _TokenScopes({required this.permissions});
@@ -345,7 +572,7 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
   bool _busy = false;
   String? _error;
 
-  Future<void> _replaceToken() async {
+  Future<void> _editCredential() async {
     if (_busy ||
         !widget.ownsPage() ||
         ModalRoute.isCurrentOf(context) == false) {
@@ -363,7 +590,11 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
       _account = updated;
       _error = null;
     });
-    OxToast.show(context, '已更新访问令牌。', tone: OxToastTone.success);
+    OxToast.show(
+      context,
+      updated.credentialId == null ? '已更新访问令牌。' : '已绑定凭据。',
+      tone: OxToastTone.success,
+    );
   }
 
   Future<void> _run(Future<bool> Function() operation, String success) async {
@@ -428,7 +659,8 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sp = OxThemeScope.of(context).spacing;
+    final t = OxThemeScope.of(context);
+    final sp = t.spacing;
     final pauseAction = _account.paused ? '恢复账号' : '暂停账号';
     return PopScope<void>(
       canPop: !_busy,
@@ -436,6 +668,10 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
         title: '账号设置',
         children: [
           OxCard(child: _AccountIdentity(account: _account, showStatus: true)),
+          if (!_account.credentialAvailable) ...[
+            SizedBox(height: sp.sm),
+            Text('请在凭据库恢复凭据，或更换账号凭据。', style: t.typography.bodyMuted),
+          ],
           if (_error case final error?) ...[
             SizedBox(height: sp.md),
             OxStatusBanner(
@@ -466,11 +702,14 @@ class _AccountSettingsPageState extends State<_AccountSettingsPage> {
             child: Column(
               children: [
                 OxListTile(
-                  title: '更新访问令牌',
-                  subtitle: '••••••••',
+                  key: const ValueKey('mastodon-edit-credential'),
+                  title: _credentialAction(_account),
+                  subtitle: _account.credentialId == null
+                      ? '••••••••'
+                      : _account.credentialLabel,
                   leading: const Icon(Icons.key_outlined),
                   showChevron: true,
-                  onTap: _busy ? null : _replaceToken,
+                  onTap: _busy ? null : _editCredential,
                 ),
                 OxListTile(
                   title: pauseAction,
@@ -519,9 +758,14 @@ class _AccountIdentity extends StatelessWidget {
             if (showStatus)
               OxBadge(
                 label: _accountStatus(account),
-                tone: account.paused
+                tone: account.paused || !account.credentialAvailable
                     ? OxBadgeTone.warning
                     : OxBadgeTone.success,
+              ),
+            if (showStatus && account.paused && !account.credentialAvailable)
+              const OxBadge(
+                label: _credentialUnavailable,
+                tone: OxBadgeTone.warning,
               ),
           ],
         ),

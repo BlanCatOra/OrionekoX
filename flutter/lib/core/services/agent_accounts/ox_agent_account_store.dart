@@ -26,6 +26,11 @@ class OxAgentAccountStore extends ChangeNotifier {
   static const _identityChanged = OxAgentAccountException(
     '新令牌对应的实例或账号与原账号不一致。',
   );
+  static const _credentialChanged = OxAgentAccountException('凭据已变更或撤回，请刷新后重试。');
+  static const _credentialPaused = OxAgentAccountException('凭据已暂停，请恢复后重试。');
+  static const _credentialMismatch = OxAgentAccountException(
+    '请选择属于当前 Agent、实例和 Mastodon 账号的凭据。',
+  );
   static const _grantUnavailable = OxAgentAccountException('账号已暂停或未开放此项授权。');
   static const _draftChanged = OxAgentAccountException('草稿已变更，请重新打开草稿。');
   static const _draftUnavailable = OxAgentAccountException('草稿已丢弃或当前无法查看。');
@@ -191,12 +196,199 @@ class OxAgentAccountStore extends ChangeNotifier {
     return _sql(() => _activeAccount(_accountRow(db, agentId, id)));
   }
 
+  Future<List<OxAgentCredential>> listCredentials(String agentId) async {
+    _checkId(agentId);
+    final db = await _database();
+    _checkActive();
+    return _sql(
+      () => List<OxAgentCredential>.unmodifiable(
+        db
+            .select(
+              '''
+              SELECT * FROM agent_credentials
+              WHERE agent_id=? AND token_ciphertext IS NOT NULL ORDER BY rowid
+              ''',
+              [agentId],
+            )
+            .map(_readCredential),
+      ),
+    );
+  }
+
+  Future<OxAgentCredential> saveCredential({
+    required String agentId,
+    required String label,
+    required Uri origin,
+    required OxAgentSocialIdentity identity,
+    required String accessToken,
+    OxAgentCredential? replace,
+    void Function()? checkCurrent,
+  }) async {
+    _checkId(agentId);
+    _checkId(label);
+    _checkIdentity(origin, identity);
+    _checkAccessToken(accessToken);
+    final credential = OxAgentCredential(
+      id: replace?.id ?? _newId(),
+      agentId: agentId,
+      label: replace?.label ?? label,
+      origin: origin,
+      identity: replace?.identity ?? identity,
+      revision: (replace?.revision ?? 0) + 1,
+      paused: replace?.paused ?? false,
+    );
+    if (credential.label.contains(accessToken) ||
+        credential.identity.handle.contains(accessToken) ||
+        credential.identity.remoteId.contains(accessToken)) {
+      throw const OxAgentAccountException('凭据名称和账号标识须与令牌分开。');
+    }
+    _checkCallback(checkCurrent);
+    final db = await _database();
+    _checkCallback(checkCurrent);
+    if (replace != null) {
+      if (replace.agentId != agentId ||
+          replace.origin != origin ||
+          replace.identity.remoteId != identity.remoteId) {
+        throw _identityChanged;
+      }
+      _sql(() => _requireCredentialCurrent(db, replace));
+    }
+    final ciphertext = await _seal(
+      _credentialTokenContext(
+        agentId: agentId,
+        id: credential.id,
+        origin: origin,
+        remoteId: identity.remoteId,
+        tokenRevision: credential.revision,
+      ),
+      accessToken,
+    );
+    return _write(db, () {
+      _checkCallback(checkCurrent);
+      if (replace == null) {
+        db.execute(
+          '''
+          INSERT INTO agent_credentials(
+            agent_id, id, label, origin, remote_id, handle, revision,
+            token_revision, token_ciphertext, paused
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ''',
+          [
+            agentId,
+            credential.id,
+            credential.label,
+            origin.toString(),
+            identity.remoteId,
+            identity.handle,
+            credential.revision,
+            credential.revision,
+            ciphertext,
+          ],
+        );
+      } else {
+        _requireCredentialCurrent(db, replace);
+        db.execute(
+          '''
+          UPDATE agent_credentials SET revision=?, token_revision=?, token_ciphertext=?
+          WHERE agent_id=? AND id=?
+          ''',
+          [
+            credential.revision,
+            credential.revision,
+            ciphertext,
+            agentId,
+            credential.id,
+          ],
+        );
+        _advanceLinkedAccounts(db, credential);
+      }
+      return (credential, true);
+    });
+  }
+
+  void checkCredentialCurrent(
+    OxAgentCredential credential, {
+    bool requireAvailable = false,
+  }) {
+    final db = _db;
+    if (db == null) throw _unavailable;
+    _sql(
+      () => _requireCredentialCurrent(
+        db,
+        credential,
+        requireAvailable: requireAvailable,
+      ),
+    );
+  }
+
+  Future<String> accessCredential(
+    OxAgentCredential credential, {
+    void Function()? checkCurrent,
+  }) async {
+    _checkCallback(checkCurrent);
+    final db = await _database();
+    _checkCallback(checkCurrent);
+    final snapshot = _sql(() => _readCredentialToken(db, credential));
+    final token = await _unseal(snapshot.context, snapshot.ciphertext);
+    _checkCallback(checkCurrent);
+    if (_sql(() => _readCredentialToken(db, credential)) != snapshot) {
+      throw _credentialChanged;
+    }
+    return token;
+  }
+
+  Future<void> setCredentialPaused(
+    OxAgentCredential credential,
+    bool paused, {
+    void Function()? checkCurrent,
+  }) => _changeCredentialState(
+    credential,
+    paused: paused,
+    checkCurrent: checkCurrent,
+  );
+
+  Future<void> revokeCredential(
+    OxAgentCredential credential, {
+    void Function()? checkCurrent,
+  }) => _changeCredentialState(
+    credential,
+    paused: true,
+    revoke: true,
+    checkCurrent: checkCurrent,
+  );
+
+  Future<void> _changeCredentialState(
+    OxAgentCredential credential, {
+    required bool paused,
+    bool revoke = false,
+    void Function()? checkCurrent,
+  }) async {
+    _checkCallback(checkCurrent);
+    final db = await _database();
+    _write(db, () {
+      _checkCallback(checkCurrent);
+      _requireCredentialCurrent(db, credential);
+      if (!revoke && credential.paused == paused) return (null, false);
+      db.execute(
+        '''
+        UPDATE agent_credentials SET revision=revision+1, paused=?,
+          token_ciphertext=CASE WHEN ? THEN NULL ELSE token_ciphertext END
+        WHERE agent_id=? AND id=?
+        ''',
+        [_bit(paused), _bit(revoke), credential.agentId, credential.id],
+      );
+      _advanceLinkedAccounts(db, credential);
+      return (null, true);
+    });
+  }
+
   Future<OxAgentAccount> saveAccount({
     required String agentId,
     required Uri origin,
     required String label,
     required OxAgentSocialIdentity identity,
-    required String accessToken,
+    String? accessToken,
+    OxAgentCredential? credential,
     required bool allowRead,
     required bool allowDrafts,
     required bool allowAutomation,
@@ -205,18 +397,16 @@ class OxAgentAccountStore extends ChangeNotifier {
   }) async {
     _checkId(agentId);
     _checkId(label);
-    _checkId(identity.remoteId);
-    _checkId(identity.handle);
-    if (origin.scheme != 'https' ||
-        origin.host.isEmpty ||
-        origin.userInfo.isNotEmpty ||
-        origin.hasQuery ||
-        origin.hasFragment ||
-        (origin.path.isNotEmpty && origin.path != '/')) {
-      throw const OxAgentAccountException('实例地址无效。');
+    _checkIdentity(origin, identity);
+    if ((accessToken == null) == (credential == null)) {
+      throw const OxAgentAccountException('请选择一种账号授权方式。');
     }
-    if (accessToken.trim().isEmpty || accessToken.contains('\u0000')) {
-      throw const OxAgentAccountException('账号令牌无效。');
+    if (accessToken != null) _checkAccessToken(accessToken);
+    if (credential != null &&
+        (credential.agentId != agentId ||
+            credential.origin != origin ||
+            credential.identity.remoteId != identity.remoteId)) {
+      throw _credentialMismatch;
     }
     _checkCallback(checkCurrent);
     final db = await _database();
@@ -242,21 +432,25 @@ class OxAgentAccountStore extends ChangeNotifier {
       allowRead: allowRead,
       allowDrafts: allowDrafts,
       allowAutomation: allowAutomation,
+      credentialId: credential?.id,
+      credentialLabel: credential?.label,
     );
-    final ciphertext = await _seal(
-      _tokenContext(account, revision),
-      accessToken,
-    );
+    final ciphertext = accessToken == null
+        ? null
+        : await _seal(_tokenContext(account, revision), accessToken);
     return _write(db, () {
       _checkCallback(checkCurrent);
+      if (credential != null) {
+        _requireCredentialCurrent(db, credential, requireAvailable: true);
+      }
       if (replace == null) {
         db.execute(
           '''
           INSERT INTO agent_accounts(
             agent_id, id, label, origin, remote_id, handle, revision,
             token_revision, token_ciphertext, paused, allow_read,
-            allow_drafts, allow_automation
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+            allow_drafts, allow_automation, credential_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
           ''',
           [
             agentId,
@@ -271,6 +465,7 @@ class OxAgentAccountStore extends ChangeNotifier {
             _bit(allowRead),
             _bit(allowDrafts),
             _bit(allowAutomation),
+            credential?.id,
           ],
         );
       } else {
@@ -278,7 +473,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         db.execute(
           '''
           UPDATE agent_accounts SET revision=?, token_revision=?, token_ciphertext=?,
-            allow_read=?, allow_drafts=?, allow_automation=?
+            allow_read=?, allow_drafts=?, allow_automation=?, credential_id=?
           WHERE agent_id=? AND id=?
           ''',
           [
@@ -288,6 +483,7 @@ class OxAgentAccountStore extends ChangeNotifier {
             _bit(allowRead),
             _bit(allowDrafts),
             _bit(allowAutomation),
+            credential?.id,
             agentId,
             id,
           ],
@@ -358,7 +554,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         db.execute(
           '''
           UPDATE agent_accounts SET revision=revision+1, token_ciphertext=NULL,
-            paused=1, allow_read=0, allow_drafts=0, allow_automation=0
+            credential_id=NULL, paused=1, allow_read=0, allow_drafts=0, allow_automation=0
           WHERE agent_id=? AND id=?
           ''',
           [account.agentId, account.id],
@@ -402,19 +598,12 @@ class OxAgentAccountStore extends ChangeNotifier {
     _checkCallback(checkCurrent);
     final db = await _database();
     _checkCallback(checkCurrent);
-    final row = _sql(() => _requireCurrent(db, account));
-    if (account.paused) throw _grantUnavailable;
-    final ciphertext = row['token_ciphertext'] as String;
-    final context = _tokenContext(account, row['token_revision'] as int);
-    final token = await _unseal(context, ciphertext);
+    final snapshot = _sql(() => _readAccountToken(db, account));
+    final token = await _unseal(snapshot.context, snapshot.ciphertext);
     _checkCallback(checkCurrent);
-    _sql(() {
-      final latest = _requireCurrent(db, account);
-      if (latest['token_ciphertext'] != ciphertext ||
-          latest['token_revision'] != row['token_revision']) {
-        throw _accountChanged;
-      }
-    });
+    if (_sql(() => _readAccountToken(db, account)) != snapshot) {
+      throw _accountChanged;
+    }
     return token;
   }
 
@@ -680,27 +869,42 @@ class OxAgentAccountStore extends ChangeNotifier {
     bool allowed,
   ) {
     if (account.paused ||
+        !account.credentialAvailable ||
         !allowed ||
         (actor == OxAgentAccountActor.workflow && !account.allowAutomation)) {
       throw _grantUnavailable;
     }
   }
 
+  static const _accountSelect = '''
+    SELECT a.*, c.label AS credential_label, c.token_revision AS credential_token_revision,
+      c.token_ciphertext AS credential_ciphertext,
+      CASE WHEN a.credential_id IS NULL THEN a.token_ciphertext IS NOT NULL
+        ELSE c.token_ciphertext IS NOT NULL AND c.paused=0
+      END AS credential_available
+    FROM agent_accounts a
+    LEFT JOIN agent_credentials c ON c.agent_id=a.agent_id AND c.id=a.credential_id
+      AND c.origin=a.origin AND c.remote_id=a.remote_id
+    ''';
+
   static Row? _accountRow(Database db, String agentId, String id) => db.select(
-    'SELECT * FROM agent_accounts WHERE agent_id=? AND id=?',
+    '$_accountSelect WHERE a.agent_id=? AND a.id=?',
     [agentId, id],
   ).firstOrNull;
 
   static Row _requireCurrent(Database db, OxAgentAccount account) {
     final row = _accountRow(db, account.agentId, account.id);
     if (row == null ||
-        row['token_ciphertext'] == null ||
+        !_hasAccountTokenSource(row) ||
         !_sameAccountIdentity(row, account) ||
         row['revision'] != account.revision ||
         row['paused'] != _bit(account.paused) ||
         row['allow_read'] != _bit(account.allowRead) ||
         row['allow_drafts'] != _bit(account.allowDrafts) ||
-        row['allow_automation'] != _bit(account.allowAutomation)) {
+        row['allow_automation'] != _bit(account.allowAutomation) ||
+        row['credential_id'] != account.credentialId ||
+        row['credential_label'] != account.credentialLabel ||
+        row['credential_available'] != _bit(account.credentialAvailable)) {
       throw _accountChanged;
     }
     return row;
@@ -717,16 +921,20 @@ class OxAgentAccountStore extends ChangeNotifier {
         db
             .select(
               '''
-          SELECT * FROM agent_accounts WHERE agent_id=? AND token_ciphertext IS NOT NULL
-          ORDER BY rowid
-          ''',
+              $_accountSelect
+              WHERE a.agent_id=? AND (a.token_ciphertext IS NOT NULL OR a.credential_id IS NOT NULL)
+              ORDER BY a.rowid
+              ''',
               [agentId],
             )
             .map(_readAccount),
       );
 
   static OxAgentAccount? _activeAccount(Row? row) =>
-      row == null || row['token_ciphertext'] == null ? null : _readAccount(row);
+      row == null || !_hasAccountTokenSource(row) ? null : _readAccount(row);
+
+  static bool _hasAccountTokenSource(Row row) =>
+      row['token_ciphertext'] != null || row['credential_id'] != null;
 
   static OxAgentAccount _readAccount(Row row) => OxAgentAccount(
     id: row['id'] as String,
@@ -742,6 +950,101 @@ class OxAgentAccountStore extends ChangeNotifier {
     allowRead: row['allow_read'] == 1,
     allowDrafts: row['allow_drafts'] == 1,
     allowAutomation: row['allow_automation'] == 1,
+    credentialId: row['credential_id'] as String?,
+    credentialLabel: row['credential_label'] as String?,
+    credentialAvailable: row['credential_available'] == 1,
+  );
+
+  static ({String context, String? ciphertext}) _readAccountToken(
+    Database db,
+    OxAgentAccount account,
+  ) {
+    final row = _requireCurrent(db, account);
+    if (account.paused || !account.credentialAvailable) throw _grantUnavailable;
+    final credentialId = account.credentialId;
+    if (credentialId == null) {
+      return (
+        context: _tokenContext(account, row['token_revision'] as int),
+        ciphertext: row['token_ciphertext'] as String?,
+      );
+    }
+    return (
+      context: _credentialTokenContext(
+        agentId: account.agentId,
+        id: credentialId,
+        origin: account.origin,
+        remoteId: account.identity.remoteId,
+        tokenRevision: row['credential_token_revision'] as int,
+      ),
+      ciphertext: row['credential_ciphertext'] as String?,
+    );
+  }
+
+  static OxAgentCredential _readCredential(Row row) => OxAgentCredential(
+    id: row['id'] as String,
+    agentId: row['agent_id'] as String,
+    label: row['label'] as String,
+    origin: Uri.parse(row['origin'] as String),
+    identity: OxAgentSocialIdentity(
+      remoteId: row['remote_id'] as String,
+      handle: row['handle'] as String,
+    ),
+    revision: row['revision'] as int,
+    paused: row['paused'] == 1,
+  );
+
+  static Row _requireCredentialCurrent(
+    Database db,
+    OxAgentCredential credential, {
+    bool requireAvailable = false,
+  }) {
+    final row = db.select(
+      'SELECT * FROM agent_credentials WHERE agent_id=? AND id=?',
+      [credential.agentId, credential.id],
+    ).firstOrNull;
+    if (row == null ||
+        row['token_ciphertext'] == null ||
+        row['revision'] != credential.revision ||
+        row['label'] != credential.label ||
+        row['origin'] != credential.origin.toString() ||
+        row['remote_id'] != credential.identity.remoteId ||
+        row['handle'] != credential.identity.handle ||
+        row['paused'] != _bit(credential.paused)) {
+      throw _credentialChanged;
+    }
+    if (requireAvailable && credential.paused) throw _credentialPaused;
+    return row;
+  }
+
+  static ({String context, String? ciphertext}) _readCredentialToken(
+    Database db,
+    OxAgentCredential credential,
+  ) {
+    final row = _requireCredentialCurrent(
+      db,
+      credential,
+      requireAvailable: true,
+    );
+    return (
+      context: _credentialTokenContext(
+        agentId: credential.agentId,
+        id: credential.id,
+        origin: credential.origin,
+        remoteId: credential.identity.remoteId,
+        tokenRevision: row['token_revision'] as int,
+      ),
+      ciphertext: row['token_ciphertext'] as String?,
+    );
+  }
+
+  static void _advanceLinkedAccounts(
+    Database db,
+    OxAgentCredential credential,
+  ) => db.execute(
+    '''
+        UPDATE agent_accounts SET revision=revision+1 WHERE agent_id=? AND credential_id=?
+        ''',
+    [credential.agentId, credential.id],
   );
 
   static Row _requireDraft(Database db, String agentId, String id) =>
@@ -918,6 +1221,21 @@ class OxAgentAccountStore extends ChangeNotifier {
         account.identity.handle,
       ]);
 
+  static String _credentialTokenContext({
+    required String agentId,
+    required String id,
+    required Uri origin,
+    required String remoteId,
+    required int tokenRevision,
+  }) => jsonEncode([
+    'agent-mastodon-credential-token',
+    agentId,
+    id,
+    tokenRevision,
+    origin.toString(),
+    remoteId,
+  ]);
+
   static String _draftContext(Map<String, Object?> row) => jsonEncode([
     'agent-account-draft',
     row['agent_id'],
@@ -988,6 +1306,25 @@ class OxAgentAccountStore extends ChangeNotifier {
   static void _checkId(String id) {
     if (id.trim().isEmpty || id.contains('\u0000')) {
       throw const OxAgentAccountException('账号记录标识无效。');
+    }
+  }
+
+  static void _checkIdentity(Uri origin, OxAgentSocialIdentity identity) {
+    _checkId(identity.remoteId);
+    _checkId(identity.handle);
+    if (origin.scheme != 'https' ||
+        origin.host.isEmpty ||
+        origin.userInfo.isNotEmpty ||
+        origin.hasQuery ||
+        origin.hasFragment ||
+        (origin.path.isNotEmpty && origin.path != '/')) {
+      throw const OxAgentAccountException('实例地址无效。');
+    }
+  }
+
+  static void _checkAccessToken(String accessToken) {
+    if (accessToken.trim().isEmpty || accessToken.contains('\u0000')) {
+      throw const OxAgentAccountException('账号令牌无效。');
     }
   }
 
@@ -1076,76 +1413,14 @@ class OxAgentAccountStore extends ChangeNotifier {
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA secure_delete=ON');
       db.execute('PRAGMA foreign_keys=ON');
-      if (db.userVersion == 0) {
+      final version = db.userVersion;
+      if (version == 0 || version == 1) {
         _transaction(db, () {
-          if (db.userVersion != 0) return;
-          db.execute('''
-            CREATE TABLE agent_accounts(
-              agent_id TEXT NOT NULL,
-              id TEXT NOT NULL,
-              label TEXT NOT NULL,
-              origin TEXT NOT NULL,
-              remote_id TEXT NOT NULL,
-              handle TEXT NOT NULL,
-              revision INTEGER NOT NULL CHECK(revision>0),
-              token_revision INTEGER NOT NULL CHECK(token_revision>0 AND token_revision<=revision),
-              token_ciphertext TEXT,
-              paused INTEGER NOT NULL CHECK(paused IN (0,1)),
-              allow_read INTEGER NOT NULL CHECK(allow_read IN (0,1)),
-              allow_drafts INTEGER NOT NULL CHECK(allow_drafts IN (0,1)),
-              allow_automation INTEGER NOT NULL CHECK(allow_automation IN (0,1)),
-              PRIMARY KEY(agent_id, id)
-            ) STRICT;
-
-            CREATE TABLE account_drafts(
-              agent_id TEXT NOT NULL,
-              id TEXT NOT NULL,
-              account_id TEXT NOT NULL,
-              account_label TEXT NOT NULL,
-              origin TEXT NOT NULL,
-              account_remote_id TEXT NOT NULL,
-              account_revision INTEGER NOT NULL CHECK(account_revision>0),
-              visibility TEXT NOT NULL CHECK(visibility IN ('followers','unlisted','public')),
-              actor TEXT NOT NULL CHECK(actor IN ('user','agent','workflow')),
-              session_id TEXT NOT NULL,
-              created_at_ms INTEGER NOT NULL,
-              ciphertext TEXT,
-              state TEXT NOT NULL DEFAULT 'pending'
-                CHECK(state IN ('pending','sending','failed','uncertain','published')),
-              attempt INTEGER NOT NULL DEFAULT 0 CHECK(attempt>=0),
-              sending_at_ms INTEGER,
-              detail TEXT,
-              remote_id TEXT,
-              CHECK(state!='sending' OR (sending_at_ms IS NOT NULL AND ciphertext IS NOT NULL)),
-              PRIMARY KEY(agent_id, id),
-              FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id)
-            ) STRICT;
-            CREATE INDEX draft_recent ON account_drafts(agent_id, created_at_ms DESC);
-            CREATE INDEX draft_sending ON account_drafts(agent_id, sending_at_ms) WHERE state='sending';
-
-            CREATE TABLE account_activity(
-              id INTEGER PRIMARY KEY,
-              agent_id TEXT NOT NULL,
-              account_id TEXT NOT NULL,
-              account_label TEXT NOT NULL,
-              action TEXT NOT NULL,
-              actor TEXT NOT NULL,
-              result TEXT NOT NULL,
-              at_ms INTEGER NOT NULL,
-              detail TEXT,
-              remote_id TEXT,
-              session_id TEXT,
-              draft_id TEXT,
-              attempt INTEGER,
-              FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id),
-              FOREIGN KEY(agent_id, draft_id) REFERENCES account_drafts(agent_id, id)
-            ) STRICT;
-            CREATE INDEX activity_recent ON account_activity(agent_id, at_ms DESC, id DESC);
-          ''');
-          db.userVersion = 1;
+          if (db.userVersion == 0) _createVersion1(db);
+          if (db.userVersion == 1) _migrateVersion1(db);
         });
       }
-      if (db.userVersion != 1) {
+      if (db.userVersion != 2) {
         throw const OxAgentAccountException('此版本无法读取本机账号存储。');
       }
       return db;
@@ -1153,6 +1428,97 @@ class OxAgentAccountStore extends ChangeNotifier {
       db.close();
       rethrow;
     }
+  }
+
+  static void _createVersion1(Database db) {
+    db.execute('''
+      CREATE TABLE agent_accounts(
+        agent_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        remote_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision>0),
+        token_revision INTEGER NOT NULL CHECK(token_revision>0 AND token_revision<=revision),
+        token_ciphertext TEXT,
+        paused INTEGER NOT NULL CHECK(paused IN (0,1)),
+        allow_read INTEGER NOT NULL CHECK(allow_read IN (0,1)),
+        allow_drafts INTEGER NOT NULL CHECK(allow_drafts IN (0,1)),
+        allow_automation INTEGER NOT NULL CHECK(allow_automation IN (0,1)),
+        PRIMARY KEY(agent_id, id)
+      ) STRICT;
+
+      CREATE TABLE account_drafts(
+        agent_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        account_label TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        account_remote_id TEXT NOT NULL,
+        account_revision INTEGER NOT NULL CHECK(account_revision>0),
+        visibility TEXT NOT NULL CHECK(visibility IN ('followers','unlisted','public')),
+        actor TEXT NOT NULL CHECK(actor IN ('user','agent','workflow')),
+        session_id TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        ciphertext TEXT,
+        state TEXT NOT NULL DEFAULT 'pending'
+          CHECK(state IN ('pending','sending','failed','uncertain','published')),
+        attempt INTEGER NOT NULL DEFAULT 0 CHECK(attempt>=0),
+        sending_at_ms INTEGER,
+        detail TEXT,
+        remote_id TEXT,
+        CHECK(state!='sending' OR (sending_at_ms IS NOT NULL AND ciphertext IS NOT NULL)),
+        PRIMARY KEY(agent_id, id),
+        FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id)
+      ) STRICT;
+      CREATE INDEX draft_recent ON account_drafts(agent_id, created_at_ms DESC);
+      CREATE INDEX draft_sending ON account_drafts(agent_id, sending_at_ms) WHERE state='sending';
+
+      CREATE TABLE account_activity(
+        id INTEGER PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        account_label TEXT NOT NULL,
+        action TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        result TEXT NOT NULL,
+        at_ms INTEGER NOT NULL,
+        detail TEXT,
+        remote_id TEXT,
+        session_id TEXT,
+        draft_id TEXT,
+        attempt INTEGER,
+        FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id),
+        FOREIGN KEY(agent_id, draft_id) REFERENCES account_drafts(agent_id, id)
+      ) STRICT;
+      CREATE INDEX activity_recent ON account_activity(agent_id, at_ms DESC, id DESC);
+    ''');
+    db.userVersion = 1;
+  }
+
+  static void _migrateVersion1(Database db) {
+    db.execute('''
+      CREATE TABLE agent_credentials(
+        agent_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        remote_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision>0),
+        token_revision INTEGER NOT NULL CHECK(token_revision>0 AND token_revision<=revision),
+        token_ciphertext TEXT,
+        paused INTEGER NOT NULL CHECK(paused IN (0,1)),
+        PRIMARY KEY(agent_id, id)
+      ) STRICT;
+
+      ALTER TABLE agent_accounts ADD COLUMN credential_id TEXT
+        CHECK(credential_id IS NULL OR token_ciphertext IS NULL);
+      CREATE INDEX credential_account_refs ON agent_accounts(agent_id, credential_id)
+        WHERE credential_id IS NOT NULL;
+    ''');
+    db.userVersion = 2;
   }
 
   T _write<T>(Database db, (T, bool) Function() action) {

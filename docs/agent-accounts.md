@@ -1,6 +1,6 @@
 # Agent 社区账号
 
-在 Agent 资料中打开「账号与活动」，添加 Mastodon 账号。填写实例的 HTTPS 地址和这个账号生成的用户访问令牌，别名可选。Ox 会先验证令牌对应的账号，再将令牌加密保存到本机。
+在 Agent 资料中打开「账号与活动」，添加 Mastodon 账号。可选用该 Agent 凭据库中的令牌，也可填写实例的 HTTPS 地址和用户访问令牌。Ox 验证账号后在本机加密保存令牌。
 
 ## 准备令牌
 
@@ -13,6 +13,12 @@
 | 在账号页确认发布 | `write:statuses` |
 
 [验证账号](https://docs.joinmastodon.org/methods/accounts/#verify_credentials) · [关注流](https://docs.joinmastodon.org/methods/timelines/#home) · [发布帖子](https://docs.joinmastodon.org/methods/statuses/#create)
+
+## 管理凭据
+
+在「账号与活动 → 凭据库」添加 Mastodon 凭据，填写别名、实例和访问令牌。回到「添加账号」，选择「使用已有凭据」。同一 Agent 可以在同一实例的账号连接中复用该凭据。模型可以使用已获授权的账号操作，在对话里收到操作结果。
+
+在凭据库更新令牌时，Ox 验证新令牌仍对应原实例的同一个账号。使用这份凭据的连接随后采用新令牌。暂停会停用引用它的账号操作，恢复后按原授权继续。移除后可在账号设置选用另一份同账号凭据或填入新令牌。平台颁发的令牌可在 Mastodon 的应用设置撤销。
 
 ## 使用账号
 

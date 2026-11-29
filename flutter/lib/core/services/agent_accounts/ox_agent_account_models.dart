@@ -76,6 +76,26 @@ class OxAgentSocialIdentity {
   final String handle;
 }
 
+class OxAgentCredential {
+  const OxAgentCredential({
+    required this.id,
+    required this.agentId,
+    required this.label,
+    required this.origin,
+    required this.identity,
+    required this.revision,
+    required this.paused,
+  });
+
+  final String id;
+  final String agentId;
+  final String label;
+  final Uri origin;
+  final OxAgentSocialIdentity identity;
+  final int revision;
+  final bool paused;
+}
+
 class OxAgentAccount {
   const OxAgentAccount({
     required this.id,
@@ -88,6 +108,9 @@ class OxAgentAccount {
     required this.allowRead,
     required this.allowDrafts,
     required this.allowAutomation,
+    this.credentialId,
+    this.credentialLabel,
+    this.credentialAvailable = true,
   });
 
   final String id;
@@ -100,6 +123,9 @@ class OxAgentAccount {
   final bool allowRead;
   final bool allowDrafts;
   final bool allowAutomation;
+  final String? credentialId;
+  final String? credentialLabel;
+  final bool credentialAvailable;
 }
 
 class OxAgentAccountDraft {
@@ -253,4 +279,37 @@ abstract interface class OxAgentAccounts implements Listenable {
   Future<OxAgentAccountDraft> publish(OxAgentDraftReview review);
 
   Future<void> discardDraft(OxAgentAccountDraft draft);
+}
+
+abstract interface class OxAgentCredentials implements Listenable {
+  Future<List<OxAgentCredential>> credentialsFor(String agentId);
+
+  Future<OxAgentCredential> createMastodonCredential({
+    required String agentId,
+    required String label,
+    required String instance,
+    required String accessToken,
+    void Function()? checkCurrent,
+  });
+
+  Future<OxAgentCredential> rotateMastodonCredential(
+    OxAgentCredential credential,
+    String accessToken, {
+    void Function()? checkCurrent,
+  });
+
+  Future<void> setCredentialPaused(OxAgentCredential credential, bool paused);
+
+  Future<void> revokeCredential(OxAgentCredential credential);
+
+  Future<OxAgentAccount> connectWithCredential({
+    required String agentId,
+    required OxAgentCredential credential,
+    required String label,
+    required bool allowRead,
+    required bool allowDrafts,
+    required bool allowAutomation,
+    OxAgentAccount? replace,
+    void Function()? checkCurrent,
+  });
 }

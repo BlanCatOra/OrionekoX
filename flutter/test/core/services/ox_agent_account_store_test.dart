@@ -88,6 +88,553 @@ void main() {
     checkCurrent: checkCurrent,
   );
 
+  Future<OxAgentCredential> saveCredential(
+    OxAgentAccountStore store, {
+    String agentId = 'agent-a',
+    String label = '植物园凭据',
+    String accessToken = token,
+    OxAgentCredential? replace,
+    void Function()? checkCurrent,
+  }) => store.saveCredential(
+    agentId: agentId,
+    label: label,
+    origin: origin,
+    identity: identity,
+    accessToken: accessToken,
+    replace: replace,
+    checkCurrent: checkCurrent,
+  );
+
+  Future<OxAgentAccount> bind(
+    OxAgentAccountStore store,
+    OxAgentCredential credential, {
+    String agentId = 'agent-a',
+    String label = '植物园',
+    Uri? instance,
+    OxAgentSocialIdentity remote = identity,
+    bool workflow = false,
+    OxAgentAccount? replace,
+  }) => store.saveAccount(
+    agentId: agentId,
+    label: label,
+    origin: instance ?? origin,
+    identity: remote,
+    credential: credential,
+    allowRead: replace?.allowRead ?? true,
+    allowDrafts: replace?.allowDrafts ?? true,
+    allowAutomation: replace?.allowAutomation ?? workflow,
+    replace: replace,
+  );
+
+  Future<Database> legacyDatabase() async {
+    path = (await root.createTemp('version-1-')).path;
+    final db = raw();
+    _createVersion1Fixture(db);
+    const agentId = 'agent-a';
+    const accountId = 'legacy-account';
+    const accountLabel = '植物园';
+    const draftId = 'legacy-draft';
+    const sessionId = 'legacy-session';
+    final created = clock.millisecondsSinceEpoch;
+    final tokenCiphertext = _sealFixture(vault, [
+      'agent-account-token',
+      agentId,
+      accountId,
+      1,
+      accountLabel,
+      origin.toString(),
+      identity.remoteId,
+      identity.handle,
+    ], token);
+    db.execute(
+      '''
+      INSERT INTO agent_accounts VALUES (?, ?, ?, ?, ?, ?, 2, 1, ?, 0, 1, 1, 1)
+      ''',
+      [
+        agentId,
+        accountId,
+        accountLabel,
+        origin.toString(),
+        identity.remoteId,
+        identity.handle,
+        tokenCiphertext,
+      ],
+    );
+    final draftCiphertext = _sealFixture(vault, [
+      'agent-account-draft',
+      agentId,
+      draftId,
+      accountId,
+      accountLabel,
+      origin.toString(),
+      identity.remoteId,
+      2,
+      'followers',
+      'agent',
+      sessionId,
+      created,
+    ], text);
+    db.execute(
+      '''
+      INSERT INTO account_drafts(
+        agent_id, id, account_id, account_label, origin, account_remote_id,
+        account_revision, visibility, actor, session_id, created_at_ms, ciphertext
+      ) VALUES (?, ?, ?, ?, ?, ?, 2, 'followers', 'agent', ?, ?, ?)
+      ''',
+      [
+        agentId,
+        draftId,
+        accountId,
+        accountLabel,
+        origin.toString(),
+        identity.remoteId,
+        sessionId,
+        created,
+        draftCiphertext,
+      ],
+    );
+    db.execute(
+      '''
+      INSERT INTO account_activity(
+        agent_id, account_id, account_label, action, actor, result, at_ms,
+        session_id, draft_id
+      ) VALUES (?, ?, ?, 'draft', 'agent', 'succeeded', ?, ?, ?)
+      ''',
+      [agentId, accountId, accountLabel, created, sessionId, draftId],
+    );
+    return db;
+  }
+
+  test('从 v1 升级保留既有令牌、授权、草稿和活动，并支持换绑', () async {
+    final db = await legacyDatabase();
+    expect(db.userVersion, 1);
+    final tokenCiphertext = db
+        .select('SELECT token_ciphertext FROM agent_accounts')
+        .single['token_ciphertext'];
+    final store = open();
+    final dashboard = await store.dashboard('agent-a');
+    expect(db.userVersion, 2);
+    final account = dashboard.accounts.single;
+    final saved = dashboard.drafts.single;
+    expect((account.credentialId, account.credentialLabel), (null, null));
+    expect(account.credentialAvailable, isTrue);
+    expect(account.revision, 2);
+    expect(
+      account.allowRead && account.allowDrafts && account.allowAutomation,
+      isTrue,
+    );
+    expect(await store.accessToken(account), token);
+    expect(
+      db
+          .select('SELECT token_ciphertext FROM agent_accounts')
+          .single['token_ciphertext'],
+      tokenCiphertext,
+    );
+    expect((await store.reviewDraft(account.agentId, saved.id)).text, text);
+    expect(dashboard.activity.single.draftId, saved.id);
+    expect(await store.listCredentials(account.agentId), isEmpty);
+
+    const newToken = 'fixture-legacy-rebind';
+    final credential = await saveCredential(store, accessToken: newToken);
+    final bound = await bind(store, credential, replace: account);
+    expect(bound.id, account.id);
+    expect(bound.revision, account.revision + 1);
+    expect(bound.credentialId, credential.id);
+    expect(bound.allowAutomation, isTrue);
+    expect(await store.accessToken(bound), newToken);
+    expect(
+      db
+          .select('SELECT token_ciphertext FROM agent_accounts')
+          .single['token_ciphertext'],
+      isNull,
+    );
+    final review = await store.reviewDraft(account.agentId, saved.id);
+    expect(review.account?.credentialId, credential.id);
+    expect(review.text, text);
+  });
+
+  test('迁移中途失败会回滚新增表和列，解除阻塞后可以重试', () async {
+    final db = await legacyDatabase();
+    db.execute('CREATE INDEX credential_account_refs ON agent_accounts(id)');
+    final store = open();
+    await expectLater(store.listAccounts('agent-a'), rejected);
+    expect(db.userVersion, 1);
+    expect(
+      db.select(
+        "SELECT name FROM sqlite_schema WHERE name='agent_credentials'",
+      ),
+      isEmpty,
+    );
+    expect(
+      db.select('PRAGMA table_info(agent_accounts)').map((row) => row['name']),
+      isNot(contains('credential_id')),
+    );
+    db.execute('DROP INDEX credential_account_refs');
+    final account = (await store.listAccounts('agent-a')).single;
+    expect(db.userVersion, 2);
+    expect(await store.accessToken(account), token);
+  });
+
+  test('共享凭据只保存一份密文，账号移除后其他引用仍可用', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    final first = await bind(store, credential);
+    final second = await bind(store, credential, label: '植物园公告');
+    final reopened = open();
+    final saved = (await reopened.listCredentials(credential.agentId)).single;
+    expect(saved.id, credential.id);
+    expect(saved.label, credential.label);
+    expect(saved.origin, credential.origin);
+    expect(saved.identity.remoteId, credential.identity.remoteId);
+    expect(await reopened.listCredentials('agent-b'), isEmpty);
+    expect(await reopened.accessCredential(saved), token);
+    expect(await reopened.accessToken(first), token);
+    expect(await reopened.accessToken(second), token);
+
+    final db = raw();
+    final stored = db
+        .select('SELECT token_ciphertext FROM agent_credentials')
+        .single;
+    expect(stored['token_ciphertext'], startsWith(oxVaultPrefix));
+    expect(
+      db
+          .select('SELECT token_ciphertext FROM agent_accounts')
+          .map((row) => row['token_ciphertext']),
+      everyElement(isNull),
+    );
+    final storage = utf8.decode(
+      await File('$path/accounts.sqlite3').readAsBytes(),
+      allowMalformed: true,
+    );
+    expect(storage, isNot(contains(token)));
+
+    await reopened.revoke(first);
+    expect(await store.account(first.agentId, first.id), isNull);
+    expect(
+      db.select('SELECT credential_id FROM agent_accounts WHERE id=?', [
+        first.id,
+      ]).single['credential_id'],
+      isNull,
+    );
+    expect(await store.accessToken(second), token);
+    expect(
+      (await store.listCredentials(saved.agentId)).single.revision,
+      saved.revision,
+    );
+  });
+
+  test('绑定校验凭据归属、远端主体、实例、修订和暂停状态', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    await expectLater(bind(store, credential, agentId: 'agent-b'), rejected);
+    await expectLater(
+      bind(store, credential, instance: Uri.parse('https://other.example')),
+      rejected,
+    );
+    await expectLater(
+      bind(
+        store,
+        credential,
+        remote: const OxAgentSocialIdentity(remoteId: '200', handle: '@other'),
+      ),
+      rejected,
+    );
+    final forged = OxAgentCredential(
+      id: credential.id,
+      agentId: credential.agentId,
+      label: '伪造名称',
+      origin: credential.origin,
+      identity: credential.identity,
+      revision: credential.revision,
+      paused: credential.paused,
+    );
+    await expectLater(bind(store, forged), rejected);
+    await store.setCredentialPaused(credential, true);
+    await expectLater(bind(store, credential), rejected);
+    final paused = (await store.listCredentials(credential.agentId)).single;
+    expect(paused.paused, isTrue);
+    store.checkCredentialCurrent(paused);
+    expect(
+      () => store.checkCredentialCurrent(paused, requireAvailable: true),
+      rejected,
+    );
+    await expectLater(bind(store, paused), rejected);
+    await expectLater(store.accessCredential(paused), rejected);
+    expect(await store.listAccounts(credential.agentId), isEmpty);
+    expect(await store.listAccounts('agent-b'), isEmpty);
+  });
+
+  test('轮换、暂停、恢复和撤回使引用账号的旧授权失效，草稿回执仍可写入', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    final first = await bind(store, credential, workflow: true);
+    final second = await bind(store, credential, label: '植物园公告');
+    final independent = await connect(store);
+    final saved = await draft(store, first);
+    final review = await store.reviewDraft(first.agentId, saved.id);
+    final claim = await store.beginPublish(review);
+    final peer = open();
+    final db = raw();
+
+    Future<OxAgentAccount> current(OxAgentAccount account) async =>
+        (await store.account(account.agentId, account.id))!;
+
+    const newToken = 'fixture-credential-rotated';
+    final rotated = await saveCredential(
+      peer,
+      replace: credential,
+      accessToken: newToken,
+    );
+    expect(rotated.revision, credential.revision + 1);
+    expect(() => store.checkCredentialCurrent(credential), rejected);
+    expect(() => store.checkCurrent(first), rejected);
+    await expectLater(store.accessToken(second), rejected);
+    final rotatedFirst = await current(first);
+    final rotatedSecond = await current(second);
+    expect(rotatedFirst.revision, first.revision + 1);
+    expect(rotatedSecond.revision, second.revision + 1);
+    expect(await store.accessToken(rotatedFirst), newToken);
+    expect(await store.accessToken(rotatedSecond), newToken);
+
+    final started = vault.unwrapStarted = Completer<void>();
+    final gate = vault.unwrapGate = Completer<void>();
+    final reading = expectLater(store.accessToken(rotatedFirst), rejected);
+    await started.future;
+    await peer.setCredentialPaused(rotated, true);
+    final paused = (await peer.listCredentials(credential.agentId)).single;
+    expect(paused.revision, rotated.revision + 1);
+    final pausedFirst = await current(first);
+    final pausedSecond = await current(second);
+    expect(pausedFirst.revision, rotatedFirst.revision + 1);
+    expect(pausedSecond.revision, rotatedSecond.revision + 1);
+    expect(pausedFirst.paused, isFalse);
+    expect(pausedFirst.credentialAvailable, isFalse);
+    expect(pausedSecond.credentialAvailable, isFalse);
+    expect(pausedFirst.allowAutomation, isTrue);
+    await expectLater(draft(store, pausedFirst, id: 'draft-2'), rejected);
+    await expectLater(
+      store.recordHome(
+        pausedFirst,
+        actor: OxAgentAccountActor.agent,
+        sessionId: 'session-1',
+        result: OxAgentAccountResult.succeeded,
+      ),
+      rejected,
+    );
+    await peer.setCredentialPaused(paused, false);
+    gate.complete();
+    await reading;
+    final resumed = (await peer.listCredentials(credential.agentId)).single;
+    final resumedFirst = await current(first);
+    final resumedSecond = await current(second);
+    expect(resumed.revision, paused.revision + 1);
+    expect(resumedFirst.revision, pausedFirst.revision + 1);
+    expect(resumedSecond.revision, pausedSecond.revision + 1);
+    expect(await store.accessToken(resumedFirst), newToken);
+    expect(await store.accessToken(resumedSecond), newToken);
+
+    final ciphertext =
+        db
+                .select('SELECT token_ciphertext FROM agent_credentials')
+                .single['token_ciphertext']
+            as String;
+    vault.failUnwrap = true;
+    await peer.revokeCredential(resumed);
+    vault.failUnwrap = false;
+    expect(await store.listCredentials(credential.agentId), isEmpty);
+    await expectLater(store.accessCredential(resumed), rejected);
+    final revokedFirst = await current(first);
+    final revokedSecond = await current(second);
+    expect(revokedFirst.revision, resumedFirst.revision + 1);
+    expect(revokedSecond.revision, resumedSecond.revision + 1);
+    expect(revokedFirst.credentialId, credential.id);
+    expect(revokedFirst.credentialLabel, credential.label);
+    expect(revokedFirst.credentialAvailable, isFalse);
+    expect(revokedSecond.credentialAvailable, isFalse);
+    expect(revokedFirst.allowAutomation, isTrue);
+    expect(
+      db
+          .select('SELECT token_ciphertext FROM agent_credentials')
+          .single['token_ciphertext'],
+      isNull,
+    );
+    final storage = utf8.decode(
+      await File('$path/accounts.sqlite3').readAsBytes(),
+      allowMalformed: true,
+    );
+    expect(storage, isNot(contains(ciphertext)));
+    await expectLater(store.accessToken(revokedFirst), rejected);
+    expect((await current(independent)).revision, independent.revision);
+    expect(await store.accessToken(independent), token);
+
+    final receipt = await store.finishPublish(
+      claim,
+      result: OxAgentAccountResult.succeeded,
+      remoteId: 'post-985',
+    );
+    expect(receipt.state, OxAgentDraftState.published);
+    expect(receipt.remoteId, 'post-985');
+    await store.updatePermissions(
+      revokedFirst,
+      allowRead: true,
+      allowDrafts: true,
+      allowAutomation: false,
+    );
+    final replacement = await saveCredential(store, label: '替换凭据');
+    final rebound = await bind(
+      store,
+      replacement,
+      replace: await current(first),
+    );
+    expect(rebound.id, first.id);
+    expect(rebound.credentialId, replacement.id);
+    expect(rebound.allowAutomation, isFalse);
+    expect(await store.accessToken(rebound), token);
+    final reviewed = await store.reviewDraft(first.agentId, saved.id);
+    expect(reviewed.text, text);
+    expect(reviewed.account?.id, first.id);
+    expect(reviewed.draft.remoteId, 'post-985');
+  });
+
+  test('轮换写入失败或操作会话结束时保留原密文和引用账号修订', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    final bound = await bind(store, credential);
+    final db = raw();
+    db.execute('''
+      CREATE TRIGGER reject_reference_update BEFORE UPDATE ON agent_accounts
+      BEGIN SELECT RAISE(ABORT, 'fixture-revision-failure'); END;
+    ''');
+    await expectLater(
+      saveCredential(
+        store,
+        replace: credential,
+        accessToken: 'fixture-credential-next',
+      ),
+      rejected,
+    );
+    await expectLater(store.setCredentialPaused(credential, true), rejected);
+    await expectLater(store.revokeCredential(credential), rejected);
+    db.execute('DROP TRIGGER reject_reference_update');
+    expect(await store.accessCredential(credential), token);
+    expect(await store.accessToken(bound), token);
+
+    final started = vault.wrapStarted = Completer<void>();
+    final gate = vault.wrapGate = Completer<void>();
+    var active = true;
+    final rotating = expectLater(
+      saveCredential(
+        store,
+        replace: credential,
+        accessToken: 'fixture-credential-next',
+        checkCurrent: () {
+          if (!active) throw StateError('fixture-session-ended');
+        },
+      ),
+      rejected,
+    );
+    await started.future;
+    active = false;
+    gate.complete();
+    await rotating;
+    expect(await store.accessCredential(credential), token);
+    expect(await store.accessToken(bound), token);
+  });
+
+  test('凭据密文绑定 Agent、实例、远端主体、记录编号、令牌修订和用途', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    final bound = await bind(store, credential);
+    final inline = await connect(store);
+    final db = raw();
+    final original = db
+        .select('SELECT token_ciphertext FROM agent_credentials')
+        .single['token_ciphertext'];
+
+    for (final (column, changed, previous) in [
+      ('id', 'different-credential', credential.id),
+      ('origin', 'https://other.example', origin.toString()),
+      ('remote_id', '200', identity.remoteId),
+    ]) {
+      db.execute('UPDATE agent_credentials SET $column=?', [changed]);
+      final edited = (await store.listCredentials(credential.agentId)).single;
+      await expectLater(store.accessCredential(edited), rejected);
+      db.execute('UPDATE agent_credentials SET $column=?', [previous]);
+    }
+
+    db.execute('''
+      INSERT INTO agent_credentials
+      SELECT 'agent-b', id, label, origin, remote_id, handle, revision,
+        token_revision, token_ciphertext, paused
+      FROM agent_credentials WHERE agent_id='agent-a'
+    ''');
+    final copied = (await store.listCredentials('agent-b')).single;
+    expect(copied.id, credential.id);
+    await expectLater(store.accessCredential(copied), rejected);
+
+    final inlineCiphertext = db.select(
+      'SELECT token_ciphertext FROM agent_accounts WHERE id=?',
+      [inline.id],
+    ).single['token_ciphertext'];
+    db.execute(
+      'UPDATE agent_credentials SET token_ciphertext=? WHERE agent_id=?',
+      [inlineCiphertext, credential.agentId],
+    );
+    await expectLater(store.accessCredential(credential), rejected);
+    await expectLater(store.accessToken(bound), rejected);
+    db.execute(
+      'UPDATE agent_credentials SET token_ciphertext=? WHERE agent_id=?',
+      [original, credential.agentId],
+    );
+    expect(await store.accessToken(bound), token);
+
+    final rotated = await saveCredential(
+      store,
+      replace: credential,
+      accessToken: 'fixture-credential-next',
+    );
+    db.execute(
+      'UPDATE agent_credentials SET token_ciphertext=? WHERE agent_id=?',
+      [original, credential.agentId],
+    );
+    await expectLater(store.accessCredential(rotated), rejected);
+    await expectLater(
+      store.accessToken((await store.account(bound.agentId, bound.id))!),
+      rejected,
+    );
+  });
+
+  test('缺失或跨 Agent 引用保持账号可管理，禁止借用其他 Agent 的令牌', () async {
+    final store = open();
+    final credential = await saveCredential(store);
+    final other = await saveCredential(
+      store,
+      agentId: 'agent-b',
+      accessToken: 'fixture-credential-library',
+    );
+    final bound = await bind(store, credential);
+    raw().execute('UPDATE agent_accounts SET credential_id=? WHERE id=?', [
+      other.id,
+      bound.id,
+    ]);
+    expect(() => store.checkCurrent(bound), rejected);
+    final missing = (await store.listAccounts(bound.agentId)).single;
+    expect(missing.credentialAvailable, isFalse);
+    expect(missing.credentialLabel, isNull);
+    await expectLater(store.accessToken(missing), rejected);
+    await store.setPaused(missing, true);
+    final paused = (await store.account(bound.agentId, bound.id))!;
+    expect(paused.paused, isTrue);
+    final rebound = await bind(store, credential, replace: paused);
+    expect(rebound.paused, isTrue);
+    expect(rebound.credentialAvailable, isTrue);
+    expect(rebound.credentialId, credential.id);
+    await store.revoke(rebound);
+    expect(await store.listAccounts(bound.agentId), isEmpty);
+    expect(await store.accessCredential(credential), token);
+    expect(await store.accessCredential(other), 'fixture-credential-library');
+  });
+
   test('账号、草稿和活动按 Agent 保存，令牌与正文以密文落盘', () async {
     final store = open();
     final first = await connect(store);
@@ -595,6 +1142,78 @@ void main() {
     expect(view.accounts.single.revision, account.revision);
     expect(view.activity.single.action, OxAgentAccountAction.connect);
   });
+}
+
+String _sealFixture(_Vault vault, List<Object> fields, String value) =>
+    vault.encodeForCurrentDevice(
+      jsonEncode({'version': 1, 'context': jsonEncode(fields), 'value': value}),
+    );
+
+void _createVersion1Fixture(Database db) {
+  db.execute('''
+    CREATE TABLE agent_accounts(
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      remote_id TEXT NOT NULL,
+      handle TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK(revision>0),
+      token_revision INTEGER NOT NULL CHECK(token_revision>0 AND token_revision<=revision),
+      token_ciphertext TEXT,
+      paused INTEGER NOT NULL CHECK(paused IN (0,1)),
+      allow_read INTEGER NOT NULL CHECK(allow_read IN (0,1)),
+      allow_drafts INTEGER NOT NULL CHECK(allow_drafts IN (0,1)),
+      allow_automation INTEGER NOT NULL CHECK(allow_automation IN (0,1)),
+      PRIMARY KEY(agent_id, id)
+    ) STRICT;
+
+    CREATE TABLE account_drafts(
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      account_label TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      account_remote_id TEXT NOT NULL,
+      account_revision INTEGER NOT NULL CHECK(account_revision>0),
+      visibility TEXT NOT NULL CHECK(visibility IN ('followers','unlisted','public')),
+      actor TEXT NOT NULL CHECK(actor IN ('user','agent','workflow')),
+      session_id TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL,
+      ciphertext TEXT,
+      state TEXT NOT NULL DEFAULT 'pending'
+        CHECK(state IN ('pending','sending','failed','uncertain','published')),
+      attempt INTEGER NOT NULL DEFAULT 0 CHECK(attempt>=0),
+      sending_at_ms INTEGER,
+      detail TEXT,
+      remote_id TEXT,
+      CHECK(state!='sending' OR (sending_at_ms IS NOT NULL AND ciphertext IS NOT NULL)),
+      PRIMARY KEY(agent_id, id),
+      FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id)
+    ) STRICT;
+    CREATE INDEX draft_recent ON account_drafts(agent_id, created_at_ms DESC);
+    CREATE INDEX draft_sending ON account_drafts(agent_id, sending_at_ms) WHERE state='sending';
+
+    CREATE TABLE account_activity(
+      id INTEGER PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      account_label TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      result TEXT NOT NULL,
+      at_ms INTEGER NOT NULL,
+      detail TEXT,
+      remote_id TEXT,
+      session_id TEXT,
+      draft_id TEXT,
+      attempt INTEGER,
+      FOREIGN KEY(agent_id, account_id) REFERENCES agent_accounts(agent_id, id),
+      FOREIGN KEY(agent_id, draft_id) REFERENCES account_drafts(agent_id, id)
+    ) STRICT;
+    CREATE INDEX activity_recent ON account_activity(agent_id, at_ms DESC, id DESC);
+  ''');
+  db.userVersion = 1;
 }
 
 class _Vault extends SyntheticKeyedVault {
