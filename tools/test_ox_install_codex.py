@@ -110,6 +110,44 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.launcher), "missing-codex")
         self.assertFalse(self.log.exists())
 
+    def test_existing_claude_downloads_only_sdk_and_checks_its_digest(self):
+        claude = self.command("claude", 'printf "2.1.169 (Claude Code)\n"')
+        preferences = self.home / ".claude" / "settings.json"
+        preferences.parent.mkdir()
+        preferences.write_text('{"model": "fixture"}\n')
+        before = claude.read_bytes(), preferences.read_bytes()
+
+        result = self.run_installer("claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Claude Agent SDK 0.2.189 的 SHA-256 校验失败", result.stderr)
+        self.assertNotIn("已就绪", result.stdout)
+        downloads = [line for line in self.log.read_text().splitlines() if line.startswith("https://")]
+        self.assertEqual(len(downloads), 1)
+        self.assertTrue(downloads[0].startswith("https://files.pythonhosted.org/"))
+        self.assertTrue(downloads[0].endswith("claude_agent_sdk-0.2.189.tar.gz"))
+        self.assertEqual((claude.read_bytes(), preferences.read_bytes()), before)
+        self.assertFalse(list((self.store.parent / "claude").glob("sdk-*")))
+
+    def test_existing_claude_with_sdk_does_not_download(self):
+        self.command("claude", 'printf "2.1.325 (Claude Code)\n"')
+        site = self.home / ".orionekox-harness" / "claude-site"
+        site.mkdir(parents=True)
+        (site / "claude_agent_sdk.py").write_text(
+            "def get_session_messages_from_store(): pass\n"
+            "def project_key_for_directory(): pass\n"
+        )
+        metadata = site / "claude_agent_sdk-0.2.189.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text(
+            "Name: claude-agent-sdk\nVersion: 0.2.189\n"
+        )
+
+        result = self.run_installer("claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已具备 Claude Code 会话组件", result.stdout)
+        self.assertIn("已就绪", result.stdout)
+        self.assertFalse(self.log.exists())
+
     def test_both_architectures_use_official_assets_and_reject_invalid_bytes(self):
         for architecture, cpu in (("amd64", "x86_64"), ("arm64", "aarch64")):
             with self.subTest(architecture=architecture):

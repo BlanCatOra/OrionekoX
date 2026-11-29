@@ -84,10 +84,9 @@ class OxHarnessService {
   ) async {
     try {
       if (cursor.isEmpty) {
-        final cap = await _transport.nativeSessionRequest(config, 'capabilities', {'cwd': ?cwd}, call: call);
-        if (cap['backend'] != config.harness || cap['state'] != 'available' ||
-            cap['list'] != true || cap['load'] != true) {
-          throw OxHarnessException(oxNativeSessionNotice(cap['state'], config));
+        final cap = await nativeSessionCapabilities(config, cwd: cwd, call: call);
+        if (!cap.canBrowse) {
+          throw OxHarnessException(oxNativeSessionNotice(cap.state, config));
         }
       } else if (!oxNativeHandle(cursor)) {
         throw const FormatException();
@@ -98,6 +97,25 @@ class OxHarnessService {
     } on FormatException {
       throw OxHarnessException('主机返回的会话列表无效。');
     }
+  }
+
+  Future<({bool canBrowse, String? state})> nativeSessionCapabilities(
+    OxHarnessConnectionConfig config, {
+    String? cwd,
+    required OxHarnessCall call,
+  }) async {
+    final cap = await _transport.nativeSessionRequest(
+      config,
+      'capabilities',
+      {'cwd': ?cwd},
+      call: call,
+    );
+    final state = cap['state'];
+    return (
+      canBrowse: cap['backend'] == config.harness &&
+          state == 'available' && cap['list'] == true && cap['load'] == true,
+      state: state is String ? state : null,
+    );
   }
 
   Future<OxNativeSessionPreview> previewNativeSession(OxHarnessConnectionConfig config,

@@ -35,10 +35,19 @@ internal class OxContainerHarnessBridge(
                 return mapOf("error" to "无法创建 Harness 运行目录")
             }
             installBundledScript(runtimeDir)
+            // Python 可在当前桥接进程中发现之后安装的会话组件。
+            File(runtimeDir, "claude-site").mkdir()
             val prefix = "/root/.orionekox-harness"
             val builder = processBuilder(
                 listOf(
-                    "/usr/bin/env", "python3", "$prefix/bridge.py",
+                    "/usr/bin/env", "python3", "-c", """
+                        import runpy
+                        import sys
+
+                        sys.path.insert(0, sys.argv.pop(1))
+                        sys.argv.pop(0)
+                        runpy.run_path(sys.argv[0], run_name="__main__")
+                    """.trimIndent(), "$prefix/claude-site", "$prefix/bridge.py",
                     "--host", "127.0.0.1", "--port", "0", "--announce-stdio",
                     "--stop-on-stdin-eof",
                     "--workdir", "/root/workspace", "--allow-root", "/root",

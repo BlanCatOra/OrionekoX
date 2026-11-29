@@ -77,12 +77,14 @@ Codex、Antigravity、Grok Build 和使用 ACP 的 OpenCode 发出工具审批�
 | --- | --- | --- |
 | Codex 0.172.0 | 约 200 MB | [Codex 官方发行页](https://github.com/openai/codex/releases/tag/rust-v0.172.0) |
 | OpenCode 2.4.1 | 约 130 MB | [OpenCode 官方发行页](https://github.com/anomalyco/opencode/releases/tag/v2.4.1) |
-| Claude Code 2.1.325 | 约 366 MB | [Claude Code 官方发行清单](https://downloads.claude.ai/claude-code-releases/2.1.325/manifest.json) |
+| Claude Code 2.1.325 | CLI 约 365–366 MB，另下载会话组件与 Python 依赖 | [Claude Code 官方发行清单](https://downloads.claude.ai/claude-code-releases/2.1.325/manifest.json) · [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.189/#files) |
 | Grok Build 1.0.89 | 约 82 MB | [Grok Build 官方发行记录](https://x.ai/changelog/build) |
 | Pi 1.6.1 | 约 57 MB 的 Node.js，加上锁定的 Pi 依赖 | [Pi 官方发行文件](https://github.com/earendil-works/pi/releases/tag/v1.6.1) |
 | Antigravity 1.5.18 | 约 104 MB | [Antigravity CLI 官方发行文件](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18) |
 
 安装中返回后，可点「打开 Ubuntu 终端」或再次进入「安装 CLI」接回正在运行的安装标签。终端显示「已就绪」后，回到「Ubuntu 容器」查看 CLI 清单。在后台完成安装时也可点「检测 CLI」刷新。
+
+「安装 Claude Code」同时安装原生会话所需的 Claude Agent SDK。已有 Claude Code 时，点「检测 CLI」。如果显示「终端会话组件待安装」，点「安装 CLI → 补装 Claude Code 会话组件」。补装沿用已安装的 CLI、账号设置和项目历史。补装完成后可以重新浏览原会话。如果桥接曾加载更早的 SDK，退出并重新打开 OrionekoX 后再浏览。
 
 从 Agent 的「Harness 连接配置 → 本机 Ubuntu」打开「Ubuntu 容器」时，「打开 CLI」和「登录」使用此连接草稿中的工作目录。对发现的 CLI 点「选用」可返回连接草稿，再测试连接和保存。CLI 的账号配置由该 CLI 保存。
 
@@ -110,7 +112,7 @@ App 退出后本机桥接会停止。重新打开 App 发消息或测试连接�
 
 在 Ubuntu 终端完成一轮后，打开使用「本机 Ubuntu」的 Agent 聊天。从「更多操作 → 浏览 Ubuntu OpenCode 会话」进入列表，再选中对话预览问答。使用其他 CLI 时，菜单显示对应名称。列表读取 Agent 所选的工作目录。留空时读取 `/root/workspace`。请将 Agent 的工作目录设为终端启动 CLI 时的目录。
 
-Codex、Antigravity、Claude Code 和 OpenCode 可点「接入并打开」，在同一条 CLI 会话中继续提问。使用 OpenCode 时，CLI 请求的工具审批会显示在聊天中。Pi、Claude Code 和 Grok Build 也支持阅读及导入聊天副本。主机会先核对已安装 CLI 的能力和工作目录。
+Codex、Antigravity、Claude Code 和 OpenCode 可点「接入并打开」，在同一条 CLI 会话中继续提问。Claude Code 接续需要 2.1.169 或更新版本，请先退出正在使用该会话的终端 CLI。使用 OpenCode 时，CLI 请求的工具审批会显示在聊天中。Pi、Claude Code 和 Grok Build 也支持阅读及导入聊天副本。主机会先核对已安装 CLI 的能力和工作目录。
 
 如果又在 Ubuntu 终端完成了新的问答，回到接入后的聊天，从「更多操作 → 同步 Ubuntu 终端消息」读取。Ox 核对已有消息后追加新问答。若已有正文出现差异，可对照原文，也可另存终端对话副本。
 

@@ -50,6 +50,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
   OxHarnessCall? _cliRequest;
   List<String>? _installedClis;
   String? _cliMessage;
+  bool? _claudeSessionReady;
   bool _terminalOpen = false;
 
   @override
@@ -73,6 +74,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     _cliRequest = null;
     _installedClis = null;
     _cliMessage = null;
+    _claudeSessionReady = null;
   }
 
   @override
@@ -190,6 +192,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
       _cliRequest = call;
       _installedClis = null;
       _cliMessage = null;
+      _claudeSessionReady = null;
     });
     bool current() =>
         mounted &&
@@ -205,8 +208,30 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
         call: call,
       );
       if (!current()) return;
+      bool? claudeSessionReady;
+      if (installed?.contains('claude') == true) {
+        try {
+          final cap = await providers.harnessService.nativeSessionCapabilities(
+            const OxHarnessConnectionConfig(
+              harness: 'claude',
+              endpoint: oxContainerHarnessEndpoint,
+            ),
+            cwd: '/root',
+            call: call,
+          );
+          if (cap.canBrowse) {
+            claudeSessionReady = true;
+          } else if (cap.state == 'sdk_required') {
+            claudeSessionReady = false;
+          }
+        } on OxHarnessException {
+          // CLI 清单可单独使用，会话组件检测可重试。
+        }
+      }
+      if (!current()) return;
       setState(() {
         _installedClis = installed?.where(OxUbuntuCliLaunch.canOpen).toList();
+        _claudeSessionReady = claudeSessionReady;
         if (installed == null && reportFailure) {
           _cliMessage = '当前 Ubuntu 桥接未提供 CLI 清单。';
         }
@@ -276,10 +301,15 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
     }
   }
 
+  bool _canInstallCli(String backend) {
+    if (_installedClis?.contains(backend) != true) return true;
+    return backend == 'claude' && _claudeSessionReady != true;
+  }
+
   Future<void> _chooseInstallation() async {
     if (_busy || _terminalOpen || _cliRequest != null) return;
     final available = OxUbuntuCliLaunch.installLabels.entries
-        .where((entry) => _installedClis?.contains(entry.key) != true)
+        .where((entry) => _canInstallCli(entry.key))
         .toList();
     if (available.isEmpty) return;
     final backend = await OxSheet.show<String>(
@@ -291,7 +321,10 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
           children: [
             for (final entry in available)
               OxListTile(
-                title: entry.value,
+                title: entry.key == 'claude' &&
+                        _installedClis?.contains('claude') == true
+                    ? '补装 Claude Code 会话组件'
+                    : entry.value,
                 trailing: const Icon(Icons.download_outlined),
                 onTap: () => Navigator.of(context).pop(entry.key),
               ),
@@ -329,6 +362,8 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
           for (final cli in installed ?? <String>[]) ...[
             SizedBox(height: t.spacing.sm),
             Text(oxHarnessLabel(cli), style: t.typography.label),
+            if (cli == 'claude' && _claudeSessionReady == false)
+              Text('终端会话组件待安装', style: t.typography.bodyMuted),
             SizedBox(height: t.spacing.xs),
             Wrap(
               spacing: t.spacing.sm,
@@ -383,9 +418,7 @@ class _ContainerManagePageState extends State<ContainerManagePage> {
             spacing: t.spacing.sm,
             runSpacing: t.spacing.xs,
             children: [
-              if (OxUbuntuCliLaunch.installLabels.keys.any(
-                (cli) => installed?.contains(cli) != true,
-              ))
+              if (OxUbuntuCliLaunch.installLabels.keys.any(_canInstallCli))
                 OxButton(
                   label: '安装 CLI',
                   icon: Icons.download_rounded,

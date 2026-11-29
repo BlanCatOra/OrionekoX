@@ -97,7 +97,7 @@ String oxNativeSessionNotice(Object? code, OxHarnessConnectionConfig config) {
     'native_read_only' => '当前 CLI 可阅读或导入聊天副本。',
     'sdk_required' || 'native_sdk_required' =>
       ubuntu
-          ? '请在 Ubuntu 桥接使用的 Python 环境安装或更新 claude-agent-sdk。'
+          ? '请到「Ubuntu 容器 → 安装 CLI」补装 Claude Code 会话组件。'
           : '请在运行 Ox Host 的 Python 环境安装或更新 claude-agent-sdk。',
     'native_history_unverified' => '这条会话的导出内容与消息记录无法核对。',
     'native_history_empty' => '这条 CLI 会话还没有可读取的消息。',

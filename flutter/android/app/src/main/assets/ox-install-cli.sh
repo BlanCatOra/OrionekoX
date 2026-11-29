@@ -27,6 +27,9 @@ python_version() {
 }
 
 ready() {
+    if [ "$cli" = claude ]; then
+        install_claude_sdk
+    fi
     printf '\nPython %s\n' "$python"
     printf '已就绪。返回「Ubuntu 容器」打开 %s。\n' "$cli_name"
 }
@@ -46,7 +49,17 @@ set --
 if ! python_version >/dev/null 2>&1; then
     set -- python3
 fi
-if [ -z "$existing_cli" ] &&
+requires_download=false
+if [ -z "$existing_cli" ]; then
+    requires_download=true
+fi
+if [ "$cli" = claude ] && ! claude_sdk_version "$claude_site" >/dev/null 2>&1; then
+    requires_download=true
+    if ! command python3 -I -m ensurepip --version >/dev/null 2>&1; then
+        set -- "$@" python3-venv
+    fi
+fi
+if [ "$requires_download" = true ] &&
     { ! command -v curl >/dev/null || [ ! -r /etc/ssl/certs/ca-certificates.crt ]; }; then
     set -- "$@" curl ca-certificates
 fi
@@ -58,13 +71,13 @@ if [ "$#" -gt 0 ]; then
         fail 'Ubuntu 依赖安装失败。请检查上方的软件源或 dpkg 错误后重试。'
 fi
 python=$(python_version) || fail 'Python 3 无法运行。请在 Ubuntu 终端检查 python3。'
-if [ -n "$existing_cli" ]; then
-    use_existing_cli "$existing_cli"
-    exit 0
-fi
 
 stage=''
+sdk_stage=''
 cleanup() {
+    if [ -n "$sdk_stage" ]; then
+        rm -rf -- "$sdk_stage"
+    fi
     [ -n "$stage" ] || return 0
     # 发布入口之后，保留已核验且可运行的制品。
     if [ "$(readlink -- "$launcher" 2>/dev/null || :)" != "$stage/$binary" ]; then
@@ -80,13 +93,6 @@ trap 'cancel 129' HUP
 trap 'cancel 130' INT
 trap 'cancel 143' TERM
 
-for previous in "$store/$version-$target."??????; do
-    if [ ! -L "$previous" ] && [ -f "$previous/.orionekox-installing" ]; then
-        rm -rf -- "$previous"
-    fi
-done
-stage=$(mktemp -d -- "$store/$version-$target.XXXXXX") || fail '无法创建安装暂存目录。'
-touch -- "$stage/.orionekox-installing"
 fetch_file() {
     curl --fail --location --show-error --progress-bar \
         --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-time 30 --speed-limit 1024 \
@@ -104,6 +110,19 @@ download_verified() {
     printf '%s  %s\n' "$3" "$2" | sha256sum --check --status ||
         fail "$1 的 SHA-256 校验失败。请重新下载。"
 }
+
+if [ -n "$existing_cli" ]; then
+    use_existing_cli "$existing_cli"
+    exit 0
+fi
+
+for previous in "$store/$version-$target."??????; do
+    if [ ! -L "$previous" ] && [ -f "$previous/.orionekox-installing" ]; then
+        rm -rf -- "$previous"
+    fi
+done
+stage=$(mktemp -d -- "$store/$version-$target.XXXXXX") || fail '无法创建安装暂存目录。'
+touch -- "$stage/.orionekox-installing"
 
 archive="$stage/$asset"
 download_verified "$cli_name $version（$architecture）" "$archive" "$digest" "$url" "$fallback_url"

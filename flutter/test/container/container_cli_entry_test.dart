@@ -29,6 +29,7 @@ void main() {
     const path = "/root/workspace/Team O'Brien";
     final requests = <(String, String, String?)>[];
     var discovered = <String>[];
+    var claudeSdkReady = false;
     final host = (await tester.runAsync(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
@@ -37,9 +38,19 @@ void main() {
           request.uri.path,
           request.headers.value(HttpHeaders.authorizationHeader),
         ));
+        final capabilities = request.uri.path.endsWith('/native-sessions/capabilities');
         request.response
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode({'ok': true, 'backends': discovered}));
+          ..write(jsonEncode({
+            'ok': true,
+            if (capabilities) ...{
+              'backend': 'claude',
+              'state': claudeSdkReady ? 'available' : 'sdk_required',
+              'list': claudeSdkReady,
+              'load': claudeSdkReady,
+            } else
+              'backends': discovered,
+          }));
         await request.response.close();
       });
       return server;
@@ -310,6 +321,28 @@ void main() {
     ]);
     expect(calls('writeText'), isEmpty);
     expect(calls('closeSession'), isEmpty);
+
+    terminalCalls.clear();
+    discovered = ['claude'];
+    await detect();
+    expect(
+      requests.last,
+      ('POST', '/v1/backends/claude/native-sessions/capabilities', 'Bearer $credential'),
+    );
+    expect(find.text('终端会话组件待安装'), findsOneWidget);
+    await installCli('补装 Claude Code 会话组件');
+    expect(
+      calls('createSession').single.arguments,
+      containsPair('shell', 'ox-container-install-claude'),
+    );
+    await back();
+    claudeSdkReady = true;
+    await detect();
+    expect(find.text('终端会话组件待安装'), findsNothing);
+    await tester.tap(find.widgetWithText(OxButton, '安装 CLI'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OxListTile, '补装 Claude Code 会话组件'), findsNothing);
+    await back();
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
