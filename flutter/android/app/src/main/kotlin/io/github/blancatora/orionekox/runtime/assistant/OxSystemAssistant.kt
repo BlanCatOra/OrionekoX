@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
+import androidx.annotation.RequiresApi
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -29,11 +30,10 @@ internal object OxSystemAssistant {
         DefaultApps(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, "defaultApps"),
     }
 
-    private fun roleManager(context: Context): RoleManager? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        return context.getSystemService(RoleManager::class.java)
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun roleManager(context: Context): RoleManager? =
+        context.getSystemService(RoleManager::class.java)
             ?.takeIf { it.isRoleAvailable(RoleManager.ROLE_ASSISTANT) }
-    }
 
     fun isDefault(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -75,19 +75,26 @@ internal object OxSystemAssistant {
     private fun settingsIntent(context: Context, entry: SettingsEntry): Intent? =
         systemActivityIntent(context, Intent(entry.action))
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun roleRequestIntent(context: Context, roles: RoleManager): Intent? =
         systemActivityIntent(context, roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
 
     fun status(context: Context): Map<String, Any?> {
-        val roles = roleManager(context)
+        var canRequestRole = false
+        var roleRequestAvailable = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = roleManager(context)
+            canRequestRole = roles != null
+            roleRequestAvailable = roles != null && roleRequestIntent(context, roles) != null
+        }
         val settingsEntry = SettingsEntry.entries.firstOrNull { settingsIntent(context, it) != null }
         val selected = isDefault(context)
         return mapOf(
-            "available" to (selected || roles != null || settingsEntry != null),
+            "available" to (selected || canRequestRole || settingsEntry != null),
             "isDefault" to selected,
-            "canRequestRole" to (roles != null),
+            "canRequestRole" to canRequestRole,
             "settingsEntry" to settingsEntry?.key,
-            "roleRequestAvailable" to (roles != null && roleRequestIntent(context, roles) != null),
+            "roleRequestAvailable" to roleRequestAvailable,
         )
     }
 
@@ -101,6 +108,7 @@ internal object OxSystemAssistant {
 
     fun requestDefault(activity: Activity): Boolean {
         if (openSettings(activity)) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val roles = roleManager(activity) ?: return false
         if (roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)) return false
         val intent = roleRequestIntent(activity, roles) ?: return false

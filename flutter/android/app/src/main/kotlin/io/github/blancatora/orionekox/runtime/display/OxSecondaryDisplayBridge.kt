@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -129,7 +130,7 @@ internal class OxSecondaryDisplayBridge(
     }
 
     private fun observe() {
-        if (observing || unsupported != null) return
+        if (Build.VERSION.SDK_INT < OX_SECONDARY_DISPLAY_MIN_SDK || observing || unsupported != null) return
         observing = true
         Shizuku.addBinderReceivedListener(binderReceived, main)
         Shizuku.addBinderDeadListener(binderDead, main)

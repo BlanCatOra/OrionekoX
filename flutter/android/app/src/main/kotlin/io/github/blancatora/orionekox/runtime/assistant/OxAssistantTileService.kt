@@ -1,9 +1,11 @@
 package io.github.blancatora.orionekox.runtime.assistant
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.app.StatusBarManager
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -40,12 +42,16 @@ class OxAssistantTileService : TileService() {
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(launch)
+                startLegacyActivityAndCollapse(launch)
             }
         }
         if (!started) OxAssistantActivations.cancel(launch)
     }
+
+    // Android 13 及以下只提供 Intent 重载，Android 14 起使用 PendingIntent。
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun startLegacyActivityAndCollapse(intent: Intent) = startActivityAndCollapse(intent)
 
     companion object {
         internal fun requestAdd(activity: Activity, complete: (String) -> Unit) {

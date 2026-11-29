@@ -1,10 +1,12 @@
 package io.github.blancatora.orionekox.runtime.wake
 
+import android.Manifest
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -87,7 +89,11 @@ class OxWakeCaptureService : Service() {
             promote(id)
             Thread({ record(capture) }, "ox-wake-record").start()
         } catch (_: RuntimeException) {
-            finish(capture, "error", "serviceUnavailable")
+            if (OxWakeRuntime.microphoneGranted(this)) {
+                finish(capture, "error", "serviceUnavailable")
+            } else {
+                finish(capture, "paused", "microphoneDenied")
+            }
         }
     }
 
@@ -164,9 +170,14 @@ class OxWakeCaptureService : Service() {
         } catch (_: OxWakeEngineError) {
             next = "error"
             reason = "engineUnavailable"
-        } catch (_: Exception) {
-            next = "error"
-            reason = if (OxWakeModel.available(this)) "audioUnavailable" else "engineUnavailable"
+        } catch (error: Exception) {
+            if (error is SecurityException || !OxWakeRuntime.microphoneGranted(this)) {
+                next = "paused"
+                reason = "microphoneDenied"
+            } else {
+                next = "error"
+                reason = if (OxWakeModel.available(this)) "audioUnavailable" else "engineUnavailable"
+            }
         } catch (_: LinkageError) {
             next = "error"
             reason = "engineUnavailable"
@@ -182,6 +193,9 @@ class OxWakeCaptureService : Service() {
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(rate, channels, encoding)
         check(minimum > 0)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("录音需要麦克风权限")
+        }
         val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, channels, encoding,
             maxOf(minimum, OxWakeModel.blockSamples * 4))
         try {

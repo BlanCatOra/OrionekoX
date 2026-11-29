@@ -3,6 +3,7 @@ package io.github.blancatora.orionekox.runtime.assistant
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import android.speech.SpeechRecognizer
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import io.github.blancatora.orionekox.R
 import io.github.blancatora.orionekox.runtime.OxIncomingShares
 import io.github.blancatora.orionekox.runtime.wake.OxWakeNotifications
@@ -52,10 +54,15 @@ class OxAssistantVoiceService : VoiceInteractionService() {
     }
 }
 
+// Manifest 通过 values-v31 的资源在 Android 12 起启用此服务。
 class OxAssistantSessionService : VoiceInteractionSessionService() {
-    override fun onNewSession(args: Bundle?): VoiceInteractionSession = OxAssistantSession(this)
+    override fun onNewSession(args: Bundle?): VoiceInteractionSession {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return VoiceInteractionSession(this)
+        return OxAssistantSession(this)
+    }
 }
 
+@RequiresApi(Build.VERSION_CODES.S)
 private class OxAssistantSession(serviceContext: Context) : VoiceInteractionSession(serviceContext) {
     private class ScreenRequest(val id: String) {
         var awaitingImage = false

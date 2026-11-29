@@ -1,5 +1,6 @@
 package io.github.blancatora.orionekox.runtime.display
 
+import android.annotation.TargetApi
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import io.github.blancatora.orionekox.MainActivity
 import io.github.blancatora.orionekox.R
 
@@ -14,6 +16,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     fun show(sessionId: String, epoch: Long, app: String) {
+        if (Build.VERSION.SDK_INT < OX_SECONDARY_DISPLAY_MIN_SDK) return
         val notifications = manager ?: return
         if (!notifications.areNotificationsEnabled()) return
         notifications.createNotificationChannel(NotificationChannel(
@@ -48,6 +51,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
         manager?.cancel(ID)
     }
 
+    @TargetApi(OX_SECONDARY_DISPLAY_MIN_SDK)
     private fun command(action: String, sessionId: String, epoch: Long): PendingIntent {
         val intent = Intent(action).setPackage(context.packageName)
             .setIdentifier("$sessionId:$epoch")
@@ -56,6 +60,7 @@ internal class OxSecondaryDisplayNotice(private val context: Context) {
         return PendingIntent.getBroadcast(context, 0, intent, PENDING_FLAGS)
     }
 
+    @TargetApi(OX_SECONDARY_DISPLAY_MIN_SDK)
     private fun action(label: Int, intent: PendingIntent) =
         Notification.Action.Builder(null, context.getString(label), intent)
             .setAuthenticationRequired(true)

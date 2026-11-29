@@ -357,7 +357,9 @@ public class OxContainerProcessesTest {
         try (MockedStatic<Os> os = hostRename()) {
             assertTrue(bridge.ensureStarted().get("error").contains("python3 --version"));
             Path python = Files.writeString(commands.resolve("python3"),
-                    "#!/bin/sh\n[ \"$1\" = /root/.orionekox-harness/bridge.py ] || exit 7\n"
+                    "#!/bin/sh\n[ \"$1\" = -c ] || exit 7\n"
+                    + "[ \"$3\" = /root/.orionekox-harness/claude-site ] || exit 7\n"
+                    + "[ \"$4\" = /root/.orionekox-harness/bridge.py ] || exit 7\n"
                     + "printf fixture >\"$OX_TEST_TOKEN_FILE\"\nprintf '{\"port\":8765}\\n'\n/bin/cat >/dev/null\n");
             assertTrue(python.toFile().setExecutable(true));
             assertEquals("http://127.0.0.1:8765", bridge.ensureStarted().get("endpoint"));

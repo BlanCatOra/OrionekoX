@@ -1,5 +1,6 @@
 package io.github.blancatora.orionekox.runtime.display
 
+import android.annotation.TargetApi
 import android.content.ComponentName
 import android.content.Context
 import android.hardware.display.VirtualDisplay
@@ -164,6 +165,8 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         return App(component, ComponentName(info.packageName, info.targetActivity ?: info.name), info.applicationInfo.uid, label)
     }
 
+    // Session 由通过 Android 版本检查的用户服务创建。
+    @TargetApi(OX_SECONDARY_DISPLAY_MIN_SDK)
     private fun foreground(session: Session, opening: OpenedTask? = null): ObservedForeground {
         val task = platformCall(OxSecondaryDisplayError.DISPLAY_ERROR, "无法读取副屏当前应用。") {
             platform.frontVisibleTask(session.displayId)

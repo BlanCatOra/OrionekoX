@@ -1,5 +1,7 @@
 package io.github.blancatora.orionekox.runtime.display
 
+import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
@@ -9,6 +11,7 @@ import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
@@ -23,7 +26,12 @@ import java.lang.reflect.Method
 
 internal const val OX_SHELL_UID = 2000
 
+@TargetApi(OX_SECONDARY_DISPLAY_MIN_SDK)
 internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
+    init {
+        require(Build.VERSION.SDK_INT >= OX_SECONDARY_DISPLAY_MIN_SDK)
+    }
+
     private val shellContext = appContext.createPackageContext(SHELL_PACKAGE, 0)
     private val displays = requireNotNull(shellContext.getSystemService(DisplayManager::class.java))
     private val activities = requireNotNull(shellContext.getSystemService(ActivityManager::class.java))
@@ -89,6 +97,8 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
                 shellContext.packageManager.getPackagesForUid(uid)?.singleOrNull() == packageName
             }.getOrDefault(false)
 
+    // 具备 ADD_TRUSTED_DISPLAY 的用户服务设置系统旗标，创建后由 isLive 核对副屏。
+    @SuppressLint("WrongConstant")
     fun create(name: String, width: Int, height: Int, density: Int, surface: Surface): VirtualDisplay {
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
             SUPPORTS_TOUCH or DESTROY_CONTENT_ON_REMOVAL or TRUSTED or TOUCH_FEEDBACK_DISABLED or

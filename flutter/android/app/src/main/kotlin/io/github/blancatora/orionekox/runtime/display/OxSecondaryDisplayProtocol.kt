@@ -132,8 +132,10 @@ internal fun secondaryDisplayForegroundChanged() =
 internal fun secondaryDisplayInputCancelled() =
     OxSecondaryDisplayFailure(OxSecondaryDisplayError.CANCELLED, "副屏操作已取消。")
 
+internal const val OX_SECONDARY_DISPLAY_MIN_SDK = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
 internal fun secondaryDisplayUnsupported(context: Context): String? = when {
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+    Build.VERSION.SDK_INT < OX_SECONDARY_DISPLAY_MIN_SDK ->
         "手机副屏需要 Android 14 或更新版本。"
     !context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) ->
         "这台设备的系统未开放在副屏启动应用。"
