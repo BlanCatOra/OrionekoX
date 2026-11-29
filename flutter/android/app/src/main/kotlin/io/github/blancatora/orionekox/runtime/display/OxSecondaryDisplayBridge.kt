@@ -40,7 +40,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(13)
+        .processNameSuffix("secondary_display").daemon(false).version(14)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -609,8 +609,8 @@ internal class OxSecondaryDisplayBridge(
     ) {
         val allow = allowAppSwitch && session.switchAppAvailable && session.openedApps.size > 1
         val changed = session.control.changeOwner(actor, session.changing, allow)
-        cancelAgentGesture(session)
         session.control = changed
+        cancelAgentGesture(session)
         if (actor == null) notice.clear()
         controls.execute {
             val applied = runCatching {
@@ -675,10 +675,7 @@ internal class OxSecondaryDisplayBridge(
             AgentGesture(++nextGestureId, control, foregroundEpoch, call.method, operation)
         } else null
         val observer = gesture?.let { observeAgentGesture(session, it) }
-        fun verify() {
-            operation?.requireCurrent()
-            if (active !== session || !hasPermission()) throw expired()
-            requireSecondaryDisplayUnlocked(context)
+        fun verifyControl() {
             session.requireStableDisplay()
             if (userPreview) {
                 if (session.control.epoch != control.epoch) throw ownerChanged()
@@ -686,6 +683,27 @@ internal class OxSecondaryDisplayBridge(
                 session.control.requireMatch(actor?.agentId, control.epoch, actor?.chatSessionId)
             }
         }
+        fun verify() {
+            operation?.requireCurrent()
+            if (active !== session || !hasPermission()) throw expired()
+            requireSecondaryDisplayUnlocked(context)
+            verifyControl()
+        }
+        val textGuard = if (typing) object : IOxSecondaryDisplayTextGuard.Stub() {
+            override fun checkCurrent(): Bundle {
+                val caller = Binder.getCallingUid()
+                if (caller != OX_SHELL_UID && caller != 0) throw SecurityException("Invalid secondary display caller")
+                // 在 Binder 回调中读取已发布的状态。前台和设备锁定由副屏服务核对。
+                return try {
+                    operation?.requireCurrent()
+                    if (active !== session) throw expired()
+                    verifyControl()
+                    Bundle.EMPTY
+                } catch (error: OxSecondaryDisplayFailure) {
+                    error.toReply()
+                }
+            }
+        } else null
         actions.execute {
             var confirmedTextKeys = 0
             val performed = runCatching {
@@ -722,7 +740,10 @@ internal class OxSecondaryDisplayBridge(
                             if (isCurrentAgentGesture(session, gesture)) session.agentGesture = gesture
                         }
                         when (call.method) {
-                            "typeText" -> session.service.typeText(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(text))
+                            "typeText" -> session.service.typeText(
+                                session.id, agentId, control.epoch, foregroundEpoch, inputSequence,
+                                requireNotNull(text), requireNotNull(textGuard),
+                            )
                             "pressKey" -> session.service.pressKey(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(key))
                             "pressBack" -> session.service.pressBack(session.id, agentId, control.epoch, foregroundEpoch, inputSequence)
                             "longPress" -> session.service.longPress(
@@ -1020,8 +1041,8 @@ internal class OxSecondaryDisplayBridge(
 
     private fun retire(session: Session, result: MethodChannel.Result? = null) {
         if (active === session) {
-            cancelAgentGesture(session)
             active = null
+            cancelAgentGesture(session)
             pendingPreview = null
             notice.clear()
         }

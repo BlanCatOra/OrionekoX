@@ -3,6 +3,7 @@ package io.github.blancatora.orionekox.runtime.display;
 import android.os.Bundle;
 import android.view.Surface;
 import io.github.blancatora.orionekox.runtime.display.IOxSecondaryDisplayGestureObserver;
+import io.github.blancatora.orionekox.runtime.display.IOxSecondaryDisplayTextGuard;
 
 interface IOxSecondaryDisplayService {
     Bundle attach(IBinder clientLifetime) = 1;
@@ -13,7 +14,8 @@ interface IOxSecondaryDisplayService {
         float x, float y, float toX, float toY, boolean swipe, @nullable IOxSecondaryDisplayGestureObserver observer) = 5;
     Bundle pressBack(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, long inputSequence) = 6;
     void stop(String sessionId) = 7;
-    Bundle typeText(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, long inputSequence, String text) = 8;
+    Bundle typeText(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, long inputSequence,
+        String text, IOxSecondaryDisplayTextGuard guard) = 8;
     Bundle longPress(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, long inputSequence,
         float x, float y, int timeoutMs, @nullable IOxSecondaryDisplayGestureObserver observer) = 9;
     Bundle pressKey(String sessionId, @nullable String agentId, long controlEpoch, long foregroundEpoch, long inputSequence, String key) = 10;

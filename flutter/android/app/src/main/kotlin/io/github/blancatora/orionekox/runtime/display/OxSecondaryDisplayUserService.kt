@@ -502,7 +502,8 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     override fun typeText(
-        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, inputSequence: Long, text: String,
+        sessionId: String, agentId: String?, controlEpoch: Long, foregroundEpoch: Long, inputSequence: Long,
+        text: String, guard: IOxSecondaryDisplayTextGuard,
     ): Bundle = reply {
         synchronized(this) {
             requireSession(sessionId).requireInput(agentId, controlEpoch, inputSequence)
@@ -514,7 +515,12 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val keys = platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能处理副屏按键。") {
             secondaryDisplayTextKeys(value)
         }
-        dispatchSecondaryDisplayTextKeys(keys) { key, onDispatch ->
+        // 锁外回查主进程的控制权和取消信号，副屏服务仍可处理接管或停止。
+        dispatchSecondaryDisplayTextKeys(keys, checkCurrent = {
+            platformCall(OxSecondaryDisplayError.SESSION_EXPIRED, "副屏文字操作已结束。") {
+                guard.checkCurrent().requireDisplaySuccess()
+            }
+        }) { key, onDispatch ->
             synchronized(this) {
                 val session = requireSession(sessionId)
                 session.requireInput(agentId, controlEpoch, inputSequence)

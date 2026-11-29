@@ -51,12 +51,14 @@ internal fun secondaryDisplayTextKeys(
 
 internal fun dispatchSecondaryDisplayTextKeys(
     keys: List<KeyEvent>,
+    checkCurrent: () -> Unit,
     dispatch: (KeyEvent, onDispatch: () -> Unit) -> Unit,
 ) {
     var confirmed = 0
     var sending = false
     try {
         for (key in keys) {
+            checkCurrent()
             dispatch(key) { sending = true }
             confirmed++
             sending = false

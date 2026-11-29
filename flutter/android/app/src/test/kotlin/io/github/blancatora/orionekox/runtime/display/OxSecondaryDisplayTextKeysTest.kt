@@ -10,6 +10,10 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.`when`
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class OxSecondaryDisplayTextKeysTest {
     @Test
@@ -95,7 +99,7 @@ class OxSecondaryDisplayTextKeysTest {
                 OxSecondaryDisplayFailure(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未确认副屏按键派发。")
             } else secondaryDisplayInputCancelled()
             val failure = assertThrows(OxSecondaryDisplayFailure::class.java) {
-                dispatchSecondaryDisplayTextKeys(keys) { key, onDispatch ->
+                dispatchSecondaryDisplayTextKeys(keys, checkCurrent = {}) { key, onDispatch ->
                     attempted.add(key)
                     if (key != keys[1] || started) onDispatch()
                     if (key == keys[1]) throw cause
@@ -105,6 +109,46 @@ class OxSecondaryDisplayTextKeysTest {
             assertEquals(cause.errorCode, failure.errorCode)
             assertTrue(failure.message.orEmpty().contains("确认 1/3 个字符的按键派发请求"))
             assertEquals(started, failure.message.orEmpty().contains("第 2 个字符的按键派发状态未确认"))
+        }
+    }
+
+    @Test
+    fun stopsAtTakeoverBeforeTheNativeOwnerUpdateArrives() {
+        val actor = OxSecondaryDisplayActor("reader", "authorized-chat")
+        val nativeControl = OxSecondaryDisplayControl(null, 0).changeOwner(actor, false, false)
+        val appControl = AtomicReference(nativeControl)
+        val keys = List(3) { mock(KeyEvent::class.java) }
+        val attempted = mutableListOf<KeyEvent>()
+        val firstKey = CountDownLatch(1)
+        val finishFirstKey = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val stopped = worker.submit<OxSecondaryDisplayFailure> {
+                assertThrows(OxSecondaryDisplayFailure::class.java) {
+                    dispatchSecondaryDisplayTextKeys(keys, checkCurrent = {
+                        appControl.get().requireMatch(actor.agentId, nativeControl.epoch, actor.chatSessionId)
+                    }) { key, onDispatch ->
+                        nativeControl.requireMatch(actor.agentId, nativeControl.epoch, actor.chatSessionId)
+                        onDispatch()
+                        attempted.add(key)
+                        if (key == keys.first()) {
+                            firstKey.countDown()
+                            assertTrue(finishFirstKey.await(5, TimeUnit.SECONDS))
+                        }
+                    }
+                }
+            }
+            assertTrue(firstKey.await(5, TimeUnit.SECONDS))
+            appControl.set(nativeControl.changeOwner(null, false, false))
+            finishFirstKey.countDown()
+            val failure = stopped.get(5, TimeUnit.SECONDS)
+            assertEquals(listOf(keys.first()), attempted)
+            assertEquals(OxSecondaryDisplayError.OWNER_CHANGED, failure.errorCode)
+            assertTrue(failure.message.orEmpty().contains("确认 1/3 个字符的按键派发请求"))
+            assertFalse(failure.message.orEmpty().contains("派发状态未确认"))
+        } finally {
+            finishFirstKey.countDown()
+            worker.shutdownNow()
         }
     }
 
