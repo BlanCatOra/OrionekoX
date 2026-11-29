@@ -856,6 +856,95 @@ exports.registerToolPkg = () => {
   }
 
   testWidgets(
+    '原版计划模式的上下文估算随授权和本会话开关更新',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = (await tester.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(() async {
+          final f = await planChat();
+          f.response = (_) => {'content': '请核对条目'};
+          expect(f.chat.startLocalContextEstimate(), isNull);
+          expect(await f.send('列出归档步骤'), isTrue);
+          return f;
+        }, _Loopback()),
+      ))!;
+      final system =
+          _rows(f.bodies.single, 'messages').singleWhere(
+                (row) => row['role'] == 'system',
+              )['content']
+              as String;
+      const opening = '当前处于计划模式。';
+      expect(opening.allMatches(system), hasLength(1));
+      final prompt = system.substring(system.indexOf(opening));
+      const body = '列出归档步骤请核对条目';
+      final pipeline = f.app.operitPromptPipeline!;
+      final hook = (await tester.runAsync(
+        () => pipeline.runner.discover(f.installed),
+      ))!.singleWhere((hook) => hook.id == 'plan_mode_prompt_estimate_finalize');
+      expect(hook.family, OxOperitPromptFamily.estimateFinalize);
+      pipeline.grants.setEnabled(
+        'a',
+        f.installed,
+        hook.id,
+        family: hook.family,
+        enabled: true,
+      );
+
+      await pumpEstimatePage(tester, f);
+      final adjusted = find.text('上下文估算（Operit）');
+      Future<void> estimate(String source) async {
+        await tester.tap(find.text('更新估算'));
+        await waitForEstimate(tester, () => adjusted.evaluate().isNotEmpty);
+        final summary = find.ancestor(of: adjusted, matching: find.byType(Row));
+        expect(
+          find.descendant(
+            of: summary.first,
+            matching: find.text('~${(source.length / 2.2).ceil()} tok'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('部分 Operit 回调未完成。'), findsNothing);
+      }
+
+      await estimate(prompt + body);
+      final stale = f.chat.startLocalContextEstimate()!;
+      pipeline.captureAuthorization('a', f.session).plan!.setEnabled(false);
+      expect(stale.isCurrent, isFalse);
+      await tester.pump();
+      expect(adjusted, findsNothing);
+      await estimate(body);
+
+      pipeline.captureAuthorization('a', f.session).plan!.setEnabled(true);
+      await tester.pump();
+      expect(adjusted, findsNothing);
+      f.chat.createSession('另一份目录', agentId: 'a');
+      f.chat.messages.add(
+        OxChatMessage(id: 'isolated', isUser: true, text: '另一会话'),
+      );
+      await tester.pump();
+      await estimate('另一会话');
+      f.chat.switchSession(f.session);
+      await tester.pump();
+      await estimate(prompt + body);
+
+      final catalog = OxOperitPlanSession.catalogHook;
+      pipeline.grants.setEnabled(
+        'a',
+        f.installed,
+        catalog.id,
+        family: catalog.family,
+        enabled: false,
+      );
+      await tester.pump();
+      expect(adjusted, findsNothing);
+      await estimate(body);
+      expect(f.bodies, hasLength(1));
+    },
+    skip: !Platform.isLinux || linuxWorker == null || planArchive == null,
+  );
+
+  testWidgets(
     '原版计划模式试跑可预览两态，正式请求仍按会话开关发送',
     (tester) async {
       tester.view.devicePixelRatio = 1;

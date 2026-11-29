@@ -162,7 +162,9 @@
       if (!handler) throw new Error('Hook unavailable');
       if (request.planPrompt === true) {
         const id = operation === '--run-compose' ? 'plan_mode_prompt'
-          : operation === '--run-tool-compose' ? 'plan_mode_tool_prompt' : null;
+          : operation === '--run-tool-compose' ? 'plan_mode_tool_prompt'
+          : operation === '--run-estimate-finalize' ? 'plan_mode_prompt_estimate_finalize'
+          : null;
         const chatId = args.eventPayload?.chatId;
         if (!id || args.toolPkgId !== 'com.operit.plan_mode_bundle' ||
             args.hookId !== id || typeof chatId !== 'string' || !chatId) {

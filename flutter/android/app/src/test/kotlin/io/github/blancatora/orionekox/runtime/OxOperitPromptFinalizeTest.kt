@@ -123,6 +123,39 @@ class OxOperitPromptFinalizeTest {
         }
     }
 
+    @Test fun planEstimateReadsTheStateOfTheRequestedChat() {
+        val source = """
+            const sessions = new Set();
+            ToolPkg.ipc.on('plan_mode.enable', ([chatId]) => sessions.add(chatId) && true);
+            ToolPkg.ipc.on('plan_mode.is_enabled', ([chatId]) => sessions.has(chatId));
+            exports.registerToolPkg = () => {
+              ToolPkg.registerPromptEstimateFinalizeHook({
+                id: 'plan_mode_prompt_estimate_finalize',
+                async function(event) {
+                  return {
+                    current: await ToolPkg.ipc.call('plan_mode.is_enabled', [event.eventPayload.chatId]),
+                    other: await ToolPkg.ipc.call('plan_mode.is_enabled', ['different-chat']),
+                    tools: typeof Tools
+                  };
+                }
+              });
+            };
+        """.trimIndent()
+        val event = """{
+          "hookId":"plan_mode_prompt_estimate_finalize", "toolPkgId":"com.operit.plan_mode_bundle",
+          "eventPayload":{"stage":"before_send_to_model","chatId":"one"}
+        }"""
+        val hook = OxOperitPromptHook.ESTIMATE_FINALIZE
+        assertEquals(
+            """{"current":false,"other":false,"tools":"undefined"}""",
+            evaluate(hook.script(entry, source, false), event),
+        )
+        assertEquals(
+            """{"current":true,"other":false,"tools":"undefined"}""",
+            evaluate(hook.script(entry, source, false, planPrompt = true), event),
+        )
+    }
+
     @Test fun composeDispatchesOnlyItsOwnRegistryInQuickJs() {
         assumeTrue("请先配置同版本的 QuickJS 宿主 JNI 库。",
             System.getProperty("com.dokar.quickjs.library.path") != null)

@@ -147,6 +147,8 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 打开后，每次发送时执行包内的系统提示词和工具目录回调。模型收到计划提示，当前请求暂停工作区写入和 Shell 工具。关闭开关或撤回任一回调授权后，后续请求恢复原工具声明和提示词。开关按 Agent、会话及安装保存。[Operit 计划模式示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode)
 
+还可以为此 Agent 授权「估算提示词」中的 `plan_mode_prompt_estimate_finalize`。在「上下文压缩」更新估算时，会计入当前会话已启用的计划提示。计划开关或相关授权变化后，可以重新计算。
+
 模型回复中的 `<plantodo>…</plantodo>` 独立块闭合后，聊天正文和「Markdown 预览」会显示「实施计划」卡片。卡片按 Markdown 展示标题、步骤和缩进的子步骤。标签尚未闭合、内容为空或含 XML 子标签时，继续按普通 Markdown 展示。用「复制全文」或预览中的「复制 Markdown 原文」可取得包含标签的消息文本。[Operit 计划正文格式](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/examples/plan_mode/src/shared/plan_mode_i18n.ts#L95-L98)
 
 当前 API 会话的最新回复在计划提示开启期间生成并结束后，对话正文的计划卡片显示「开始实施」。点击后选择「发送实施指令」，Ox 会关闭本会话的计划提示，并把卡片的完整 Markdown 正文作为实施指令发送。工具调用沿用会话审批设置，输入框的草稿、引用和待发送附件保留。服务商请求失败时，可在回复下方选择「重新发送」。

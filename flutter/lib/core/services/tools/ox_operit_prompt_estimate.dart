@@ -22,17 +22,20 @@ class OxOperitPromptEstimate {
     required List<OxOperitEstimateTurn> history,
     required this._sourceIsCurrent,
   }) : _tokens = _grants.map((grant) => grant.token).toList(),
-       _language = _pipeline.runner.languageTag {
+       _language = _pipeline.runner.languageTag,
+       _sessionId = sessionId {
     _context = _EstimateContext(sessionId, model, history, _language);
+    _plan = _readActivePlan();
   }
 
   static const _stageBudget = Duration(seconds: 10);
   final OxOperitPromptPipeline _pipeline;
   final List<OxOperitPromptGrant> _grants;
   final List<String> _tokens;
-  final String _agentId, _language;
+  final String _agentId, _language, _sessionId;
   final bool Function() _sourceIsCurrent;
   late final _EstimateContext _context;
+  late final OxOperitPlanSession? _plan;
   final _modules = <String, OxOperitPromptModule>{};
   OxOperitPromptCancellation? _activeHook;
   bool _cancelled = false;
@@ -51,12 +54,23 @@ class OxOperitPromptEstimate {
     }
   }
 
+  OxOperitPlanSession? _readActivePlan() {
+    final estimateGrants = _grants.where(
+      (grant) => grant.hook == OxOperitPlanSession.estimateHook,
+    );
+    if (estimateGrants.isEmpty) return null;
+    final grants = _pipeline.grants;
+    final plan = grants.planSession(_sessionId, grants.forChat(_agentId));
+    return plan != null && estimateGrants.any(plan.seedsEstimate) ? plan : null;
+  }
+
   void _checkCurrent() {
     if (_cancelled || !_sourceIsCurrent()) {
       throw const FormatException('会话估算已结束。');
     }
     final runner = _pipeline.runner;
     if (runner.languageTag != _language ||
+        _plan?.requestFingerprint != _readActivePlan()?.requestFingerprint ||
         !listEquals(
           _tokens,
           _pipeline.grants
@@ -143,6 +157,7 @@ class OxOperitPromptEstimate {
             family: family,
             checkCurrent: _checkCurrent,
             cancellation: cancellation,
+            planPrompt: _plan?.seedsEstimate(grant) == true,
             languageTag: _language,
           );
           _checkCurrent();

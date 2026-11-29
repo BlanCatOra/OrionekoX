@@ -22,6 +22,7 @@ internal enum class OxOperitPromptHook(private val registration: String) {
         val planHook = when (this) {
             COMPOSE -> "plan_mode_prompt"
             TOOL_COMPOSE -> "plan_mode_tool_prompt"
+            ESTIMATE_FINALIZE -> "plan_mode_prompt_estimate_finalize"
             else -> null
         }
         require(!planPrompt || (!discover && planHook != null))

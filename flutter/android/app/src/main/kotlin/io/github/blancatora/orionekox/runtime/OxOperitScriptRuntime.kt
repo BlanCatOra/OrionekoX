@@ -90,7 +90,8 @@ class OxOperitScriptRuntime(private val context: Context) {
             args.length > maxArguments || (!isHook && tool.length !in 1..64) ||
             environment.length > OxOperitScriptService.MAX_SOURCE ||
             (planPrompt && action != OxOperitScriptService.RUN_COMPOSE &&
-                action != OxOperitScriptService.RUN_TOOL_COMPOSE)
+                action != OxOperitScriptService.RUN_TOOL_COMPOSE &&
+                action != OxOperitScriptService.RUN_ESTIMATE_FINALIZE)
         ) {
             result.error("INVALID_SCRIPT", "Operit 脚本或参数超过运行上限", null)
             return

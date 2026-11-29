@@ -18,6 +18,10 @@ class OxOperitPlanSession {
     family: OxOperitPromptFamily.toolCompose,
     id: 'plan_mode_tool_prompt',
   );
+  static const estimateHook = (
+    family: OxOperitPromptFamily.estimateFinalize,
+    id: 'plan_mode_prompt_estimate_finalize',
+  );
   static const requiredHooks = [composeHook, catalogHook];
   static const restrictedTools = {
     'apply_file',
@@ -56,6 +60,14 @@ class OxOperitPlanSession {
   bool seeds(OxOperitPromptGrant grant) =>
       enabled &&
       (grant.token == _compose.token || grant.token == _catalog.token);
+
+  bool seedsEstimate(OxOperitPromptGrant grant) =>
+      enabled &&
+      grant.hook == estimateHook &&
+      grant.agentId == _compose.agentId &&
+      grant.packageKey == _compose.packageKey &&
+      grant.installation == _compose.installation &&
+      grant.sourceDigest == _compose.sourceDigest;
 
   static String? _read(OxOperitPromptGrants grants, List<String> identity) {
     if (!grants._file.existsSync()) return null;
