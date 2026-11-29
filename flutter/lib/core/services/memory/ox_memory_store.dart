@@ -10,6 +10,7 @@ import 'ox_core_memory.dart';
 import 'ox_memory_dreaming.dart';
 import 'ox_dreaming_background.dart';
 import 'ox_dreaming_stages.dart';
+import 'ox_memory_deleted_lineages.dart';
 import 'ox_memory_markdown_codec.dart';
 import 'ox_memory_markdown_file.dart';
 import 'ox_memory_record.dart';
@@ -25,7 +26,13 @@ part 'ox_background_dreaming_store.dart';
 
 typedef _MemoryRecords = Map<String, List<OxMemoryRecord>>;
 typedef _Reviews = Map<String, OxDreamingReview>;
-typedef _PendingImport = ({String id, _MemoryRecords records, _Reviews reviews});
+typedef _MemorySnapshot = ({
+  _MemoryRecords records,
+  _Reviews reviews,
+  OxDeletedMemoryLineages deleted,
+  bool complete,
+});
+typedef _PendingImport = ({String id, _MemorySnapshot memory});
 
 /// 编辑时打开的记录已改变。原 Agent 和层级中已找不到时，[current] 为空。
 class OxMemoryEditConflict extends OxMemoryStorageException {
@@ -83,6 +90,7 @@ class OxMemoryStore {
     'layerChanges',
     'javaSource',
     'dreaming',
+    'lineageAliases',
   };
 
   final OxMemoryFtsService _fts;
@@ -91,6 +99,7 @@ class OxMemoryStore {
   final Map<String, dynamic> Function()? _readState;
   _MemoryRecords _byAgent = {};
   Map<String, OxDreamingReview> _dreaming = {};
+  OxDeletedMemoryLineages _deleted = const OxDeletedMemoryLineages.empty();
   int _revision = 0;
   int get revision => _revision;
 
@@ -117,6 +126,7 @@ class OxMemoryStore {
       _loaded = true;
       _byAgent = legacy.records;
       _dreaming = legacy.reviews;
+      _deleted = legacy.deleted;
       _indexDirty = _byAgent.isNotEmpty;
     }
     _pendingImport = local[_importKey];
@@ -156,6 +166,7 @@ class OxMemoryStore {
       _sourceText = text;
       _appliedImportId = snapshot.appliedImportId;
       _dreaming = snapshot.reviews;
+      _deleted = snapshot.deleted;
       _updateRecords(records, committed: true);
     } on FormatException {
       throw const OxMemoryStorageException('记忆文件格式不完整，无法读取。');
@@ -259,7 +270,13 @@ class OxMemoryStore {
       record = _recordAfterEdit(previous, record);
       records[index] = record;
     } else {
-      records.add(record.copyWith(history: const [], layerChanges: const []));
+      records.add(
+        record.copyWith(
+          history: const [],
+          layerChanges: const [],
+          lineageAliases: const [],
+        ),
+      );
     }
     final position = index >= 0 ? index : records.length - 1;
     final movedToLongTerm = applyCoreBudget && record.layer == OxMemoryLayer.l3
@@ -291,13 +308,28 @@ class OxMemoryStore {
         !previous.currentVersion.sameBodyAndReviewedSource(
           draft.currentVersion,
         );
-    return draft.copyWith(
+    final edited = draft.copyWith(
       javaSource: previous.javaSource,
       section: draft.section ?? previous.section,
       recallPaused: previous.recallPaused,
       history: [...previous.history, if (keepVersion) previous.currentVersion],
       layerChanges: previous.layerChanges,
+      lineageAliases: previous.lineageAliases,
     );
+    final before = previous.currentVersion;
+    final after = edited.currentVersion;
+    if (previous.isLongTerm &&
+        edited.isLongTerm &&
+        !keepVersion &&
+        before.sourceFingerprint != after.sourceFingerprint) {
+      return edited.copyWith(
+        lineageAliases: {
+          ...previous.lineageAliases,
+          ...previous.aliasesForRevision(before, after),
+        }.toList(),
+      );
+    }
+    return edited;
   }
 
   static OxMemoryRecord _recordAfterMove(
@@ -585,7 +617,8 @@ class OxMemoryStore {
           ? second.javaSource == null
           : first.javaSource!.sameSource(second.javaSource)) &&
       _sameList(first.history, second.history) &&
-      _sameList(first.layerChanges, second.layerChanges);
+      _sameList(first.layerChanges, second.layerChanges) &&
+      _sameList(first.lineageAliases, second.lineageAliases);
 
   static bool _sameList<T>(
     List<T> first,
@@ -664,6 +697,7 @@ class OxMemoryStore {
       agent,
       next,
       opened: reviewed.target,
+      deleted: _deleted.addRecords(removed),
       updateIndex: () => _fts.removeRecords(
         agent,
         removed.map((record) => (id: record.id, layer: record.layer.key)),
@@ -689,6 +723,7 @@ class OxMemoryStore {
       agentId,
       next,
       opened: opened,
+      deleted: _deleted.addRecords([records[index]]),
       updateIndex: () => _fts.removeRecord(agentId, id, layer.key),
     );
   }
@@ -717,6 +752,7 @@ class OxMemoryStore {
     String agentId,
     List<OxMemoryRecord> records, {
     OxMemoryRecord? opened,
+    OxDeletedMemoryLineages? deleted,
     required void Function() updateIndex,
   }) {
     final next = Map.of(_byAgent);
@@ -726,7 +762,7 @@ class OxMemoryStore {
       next[agentId] = records;
     }
     try {
-      _commit(next, updateIndex: updateIndex);
+      _commit(next, deleted: deleted, updateIndex: updateIndex);
     } on OxMemoryFileChanged {
       if (opened != null) verifyEditSnapshot(opened);
       rethrow;
@@ -738,11 +774,13 @@ class OxMemoryStore {
     void Function()? updateIndex,
     String? importId,
     Map<String, OxDreamingReview>? reviews,
+    OxDeletedMemoryLineages? deleted,
   }) {
     final source = _source;
     if (source == null) {
       _updateRecords(records, updateIndex: updateIndex);
       if (reviews != null) _dreaming = reviews;
+      if (deleted != null) _deleted = deleted;
       return;
     }
     final appliedId = importId ?? _appliedImportId;
@@ -750,11 +788,13 @@ class OxMemoryStore {
       records.values.expand((rows) => rows),
       appliedImportId: appliedId,
       reviews: reviews ?? _dreaming,
+      deleted: deleted ?? _deleted,
     );
     if (markdown != _sourceText) source.write(markdown, expected: _sourceText);
     _sourceText = markdown;
     _appliedImportId = appliedId;
     if (reviews != null) _dreaming = reviews;
+    if (deleted != null) _deleted = deleted;
     _storageError = null;
     _updateRecords(records, committed: true, updateIndex: updateIndex);
   }
@@ -811,6 +851,7 @@ class OxMemoryStore {
     String keyword, {
     int limit = 20,
     bool includePaused = true,
+    bool Function(String id, String layer)? includeRecord,
   }) {
     _ensureLoaded();
     _refreshMarkdown();
@@ -822,6 +863,7 @@ class OxMemoryStore {
         agentId: agentId,
         limit: limit,
         includePaused: includePaused,
+        includeRecord: includeRecord,
       );
     } on SqliteException {
       _indexDirty = true;
@@ -927,19 +969,28 @@ class OxMemoryStore {
 
   Map<String, dynamic> toJson() {
     _ensureLoaded();
-    return _encodeJson(_byAgent, _dreaming);
+    return _encodeJson(_byAgent, _dreaming, _deleted);
   }
 
   void restore(Map<String, dynamic> json) {
     _beforeWrite();
     final snapshot = _decodeJson(json);
-    _commit(snapshot.records, reviews: _restoreReviews(snapshot.reviews));
+    final deleted = _deleted.merge(snapshot.deleted);
+    final records = <String, List<OxMemoryRecord>>{};
+    for (final entry in snapshot.records.entries) {
+      final live = entry.value.where((row) => !deleted.contains(row)).toList();
+      if (live.isNotEmpty) records[entry.key] = live;
+    }
+    _commit(
+      records,
+      deleted: deleted,
+      reviews: _restoreReviews(snapshot.reviews),
+    );
   }
 
   void mergeBackupSnapshot(Map<String, dynamic> json) {
     _beforeWrite();
-    final snapshot = _decodeJson(json);
-    _mergeBackup(snapshot.records, snapshot.reviews);
+    _mergeBackup(_decodeJson(json));
   }
 
   /// 将实时记忆投影为兼容旧版的备份结构。
@@ -978,6 +1029,7 @@ class OxMemoryStore {
     Map<String, dynamic> state, {
     required Map<String, dynamic> currentState,
     required Map<String, dynamic>? incomingMemory,
+    void Function()? reviewAtStage,
   }) {
     _ensureLoaded();
     if (_pendingImport != null) _beforeWrite();
@@ -990,13 +1042,22 @@ class OxMemoryStore {
     updateStateReferences(state);
 
     final snapshot = _decodeJson(incomingMemory);
-    if (snapshot.records.isEmpty && snapshot.reviews.isEmpty) return null;
+    if (snapshot.records.isEmpty &&
+        snapshot.reviews.isEmpty &&
+        snapshot.deleted.isEmpty) {
+      return null;
+    }
     _refreshMarkdown();
+    reviewAtStage?.call();
     final random = Random.secure();
     final id = base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
     state[_importKey] = {
       'id': id,
-      backupKey: _encodeJson(snapshot.records, snapshot.reviews),
+      backupKey: _encodeJson(
+        snapshot.records,
+        snapshot.reviews,
+        snapshot.deleted,
+      ),
     };
     return id;
   }
@@ -1007,31 +1068,37 @@ class OxMemoryStore {
     final pending = _decodePending(_pendingImport);
     if (pending == null) return;
     if (!hasAppliedImport(pending.id)) {
-      _mergeBackup(pending.records, pending.reviews, importId: pending.id);
+      _mergeBackup(pending.memory, importId: pending.id);
     }
     _pendingImport = null;
   }
 
-  void _mergeBackup(
-    _MemoryRecords incoming,
-    _Reviews reviews, {
-    String? importId,
-  }) {
+  void _mergeBackup(_MemorySnapshot incoming, {String? importId}) {
+    final deleted = _deleted.merge(incoming.deleted);
     final next = Map.of(_byAgent);
-    for (final entry in incoming.entries) {
-      final records = {
-        for (final row in _byAgent[entry.key] ?? const <OxMemoryRecord>[])
-          (row.id, row.layer): row,
+    for (final owner in {
+      ...incoming.records.keys,
+      ...incoming.deleted.owners,
+    }) {
+      final localRecords = {
+        for (final row in _byAgent[owner] ?? const <OxMemoryRecord>[])
+          if (!incoming.deleted.contains(row)) (row.id, row.layer): row,
       };
+      final records = Map.of(localRecords);
       final longTermIds = <String>{};
-      for (final row in entry.value) {
+      for (final row in incoming.records[owner] ?? const <OxMemoryRecord>[]) {
+        if (deleted.contains(row)) continue;
         final key = (row.id, row.layer);
-        final local = records[key];
+        final local = localRecords[key];
         if (row.isLongTerm) {
           longTermIds.add(row.id);
-          if (local != null && _continuesBackupHistory(local, row)) continue;
+          final existing = records[key];
+          if (existing != null && _continuesBackupHistory(existing, row)) {
+            records[key] = _mergeBackupAliases(existing, row);
+            continue;
+          }
         }
-        records[key] = row;
+        records[key] = _withLocalRecall(row, local);
       }
       // 先合并同层记录，再根据保留下来的历史核对跨层移动。
       for (final id in longTermIds) {
@@ -1039,14 +1106,90 @@ class OxMemoryStore {
         final l3 = records[(id, OxMemoryLayer.l3)];
         if (l2 == null || l3 == null) continue;
         if (_continuesBackupHistory(l3, l2)) {
+          records[(id, OxMemoryLayer.l3)] = _mergeBackupLayers(
+            l3,
+            l2,
+            localRecords,
+          );
           records.remove((id, OxMemoryLayer.l2));
         } else if (_continuesBackupHistory(l2, l3)) {
+          records[(id, OxMemoryLayer.l2)] = _mergeBackupLayers(
+            l2,
+            l3,
+            localRecords,
+          );
           records.remove((id, OxMemoryLayer.l3));
         }
       }
-      next[entry.key] = records.values.toList();
+      if (records.isEmpty) {
+        next.remove(owner);
+      } else {
+        next[owner] = records.values.toList();
+      }
     }
-    _commit(next, importId: importId, reviews: _restoreReviews(reviews));
+    _commit(
+      next,
+      importId: importId,
+      reviews: _restoreReviews(incoming.reviews),
+      deleted: deleted,
+    );
+  }
+
+  static OxMemoryRecord _mergeBackupLayers(
+    OxMemoryRecord newer,
+    OxMemoryRecord older,
+    Map<(String, OxMemoryLayer), OxMemoryRecord> local,
+  ) {
+    final merged = _mergeBackupAliases(newer, older);
+    final withPrevious = _withLocalRecall(
+      merged,
+      local[(older.id, older.layer)],
+    );
+    return _withLocalRecall(withPrevious, local[(newer.id, newer.layer)]);
+  }
+
+  static OxMemoryRecord _withLocalRecall(
+    OxMemoryRecord chosen,
+    OxMemoryRecord? local,
+  ) {
+    if (local == null) return chosen;
+    if (!_sameBackupVersion(chosen, local) &&
+        !_continuesBackupHistory(chosen, local)) {
+      return chosen;
+    }
+    return _mergeBackupAliases(
+      chosen.copyWith(recallPaused: local.recallPaused),
+      local,
+    );
+  }
+
+  static bool _sameBackupVersion(OxMemoryRecord first, OxMemoryRecord second) {
+    if (first.layer != second.layer || first.version != second.version) {
+      return false;
+    }
+    final a = first.currentVersion;
+    final b = second.currentVersion;
+    if (first.versionFingerprint(a) == second.versionFingerprint(b)) {
+      return true;
+    }
+    if (first.lineageAliases.isEmpty && second.lineageAliases.isEmpty) {
+      return false;
+    }
+    final identities = first.lineageFingerprints(a).toSet();
+    return second.lineageFingerprints(b).any(identities.contains);
+  }
+
+  static OxMemoryRecord _mergeBackupAliases(
+    OxMemoryRecord chosen,
+    OxMemoryRecord other,
+  ) {
+    if (other.lineageAliases.isEmpty) return chosen;
+    return chosen.copyWith(
+      lineageAliases: {
+        ...chosen.lineageAliases,
+        ...other.lineageAliases,
+      }.toList(),
+    );
   }
 
   /// 在同一 Agent 的同标识记录中，根据版本与层级变更核对延续关系。
@@ -1088,7 +1231,7 @@ class OxMemoryStore {
       if (RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
         final parsed = _decodeJson(raw[backupKey]);
         if (parsed.complete) {
-          return (id: id, records: parsed.records, reviews: parsed.reviews);
+          return (id: id, memory: parsed);
         }
       }
     }
@@ -1101,7 +1244,12 @@ class OxMemoryStore {
       entry.key: entry.value.mergedWithLocal(_dreaming[entry.key]),
   };
 
-  static Map<String, dynamic> _encodeJson(_MemoryRecords records, _Reviews reviews) => {
+  static Map<String, dynamic> _encodeJson(
+    _MemoryRecords records,
+    _Reviews reviews,
+    OxDeletedMemoryLineages deleted,
+  ) => {
+    if (!deleted.isEmpty) OxDeletedMemoryLineages.key: deleted.toJson(),
     if (reviews.isNotEmpty)
       'dreaming': {for (final entry in reviews.entries) entry.key: entry.value.toJson()},
     'agents': records.map(
@@ -1110,17 +1258,46 @@ class OxMemoryStore {
     ),
   };
 
-  static ({_MemoryRecords records, _Reviews reviews, bool complete}) _decodeJson(
+  static _MemorySnapshot _decodeJson(
     Object? raw, {
     bool preserveUnknown = false,
   }) {
     final decoded = _MemoryRecords();
     final reviews = <String, OxDreamingReview>{};
-    if (raw == null) return (records: decoded, reviews: reviews, complete: true);
-    if (raw is! Map) return (records: decoded, reviews: reviews, complete: false);
+    var deleted = const OxDeletedMemoryLineages.empty();
+    if (raw is! Map) {
+      return (
+        records: decoded,
+        reviews: reviews,
+        deleted: deleted,
+        complete: raw == null,
+      );
+    }
     final agents = raw['agents'];
-    if (agents is! Map) return (records: decoded, reviews: reviews, complete: raw.isEmpty);
-    var complete = raw.keys.every((key) => key == 'agents' || key == 'dreaming');
+    if (agents is! Map) {
+      return (
+        records: decoded,
+        reviews: reviews,
+        deleted: deleted,
+        complete: raw.isEmpty,
+      );
+    }
+    var complete = raw.keys.every(
+      (key) =>
+          key == 'agents' ||
+          key == 'dreaming' ||
+          key == OxDeletedMemoryLineages.key,
+    );
+    try {
+      deleted = OxDeletedMemoryLineages.fromJson(
+        raw[OxDeletedMemoryLineages.key],
+      );
+    } on FormatException {
+      if (!preserveUnknown) {
+        throw const OxMemoryStorageException('备份中已删除记忆的标识无效。');
+      }
+      complete = false;
+    }
     if (raw.containsKey('dreaming')) {
       try {
         final jobs = raw['dreaming'];
@@ -1162,6 +1339,7 @@ class OxMemoryStore {
           fields.remove('layerChanges');
           fields.remove('javaSource');
           fields.remove('dreaming');
+          fields.remove('lineageAliases');
           fields.remove('sourceMessageDigest');
           record = OxMemoryRecord.fromJson(fields);
         }
@@ -1176,6 +1354,7 @@ class OxMemoryStore {
                   field.key != 'layerChanges' &&
                   field.key != 'javaSource' &&
                   field.key != 'dreaming' &&
+                  field.key != 'lineageAliases' &&
                   field.key != 'recallPaused' &&
                   field.value != null &&
                   field.value is! String,
@@ -1188,7 +1367,12 @@ class OxMemoryStore {
       }
       if (records.isNotEmpty) decoded[agentId] = records;
     }
-    return (records: decoded, reviews: reviews, complete: complete);
+    return (
+      records: decoded,
+      reviews: reviews,
+      deleted: deleted,
+      complete: complete,
+    );
   }
 
   void dispose() {

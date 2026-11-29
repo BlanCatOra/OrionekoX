@@ -760,25 +760,34 @@ class OxPersistenceService {
   /// - 跨设备或损坏的 `ox1:` 密文不覆盖本机有效凭据（无本机凭据则置空并记录告警）；
   /// - 旧版备份中的明文凭据先经 Keystore 加密后再原子落盘。
   Future<OxVaultImportResult> importMergedState(
-    Map<String, dynamic> mergedState,
-  ) => _importMergedState(mergedState);
+    Map<String, dynamic> mergedState, {
+    void Function()? reviewAtCommit,
+  }) => _importMergedState(mergedState, reviewAtCommit: reviewAtCommit);
 
   Future<OxVaultImportResult> importWithWorkspace(
     Map<String, dynamic> mergedState, {
     required Map<String, dynamic> Function(Object?) workspaceAtCommit,
     required void Function(Map<String, dynamic>) publishWorkspace,
-  }) => _importMergedState(mergedState, workspaceAtCommit: workspaceAtCommit, publishWorkspace: publishWorkspace);
+    void Function()? reviewAtCommit,
+  }) => _importMergedState(
+    mergedState,
+    workspaceAtCommit: workspaceAtCommit,
+    publishWorkspace: publishWorkspace,
+    reviewAtCommit: reviewAtCommit,
+  );
 
   Future<OxVaultImportResult> importWithWaifuRules(
     Map<String, dynamic> mergedState, {
     required void Function(Map<String, dynamic>) stageRules,
     Map<String, dynamic> Function(Object?)? workspaceAtCommit,
     void Function(Map<String, dynamic>)? publishWorkspace,
+    void Function()? reviewAtCommit,
   }) => _importMergedState(
     mergedState,
     stageRules: stageRules,
     workspaceAtCommit: workspaceAtCommit,
     publishWorkspace: publishWorkspace,
+    reviewAtCommit: reviewAtCommit,
   );
 
   /// 主状态先提交待恢复的规则。全部文件写入完成后清除记录；中断时可在下次启动继续。
@@ -820,6 +829,7 @@ class OxPersistenceService {
     void Function(Map<String, dynamic>)? stageRules,
     Map<String, dynamic> Function(Object?)? workspaceAtCommit,
     void Function(Map<String, dynamic>)? publishWorkspace,
+    void Function()? reviewAtCommit,
   }) {
     _ensureDiskStateInitializedSync();
     final snapshot = OxStateSecretCodec.deepCopyMap(mergedState);
@@ -901,6 +911,7 @@ class OxPersistenceService {
         }
       }
 
+      reviewAtCommit?.call();
       stageRules?.call(snapshot);
       final nextCommitted = Map<String, String>.of(_committedWrapped)..removeWhere((key, _) => deletedSlots.contains(key));
       final nextUnlocked = Map<String, String>.of(_unlockedSecrets)..removeWhere((key, _) => deletedSlots.contains(key));

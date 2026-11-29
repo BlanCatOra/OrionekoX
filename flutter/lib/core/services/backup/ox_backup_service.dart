@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, setEquals;
 
 import 'package:orionekox/core/services/agents/ox_waifu_store.dart';
 import 'package:orionekox/core/services/backup/ox_backup_waifu.dart';
@@ -12,6 +12,8 @@ import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/chat_features/ox_local_compaction.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 
+import '../memory/ox_memory_deleted_lineages.dart';
+import '../memory/ox_memory_record.dart';
 import 'ox_backup_chat_sources.dart';
 
 /// 备份导出范围。
@@ -50,6 +52,7 @@ class OxBackupPreflight {
     this.missingWallpaper = false,
     this.workflowSummary = '',
     this.chatSourceCopies = const {},
+    this.memoryDeletion = const OxBackupMemoryDeletionImpact._(),
     this.workspace,
     this.waifu,
   });
@@ -81,11 +84,13 @@ class OxBackupPreflight {
   final bool hasWallpaper;
   final bool missingWallpaper;
   final String workflowSummary;
+  final OxBackupMemoryDeletionImpact memoryDeletion;
   final OxWorkspaceBackupCounts? workspace;
   final OxWaifuBackupReview? waifu;
 
   /// 是否需要在导入前提示用户。
-  bool get needsConfirmation => conflicts > 0 || missingSources > 0;
+  bool get needsConfirmation =>
+      conflicts > 0 || missingSources > 0 || memoryDeletion.hasImpact;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'ok': ok,
@@ -101,9 +106,93 @@ class OxBackupPreflight {
         if (missingWallpaper) 'missingWallpaper': true,
         if (workflowSummary.isNotEmpty) 'workflowSummary': workflowSummary,
         if (chatSourceSummary.isNotEmpty) 'chatSourceSummary': chatSourceSummary,
+        if (memoryDeletion.skippedIncoming > 0)
+          'skippedDeletedIncoming': memoryDeletion.skippedIncoming,
+        if (memoryDeletion.removedLocal > 0)
+          'removedDeletedLocal': memoryDeletion.removedLocal,
         if (waifu != null) 'waifuSummary': waifu!.summary,
         if (workspace != null) 'workspaceSummary': workspace!.summary,
       };
+}
+
+typedef _BackupMemoryTarget = ({
+  String owner,
+  String id,
+  OxMemoryLayer layer,
+  int version,
+});
+
+class OxBackupMemoryDeletionImpact {
+  const OxBackupMemoryDeletionImpact._({
+    this._skipped = const {},
+    this._removed = const {},
+    this._skippedRows = 0,
+  });
+
+  final Set<_BackupMemoryTarget> _skipped;
+  final Set<_BackupMemoryTarget> _removed;
+  final int _skippedRows;
+
+  int get skippedIncoming => _skipped.length;
+  int get removedLocal => _removed.length;
+  bool get hasImpact => skippedIncoming > 0 || removedLocal > 0;
+
+  List<String> get summary => [
+    if (skippedIncoming > 0) '本机已删除的来档笔记将跳过，共 $skippedIncoming 条。',
+    if (removedLocal > 0) '源设备已删除的本机匹配笔记将移除，共 $removedLocal 条。',
+  ];
+
+  bool matches(OxBackupMemoryDeletionImpact other) =>
+      setEquals(_skipped, other._skipped) && setEquals(_removed, other._removed);
+
+  static OxBackupMemoryDeletionImpact _inspect(Object? local, Object? incoming) {
+    if (incoming is! Map) return const OxBackupMemoryDeletionImpact._();
+    final localDeleted = OxDeletedMemoryLineages.fromJson(
+      local is Map ? local[OxDeletedMemoryLineages.key] : null,
+    );
+    final incomingDeleted = OxDeletedMemoryLineages.fromJson(
+      incoming[OxDeletedMemoryLineages.key],
+    );
+    if (localDeleted.isEmpty && incomingDeleted.isEmpty) {
+      return const OxBackupMemoryDeletionImpact._();
+    }
+
+    _BackupMemoryTarget target(OxMemoryRecord record) => (
+      owner: record.agentId,
+      id: record.id,
+      layer: record.layer,
+      version: record.version,
+    );
+    final skipped = <_BackupMemoryTarget>{};
+    var skippedRows = 0;
+    for (final record in _records(incoming)) {
+      final deletedLocally = localDeleted.contains(record);
+      if (deletedLocally) skipped.add(target(record));
+      if (deletedLocally || incomingDeleted.contains(record)) skippedRows++;
+    }
+    return OxBackupMemoryDeletionImpact._(
+      skipped: skipped,
+      removed: {
+        if (!incomingDeleted.isEmpty)
+          for (final record in _records(local))
+            if (incomingDeleted.contains(record)) target(record),
+      },
+      skippedRows: skippedRows,
+    );
+  }
+
+  static Iterable<OxMemoryRecord> _records(Object? snapshot) sync* {
+    if (snapshot case {'agents': final Map owners}) {
+      for (final entry in owners.entries) {
+        if (entry.value is! List) continue;
+        for (final fields in (entry.value as List).whereType<Map>()) {
+          if (fields.keys.any((key) => key is! String)) continue;
+          final record = OxMemoryRecord.fromJson(Map<String, dynamic>.from(fields));
+          if (record.id.isNotEmpty) yield record.copyWith(agentId: entry.key.toString());
+        }
+      }
+    }
+  }
 }
 
 typedef OxBackupDocument = ({
@@ -124,11 +213,17 @@ typedef OxBackupImportPlan = ({
   OxBackupWaifu? waifu,
   bool restoresChatSessions,
   Map<String, String> chatSourceCopies,
+  OxBackupMemoryDeletionImpact memoryDeletion,
 });
 
 class OxBackupChatSourcesChanged extends FormatException {
   const OxBackupChatSourcesChanged() : super('会话来源已变更，请重新确认导入方案。');
 }
+
+class OxBackupMemoryDeletionChanged extends FormatException {
+  const OxBackupMemoryDeletionChanged() : super('记忆删除影响已变化，请核对最新预检后再导入。');
+}
+
 typedef _ArchiveInput = ({
   String raw,
   Map<String, dynamic> current,
@@ -248,6 +343,18 @@ class OxBackupService {
     }
     if (scope != OxBackupScope.settingsOnly) {
       if (readMemory != null) state['memoryStore'] = readMemory!();
+      if (state['memoryStore'] case final Map memory
+          when memory.containsKey(OxDeletedMemoryLineages.key)) {
+        final deletions = OxDeletedMemoryLineages.fromJson(
+          memory[OxDeletedMemoryLineages.key],
+        );
+        final exported = Map<String, dynamic>.from(memory)
+          ..remove(OxDeletedMemoryLineages.key);
+        if (!deletions.isEmpty) {
+          exported[OxDeletedMemoryLineages.key] = deletions.toJson();
+        }
+        state['memoryStore'] = exported;
+      }
       final agents = state['agents'];
       if (agents is List) {
         // 新快照显式记录空列表，恢复时可区分空配置与旧版缺失的字段。
@@ -296,7 +403,7 @@ class OxBackupService {
     final current = readState();
     return (
       raw: raw,
-      current: includeMemory && readMemory != null && current['chatSessions'] is List
+      current: includeMemory && readMemory != null
           ? {...current, 'memoryStore': readMemory!()}
           : current,
       statePath: _avatars.statePath,
@@ -371,10 +478,16 @@ class OxBackupService {
     OxWorkspaceBackupCounts? workspace;
     OxWaifuBackupReview? waifu;
     late OxBackupChatSources chatSources;
+    late OxBackupMemoryDeletionImpact memoryDeletion;
     var foreignSessions = 0;
     try {
       _checkScope(decoded, data);
-      chatSources = _chatSourcePlan(current, data);
+      final localMemory = _localMemory(current, data);
+      chatSources = OxBackupChatSources.plan(current, data, localMemory);
+      memoryDeletion = OxBackupMemoryDeletionImpact._inspect(
+        localMemory,
+        chatSources.data['memoryStore'],
+      );
       waifu = OxBackupWaifu.inspect(decoded, data)?.review(_waifu);
       workspace = OxBackupWorkspace.inspect(decoded, data)?.merge(current[OxBackupWorkspace.localKey]).counts;
       avatars = _avatars.inspect(data, current);
@@ -438,7 +551,7 @@ class OxBackupService {
       preserved += existingIds.difference(seen).length;
     }
 
-    final memory = data['memoryStore'];
+    final memory = chatSources.data['memoryStore'];
     if (memory is Map) {
       final agents = memory['agents'];
       if (agents is Map) {
@@ -447,6 +560,7 @@ class OxBackupService {
         }
       }
     }
+    entries -= memoryDeletion._skippedRows;
 
     var workflowSummary = '';
     if (workflow != null && workflowCounts != null) {
@@ -466,6 +580,7 @@ class OxBackupService {
       ok: true,
       workflowSummary: workflowSummary,
       chatSourceCopies: chatSources.copies,
+      memoryDeletion: memoryDeletion,
       workspace: workspace,
       waifu: waifu,
       message: [
@@ -532,7 +647,8 @@ class OxBackupService {
 
   OxBackupImportPlan _mergeArchive(Map<String, dynamic> current, _ArchiveData archive) {
     final merged = Map<String, dynamic>.of(current);
-    final chatSources = _chatSourcePlan(current, archive.data);
+    final localMemory = _localMemory(current, archive.data);
+    final chatSources = OxBackupChatSources.plan(current, archive.data, localMemory);
     final sourceData = chatSources.data;
     final workflows = chatSources.copies.isEmpty
         ? archive.workflows
@@ -543,7 +659,7 @@ class OxBackupService {
         ? _ownedChatData(current, sourceData).data : sourceData;
     final incomingMemory = data['memoryStore'];
     if (incomingMemory is Map && readMemory != null) {
-      merged['memoryStore'] = readMemory!();
+      merged['memoryStore'] = localMemory;
     }
     for (final entry in data.entries) {
       final key = entry.key.toString();
@@ -603,17 +719,27 @@ class OxBackupService {
       workflows: workflows,
       restoresChatSessions: data['chatSessions'] is List && (data['chatSessions'] as List).isNotEmpty,
       chatSourceCopies: chatSources.copies,
+      memoryDeletion: OxBackupMemoryDeletionImpact._inspect(localMemory, incomingMemory),
       incomingMemory: incomingMemory is Map<String, dynamic>
           ? incomingMemory
           : null,
     );
   }
 
-  OxBackupChatSources _chatSourcePlan(Map current, Map incoming) {
-    final localMemory = OxBackupChatSources.mayNeedCopies(current, incoming)
+  Object? _localMemory(Map current, Map incoming) =>
+      incoming['memoryStore'] is Map || OxBackupChatSources.mayNeedCopies(current, incoming)
         ? readMemory?.call() ?? current['memoryStore']
         : current['memoryStore'];
-    return OxBackupChatSources.plan(current, incoming, localMemory);
+
+  void verifyMemoryDeletionReview(
+    Map<String, dynamic>? incomingMemory,
+    OxBackupMemoryDeletionImpact reviewed,
+  ) {
+    if (incomingMemory == null) return;
+    final current = readMemory?.call() ?? readState()['memoryStore'];
+    if (!reviewed.matches(OxBackupMemoryDeletionImpact._inspect(current, incomingMemory))) {
+      throw const OxBackupMemoryDeletionChanged();
+    }
   }
 
   static OxWorkflowBackup? _workflows(Map envelope, Map data) =>
@@ -658,10 +784,21 @@ class OxBackupService {
         data.keys.any((key) => !_settingKeys.contains(key))) {
       throw const FormatException('备份包含所选设置范围以外的数据');
     }
+    final memory = data['memoryStore'];
+    if (memory is Map && memory.containsKey(OxDeletedMemoryLineages.key)) {
+      if (scope != OxBackupScope.all.name &&
+          scope != OxBackupScope.selectedAgent.name) {
+        throw const FormatException('备份缺少有效的记忆范围。');
+      }
+      final deletions = memory[OxDeletedMemoryLineages.key];
+      if (deletions is! Map || memory['agents'] is! Map) {
+        throw const FormatException('备份中的记忆删除标识格式不完整。');
+      }
+      OxDeletedMemoryLineages.fromJson(deletions);
+    }
     if (scope != 'selectedAgent') return;
     final selected = envelope['agentId'];
     final agents = data['agents'];
-    final memory = data['memoryStore'];
     const invalid = FormatException('备份数据与所选 Agent 不符');
     if (selected is! String || selected.isEmpty ||
         data.keys.any((key) => key != 'agents' && key != 'memoryStore' && key != OxWorkflowBackup.key && key != OxBackupWaifu.key)) {
@@ -675,7 +812,8 @@ class OxBackupService {
     if (memory is! Map) throw invalid;
     for (final entry in memory.entries) {
       final owners = entry.value;
-      if ((entry.key != 'agents' && entry.key != 'dreaming') ||
+      if ((entry.key != 'agents' && entry.key != 'dreaming' &&
+              entry.key != OxDeletedMemoryLineages.key) ||
           owners is! Map || owners.keys.any((id) => id != selected)) {
         throw invalid;
       }
@@ -856,10 +994,13 @@ class OxBackupService {
     final list = agents is Map ? agents[agentId] : null;
     final reviews = memory['dreaming'];
     final review = reviews is Map ? reviews[agentId] : null;
-    if (list is! List && review == null) return <String, dynamic>{};
+    final deletions = memory[OxDeletedMemoryLineages.key];
+    final deleted = deletions is Map ? deletions[agentId] : null;
+    if (list is! List && review == null && deleted == null) return <String, dynamic>{};
     return <String, dynamic>{
       'agents': <String, dynamic>{if (list is List) agentId: list},
       if (review != null) 'dreaming': <String, dynamic>{agentId: review},
+      if (deleted != null) OxDeletedMemoryLineages.key: <String, dynamic>{agentId: deleted},
     };
   }
 }

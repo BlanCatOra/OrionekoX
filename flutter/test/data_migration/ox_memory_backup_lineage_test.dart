@@ -77,6 +77,7 @@ void main() {
       reviewedWorkspace: preview.workspace,
       reviewedWaifu: preview.waifu,
       reviewedChatSources: preview.chatSourceCopies,
+      reviewedMemoryDeletion: preview.memoryDeletion,
     );
     await target.app.flushPersistence(throwOnError: true);
     return preview;
@@ -445,6 +446,261 @@ void main() {
     );
     expect(reopened.search(_owner, 'readingroom').single.recallPaused, isTrue);
   });
+
+  for (final move in [false, true]) {
+    test('冷启动后重新导入旧备份仍排除已删除版本（跨层 $move）', () async {
+      final target = open('target');
+      target.app.upsertAgent(const OxAgentSummary(id: _owner, name: '目录员'));
+      final store = target.app.memoryStore;
+      const original = OxMemoryRecord(
+        id: 'shelf',
+        agentId: _owner,
+        layer: OxMemoryLayer.l2,
+        content: 'atlas archiveleaf',
+        sourceSession: '原标注',
+      );
+      store.saveNote(original);
+      final oldFile = await export(
+        target,
+        'before-deletion',
+        scope: move ? OxBackupScope.all : OxBackupScope.selectedAgent,
+      );
+      final corrected = store
+          .saveNote(
+            original.copyWith(sourceSession: '更正后的标注'),
+            replacing: original,
+          )
+          .saved;
+      final latest = store
+          .saveNote(
+            corrected.copyWith(
+              content: 'atlas revisedleaf',
+              layer: move ? OxMemoryLayer.l3 : OxMemoryLayer.l2,
+            ),
+            replacing: corrected,
+          )
+          .saved;
+      store.deleteReviewed(
+        store.previewDeletion(latest),
+        includeRelated: false,
+      );
+      final markdown = File(store.markdownPath!).readAsStringSync();
+      expect(markdown, contains('<!-- Deleted lineages:'));
+      expect(markdown, isNot(contains('archiveleaf')));
+      expect(markdown, isNot(contains('revisedleaf')));
+      await target.app.flushPersistence(throwOnError: true);
+      close(target);
+
+      final reopened = open('target');
+      final preview = await restore(reopened, oldFile);
+      expect(preview.memoryDeletion.skippedIncoming, 1);
+      close(reopened);
+      final cold = open('target').app.memoryStore;
+      cold.rebuildIndex(_owner);
+      expect(cold.recordsOf(_owner), isEmpty);
+      expect(cold.recordsForSharing(_owner), isEmpty);
+      expect(cold.search(_owner, 'atlas'), isEmpty);
+    });
+  }
+
+  test('指定 Agent 的删除记录跨设备恢复并保留独立笔记', () async {
+    const otherOwner = 'other-catalog';
+    const original = OxMemoryRecord(
+      id: 'shelf',
+      agentId: _owner,
+      layer: OxMemoryLayer.l2,
+      content: 'atlas existingfolio',
+    );
+    final source = open('source');
+    final target = open('target');
+    source.app.upsertAgent(const OxAgentSummary(id: _owner, name: '目录员'));
+    source.app.upsertAgent(const OxAgentSummary(id: otherOwner, name: '索引员'));
+    final sourceStore = source.app.memoryStore;
+    sourceStore.saveNote(original);
+    final oldFile = await export(
+      source,
+      'before-deletion',
+      scope: OxBackupScope.selectedAgent,
+    );
+    await restore(target, oldFile);
+    final independent = original.copyWith(layer: OxMemoryLayer.l3);
+    final otherAgentNote = original.copyWith(agentId: otherOwner);
+    final matchingSource = original.copyWith(
+      id: 'source-note',
+      sourceSession: '馆藏 A',
+    );
+    final differentSource = matchingSource.copyWith(sourceSession: '馆藏 B');
+    sourceStore.saveNote(otherAgentNote);
+    sourceStore.saveNote(matchingSource);
+    target.app.memoryStore.saveNote(independent);
+    target.app.memoryStore.saveNote(otherAgentNote);
+    target.app.memoryStore.saveNote(differentSource);
+    sourceStore.remove(_owner, original.id, original.layer);
+    sourceStore.remove(_owner, matchingSource.id, matchingSource.layer);
+    sourceStore.remove(otherOwner, otherAgentNote.id, otherAgentNote.layer);
+
+    final deletionFile = await export(
+      source,
+      'deleted',
+      scope: OxBackupScope.selectedAgent,
+    );
+    final data =
+        jsonDecode(deletionFile.readAsStringSync())['data']['memoryStore']
+            as Map;
+    expect(data['agents'], isEmpty);
+    expect((data['deletedLineages'] as Map).keys, [_owner]);
+    expect(deletionFile.readAsStringSync(), isNot(contains('existingfolio')));
+    final deletionPreview = await restore(target, deletionFile);
+    expect(deletionPreview.memoryDeletion.removedLocal, 1);
+    close(target);
+
+    final cold = open('target');
+    expect((await restore(cold, oldFile)).memoryDeletion.skippedIncoming, 1);
+    final store = cold.app.memoryStore;
+    store.rebuildIndex(_owner);
+    expect(
+      store.recordsOf(_owner).map((row) => row.toJson()),
+      unorderedEquals([independent.toJson(), differentSource.toJson()]),
+    );
+    expect(
+      store.search(_owner, 'existingfolio').map((hit) => (hit.id, hit.layer)),
+      unorderedEquals([(independent.id, 'L3'), (differentSource.id, 'L2')]),
+    );
+    expect(
+      store.recordsOf(otherOwner).single.toJson(),
+      otherAgentNote.toJson(),
+    );
+  });
+
+  for (final deleteOnCopy in [false, true]) {
+    test('同一版本在来源重定位前后可核对删除（删除副本 $deleteOnCopy）', () async {
+      const session = 's_main';
+      const turn = 'original-turn';
+      const sourceText = '请核对甲馆原件。';
+      const localText = '请核对乙馆原件。';
+      final source = open('source');
+      final target = open('target');
+      for (final device in [source, target]) {
+        device.app.upsertAgent(const OxAgentSummary(id: _owner, name: '目录员'));
+        device.chat.updateActiveSessionBinding(agentId: _owner);
+      }
+      message(source, turn, sourceText);
+      message(target, turn, localText);
+      final original = note(
+        id: 'shelf',
+        layer: OxMemoryLayer.l2,
+        content: 'atlas archivedleaf',
+        session: session,
+        turn: turn,
+        source: sourceText,
+      );
+      final independent = original.copyWith(
+        content: 'atlas localleaf',
+        sourceMessageDigest: OxMemoryRecord.digestSourceMessage(localText),
+      );
+      source.app.memoryStore.saveNote(original);
+      target.app.memoryStore.saveNote(independent);
+      target.chat.flushDraftNow();
+      await target.app.flushPersistence(throwOnError: true);
+      target.app.onWorkflowBackupRestored = (state) {
+        if (state != null) target.chat.refreshWorkflowSessions(state);
+      };
+      final oldFile = await export(source, 'source-before-delete');
+      expect(
+        (await restore(target, oldFile)).chatSourceCopies,
+        contains(session),
+      );
+      close(target);
+      final reopened = open('target');
+      final store = reopened.app.memoryStore;
+      final copy = store
+          .recordsOf(_owner)
+          .singleWhere((row) => row.id != original.id);
+      expect(copy.lineageAliases, isNotEmpty);
+      final deleting = deleteOnCopy ? reopened : source;
+      final accepting = deleteOnCopy ? source : reopened;
+      final removed = deleteOnCopy ? copy : original;
+      deleting.app.memoryStore.remove(_owner, removed.id, removed.layer);
+      final file = await export(
+        deleting,
+        'deletion',
+        scope: OxBackupScope.selectedAgent,
+      );
+      expect((await restore(accepting, file)).memoryDeletion.removedLocal, 1);
+      expect(
+        (await restore(reopened, oldFile)).memoryDeletion.skippedIncoming,
+        1,
+      );
+      expect(store.recordsOf(_owner).single.toJson(), independent.toJson());
+      expect(store.search(_owner, 'archivedleaf'), isEmpty);
+      expect(source.app.memoryStore.search(_owner, 'archivedleaf'), isEmpty);
+    });
+  }
+
+  for (final move in [false, true]) {
+    test('导入同谱系记忆沿用本机的召回选择（跨层 $move）', () async {
+      final target = open('target');
+      target.app.upsertAgent(const OxAgentSummary(id: _owner, name: '目录员'));
+      const original = OxMemoryRecord(
+        id: 'shelf',
+        agentId: _owner,
+        layer: OxMemoryLayer.l2,
+        content: 'atlas orchidfield',
+      );
+      const other = OxMemoryRecord(
+        id: 'other',
+        agentId: _owner,
+        layer: OxMemoryLayer.l2,
+        content: 'index elm',
+      );
+      final local = target.app.memoryStore;
+      local.saveNote(original);
+      final beforePause = await export(
+        target,
+        'before-pause',
+        scope: OxBackupScope.selectedAgent,
+      );
+      local.setRecallPaused(original, paused: true);
+      local.saveNote(other);
+      local.setRecallPaused(other, paused: true);
+      final source = open('source');
+      await restore(source, beforePause);
+      final incoming = source.app.memoryStore;
+      final newer = move
+          ? incoming
+                .saveNote(
+                  original.copyWith(
+                    layer: OxMemoryLayer.l3,
+                    content: 'atlas fernfield',
+                  ),
+                  replacing: original,
+                )
+                .saved
+          : original;
+      incoming.saveNote(
+        other.copyWith(content: 'index maple', sourceSession: '另一份原文'),
+      );
+      final file = await export(
+        source,
+        'incoming',
+        scope: OxBackupScope.selectedAgent,
+      );
+      await restore(target, file);
+      close(target);
+
+      final cold = open('target').app.memoryStore;
+      final saved = cold
+          .recordsOf(_owner)
+          .singleWhere((row) => row.id == original.id);
+      expect(saved.toJson(), newer.copyWith(recallPaused: true).toJson());
+      expect(cold.search(_owner, 'atlas', includePaused: false), isEmpty);
+      expect(
+        cold.search(_owner, 'maple', includePaused: false).single.id,
+        other.id,
+      );
+      expect(cold.recordsForSharing(_owner).map((row) => row.id), [other.id]);
+    });
+  }
 
   for (final differentOwner in [false, true]) {
     test('备份的同标识来源另存会话，保留两份原文、整理和历史回执（跨 Agent $differentOwner）', () async {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'ox_memory_deleted_lineages.dart';
 import 'ox_memory_record.dart';
 import 'ox_memory_dreaming.dart';
 
@@ -8,6 +9,7 @@ abstract final class OxMemoryMarkdownCodec {
   static const _header = '<!-- OrionekoX memory v2 -->';
   static const _libraryHeader = '<!-- OrionekoX memory library v1 -->';
   static const _libraryFooter = '<!-- End of OrionekoX memory library -->';
+  static const _deletionHeader = '<!-- Deleted lineages: ';
   static final _importHeader = RegExp(
     r'^<!-- Applied import: ([a-zA-Z0-9_-]+) -->$',
   );
@@ -26,6 +28,7 @@ abstract final class OxMemoryMarkdownCodec {
     Iterable<OxMemoryRecord> records, {
     String? appliedImportId,
     Map<String, OxDreamingReview> reviews = const {},
+    OxDeletedMemoryLineages deleted = const OxDeletedMemoryLineages.empty(),
   }) {
     final output = StringBuffer()..writeln(_libraryHeader);
     if (appliedImportId != null) {
@@ -33,6 +36,10 @@ abstract final class OxMemoryMarkdownCodec {
     }
     if (reviews.isNotEmpty) {
       output.writeln('<!-- Dreaming: ${oxEncodeDreaming(reviews)} -->');
+    }
+    if (!deleted.isEmpty) {
+      final payload = base64.encode(utf8.encode(jsonEncode(deleted.toJson())));
+      output.writeln('$_deletionHeader$payload -->');
     }
     output.writeln();
     _encodeRecords(output, records, includeAgent: true);
@@ -80,6 +87,11 @@ abstract final class OxMemoryMarkdownCodec {
       if (record.layerChanges.isNotEmpty) {
         output.writeln('- LayerChanges: ${jsonEncode(record.layerChangesJson)}');
       }
+      if (record.lineageAliases.isNotEmpty) {
+        output.writeln(
+          '- LineageAliases: ${jsonEncode(record.lineageAliasesJson)}',
+        );
+      }
       output.writeln('- Layer: ${record.layer.key}');
       output.writeln();
       for (final line in record.content.split('\n')) {
@@ -93,6 +105,7 @@ abstract final class OxMemoryMarkdownCodec {
     List<OxMemoryRecord> records,
     String? appliedImportId,
     Map<String, OxDreamingReview> reviews,
+    OxDeletedMemoryLineages deleted,
   })
   decodeLibrary(String source, {bool includeDreaming = true}) {
     final normalized = source.startsWith('$_libraryHeader\r\n')
@@ -107,6 +120,26 @@ abstract final class OxMemoryMarkdownCodec {
       reviews: dreamingFromHeader(lines, include: includeDreaming),
       records: _decodeLines(lines, versioned: true),
       appliedImportId: _importHeader.firstMatch(lines[1])?.group(1),
+      deleted: _deletedFromHeader(lines),
+    );
+  }
+
+  static OxDeletedMemoryLineages _deletedFromHeader(List<String> lines) {
+    final headers = lines
+        .skip(1)
+        .takeWhile((line) => line.isNotEmpty)
+        .where((line) => line.startsWith(_deletionHeader))
+        .toList();
+    if (headers.isEmpty) return const OxDeletedMemoryLineages.empty();
+    if (headers.length != 1 ||
+        headers.single.length <= _deletionHeader.length + 4 ||
+        !headers.single.endsWith(' -->')) {
+      throw const FormatException('已删除记忆的标识缺少完整边界。');
+    }
+    final line = headers.single;
+    final payload = line.substring(_deletionHeader.length, line.length - 4);
+    return OxDeletedMemoryLineages.fromJson(
+      jsonDecode(utf8.decode(base64.decode(payload))),
     );
   }
 
@@ -179,6 +212,7 @@ abstract final class OxMemoryMarkdownCodec {
     Object? layerChanges;
     OxJavaMemorySource? javaSource;
     OxDreamingProvenance? dreaming;
+    List<OxMemoryLineageAlias> lineageAliases = const [];
     var layer = OxMemoryLayer.l1;
     var recordAgent = agentId;
     var hasLayer = false;
@@ -200,6 +234,7 @@ abstract final class OxMemoryMarkdownCodec {
           layerChanges: OxMemoryRecord.decodeLayerChanges(layerChanges, layer),
           javaSource: javaSource,
           dreaming: dreaming,
+          lineageAliases: lineageAliases,
         ),
       );
     }
@@ -249,6 +284,7 @@ abstract final class OxMemoryMarkdownCodec {
         layerChanges = null;
         javaSource = null;
         dreaming = null;
+        lineageAliases = const [];
         layer = OxMemoryLayer.l1;
         recordAgent = agentId;
         hasLayer = false;
@@ -302,6 +338,12 @@ abstract final class OxMemoryMarkdownCodec {
           }
         case 'LayerChanges':
           if (versioned) layerChanges = jsonDecode(rawValue);
+        case 'LineageAliases':
+          if (versioned) {
+            lineageAliases = OxMemoryRecord.decodeLineageAliases(
+              jsonDecode(rawValue),
+            );
+          }
         case 'Layer':
           layer = OxMemoryLayer.fromKey(value);
           hasLayer = layer.key == value;

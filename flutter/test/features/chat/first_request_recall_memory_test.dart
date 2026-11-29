@@ -160,12 +160,7 @@ void main() {
       ),
     );
 
-    await tester.longPress(find.text(reply.text, findRichText: true));
-    await tester.pumpAndSettle();
-    final action = find.text('查看消息详情');
-    await tester.ensureVisible(action);
-    await tester.tap(action);
-    await tester.pumpAndSettle();
+    await expand(tester, '详情');
     expect(find.text(fact.content), findsNothing);
     expect(find.text(core.content), findsNothing);
     await expand(tester, recallTitle);
@@ -298,7 +293,9 @@ void main() {
       tester,
       ChatWorkbenchPage(providers: providers, runtime: runtime),
     );
-    await tester.longPress(find.text(reply.text, findRichText: true));
+    final more = find.bySemanticsLabel('更多');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     await expand(tester, '查看消息详情');
     await expand(tester, recallTitle);

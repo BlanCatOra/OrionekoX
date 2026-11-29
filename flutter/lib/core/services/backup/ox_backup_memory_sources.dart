@@ -120,12 +120,23 @@ class OxBackupMemorySources {
     final current = _version(owner, record.currentVersion);
     final history = record.history.map((row) => _version(owner, row)).toList();
     final relocatedSources = <(int, String), String>{};
+    final aliases = <OxMemoryLineageAlias>{};
     final versions = [record.currentVersion, ...record.history];
     for (final (index, old) in versions.indexed) {
       final next = index == 0 ? current : history[index - 1];
       final previousSource = old.sourceFingerprint;
       final newSource = next.sourceFingerprint;
       relocatedSources[(old.number, previousSource)] = newSource;
+      if (id != record.id || previousSource != newSource) {
+        aliases.addAll(record.aliasesForRevision(old, next));
+      } else if (record.lineageAliases.isNotEmpty) {
+        final version = record.versionFingerprint(old);
+        aliases.addAll(
+          record.lineageAliases.where(
+            (alias) => alias.versionFingerprint == version,
+          ),
+        );
+      }
       for (final layer in OxMemoryLayer.values.where(
         (layer) => record.heldVersion(layer, old),
       )) {
@@ -149,6 +160,7 @@ class OxBackupMemorySources {
       sourceMessageDigest: current.sourceMessageDigest,
       dreaming: current.dreaming,
       history: history,
+      lineageAliases: aliases.toList(),
       layerChanges: [
         for (final move in record.layerChanges)
           (

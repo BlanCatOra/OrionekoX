@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
@@ -49,6 +50,192 @@ class _GatedClient implements HttpClient {
 }
 
 void main() {
+  for (final (scenario, description) in [
+    ('removed', '删除匹配规则'),
+    ('rebound', '将匹配规则改绑为普通配置'),
+    ('no-hit', '无相关记忆的请求仍可发送'),
+    ('ordinary-edit', '保留有效规则并编辑其他设置'),
+    ('inherited', '撤回工具续轮继承的聊天规则'),
+    ('explicit', '撤回明确的工具规则'),
+    ('explicit-kept', '撤回聊天规则时保留明确的工具规则'),
+    ('workflow', '删除工作流首次请求的匹配规则'),
+  ]) {
+    test('API 写入前复核相关记忆匹配（$description）', () async {
+      final followsTool = const {
+        'inherited',
+        'explicit',
+        'explicit-kept',
+      }.contains(scenario);
+      final hasToolRule = scenario == 'explicit' || scenario == 'explicit-kept';
+      final succeeds = const {
+        'ordinary-edit',
+        'explicit-kept',
+        'no-hit',
+      }.contains(scenario);
+      final source = scenario == 'workflow' ? 'workflow' : 'chat';
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final requests = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        requests.add(
+          jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>,
+        );
+        final callTool = followsTool && requests.length == 1;
+        final delta = callTool
+            ? {
+                'tool_calls': [
+                  {
+                    'index': 0,
+                    'id': 'list-desktop',
+                    'type': 'function',
+                    'function': {'name': 'desk_list', 'arguments': '{}'},
+                  },
+                ],
+              }
+            : {'content': '已核对目录。'};
+        request.response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        request.response.write(
+          'data: ${jsonEncode({
+            'choices': [
+              {'delta': delta, 'finish_reason': callTool ? 'tool_calls' : 'stop'},
+            ],
+          })}\n\ndata: [DONE]\n\n',
+        );
+        await request.response.close();
+      });
+
+      const owner = 'cataloguer';
+      const note = 'atlas Q67';
+      final query = scenario == 'no-hit' ? 'garden' : 'atlas';
+      const model = 'o3-mini';
+      const recall = OxPromptProfile(
+        id: 'recall',
+        name: '查阅档案',
+        memoryBinding: 'query',
+        blocks: [OxProfileBlock(key: 'memory_top', content: '')],
+      );
+      const ordinary = OxPromptProfile(id: 'ordinary', name: '普通对话');
+      final rule = OxProfileRule(
+        profileId: recall.id,
+        provider: 'library-api',
+        model: model,
+        reasoning: 'low',
+        source: source,
+      );
+      const toolRule = OxProfileRule(profileId: 'recall', source: 'tool');
+      const fallback = OxProfileRule(profileId: 'ordinary');
+      final profiles = OxPromptProfiles(
+        enabled: true,
+        includeRecall: true,
+        profiles: const [recall, ordinary],
+        rules: [rule, if (hasToolRule) toolRule, fallback],
+      );
+      final app = OxAppProviders()..ensureBuiltinTools();
+      addTearDown(app.dispose);
+      final provider = OxProviderConfig(
+        id: 'library-api',
+        name: '目录模型',
+        endpoint: 'http://127.0.0.1:${server.port}/v1',
+        authType: 'none',
+        models: const ['catalogue', model],
+        selectedModel: 'catalogue',
+        reasoningEffort: 'low',
+      );
+      app.upsertProvider(provider);
+      app.upsertAgent(
+        OxAgentSummary(
+          id: owner,
+          name: '编目员',
+          providerId: provider.id,
+          promptProfiles: profiles,
+        ),
+      );
+      app.memoryStore.upsert(
+        const OxMemoryRecord(
+          id: 'directory',
+          agentId: owner,
+          layer: OxMemoryLayer.l2,
+          content: note,
+        ),
+      );
+      final chat = OxChatRuntimeController(
+        appProviders: app,
+        seedInitialDemo: false,
+      );
+      addTearDown(chat.dispose);
+      chat.createSession('编目', agentId: owner);
+      chat.updateActiveSessionBinding(modelOverride: model);
+      final session = chat.activeSessionId;
+      final gate = _RequestGate(followsTool ? 2 : 1);
+      final send = HttpOverrides.runWithHttpOverrides(
+        () => source == 'workflow'
+            ? chat.sendWorkflowMessage(query, (
+                agent: owner,
+                session: session,
+                message: 'workflow-reply',
+                turn: 'workflow-query',
+              ))
+            : chat.sendMessageWithActiveConfig(query),
+        gate,
+      );
+      try {
+        await gate.opened.future.timeout(const Duration(seconds: 5));
+        expect(requests.length, gate.pauseAt - 1);
+        if (followsTool) {
+          expect(jsonEncode(requests.single), contains(note));
+          expect(requests.single['model'], model);
+        }
+        final changed = switch (scenario) {
+          'rebound' => profiles.change(
+            rules: [
+              OxProfileRule(profileId: ordinary.id, source: source),
+              fallback,
+            ],
+          ),
+          'ordinary-edit' => profiles.change(
+            profiles: [
+              recall.duplicate(id: recall.id, name: '新版档案配置'),
+              ordinary,
+            ],
+            rules: [
+              rule,
+              const OxProfileRule(profileId: 'ordinary', source: 'voice'),
+              fallback,
+            ],
+          ),
+          'explicit' => profiles.change(rules: [rule, fallback]),
+          'explicit-kept' => profiles.change(rules: [toolRule, fallback]),
+          _ => profiles.change(rules: [fallback]),
+        };
+        expect(await app.savePromptProfiles(owner, profiles, changed), isTrue);
+        if (scenario == 'ordinary-edit') {
+          app.upsertProvider(provider.copyWith(reasoningEffort: 'high'));
+        }
+      } finally {
+        gate.resume.complete();
+        await send.timeout(const Duration(seconds: 5));
+      }
+
+      expect(requests.length, succeeds ? gate.pauseAt : gate.pauseAt - 1);
+      final reply = chat.messagesOf(session).last;
+      if (succeeds) {
+        expect(reply.deliveryState, 'sent');
+        expect(jsonEncode(requests.last).contains(note), scenario != 'no-hit');
+        expect(requests.last['model'], model);
+        expect(requests.last['reasoning_effort'], 'low');
+        expect(reply.firstPromptProfile?.profile?.name, recall.name);
+      } else {
+        expect(reply.deliveryState, 'failed');
+        expect(chat.errorForSession(session), '相关记忆授权已更改，请重新发送。');
+      }
+    });
+  }
+
   for (final (scenario, description) in [
     ('search', '校订检索命中的条目'),
     ('recent', '暂停最近结果的召回'),

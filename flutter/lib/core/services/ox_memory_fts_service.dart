@@ -136,6 +136,7 @@ class OxMemoryFtsService {
     String agentId = '',
     int limit = 20,
     bool includePaused = true,
+    bool Function(String id, String layer)? includeRecord,
   }) {
     final sanitized = keyword
         .trim()
@@ -163,7 +164,7 @@ class OxMemoryFtsService {
         ? sanitized
         : null;
 
-    final rows = _db.select(
+    final statement = _db.prepare(
       '''
       SELECT
         id,
@@ -179,21 +180,38 @@ class OxMemoryFtsService {
       ORDER BY rank, id, layer
       LIMIT ?;
       ''',
-      ['$column:"$phrase"', ?literal, limit],
     );
-    return [
-      for (final row in rows)
-        OxMemoryFtsHit(
-          id: row['id'] as String,
-          layer: row['layer'] as String,
-          snippet: useTerms
-              ? _hanSnippet(row['content'] as String, [sanitized, ...hanRuns])
-              : _rankedSnippet(row['snippet'] as String, sanitized),
-          sourceSession: row['source_session'] as String,
-          rank: (row['rank'] as num).toDouble(),
-          recallPaused: row['recall_paused'] == 1,
-        ),
-    ];
+    try {
+      // 所属层级和来源等资格在占用召回名额前确认。
+      final rows = statement.selectCursor([
+        '$column:"$phrase"',
+        ?literal,
+        includeRecord == null ? limit : -1,
+      ]);
+      final hits = <OxMemoryFtsHit>[];
+      while (rows.moveNext()) {
+        final row = rows.current;
+        final id = row['id'] as String;
+        final layer = row['layer'] as String;
+        if (includeRecord?.call(id, layer) == false) continue;
+        hits.add(
+          OxMemoryFtsHit(
+            id: id,
+            layer: layer,
+            snippet: useTerms
+                ? _hanSnippet(row['content'] as String, [sanitized, ...hanRuns])
+                : _rankedSnippet(row['snippet'] as String, sanitized),
+            sourceSession: row['source_session'] as String,
+            rank: (row['rank'] as num).toDouble(),
+            recallPaused: row['recall_paused'] == 1,
+          ),
+        );
+        if (hits.length == limit) break;
+      }
+      return hits;
+    } finally {
+      statement.close();
+    }
   }
 
   static String _splitHan(String content) => content.replaceAllMapped(

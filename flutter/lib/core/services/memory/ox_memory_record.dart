@@ -146,6 +146,12 @@ typedef OxMemoryLayerChange = ({
   String sourceDigest,
 });
 
+typedef OxMemoryLineageAlias = ({
+  String versionFingerprint,
+  String id,
+  String fingerprint,
+});
+
 extension OxMemoryVersionJson on OxMemoryVersion {
   Map<String, dynamic> toJson() => {
     'version': number,
@@ -249,6 +255,7 @@ class OxMemoryRecord {
     this.layerChanges = const [],
     this.javaSource,
     this.dreaming,
+    this.lineageAliases = const [],
   });
 
   /// 按更新时间排列。同一时刻的记录保留传入顺序，缺少时间的列在最后。
@@ -333,6 +340,9 @@ class OxMemoryRecord {
   final OxJavaMemorySource? javaSource;
   final OxDreamingProvenance? dreaming;
 
+  /// 备份重定位前的版本标识，按重定位后的正文及来源校验值绑定。
+  final List<OxMemoryLineageAlias> lineageAliases;
+
   /// 当前来源仍是导入地址。校订与审核整理可引用本机原文。
   bool get hasImportedSource {
     if (javaSource == null || sourceMessageDigest.isNotEmpty) return false;
@@ -378,6 +388,56 @@ class OxMemoryRecord {
     return layer == requested && snapshot.number >= firstVersion;
   }
 
+  String versionFingerprint(OxMemoryVersion snapshot) => digestSourceMessage(
+    jsonEncode([
+      agentId,
+      snapshot.number,
+      digestSourceMessage(snapshot.content),
+      snapshot.sourceFingerprint,
+      if (javaSource case final source?)
+        [source.agent, source.file, source.publicId, source.channel],
+    ]),
+  );
+
+  /// 只使用该版本实际保存过的层级和经备份保留的原来源标识。
+  Iterable<({String id, String fingerprint})> lineageFingerprints(
+    OxMemoryVersion snapshot,
+  ) sync* {
+    final version = versionFingerprint(snapshot);
+    for (final layer in OxMemoryLayer.values) {
+      if (heldVersion(layer, snapshot)) {
+        yield (
+          id: id,
+          fingerprint: digestSourceMessage(jsonEncode([layer.key, version])),
+        );
+      }
+    }
+    for (final alias in lineageAliases) {
+      if (alias.versionFingerprint == version) {
+        yield (id: alias.id, fingerprint: alias.fingerprint);
+      }
+    }
+  }
+
+  Iterable<OxMemoryLineageAlias> aliasesForRevision(
+    OxMemoryVersion previous,
+    OxMemoryVersion next,
+  ) sync* {
+    final version = versionFingerprint(next);
+    for (final anchor in lineageFingerprints(previous)) {
+      yield (
+        versionFingerprint: version,
+        id: anchor.id,
+        fingerprint: anchor.fingerprint,
+      );
+    }
+  }
+
+  List<List<String>> get lineageAliasesJson => [
+    for (final alias in lineageAliases)
+      [alias.versionFingerprint, alias.id, alias.fingerprint],
+  ];
+
   List<List<Object>> get layerChangesJson => [
     for (final change in layerChanges)
       [
@@ -404,6 +464,7 @@ class OxMemoryRecord {
     OxJavaMemorySource? javaSource,
     OxDreamingProvenance? dreaming,
     bool clearDreaming = false,
+    List<OxMemoryLineageAlias>? lineageAliases,
   }) {
     final session = sourceSession ?? this.sourceSession;
     final turn = sourceTurnId ?? this.sourceTurnId;
@@ -429,6 +490,9 @@ class OxMemoryRecord {
       dreaming: clearDreaming
           ? null
           : dreaming ?? (keepsSource ? this.dreaming : null),
+      lineageAliases: lineageAliases == null
+          ? this.lineageAliases
+          : List.unmodifiable(lineageAliases),
     );
   }
 
@@ -448,6 +512,7 @@ class OxMemoryRecord {
     if (layerChanges.isNotEmpty) 'layerChanges': layerChangesJson,
     if (javaSource != null) 'javaSource': javaSource!.toJson(),
     if (dreaming != null) 'dreaming': dreaming!.toJson(),
+    if (lineageAliases.isNotEmpty) 'lineageAliases': lineageAliasesJson,
   };
 
   static List<OxMemoryVersion> decodeHistory(Object? raw) {
@@ -518,6 +583,28 @@ class OxMemoryRecord {
     return List.unmodifiable(changes);
   }
 
+  static List<OxMemoryLineageAlias> decodeLineageAliases(Object? raw) {
+    if (raw == null) return const [];
+    const invalid = FormatException('记忆来源重定位标识无效。');
+    if (raw is! List) throw invalid;
+    final aliases = <OxMemoryLineageAlias>{};
+    for (final entry in raw) {
+      if (entry case [String version, String id, String fingerprint]
+          when id.isNotEmpty &&
+              _messageDigestFormat.hasMatch(version) &&
+              _messageDigestFormat.hasMatch(fingerprint)) {
+        aliases.add((
+          versionFingerprint: version,
+          id: id,
+          fingerprint: fingerprint,
+        ));
+      } else {
+        throw invalid;
+      }
+    }
+    return List.unmodifiable(aliases);
+  }
+
   static OxMemoryRecord fromJson(Map<String, dynamic> json) {
     final layer = OxMemoryLayer.fromKey(json['layer']?.toString());
     return OxMemoryRecord(
@@ -535,6 +622,7 @@ class OxMemoryRecord {
       layerChanges: decodeLayerChanges(json['layerChanges'], layer),
       javaSource: OxJavaMemorySource.decode(json['javaSource']),
       dreaming: OxDreamingProvenance.decode(json['dreaming']),
+      lineageAliases: decodeLineageAliases(json['lineageAliases']),
     );
   }
 }

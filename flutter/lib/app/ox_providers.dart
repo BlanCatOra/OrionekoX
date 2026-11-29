@@ -964,8 +964,8 @@ typedef OxTurnPromptBuilder = OxProfileDelivery Function(
   String source,
   List<Map<String, dynamic>> messages, {
   Set<String>? excludedTools,
-  }
-);
+  void Function(bool Function(OxAgentSummary))? onRecallAuthorization,
+});
 
 class OxAppProviders extends ChangeNotifier {
   static const maxNicknameLength = 24;
@@ -2105,21 +2105,49 @@ class OxAppProviders extends ChangeNotifier {
           destination == null;
     }
 
-    OxProfileMatch? startingMatch;
-    var started = false;
-    return (current, source, history, {excludedTools}) {
-      final selected = activeProfiles.selectRule((
+    OxProfileSelection? selectForRequest(
+      OxPromptProfiles profiles,
+      String source,
+      String? initialSource,
+    ) {
+      OxProfileSelection? select(String requestedSource) => profiles.selectRule((
         provider: startContext.provider,
         model: startContext.model,
         reasoning: startContext.reasoning,
-        source: source,
+        source: requestedSource,
       ));
-      final match = source == 'tool' && started && selected?.rule.source != 'tool'
-          ? startingMatch
-          : selected?.match;
-      if (source != 'tool') {
-        startingMatch = match;
-        started = true;
+      final selected = select(source);
+      return source == 'tool' &&
+              initialSource != null &&
+              selected?.rule.source != 'tool'
+          ? select(initialSource)
+          : selected;
+    }
+
+    String? startingSource;
+    return (current, source, history, {excludedTools, onRecallAuthorization}) {
+      if (source != 'tool') startingSource = source;
+      final initialSource = startingSource;
+      final selected = selectForRequest(activeProfiles, source, initialSource);
+      final match = selected?.match;
+      if (selected != null && onRecallAuthorization != null) {
+        // 出站时用本轮的匹配参数核对当前规则，组装正文继续沿用发起时的配置。
+        onRecallAuthorization((liveAgent) {
+          final profiles = liveAgent.promptProfiles;
+          if (!profiles.includeRecall) return false;
+          final live = selectForRequest(profiles, source, initialSource);
+          if (live == null ||
+              live.match.level != selected.match.level ||
+              live.rule.source != selected.rule.source) {
+            return false;
+          }
+          final profile = live.match.profile;
+          return profile.id == selected.match.profile.id &&
+              profile.memoryBinding == 'query' &&
+              profile.blocks.any(
+                (block) => block.key == 'memory_top' && block.enabled,
+              );
+        });
       }
 
       if (current.id != agent.id) throw StateError('系统提示词的 Agent 已变更');
@@ -2228,29 +2256,28 @@ class OxAppProviders extends ChangeNotifier {
             history.where((m) => m['role'] == 'user').lastOrNull?['content'];
         if (query is! String || query.trim().isEmpty) return const [];
         try {
-          final hits = memoryStore.search(
-            current.id,
-            query,
-            limit: 8,
-            includePaused: false,
-          );
           final records = {
             for (final r in memoryRecords) (r.layer.key, r.id): r,
           };
-          final rows = <OxMemoryRecord>[];
-          for (final hit in hits) {
-            final record = records[(hit.layer, hit.id)];
-            if (record == null || !record.canRecall ||
-                record.layer == OxMemoryLayer.l0 ||
-                record.layer == OxMemoryLayer.l3 ||
-                !OxCoreMemory.hasSource(record, available) ||
-                record.content.trim().isEmpty) {
-              continue;
-            }
-            rows.add(record);
-            if (rows.length == 3) break;
-          }
-          if (rows.length < 3) {
+          const limit = 3;
+          final hits = memoryStore.search(
+            current.id,
+            query,
+            limit: limit,
+            includePaused: false,
+            includeRecord: (id, layer) {
+              final record = records[(layer, id)];
+              return record != null &&
+                  record.canRecall &&
+                  (record.layer == OxMemoryLayer.l2 ||
+                      (record.layer == OxMemoryLayer.l1 &&
+                          record.sourceSession != recallSessionId)) &&
+                  record.content.trim().isNotEmpty &&
+                  OxCoreMemory.hasSource(record, available);
+            },
+          );
+          final rows = [for (final hit in hits) records[(hit.layer, hit.id)]!];
+          if (rows.length < limit) {
             final term = OxSearchText.literal(query.trim());
             for (final record in memorySessionSummaries(current.id)) {
               if (record.sourceSession == recallSessionId ||
@@ -2260,7 +2287,7 @@ class OxAppProviders extends ChangeNotifier {
                 continue;
               }
               rows.add(record);
-              if (rows.length == 3) break;
+              if (rows.length == limit) break;
             }
           }
           return rows;
@@ -3686,12 +3713,23 @@ class OxAppProviders extends ChangeNotifier {
     OxWorkspaceBackupCounts? reviewedWorkspace,
     OxWaifuBackupReview? reviewedWaifu,
     Map<String, String>? reviewedChatSources,
+    OxBackupMemoryDeletionImpact? reviewedMemoryDeletion,
   }) {
     return _enqueueConfirmedMutation<OxVaultImportResult>(() async {
       final plan = await backupService.prepareDocument(rawJson);
       if (reviewedChatSources != null && !mapEquals(reviewedChatSources, plan.chatSourceCopies)) {
         throw const OxBackupChatSourcesChanged();
       }
+      if (reviewedMemoryDeletion != null &&
+          !reviewedMemoryDeletion.matches(plan.memoryDeletion)) {
+        throw const OxBackupMemoryDeletionChanged();
+      }
+      final reviewMemoryDeletion = reviewedMemoryDeletion == null || plan.incomingMemory == null
+          ? null
+          : () => backupService.verifyMemoryDeletionReview(
+                plan.incomingMemory,
+                reviewedMemoryDeletion,
+              );
       if (plan.workflows != null) ensureWorkflowBackupRestored();
       final merged = plan.state;
       final waifu = plan.waifu;
@@ -3729,6 +3767,7 @@ class OxAppProviders extends ChangeNotifier {
             merged,
             currentState: current,
             incomingMemory: plan.incomingMemory,
+            reviewAtStage: reviewMemoryDeletion,
           );
           final OxVaultImportResult res;
           if (waifu != null) {
@@ -3737,14 +3776,18 @@ class OxAppProviders extends ChangeNotifier {
               stageRules: (state) => waifu.stage(state, waifuStore, reviewedWaifu),
               workspaceAtCommit: importsWorkspace ? applyWorkspace : null,
               publishWorkspace: importsWorkspace ? workspaceStore.restore : null,
+              reviewAtCommit: reviewMemoryDeletion,
             );
           } else if (importsWorkspace) {
             res = await svc.importWithWorkspace(
               merged, workspaceAtCommit: applyWorkspace,
               publishWorkspace: workspaceStore.restore,
+              reviewAtCommit: reviewMemoryDeletion,
             );
           } else {
-            res = await svc.importMergedState(merged);
+            res = await svc.importMergedState(
+              merged, reviewAtCommit: reviewMemoryDeletion,
+            );
           }
           saved = true;
           await restoreFromDiskAsync(restoreWorkflows: workflowId != null, restoreWorkspace: false);
@@ -3780,6 +3823,7 @@ class OxAppProviders extends ChangeNotifier {
           return res;
         }
         if (plan.workflows != null) throw const FormatException('请打开本机资料目录后恢复工作流。');
+        reviewMemoryDeletion?.call();
         if (importsWorkspace) merged[OxBackupWorkspace.localKey] = applyWorkspace(workspaceStore.toJson());
         waifu?.stage(merged, waifuStore, reviewedWaifu);
         if (waifu != null) {

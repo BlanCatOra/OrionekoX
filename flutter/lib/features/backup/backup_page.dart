@@ -409,13 +409,14 @@ class _BackupPageState extends State<BackupPage> {
         if (preflight.missingWallpaper) '缺少壁纸原图，保留本机壁纸。',
         if (preflight.workflowSummary.isNotEmpty) preflight.workflowSummary,
         if (preflight.chatSourceSummary.isNotEmpty) preflight.chatSourceSummary,
+        ...preflight.memoryDeletion.summary,
         if (preflight.workspace case final workspace?) workspace.summary,
         if (preflight.waifu case final rules?) rules.summary,
       ].join('\n'),
       confirmLabel: '开始导入',
       destructive: true,
     );
-    if (!ok || !mounted) return;
+    if (!ok || !mounted || _incoming != raw) return;
 
     setState(() {
       _importing = true;
@@ -429,6 +430,7 @@ class _BackupPageState extends State<BackupPage> {
         reviewedWorkspace: preflight.workspace,
         reviewedWaifu: preflight.waifu,
         reviewedChatSources: preflight.chatSourceCopies,
+        reviewedMemoryDeletion: preflight.memoryDeletion,
       );
       if (!mounted) return;
       setState(() {
@@ -442,7 +444,10 @@ class _BackupPageState extends State<BackupPage> {
     } catch (e) {
       if (!mounted) return;
       if (e is FormatException &&
-          (e is OxWaifuBackupChanged || e is OxWorkspaceBackupChanged || e is OxBackupChatSourcesChanged)) {
+          (e is OxWaifuBackupChanged ||
+           e is OxWorkspaceBackupChanged ||
+           e is OxBackupChatSourcesChanged ||
+           e is OxBackupMemoryDeletionChanged)) {
         setState(() => _importing = false);
         await _runPreflight();
         if (mounted) OxToast.show(context, e.message);
@@ -721,6 +726,8 @@ class _BackupPageState extends State<BackupPage> {
                                   Text(_preflight!.workflowSummary, style: t.typography.body),
                                 if (_preflight!.chatSourceSummary.isNotEmpty)
                                   Text(_preflight!.chatSourceSummary, style: t.typography.body),
+                                for (final summary in _preflight!.memoryDeletion.summary)
+                                  Text(summary, style: t.typography.body),
                                 if (_preflight!.hasWallpaper)
                                   const OxBadge(label: '自定义壁纸', tone: OxBadgeTone.success),
                                 if (_preflight!.missingWallpaper)

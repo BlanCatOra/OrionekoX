@@ -365,6 +365,14 @@ void main() {
       remember('hit', OxMemoryLayer.l2, 'atlas 馆藏目录。');
       remember('foreign', OxMemoryLayer.l2, 'atlas 另一位用户的记录。', owner: 'other');
       remember('gone', OxMemoryLayer.l2, 'atlas 已移除的来源。', source: 's_removed');
+      for (var i = 0; i < 10; i++) {
+        remember('raw-$i', OxMemoryLayer.l0, 'atlas');
+        remember('unavailable-$i', OxMemoryLayer.l2, 'atlas', source: 's_unused_$i');
+      }
+      expect(
+        app.memoryStore.search(id, 'atlas', limit: 8).map((hit) => hit.id),
+        isNot(contains('hit')),
+      );
       final chat = OxChatRuntimeController(
         appProviders: app,
         seedInitialDemo: false,

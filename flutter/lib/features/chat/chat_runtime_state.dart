@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data' show BytesBuilder;
 
+import 'package:orionekox/core/services/agents/ox_profile_delivery.dart';
 import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/attachments/ox_image_mime.dart';
 import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
@@ -2504,7 +2505,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     required String owner,
     required OxProviderConfig? recipient,
     required List<OxMemoryRecord> selected,
-    required String? recallProfileId,
+    required bool hasRecall,
+    required bool Function(OxAgentSummary)? recallAuthorized,
   }) {
     final agent = providers.activeAgentById(owner);
     if (agent == null || !providers.canReadCoreMemory(agent)) {
@@ -2514,19 +2516,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         !recipient.hasSameChatDestination(providers.resolveProviderForAgent(agent))) {
       throw const FormatException('记忆接收的服务商已更改，请重新发送。');
     }
-    if (recallProfileId != null) {
-      final settings = agent.promptProfiles;
-      if (!settings.enabled ||
-          !settings.includeRecall ||
-          !settings.profiles.any(
-            (profile) => profile.id == recallProfileId &&
-                profile.memoryBinding == 'query' &&
-                profile.blocks.any(
-                  (block) => block.key == 'memory_top' && block.enabled,
-                ),
-          )) {
-        throw const FormatException('相关记忆授权已更改，请重新发送。');
-      }
+    if (hasRecall && recallAuthorized?.call(agent) != true) {
+      throw const FormatException('相关记忆授权已更改，请重新发送。');
     }
     final Map<(OxMemoryLayer, String), OxMemoryRecord> records;
     try {
@@ -6005,14 +5996,19 @@ class OxChatRuntimeController extends ChangeNotifier {
         final authorization = agent == null
             ? null : pipeline?.captureAuthorization(agent.id, sessionId);
         final excludedTools = authorization?.plan?.excludedTools;
-        var prepared = agent == null
-            ? null
-            : conversation.turnPrompt?.call(
-                agent,
-                promptSource,
-                messages,
-                excludedTools: excludedTools,
-              );
+        bool Function(OxAgentSummary)? recallAuthorized;
+        OxProfileDelivery? prepareTurnPrompt(List<Map<String, dynamic>> history) {
+          recallAuthorized = null;
+          if (agent == null) return null;
+          return conversation.turnPrompt?.call(
+            agent,
+            promptSource,
+            history,
+            excludedTools: excludedTools,
+            onRecallAuthorization: (check) => recallAuthorized = check,
+          );
+        }
+        var prepared = prepareTurnPrompt(messages);
         final prompt = agent == null || prepared != null
             ? null
             : renderPrompt?.call(agent);
@@ -6049,9 +6045,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           currentInput: conversation.currentInput,
           separateCurrentInput: depth == 0,
           prepareHistory: (history) {
-            prepared = conversation.turnPrompt?.call(
-              agent, promptSource, history, excludedTools: excludedTools,
-            );
+            prepared = prepareTurnPrompt(history);
             return placedMessages = placePrompt(history);
           },
           recordReceipt: depth == 0,
@@ -6083,6 +6077,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         final requestPrompt = prepared;
+        final requestRecallAuthorized = recallAuthorized;
         final corePlacement = requestPrompt?.corePlacement;
         final recallPlacement = requestPrompt?.recallPlacement;
         final memoryRecords = [
@@ -6224,9 +6219,8 @@ class OxChatRuntimeController extends ChangeNotifier {
                       owner: toolContext.agentId,
                       recipient: memoryRecipient,
                       selected: memoryRecords,
-                      recallProfileId: recallPlacement == null
-                          ? null
-                          : requestPrompt!.profileReceipt.profile?.id ?? '',
+                      hasRecall: recallPlacement != null,
+                      recallAuthorized: requestRecallAuthorized,
                     );
                   }
                   if (conversation.memoryToolResults.isNotEmpty) {

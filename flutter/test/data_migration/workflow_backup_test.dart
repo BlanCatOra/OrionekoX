@@ -13,8 +13,10 @@ import 'package:sqlite3/sqlite3.dart';
 class _FailingImport extends OxPersistenceService {
   _FailingImport(String path) : super(filePath: path);
   @override
-  Future<OxVaultImportResult> importMergedState(Map<String, dynamic> state) =>
-      throw const FileSystemException('无法写入应用资料');
+  Future<OxVaultImportResult> importMergedState(
+    Map<String, dynamic> state, {
+    void Function()? reviewAtCommit,
+  }) => throw const FileSystemException('无法写入应用资料');
 }
 
 void main() {
