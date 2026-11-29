@@ -6,6 +6,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
     required this.session,
     required this.frame,
     required this.agentGesture,
+    required this.agentName,
     required this.problem,
     required this.reserveShortcuts,
     this.fillAvailable = false,
@@ -17,7 +18,8 @@ class _PhoneDisplayPreview extends StatefulWidget {
 
   final OxPhoneDisplaySession session;
   final ValueListenable<ui.Image?> frame;
-  final ValueNotifier<OxPhoneDisplayAgentGesture?> agentGesture;
+  final ValueNotifier<_PhoneDisplayGestureTrace?> agentGesture;
+  final String agentName;
   final String? problem;
   final bool reserveShortcuts;
   final bool fillAvailable;
@@ -247,6 +249,7 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
                                   Positioned.fill(
                                     child: _PhoneDisplayAgentGestureMarker(
                                       gesture: widget.agentGesture,
+                                      agentName: widget.agentName,
                                     ),
                                   ),
                                   if (_pulsePoints.isNotEmpty &&
@@ -330,47 +333,115 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
 }
 
 class _PhoneDisplayAgentGestureMarker extends StatelessWidget {
-  const _PhoneDisplayAgentGestureMarker({required this.gesture});
+  const _PhoneDisplayAgentGestureMarker({
+    required this.gesture,
+    required this.agentName,
+  });
 
-  final ValueNotifier<OxPhoneDisplayAgentGesture?> gesture;
+  final ValueNotifier<_PhoneDisplayGestureTrace?> gesture;
+  final String agentName;
 
   @override
   Widget build(BuildContext context) {
     final motion = OxMotionScope.of(context);
-    final colors = OxThemeScope.of(context).colors;
+    final tokens = OxThemeScope.of(context);
     const showDuration = Duration(milliseconds: 660);
     return IgnorePointer(
-      child: ValueListenableBuilder<OxPhoneDisplayAgentGesture?>(
+      child: ValueListenableBuilder<_PhoneDisplayGestureTrace?>(
         valueListenable: gesture,
-        builder: (context, action, _) {
-          if (action == null) return const SizedBox.shrink();
-          final label = switch (action.kind) {
-            'longPress' => 'Agent 长按副屏',
-            'swipe' => 'Agent 滑动副屏',
-            'pinch' => 'Agent 双指缩放副屏',
-            _ => 'Agent 点按副屏',
+        builder: (context, trace, _) {
+          if (trace == null) return const SizedBox.shrink();
+          final verb = switch (trace.event.kind) {
+            'longPress' => '长按副屏',
+            'swipe' => '滑动副屏',
+            'pinch' => '双指缩放副屏',
+            _ => '点按副屏',
           };
+          final cursor = LayoutBuilder(
+            builder: (context, constraints) {
+              final point = trace.primary.last;
+              final width = constraints.maxWidth;
+              final height = constraints.maxHeight;
+              final x = point.dx * width;
+              final y = point.dy * height;
+              final nameWidth = math.min(144.0, width - 12);
+              final below = y < height * 0.77;
+              final caption = tokens.typography.bodyMuted;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  CustomPaint(
+                    painter: _PhoneDisplayTouchPainter(
+                      primary: trace.primary,
+                      secondary: trace.secondary,
+                      ink: tokens.colors.brandPrimary,
+                      outline: tokens.colors.glassHighlight,
+                    ),
+                  ),
+                  if (nameWidth > 20)
+                    Positioned(
+                      left: (x + 14).clamp(6.0, width - nameWidth - 6),
+                      top: below ? y + 14 : null,
+                      bottom: below ? null : height - y + 10,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: nameWidth),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.colors.readingSurface.withValues(
+                              alpha: 0.94,
+                            ),
+                            border: Border.all(
+                              color: tokens.colors.borderDefault,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              agentName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: caption.copyWith(
+                                color: tokens.colors.contentPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          );
           return Semantics(
             container: true,
-            label: label,
-            child: TweenAnimationBuilder<double>(
-              key: ObjectKey(action),
-              duration: motion.isReduced
-                  ? showDuration
-                  : motion.scale(showDuration),
-              tween: Tween(begin: 0, end: 1),
-              onEnd: () {
-                if (identical(gesture.value, action)) gesture.value = null;
-              },
-              builder: (context, time, _) => CustomPaint(
-                painter: _PhoneDisplayTouchPainter(
-                  points: action.points,
-                  connect: action.kind == 'swipe',
-                  stroke: colors.brandPrimary,
-                  outline: colors.glassHighlight,
-                  progress: motion.isReduced ? 0.35 : time,
-                ),
-              ),
+            label: '$agentName $verb',
+            child: ExcludeSemantics(
+              child: trace.event.phase == 'active'
+                  ? cursor
+                  : TweenAnimationBuilder<double>(
+                      key: ValueKey(trace.event.operationId),
+                      duration: motion.isReduced
+                          ? showDuration
+                          : motion.scale(showDuration),
+                      tween: Tween(begin: 0, end: 1),
+                      onEnd: () {
+                        if (identical(gesture.value, trace)) {
+                          gesture.value = null;
+                        }
+                      },
+                      child: cursor,
+                      builder: (context, time, child) => Opacity(
+                        opacity: motion.isReduced
+                            ? 1
+                            : (1.35 * (1 - time)).clamp(0.0, 1.0),
+                        child: child,
+                      ),
+                    ),
             ),
           );
         },
@@ -381,52 +452,63 @@ class _PhoneDisplayAgentGestureMarker extends StatelessWidget {
 
 class _PhoneDisplayTouchPainter extends CustomPainter {
   const _PhoneDisplayTouchPainter({
-    required this.points,
-    required this.connect,
-    required this.stroke,
+    required this.primary,
+    required this.secondary,
+    required this.ink,
     required this.outline,
-    required this.progress,
   });
 
-  final List<Offset> points;
-  final bool connect;
-  final Color stroke, outline;
-  final double progress;
+  final List<Offset> primary, secondary;
+  final Color ink, outline;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final marks = [
-      for (final point in points)
-        Offset(point.dx * size.width, point.dy * size.height),
-    ];
-    final alpha = (1.35 - progress * 1.35).clamp(0.0, 1.0);
-    final ink = Paint()
-      ..color = stroke.withValues(alpha: alpha)
+    Offset position(Offset point) =>
+        Offset(point.dx * size.width, point.dy * size.height);
+    final line = Paint()
+      ..color = ink
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
       ..strokeWidth = 2.4;
     final edge = Paint()
-      ..color = outline.withValues(alpha: alpha * 0.95)
+      ..color = outline
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 5.2;
-    if (connect) {
-      canvas.drawLine(marks.first, marks.last, edge);
-      canvas.drawLine(marks.first, marks.last, ink);
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 4.8;
+    for (final points in [primary, secondary]) {
+      if (points.isEmpty) continue;
+      final start = position(points.first);
+      final path = Path()..moveTo(start.dx, start.dy);
+      for (final point in points.skip(1)) {
+        final next = position(point);
+        path.lineTo(next.dx, next.dy);
+      }
+      canvas.drawPath(path, edge);
+      canvas.drawPath(path, line);
+      if (identical(points, secondary)) {
+        final point = position(points.last);
+        canvas.drawCircle(point, 8, edge);
+        canvas.drawCircle(point, 8, line);
+      }
     }
-    final radius = 11 + 8 * OxMotionSpec.enterCurve.transform(progress);
-    for (final point in marks) {
-      canvas.drawCircle(point, radius, edge);
-      canvas.drawCircle(point, radius, ink);
-    }
+    final p = position(primary.last);
+    final cursor = Path()
+      ..moveTo(p.dx, p.dy)
+      ..lineTo(p.dx + 17, p.dy + 12)
+      ..lineTo(p.dx + 10, p.dy + 13)
+      ..lineTo(p.dx + 8, p.dy + 20)
+      ..close();
+    canvas.drawPath(cursor, edge..strokeWidth = 3.5);
+    canvas.drawPath(cursor, Paint()..color = ink);
   }
 
   @override
   bool shouldRepaint(_PhoneDisplayTouchPainter oldDelegate) =>
-      oldDelegate.points != points ||
-      oldDelegate.connect != connect ||
-      oldDelegate.progress != progress ||
-      oldDelegate.stroke != stroke ||
+      oldDelegate.primary != primary ||
+      oldDelegate.secondary != secondary ||
+      oldDelegate.ink != ink ||
       oldDelegate.outline != outline;
 }
 

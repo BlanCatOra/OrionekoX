@@ -42,7 +42,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(11)
+        .processNameSuffix("secondary_display").daemon(false).version(12)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -50,6 +50,7 @@ internal class OxSecondaryDisplayBridge(
     private var closed = false
     private var starting: String? = null
     private var pendingPreview: String? = null
+    private var nextGestureId = 0L
     @Volatile private var active: Session? = null
 
     private val binderReceived = Shizuku.OnBinderReceivedListener {
@@ -244,6 +245,7 @@ internal class OxSecondaryDisplayBridge(
     private fun updateForeground(session: Session, current: OxSecondaryDisplayForeground, notify: Boolean = true) {
         if (active !== session || current.epoch < session.foreground.epoch) return
         val previous = session.foreground
+        if (current.epoch != previous.epoch) cancelAgentGesture(session)
         session.foreground = current
         val control = session.control
         if (notify && current.label != previous.label && control.agentId != null) {
@@ -552,6 +554,7 @@ internal class OxSecondaryDisplayBridge(
         onSuccess: (Bundle) -> Unit = {},
     ) {
         val control = session.control
+        cancelAgentGesture(session)
         session.changing = true
         actions.execute {
             val updated = runCatching {
@@ -607,6 +610,7 @@ internal class OxSecondaryDisplayBridge(
     ) {
         val allow = allowAppSwitch && session.switchAppAvailable && session.openedApps.size > 1
         val changed = session.control.changeOwner(actor, session.changing, allow)
+        cancelAgentGesture(session)
         session.control = changed
         if (actor == null) notice.clear()
         controls.execute {
@@ -665,6 +669,10 @@ internal class OxSecondaryDisplayBridge(
         // 使用 Android 应用进程当前的触摸设置，副屏服务运行在独立进程中。
         val pressTimeout = if (longPress) ViewConfiguration.getLongPressTimeout() else 0
         val operation = trackOperation(call, session, actor, control.epoch)
+        val gesture = if (actor != null && (touch || pinch)) {
+            AgentGesture(++nextGestureId, control, foregroundEpoch, call.method, operation)
+        } else null
+        val observer = gesture?.let { observeAgentGesture(session, it) }
         fun verify() {
             operation?.requireCurrent()
             if (active !== session || !hasPermission()) throw expired()
@@ -694,13 +702,24 @@ internal class OxSecondaryDisplayBridge(
                     val inputStarted = System.nanoTime()
                     val agentId = actor?.agentId
                     try {
+                        // 先投递手势登记，再调用 Binder。主线程据此核对触点和完成回执。
+                        if (gesture != null) main.post {
+                            if (isCurrentAgentGesture(session, gesture)) session.agentGesture = gesture
+                        }
                         when (call.method) {
                             "typeText" -> session.service.typeText(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(text))
                             "pressKey" -> session.service.pressKey(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(key))
                             "pressBack" -> session.service.pressBack(session.id, agentId, control.epoch, foregroundEpoch, inputSequence)
-                            "longPress" -> session.service.longPress(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, pressTimeout)
-                            "pinch" -> session.service.pinch(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, requireNotNull(from), requireNotNull(to))
-                            else -> session.service.touch(session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe)
+                            "longPress" -> session.service.longPress(
+                                session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, pressTimeout, observer,
+                            )
+                            "pinch" -> session.service.pinch(
+                                session.id, agentId, control.epoch, foregroundEpoch, inputSequence,
+                                requireNotNull(from), requireNotNull(to), observer,
+                            )
+                            else -> session.service.touch(
+                                session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe, observer,
+                            )
                         }.requireDisplaySuccess()
                     } finally {
                         session.inputApplied(inputStarted)
@@ -709,7 +728,6 @@ internal class OxSecondaryDisplayBridge(
                 }
             }
             main.post {
-                operation?.let { session.agentOperations.remove(it.id) }
                 val accepted = performed.mapCatching { value ->
                     verify()
                     if (call.method == "capture" && (!userPreview || requestedForeground != null) &&
@@ -720,6 +738,20 @@ internal class OxSecondaryDisplayBridge(
                     value
                 }
                 val error = accepted.exceptionOrNull()
+                if (gesture != null && session.agentGesture === gesture) {
+                    if (error == null && isCurrentAgentGesture(session, gesture)) {
+                        session.agentGesture = null
+                        val points = when {
+                            pinch -> requireNotNull(to)
+                            swipe -> floatArrayOf(x, y, toX, toY)
+                            else -> floatArrayOf(x, y)
+                        }
+                        publishAgentGesture(session, gesture, "completed", points)
+                    } else {
+                        cancelAgentGesture(session)
+                    }
+                }
+                operation?.let { session.agentOperations.remove(it.id) }
                 if (active === session && error is OxSecondaryDisplayFailure &&
                     error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)
                 ) {
@@ -728,23 +760,50 @@ internal class OxSecondaryDisplayBridge(
                 if (error != null) {
                     sendError(result, error)
                 } else {
-                    if (actor != null && session.foreground.epoch == foregroundEpoch && (touch || pinch)) {
-                        val points = when {
-                            pinch -> requireNotNull(to).map { it.toDouble() }
-                            swipe -> listOf(x.toDouble(), y.toDouble(), toX.toDouble(), toY.toDouble())
-                            else -> listOf(x.toDouble(), y.toDouble())
-                        }
-                        channel.invokeMethod("agentGesture", mapOf(
-                            "sessionId" to session.id,
-                            "controlEpoch" to control.epoch,
-                            "foregroundEpoch" to foregroundEpoch,
-                            "kind" to call.method,
-                            "points" to points,
-                        ))
-                    }
                     result.success(accepted.getOrNull())
                 }
             }
+        }
+    }
+
+    private fun observeAgentGesture(session: Session, gesture: AgentGesture): IOxSecondaryDisplayGestureObserver =
+        object : IOxSecondaryDisplayGestureObserver.Stub() {
+            override fun onContacts(points: FloatArray) {
+                main.post {
+                    if (session.agentGesture === gesture && isCurrentAgentGesture(session, gesture)) {
+                        publishAgentGesture(session, gesture, "active", points)
+                    }
+                }
+            }
+        }
+
+    private fun isCurrentAgentGesture(session: Session, gesture: AgentGesture): Boolean {
+        val control = session.control
+        val operation = gesture.operation
+        return active === session && !session.changing && control.epoch == gesture.control.epoch &&
+            control.ownerEpoch == gesture.control.ownerEpoch && session.foreground.epoch == gesture.foregroundEpoch &&
+            session.foreground.hasApp &&
+            (operation == null || (!operation.cancelled && session.agentOperations[operation.id] === operation))
+    }
+
+    private fun cancelAgentGesture(session: Session) {
+        val gesture = session.agentGesture ?: return
+        session.agentGesture = null
+        publishAgentGesture(session, gesture, "cancelled", floatArrayOf())
+    }
+
+    private fun publishAgentGesture(session: Session, gesture: AgentGesture, phase: String, points: FloatArray) {
+        if (closed) return
+        runCatching {
+            channel.invokeMethod("agentGesture", mapOf(
+                "sessionId" to session.id,
+                "controlEpoch" to gesture.control.epoch,
+                "foregroundEpoch" to gesture.foregroundEpoch,
+                "operationId" to gesture.id,
+                "kind" to gesture.kind,
+                "phase" to phase,
+                "points" to points.map { it.toDouble() },
+            ))
         }
     }
 
@@ -769,7 +828,9 @@ internal class OxSecondaryDisplayBridge(
             result.success(null)
             return
         }
-        if (!operation.cancel()) {
+        val inputStarted = operation.cancel()
+        if (session.agentGesture?.operation === operation) cancelAgentGesture(session)
+        if (!inputStarted) {
             result.success(null)
             return
         }
@@ -811,6 +872,7 @@ internal class OxSecondaryDisplayBridge(
 
     private fun retire(session: Session, result: MethodChannel.Result? = null) {
         if (active === session) {
+            cancelAgentGesture(session)
             active = null
             pendingPreview = null
             notice.clear()
@@ -903,6 +965,14 @@ internal class OxSecondaryDisplayBridge(
         }
     }
 
+    private class AgentGesture(
+        val id: Long,
+        val control: OxSecondaryDisplayControl,
+        val foregroundEpoch: Long,
+        val kind: String,
+        val operation: AgentOperation?,
+    )
+
     private class AgentOperation(
         val id: Long, val sequence: Long, val actor: OxSecondaryDisplayActor, val controlEpoch: Long,
     ) {
@@ -943,6 +1013,7 @@ internal class OxSecondaryDisplayBridge(
         @Volatile var changing = false
         val openedApps = linkedMapOf(initialComponent to initialLabel)
         val agentOperations = mutableMapOf<Long, AgentOperation>()
+        var agentGesture: AgentGesture? = null
         var inputSequence = 0L
         val label get() = foreground.label
         val textInputAvailable get() = foreground.textInputAvailable

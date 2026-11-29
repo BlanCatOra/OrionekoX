@@ -67,7 +67,11 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
     }
 
     private class Touch(
-        val down: Long, val sequence: Long, var first: Contact, var second: Contact? = null,
+        val down: Long,
+        val sequence: Long,
+        val observer: IOxSecondaryDisplayGestureObserver?,
+        var first: Contact,
+        var second: Contact? = null,
     )
 
     @Synchronized
@@ -333,11 +337,15 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         toX: Float,
         toY: Float,
         swipe: Boolean,
+        observer: IOxSecondaryDisplayGestureObserver?,
     ): Bundle = reply {
         val from = Contact(x, y)
         val to = Contact(toX, toY)
         if (!to.isInBounds) invalidContact()
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, from, end = to.takeIf { swipe })
+        gesture(
+            sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, observer,
+            from, end = to.takeIf { swipe },
+        )
     }
 
     override fun longPress(
@@ -349,9 +357,13 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         x: Float,
         y: Float,
         timeoutMs: Int,
+        observer: IOxSecondaryDisplayGestureObserver?,
     ): Bundle = reply {
         val holdMs = timeoutMs.coerceIn(0, 2500) + 80L
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, Contact(x, y), holdMs = holdMs)
+        gesture(
+            sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, observer,
+            Contact(x, y), holdMs = holdMs,
+        )
     }
 
     override fun pinch(
@@ -362,6 +374,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         inputSequence: Long,
         from: FloatArray,
         to: FloatArray,
+        observer: IOxSecondaryDisplayGestureObserver?,
     ): Bundle = reply {
         if (from.size != 4 || to.size != 4) invalidContact()
         val start = Contact(from[0], from[1])
@@ -371,7 +384,10 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         if (start == secondStart || end == secondEnd) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.INVALID_ARGUMENT, "两个触点需要分开。")
         }
-        gesture(sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, start, end, secondStart to secondEnd)
+        gesture(
+            sessionId, agentId, controlEpoch, foregroundEpoch, inputSequence, observer,
+            start, end, secondStart to secondEnd,
+        )
     }
 
     private fun gesture(
@@ -380,6 +396,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         controlEpoch: Long,
         foregroundEpoch: Long,
         inputSequence: Long,
+        observer: IOxSecondaryDisplayGestureObserver?,
         start: Contact,
         end: Contact? = null,
         secondPath: Pair<Contact, Contact>? = null,
@@ -392,7 +409,7 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             it.requireInput(agentId, controlEpoch, inputSequence)
             requireForeground(it, foregroundEpoch)
         }
-        val touch = Touch(SystemClock.uptimeMillis(), inputSequence, start)
+        val touch = Touch(SystemClock.uptimeMillis(), inputSequence, observer.takeIf { agentId != null }, start)
         val session = synchronized(this) {
             requireCurrent().also {
                 if (it.touch != null) {
@@ -586,6 +603,17 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
             sendInput(session, event)
         } finally {
             event.recycle()
+        }
+        val observer = touch.observer ?: return
+        when (action and MotionEvent.ACTION_MASK) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> runCatching {
+                val points = FloatArray(contacts.size * 2)
+                contacts.forEachIndexed { index, contact ->
+                    points[index * 2] = contact.x
+                    points[index * 2 + 1] = contact.y
+                }
+                observer.onContacts(points)
+            }
         }
     }
 

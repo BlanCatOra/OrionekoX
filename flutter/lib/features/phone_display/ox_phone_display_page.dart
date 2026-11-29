@@ -20,6 +20,12 @@ part 'ox_phone_display_app_picker.dart';
 part 'ox_phone_display_preview.dart';
 part 'ox_phone_display_text_input.dart';
 
+typedef _PhoneDisplayGestureTrace = ({
+  OxPhoneDisplayAgentGesture event,
+  List<Offset> primary,
+  List<Offset> secondary,
+});
+
 class OxPhoneDisplayPage extends StatefulWidget {
   const OxPhoneDisplayPage({
     super.key,
@@ -80,7 +86,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   static const _maxFrameEdge = 1280;
 
   final _frame = ValueNotifier<ui.Image?>(null);
-  final _agentGesture = ValueNotifier<OxPhoneDisplayAgentGesture?>(null);
+  final _agentGesture = ValueNotifier<_PhoneDisplayGestureTrace?>(null);
   late final StreamSubscription<OxPhoneDisplayAgentGesture> _agentGestures;
   final _clock = Stopwatch()..start();
   Uint8List? _lastFrameBytes;
@@ -94,6 +100,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   bool _confirmingHandoff = false;
   bool _sendingInput = false;
   bool _expandedPreview = false;
+  int _latestGestureOperation = 0;
   OxPopGuardController? _previewPopGuard;
   String _textDraft = '';
 
@@ -256,6 +263,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     final controlChanged =
         previous?.id != next?.id ||
         previous?.controlEpoch != next?.controlEpoch;
+    if (controlChanged) _latestGestureOperation = 0;
     final geometryChanged =
         previous?.width != next?.width || previous?.height != next?.height;
     final rotated =
@@ -362,10 +370,38 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
         session.changing ||
         session.id != gesture.sessionId ||
         session.controlEpoch != gesture.controlEpoch ||
-        session.foregroundEpoch != gesture.foregroundEpoch) {
+        session.foregroundEpoch != gesture.foregroundEpoch ||
+        gesture.operationId < _latestGestureOperation) {
       return;
     }
-    _agentGesture.value = gesture;
+    _latestGestureOperation = gesture.operationId;
+    final trace = _agentGesture.value;
+    final previous = trace?.event.operationId == gesture.operationId
+        ? trace
+        : null;
+    if (gesture.phase == 'cancelled') {
+      if (previous != null) _agentGesture.value = null;
+      return;
+    }
+    if (previous?.event.phase == 'completed') return;
+    final completedSwipe =
+        gesture.phase == 'completed' && gesture.kind == 'swipe';
+    List<Offset> addPoint(List<Offset> path, Offset point) =>
+        path.lastOrNull == point ? path : [...path, point];
+    final primary =
+        previous?.primary ??
+        (completedSwipe ? [gesture.points.first] : const <Offset>[]);
+    final secondary = previous?.secondary ?? const <Offset>[];
+    _agentGesture.value = (
+      event: gesture,
+      primary: addPoint(
+        primary,
+        completedSwipe ? gesture.points.last : gesture.points.first,
+      ),
+      secondary: gesture.kind == 'pinch' && gesture.points.length == 2
+          ? addPoint(secondary, gesture.points.last)
+          : secondary,
+    );
   }
 
   Future<void> _runAction(
@@ -373,6 +409,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     Future<OxPhoneDisplayStatus> Function() perform,
   ) async {
     if (_action != null) return;
+    _agentGesture.value = null;
     _pollGeneration++;
     _cancelPollTimer();
     if (action == _DisplayAction.switchApp) _replaceFrame(null);
@@ -786,6 +823,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     session: session,
     frame: _frame,
     agentGesture: _agentGesture,
+    agentName:
+        widget.providers.activeAgentById(session.agentId ?? '')?.name ??
+        'Agent',
     problem: _action == _DisplayAction.switchApp || session.changing
         ? '正在切换副屏应用'
         : _statusProblem == null

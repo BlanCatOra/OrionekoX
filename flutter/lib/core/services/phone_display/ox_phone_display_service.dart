@@ -12,7 +12,9 @@ typedef OxPhoneDisplayAgentGesture = ({
   String sessionId,
   int controlEpoch,
   int foregroundEpoch,
+  int operationId,
   String kind,
+  String phase,
   List<Offset> points,
 });
 
@@ -298,16 +300,23 @@ class OxPhoneDisplayService {
       'sessionId': final String sessionId,
       'controlEpoch': final int controlEpoch,
       'foregroundEpoch': final int foregroundEpoch,
+      'operationId': final int operationId,
       'kind': final String kind,
+      'phase': final String phase,
       'points': final List<Object?> coordinates,
     }) {
       final count = switch (kind) {
         'tap' || 'longPress' => 2,
-        'swipe' || 'pinch' => 4,
+        'swipe' => phase == 'active' ? 2 : 4,
+        'pinch' => phase == 'active' && coordinates.length == 2 ? 2 : 4,
         _ => 0,
       };
       if (count == 0 ||
-          coordinates.length != count ||
+          operationId <= 0 ||
+          (phase != 'active' && phase != 'completed' && phase != 'cancelled') ||
+          (phase == 'cancelled'
+              ? coordinates.isNotEmpty
+              : coordinates.length != count) ||
           coordinates.any((v) => v is! num || !v.isFinite || v < 0 || v > 1)) {
         return;
       }
@@ -315,9 +324,11 @@ class OxPhoneDisplayService {
         sessionId: sessionId,
         controlEpoch: controlEpoch,
         foregroundEpoch: foregroundEpoch,
+        operationId: operationId,
         kind: kind,
+        phase: phase,
         points: [
-          for (var i = 0; i < count; i += 2)
+          for (var i = 0; i < coordinates.length; i += 2)
             Offset(
               (coordinates[i] as num).toDouble(),
               (coordinates[i + 1] as num).toDouble(),

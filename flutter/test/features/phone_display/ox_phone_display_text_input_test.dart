@@ -18,13 +18,14 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
-  testWidgets('预览显示当前 Agent 的双指位置，接管后清除并忽略迟到事件', (tester) async {
+  testWidgets('预览以 Agent 名称跟随手势，取消和接管会清除光标', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 900);
     addTearDown(tester.view.reset);
     final providers = OxAppProviders()
+      ..upsertAgent(const OxAgentSummary(id: 'reader', name: '绘图助手'))
       ..updateMotion(const OxMotionConfig(reduceMotion: true));
     addTearDown(providers.dispose);
     const service = OxPhoneDisplayService();
@@ -67,7 +68,12 @@ void main() {
       messenger.setMockMethodCallHandler(service.channel, null);
       service.setPreviewRequestHandler(null);
     });
-    Future<void> gesture(int foreground) async {
+    Future<void> gesture(
+      int foreground, {
+      int id = 1,
+      String phase = 'active',
+      List<double> points = const [.3, .4, .7, .6],
+    }) async {
       await messenger.handlePlatformMessage(
         service.channel.name,
         const StandardMethodCodec().encodeMethodCall(
@@ -75,8 +81,10 @@ void main() {
             'sessionId': 'markers',
             'controlEpoch': 7,
             'foregroundEpoch': foreground,
+            'operationId': id,
             'kind': 'pinch',
-            'points': [.3, .4, .7, .6],
+            'phase': phase,
+            'points': points,
           }),
         ),
         (_) {},
@@ -100,22 +108,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 32));
     }
     expect(find.byType(RawImage), findsOneWidget);
-    final marker = find.bySemanticsLabel('Agent 双指缩放副屏');
+    final marker = find.bySemanticsLabel('绘图助手 双指缩放副屏');
     await gesture(2);
     expect(marker, findsNothing);
     await gesture(3);
     expect(marker, findsOneWidget);
+    expect(find.text('绘图助手'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 670));
+    expect(marker, findsOneWidget);
+    await gesture(3, phase: 'completed', points: [.23, .31, .72, .69]);
     await tester.pump(const Duration(milliseconds: 670));
     await tester.pump();
     expect(marker, findsNothing);
 
     await tester.tap(find.byTooltip('全屏预览副屏'));
     await tester.pumpAndSettle();
-    await gesture(3);
+    await gesture(3, id: 2, points: [.16, .33]);
+    expect(marker, findsOneWidget);
+    await gesture(3, id: 2, phase: 'cancelled', points: []);
+    expect(marker, findsNothing);
+    await gesture(3, id: 3);
     expect(marker, findsOneWidget);
     await tester.tap(find.text('我来接管'));
     await tester.pumpAndSettle();
-    await gesture(3);
+    await gesture(3, id: 3);
     expect(marker, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
