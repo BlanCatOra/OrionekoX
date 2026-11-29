@@ -7,7 +7,10 @@ import 'package:orionekox/core/services/agents/ox_agent_day_timeline.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/features/agent/agent_reading_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
+import 'package:orionekox/features/workspace/workspace_page.dart';
 
 const _north = OxAgentSummary(id: 'north', name: '北岸记录员');
 const _south = OxAgentSummary(id: 'south', name: '南岸记录员');
@@ -89,8 +92,8 @@ void main() {
     expect(text(_source.sourceName!), findsNWidgets(2));
     expect(text('测站照片.png'), findsNothing);
     expect(text(_source.content), findsNothing);
-    await tap(text(_source.path));
-    expect(text('将“${_source.path}”加入 北岸记录员 的阅读清单？'), findsOneWidget);
+    await tap(text('共享文件 · ${_source.path}'));
+    expect(text('将“${_source.path}”（共享文件）加入 北岸记录员 的阅读清单？'), findsOneWidget);
 
     providers.workspaceStore.updateContent(_source.path, '北岸测得的潮位与潮汐表一致。');
     await tap(text('加入清单'));
@@ -98,12 +101,12 @@ void main() {
     expect(await providers.agentReading.items(_north.id), isEmpty);
 
     await tap(text('添加资料'));
-    await tap(text(_source.path));
+    await tap(text('共享文件 · ${_source.path}'));
     await tap(text('加入清单'));
     final item = (await providers.agentReading.items(_north.id)).single;
     expect(item.path, _source.path);
     expect(await providers.agentReading.items(_south.id), isEmpty);
-    expect(text('待读 · ${_source.path}'), findsOneWidget);
+    expect(text('待读 · 共享文件 · ${_source.path}'), findsOneWidget);
 
     now = yesterday.add(const Duration(hours: 23));
     final page = (await providers.agentReading.readPage(
@@ -111,7 +114,7 @@ void main() {
       itemId: item.id,
     ))!;
     await tester.pumpAndSettle();
-    expect(text('阅读中 · 0% · ${_source.path}'), findsOneWidget);
+    expect(text('阅读中 · 0% · 共享文件 · ${_source.path}'), findsOneWidget);
 
     now = day.add(const Duration(hours: 9));
     await providers.agentReading.finish(
@@ -121,7 +124,7 @@ void main() {
       _reflection,
     );
     await tester.pumpAndSettle();
-    expect(text('已读 · ${_source.path}'), findsOneWidget);
+    expect(text('已读 · 共享文件 · ${_source.path}'), findsOneWidget);
 
     final todayTimeline = await OxAgentDayTimeline.read(
       agentId: _north.id,
@@ -177,7 +180,7 @@ void main() {
           .first,
     );
     await tap(delete);
-    expect(text('清除“${_source.path}”的阅读记录，包括进度和读后感？'), findsOneWidget);
+    expect(text('清除“${_source.path}”（共享文件）的阅读记录，包括进度和读后感？'), findsOneWidget);
     await tap(text('取消'));
     expect(await providers.agentReading.find(_north.id, item.id), isNotNull);
     await tap(delete);
@@ -186,6 +189,112 @@ void main() {
     expect(providers.workspaceStore.byPath(_source.path)?.content, '另一个文件版本。');
     expect(tester.takeException(), isNull);
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('同名专属与共享资料分别加入并打开各自原文', (tester) async {
+    const path = '潮汐记录.md';
+    const dedicated = OxWorkspaceFile(
+      path: path,
+      ownerId: 'north',
+      content: '北岸潮位观测记录。',
+    );
+    const original = OxWorkspaceFile(
+      path: '旧观测表.pdf',
+      ownerId: 'north',
+      kind: OxWorkspaceFileKind.pdf,
+      original: OxWorkspaceOriginal(
+        sourceAgentId: 'north',
+        relativePath: '旧观测表.pdf',
+        byteCount: 1024,
+      ),
+    );
+    final providers = _Providers(() => DateTime(2026, 9, 17, 14))
+      ..upsertAgent(_north)
+      ..upsertAgent(_south)
+      ..setAgent(_south.id);
+    addTearDown(providers.dispose);
+    final workspace = providers.workspaceStore
+      ..upsert(dedicated)
+      ..upsert(
+        const OxWorkspaceFile(
+          path: path,
+          ownerId: 'south',
+          content: '南岸潮位观测记录。',
+        ),
+      )
+      ..upsert(
+        const OxWorkspaceFile(path: path, content: '# 共享潮汐图', isArtifact: true),
+      )
+      ..upsert(original);
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 900);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            OxThemeHost(controller: providers.themeController, child: child!),
+        home: AgentReadingPage(providers: providers, agentId: _north.id),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder text(String value) => find.text(value, findRichText: true);
+    Finder rows([String? subtitle]) => find.byWidgetPredicate(
+      (widget) =>
+          widget is OxListTile &&
+          widget.title == path &&
+          (subtitle == null || widget.subtitle == subtitle),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(text('添加资料'));
+    expect(rows(), findsNWidgets(2));
+    expect(text(original.path), findsNothing);
+    await tap(rows('专属文件'));
+    expect(text('将“$path”（专属文件）加入 ${_north.name} 的阅读清单？'), findsOneWidget);
+    workspace.updateContent(path, '# 共享潮汐图修订版');
+    await tap(text('加入清单'));
+    expect(rows('待读 · 专属文件'), findsOneWidget);
+
+    await tap(text('添加资料'));
+    await tap(rows('共享文件'));
+    await tap(text('加入清单'));
+    final items = await providers.agentReading.items(_north.id);
+    expect(items.map((item) => (item.workspaceOwnerId, item.path)), [
+      (_north.id, path),
+      ('', path),
+    ]);
+    expect(await providers.agentReading.items(_south.id), isEmpty);
+
+    await tap(rows('待读 · 专属文件'));
+    expect(text('专属文件'), findsOneWidget);
+    await tap(text('查看原文'));
+    final page = tester.widget<WorkspacePage>(find.byType(WorkspacePage));
+    expect(page.agentId, _north.id);
+    expect(page.searchHit?.file, same(dedicated));
+    expect(text(dedicated.content), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    workspace.remove(path, ownerId: _north.id);
+    await tester.pumpAndSettle();
+    expect(text('原文版本已不可用。'), findsOneWidget);
+    expect(text('查看原文'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await tap(rows('待读 · 共享文件'));
+    await tap(text('查看原文'));
+    expect(text('共享潮汐图修订版'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

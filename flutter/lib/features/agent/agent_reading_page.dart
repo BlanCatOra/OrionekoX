@@ -5,7 +5,9 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_search.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
@@ -48,6 +50,13 @@ String _status(OxAgentReadingItem item) {
   if (item.finishedAtMs != null) return '已读';
   if (item.startedAtMs != null) return '阅读中 · ${item.progress}%';
   return '待读';
+}
+
+String _sourceScope(String ownerId) => ownerId.isEmpty ? '共享文件' : '专属文件';
+
+String _sourceLocation(String ownerId, String path, String title) {
+  final scope = _sourceScope(ownerId);
+  return path == title ? scope : '$scope · $path';
 }
 
 class AgentReadingPage extends StatefulWidget {
@@ -169,9 +178,13 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
     bool current() => mounted && _binding == binding && _agent != null;
 
     try {
-      final options = workspace.files.reversed
-          .where(OxAgentReadingStore.supports)
-          .toList(growable: false);
+      final options = [
+        for (final ownerId in [agent.id, ''])
+          ...workspace
+              .filesForOwner(ownerId)
+              .reversed
+              .where(OxAgentReadingStore.supports),
+      ];
       final selected = await OxSheet.show<OxWorkspaceFile>(
         context,
         title: '选择工作区资料',
@@ -200,8 +213,9 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
             final file = options[index - 1];
             final name = OxWorkspaceDocuments.displayName(file) ?? file.path;
             return OxListTile(
+              key: ValueKey((file.ownerId, file.path)),
               title: name,
-              subtitle: name == file.path ? null : file.path,
+              subtitle: _sourceLocation(file.ownerId, file.path, name),
               leading: const Icon(Icons.description_outlined, size: 19),
               showChevron: true,
               onTap: () => Navigator.of(context).pop(file),
@@ -215,7 +229,10 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
         if (!current() || providers.activeAgentById(agent.id) == null) {
           throw const OxAgentReadingException('当前 Agent 已不可用。');
         }
-        if (!identical(workspace.byPath(selected.path), selected)) {
+        if (!identical(
+          workspace.byPath(selected.path, ownerId: selected.ownerId),
+          selected,
+        )) {
           throw const OxAgentReadingException('所选资料已发生变化，请重新选择。');
         }
       }
@@ -225,7 +242,8 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
       final confirmed = await OxDialog.confirm(
         context,
         title: '加入阅读清单',
-        message: '将“${selected.path}”加入 ${agent.name} 的阅读清单？',
+        message:
+            '将“${selected.path}”（${_sourceScope(selected.ownerId)}）加入 ${agent.name} 的阅读清单？',
         confirmLabel: '加入清单',
       );
       if (!confirmed || !current()) return;
@@ -233,6 +251,7 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
       await providers.agentReading.enqueue(
         agent.id,
         selected.path,
+        ownerId: selected.ownerId,
         checkCurrent: checkCurrent,
       );
       if (mounted && current()) {
@@ -319,10 +338,15 @@ class _AgentReadingPageState extends State<AgentReadingPage> {
 
   Widget _readingRow(BuildContext context, OxAgentReadingItem item) {
     final status = _status(item);
+    final source = _sourceLocation(
+      item.workspaceOwnerId,
+      item.path,
+      item.title,
+    );
     return OxListTile(
       key: ValueKey(item.id),
       title: item.title,
-      subtitle: item.title == item.path ? status : '$status · ${item.path}',
+      subtitle: '$status · $source',
       leading: const Icon(Icons.menu_book_outlined, size: 19),
       showChevron: true,
       onTap: () => showOxAgentReadingNote(
@@ -416,21 +440,48 @@ class _ReadingNoteState extends State<_ReadingNote> {
     return '${date.year}年${date.month}月${date.day}日 $time';
   }
 
-  void _openSource(OxAgentReadingItem item) {
+  Future<void> _openSource(OxAgentReadingItem item) async {
     if (_agent == null) return;
-    final source = _workspace.byPath(item.path);
+    final source = _workspace.byPath(item.path, ownerId: item.workspaceOwnerId);
     if (source == null || !_store.sourceAvailable(item)) {
       OxToast.show(context, '原文版本已不可用。', tone: OxToastTone.warning);
       return;
     }
-    if (!source.isArtifact) return;
-    unawaited(
-      showOxWorkspaceArtifact(
+    if (source.isArtifact) {
+      await showOxWorkspaceArtifact(
         context,
         providers: widget.providers,
         path: source.path,
+        ownerId: source.ownerId,
         publicationId: source.publication?.id,
         expectedSource: source.artifactSource,
+      );
+      return;
+    }
+    final focus = OxWorkspaceSearchHit(
+      source,
+      item.title,
+      _sourceLocation(source.ownerId, source.path, item.title),
+      '',
+      true,
+      null,
+      null,
+    );
+    await oxPushPage<void>(
+      context,
+      Theme(
+        data: Theme.of(context),
+        child: OxThemeScope(
+          tokens: OxThemeScope.of(context),
+          child: OxMotionScope(
+            config: OxMotionScope.of(context),
+            child: WorkspacePage(
+              providers: widget.providers,
+              agentId: source.ownerId.isEmpty ? null : source.ownerId,
+              searchHit: focus,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -446,7 +497,8 @@ class _ReadingNoteState extends State<_ReadingNote> {
       final confirmed = await OxDialog.confirm(
         context,
         title: title,
-        message: '清除“${item.path}”的阅读记录，包括进度和读后感？',
+        message:
+            '清除“${item.path}”（${_sourceScope(item.workspaceOwnerId)}）的阅读记录，包括进度和读后感？',
         confirmLabel: title,
         destructive: true,
       );
@@ -490,15 +542,15 @@ class _ReadingNoteState extends State<_ReadingNote> {
       );
     }
     final available = _store.sourceAvailable(item);
-    final artifact =
-        available && _workspace.byPath(item.path)?.isArtifact == true;
     return ListView(
       padding: EdgeInsets.zero,
       children: [
         Text(item.title, style: t.typography.resolvedPageTitle),
         SizedBox(height: t.spacing.xs),
-        if (item.title != item.path)
-          Text(item.path, style: t.typography.bodyMuted),
+        Text(
+          _sourceLocation(item.workspaceOwnerId, item.path, item.title),
+          style: t.typography.bodyMuted,
+        ),
         Text('${agent.name} · ${_status(item)}', style: t.typography.bodyMuted),
         SizedBox(height: t.spacing.sm),
         OxLoadingTrack(label: '阅读进度', progress: item.progress / 100),
@@ -529,7 +581,7 @@ class _ReadingNoteState extends State<_ReadingNote> {
           spacing: t.spacing.sm,
           runSpacing: t.spacing.xs,
           children: [
-            if (artifact)
+            if (available)
               OxButton(
                 label: '查看原文',
                 tone: OxButtonTone.secondary,

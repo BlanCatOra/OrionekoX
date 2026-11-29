@@ -1,11 +1,55 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
+
+Future<String> _databasePath(String statePath) async {
+  final parent = File(statePath).parent;
+  final staging = await parent.createTemp('edition-');
+  final directory = await staging.rename('$statePath.agent-reading');
+  return '${directory.path}/reading.sqlite3';
+}
+
+Database _createVersionOne(String path) {
+  final db = sqlite3.open(path);
+  db.execute('''
+    CREATE TABLE reading_items(
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      title TEXT NOT NULL,
+      digest TEXT NOT NULL,
+      source_length INTEGER NOT NULL CHECK(source_length>0),
+      added_at_ms INTEGER NOT NULL,
+      started_at_ms INTEGER,
+      finished_at_ms INTEGER,
+      page_start INTEGER NOT NULL DEFAULT 0 CHECK(page_start>=0),
+      page_end INTEGER NOT NULL DEFAULT 0 CHECK(page_end<=source_length),
+      page_token TEXT,
+      previous_token TEXT,
+      reflection TEXT NOT NULL DEFAULT '',
+      CHECK((started_at_ms IS NULL AND page_token IS NULL AND page_start=0 AND page_end=0)
+        OR (started_at_ms IS NOT NULL AND page_token IS NOT NULL AND page_start<page_end)),
+      CHECK((finished_at_ms IS NULL AND reflection='')
+        OR (finished_at_ms IS NOT NULL AND page_end=source_length AND reflection!='')),
+      PRIMARY KEY(agent_id, id),
+      UNIQUE(agent_id, path, digest)
+    ) STRICT;
+    CREATE INDEX reading_added ON reading_items(agent_id, added_at_ms);
+    CREATE INDEX reading_started ON reading_items(agent_id, started_at_ms);
+    CREATE INDEX reading_finished ON reading_items(agent_id, finished_at_ms);
+    ''');
+  db.userVersion = 1;
+  return db;
+}
+
+String _textDigest(String body) => '0:${sha256.convert(utf8.encode(body))}';
 
 void main() {
   const reader = 'agent-a';
@@ -28,8 +72,10 @@ void main() {
     return result;
   }
 
-  void source(String body, {String name = path}) =>
-      workspace.upsert(OxWorkspaceFile(path: name, content: body));
+  void source(String body, {String name = path, String ownerId = ''}) =>
+      workspace.upsert(
+        OxWorkspaceFile(path: name, ownerId: ownerId, content: body),
+      );
 
   test('阅读状态只服从自己的操作，原件修订时立即结束', () async {
     source('最早打开的资料。');
@@ -80,6 +126,15 @@ void main() {
       markdown.copyWith(kind: OxWorkspaceFileKind.image),
       markdown.copyWith(content: '%PDF-1.4'),
       markdown.copyWith(status: OxWorkspaceStatus.noPermission),
+      const OxWorkspaceFile(
+        path: 'legacy.txt',
+        ownerId: reader,
+        original: OxWorkspaceOriginal(
+          sourceAgentId: 'legacy-reader',
+          relativePath: 'legacy.txt',
+          byteCount: 2048,
+        ),
+      ),
       markdown.copyWith(
         content: '灯' * (OxWorkspaceDocuments.maxBytes ~/ 3 + 1),
       ),
@@ -162,6 +217,266 @@ void main() {
       readingError,
     );
     expect(await reading.find(other, otherItem.id), isNotNull);
+  });
+
+  test('共享与专属同路径资料独立阅读，同名原件不跨归属补位', () async {
+    const body = '文件目录。';
+    source(body);
+    source(body, ownerId: reader);
+    source(body, ownerId: other);
+    final reading = store();
+    final shared = await reading.enqueue(reader, path);
+    final owned = await reading.enqueue(reader, path, ownerId: reader);
+    final another = await reading.enqueue(other, path, ownerId: other);
+    expect(shared.workspaceOwnerId, isEmpty);
+    expect(owned.workspaceOwnerId, reader);
+    expect(another.workspaceOwnerId, other);
+    expect(owned.id, isNot(shared.id));
+    expect((await reading.enqueue(reader, path, ownerId: reader)).id, owned.id);
+    expect((await reading.items(reader)).map((item) => item.id), [
+      shared.id,
+      owned.id,
+    ]);
+    await expectLater(
+      reading.enqueue(reader, path, ownerId: other),
+      readingError,
+    );
+    expect(await reading.readPage(other, itemId: owned.id), isNull);
+
+    final sharedPage = (await reading.readPage(reader, itemId: shared.id))!;
+    final ownedPage = (await reading.readPage(reader, itemId: owned.id))!;
+    final anotherPage = (await reading.readPage(other, itemId: another.id))!;
+    expect(reading.isReading(ownedPage.item), isTrue);
+    expect(reading.stillReadable(ownedPage), isTrue);
+    await expectLater(
+      reading.readPage(other, previousPage: ownedPage.token),
+      readingError,
+    );
+    workspace.remove(path, ownerId: reader);
+    expect(reading.sourceAvailable(owned), isFalse);
+    expect(reading.isReading(ownedPage.item), isFalse);
+    expect(reading.stillReadable(ownedPage), isFalse);
+    expect(reading.isReading(sharedPage.item), isTrue);
+    expect(reading.stillReadable(anotherPage), isTrue);
+    await expectLater(reading.readPage(reader, itemId: owned.id), readingError);
+    await expectLater(
+      reading.finish(reader, owned.id, ownedPage.token, '整理目录。'),
+      readingError,
+    );
+
+    source(body, ownerId: reader);
+    expect(
+      (await reading.readPage(reader, itemId: owned.id))!.token,
+      ownedPage.token,
+    );
+    workspace.remove(path);
+    expect(reading.sourceAvailable(shared), isFalse);
+    expect(reading.isReading(sharedPage.item), isFalse);
+    expect(reading.stillReadable(sharedPage), isFalse);
+    expect(reading.sourceAvailable(owned), isTrue);
+    expect(reading.isReading(ownedPage.item), isTrue);
+    expect(reading.stillReadable(ownedPage), isTrue);
+  });
+
+  test('v1 阅读库保留全部共享条目与续页凭据，升级后可加入同名专属资料', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ox-agent-reading-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final statePath = '${directory.path}/state.json';
+    final dbPath = await _databasePath(statePath);
+    const activeId = 'RRRRRRRRRRRRRRRRRRRRRRRR';
+    const finishedId = 'SSSSSSSSSSSSSSSSSSSSSSSS';
+    const previous = 'ABCDEFGHIJKLMNOPQRSTUVWX';
+    const pending = 'YZ0123456789abcdefghijkl';
+    const finalToken = 'TTTTTTTTTTTTTTTTTTTTTTTT';
+    const donePath = 'guide.md';
+    const doneBody = '导览手册。';
+    final body = '${'a' * 8192}结束。';
+    source(body);
+    source(body, ownerId: reader);
+    source(doneBody, name: donePath);
+
+    final old = _createVersionOne(dbPath);
+    const insert = '''
+      INSERT INTO reading_items(
+        rowid, agent_id, id, path, title, digest, source_length, added_at_ms,
+        started_at_ms, finished_at_ms, page_start, page_end, page_token, previous_token, reflection
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ''';
+    late List<Map<String, Object?>> before;
+    try {
+      old.execute(insert, [
+        51,
+        reader,
+        finishedId,
+        donePath,
+        donePath,
+        _textDigest(doneBody),
+        doneBody.length,
+        10,
+        22,
+        29,
+        0,
+        doneBody.length,
+        finalToken,
+        null,
+        '已核对导览。',
+      ]);
+      old.execute(insert, [
+        23,
+        reader,
+        activeId,
+        path,
+        path,
+        _textDigest(body),
+        body.length,
+        10,
+        20,
+        null,
+        4096,
+        8192,
+        pending,
+        previous,
+        '',
+      ]);
+      before = [
+        for (final row in old.select(
+          'SELECT rowid,* FROM reading_items ORDER BY rowid',
+        ))
+          Map<String, Object?>.of(row),
+      ];
+    } finally {
+      old.close();
+    }
+
+    final reading = store(statePath);
+    final parallel = store(statePath);
+    final listings = await Future.wait([
+      reading.items(reader),
+      parallel.items(reader),
+    ]);
+    for (final items in listings) {
+      expect(items.map((item) => item.id), [activeId, finishedId]);
+      expect(items.map((item) => item.workspaceOwnerId), everyElement(isEmpty));
+      expect(items.first.addedAtMs, 10);
+      expect(items.first.startedAtMs, 20);
+      expect(items.first.progress, 4096 * 100 ~/ body.length);
+      expect(items.last.finishedAtMs, 29);
+      expect(items.last.reflection, '已核对导览。');
+    }
+    final upgraded = sqlite3.open(dbPath);
+    try {
+      expect(upgraded.userVersion, 2);
+      expect([
+        for (final row in upgraded.select(
+          'SELECT rowid,* FROM reading_items ORDER BY rowid',
+        ))
+          Map<String, Object?>.of(row)..remove('workspace_owner_id'),
+      ], before);
+    } finally {
+      upgraded.close();
+    }
+
+    final replay = (await reading.readPage(reader, previousPage: previous))!;
+    expect(replay.item.id, activeId);
+    expect(replay.token, pending);
+    expect(replay.text, 'a' * 4096);
+    final last = (await parallel.readPage(reader, previousPage: pending))!;
+    expect(last.text, '结束。');
+    expect(last.last, isTrue);
+    expect(
+      (await reading.finish(
+        reader,
+        finishedId,
+        finalToken,
+        '再次提交。',
+      )).reflection,
+      '已核对导览。',
+    );
+    expect((await reading.enqueue(reader, path)).id, activeId);
+    final owned = await reading.enqueue(reader, path, ownerId: reader);
+    expect(owned.id, isNot(activeId));
+    expect((await parallel.find(reader, owned.id))!.workspaceOwnerId, reader);
+  });
+
+  test('v1 迁移中断时保留原表，冲突解除后可再次升级', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ox-agent-reading-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final statePath = '${directory.path}/state.json';
+    final dbPath = await _databasePath(statePath);
+    const item = 'RRRRRRRRRRRRRRRRRRRRRRRR';
+    const body = '文件目录。';
+    source(body);
+    final old = _createVersionOne(dbPath);
+    try {
+      old.execute('''
+        DROP INDEX reading_finished;
+        CREATE TABLE other_records(value TEXT NOT NULL) STRICT;
+        CREATE INDEX reading_finished ON other_records(value);
+        ''');
+      old.execute(
+        '''
+        INSERT INTO reading_items(agent_id,id,path,title,digest,source_length,added_at_ms)
+        VALUES (?,?,?,?,?,?,?)
+        ''',
+        [reader, item, path, path, _textDigest(body), body.length, 1],
+      );
+    } finally {
+      old.close();
+    }
+    final reading = store(statePath);
+    await expectLater(reading.items(reader), readingError);
+    final interrupted = sqlite3.open(dbPath);
+    try {
+      expect(interrupted.userVersion, 1);
+      expect(
+        interrupted.select('SELECT * FROM reading_items').single['id'],
+        item,
+      );
+      expect(
+        interrupted
+            .select('PRAGMA table_info(reading_items)')
+            .map((row) => row['name']),
+        isNot(contains('workspace_owner_id')),
+      );
+      expect(
+        interrupted.select(
+          "SELECT name FROM sqlite_schema WHERE name='reading_items_v1'",
+        ),
+        isEmpty,
+      );
+      interrupted.execute('DROP TABLE other_records');
+    } finally {
+      interrupted.close();
+    }
+    final recovered = (await reading.items(reader)).single;
+    expect(recovered.id, item);
+    expect(recovered.workspaceOwnerId, isEmpty);
+  });
+
+  test('遇到更高版本的阅读库时保留其内容和版本', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'ox-agent-reading-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final statePath = '${directory.path}/state.json';
+    final file = File(await _databasePath(statePath));
+    final future = sqlite3.open(file.path);
+    try {
+      future.execute(
+        "CREATE TABLE other_records(value TEXT NOT NULL); INSERT INTO other_records VALUES ('目录');",
+      );
+      future.userVersion = 3;
+    } finally {
+      future.close();
+    }
+    final before = await file.readAsBytes();
+    final reading = store(statePath);
+    await expectLater(reading.items(reader), readingError);
+    expect(await file.readAsBytes(), before);
   });
 
   test('分页保留非 BMP 字符，重复和并行确认只推进一次', () async {

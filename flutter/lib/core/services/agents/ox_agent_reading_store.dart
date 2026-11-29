@@ -23,6 +23,7 @@ final class OxAgentReadingItem {
   OxAgentReadingItem._(Row row)
     : id = row['id'] as String,
       agentId = row['agent_id'] as String,
+      workspaceOwnerId = row['workspace_owner_id'] as String,
       path = row['path'] as String,
       title = row['title'] as String,
       addedAtMs = row['added_at_ms'] as int,
@@ -36,6 +37,9 @@ final class OxAgentReadingItem {
 
   final String id;
   final String agentId;
+
+  /// 资料所属的工作区。空字符串表示共享工作区。
+  final String workspaceOwnerId;
   final String path;
   final String title;
   final int addedAtMs;
@@ -91,6 +95,7 @@ class OxAgentReadingStore extends ChangeNotifier {
   static const _maxPathUnits = 4096;
   static const _maxAgentIdUnits = 256;
   static const _pageUnits = 4096;
+  static const _schemaVersion = 2;
   static const _tokenLength = 24;
   static final _random = Random.secure();
   static final _opaqueToken = RegExp(r'^[A-Za-z0-9_-]{24}$');
@@ -115,33 +120,44 @@ class OxAgentReadingStore extends ChangeNotifier {
   Future<OxAgentReadingItem> enqueue(
     String agentId,
     String path, {
+    String ownerId = '',
     void Function()? checkCurrent,
   }) async {
     _checkAgent(agentId);
+    if (!_canReadOwner(agentId, ownerId)) {
+      throw const OxAgentReadingException('请选择共享资料或此 Agent 的专属文件。');
+    }
     if (!_validKey(path, _maxPathUnits)) {
       throw const OxAgentReadingException('请从工作区选择阅读材料。');
     }
     return _write(
       (db) {
-        final file = _workspace.byPath(path);
+        final file = _workspace.byPath(path, ownerId: ownerId);
         final source = _source(file);
         if (source == null || file == null) {
           throw const OxAgentReadingException('请选择可用的 UTF-8 工作区文本。');
         }
-        final existing = db.select(
-          'SELECT * FROM reading_items WHERE agent_id=? AND path=? AND digest=?',
-          [agentId, path, source.digest],
-        ).firstOrNull;
+        final existing = db
+            .select(
+              '''
+          SELECT * FROM reading_items
+          WHERE agent_id=? AND workspace_owner_id=? AND path=? AND digest=?
+          ''',
+              [agentId, ownerId, path, source.digest],
+            )
+            .firstOrNull;
         if (existing != null) return (OxAgentReadingItem._(existing), false);
         final id = _newToken();
         db.execute(
           '''
-        INSERT INTO reading_items(agent_id, id, path, title, digest, source_length, added_at_ms)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO reading_items(
+          agent_id, id, workspace_owner_id, path, title, digest, source_length, added_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ''',
           [
             agentId,
             id,
+            ownerId,
             path,
             source.title,
             source.digest,
@@ -330,9 +346,16 @@ class OxAgentReadingStore extends ChangeNotifier {
     );
   }
 
-  bool sourceAvailable(OxAgentReadingItem item) =>
-      !_disposed &&
-      _source(_workspace.byPath(item.path))?.digest == item._digest;
+  bool sourceAvailable(OxAgentReadingItem item) {
+    if (_disposed) return false;
+    final file = _sourceFile(
+      item.agentId,
+      item.workspaceOwnerId,
+      item.path,
+      item._digest,
+    );
+    return file != null;
+  }
 
   bool isReading(OxAgentReadingItem item) {
     final db = _db;
@@ -342,7 +365,7 @@ class OxAgentReadingStore extends ChangeNotifier {
     try {
       final row = _find(db, item.agentId, item.id);
       return row != null &&
-          row['digest'] == item._digest &&
+          _matchesItem(row, item) &&
           row['started_at_ms'] == item.startedAtMs &&
           row['finished_at_ms'] == null;
     } on SqliteException {
@@ -358,13 +381,17 @@ class OxAgentReadingStore extends ChangeNotifier {
     try {
       final row = _find(db, item.agentId, item.id);
       return row != null &&
-          row['path'] == item.path &&
-          row['digest'] == item._digest &&
+          _matchesItem(row, item) &&
           (row['page_end'] as int) >= page.end;
     } on SqliteException {
       return false;
     }
   }
+
+  static bool _matchesItem(Row row, OxAgentReadingItem item) =>
+      row['workspace_owner_id'] == item.workspaceOwnerId &&
+      row['path'] == item.path &&
+      row['digest'] == item._digest;
 
   _Reading? _selectReading(
     Database db,
@@ -411,9 +438,25 @@ class OxAgentReadingStore extends ChangeNotifier {
     }
   }
 
-  OxWorkspaceFile? _matchingSource(Row row) {
-    final file = _workspace.byPath(row['path'] as String);
-    return _source(file)?.digest == row['digest'] ? file : null;
+  OxWorkspaceFile? _matchingSource(Row row) => _sourceFile(
+    row['agent_id'] as String,
+    row['workspace_owner_id'] as String,
+    row['path'] as String,
+    row['digest'] as String,
+  );
+
+  static bool _canReadOwner(String agentId, String ownerId) =>
+      ownerId.isEmpty || ownerId == agentId;
+
+  OxWorkspaceFile? _sourceFile(
+    String agentId,
+    String ownerId,
+    String path,
+    String digest,
+  ) {
+    if (!_canReadOwner(agentId, ownerId)) return null;
+    final file = _workspace.byPath(path, ownerId: ownerId);
+    return _source(file)?.digest == digest ? file : null;
   }
 
   static _Source? _source(OxWorkspaceFile? file) {
@@ -423,7 +466,8 @@ class OxAgentReadingStore extends ChangeNotifier {
   }
 
   static _Source _verifySource(OxWorkspaceFile file) {
-    if (!file.status.usable ||
+    if (file.original != null ||
+        !file.status.usable ||
         !file.displayKind.isText ||
         !_validKey(file.path, _maxPathUnits) ||
         file.content.length > OxWorkspaceDocuments.maxBytes ||
@@ -569,40 +613,10 @@ class OxAgentReadingStore extends ChangeNotifier {
       db.execute('PRAGMA busy_timeout=1500');
       db.execute('PRAGMA synchronous=FULL');
       db.execute('PRAGMA secure_delete=ON');
-      if (db.userVersion == 0) {
-        _transaction(db, () {
-          if (db.userVersion != 0) return;
-          db.execute('''
-            CREATE TABLE reading_items(
-              agent_id TEXT NOT NULL,
-              id TEXT NOT NULL,
-              path TEXT NOT NULL,
-              title TEXT NOT NULL,
-              digest TEXT NOT NULL,
-              source_length INTEGER NOT NULL CHECK(source_length>0),
-              added_at_ms INTEGER NOT NULL,
-              started_at_ms INTEGER,
-              finished_at_ms INTEGER,
-              page_start INTEGER NOT NULL DEFAULT 0 CHECK(page_start>=0),
-              page_end INTEGER NOT NULL DEFAULT 0 CHECK(page_end<=source_length),
-              page_token TEXT,
-              previous_token TEXT,
-              reflection TEXT NOT NULL DEFAULT '',
-              CHECK((started_at_ms IS NULL AND page_token IS NULL AND page_start=0 AND page_end=0)
-                OR (started_at_ms IS NOT NULL AND page_token IS NOT NULL AND page_start<page_end)),
-              CHECK((finished_at_ms IS NULL AND reflection='')
-                OR (finished_at_ms IS NOT NULL AND page_end=source_length AND reflection!='')),
-              PRIMARY KEY(agent_id, id),
-              UNIQUE(agent_id, path, digest)
-            ) STRICT;
-            CREATE INDEX reading_added ON reading_items(agent_id, added_at_ms);
-            CREATE INDEX reading_started ON reading_items(agent_id, started_at_ms);
-            CREATE INDEX reading_finished ON reading_items(agent_id, finished_at_ms);
-            ''');
-          db.userVersion = 1;
-        });
+      if (db.userVersion < _schemaVersion) {
+        _transaction(db, () => _upgrade(db));
       }
-      if (db.userVersion != 1) {
+      if (db.userVersion != _schemaVersion) {
         throw const OxAgentReadingException('此版本无法读取本机阅读存储。');
       }
       return db;
@@ -611,6 +625,63 @@ class OxAgentReadingStore extends ChangeNotifier {
       rethrow;
     }
   }
+
+  static void _upgrade(Database db) {
+    switch (db.userVersion) {
+      case 0:
+        _createItems(db);
+      case 1:
+        db.execute('ALTER TABLE reading_items RENAME TO reading_items_v1');
+        _createItems(db);
+        // 保留 rowid，用于加入时间相同的条目排序。
+        db.execute('''
+          INSERT INTO reading_items(
+            rowid, agent_id, id, workspace_owner_id, path, title, digest, source_length,
+            added_at_ms, started_at_ms, finished_at_ms, page_start, page_end,
+            page_token, previous_token, reflection
+          ) SELECT
+            rowid, agent_id, id, '', path, title, digest, source_length,
+            added_at_ms, started_at_ms, finished_at_ms, page_start, page_end,
+            page_token, previous_token, reflection
+          FROM reading_items_v1;
+          DROP TABLE reading_items_v1;
+          ''');
+      default:
+        return;
+    }
+    db.execute('''
+      CREATE INDEX reading_added ON reading_items(agent_id, added_at_ms);
+      CREATE INDEX reading_started ON reading_items(agent_id, started_at_ms);
+      CREATE INDEX reading_finished ON reading_items(agent_id, finished_at_ms);
+      ''');
+    db.userVersion = _schemaVersion;
+  }
+
+  static void _createItems(Database db) => db.execute('''
+    CREATE TABLE reading_items(
+      agent_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      workspace_owner_id TEXT NOT NULL CHECK(workspace_owner_id='' OR workspace_owner_id=agent_id),
+      path TEXT NOT NULL,
+      title TEXT NOT NULL,
+      digest TEXT NOT NULL,
+      source_length INTEGER NOT NULL CHECK(source_length>0),
+      added_at_ms INTEGER NOT NULL,
+      started_at_ms INTEGER,
+      finished_at_ms INTEGER,
+      page_start INTEGER NOT NULL DEFAULT 0 CHECK(page_start>=0),
+      page_end INTEGER NOT NULL DEFAULT 0 CHECK(page_end<=source_length),
+      page_token TEXT,
+      previous_token TEXT,
+      reflection TEXT NOT NULL DEFAULT '',
+      CHECK((started_at_ms IS NULL AND page_token IS NULL AND page_start=0 AND page_end=0)
+        OR (started_at_ms IS NOT NULL AND page_token IS NOT NULL AND page_start<page_end)),
+      CHECK((finished_at_ms IS NULL AND reflection='')
+        OR (finished_at_ms IS NOT NULL AND page_end=source_length AND reflection!='')),
+      PRIMARY KEY(agent_id, id),
+      UNIQUE(agent_id, workspace_owner_id, path, digest)
+    ) STRICT;
+    ''');
 
   static T _transaction<T>(Database db, T Function() action) {
     db.execute('BEGIN IMMEDIATE');
