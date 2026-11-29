@@ -69,6 +69,7 @@ import 'package:orionekox/core/services/tools/ox_skill_store.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
+import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
@@ -1475,6 +1476,39 @@ class OxAppProviders extends ChangeNotifier {
         }
       },
     );
+    for (final tool in [OxAgentActivityTool.name, OxAgentActivityTool.shareName]) {
+      toolExecutor.registerCancellableLocalHandler(
+        tool,
+        (arguments, owner, _, checkCurrent, invocation) async {
+          if (owner == null || invocation == null) {
+            throw const OxToolExecutionError('请在所属 Agent 的会话中查看个人空间。');
+          }
+          try {
+            checkCurrent();
+            final result = tool == OxAgentActivityTool.name
+                ? await OxAgentActivityTool.read(
+                    workspaceStore,
+                    agentAccounts,
+                    arguments,
+                    agentId: owner.agentId,
+                    checkCurrent: checkCurrent,
+                  )
+                : jsonEncode(OxAgentActivityTool.share(
+                    workspaceStore,
+                    arguments,
+                    agentId: owner.agentId,
+                    checkCurrent: checkCurrent,
+                  ).toJson());
+            checkCurrent();
+            return (text: result, memorySources: null, image: null);
+          } on FormatException catch (error) {
+            throw OxToolExecutionError(error.message);
+          } on StateError catch (error) {
+            throw OxToolExecutionError(error.message);
+          }
+        },
+      );
+    }
     toolExecutor.registerCancellableLocalHandler(
       OxWorkspacePublish.name,
       (arguments, owner, _, checkCurrent, invocation) async {

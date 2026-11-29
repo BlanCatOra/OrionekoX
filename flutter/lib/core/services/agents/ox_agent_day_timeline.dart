@@ -46,9 +46,9 @@ class OxAgentDayTimeline {
   static Future<OxAgentDayTimeline> read({
     required String agentId,
     required DateTime day,
-    required OxWorkspaceStore workspace,
-    required OxAgentDiaryStore diary,
-    required OxAgentAccountsService accounts,
+    OxWorkspaceStore? workspace,
+    OxAgentDiaryStore? diary,
+    OxAgentAccountsService? accounts,
   }) async {
     final localDay = day.toLocal();
     final startMs = DateTime(
@@ -67,7 +67,8 @@ class OxAgentDayTimeline {
     ).wait;
     final events =
         <OxAgentDayEvent>[
-          for (final file in workspace.files.reversed)
+          for (final file
+              in workspace?.files.reversed ?? const <OxWorkspaceFile>[])
             if (file.isArtifact && file.artifactSource?.agentId == agentId)
               if (file.publication case final publication?
                   when publication.publishedAtMs >= startMs &&
@@ -90,11 +91,12 @@ class OxAgentDayTimeline {
   }
 
   static Future<OxAgentDiaryDayPreview?> _diary(
-    OxAgentDiaryStore diary,
+    OxAgentDiaryStore? diary,
     String agentId,
     int startMs,
     int endMs,
   ) async {
+    if (diary == null) return null;
     try {
       return await diary.dayPreview(agentId, startMs: startMs, endMs: endMs);
     } on OxAgentDiaryException {
@@ -103,11 +105,12 @@ class OxAgentDayTimeline {
   }
 
   static Future<List<OxAgentAccountActivity>?> _community(
-    OxAgentAccountsService accounts,
+    OxAgentAccountsService? accounts,
     String agentId,
     int startMs,
     int endMs,
   ) async {
+    if (accounts == null) return null;
     try {
       return await accounts.activityForDay(
         agentId,

@@ -1,12 +1,16 @@
 part of 'workspace_page.dart';
 
-/// 从工作区读取指定作品。提供发布 ID 或来源时，路径复用后显示作品已移除。
+/// 从工作区读取与发布 ID、来源和所属 Agent 匹配的作品。
+/// [sourceAction] 根据作品来源解析跳转操作，关闭预览后重新解析再执行。
 Future<void> showOxWorkspaceArtifact(
   BuildContext context, {
   required OxAppProviders providers,
   required String path,
   String? publicationId,
   OxWorkspaceArtifactSource? expectedSource,
+  String? expectedAgentId,
+  Listenable? sourceChanges,
+  VoidCallback? Function(OxWorkspaceArtifactSource)? sourceAction,
   bool previous = false,
 }) async {
   final store = providers.workspaceStore;
@@ -16,19 +20,36 @@ Future<void> showOxWorkspaceArtifact(
           current.isArtifact &&
           (current.publication == null || current.artifactSource != null) &&
           (publicationId == null || current.publication?.id == publicationId) &&
-          (expectedSource == null || current.artifactSource == expectedSource)
+          (expectedSource == null ||
+              current.artifactSource == expectedSource) &&
+          (expectedAgentId == null ||
+              current.artifactSource?.agentId == expectedAgentId)
       ? _WorkspaceArtifactTarget(current, previous: previous)
       : null;
   final name = OxWorkspaceDocuments.basename(path) ?? '作品预览';
   final shortName = String.fromCharCodes(name.runes.take(64));
   final title = shortName.length == name.length ? name : '$shortName…';
-  final edit = await OxSheet.show<bool>(
+  final action = await OxSheet.show<_WorkspaceArtifactAction>(
     context,
     title: previous ? '$title · 上一版本' : title,
     bodyHandlesScroll: true,
-    child: _WorkspaceArtifactPreview(store: store, target: target, name: name),
+    child: _WorkspaceArtifactPreview(
+      store: store,
+      target: target,
+      name: name,
+      sourceChanges: sourceChanges,
+      sourceAction: sourceAction,
+    ),
   );
-  if (edit != true || target == null || !context.mounted) return;
+  if (action == null || target == null || !context.mounted) return;
+  if (action == _WorkspaceArtifactAction.openSource) {
+    final file = target.read(store);
+    final source = file?.artifactSource;
+    if (file != null && file.status.usable && source != null) {
+      sourceAction?.call(source)?.call();
+    }
+    return;
+  }
 
   await oxPushPage<void>(
     context,
@@ -47,6 +68,8 @@ Future<void> showOxWorkspaceArtifact(
     ),
   );
 }
+
+enum _WorkspaceArtifactAction { edit, openSource }
 
 class _WorkspaceArtifactTarget {
   const _WorkspaceArtifactTarget(this.initial, {required this.previous});
@@ -104,11 +127,15 @@ class _WorkspaceArtifactPreview extends StatefulWidget {
     required this.store,
     required this.target,
     required this.name,
+    this.sourceChanges,
+    this.sourceAction,
   });
 
   final OxWorkspaceStore store;
   final _WorkspaceArtifactTarget? target;
   final String name;
+  final Listenable? sourceChanges;
+  final VoidCallback? Function(OxWorkspaceArtifactSource)? sourceAction;
 
   @override
   State<_WorkspaceArtifactPreview> createState() =>
@@ -175,6 +202,7 @@ class _WorkspaceArtifactPreviewState extends State<_WorkspaceArtifactPreview> {
           );
         }
         final content = target!.contentOf(file);
+        final sourceChanges = widget.sourceChanges;
         final format = _ArtifactFormat.fromPath(widget.name);
         final canFormat =
             content.isNotEmpty &&
@@ -185,30 +213,13 @@ class _WorkspaceArtifactPreviewState extends State<_WorkspaceArtifactPreview> {
           shrinkWrap: true,
           padding: EdgeInsets.only(bottom: t.spacing.sm),
           children: [
-            Wrap(
-              spacing: t.spacing.sm,
-              runSpacing: t.spacing.xs,
-              children: [
-                if (OxWorkspaceDocuments.supported)
-                  OxButton(
-                    label: '保存到文件',
-                    icon: Icons.save_alt_rounded,
-                    tone: OxButtonTone.secondary,
-                    size: OxButtonSize.compact,
-                    busy: _saving,
-                    onPressed: _saving ? null : _save,
-                  ),
-                OxButton(
-                  label: '在工作区编辑',
-                  icon: Icons.edit_outlined,
-                  tone: OxButtonTone.secondary,
-                  size: OxButtonSize.compact,
-                  onPressed: _saving
-                      ? null
-                      : () => Navigator.of(context).pop(true),
-                ),
-              ],
-            ),
+            if (sourceChanges == null)
+              _actions(file, t)
+            else
+              ListenableBuilder(
+                listenable: sourceChanges,
+                builder: (_, _) => _actions(file, t),
+              ),
             if (_feedback case final message?)
               Semantics(
                 liveRegion: true,
@@ -241,6 +252,46 @@ class _WorkspaceArtifactPreviewState extends State<_WorkspaceArtifactPreview> {
           ],
         );
       },
+    );
+  }
+
+  Widget _actions(OxWorkspaceFile file, OxThemeTokens t) {
+    final source = file.artifactSource;
+    return Wrap(
+      spacing: t.spacing.sm,
+      runSpacing: t.spacing.xs,
+      children: [
+        if (OxWorkspaceDocuments.supported)
+          OxButton(
+            label: '保存到文件',
+            icon: Icons.save_alt_rounded,
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
+            busy: _saving,
+            onPressed: _saving ? null : _save,
+          ),
+        OxButton(
+          label: '在工作区编辑',
+          icon: Icons.edit_outlined,
+          tone: OxButtonTone.secondary,
+          size: OxButtonSize.compact,
+          onPressed: _saving
+              ? null
+              : () => Navigator.of(context).pop(_WorkspaceArtifactAction.edit),
+        ),
+        if (source != null && widget.sourceAction?.call(source) != null)
+          OxButton(
+            label: '原会话',
+            icon: Icons.chat_bubble_outline_rounded,
+            tone: OxButtonTone.secondary,
+            size: OxButtonSize.compact,
+            onPressed: _saving
+                ? null
+                : () =>
+                      Navigator.of(context)
+                          .pop(_WorkspaceArtifactAction.openSource),
+          ),
+      ],
     );
   }
 

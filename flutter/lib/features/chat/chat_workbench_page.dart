@@ -24,6 +24,8 @@ import 'package:orionekox/core/services/attachments/ox_clipboard_image.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/harness/harness_digest.dart';
+import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/widgets/ox_approval_panel.dart';
 import 'package:orionekox/features/chat/incoming_share_sheet.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
@@ -1618,6 +1620,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     double readingWidth,
     EdgeInsets padding,
   ) {
+    final owner = (
+      sessionId: _runtime.activeSessionId,
+      agentId: _runtime.activeSession.agentId,
+    );
     Widget messageAt(BuildContext context, int index) {
       if (index == 0) return _buildThreadHeader(tokens, hasMessages: true);
       final message = messages[index - 1];
@@ -1627,7 +1633,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           previous?.cardGreeting?.agentId == message.cardGreeting?.agentId &&
           previous?.sourceAuthorLabel == message.sourceAuthorLabel &&
           (message.isUser || previous?.modelLabel == message.modelLabel);
-      final item = _buildMessageItem(tokens, message, showSenderHeader: !sameSender);
+      final item = _buildMessageItem(
+        tokens,
+        message,
+        owner: owner,
+        showSenderHeader: !sameSender,
+      );
       final gap = switch (widget.providers.chatDensity) {
         'compact' => 10.0,
         'relaxed' => 22.0,
@@ -1769,6 +1780,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   Widget _buildMessageItem(
     OxThemeTokens t,
     OxChatMessage m, {
+    required ({String sessionId, String agentId}) owner,
     bool showSenderHeader = true,
   }) {
     final c = t.colors;
@@ -1998,11 +2010,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
 
     final versions = _runtime.versionsForReply(m);
-    final artifacts = <String, OxWorkspaceArtifactLink>{
+    final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
       for (final trace in m.toolChain)
         if (trace.workspaceArtifact case final link?
             when trace.resolvedOutcome == OxToolCallOutcome.success)
-          link.id: link,
+          link.id: (link, trace.toolName == OxAgentActivityTool.shareName),
     };
     final metaTokens = <String>[
       if (widget.providers.showChatTokenStats && m.hasLatency)
@@ -2195,7 +2207,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               SizedBox(height: t.spacing.sm),
               _buildReplyStatus(t, m, parkedTerminalReply)!,
             ],
-            for (final link in artifacts.values)
+            for (final (link, shared) in artifacts.values)
               OxFadeSlideIn(
                 key: ValueKey(('artifact', link.id)),
                 child: Padding(
@@ -2213,11 +2225,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       showDivider: false,
                       onTap: _runtime.multiSelect || !widget.chatVisible
                           ? null
-                          : () => showOxWorkspaceArtifact(
-                              context,
-                              providers: widget.providers,
-                              path: link.path,
-                              publicationId: link.id,
+                          : () => _openWorkspaceArtifact(
+                              m,
+                              link,
+                              owner: owner,
+                              shared: shared,
                             ),
                     ),
                   ),
@@ -2381,6 +2393,75 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           ),
         ],
       )),
+    );
+  }
+
+  Future<void> _openWorkspaceArtifact(
+    OxChatMessage reply,
+    OxWorkspaceArtifactLink link, {
+    required ({String sessionId, String agentId}) owner,
+    required bool shared,
+  }) async {
+    final providers = widget.providers;
+    final revision = _runtime.sessionSelectionRevision;
+    bool ownsReply() =>
+        mounted &&
+        widget.chatVisible &&
+        !_runtime.multiSelect &&
+        identical(widget.providers, providers) &&
+        _runtime.sessionSelectionRevision == revision &&
+        _runtime.activeSessionId == owner.sessionId &&
+        _runtime.activeSession.agentId == owner.agentId &&
+        _runtime.messages.contains(reply);
+    if (!ownsReply()) return;
+
+    VoidCallback? sourceAction(OxWorkspaceArtifactSource source) {
+      if (!ownsReply() ||
+          source.agentId != owner.agentId ||
+          source.sessionId.isEmpty ||
+          source.sessionId == owner.sessionId ||
+          providers.activeAgentById(source.agentId) == null) {
+        return null;
+      }
+      final reading = _runtime.locateMessageForReading(
+        agentId: source.agentId,
+        sessionId: source.sessionId,
+        messageId: source.messageId,
+      );
+      if (reading == null ||
+          reading.archived ||
+          reading.message.isUser ||
+          !reading.message.toolChain.any(
+            (trace) =>
+                trace.toolName == OxWorkspacePublish.name &&
+                trace.resolvedOutcome == OxToolCallOutcome.success &&
+                trace.workspaceArtifact?.id == link.id &&
+                trace.workspaceArtifact?.path == link.path,
+          )) {
+        return null;
+      }
+      return () {
+        if (_inputCtrl.text.length > OxChatRuntimeController.maxDraftChars) {
+          OxToast.show(context, '当前草稿超过保存长度，请先整理草稿再切换会话。');
+          return;
+        }
+        _runtime.switchSession(source.sessionId);
+        if (_runtime.activeSessionId == source.sessionId &&
+            _runtime.activeSession.agentId == source.agentId &&
+            _runtime.messages.contains(reading.message)) {
+          _runtime.revealMessage(reading.message.id);
+        }
+      };
+    }
+
+    await showOxWorkspaceArtifact(
+      context,
+      providers: providers,
+      path: link.path,
+      publicationId: link.id,
+      expectedAgentId: owner.agentId,
+      sourceChanges: shared ? Listenable.merge([_runtime, providers]) : null,
+      sourceAction: shared ? sourceAction : null,
     );
   }
 

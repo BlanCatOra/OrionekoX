@@ -104,7 +104,10 @@ class OxToolSpec {
 
   /// 工作流工具沿用发起 Agent 的数据与账号授权。
   bool get availableToWorkflow => source == OxToolSource.builtin &&
-      const {'memory_search', 'memory_add', 'agent_diary_append', 'agent_accounts'}.contains(name);
+      const {
+        'memory_search', 'memory_add', 'agent_diary_append', 'agent_accounts',
+        'agent_activity', 'share_agent_artifact',
+      }.contains(name);
 
 
   bool get availableToDesktopPet => source == OxToolSource.builtin && name == 'desk_pet_set_svg';

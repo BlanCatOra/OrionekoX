@@ -7,6 +7,7 @@ import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
 import 'ox_agent_accounts_tool.dart';
+import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_device_usage_tool.dart';
@@ -387,7 +388,8 @@ class OxToolExecutor {
                 image: null,
               );
         if (cancellation != null || interactive != null) checkCurrent();
-        final artifact = spec.source == OxToolSource.builtin && toolName == OxWorkspacePublish.name
+        final artifact = spec.source == OxToolSource.builtin &&
+                (toolName == OxWorkspacePublish.name || toolName == OxAgentActivityTool.shareName)
             ? OxWorkspaceArtifactLink.read(jsonDecode(out.text))
             : null;
         final diaryStatus =
@@ -399,6 +401,8 @@ class OxToolExecutor {
             ? OxAgentAccountsTool.traceSummary(out.text)
             : null;
         final usageRead = spec.source == OxToolSource.builtin && toolName == oxDeviceUsageToolName;
+        final activityRead = spec.source == OxToolSource.builtin &&
+            toolName == OxAgentActivityTool.name;
         final reminderStatus = spec.source == OxToolSource.builtin &&
                 toolName == OxScheduleReminderTool.name
             ? (jsonDecode(out.text) as Map)['status']
@@ -413,6 +417,7 @@ class OxToolExecutor {
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
           traceOutput: usageRead ? OxDeviceUsageTool.traceSummary
+              : activityRead ? OxAgentActivityTool.traceSummary
               : reminderStatus == 'scheduled' ? '已预约提醒'
               : reminderStatus == 'recorded' ? '提醒已有记录'
               : accountSummary ?? switch (diaryStatus) {

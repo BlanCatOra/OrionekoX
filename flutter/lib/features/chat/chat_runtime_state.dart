@@ -59,6 +59,7 @@ import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_lifecycle.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
+import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:ox_chat/ox_chat.dart' show OxEditorialMarkdown, OxPlanQuestionnaire;
 
 export 'package:orionekox/core/services/chat_features/ox_chat_transcript.dart' show OxExportFormat;
@@ -369,6 +370,17 @@ typedef _MemoryToolResult = ({
   bool confirmed,
 });
 
+typedef _AgentActivityResult = ({
+  OxToolRegistration registration,
+  bool confirmed,
+  List<OxWorkspaceArtifactLink> artifacts,
+});
+
+const _agentActivityTools = {
+  OxAgentActivityTool.name,
+  OxAgentActivityTool.shareName,
+};
+
 class _SseConversation {
   _SseConversation({
     required this.messages,
@@ -387,6 +399,7 @@ class _SseConversation {
   final memoryToolResults = <_MemoryToolResult>[];
   final userQuestionResults = <_UserQuestionAuthorization>[];
   final deviceUsageReads = <OxDeviceUsageRead>[];
+  final agentActivityResults = <_AgentActivityResult>[];
   ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
@@ -470,7 +483,8 @@ class OxToolCallTrace {
   bool get _hasPrivateArguments =>
       toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name ||
       toolName == oxDeviceUsageToolName ||
-      (toolName == OxScheduleReminderTool.name && mcpLabel.isEmpty);
+      (mcpLabel.isEmpty &&
+          (toolName == OxScheduleReminderTool.name || _agentActivityTools.contains(toolName)));
 
   /// 待确认提醒的正文仅交给该审批卡。
   String get reminderApprovalArguments =>
@@ -585,7 +599,7 @@ class OxToolCallTrace {
           ? OxMemoryToolSources.restore(json['localMemorySources'])
           : null,
       workspaceArtifact: allowLocalSources &&
-              name == OxWorkspacePublish.name &&
+              (name == OxWorkspacePublish.name || name == OxAgentActivityTool.shareName) &&
               (json['mcpLabel'] == null || json['mcpLabel'] == '') &&
               (outcome == OxToolCallOutcome.success ||
                   (outcome == null && json['success'] == true && json['isError'] != true))
@@ -6204,6 +6218,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   conversation.memoryToolResults.isEmpty &&
                   conversation.userQuestionResults.isEmpty &&
                   conversation.deviceUsageReads.isEmpty &&
+                  conversation.agentActivityResults.isEmpty &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -6288,6 +6303,34 @@ class OxChatRuntimeController extends ChangeNotifier {
                       conversation: conversation,
                       model: model,
                     );
+                  }
+                  if (conversation.agentActivityResults.isNotEmpty) {
+                    const changed = FormatException('个人空间的访问权限已更改，请重新发送。');
+                    if (providers == null || !ownsTurn()) throw changed;
+                    final current = providers.activeAgentById(toolContext.agentId);
+                    if (current == null ||
+                        !current.allowsAppToolCalls ||
+                        providers.agentUsesHarness(current) ||
+                        conversation.imageRecipient?.hasSameChatDestination(
+                          providers.resolveProviderForAgent(current),
+                        ) != true) {
+                      throw changed;
+                    }
+                    final active = providers.toolsForAgent(current)
+                        .map((tool) => tool.registration).toSet();
+                    for (final result in conversation.agentActivityResults) {
+                      if (!active.contains(result.registration) ||
+                          (!result.confirmed && providers.toolRegistry.needsConfirmation(
+                            result.registration.name,
+                          ))) {
+                        throw changed;
+                      }
+                      if (result.artifacts.any((link) => !OxAgentActivityTool.canShare(
+                            providers.workspaceStore, current.id, link,
+                          ))) {
+                        throw const FormatException('个人空间中的作品已更改，请重新发送。');
+                      }
+                    }
                   }
                   clarification?.check();
                 },
@@ -6580,9 +6623,22 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         if (result.workspaceArtifact != null) _persistSafely();
+        if (entry.registration case final registration?
+            when result.ok && registration.source == OxToolSource.builtin.name &&
+                _agentActivityTools.contains(registration.name)) {
+          conversation.agentActivityResults.add((
+            registration: registration,
+            confirmed: confirmed,
+            artifacts: switch (result.workspaceArtifact) {
+              final link? => [link],
+              null => OxAgentActivityTool.linksInRead(result.output).toList(growable: false),
+            },
+          ));
+        }
         final output = result.toolName == OxAgentAccountsTool.name ||
                 result.toolName == oxDeviceUsageToolName ||
-                result.toolName == OxScheduleReminderTool.name
+                result.toolName == OxScheduleReminderTool.name ||
+                _agentActivityTools.contains(result.toolName)
             ? result.traceOutput
             : result.output;
         entry.lifecycle?.finish(
@@ -6630,7 +6686,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label
           else if ((r.toolName == OxAgentAccountsTool.name ||
                   r.toolName == oxDeviceUsageToolName ||
-                  r.toolName == OxScheduleReminderTool.name) &&
+                  r.toolName == OxScheduleReminderTool.name ||
+                  _agentActivityTools.contains(r.toolName)) &&
               r.traceOutput != null)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
         });
@@ -7286,6 +7343,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxAgentAccountsTool.name;
     final readsDeviceUsage =
         spec.source == OxToolSource.builtin && spec.name == oxDeviceUsageToolName;
+    final usesAgentActivity =
+        spec.source == OxToolSource.builtin && _agentActivityTools.contains(spec.name);
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -7306,7 +7365,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         confirmed: confirmed,
         context: context,
         chatInvocation: memoryWrite || publishesArtifact || writesDiary ||
-                usesAccount || readsDeviceUsage || schedulesReminder
+                usesAccount || readsDeviceUsage || schedulesReminder || usesAgentActivity
             ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
