@@ -343,6 +343,12 @@ class _RoundToolCall {
   OxOperitToolInvocation? lifecycle;
 }
 
+typedef _MemoryToolResult = ({
+  OxMemoryToolSources sources,
+  OxToolRegistration registration,
+  bool confirmed,
+});
+
 class _SseConversation {
   _SseConversation({
     required this.messages,
@@ -356,6 +362,8 @@ class _SseConversation {
   });
 
   final List<Map<String, dynamic>> messages;
+  // 工具结果会随同轮历史重发，每次写入前都核对来源。
+  final memoryToolResults = <_MemoryToolResult>[];
   ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
@@ -703,6 +711,17 @@ enum OxChatInputSource {
   bool get isBackground => this == workflow || this == desktopPet;
 }
 
+enum _TerminalStopState {
+  confirming('本机已停止接收，正在确认电脑是否收到停止请求'),
+  accepted('电脑已收到停止请求'),
+  unconfirmed('本机已停止接收，电脑未确认停止'),
+  beforeSubmit('已停止本机发送');
+
+  const _TerminalStopState(this.label);
+
+  final String label;
+}
+
 typedef OxMemoryReceiptRow = ({
   OxCoreMemorySource source,
   String state,
@@ -895,6 +914,10 @@ class OxChatMessage {
   String harnessError = '';
   bool _terminalWaitEnded = false;
   bool get terminalWaitEnded => _terminalWaitEnded;
+  _TerminalStopState? _terminalStop;
+  String? get terminalStopLabel => _terminalStop?.label;
+  bool get waitingForTerminalStop =>
+      _terminalStop == _TerminalStopState.confirming;
   OxStreamCompletion? _providerEnd;
 
   String? get providerEndLabel => switch (_providerEnd) {
@@ -1053,6 +1076,7 @@ class OxChatMessage {
     if (harnessEvents.isNotEmpty) 'harnessEvents': harnessEvents,
     if (harnessError.isNotEmpty) 'harnessError': harnessError,
     if (terminalWaitEnded) 'terminalWaitEnded': true,
+    if (_terminalStop case final stop?) 'terminalStop': stop.name,
     if (_providerEnd case final end?) 'providerEnd': end.name,
     if (replyRules != null) 'replyRules': replyRules!.toJson(),
     if (replySegments.isNotEmpty)
@@ -1210,6 +1234,14 @@ class OxChatMessage {
       if (json['harnessError'] case final String error) message.harnessError = error;
       message._terminalWaitEnded =
           message.deliveryState == 'interrupted' && json['terminalWaitEnded'] == true;
+      if (message.deliveryState == 'interrupted') {
+        message._terminalStop = _TerminalStopState.values
+            .where((stop) => stop.name == json['terminalStop'])
+            .firstOrNull;
+        if (message.waitingForTerminalStop) {
+          message._terminalStop = _TerminalStopState.unconfirmed;
+        }
+      }
     }
     if (json['attachmentCaption'] case bool caption) message._suppliedAttachmentCaption = caption;
     if (json['dreamingRegistration'] case [String agent, String epoch]) {
@@ -1270,7 +1302,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void Function(String agent)? onHumanTurnAccepted;
   bool get hasSavedHarnessTurn =>
-      _harnessReplay != null || _routableTerminalReplay != null;
+      _harnessReplay != null || _routableTerminalReplay() != null;
   void resumeRetainedHarnessTurn() {
     _resumeSavedHarnessTurn();
   }
@@ -2425,6 +2457,71 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
   }
 
+  void _verifyMemoryToolResults({
+    required OxAppProviders providers,
+    required String owner,
+    required OxProviderConfig? recipient,
+    required List<_MemoryToolResult> results,
+  }) {
+    const noAuthorization = FormatException('记忆工具授权已更改，请重新发送。');
+    final agent = providers.activeAgentById(owner);
+    if (agent == null ||
+        !agent.allowsAppToolCalls ||
+        providers.agentUsesHarness(agent)) {
+      throw noAuthorization;
+    }
+    final available = {
+      for (final tool in providers.toolsForAgent(agent))
+        tool.name: tool.registration,
+    };
+    if (results.any((result) {
+      final name = result.registration.name;
+      return result.sources.agent != owner ||
+          available[name] != result.registration ||
+          (!result.confirmed && providers.toolRegistry.needsConfirmation(name));
+    })) {
+      throw noAuthorization;
+    }
+    if (recipient != null &&
+        !recipient.hasSameChatDestination(
+          providers.resolveProviderForAgent(agent),
+        )) {
+      throw const FormatException('记忆工具接收的服务商已更改，请重新发送。');
+    }
+
+    final List<OxMemoryRecord> saved;
+    try {
+      saved = providers.memoryStore.readCurrentRecords(owner);
+    } on OxMemoryStorageException {
+      throw const FormatException('记忆库暂不可读，请重新发送。');
+    }
+    final projected = results.any(
+      (result) => result.sources.records.any((ref) => ref.layer == 'L1'),
+    );
+    final current = {
+      if (projected)
+        for (final record in providers.memorySessionSummaries(owner))
+          (id: record.id, layer: record.layer.key): record,
+      for (final record in saved)
+        (id: record.id, layer: record.layer.key): record,
+    };
+    final sourceAvailable = OxDreamingEvidence.recallCheck(
+      saved,
+      chatSource: dreamingChatSource(owner),
+    );
+    for (final result in results) {
+      for (final ref in result.sources.records) {
+        final record = current[ref];
+        if (record == null ||
+            !record.canRecall ||
+            result.sources.versionIn(ref, record)?.number != record.version ||
+            !sourceAvailable(record)) {
+          throw const FormatException('记忆工具来源已更改，请重新发送。');
+        }
+      }
+    }
+  }
+
   bool memorySourceAvailable(OxMemoryRecord record) {
     if (!record.requiresSourceReview) {
       return _linkedMemorySourceAvailable(record);
@@ -2872,7 +2969,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   void deleteSession(String id) {
     if (sessions.length <= 1) return;
     if (streamingSessionId == id || _harnessSessionId == id) {
-      stopStream();
+      _stopStream(preserveTerminalReplay: false);
     }
     _pendingApprovals.removeWhere((_, pending) => pending.sessionId == id);
     sessions.removeWhere((s) => s.id == id);
@@ -2901,7 +2998,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (_activeOperationToken != null ||
         streamingSessionId != null ||
         _harnessSessionId != null) {
-      stopStream();
+      _stopStream(preserveTerminalReplay: false);
     }
     _pendingApprovals.clear();
     final removed = sessions.length;
@@ -4388,7 +4485,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   static const _terminalReplayPendingMessage =
       '原电脑回复待续收。请在回复中点「继续接收」。';
 
-  bool _parkTerminalReplay({String? message}) {
+  bool _parkTerminalReplay({String? message, bool stopping = false}) {
     final replay = _harnessReplay;
     if (replay == null) return false;
     final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
@@ -4401,10 +4498,14 @@ class OxChatRuntimeController extends ChangeNotifier {
     session._parkedTerminalReplay = replay;
     session._terminalTurnDrain = _activeHarnessCall?.done;
     reply.deliveryState = 'interrupted';
-    reply.harnessError = message ?? _terminalReplayPendingMessage;
+    reply.harnessError = stopping ? '' : message ?? _terminalReplayPendingMessage;
     _closeHarnessApproval(reply, null);
     reply._closePendingToolResults();
-    _setSessionError(replay.owner, reply.harnessError);
+    if (stopping) {
+      _sessionErrors.remove(replay.owner);
+    } else {
+      _setSessionError(replay.owner, reply.harnessError);
+    }
     return true;
   }
 
@@ -4475,11 +4576,12 @@ class OxChatRuntimeController extends ChangeNotifier {
     return rows.last;
   }
 
-  OxHarnessReplay? get _routableTerminalReplay {
+  OxHarnessReplay? _routableTerminalReplay({bool automatic = false}) {
     for (final session in sessions) {
       final replay = session._parkedTerminalReplay;
       if (replay != null &&
           !session._endingTerminalReplay &&
+          (!automatic || _savedReplayReply(replay)?._terminalStop == null) &&
           _matchesReplayOwner(replay)) {
         return replay;
       }
@@ -4492,7 +4594,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         _desktopSaving || syncingNativeHistory) {
       return;
     }
-    final replay = reconnected ?? _harnessReplay ?? _routableTerminalReplay;
+    final replay = reconnected ?? _harnessReplay ??
+        _routableTerminalReplay(automatic: true);
     if (replay == null) return;
     final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
     if (session?._endingTerminalReplay == true) return;
@@ -4544,6 +4647,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     session._terminalTurnDrain = null;
     prior.deliveryState = 'streaming';
     prior.harnessError = '';
+    prior._terminalStop = null;
     _sessionErrors.remove(replay.owner);
     _trackReplay(replay, config);
     final token = ++_streamTokenCounter;
@@ -5768,6 +5872,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           beforeRequestWrite: frame == null && adjusted == null &&
                   checkInputAuthorization == null &&
                   clarification == null &&
+                  conversation.memoryToolResults.isEmpty &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -5803,6 +5908,19 @@ class OxChatRuntimeController extends ChangeNotifier {
                       recallProfileId: recallPlacement == null
                           ? null
                           : requestPrompt!.profileReceipt.profile?.id ?? '',
+                    );
+                  }
+                  if (conversation.memoryToolResults.isNotEmpty) {
+                    if (providers == null || !ownsTurn()) {
+                      throw const FormatException(
+                        '记忆工具所属的会话或 Agent 已更改，请重新发送。',
+                      );
+                    }
+                    _verifyMemoryToolResults(
+                      providers: providers,
+                      owner: toolContext.agentId,
+                      recipient: conversation.imageRecipient,
+                      results: conversation.memoryToolResults,
                     );
                   }
                   clarification?.check();
@@ -6058,6 +6176,13 @@ class OxChatRuntimeController extends ChangeNotifier {
 
         _updateToolTraceOutcome(reply, entry.traceIndex, result,
             durationMs: result.denied ? null : timer.elapsedMilliseconds);
+        if (result.memorySources case final sources?) {
+          conversation.memoryToolResults.add((
+            sources: sources,
+            registration: entry.registration!,
+            confirmed: confirmed,
+          ));
+        }
         entry.lifecycle?.finish(
           success: result.ok,
           output: result.ok ? result.output : null,
@@ -6761,7 +6886,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.toolChain[traceIndex] = old.copyWith(
       memorySources: r.memorySources,
       durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,
-      outputSummary: r.needsConfirmation ? '' : r.ok ? (r.traceOutput ?? r.output) : r.error,
+      outputSummary: r.needsConfirmation ? '' : (r.traceOutput ?? (r.ok ? r.output : r.error)),
       success: r.ok,
       isError: outcome.isFailure,
       outcome: outcome,
@@ -6798,7 +6923,10 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// 立即停止。已收到的正文保留，本轮标记为中断。
   void stopStream() => _stopStream();
 
-  void _stopStream({OxChatMessage? onlyReply}) {
+  void _stopStream({
+    OxChatMessage? onlyReply,
+    bool preserveTerminalReplay = true,
+  }) {
     final streamReply =
         onlyReply == null || identical(_streamingTarget, onlyReply)
         ? _streamingTarget
@@ -6818,10 +6946,17 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     _cancelContainerReplySave();
     streamReply?._endRequest();
-    final wasReplay = _harnessReplay != null;
-    _forgetReplay(invalidate: true);
-    _streamTimer?.cancel();
     final harnessCall = _activeHarnessCall;
+    final terminal = preserveTerminalReplay && harnessCall != null && harnessReply != null
+        ? sessions.where((session) =>
+            session.id == _harnessSessionId && session.usesDesktopSettings &&
+            !session.usesUbuntuNativeSession).firstOrNull
+        : null;
+    final replay = _harnessReplay;
+    final replayConfig = _replayConfig;
+    final parked = terminal != null && _parkTerminalReplay(stopping: true);
+    _forgetReplay(invalidate: !parked);
+    _streamTimer?.cancel();
     final imageCall = _activeImageGeneration;
     _activeImageGeneration = null;
     // Harness 轮次：取消句柄会断开当前阶段的连接。
@@ -6839,7 +6974,11 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (harnessReply != null && harnessReply.deliveryState == 'streaming') {
       harnessReply.deliveryState = 'interrupted';
       _closeHarnessApproval(harnessReply, null);
-      _markInFlightToolsCancelled(harnessReply);
+      if (terminal == null) {
+        _markInFlightToolsCancelled(harnessReply);
+      } else {
+        harnessReply._closePendingToolResults();
+      }
     }
     _harnessReply = null;
     _harnessSessionId = null;
@@ -6868,11 +7007,51 @@ class OxChatRuntimeController extends ChangeNotifier {
     // 先结束本轮所有权，再断开连接；断流引发的同步收尾只读取已取消状态。
     _streamService.stop();
     imageCall?.cancel();
-    harnessCall?.cancel();
+    if (terminal == null) {
+      harnessCall?.cancel();
+    } else {
+      harnessReply!._terminalStop = _TerminalStopState.confirming;
+      final stopped = _settleTerminalStop(
+        terminal, harnessReply, harnessCall!, parked ? replay : null,
+        replayConfig,
+      );
+      if (parked) terminal._terminalTurnDrain = stopped;
+      unawaited(stopped);
+    }
     // 停止时存储可能也不可写：写盘失败不应让停止本身抛出。
     final saved = _persistSafely();
-    if (wasReplay) _dirtyHarnessTerminal = !saved;
+    if (replay != null || terminal != null) _dirtyHarnessTerminal = !saved;
     _notifySafely();
+  }
+
+  Future<void> _settleTerminalStop(
+    OxChatSessionMeta session,
+    OxChatMessage reply,
+    OxHarnessTurnHandle handle,
+    OxHarnessReplay? replay,
+    OxHarnessConnectionConfig? config,
+  ) async {
+    final result = await handle.stopWithReceipt();
+    if (_disposed ||
+        !sessions.contains(session) ||
+        _sessionMessages[session.id]?.contains(reply) != true ||
+        !reply.waitingForTerminalStop ||
+        (replay != null && !identical(session._parkedTerminalReplay, replay))) {
+      return;
+    }
+    reply._terminalStop = switch (result) {
+      OxHarnessStopResult.accepted => _TerminalStopState.accepted,
+      OxHarnessStopResult.notSubmitted => _TerminalStopState.beforeSubmit,
+      OxHarnessStopResult.unconfirmed => _TerminalStopState.unconfirmed,
+    };
+    final finished = result != OxHarnessStopResult.unconfirmed && replay != null;
+    if (finished) _discardParkedTerminalReplay(session);
+    final saved = _persistSafely();
+    _dirtyHarnessTerminal = !saved;
+    _notifySafely();
+    if (finished && saved && config != null) {
+      await _invalidateReplay(config, replay);
+    }
   }
 
   void _markInFlightToolsCancelled(OxChatMessage reply) {
@@ -7355,7 +7534,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (replay != null &&
         replay.owner == activeSessionId &&
         (ids.contains(replay.user) || ids.contains(replay.reply))) {
-      stopStream();
+      _stopStream(preserveTerminalReplay: false);
     }
   }
 

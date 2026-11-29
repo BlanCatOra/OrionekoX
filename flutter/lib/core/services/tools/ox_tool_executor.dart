@@ -51,8 +51,9 @@ class _ToolAuthorizationChanged implements Exception {
 
 /// 处理器已经执行并返回诊断信息，原样保留在本次调用的错误结果中。
 class OxToolExecutionError implements Exception {
-  const OxToolExecutionError(this.message);
+  const OxToolExecutionError(this.message, {this.image});
   final String message;
+  final OxToolImage? image;
 
   @override
   String toString() => message;
@@ -84,7 +85,7 @@ class OxToolExecutionResult {
   /// 结果正文（成功时）。
   final String output;
 
-  /// 成功工具的本地记录摘要。模型仍消费完整 output。
+  /// 本地记录摘要。模型消费完整的结果或错误。
   final String? traceOutput;
   final OxMemoryToolSources? memorySources;
   final OxToolImage? image;
@@ -300,12 +301,16 @@ class OxToolExecutor {
             error: e.reason, deniedReason: e.reason);
       } catch (e) {
         final error = e is OxToolExecutionError ? e.message : '工具执行失败：$e';
+        final image = e is OxToolExecutionError && spec.source == OxToolSource.builtin
+            ? e.image : null;
         lifecycle?.finish(success: false, error: error, threw: true);
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
           ok: false,
           error: error,
+          image: image,
+          traceOutput: image?.traceSummary,
         );
       }
     }

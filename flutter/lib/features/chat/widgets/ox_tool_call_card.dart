@@ -40,6 +40,7 @@ class OxToolPresentation {
             'view' => ('查看手机副屏', Icons.visibility_outlined),
             'apps' => ('查看副屏应用', Icons.apps_rounded),
             'switch_app' => ('切换副屏应用', Icons.swap_horiz_rounded),
+            'sequence' => ('副屏连续操作', Icons.touch_app_outlined),
             'tap' => ('点按副屏', Icons.touch_app_outlined),
             'long_press' => ('长按副屏', Icons.touch_app_outlined),
             'swipe' => ('滑动副屏', Icons.swipe_outlined),

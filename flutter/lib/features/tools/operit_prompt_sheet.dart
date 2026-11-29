@@ -18,6 +18,7 @@ Future<void> showOperitPromptSettings(
   OxAppProviders providers,
   OxInstalledOperitPackage installed, {
   required bool Function() isCurrentPage,
+  String? agentId,
   bool toolLifecycle = false,
 }) async {
   final pipeline = providers.operitPromptPipeline;
@@ -30,6 +31,7 @@ Future<void> showOperitPromptSettings(
       installed: installed,
       pipeline: pipeline,
       isCurrentPage: isCurrentPage,
+      agentId: agentId,
       toolLifecycle: toolLifecycle,
     ),
   );
@@ -41,12 +43,14 @@ class _PromptSettings extends StatefulWidget {
     required this.installed,
     required this.pipeline,
     required this.isCurrentPage,
+    required this.agentId,
     required this.toolLifecycle,
   });
   final OxAppProviders providers;
   final OxInstalledOperitPackage installed;
   final OxOperitPromptPipeline pipeline;
   final bool Function() isCurrentPage;
+  final String? agentId;
   final bool toolLifecycle;
 
   @override
@@ -79,7 +83,11 @@ class _PromptSettingsState extends State<_PromptSettings> {
   }
 
   void _selectAvailableAgent() {
-    if (_agent == null || widget.providers.activeAgentById(_agent!) == null) {
+    final fixedAgent = widget.agentId;
+    if (fixedAgent != null) {
+      _agent = widget.providers.activeAgentById(fixedAgent)?.id;
+    } else if (_agent == null ||
+        widget.providers.activeAgentById(_agent!) == null) {
       _agent = widget.providers.agents.firstOrNull?.id;
     }
   }
@@ -156,6 +164,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
       _saveError = null;
       try {
         if (!widget.isCurrentPage() ||
+            ModalRoute.isCurrentOf(context) != true ||
             owner != _agent ||
             widget.providers.activeAgentById(owner) == null) {
           throw const FormatException('Agent 或页面已更改，请重新打开工具包。');
@@ -236,19 +245,29 @@ class _PromptSettingsState extends State<_PromptSettings> {
         ),
         SizedBox(height: t.spacing.md),
         if (agents.isEmpty || owner == null)
-          Text('请先添加 Agent。', style: t.typography.bodyMuted)
+          Text(
+            widget.agentId == null ? '请先添加 Agent。' : '当前会话的 Agent 已不可用。',
+            style: t.typography.bodyMuted,
+          )
         else ...[
-          OxChoiceChipGroup<String>(
-            items: [
-              for (final a in agents) OxSegmentItem(value: a.id, label: a.name),
-            ],
-            selectedValue: owner,
-            onChanged: (id) => setState(() {
-              _agent = id;
-              _saveError = null;
-              _readGrants();
-            }),
-          ),
+          if (widget.agentId == null)
+            OxChoiceChipGroup<String>(
+              items: [
+                for (final a in agents)
+                  OxSegmentItem(value: a.id, label: a.name),
+              ],
+              selectedValue: owner,
+              onChanged: (id) => setState(() {
+                _agent = id;
+                _saveError = null;
+                _readGrants();
+              }),
+            )
+          else
+            Text(
+              widget.providers.activeAgentById(owner)!.name,
+              style: t.typography.label,
+            ),
           SizedBox(height: t.spacing.sm),
           for (final hook in hooks) _hookRow(owner, hook),
         ],

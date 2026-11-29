@@ -2319,9 +2319,12 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
         children: [
           Semantics(
             liveRegion: true,
-            child: Text('电脑回复待续收', style: t.typography.bodyMuted),
+            child: Text(
+              message.terminalStopLabel ?? '电脑回复待续收',
+              style: t.typography.bodyMuted,
+            ),
           ),
-          if (!_runtime.multiSelect)
+          if (!_runtime.multiSelect && !message.waitingForTerminalStop)
             OxButton(
               label: '继续接收',
               icon: Icons.sync_rounded,
@@ -2367,6 +2370,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   String? _replyEndLabel(OxChatMessage message) {
     if (message.terminalWaitEnded) return '已结束本机等待';
+    if (message.terminalStopLabel case final label?) return label;
     if (_runtime.activeSession.usesDesktopSettings &&
         message.deliveryState == 'interrupted' &&
         message.harnessError.isNotEmpty) {

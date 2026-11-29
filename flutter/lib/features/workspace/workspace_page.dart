@@ -14,6 +14,8 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/widgets/ox_text_match_navigation.dart';
 import 'package:ox_chat/ox_chat.dart';
 
+import 'phone_display_captures_sheet.dart';
+
 enum _VersionView { current, previous, diff }
 
 class WorkspacePage extends StatefulWidget {
@@ -272,6 +274,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
     final store = widget.providers?.workspaceStore;
+    final captures = widget.providers?.phoneDisplayCaptures;
     final files = store?.files ?? const <OxWorkspaceFile>[];
     final file =
         _editBase ??
@@ -287,6 +290,19 @@ class _WorkspacePageState extends State<WorkspacePage> {
       title: '文件工作区',
       trailing: files.isNotEmpty && _canPick ? importing : null,
       children: [
+        if (captures != null) ...[
+          OxCard(
+            padding: EdgeInsets.zero,
+            child: OxListTile(
+              title: '副屏截图',
+              leading: const Icon(Icons.photo_library_outlined, size: 19),
+              showChevron: true,
+              showDivider: false,
+              onTap: () => showPhoneDisplayCaptures(context, captures),
+            ),
+          ),
+          SizedBox(height: t.spacing.md),
+        ],
         if (_focus != null) ...[
           if (file == null)
             Text('这个工作区文件已移除。', style: t.typography.bodyMuted)

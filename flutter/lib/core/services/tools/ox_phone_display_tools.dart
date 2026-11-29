@@ -5,12 +5,20 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../phone_display/ox_phone_display_capture_store.dart';
 import '../phone_display/ox_phone_display_service.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_tool_executor.dart';
 import 'ox_tool_registry.dart';
 
 typedef _PhoneDisplayView = ({String id, String scope, Uint8List image});
+typedef _DispatchPhoneStep = Future<Uint8List?> Function(int? id, bool observe);
+typedef _PhoneDisplayStep = ({
+  String label,
+  bool positioned,
+  bool keyboard,
+  _DispatchPhoneStep dispatch,
+});
 
 abstract final class OxPhoneDisplayTools {
   static int _nextOperation = 0;
@@ -30,10 +38,39 @@ abstract final class OxPhoneDisplayTools {
       'required': ['x', 'y'],
     },
   };
+  static const _maxSteps = 4;
+  static const _inputActions = [
+    'tap',
+    'long_press',
+    'swipe',
+    'pinch',
+    'back',
+    'type',
+    'press_key',
+  ];
+  static const _inputProperties = {
+    'x': _coordinate,
+    'y': _coordinate,
+    'to_x': _coordinate,
+    'to_y': _coordinate,
+    'from': _contacts,
+    'to': _contacts,
+    'text': {
+      'type': 'string',
+      'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
+      'minLength': 1,
+      'maxLength': OxPhoneDisplayService.maxTextLength,
+    },
+    'key': {
+      'type': 'string',
+      'description': 'press_key 所需的按键。enter 由目标应用处理，可用于换行或确认。',
+      'enum': ['left', 'right', 'up', 'down', 'backspace', 'enter'],
+    },
+  };
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已授权给当前对话的手机副屏。view 获取画面，tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。触点附近的画面变化时，先用 view 重新定位。点按、长按、滑动、缩放、返回和键盘动作可设置 observe_after 以回读画面。回执提示已派发但暂未取得新画面时，先用 view 查看当前状态，再决定下一步。经授权后，apps 列出可切换的副屏应用，switch_app 切换到仍在运行的任务。pinch 的 from 和 to 各包含两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已授权给当前对话的手机副屏。view 获取画面，已有 view_id 时可传入，画面相同则复用。tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。sequence 按顺序派发 2 到 4 项输入，触控步骤共用本组的 view_id。触点附近变化或副屏前台、控制权变化时，本组停在受影响的步骤。把返回的已派发步骤用于判断后续动作。单项输入和 sequence 可设置 observe_after 回读画面。apps 列出获准切换的副屏应用，switch_app 切换已打开的任务。pinch 的 from 和 to 各有两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -42,23 +79,24 @@ abstract final class OxPhoneDisplayTools {
       'properties': {
         'action': {
           'type': 'string',
-          'enum': [
-            'view',
-            'apps',
-            'switch_app',
-            'tap',
-            'long_press',
-            'swipe',
-            'pinch',
-            'back',
-            'type',
-            'press_key',
-          ],
+          'enum': ['view', 'apps', 'switch_app', 'sequence', ..._inputActions],
         },
-        'x': _coordinate,
-        'y': _coordinate,
-        'to_x': _coordinate,
-        'to_y': _coordinate,
+        ..._inputProperties,
+        'steps': {
+          'type': 'array',
+          'description': 'sequence 的输入步骤。数字坐标都来自本组 view_id 对应的画面。',
+          'minItems': 2,
+          'maxItems': _maxSteps,
+          'items': {
+            'type': 'object',
+            'properties': {
+              'action': {'type': 'string', 'enum': _inputActions},
+              ..._inputProperties,
+            },
+            'required': ['action'],
+            'additionalProperties': false,
+          },
+        },
         'view_id': {
           'type': 'string',
           'description': '根据副屏画面输入时，原样传入最近一张画面附带的标识。',
@@ -67,22 +105,9 @@ abstract final class OxPhoneDisplayTools {
           'type': 'boolean',
           'description': '动作派发后等待副屏的新画面。需要当前模型支持视觉。',
         },
-        'from': _contacts,
-        'to': _contacts,
         'app_id': {
           'type': 'string',
           'description': 'switch_app 使用 apps 返回的应用 ID。',
-        },
-        'text': {
-          'type': 'string',
-          'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
-          'minLength': 1,
-          'maxLength': OxPhoneDisplayService.maxTextLength,
-        },
-        'key': {
-          'type': 'string',
-          'description': 'press_key 所需的按键。enter 由目标应用处理，可用于换行或确认。',
-          'enum': ['left', 'right', 'up', 'down', 'backspace', 'enter'],
         },
       },
       'required': ['action'],
@@ -92,8 +117,14 @@ abstract final class OxPhoneDisplayTools {
   static void bind(
     OxToolExecutor executor, {
     OxPhoneDisplayService display = const OxPhoneDisplayService(),
+    OxPhoneDisplayCaptureStore? captureStore,
   }) {
-    executor.registerCancellableLocalHandler(spec.name, (args, context, cancellation, checkCurrent) async {
+    executor.registerCancellableLocalHandler(spec.name, (
+      args,
+      context,
+      cancellation,
+      checkCurrent,
+    ) async {
       if (context == null ||
           context.agentId.trim().isEmpty ||
           context.sessionId.trim().isEmpty) {
@@ -115,24 +146,6 @@ abstract final class OxPhoneDisplayTools {
       final epoch = session.controlEpoch;
       final scope = _viewScope(session, context);
       if (_latestView[executor]?.scope != scope) _latestView[executor] = null;
-      double coordinate(Object? value) {
-        if (value is! num || !value.isFinite || value < 0 || value > 1) {
-          throw const OxToolExecutionError('请给出 0 到 1 之间的画面坐标。');
-        }
-        return value.toDouble();
-      }
-
-      OxPhoneDisplayContacts contacts(Object? value) {
-        if (value case [
-          {'x': final x, 'y': final y},
-          {'x': final secondX, 'y': final secondY},
-        ]) {
-          final first = Offset(coordinate(x), coordinate(y));
-          final second = Offset(coordinate(secondX), coordinate(secondY));
-          if (first != second) return (first: first, second: second);
-        }
-        throw const OxToolExecutionError('请给出两个分开的触点坐标。');
-      }
 
       final action = args['action'];
       final observeAfter = args['observe_after'] == true;
@@ -143,21 +156,68 @@ abstract final class OxPhoneDisplayTools {
       }
       final reference = args['view_id'];
       final latest = _latestView[executor];
-      if (reference != null && reference != latest?.id) {
+      if (action != 'view' && reference != null && reference != latest?.id) {
         throw const OxToolExecutionError('副屏画面已变更。请先调用 view 重新定位。');
       }
       final viewFrame = reference == null ? null : latest?.image;
-      final operationId = cancellation == null ? null : ++_nextOperation;
-      if (operationId != null) {
-        cancellation?.onCancel = () => unawaited(display.cancelOperation(
+      Future<T> invoke<T>(Future<T> Function(int? id) send) async {
+        checkCurrent();
+        final id = cancellation == null ? null : ++_nextOperation;
+        if (id != null) {
+          cancellation?.onCancel = () => unawaited(
+            display.cancelOperation(
+              session.id,
+              conversation: context,
+              controlEpoch: epoch,
+              operationId: id,
+            ),
+          );
+        }
+        try {
+          final result = await send(id);
+          checkCurrent();
+          return result;
+        } finally {
+          cancellation?.onCancel = null;
+        }
+      }
+
+      Future<Uint8List?> capture() => invoke(
+        (id) => display.capture(
           session.id,
           conversation: context,
           controlEpoch: epoch,
-          operationId: operationId,
-        ));
+          foregroundEpoch: session.foregroundEpoch,
+          operationId: id,
+        ),
+      );
+
+      Future<OxLocalToolOutput> frameOutput(
+        Uint8List image,
+        String summary,
+      ) async {
+        if (captureStore != null) {
+          try {
+            await captureStore.save(image);
+          } on Exception {
+            summary = '$summary 工作区截图保存未完成。';
+          }
+        }
+        checkCurrent();
+        return _frameOutput(
+          executor,
+          display,
+          session,
+          context,
+          scope,
+          image,
+          summary,
+        );
       }
-      String operation;
-      Uint8List? observed;
+
+      _PhoneDisplayStep prepare(Map<String, dynamic> input) =>
+          _prepareStep(display, session, context, input, viewFrame);
+
       try {
         switch (action) {
           case 'apps':
@@ -188,12 +248,14 @@ abstract final class OxPhoneDisplayTools {
             if (app == null) {
               throw const OxToolExecutionError('请从 apps 的结果中选择副屏应用。');
             }
-            final selected = (await display.switchOpenedApp(
-              session.id,
-              controlEpoch: epoch,
-              conversation: context,
-              appId: app.id!,
-              operationId: operationId,
+            final selected = (await invoke(
+              (id) => display.switchOpenedApp(
+                session.id,
+                controlEpoch: epoch,
+                conversation: context,
+                appId: app.id!,
+                operationId: id,
+              ),
             )).session;
             if (selected == null ||
                 selected.id != session.id ||
@@ -208,155 +270,317 @@ abstract final class OxPhoneDisplayTools {
               image: null,
             );
           case 'view':
-            final image = await display.capture(
-              session.id,
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-            );
+            final image = await capture();
             if (image == null || image.isEmpty) {
               throw const OxToolExecutionError('副屏画面还未就绪。');
             }
             final summary =
                 '副屏 ${session.label} · ${session.width}×${session.height}';
-            return _frameOutput(executor, display, session, context, scope, image, summary);
-          case 'tap':
-            observed = await display.tap(
-              session.id,
-              x: coordinate(args['x']),
-              y: coordinate(args['y']),
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-              viewFrame: viewFrame,
-            );
-            operation = '点按';
-          case 'long_press':
-            observed = await display.longPress(
-              session.id,
-              x: coordinate(args['x']),
-              y: coordinate(args['y']),
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-              viewFrame: viewFrame,
-            );
-            operation = '长按';
-          case 'swipe':
-            observed = await display.swipe(
-              session.id,
-              x: coordinate(args['x']),
-              y: coordinate(args['y']),
-              toX: coordinate(args['to_x']),
-              toY: coordinate(args['to_y']),
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-              viewFrame: viewFrame,
-            );
-            operation = '滑动';
-          case 'pinch':
-            observed = await display.pinch(
-              session.id,
-              from: contacts(args['from']),
-              to: contacts(args['to']),
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-              viewFrame: viewFrame,
-            );
-            operation = '双指缩放';
-          case 'back':
-            observed = await display.pressBack(
-              session.id,
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-            );
-            operation = '返回';
-          case 'type':
-            if (!status.textInputAvailable) {
+            if (latest != null &&
+                reference == latest.id &&
+                listEquals(image, latest.image)) {
+              return (
+                text: '$summary，画面未变化。可继续使用请求中的 view_id。',
+                memorySources: null,
+                image: null,
+              );
+            }
+            return await frameOutput(image, summary);
+          case 'sequence':
+            final rawSteps = args['steps'];
+            if (rawSteps is! List ||
+                rawSteps.length < 2 ||
+                rawSteps.length > _maxSteps) {
+              throw const OxToolExecutionError('请提供 2 到 4 个连续操作步骤。');
+            }
+            final steps = <_PhoneDisplayStep>[];
+            for (final (index, input) in rawSteps.indexed) {
+              try {
+                if (input is! Map<String, dynamic>) {
+                  throw const OxToolExecutionError('请输入一个动作和对应参数。');
+                }
+                steps.add(prepare(input));
+              } on OxToolExecutionError catch (error) {
+                throw OxToolExecutionError(
+                  '第 ${index + 1} 步参数有误。${error.message}',
+                );
+              }
+            }
+            if (viewFrame == null && steps.any((step) => step.positioned)) {
+              throw const OxToolExecutionError('连续触控需要最近一张副屏画面的 view_id。');
+            }
+            if (!status.textInputAvailable &&
+                steps.any((step) => step.keyboard)) {
               throw const OxToolExecutionError('当前副屏暂不支持键盘输入。');
             }
-            final text = args['text'];
-            if (text is! String ||
-                text.isEmpty ||
-                text.length > OxPhoneDisplayService.maxTextLength) {
-              throw const OxToolExecutionError('请提供要输入的文字。长文可分段发送。');
+            String progress(int count) {
+              final labels = steps
+                  .take(count)
+                  .map((step) => step.label)
+                  .join(' → ');
+              return '副屏「${session.label}」已派发 $count/${steps.length} 步'
+                  '${labels.isEmpty ? '' : '（$labels）'}';
             }
-            observed = await display.typeText(
-              session.id,
-              text: text,
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
+
+            Uint8List? image;
+            for (final (index, step) in steps.indexed) {
+              final stopped =
+                  '${progress(index)}。停在第 ${index + 1} 步（${step.label}）';
+              try {
+                final current = index == 0 ? status : await display.status();
+                checkCurrent();
+                final live = current.session;
+                if (live == null || !live.isGrantedTo(context)) {
+                  throw const OxToolExecutionError('副屏控制权已变更。');
+                }
+                if (!live.hasForegroundApp ||
+                    live.changing ||
+                    _viewScope(live, context) != scope) {
+                  throw const OxToolExecutionError('副屏前台已变化。请调用 view 查看当前状态。');
+                }
+                if (reference != null &&
+                    _latestView[executor]?.id != reference) {
+                  throw const OxToolExecutionError('副屏画面已更新。请使用最近一张画面重新定位。');
+                }
+                if (step.keyboard && !current.textInputAvailable) {
+                  throw const OxToolExecutionError('当前副屏暂不支持键盘输入。');
+                }
+                image = await invoke(
+                  (id) => step.dispatch(
+                    id,
+                    observeAfter && index == steps.length - 1,
+                  ),
+                );
+              } on PlatformException catch (error) {
+                if (observeAfter && error.code == 'content_changed') {
+                  Uint8List? updated;
+                  try {
+                    updated = await capture();
+                  } on PlatformException {
+                    // 画面或控制权可能在停止操作后继续变化。
+                  }
+                  if (updated != null && updated.isNotEmpty) {
+                    final frame = await frameOutput(
+                      updated,
+                      '$stopped。触点附近的画面已变化，已取得当前画面。',
+                    );
+                    throw OxToolExecutionError(frame.text, image: frame.image);
+                  }
+                }
+                throw OxToolExecutionError(
+                  '$stopped。${error.message ?? '副屏未确认本步。'}',
+                );
+              } on OxToolExecutionError catch (error) {
+                throw OxToolExecutionError('$stopped。${error.message}');
+              }
+            }
+            final completed = progress(steps.length);
+            if (image != null && image.isNotEmpty) {
+              return await frameOutput(image, '$completed。已取得新画面。');
+            }
+            return (
+              text: observeAfter
+                  ? '$completed。暂未取得新画面。可调用 view 查看当前状态。'
+                  : '$completed。',
+              memorySources: null,
+              image: null,
             );
-            operation = '文字按键';
-          case 'press_key':
-            if (!status.textInputAvailable) {
-              throw const OxToolExecutionError('当前副屏暂不支持键盘输入。');
-            }
-            final key = OxPhoneDisplayKey.values
-                .where((key) => key.name == args['key'])
-                .firstOrNull;
-            if (key == null) {
-              throw const OxToolExecutionError('请选择方向键、退格或回车。');
-            }
-            observed = await display.pressKey(
-              session.id,
-              key: key,
-              conversation: context,
-              controlEpoch: epoch,
-              foregroundEpoch: session.foregroundEpoch,
-              operationId: operationId,
-              observeAfter: observeAfter,
-            );
-            operation = key.label;
           default:
-            throw const OxToolExecutionError('请选择工具所支持的副屏动作。');
+            final step = prepare(args);
+            if (step.keyboard && !status.textInputAvailable) {
+              throw const OxToolExecutionError('当前副屏暂不支持键盘输入。');
+            }
+            final image = await invoke((id) => step.dispatch(id, observeAfter));
+            if (observeAfter) {
+              final dispatched = '已向副屏「${session.label}」派发${step.label}';
+              if (image != null && image.isNotEmpty) {
+                return await frameOutput(image, '$dispatched，已取得新画面。');
+              }
+              return (
+                text: '$dispatched，暂未取得新画面。可调用 view 查看当前状态。',
+                memorySources: null,
+                image: null,
+              );
+            }
+            final text = step.keyboard
+                ? '已向副屏「${session.label}」发送${step.label}。'
+                : '已在副屏「${session.label}」${step.label}。';
+            return (text: text, memorySources: null, image: null);
         }
       } on PlatformException catch (error) {
         throw OxToolExecutionError(error.message ?? '副屏未收到此次操作。');
-      } finally {
-        cancellation?.onCancel = null;
       }
-      if (observeAfter) {
-        final dispatched = '已向副屏「${session.label}」派发$operation';
-        if (observed != null && observed.isNotEmpty) {
-          return _frameOutput(
-            executor,
-            display,
-            session,
-            context,
-            scope,
-            observed,
-            '$dispatched，已取得新画面。',
-          );
-        }
-        return (
-          text: '$dispatched，暂未取得新画面。可调用 view 查看当前状态。',
-          memorySources: null,
-          image: null,
-        );
-      }
-      final text = action == 'type' || action == 'press_key'
-          ? '已向副屏「${session.label}」发送$operation。'
-          : '已在副屏「${session.label}」$operation。';
-      return (text: text, memorySources: null, image: null);
     });
+  }
+
+  static _PhoneDisplayStep _prepareStep(
+    OxPhoneDisplayService display,
+    OxPhoneDisplaySession session,
+    OxPhoneDisplayConversation conversation,
+    Map<String, dynamic> args,
+    Uint8List? viewFrame,
+  ) {
+    double coordinate(Object? value) {
+      if (value is! num || !value.isFinite || value < 0 || value > 1) {
+        throw const OxToolExecutionError('请给出 0 到 1 之间的画面坐标。');
+      }
+      return value.toDouble();
+    }
+
+    OxPhoneDisplayContacts contacts(Object? value) {
+      if (value case [
+        {'x': final x, 'y': final y},
+        {'x': final secondX, 'y': final secondY},
+      ]) {
+        final first = Offset(coordinate(x), coordinate(y));
+        final second = Offset(coordinate(secondX), coordinate(secondY));
+        if (first != second) return (first: first, second: second);
+      }
+      throw const OxToolExecutionError('请给出两个分开的触点坐标。');
+    }
+
+    final id = session.id;
+    final epoch = session.controlEpoch;
+    final foreground = session.foregroundEpoch;
+    _PhoneDisplayStep step(
+      String label,
+      _DispatchPhoneStep dispatch, {
+      bool positioned = false,
+      bool keyboard = false,
+    }) => (
+      label: label,
+      positioned: positioned,
+      keyboard: keyboard,
+      dispatch: dispatch,
+    );
+
+    switch (args['action']) {
+      case 'tap':
+        final x = coordinate(args['x']), y = coordinate(args['y']);
+        return step(
+          '点按',
+          (operation, observe) => display.tap(
+            id,
+            x: x,
+            y: y,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+            viewFrame: viewFrame,
+          ),
+          positioned: true,
+        );
+      case 'long_press':
+        final x = coordinate(args['x']), y = coordinate(args['y']);
+        return step(
+          '长按',
+          (operation, observe) => display.longPress(
+            id,
+            x: x,
+            y: y,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+            viewFrame: viewFrame,
+          ),
+          positioned: true,
+        );
+      case 'swipe':
+        final x = coordinate(args['x']), y = coordinate(args['y']);
+        final toX = coordinate(args['to_x']), toY = coordinate(args['to_y']);
+        return step(
+          '滑动',
+          (operation, observe) => display.swipe(
+            id,
+            x: x,
+            y: y,
+            toX: toX,
+            toY: toY,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+            viewFrame: viewFrame,
+          ),
+          positioned: true,
+        );
+      case 'pinch':
+        final from = contacts(args['from']), to = contacts(args['to']);
+        return step(
+          '双指缩放',
+          (operation, observe) => display.pinch(
+            id,
+            from: from,
+            to: to,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+            viewFrame: viewFrame,
+          ),
+          positioned: true,
+        );
+      case 'back':
+        return step(
+          '返回',
+          (operation, observe) => display.pressBack(
+            id,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+          ),
+        );
+      case 'type':
+        final text = args['text'];
+        if (text is! String ||
+            text.isEmpty ||
+            text.length > OxPhoneDisplayService.maxTextLength) {
+          throw const OxToolExecutionError('请提供要输入的文字。长文可分段发送。');
+        }
+        return step(
+          '文字按键',
+          (operation, observe) => display.typeText(
+            id,
+            text: text,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+          ),
+          keyboard: true,
+        );
+      case 'press_key':
+        final key = OxPhoneDisplayKey.values
+            .where((key) => key.name == args['key'])
+            .firstOrNull;
+        if (key == null) {
+          throw const OxToolExecutionError('请选择方向键、退格或回车。');
+        }
+        return step(
+          key.label,
+          (operation, observe) => display.pressKey(
+            id,
+            key: key,
+            conversation: conversation,
+            controlEpoch: epoch,
+            foregroundEpoch: foreground,
+            operationId: operation,
+            observeAfter: observe,
+          ),
+          keyboard: true,
+        );
+      default:
+        throw const OxToolExecutionError('请选择工具所支持的副屏动作。');
+    }
   }
 
   static OxLocalToolOutput _frameOutput(
@@ -368,7 +592,9 @@ abstract final class OxPhoneDisplayTools {
     Uint8List image,
     String summary,
   ) {
-    final digest = sha256.convert(utf8.encode('$scope:${sha256.convert(image)}'));
+    final digest = sha256.convert(
+      utf8.encode('$scope:${sha256.convert(image)}'),
+    );
     final id = base64UrlEncode(digest.bytes.sublist(0, 15));
     final view = (id: id, scope: scope, image: image);
     _latestView[executor] = view;
@@ -381,7 +607,8 @@ abstract final class OxPhoneDisplayTools {
         traceSummary: summary,
         stillAuthorized: () async {
           final live = (await display.status()).session;
-          final allowed = live != null &&
+          final allowed =
+              live != null &&
               live.isGrantedTo(context) &&
               live.hasForegroundApp &&
               !live.changing &&
@@ -395,15 +622,17 @@ abstract final class OxPhoneDisplayTools {
     );
   }
 
-  static String _viewScope(OxPhoneDisplaySession session, OxToolContext context) =>
-    jsonEncode([
-      context.agentId,
-      context.sessionId,
-      session.id,
-      session.displayId,
-      session.controlEpoch,
-      session.foregroundEpoch,
-      session.width,
-      session.height,
-    ]);
+  static String _viewScope(
+    OxPhoneDisplaySession session,
+    OxToolContext context,
+  ) => jsonEncode([
+    context.agentId,
+    context.sessionId,
+    session.id,
+    session.displayId,
+    session.controlEpoch,
+    session.foregroundEpoch,
+    session.width,
+    session.height,
+  ]);
 }

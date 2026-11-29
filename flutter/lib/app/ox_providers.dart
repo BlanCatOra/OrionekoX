@@ -47,6 +47,7 @@ import 'package:orionekox/core/services/life/ox_life_store.dart';
 import 'package:orionekox/core/services/memory/ox_core_memory.dart';
 import 'package:orionekox/core/services/memory/ox_dreaming_scheduler.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
+import 'package:orionekox/core/services/phone_display/ox_phone_display_capture_store.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/chat_features/ox_search_text.dart';
 import 'package:orionekox/core/services/memory/ox_local_lsa.dart';
@@ -1310,7 +1311,7 @@ class OxAppProviders extends ChangeNotifier {
           inputSchema: spec.inputSchema,
         ));
       }
-      OxPhoneDisplayTools.bind(toolExecutor);
+      OxPhoneDisplayTools.bind(toolExecutor, captureStore: phoneDisplayCaptures);
     }
     _builtinToolsEnabled = true;
   }
@@ -1462,6 +1463,10 @@ class OxAppProviders extends ChangeNotifier {
 
   /// 工作区存储：文件对象、来源状态与选中摘录。
   final OxWorkspaceStore workspaceStore = OxWorkspaceStore();
+  late final OxPhoneDisplayCaptureStore? phoneDisplayCaptures =
+      persistence == null || !OxPhoneDisplayTools.isAndroid
+      ? null
+      : OxPhoneDisplayCaptureStore.fromStatePath(persistence!.filePath);
 
   Future<OxWorkspaceFile> saveWorkspaceFile(
     OxWorkspaceFile file, {

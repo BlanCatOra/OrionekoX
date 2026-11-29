@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 
 Future<void> showOperitInputMenu(
   BuildContext context,
@@ -61,13 +63,13 @@ Future<void> showOperitInputMenu(
           : package.package.name,
       child: plan
           ? _PlanPanel(
-              read: () => grants.planSession(
-                session,
-                grants.forInstallation(owner, package),
-              ),
+              chat: chat,
+              providers: providers,
+              package: package,
+              grants: grants,
+              session: session,
+              owner: owner,
               isCurrent: () => valid,
-              usesApi: () => !chat.activeAgentUsesHarness,
-              changes: Listenable.merge([chat, providers]),
             )
           : _MenuPanel(
               runner: runner,
@@ -86,14 +88,20 @@ Future<void> showOperitInputMenu(
 
 class _PlanPanel extends StatefulWidget {
   const _PlanPanel({
-    required this.read,
+    required this.chat,
+    required this.providers,
+    required this.package,
+    required this.grants,
+    required this.session,
+    required this.owner,
     required this.isCurrent,
-    required this.usesApi,
-    required this.changes,
   });
-  final OxOperitPlanSession? Function() read;
-  final bool Function() isCurrent, usesApi;
-  final Listenable changes;
+  final OxChatRuntimeController chat;
+  final OxAppProviders providers;
+  final OxInstalledOperitPackage package;
+  final OxOperitPromptGrants grants;
+  final String session, owner;
+  final bool Function() isCurrent;
 
   @override
   State<_PlanPanel> createState() => _PlanPanelState();
@@ -101,59 +109,96 @@ class _PlanPanel extends StatefulWidget {
 
 class _PlanPanelState extends State<_PlanPanel> {
   OxOperitPlanSession? _session;
-  String? _error;
-  late (bool, bool) _availability;
+  String? _readError, _saveError;
+  late final _changes = Listenable.merge([widget.chat, widget.providers]);
+  late (bool, bool, int) _availability;
+
+  bool get _usesApi => !widget.chat.activeAgentUsesHarness;
+  (bool, bool, int) get _currentAvailability =>
+      (widget.isCurrent(), _usesApi, widget.providers.operitPackagesRevision);
 
   @override
   void initState() {
     super.initState();
-    _availability = (widget.isCurrent(), widget.usesApi());
-    widget.changes.addListener(_ownerChanged);
+    _availability = _currentAvailability;
+    _changes.addListener(_availabilityChanged);
+    widget.grants.addListener(_reload);
     _read();
   }
 
   @override
   void dispose() {
-    widget.changes.removeListener(_ownerChanged);
+    _changes.removeListener(_availabilityChanged);
+    widget.grants.removeListener(_reload);
     super.dispose();
   }
 
-  void _ownerChanged() {
-    final availability = (widget.isCurrent(), widget.usesApi());
-    if (mounted && availability != _availability) {
-      setState(() {
-        _availability = availability;
-        _read();
-      });
-    }
+  void _availabilityChanged() {
+    final availability = _currentAvailability;
+    if (availability == _availability) return;
+    _availability = availability;
+    _reload();
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    setState(() {
+      _saveError = null;
+      _read();
+    });
   }
 
   void _read() {
     _session = null;
+    _readError = null;
+    if (!widget.isCurrent() || !_usesApi) return;
     try {
-      if (widget.isCurrent() && widget.usesApi()) _session = widget.read();
+      final installed = widget.providers.operitChatTools!.store
+          .currentInstallation(widget.package);
+      _session = widget.grants.planSession(
+        widget.session,
+        widget.grants.forInstallation(widget.owner, installed),
+      );
+    } on FormatException catch (error) {
+      _readError = error.message;
     } on Exception {
-      _error = '无法读取计划提示设置。';
+      _readError = '无法读取计划提示设置。';
     }
   }
 
   void _save(bool enabled) {
+    final session = _session;
+    if (session == null || !_canInteract) return;
+    final String error;
+    try {
+      session.setEnabled(enabled);
+      return;
+    } on FormatException catch (e) {
+      error = e.message;
+    } on Exception {
+      error = '计划提示设置未能保存。';
+    }
     setState(() {
-      _error = null;
-      try {
-        if (!widget.isCurrent() ||
-            !widget.usesApi() ||
-            ModalRoute.of(context)?.isCurrent != true) {
-          throw const FormatException('当前会话或菜单已关闭');
-        }
-        _session?.setEnabled(enabled);
-      } on FormatException catch (error) {
-        _error = error.message;
-      } on Exception {
-        _error = '计划提示设置未能保存。';
-      }
+      _saveError = error;
       _read();
     });
+  }
+
+  bool get _canInteract =>
+      mounted &&
+      widget.isCurrent() &&
+      _usesApi &&
+      ModalRoute.isCurrentOf(context) == true;
+
+  Future<void> _manageAuthorization() async {
+    if (!_canInteract || _readError != null) return;
+    await showOperitPromptSettings(
+      context,
+      widget.providers,
+      widget.package,
+      agentId: widget.owner,
+      isCurrentPage: () => mounted && widget.isCurrent() && _usesApi,
+    );
   }
 
   @override
@@ -162,15 +207,21 @@ class _PlanPanelState extends State<_PlanPanel> {
     final session = _session;
     final availability = !widget.isCurrent()
         ? '当前会话已更改。'
-        : !widget.usesApi()
+        : !_usesApi
         ? '计划提示适用于 API 对话。'
-        : '请在工具包的「对话预处理」中，为当前 Agent 开启「系统提示词组合」和「工具提示词组合」。';
+        : '为当前 Agent 授权「系统提示词组合」和「工具提示词组合」后，可在本会话开启计划提示。';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (session == null)
-          Text(availability, style: t.typography.bodyMuted)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _readError ?? availability,
+              style: t.typography.bodyMuted,
+            ),
+          )
         else
           OxListTile(
             title: '本会话使用计划提示',
@@ -181,11 +232,19 @@ class _PlanPanelState extends State<_PlanPanel> {
               onChanged: _save,
             ),
           ),
-        if (_error case final message?)
+        if (_saveError case final message?)
           Semantics(
             liveRegion: true,
             child: Text(message, style: t.typography.bodyMuted),
           ),
+        if (widget.isCurrent() && _usesApi && _readError == null) ...[
+          SizedBox(height: t.spacing.sm),
+          OxButton(
+            label: '管理对话预处理授权',
+            tone: OxButtonTone.secondary,
+            onPressed: _manageAuthorization,
+          ),
+        ],
       ],
     );
   }

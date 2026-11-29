@@ -501,7 +501,7 @@ void main() {
     late List<({String requestId, Map<String, dynamic> body})> backupSubmissions;
     late Completer<void> received, approved, closePrimaryStream;
     Future<void> Function()? beforeBackupSession;
-    late bool revoked, sameHost, sameProject, sameNative, hideBackupHeaders;
+    late bool revoked, sameHost, sameProject, sameNative, hideBackupHeaders, backupDisconnected;
     late int? backupTurnStatus;
     late int backupStopStatus;
 
@@ -553,7 +553,7 @@ void main() {
         if (!approved.isCompleted) approved.complete();
         await alternate.close(force: true);
       });
-      revoked = hideBackupHeaders = false;
+      revoked = hideBackupHeaders = backupDisconnected = false;
       sameHost = sameProject = sameNative = true;
       backupTurnStatus = null;
       backupStopStatus = HttpStatus.ok;
@@ -563,6 +563,11 @@ void main() {
         expect(req.uri.path, startsWith('$alternatePrefix/'));
         final path = req.uri.path.substring(alternatePrefix.length);
         alternateCalls.add('${req.method} ${req.uri.replace(path: path)}');
+        if (backupDisconnected) {
+          final socket = await response.detachSocket(writeHeaders: false);
+          socket.destroy();
+          return;
+        }
         final auth = req.headers.value(HttpHeaders.authorizationHeader);
         if (path == '/v1/pairing/redeem') {
           expect(req.method, 'POST');
@@ -1003,6 +1008,7 @@ void main() {
         expect(reply.deliveryState, 'interrupted');
         expect(reply.text, headers ? partialText : '');
         expect(chat.currentDraft, draft);
+        await waitFor('电脑确认收到停止请求', () => reply.terminalStopLabel == '电脑已收到停止请求');
         expect(chat.hasSavedHarnessTurn, isFalse);
         expect(persistence.loadSync()['chatHarnessReplay'], isNull);
       }, skip: !opensslAvailable());
@@ -1043,7 +1049,128 @@ void main() {
       expect(submissions, isEmpty);
       expect(reply.deliveryState, 'interrupted');
       expect(reply.text, partialText);
+      await waitFor('电脑确认收到停止请求', () => reply.terminalStopLabel == '电脑已收到停止请求');
       expect(chat.hasSavedHarnessTurn, isFalse);
+    }, skip: !opensslAvailable());
+
+    test('两条连接中断时停止保留原提交，恢复后续收', () async {
+      await pair();
+      final reply = await submit(headers: false);
+      backupDisconnected = true;
+      await server.close(force: true);
+      await waitFor('已进入原提交的重连阶段', () => chat.isHarnessReconnecting);
+
+      chat.stopStream();
+
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.waitingForTerminalStop, isTrue);
+      expect(chat.parkedTerminalReplyFor(reply), isNotNull);
+      await waitFor('本机停收且没有电脑回执', () => !reply.waitingForTerminalStop);
+      expect(reply.terminalStopLabel, '本机已停止接收，电脑未确认停止');
+      final original = providers.resolveHarnessConfig(agent);
+      expect((await providers.harnessService.sessions.read(owner, original))
+          .pending?['replayRequest'], requestId);
+      expect(chat.currentDraft, draft);
+      expect(await chat.sendMessageWithActiveConfig('Another question'), isFalse);
+
+      await persistence.flush(throwOnError: true);
+      chat.dispose();
+      providers.dispose();
+      await open();
+      final restored = chat.messages.last;
+      expect(restored.id, reply.id);
+      expect(restored.terminalStopLabel, reply.terminalStopLabel);
+      backupDisconnected = false;
+      approved.complete();
+      await chat.resumeParkedTerminalReply(chat.parkedTerminalReplyFor(restored)!,
+        chat.terminalReconnectTarget(owner)!, call: OxHarnessCall());
+      await waitFor('原提交对应的回复已完成', () => chat.messages.last.deliveryState == 'sent');
+      expect(alternateCalls, contains('GET $sessionPath/turn-requests/$requestId?after=0'));
+      expect(alternateCalls.where((request) => request.startsWith('DELETE ')), isEmpty);
+      expect(submissions, [question]);
+      expect(backupSubmissions, isEmpty);
+      expect(chat.messages.last.id, reply.id);
+      expect(chat.messages.last.turnId, reply.turnId);
+      expect(chat.messages.last.text, fullText);
+      expect(chat.currentDraft, draft);
+    }, skip: !opensslAvailable());
+
+    testWidgets('电脑拒绝停止后仍可续收原轮次与草稿', (tester) async {
+      final routes = <String>[];
+      late Completer<void> stopResponse;
+      final reply = (await tester.runAsync(() async {
+        stopResponse = Completer<void>();
+        addTearDown(() {
+          if (!stopResponse.isCompleted) stopResponse.complete();
+        });
+        await pair();
+        final reply = await submit(headers: true);
+        final post = sourceRequest!;
+        sourceRequest = (req) async {
+          if (req.uri.path != replayPath) return post(req);
+          routes.add('${req.method} ${req.uri}');
+          if (req.method == 'DELETE') {
+            await stopResponse.future;
+            req.response.statusCode = HttpStatus.forbidden;
+            req.response.write(jsonEncode({'ok': false}));
+          } else {
+            expect(req.method, 'GET');
+            await streamTurn(req.response, int.parse(req.uri.queryParameters['after']!));
+          }
+          await req.response.close();
+          return true;
+        };
+        return reply;
+      }))!;
+      await tester.pumpWidget(OxMotionScope(
+        config: const OxMotionConfig(reduceMotion: true),
+        child: OxThemeScope(
+          tokens: OxThemes.paperInk,
+          child: MaterialApp(home: ChatWorkbenchPage(providers: providers, runtime: chat)),
+        ),
+      ));
+      await tester.pump();
+
+      await tester.runAsync(() => tester.tap(find.bySemanticsLabel('停止生成')));
+      await tester.pumpAndSettle();
+      expect(find.text('本机已停止接收，正在确认电脑是否收到停止请求'), findsOneWidget);
+      expect(find.text('已停止生成'), findsNothing);
+      expect(find.text('继续接收'), findsNothing);
+      await tester.runAsync(() async {
+        await waitFor('电脑收到原轮次的停止请求', () => routes.contains('DELETE $replayPath'));
+        stopResponse.complete();
+        await waitFor('原轮次的停止请求未获确认', () => !reply.waitingForTerminalStop);
+      });
+      expect(tester.takeException(), isNull);
+      expect(reply.terminalStopLabel, '本机已停止接收，电脑未确认停止',
+        reason: '主连接请求 $routes，备用连接请求 $alternateCalls');
+      await tester.pumpAndSettle();
+      expect(find.text('本机已停止接收，电脑未确认停止'), findsOneWidget);
+      expect(find.text('已停止生成'), findsNothing);
+
+      expect(chat.parkedTerminalReplyFor(reply), isNotNull);
+      expect(alternateCalls, isEmpty);
+      expect(reply.text, partialText);
+      final resume = find.text('继续接收');
+      await tester.ensureVisible(resume);
+      await tester.tap(resume);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        approved.complete();
+        await tester.tap(find.text('核验并继续'));
+        await waitFor('原轮次的回复已完成', () => chat.messages.last.deliveryState == 'sent');
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('继续接收'), findsNothing);
+      expect(routes, ['DELETE $replayPath', 'GET $replayPath?after=0']);
+      expect(submissions, [question]);
+      expect(backupSubmissions, isEmpty);
+      expect(chat.messages.last.id, reply.id);
+      expect(chat.messages.last.turnId, reply.turnId);
+      expect(chat.messages.last.text, fullText);
+      expect(chat.messages.last.toolChain, hasLength(1));
+      expect(chat.currentDraft, draft);
+      expect(tester.takeException(), isNull);
     }, skip: !opensslAvailable());
 
     test('地址签名或项目错配时保留原备用设置', () async {
@@ -1629,6 +1756,8 @@ void main() {
                   'text': 'Existing part. Finished.',
                 });
               }
+            } else if (request.method == 'DELETE') {
+              response.write(jsonEncode({'ok': true}));
             }
           } else {
             response.statusCode = HttpStatus.notFound;
@@ -1676,6 +1805,7 @@ void main() {
         if (stopAfterRebind) {
           chat.stopStream();
           await waitFor('新地址收到停止请求', () => routes.contains('DELETE /v1/sessions/$bridge/turns/$turn'));
+          await waitFor('电脑确认收到停止请求', () => chat.messages.last.terminalStopLabel == '电脑已收到停止请求');
         }
         destinationEnded.complete();
         final finalState = stopAfterRebind ? 'interrupted' : 'sent';

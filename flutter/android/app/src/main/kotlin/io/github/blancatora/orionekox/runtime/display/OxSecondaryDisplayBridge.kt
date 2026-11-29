@@ -695,7 +695,9 @@ internal class OxSecondaryDisplayBridge(
                     if ((!userPreview || requestedForeground != null) && before.epoch != foregroundEpoch) {
                         throw secondaryDisplayForegroundChanged()
                     }
-                    val jpeg = session.capture(before.epoch, waitForInputFrame = actor != null, checkCurrent = ::verify)
+                    val jpeg = session.capture(
+                        before.epoch, waitForInputFrame = actor != null, allowUnchanged = true, checkCurrent = ::verify,
+                    )
                     if (!userPreview && refreshForeground(session).epoch != before.epoch) {
                         throw secondaryDisplayForegroundChanged()
                     }
@@ -786,7 +788,9 @@ internal class OxSecondaryDisplayBridge(
     ) {
         val foreground = refreshForeground(session)
         if (!foreground.hasApp || foreground.epoch != foregroundEpoch) throw secondaryDisplayForegroundChanged()
-        val frame = session.capture(foregroundEpoch, waitForInputFrame = true, checkCurrent = verify)
+        val frame = session.capture(
+            foregroundEpoch, waitForInputFrame = true, allowUnchanged = true, checkCurrent = verify,
+        )
             ?: OxSecondaryDisplayError.fail(OxSecondaryDisplayError.NOT_READY, "副屏画面还未就绪。请调用 view 重新定位。")
         if (!secondaryDisplayViewMatches(reference, frame, targets)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.CONTENT_CHANGED, "触点附近的画面已变化。请调用 view 重新定位。")
@@ -1113,7 +1117,11 @@ internal class OxSecondaryDisplayBridge(
         }
 
         fun capture(
-            epoch: Long, waitForInputFrame: Boolean, afterDispatch: Long? = null, checkCurrent: () -> Unit,
+            epoch: Long,
+            waitForInputFrame: Boolean,
+            afterDispatch: Long? = null,
+            allowUnchanged: Boolean = false,
+            checkCurrent: () -> Unit,
         ): ByteArray? {
             if (jpegEpoch != epoch) {
                 jpeg = null
@@ -1130,17 +1138,19 @@ internal class OxSecondaryDisplayBridge(
                 SystemClock.sleep(settle)
             }
             val deadline = settleUntil + 250
-            do {
+            while (true) {
                 checkCurrent()
                 if (readFrame(pending, requireTimestamp = afterDispatch != null)) {
                     inputTime = 0
                     return jpeg
                 }
                 if (!waitForInputFrame) return jpeg
-                SystemClock.sleep(16)
-            } while (SystemClock.uptimeMillis() < deadline)
+                val remaining = deadline - SystemClock.uptimeMillis()
+                if (remaining <= 0) break
+                SystemClock.sleep(minOf(16L, remaining))
+            }
             if (afterDispatch == null) inputTime = 0
-            return null
+            return if (allowUnchanged) jpeg else null
         }
 
         private fun readFrame(notBefore: Long, requireTimestamp: Boolean = false): Boolean {

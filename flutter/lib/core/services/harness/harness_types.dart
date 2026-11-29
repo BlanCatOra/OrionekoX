@@ -948,7 +948,7 @@ class OxHarnessTurnCallbacks {
 
 /// 单轮请求的取消句柄。
 ///
-/// 取消只终止本地连接；远端工具副作用可能已经发生，调用方需要提示用户核对。
+/// 取消会立即断开本机连接，已提交的轮次另外向 Host 发送停止请求。
 ///
 /// 一个轮次会经历多个阶段（建会话、读会话、附件回执、上传、轮次流），每个
 /// 阶段各自登记自己的取消资源。登记返回令牌，释放时按令牌精确匹配：前一
@@ -972,6 +972,7 @@ class OxHarnessCall {
   void Function()? _onCancel;
 
   Object? _hookToken;
+  Future<OxHarnessStopResult>? _stopReceipt;
 
   bool get isCancelled => _cancelled;
 
@@ -986,6 +987,10 @@ class OxHarnessCall {
 
   void throwIfCancelled() {
     if (_cancelled) throw OxHarnessCancelledException();
+  }
+
+  void trackStopReceipt(Future<OxHarnessStopResult> receipt) {
+    _stopReceipt = receipt;
   }
 
   /// 登记当前阶段的取消资源，返回用于精确释放的令牌。
@@ -1010,11 +1015,14 @@ class OxHarnessCall {
   }
 }
 
+enum OxHarnessStopResult { notSubmitted, accepted, unconfirmed }
+
 /// 一轮请求的句柄。
 class OxHarnessTurnHandle {
-  OxHarnessTurnHandle(this._call, this.done);
+  OxHarnessTurnHandle(this._call, this.done, {this._resuming = false});
 
   final OxHarnessCall _call;
+  final bool _resuming;
 
   /// 本轮结束（完成、失败或取消）时完成，不携带错误。
   final Future<void> done;
@@ -1024,6 +1032,14 @@ class OxHarnessTurnHandle {
   void detach() => _call.detach();
 
   void cancel() => _call.cancel();
+
+  /// 停止本机接收，并等候 Host 是否收到停止请求的回执。
+  Future<OxHarnessStopResult> stopWithReceipt() async {
+    cancel();
+    await done;
+    return await _call._stopReceipt ??
+        (_resuming ? OxHarnessStopResult.unconfirmed : OxHarnessStopResult.notSubmitted);
+  }
 }
 
 /// 截断长文本用于提示，保留尾部省略号。

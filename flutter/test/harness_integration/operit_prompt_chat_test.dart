@@ -33,7 +33,7 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/widgets/first_request_profile.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_ask_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
-import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
+import 'package:orionekox/features/tools/chat_plugin_menu.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar, OxPlanQuestionnaire;
 
@@ -987,21 +987,37 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      void openPlanMenu() => unawaited(
+        showChatPluginMenu(pageContext, f.chat, [f.installed], (_, _, _) => null),
+      );
+      final manage = find.text('管理对话预处理授权');
+      final planSwitch = find.byWidgetPredicate(
+        (widget) =>
+            widget is OxSwitch &&
+            widget.semanticLabel == '本会话使用计划提示',
+      );
+      openPlanMenu();
+      await tester.pumpAndSettle();
+      expect(readPlan(), isNull);
+      expect(planSwitch, findsNothing);
+      expect(find.textContaining('系统提示词组合'), findsOneWidget);
+      expect(manage, findsOneWidget);
+
       await tester.runAsync(() async {
-        unawaited(showOperitPromptSettings(
-          pageContext, f.app, f.installed, isCurrentPage: () => true,
-        ));
+        await tap(manage);
         final hook = find.text(OxOperitPlanSession.composeHook.id);
         await waitFor(() => hook.evaluate().isNotEmpty, '读取回调授权面板');
       });
-      for (final hook in [
-        OxOperitPlanSession.composeHook,
-        OxOperitPlanSession.catalogHook,
-      ]) {
-        await tap(find.text(hook.id));
-      }
+      expect(find.text('目录员 a'), findsOneWidget);
+      expect(find.text('目录员 b'), findsNothing);
+      await tap(find.text(OxOperitPlanSession.composeHook.id));
+      expect(readPlan(), isNull);
+      await tap(find.text(OxOperitPlanSession.catalogHook.id));
       expect(readPlan()!.enabled, isFalse);
-      await tap(find.bySemanticsLabel('关闭面板'));
+      final closeSheet = find.bySemanticsLabel('关闭面板').last;
+      await tap(closeSheet);
+      expect(tester.widget<OxSwitch>(planSwitch).value, isFalse);
+      await tap(closeSheet);
 
       const plan = '## 整理笔记\n\n1. 核对记录\n   - 统计条目';
       const response = '已梳理要点。\n<plantodo>\n$plan\n</plantodo>';
@@ -1019,11 +1035,9 @@ void main() {
       expect(find.byType(OxPlanBlock), findsOneWidget);
       expect(start, findsNothing);
 
-      unawaited(showOperitInputMenu(pageContext, f.chat, [f.installed]));
+      openPlanMenu();
       await tester.pumpAndSettle();
-      await tap(find.byWidgetPredicate(
-        (widget) => widget is OxSwitch && widget.semanticLabel == '本会话使用计划提示',
-      ));
+      await tap(planSwitch);
       await tap(find.bySemanticsLabel('关闭面板'));
       expect(readPlan()!.enabled, isTrue);
       expect(start, findsNothing);
@@ -1138,6 +1152,22 @@ void main() {
       expect(f.chat.pendingAttachments, [attachment]);
       expect(f.chat.currentQuote?.excerpt, quote.excerpt);
       expect(f.app.workspaceStore.files, isEmpty);
+
+      openPlanMenu();
+      await tester.pumpAndSettle();
+      await tap(planSwitch);
+      expect(tester.widget<OxSwitch>(planSwitch).value, isTrue);
+      grantCatalog(false);
+      await tester.pumpAndSettle();
+      expect(readPlan(), isNull);
+      expect(planSwitch, findsNothing);
+      expect(manage, findsOneWidget);
+      await tap(closeSheet);
+      f.chat.clearPendingAttachments();
+      expect(f.chat.dismissQuote(), isNull);
+      await send('授权撤回后继续查看');
+      expect(system(f.bodies.last), isNot(contains('当前处于计划模式。')));
+      expect(tools(f.bodies.last), containsAll(['workspace_write', 'shell_exec']));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -1317,7 +1317,7 @@ class OxHarnessTransport {
           client.close(force: true);
           final stopId = replayId ?? (submissionStarted ? requestId : null);
           if (call.shouldStopRemote && stopId != null) {
-            unawaited(
+            call.trackStopReceipt(
               _stopRemoteTurn(
                 config,
                 bridge,
@@ -1456,7 +1456,7 @@ class OxHarnessTransport {
         routing?.pause();
         client.close(force: true);
         if ((verified || routing?.lastActive != null) && call.shouldStopRemote) {
-          unawaited(
+          call.trackStopReceipt(
             _stopRemoteTurn(
               config,
               replay.bridge,
@@ -1470,7 +1470,7 @@ class OxHarnessTransport {
       }
     }
 
-    return OxHarnessTurnHandle(call, read());
+    return OxHarnessTurnHandle(call, read(), resuming: true);
   }
 
   Future<void> _consumeTurn(
@@ -1915,7 +1915,7 @@ class OxHarnessTransport {
     }
   }
 
-  Future<void> _stopRemoteTurn(
+  Future<OxHarnessStopResult> _stopRemoteTurn(
     OxHarnessConnectionConfig config,
     String bridge,
     String replayId,
@@ -1926,10 +1926,10 @@ class OxHarnessTransport {
     final path =
         '/v1/sessions/$bridge/${byRequest ? 'turn-requests' : 'turns'}/$replayId';
     const timeout = _reconnectTimeout;
-    Future<bool> stopRouteUnavailable(OxHarnessConnectionConfig route) async {
+    Future<_StopRouteResult> stopRoute(OxHarnessConnectionConfig route) async {
       final client = HttpClient()
         ..connectionTimeout = connectTimeout < timeout ? connectTimeout : timeout;
-      try {
+      Future<_StopRouteResult> requestStop() async {
         await routing?.checkSavedRoute(route);
         final response = await _open(
           client,
@@ -1941,27 +1941,48 @@ class OxHarnessTransport {
           onConnection: (current) => _checkReplayConnection(
             identical(route, config) ? binding : route.memoryBinding, current,
           ),
-        ).timeout(timeout);
-        return _retryableTurnStatus(response.statusCode);
+        );
+        if (_retryableTurnStatus(response.statusCode)) {
+          return _StopRouteResult.unavailable;
+        }
+        if (response.statusCode != HttpStatus.ok) return _StopRouteResult.rejected;
+        final body = await _readAll(
+          response, timeout, maxBytes: 4096, strict: true,
+        );
+        return switch (jsonDecode(body)) {
+          {'ok': true} => _StopRouteResult.accepted,
+          _ => _StopRouteResult.rejected,
+        };
+      }
+
+      try {
+        return await requestStop().timeout(timeout);
       } catch (error) {
-        return _temporaryRouteFailure(error);
+        return _temporaryRouteFailure(error)
+            ? _StopRouteResult.unavailable
+            : _StopRouteResult.rejected;
       } finally {
         client.close(force: true);
       }
     }
 
     final route = routing?.lastActive ?? config;
-    if (!await stopRouteUnavailable(route) || routing == null) return;
-    try {
-      final alternate = await routing.verifyRoute(
-        OxHarnessCall(),
-        timeout,
-        backup: identical(route, config),
-      );
-      await stopRouteUnavailable(alternate);
-    } catch (_) {
-      // 失联的轮次按 Host 的续接窗口收尾。
+    var result = await stopRoute(route);
+    if (result == _StopRouteResult.unavailable && routing != null) {
+      try {
+        final alternate = await routing.verifyRoute(
+          OxHarnessCall(),
+          timeout,
+          backup: identical(route, config),
+        );
+        result = await stopRoute(alternate);
+      } catch (_) {
+        return OxHarnessStopResult.unconfirmed;
+      }
     }
+    return result == _StopRouteResult.accepted
+        ? OxHarnessStopResult.accepted
+        : OxHarnessStopResult.unconfirmed;
   }
 
   /// 查询上下文。
@@ -2581,6 +2602,8 @@ class _HarnessReplayDisconnected extends OxHarnessException {
 class _HarnessReplayRouteUnavailable extends _HarnessReplayDisconnected {
   const _HarnessReplayRouteUnavailable(super.message);
 }
+
+enum _StopRouteResult { accepted, rejected, unavailable }
 
 /// 单轮发送与续收的连接选择。本机游标和提交编号归属原连接。
 class _TerminalReplayRouting {
