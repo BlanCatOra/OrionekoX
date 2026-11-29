@@ -40,7 +40,7 @@ internal class OxSecondaryDisplayBridge(
     private val notice = OxSecondaryDisplayNotice(context)
     private val clientLifetime = Binder()
     private val args = Shizuku.UserServiceArgs(ComponentName(context, OxSecondaryDisplayUserService::class.java))
-        .processNameSuffix("secondary_display").daemon(false).version(12)
+        .processNameSuffix("secondary_display").daemon(false).version(13)
     private var connection: Connection? = null
     private var connectionIssue: String? = null
     private var backendUnsupported = false
@@ -687,6 +687,7 @@ internal class OxSecondaryDisplayBridge(
             }
         }
         actions.execute {
+            var confirmedTextKeys = 0
             val performed = runCatching {
                 verify()
                 if (capture) {
@@ -735,8 +736,17 @@ internal class OxSecondaryDisplayBridge(
                                 session.id, agentId, control.epoch, foregroundEpoch, inputSequence, x, y, toX, toY, swipe, observer,
                             )
                         }.requireDisplaySuccess()
+                        if (text != null) confirmedTextKeys = text.codePointCount(0, text.length)
                         acknowledged = true
                         System.nanoTime()
+                    } catch (error: RemoteException) {
+                        if (typing) {
+                            OxSecondaryDisplayError.fail(
+                                OxSecondaryDisplayError.NOT_READY,
+                                "Shizuku 副屏服务已断开。文字按键的派发状态未确认，请重新连接后查看副屏。",
+                            )
+                        }
+                        throw error
                     } finally {
                         session.inputApplied(inputStarted)
                         if (gesture != null) main.post {
@@ -769,7 +779,11 @@ internal class OxSecondaryDisplayBridge(
                     }
                     if (observeAfter && session.foreground.epoch != foregroundEpoch) null else value
                 }
-                val error = accepted.exceptionOrNull()
+                val error = accepted.exceptionOrNull()?.let {
+                    if (confirmedTextKeys > 0 && it is OxSecondaryDisplayFailure) {
+                        it.withTextDispatch(confirmedTextKeys, confirmedTextKeys)
+                    } else it
+                }
                 operation?.let { session.agentOperations.remove(it.id) }
                 if (active === session && error is OxSecondaryDisplayFailure &&
                     error.errorCode in listOf(OxSecondaryDisplayError.SESSION_EXPIRED, OxSecondaryDisplayError.DEVICE_LOCKED)

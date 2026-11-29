@@ -514,11 +514,11 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
         val keys = platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能处理副屏按键。") {
             secondaryDisplayTextKeys(value)
         }
-        for (key in keys) {
+        dispatchSecondaryDisplayTextKeys(keys) { key, onDispatch ->
             synchronized(this) {
                 val session = requireSession(sessionId)
                 session.requireInput(agentId, controlEpoch, inputSequence)
-                sendTextKey(session, foregroundEpoch, key.keyCode, key.metaState, key.scanCode)
+                sendTextKey(session, foregroundEpoch, key.keyCode, key.metaState, key.scanCode, onDispatch)
             }
         }
     }
@@ -534,18 +534,20 @@ class OxSecondaryDisplayUserService(private val context: Context) : IOxSecondary
 
     private fun sendTextKey(
         session: Session, foregroundEpoch: Long, keyCode: Int, metaState: Int = 0, scanCode: Int = 0,
+        onDispatch: () -> Unit = {},
     ) {
         val app = requireForeground(session, foregroundEpoch).app
         if (app == null || !platform.isTextTarget(app.entry.packageName, app.uid)) {
             OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_TARGET_UNAVAILABLE, "系统无法将按键限定在所选应用。")
         }
         val down = SystemClock.uptimeMillis()
+        onDispatch()
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             val event = KeyEvent(
                 down, SystemClock.uptimeMillis(), action, keyCode, 0, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, scanCode, 0, InputDevice.SOURCE_KEYBOARD,
             )
-            platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未能向所选副屏应用发送按键。请查看输入位置。") {
+            platformCall(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未确认副屏按键派发。") {
                 platform.injectTextKey(session.displayId, app.uid, event)
             }
         }

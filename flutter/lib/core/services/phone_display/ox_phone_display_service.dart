@@ -202,6 +202,23 @@ class OxPhoneDisplayService {
   static final _agentGestures =
       StreamController<OxPhoneDisplayAgentGesture>.broadcast();
 
+  static String? textInputProblem(String text) {
+    if (text.isEmpty) return '请输入要送到副屏的文字。';
+    if (text.length > maxTextLength * 2 || text.runes.length > maxTextLength) {
+      return '一次最多输入 $maxTextLength 个 Unicode 码点。请分段输入。';
+    }
+    for (final rune in text.runes) {
+      if (rune >= 0xD800 && rune <= 0xDFFF) return '文字包含无效的 Unicode 字符。';
+      if (rune < 0x20 ||
+          rune >= 0x7F && rune <= 0x9F ||
+          rune == 0x2028 ||
+          rune == 0x2029) {
+        return '请输入单行文字。换行或确认可使用副屏回车键。';
+      }
+    }
+    return null;
+  }
+
   final MethodChannel channel;
 
   Stream<OxPhoneDisplayAgentGesture> get agentGestures => _agentGestures.stream;
@@ -534,8 +551,8 @@ class OxPhoneDisplayService {
     int? operationId,
     bool observeAfter = false,
   }) {
-    if (text.isEmpty || text.length > maxTextLength) {
-      throw const FormatException('请输入文字，较长的内容可以分段发送。');
+    if (textInputProblem(text) case final problem?) {
+      throw FormatException(problem);
     }
     return channel.invokeMethod<Uint8List>('typeText', {
       ..._sessionArguments(

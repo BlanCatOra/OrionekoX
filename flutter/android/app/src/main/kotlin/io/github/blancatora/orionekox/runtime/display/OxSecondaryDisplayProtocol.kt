@@ -18,6 +18,15 @@ internal class OxSecondaryDisplayFailure(val errorCode: Int, message: String) : 
         putInt("error", errorCode)
         putString("message", message)
     }
+
+    fun withTextDispatch(confirmed: Int, total: Int, uncertain: Boolean = false): OxSecondaryDisplayFailure {
+        if (confirmed == 0 && !uncertain) return this
+        val pending = if (uncertain) "第 ${confirmed + 1} 个字符的按键派发状态未确认。" else ""
+        return OxSecondaryDisplayFailure(
+            errorCode,
+            "${message.orEmpty()}系统已确认 ${confirmed}/${total} 个字符的按键派发请求。${pending}请核对副屏输入框再继续。",
+        )
+    }
 }
 
 internal fun Bundle.requireDisplaySuccess(): Bundle {

@@ -740,6 +740,8 @@ void main() {
 
     const channel = MethodChannel(OxPhoneDisplayService.channelName);
     const draft = 'Draft 42!';
+    const unmappedDraft = '$draft😀';
+    const unmappable = '副屏键盘无法映射第 10 个 Unicode 码点 U+1F600。整段文字未派发。';
     var enabled = false;
     var agentOwns = false;
     var landscape = false;
@@ -784,6 +786,12 @@ void main() {
           keyPresses.add(call.arguments);
           return null;
         case 'typeText':
+          if ((call.arguments as Map)['text'] == unmappedDraft) {
+            throw PlatformException(
+              code: 'text_unmappable',
+              message: unmappable,
+            );
+          }
           if (!hasFocusedInput) {
             throw PlatformException(
               code: 'text_target_unavailable',
@@ -830,6 +838,16 @@ void main() {
 
     await tap(textAction);
     final field = find.byType(EditableText);
+    await tester.enterText(field, '$draft\n');
+    await tester.pumpAndSettle();
+    expect(find.text('请输入单行文字。换行或确认可使用副屏回车键。'), findsOneWidget);
+    await tester.enterText(field, unmappedDraft);
+    await tester.pumpAndSettle();
+    await tap(find.text('输入'));
+    expect(find.text(unmappable), findsOneWidget);
+    expect(tester.widget<EditableText>(field).controller.text, unmappedDraft);
+    expect(writes, isEmpty);
+
     await tester.enterText(field, draft);
     await tester.pumpAndSettle();
     await tap(find.text('输入'));
@@ -848,6 +866,7 @@ void main() {
     expect(tester.widget<EditableText>(field).controller.text, draft);
     await tap(find.text('输入'));
     expect(find.text('输入到副屏'), findsNothing);
+    expect(find.text('已派发 9 个字符的按键。请核对副屏输入框。'), findsOneWidget);
     expect(writes.single, {
       'sessionId': 'sample-display',
       'controlEpoch': 9,

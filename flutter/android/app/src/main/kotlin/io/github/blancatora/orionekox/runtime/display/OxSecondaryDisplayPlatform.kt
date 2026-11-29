@@ -194,7 +194,7 @@ internal class OxSecondaryDisplayPlatform(appContext: Context, clientUid: Int) {
     fun injectTextKey(displayId: Int, uid: Int, event: KeyEvent) {
         val inject = requireNotNull(injectTargetedInput)
         if (!assignInputDisplay(displayId, event) || inject.call(input, event, WAIT_FOR_RESULT, uid) != true) {
-            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未接收副屏按键。请查看输入位置。")
+            OxSecondaryDisplayError.fail(OxSecondaryDisplayError.TEXT_INPUT_FAILED, "系统未确认副屏按键派发。")
         }
     }
 

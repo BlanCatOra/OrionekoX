@@ -58,7 +58,8 @@ abstract final class OxPhoneDisplayTools {
     'to': _contacts,
     'text': {
       'type': 'string',
-      'description': 'type 所需的键盘字符，如英文字母、数字和符号。先用 tap 点选副屏输入框。',
+      'description':
+          'type 所需的单行文字。请先用 tap 点选副屏输入框。支持 Android 虚拟键盘可映射的字符，如英文字母、数字和键盘符号。',
       'minLength': 1,
       'maxLength': OxPhoneDisplayService.maxTextLength,
     },
@@ -71,7 +72,7 @@ abstract final class OxPhoneDisplayTools {
 
   static const spec = OxToolSpec(
     name: 'phone_display',
-    description: '操作已授权给当前对话的手机副屏。view 获取画面，带上最近的 view_id 时可复用相同画面。可指定 watch_region 只关注画面的一部分，并设置 wait_for_change_ms，在一次请求中等待该区域变化。tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。sequence 按顺序派发 2 到 4 项输入，触控步骤共用本组的 view_id。触点附近变化或副屏前台、控制权变化时，本组停在受影响的步骤。把返回的已派发步骤用于判断后续动作。单项输入和 sequence 可设置 observe_after 回读画面。apps 列出获准切换的副屏应用，switch_app 切换已打开的任务。pinch 的 from 和 to 各有两个按相同次序排列的触点。type 输入可映射的普通键盘字符，press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
+    description: '操作已授权给当前对话的手机副屏。view 获取画面，带上最近的 view_id 时可复用相同画面。可指定 watch_region 只关注画面的一部分，并设置 wait_for_change_ms，在一次请求中等待该区域变化。tap 点按，long_press 长按，swipe 滑动，pinch 双指缩放，back 返回。根据画面操作时带上最近一张画面的 view_id。sequence 按顺序派发 2 到 4 项输入，触控步骤共用本组的 view_id。触点附近变化或副屏前台、控制权变化时，本组停在受影响的步骤。把返回的已派发步骤用于判断后续动作。单项输入和 sequence 可设置 observe_after 回读画面。apps 列出获准切换的副屏应用，switch_app 切换已打开的任务。pinch 的 from 和 to 各有两个按相同次序排列的触点。type 仅派发可映射的普通键盘字符，出现不可映射的字符时整段未派发。用画面核对文字是否进入输入框。press_key 发送方向键、退格或回车。坐标以画面左上角为原点，范围为 0 到 1。',
     source: OxToolSource.builtin,
     policy: OxToolPolicy.auto,
     permissions: ['手机副屏'],
@@ -644,13 +645,14 @@ abstract final class OxPhoneDisplayTools {
         );
       case 'type':
         final text = args['text'];
-        if (text is! String ||
-            text.isEmpty ||
-            text.length > OxPhoneDisplayService.maxTextLength) {
-          throw const OxToolExecutionError('请提供要输入的文字。长文可分段发送。');
+        if (text is! String) {
+          throw const OxToolExecutionError('请输入要送到副屏的文字。');
+        }
+        if (OxPhoneDisplayService.textInputProblem(text) case final problem?) {
+          throw OxToolExecutionError(problem);
         }
         return step(
-          '文字按键',
+          '文字按键（${text.runes.length} 个字符）',
           (operation, observe) => display.typeText(
             id,
             text: text,

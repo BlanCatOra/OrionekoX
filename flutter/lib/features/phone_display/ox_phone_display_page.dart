@@ -623,7 +623,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     }
     _openingTextInput = true;
     try {
-      await OxSheet.show<void>(
+      final dispatched = await OxSheet.show<int>(
         context,
         title: '输入到副屏',
         trigger: trigger,
@@ -660,6 +660,9 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
           },
         ),
       );
+      if (dispatched != null && mounted && _resumed) {
+        OxToast.show(context, '已派发 $dispatched 个字符的按键。请核对副屏输入框。');
+      }
     } finally {
       _openingTextInput = false;
       if (mounted) _requestStatus();

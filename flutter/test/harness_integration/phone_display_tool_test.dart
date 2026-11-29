@@ -343,6 +343,7 @@ void main() {
     final writes = <Map<Object?, Object?>>[];
     var textAvailable = true;
     var revokedInNative = false;
+    PlatformException? dispatchFailure;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -371,7 +372,9 @@ void main() {
               message: '副屏控制权已变更。',
             );
           }
-          writes.add(Map<Object?, Object?>.from(call.arguments as Map));
+          final request = Map<Object?, Object?>.from(call.arguments as Map);
+          if (dispatchFailure case final error?) throw error;
+          writes.add(request);
           return null;
         default:
           fail('未预期的副屏调用 ${call.method}');
@@ -390,8 +393,13 @@ void main() {
     );
 
     expect((await type(owner: 'other-agent')).ok, isFalse);
-    final tooLong = 'a' * (OxPhoneDisplayService.maxTextLength + 1);
-    expect((await type(input: tooLong)).ok, isFalse);
+    final maxUnicode = '😀' * OxPhoneDisplayService.maxTextLength;
+    final tooLong = await type(input: '${maxUnicode}a');
+    expect(tooLong.error, contains('512 个 Unicode 码点'));
+    final multiline = await type(input: 'line\nfeed');
+    expect(multiline.error, contains('请输入单行文字'));
+    final malformed = await type(input: String.fromCharCode(0xD800));
+    expect(malformed.error, contains('无效的 Unicode 字符'));
     textAvailable = false;
     expect((await type()).error, contains('暂不支持键盘输入'));
     expect(writes, isEmpty);
@@ -399,6 +407,7 @@ void main() {
     final done = await type();
     expect(done.ok, isTrue);
     expect(done.output, isNot(contains(text)));
+    expect(done.output, contains('发送文字按键（${text.length} 个字符）'));
     expect(writes.single, {
       'sessionId': screen,
       'agentId': agent,
@@ -406,6 +415,21 @@ void main() {
       'controlEpoch': 31,
       'text': text,
     });
+    dispatchFailure = PlatformException(
+      code: 'text_unmappable',
+      message: '副屏键盘无法映射第 1 个 Unicode 码点 U+1F600。整段文字未派发。',
+    );
+    final unmapped = await type(input: maxUnicode);
+    expect(unmapped.ok, isFalse);
+    expect(unmapped.error, dispatchFailure.message);
+    dispatchFailure = PlatformException(
+      code: 'text_input_failed',
+      message: '系统已确认 3/15 个字符的按键派发请求。第 4 个字符的按键派发状态未确认。',
+    );
+    final partial = await type();
+    expect(partial.ok, isFalse);
+    expect(partial.error, dispatchFailure.message);
+    dispatchFailure = null;
     revokedInNative = true;
     final revoked = await type();
     expect(revoked.ok, isFalse);

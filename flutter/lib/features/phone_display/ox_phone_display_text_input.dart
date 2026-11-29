@@ -35,14 +35,15 @@ class _PhoneDisplayTextInputState extends State<_PhoneDisplayTextInput> {
       _error = null;
     });
     try {
-      await widget.send(_controller.text);
+      final text = _controller.text;
+      await widget.send(text);
       if (mounted && ModalRoute.isCurrentOf(context) == true) {
-        Navigator.of(context).pop();
+        Navigator.of(context).pop(text.runes.length);
       }
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = _displayError(error, '文字未输入。请检查副屏中的输入框。');
+          _error = _displayError(error, '文字按键的派发状态未确认。请核对副屏输入框。');
         });
       }
     } finally {
@@ -53,8 +54,10 @@ class _PhoneDisplayTextInputState extends State<_PhoneDisplayTextInput> {
   @override
   Widget build(BuildContext context) {
     final tokens = OxThemeScope.of(context);
-    final tooLong =
-        _controller.text.length > OxPhoneDisplayService.maxTextLength;
+    final text = _controller.text;
+    final problem = text.isEmpty
+        ? null
+        : OxPhoneDisplayService.textInputProblem(text);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -62,7 +65,7 @@ class _PhoneDisplayTextInputState extends State<_PhoneDisplayTextInput> {
         OxTextField(
           controller: _controller,
           autofocus: true,
-          hint: '字母、数字或符号',
+          hint: '英文字母、数字或键盘符号',
           semanticLabel: '副屏输入文字',
           minLines: 2,
           maxLines: 5,
@@ -70,7 +73,7 @@ class _PhoneDisplayTextInputState extends State<_PhoneDisplayTextInput> {
           textInputAction: TextInputAction.done,
           showClearButton: true,
           enabled: !_sending,
-          errorText: tooLong ? '文字过长。请分段输入。' : _error,
+          errorText: problem ?? _error,
           onChanged: (value) {
             widget.onChanged(value);
             setState(() => _error = null);
@@ -82,7 +85,7 @@ class _PhoneDisplayTextInputState extends State<_PhoneDisplayTextInput> {
           child: OxButton(
             label: '输入',
             busy: _sending,
-            onPressed: _sending || tooLong || _controller.text.isEmpty
+            onPressed: _sending || problem != null || text.isEmpty
                 ? null
                 : () => unawaited(_send()),
           ),
