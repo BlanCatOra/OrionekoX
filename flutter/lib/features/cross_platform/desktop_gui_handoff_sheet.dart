@@ -316,7 +316,7 @@ class _DesktopGuiHandoffState extends State<_DesktopGuiHandoff> {
             Text(
               share != null
                   ? '「${share.title}」已共享，$time 到期。'
-                  : '开启后，已配对的手机可以在 15 分钟内继续这条对话。',
+                  : '共享有效期为 15 分钟。已配对的手机可继续对话，并查看共享期间的新消息和任务进度。',
               style: t.typography.body,
             ),
             SizedBox(height: t.spacing.sm),

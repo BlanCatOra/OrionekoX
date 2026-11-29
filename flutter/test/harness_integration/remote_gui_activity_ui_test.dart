@@ -1,0 +1,367 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
+import 'package:orionekox/core/widgets/ox_list_tile.dart';
+import 'package:orionekox/features/agent/agent_today_page.dart';
+import 'package:orionekox/features/cross_platform/remote_gui_handoff_sheet.dart';
+
+class _RealHttpBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+Future<void> _until(
+  WidgetTester tester,
+  bool Function() ready,
+  String stage,
+) async {
+  final elapsed = Stopwatch()..start();
+  while (elapsed.elapsed < const Duration(seconds: 8)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (ready()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 8)),
+    );
+  }
+  fail(stage);
+}
+
+Finder _text(String text) => find.text(text, findRichText: true);
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pump();
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.runAsync(() => tester.tap(target.hitTestable()));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  _RealHttpBinding();
+
+  testWidgets('窄屏关注原 Agent 的共享对话，定位并只读观看指定电脑回合', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 860);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final share = 'oxg_${'1' * 32}';
+    final otherShare = 'oxg_${'2' * 32}';
+    final receipt = 'R' * 43;
+    final northToken = 'oxdt_${'A' * 43}';
+    final southToken = 'oxdt_${'B' * 43}';
+    const title = '潮汐巡检';
+    const question = '请核对临水台阶';
+    const partial = '正在测量台阶';
+    const answer = '本轮台阶测量已归档。';
+    final turnId = 'a' * 32;
+    final releaseReplay = Completer<void>();
+    final listedWith = <String>[];
+    final history = <({String share, int after})>[];
+    final replay = <Map<String, dynamic>>[];
+    final mutations = <String>[];
+    var finished = false;
+    var revoked = false;
+
+    final host = (await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        final path = request.uri.pathSegments;
+        final action = path.last;
+        final response = request.response
+          ..headers.contentType = ContentType.json;
+        final body = request.method == 'POST'
+            ? jsonDecode(await utf8.decoder.bind(request).join())
+                  as Map<String, dynamic>
+            : const <String, dynamic>{};
+        final alias = path.length > 3 ? path[3] : '';
+        if (request.method == 'POST') expect(body['receipt'], receipt);
+        switch (action) {
+          case 'gui-shares':
+            listedWith.add(
+              request.headers.value(HttpHeaders.authorizationHeader) ?? '',
+            );
+            response.write(
+              jsonEncode({
+                'ok': true,
+                'sessions': [
+                  for (final (id, name) in [
+                    (otherShare, '周末安排'),
+                    (share, title),
+                  ])
+                    {
+                      'session_id': id,
+                      'title': name,
+                      'harness': 'codex',
+                      'model': 'fixture',
+                      'receipt': receipt,
+                      'after': finished ? 8 : 7,
+                      'expires_in': 600,
+                      'supports_turn_replay': true,
+                      'supports_approvals': true,
+                    },
+                ],
+              }),
+            );
+          case 'gui-activity':
+            expect(alias, share);
+            if (revoked) {
+              response.statusCode = HttpStatus.notFound;
+              response.write('{"ok":false,"code":"gui_share_unavailable"}');
+              break;
+            }
+            response.write(
+              jsonEncode({
+                'ok': true,
+                'session_id': alias,
+                'revision': finished ? 'b' * 64 : 'a' * 64,
+                'turns': [
+                  {
+                    'turn_id': turnId,
+                    'sequence': 7,
+                    'status': finished ? 'completed' : 'waiting_for_approval',
+                    'started_at_ms': now,
+                    'updated_at_ms': now,
+                    'can_approve': false,
+                  },
+                ],
+              }),
+            );
+          case 'gui-history':
+            final after = body['after'] as int;
+            history.add((share: alias, after: after));
+            response.write(
+              jsonEncode({
+                'ok': true,
+                'session_id': alias,
+                'harness': 'codex',
+                'after': finished ? 8 : 7,
+                'retained_after': 0,
+                'next_after': finished ? 8 : 6,
+                'has_more': false,
+                'continuations': [
+                  for (var seq = after + 1; seq <= (finished ? 8 : 7); seq++)
+                    {
+                      'seq': seq,
+                      'turn_id': seq == 7 ? turnId : '$seq' * 32,
+                      'status': seq == 7 && !finished ? 'running' : 'completed',
+                      'created_at': 100,
+                      'finished_at': seq == 7 && !finished ? null : 101,
+                      'user_text': seq == 7 ? question : '第 $seq 条历史问题',
+                      'assistant_text': seq == 7
+                          ? (finished ? answer : '')
+                          : '已记录的历史正文。\n' * 12,
+                    },
+                ],
+              }),
+            );
+          case 'gui-replay':
+            replay.add(body);
+            expect(alias, share);
+            expect(body['turn_id'], turnId);
+            response
+              ..bufferOutput = false
+              ..headers.contentType = ContentType(
+                'application',
+                'x-ndjson',
+                charset: 'utf-8',
+              )
+              ..headers.set('x-ox-turn-id', turnId);
+            response.writeln(
+              jsonEncode({
+                'type': 'permission_request',
+                'session_id': alias,
+                'event_seq': 1,
+                'approval_id': 'b' * 32,
+                'title': '仅电脑可以确认',
+                'detail': '核对资料',
+              }),
+            );
+            response.writeln(
+              jsonEncode({
+                'type': 'text',
+                'session_id': alias,
+                'event_seq': 2,
+                'text': partial,
+              }),
+            );
+            await response.flush();
+            await releaseReplay.future;
+          default:
+            mutations.add(action);
+            response.statusCode = HttpStatus.notFound;
+        }
+        await response.close();
+      });
+      return server;
+    }))!;
+    addTearDown(() async {
+      if (!releaseReplay.isCompleted) releaseReplay.complete();
+      await host.close(force: true);
+    });
+
+    final providers = OxAppProviders();
+    addTearDown(providers.dispose);
+    for (final (id, name, token) in [
+      ('north', '北岸记录员', northToken),
+      ('south', '南岸记录员', southToken),
+    ]) {
+      providers.upsertAgent(
+        OxAgentSummary(
+          id: id,
+          name: name,
+          harness: 'codex',
+          harnessEndpoint: 'http://127.0.0.1:${host.port}/project',
+          harnessToken: token,
+        ),
+      );
+    }
+    providers.setAgent('north');
+    final monitor = providers.guiActivity..setForeground(true);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            OxThemeHost(controller: providers.themeController, child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                TextButton(
+                  onPressed: () =>
+                      OxRemoteGuiHandoffSheet.show(context, providers),
+                  child: const Text('打开共享聊天'),
+                ),
+                for (final (id, label) in [
+                  ('north', '北岸今天'),
+                  ('south', '南岸今天'),
+                ])
+                  TextButton(
+                    onPressed: () => showOxAgentToday(
+                      context,
+                      providers: providers,
+                      agentId: id,
+                    ),
+                    child: Text(label),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await _tap(tester, _text('打开共享聊天'));
+    await _tap(tester, _text('北岸记录员'));
+    await _until(tester, () => _text('周末安排').evaluate().isNotEmpty, '共享列表未到达');
+    await tester.scrollUntilVisible(
+      _text(title),
+      100,
+      scrollable: find.descendant(
+        of: find.byType(OxRemoteGuiHandoffSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await _tap(tester, _text(title));
+    await _until(tester, () => _text('在今天显示').evaluate().isNotEmpty, '缺少关注入口');
+    await _tap(tester, _text('在今天显示'));
+    await _until(
+      tester,
+      () =>
+          monitor.sourcesFor('north').firstOrNull?.state ==
+          OxGuiActivitySourceState.live,
+      '未收到关注进度',
+    );
+    expect(_text('停止显示'), findsOneWidget);
+    await _tap(tester, find.bySemanticsLabel('关闭面板'));
+
+    providers.setAgent('south');
+    await _tap(tester, _text('南岸今天'));
+    expect(_text('请在电脑审批'), findsNothing);
+    expect(_text(title), findsNothing);
+    Navigator.of(tester.element(find.byType(AgentTodayPage))).pop();
+    await tester.pumpAndSettle();
+    await _tap(tester, _text('北岸今天'));
+    expect(_text('任务进度'), findsOneWidget);
+    expect(_text('等你处理'), findsNothing);
+
+    monitor.setForeground(false);
+    await tester.pumpAndSettle();
+    expect(_text('请在电脑审批'), findsNothing);
+    final offline = tester.widget<OxListTile>(
+      find.byWidgetPredicate(
+        (widget) => widget is OxListTile && widget.title == '电脑连接中断',
+      ),
+    );
+    expect(offline.subtitle, contains('$title\n最近同步 '));
+    monitor.setForeground(true);
+    final waiting = _text('请在电脑审批');
+    await _until(tester, () => waiting.evaluate().isNotEmpty, '恢复后未收到审批状态');
+    final beforeOpen = listedWith.length;
+    await _tap(tester, waiting);
+    await _until(
+      tester,
+      () => _text(partial).evaluate().isNotEmpty,
+      '未读到指定回合的流式正文',
+    );
+    final target = find.byKey(ValueKey(turnId));
+    final detail = find.byType(OxRemoteGuiHandoffSheet);
+    final timeline = find.descendant(
+      of: detail,
+      matching: find.byType(CustomScrollView),
+    );
+    final viewport = tester.getRect(timeline);
+    expect(tester.getTopLeft(target).dy, closeTo(viewport.top, 12));
+    expect(tester.getRect(_text(question)).overlaps(viewport), isTrue);
+    expect(find.descendant(of: detail, matching: _text(title)), findsOneWidget);
+    expect(
+      find.descendant(of: detail, matching: _text('北岸记录员')),
+      findsOneWidget,
+    );
+    expect(_text('仅电脑可以确认'), findsNothing);
+    expect(find.bySemanticsLabel('允许一次'), findsNothing);
+    expect(listedWith.length, greaterThan(beforeOpen));
+    expect(listedWith, everyElement('Bearer $northToken'));
+    expect(replay.single['turn_id'], turnId);
+    expect(history.every((read) => read.share == share), isTrue);
+    final beforeFinish = history.length;
+
+    finished = true;
+    await _until(
+      tester,
+      () => _text(answer).evaluate().isNotEmpty,
+      '电脑状态更新后未回读同一轮',
+    );
+    expect(history.length, greaterThan(beforeFinish));
+    expect(history.last.after, 6);
+    expect(
+      tester.getRect(_text(question)).overlaps(tester.getRect(timeline)),
+      isTrue,
+    );
+    expect(_text(partial), findsNothing);
+    expect(mutations, isEmpty);
+    expect(replay, hasLength(1));
+    revoked = true;
+    await _until(
+      tester,
+      () => _text('这条共享对话已不可用。').evaluate().isNotEmpty,
+      '电脑撤回分享后未清理详情',
+    );
+    expect(target, findsNothing);
+    expect(_text(answer), findsNothing);
+    await _tap(tester, _text('停止显示'));
+    expect(monitor.sourcesFor('north'), isEmpty);
+    expect(monitor.sourcesFor('south'), isEmpty);
+    await _tap(tester, find.bySemanticsLabel('关闭面板'));
+    expect(_text('电脑任务已完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+    monitor.setForeground(false);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

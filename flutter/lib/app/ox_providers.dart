@@ -33,6 +33,7 @@ import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
+import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
@@ -1010,6 +1011,7 @@ class OxAppProviders extends ChangeNotifier {
     persistence?.onVaultErrorChanged = _handleVaultErrorChanged;
     _lastCredentialError = persistence?.lastVaultError;
     _seedDefaultsIfEmpty();
+    addListener(guiActivity.configurationChanged);
   }
 
   final OxThemeController themeController;
@@ -1036,6 +1038,17 @@ class OxAppProviders extends ChangeNotifier {
       OxDeviceUsageSharing(isAgentActive: (id) => activeAgentById(id) != null);
   late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
     persistence?.filePath,
+  );
+  late final OxGuiActivityMonitor guiActivity = OxGuiActivityMonitor(
+    service: () => harnessService,
+    configurationOf: (agentId) {
+      final agent = activeAgentById(agentId);
+      return agent == null || !agentUsesHarness(agent) ||
+              persistence?.hasPendingUnlock == true
+          ? null
+          : resolveHarnessConfig(agent);
+    },
+    persist: () => persistence?.saveSync(_composeStateMap()),
   );
   late final OxWaifuStore waifuStore = OxWaifuStore(
     persistence?.filePath,
@@ -3961,6 +3974,9 @@ class OxAppProviders extends ChangeNotifier {
     if (rawPairing is Map<String, dynamic>) {
       _wirelessPairing = OxWirelessPairingRecord.fromJson(rawPairing);
     }
+    if (data.containsKey('guiActivitySubscriptions')) {
+      guiActivity.restore(data['guiActivitySubscriptions']);
+    }
     if (data['terminalFontSize'] is num) {
       _terminalFontSize = (data['terminalFontSize'] as num).toDouble().clamp(
         10.0,
@@ -4164,6 +4180,7 @@ class OxAppProviders extends ChangeNotifier {
       'terminalCursor': _terminalCursor,
       'terminalScrollback': _terminalScrollback,
       'wirelessPairing': _wirelessPairing.toJson(),
+      'guiActivitySubscriptions': guiActivity.toJson(),
       'backgroundIntensity': _backgroundIntensity,
       'mcpServers': effectiveMcp.map((s) => s.toJson()).toList(),
       'toolRegistry': toolRegistry.toJson(),
@@ -5415,6 +5432,8 @@ class OxAppProviders extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    removeListener(guiActivity.configurationChanged);
+    guiActivity.dispose();
     for (final renewal in _mcpOAuthRenewals.values) {
       renewal.operation.cancel();
     }

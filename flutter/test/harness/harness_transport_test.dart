@@ -120,6 +120,8 @@ class _FakeBridge {
           'x-ox-mime',
           'x-ox-kind',
           'x-ox-source',
+          'x-ox-gui-owner-turn',
+          'x-ox-turn-request-id',
         ])
           if (request.headers.value(name) != null)
             name: request.headers.value(name)!,
@@ -1025,6 +1027,57 @@ void main() {
       expect(conversation.bridge, isNotEmpty);
       expect(conversation.nativeSession, isNotEmpty);
       expect(conversation.pending!['generated'], isNotNull);
+    });
+
+    test('只有电脑 Host 的对话提交携带共享主人标记', () async {
+      final transport = OxHarnessTransport(
+        resolveDesktop: (_) async =>
+            (endpoint: bridge.baseUrl, token: 'owner-token'),
+        resolveContainer: () async =>
+            (endpoint: bridge.baseUrl, token: 'container-token'),
+      );
+      final configs = [
+        configFor().copyWith(endpoint: oxDesktopHarnessEndpoint),
+        configFor().copyWith(
+          authType: 'custom',
+          customHeaders: const {
+            'Authorization': 'Bearer remote-token',
+            'X-Ox-Gui-Owner-Turn': '1',
+          },
+        ),
+        configFor().copyWith(endpoint: oxContainerHarnessEndpoint),
+      ];
+      for (final config in configs) {
+        bridge.requests.clear();
+        final recorder = _TurnRecorder();
+        final handle = transport.turn(
+          config: config,
+          sessions: OxHarnessSessions(OxHarnessMemoryConversationStore()),
+          owner: 'chat',
+          userId: 'm1',
+          rows: [_row('m1', 'user', '你好')],
+          callbacks: recorder.callbacks,
+        );
+        await handle.done.timeout(const Duration(seconds: 10));
+
+        expect(recorder.errors, isEmpty);
+        expect(recorder.dones, hasLength(1));
+        final posted = bridge.requests.singleWhere(
+          (request) => request.path.endsWith('/turns'),
+        );
+        expect(posted.method, 'POST');
+        expect(
+          posted.headers['x-ox-gui-owner-turn'],
+          config.usesDesktop ? '1' : null,
+        );
+        expect(
+          posted.headers['x-ox-turn-request-id'],
+          config.usesContainer ? isNull : matches(r'^[0-9a-f]{32}$'),
+        );
+        for (final request in bridge.requests.where((row) => row != posted)) {
+          expect(request.headers, isNot(contains('x-ox-gui-owner-turn')));
+        }
+      }
     });
 
     test('done 之后对端保持连接时仍立即完成', () async {

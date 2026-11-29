@@ -25,6 +25,7 @@ void main() {
   late Map<String, dynamic> session, settings, page;
   late List<Map<String, dynamic>> posted;
   late List<String> methods;
+  late List<String?> guiOwnerTurnHeaders;
   late int turnStatus, sessionStatus;
   const previous = {
     'seq': 1,
@@ -75,6 +76,7 @@ void main() {
     };
     posted = [];
     methods = [];
+    guiOwnerTurnHeaders = [];
     turnStatus = 200;
     sessionStatus = 200;
     host.listen((request) async {
@@ -94,6 +96,7 @@ void main() {
         response.write(jsonEncode(page));
       } else if (request.method == 'POST' &&
           request.uri.path.endsWith('/turns')) {
+        guiOwnerTurnHeaders.add(request.headers.value('x-ox-gui-owner-turn'));
         posted.add(
           jsonDecode(await utf8.decoder.bind(request).join())
               as Map<String, dynamic>,
@@ -185,6 +188,31 @@ void main() {
       expect(posted, hasLength(1));
     },
   );
+
+  test('电脑 Host 续聊接入的终端会话时只发送终端回执', () async {
+    config = config.copyWith(endpoint: oxDesktopHarnessEndpoint);
+    service = OxHarnessService.withRoot(
+      root,
+      transport: OxHarnessTransport(
+        resolveDesktop: (_) async => (
+          endpoint: 'http://127.0.0.1:${host.port}',
+          token: 'fixture-key',
+        ),
+      ),
+    );
+    final p = await preview();
+    final accepted = await bind(p);
+    await service.acknowledgeContinuations(
+      config,
+      p.suggestedOwner,
+      page: accepted,
+      rows: {first.id: first.digest, answer.id: answer.digest},
+    );
+
+    expect(await send(p.suggestedOwner), isEmpty);
+    expect(posted.single['terminal_receipt'], '1' * 64);
+    expect(guiOwnerTurnHeaders, [null]);
+  });
 
   test('requires explicit terminal provenance, verified identity and a retained turn', () async {
     session.remove('terminal_sync');

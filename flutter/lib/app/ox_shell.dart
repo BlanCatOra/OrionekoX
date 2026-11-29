@@ -15,7 +15,10 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/services/harness/harness.dart'
+    show OxGuiActivityStatus;
 import 'package:orionekox/core/services/harness/harness_types.dart';
+import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/features/settings/user_profile_sheet.dart';
@@ -265,6 +268,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onRestoreSnapshot: widget.onRestoreSnapshot,
       onBackground: _chatRuntime.checkpointActiveReply,
       onForegroundChanged: (foreground) {
+        widget.providers.guiActivity.setForeground(foreground);
         if (foreground) {
           _terminalReplyRetryDelay = 3;
           unawaited(_retryTerminalReply());
@@ -275,6 +279,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       },
     );
     _lifecycle.attach();
+    widget.providers.guiActivity.setForeground(_lifecycle.inForeground);
     _chatRuntime.addListener(_scheduleTerminalReplyRetry);
     _scheduleTerminalReplyRetry();
     if (OxSystemAssistant.isAndroid) {
@@ -387,6 +392,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    widget.providers.guiActivity.setForeground(false);
     widget.router.removeListener(_handleRouterChanged);
     widget.providers.removeListener(_syncTerminalSettings);
     _drawerCtrl.dispose();
@@ -2486,6 +2492,7 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 ListenableBuilder(
                   listenable: Listenable.merge([
                     widget.providers.agentPresence,
+                    widget.providers.guiActivity,
                     _workflows,
                   ]),
                   builder: (context, _) {
@@ -2495,20 +2502,41 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                     }
                     final presence = widget.providers.agentPresence;
                     final remotes = presence.remoteTasksFor(agentId);
+                    final shared = widget.providers.guiActivity
+                        .sourcesFor(agentId)
+                        .where(
+                          (source) => source.state == OxGuiActivitySourceState.live,
+                        )
+                        .expand((source) => source.turns);
+                    final hasSharedTask = shared.any(
+                      (turn) => switch (turn.status) {
+                        OxGuiActivityStatus.running ||
+                        OxGuiActivityStatus.waitingForApproval ||
+                        OxGuiActivityStatus.stopping => true,
+                        _ => false,
+                      },
+                    );
+                    final remoteApproval = remotes.any(
+                      (task) => task.phase == OxAgentRemotePhase.awaitingApproval,
+                    );
+                    final sharedApproval = shared.any((turn) => turn.canApprove);
                     final request =
                         presence.requestsFor(agentId).firstOrNull?.kind ??
-                        (remotes.any(
-                              (task) => task.phase == OxAgentRemotePhase.awaitingApproval,
-                            )
+                        (remoteApproval || sharedApproval
                             ? OxAgentRequestKind.approval
                             : null);
                     final activity = presence.activitiesFor(agentId).firstOrNull;
                     final now = DateTime.now();
                     final workflows =
-                        activity == null && request == null && remotes.isEmpty
+                        activity == null &&
+                            request == null &&
+                            remotes.isEmpty &&
+                            !hasSharedTask
                         ? _workflows?.todayOverview(agentId, now: now)
                         : null;
-                    final remoteLabel = remotes.isEmpty
+                    final remoteLabel = hasSharedTask
+                        ? '电脑任务'
+                        : remotes.isEmpty
                         ? null
                         : remotes.every(
                             (task) => task.phase == OxAgentRemotePhase.waitingToResume,

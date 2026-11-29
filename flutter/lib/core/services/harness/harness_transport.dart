@@ -17,6 +17,7 @@ import 'harness_terminal.dart';
 import 'harness_types.dart';
 
 part 'harness_pairing.dart';
+part 'harness_gui_activity.dart';
 part 'harness_gui_handoff.dart';
 part 'harness_native_transport.dart';
 part 'harness_watch.dart';
@@ -1098,6 +1099,9 @@ class OxHarnessTransport {
             routing != null && turnReadTimeout > _replayHeartbeatTimeout
                 ? _replayHeartbeatTimeout : turnReadTimeout,
             body: {...body, 'terminal_receipt': ?terminal?.wireReceipt},
+            headers: {
+              if (config.usesDesktop && !adopted) _guiOwnerTurnHeader: '1',
+            },
             turnRequestId: requestId,
             call: call,
             onConnection: (binding) {
@@ -2441,7 +2445,11 @@ class OxHarnessTransport {
       );
       request.headers.contentType = ContentType.json;
       headers.forEach(request.headers.set);
-      network.authHeaders().forEach(request.headers.set);
+      network.authHeaders().forEach((name, value) {
+        if (name.toLowerCase() != _guiOwnerTurnHeader) {
+          request.headers.set(name, value);
+        }
+      });
       if (turnRequestId != null) {
         request.headers.set('X-Ox-Turn-Request-Id', turnRequestId);
       }

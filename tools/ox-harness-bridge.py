@@ -16,6 +16,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     PUT    /v1/sessions/<id>/attachments/<id>  raw streaming body + X-Ox-* metadata
     GET    /v1/sessions/<id>/attachments/<id>  -> verified session-owned receipt
     POST   /v1/sessions/<id>/turns      {text, attachments, memory_context}  -> NDJSON
+           Local GUI owner: X-Ox-Gui-Owner-Turn: 1 publishes a turn if its conversation is shared.
     GET    /v1/sessions/<id>/turns/<turn>?after=<sequence>
     DELETE /v1/sessions/<id>/turns/<turn>
     GET    /v1/sessions/<id>/turn-requests/<request>?after=<sequence>
@@ -25,6 +26,7 @@ separate host. It exposes an authenticated HTTP/NDJSON protocol:
     GET / POST / DELETE /v1/sessions/<id>/gui-share   managed project owner publication
     GET    /v1/gui-shares                      paired project discovery
     POST   /v1/sessions/<alias>/gui-history    {receipt, after}
+    POST   /v1/sessions/<alias>/gui-activity   {receipt, known?, wait_ms?}
     POST   /v1/sessions/<alias>/gui-replay    {receipt, turn_id}  -> NDJSON
     POST   /v1/sessions/<alias>/gui-attachment  {receipt, turn_id, attachment_id}  -> bytes
     POST   /v1/sessions/<alias>/gui-continuations  {receipt, after, turn_id, text, interactive_permissions?}  -> NDJSON
@@ -82,7 +84,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.46"
+BRIDGE_VERSION = "0.61.47"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -143,7 +145,7 @@ TURN_REPLAY_ROUTE = re.compile(r"/v1/sessions/([^/]+)/(turns|turn-requests)/([a-
 WATCH_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/turns/([0-9a-f]{32})/watch")
 GUI_SHARE_PATH = re.compile(r"/v1/sessions/(oxs_[0-9a-f]{16})/gui-share")
 GUI_SHARED_SESSION_PATH = re.compile(
-    r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-replay|gui-attachment|gui-permission)")
+    r"/v1/sessions/(oxg_[0-9a-f]{32})/(gui-continuations|gui-history|gui-activity|gui-replay|gui-attachment|gui-permission)")
 WORKSPACE_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 NATIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,256}$")
 
@@ -4840,15 +4842,22 @@ class Continuations:
                             sid TEXT NOT NULL, seq INTEGER NOT NULL, turn_id TEXT NOT NULL, request_hash TEXT NOT NULL,
                             status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
                             user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
+                            started_ms INTEGER, finished_ms INTEGER,
                             PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
+                        columns = {column["name"] for column in db.execute("PRAGMA table_info(turns)")}
+                        for column in ("started_ms", "finished_ms"):
+                            if column not in columns:
+                                db.execute(f"ALTER TABLE turns ADD COLUMN {column} INTEGER")
                         db.execute("""CREATE TABLE IF NOT EXISTS turn_requests (
                             sid TEXT NOT NULL, request_id TEXT NOT NULL, turn_id TEXT NOT NULL,
                             finished_at INTEGER, sequence INTEGER NOT NULL DEFAULT 0,
                             stopped INTEGER NOT NULL DEFAULT 0, events BLOB,
                             PRIMARY KEY(sid, request_id), UNIQUE(sid, turn_id))""")
-                        now = int(time.time())
-                        db.execute("UPDATE turns SET status='interrupted', finished_at=MAX(created_at,?) WHERE status='running'",
-                                   (now,))
+                        now_ms = time.time_ns() // 1_000_000
+                        now = now_ms // 1000
+                        db.execute("""UPDATE turns SET status='interrupted', finished_at=MAX(created_at,?),
+                                      finished_ms=MAX(COALESCE(started_ms,created_at*1000),?)
+                                      WHERE status='running'""", (now, now_ms))
                         db.execute("UPDATE turn_requests SET finished_at=? WHERE finished_at IS NULL", (now,))
                         self.prune_requests(db, now)
                         db.commit()
@@ -4857,10 +4866,11 @@ class Continuations:
                         raise
                     self.db = db
                 with self.db:
-                    for (sid, turn_id), (status, answer, ended, size) in self.pending_finishes.items():
+                    for (sid, turn_id), (status, answer, ended_ms, size) in self.pending_finishes.items():
                         self.db.execute("""UPDATE turns SET status=?, finished_at=MAX(created_at,?), assistant_text=?,
+                                           finished_ms=MAX(COALESCE(started_ms,created_at*1000),?),
                                            bytes=bytes+? WHERE sid=? AND turn_id=? AND status='running'""",
-                                        (status, ended, answer, size, sid, turn_id))
+                                        (status, ended_ms // 1000, answer, ended_ms, size, sid, turn_id))
                     yield self.db
                 self.pending_finishes.clear()
             except (OSError, sqlite3.Error):
@@ -4890,8 +4900,8 @@ class Continuations:
     @staticmethod
     def attachment_receipt(sess, row, local):
         fingerprint = row.pop("request_hash")
-        alias, _, _ = fingerprint.partition(":")
-        if not re.fullmatch(r"oxg_[a-f0-9]{32}", alias) or not sess.uploads:
+        alias, _, digest = fingerprint.partition(":")
+        if digest == "owner" or not re.fullmatch(r"oxg_[a-f0-9]{32}", alias) or not sess.uploads:
             return None
         after, text = row["seq"] - 1, row["user_text"]
         if GuiShare.fingerprint(alias, after, text) == fingerprint:
@@ -4956,6 +4966,9 @@ class Continuations:
                                       FROM turns WHERE {selection} AND seq>? ORDER BY seq LIMIT 9""", (*args, cursor))
                 for row in rows:
                     record = dict(row)
+                    if share is None and row["request_hash"].endswith(":owner"):
+                        # Preserve the cursor without importing a desktop GUI turn into its own history.
+                        record["user_text"] = record["assistant_text"] = ""
                     attachment = self.attachment_receipt(sess, record, local_attachments and share is None)
                     if attachment is not None:
                         record["attachment"] = attachment
@@ -4977,17 +4990,34 @@ class Continuations:
                     **({"received_attachments": received} if received else {}),
                     "continuations": items}
 
-    def reserve(self, sid, after, turn_id, fingerprint, text):
+    def gui_activity(self, share):
+        with self.connection() as db:
+            if db is None:
+                return []
+            return db.execute("""SELECT seq, turn_id, status,
+                                 COALESCE(started_ms,created_at*1000) AS started_at_ms,
+                                 COALESCE(finished_ms,finished_at*1000,started_ms,created_at*1000) AS updated_at_ms
+                                 FROM turns WHERE sid=? AND request_hash GLOB ?
+                                 ORDER BY (status='running') DESC, seq DESC LIMIT ?""",
+                              (share.sid, share.alias + ":*", share.activity_limit)).fetchall()
+
+    def reserve(self, sid, after, turn_id, fingerprint, text, *, request_replay=None):
         with self.connection(create=True) as db:
             self.prune(db)
-            if self.head(db, sid) != after:
+            head = self.head(db, sid)
+            if after is not None and head != after:
                 raise SessionOperationError(409, "continuation_changed", "continuation history changed; review the session")
             if db.execute("SELECT 1 FROM turn_requests WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone():
                 raise SessionOperationError(409, "continuation_conflict", "turn ID already in use")
-            seq = after + 1
+            seq = head + 1
+            now_ms = time.time_ns() // 1_000_000
             db.execute("INSERT OR REPLACE INTO cursors(sid, head) VALUES(?,?)", (sid, seq))
-            db.execute("""INSERT INTO turns VALUES(?,?,?,?,'running',?,NULL,?,'',?)""",
-                       (sid, seq, turn_id, fingerprint, int(time.time()), text, self.wire_size(text)))
+            db.execute("""INSERT INTO turns (sid, seq, turn_id, request_hash, status, created_at,
+                                            user_text, assistant_text, bytes, started_ms)
+                          VALUES(?,?,?,?,'running',?,?,'',?,?)""",
+                       (sid, seq, turn_id, fingerprint, now_ms // 1000, text, self.wire_size(text), now_ms))
+            if request_replay is not None and request_replay.request_id is not None:
+                self.insert_request(db, sid, request_replay)
             self.prune(db)
 
     def existing(self, sid, turn_id):
@@ -4997,11 +5027,12 @@ class Continuations:
             row = db.execute("SELECT request_hash FROM turns WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone()
             return row["request_hash"] if row else None
 
-    def finish(self, sid, turn_id, status, answer=""):
+    def finish(self, sid, turn_id, status, answer="", *, last_activity_ms=0):
         if len(answer) > self.text_limit or self.wire_size(answer) > self.text_limit:
             status, answer = "overflow", ""
         with self.lock:
-            self.pending_finishes[(sid, turn_id)] = (status, answer, int(time.time()), self.wire_size(answer))
+            ended_ms = max(last_activity_ms, time.time_ns() // 1_000_000)
+            self.pending_finishes[(sid, turn_id)] = (status, answer, ended_ms, self.wire_size(answer))
             with self.connection() as db:
                 self.prune(db)
 
@@ -5025,12 +5056,15 @@ class Continuations:
 
     def reserve_request(self, sid, replay):
         with self.connection(create=True) as db:
-            if db.execute("SELECT 1 FROM turn_requests WHERE sid=? AND request_id=?",
-                          (sid, replay.request_id)).fetchone():
-                raise SessionOperationError(409, "turn_request_conflict", "turn request ID already in use")
-            db.execute("INSERT INTO turn_requests (sid, request_id, turn_id) VALUES(?,?,?)",
-                       (sid, replay.request_id, replay.id))
-            self.prune_requests(db, int(time.time()))
+            self.insert_request(db, sid, replay)
+
+    def insert_request(self, db, sid, replay):
+        if db.execute("SELECT 1 FROM turn_requests WHERE sid=? AND request_id=?",
+                      (sid, replay.request_id)).fetchone():
+            raise SessionOperationError(409, "turn_request_conflict", "turn request ID already in use")
+        db.execute("INSERT INTO turn_requests (sid, request_id, turn_id) VALUES(?,?,?)",
+                   (sid, replay.request_id, replay.id))
+        self.prune_requests(db, int(time.time()))
 
     def finish_request(self, sid, replay):
         data = b"".join(replay.lines) if replay.size <= replay.byte_limit and replay.sequence else None
@@ -5094,7 +5128,8 @@ class TurnReplay:
     disconnect_grace = 30
     byte_limit = 4 * 1024 * 1024
 
-    def __init__(self, *, keep_running=False, gui_approval=None, request_id=None):
+    def __init__(self, *, keep_running=False, gui_approval=None, request_id=None,
+                 gui_owner=False, gui_activity_changed=None):
         self.id = uuid.uuid4().hex
         self.request_id = request_id
         self.changed = threading.Condition()
@@ -5112,6 +5147,10 @@ class TurnReplay:
         self.cancelled = False
         self.keep_running = keep_running
         self.gui_approval = gui_approval
+        self.gui_owner = gui_owner
+        self.gui_activity_changed = gui_activity_changed
+        self.gui_updated_at_ms = 0
+        self.gui_approval_id = None
 
     @classmethod
     def restore(cls, row):
@@ -5163,11 +5202,17 @@ class TurnReplay:
     def request_stop(self):
         with self.changed:
             # Once a terminal event is selected, only a prior stop can be acknowledged.
-            if self.finishing:
+            if self.finishing or self.cancelled:
                 return self.cancelled
             self.cancelled = True
+            self.mark_gui_activity()
             self.changed.notify_all()
             return True
+
+    def mark_gui_activity(self):
+        if self.gui_activity_changed is not None:
+            self.gui_updated_at_ms = max(self.gui_updated_at_ms, time.time_ns() // 1_000_000)
+            self.gui_activity_changed()
 
     def check_running(self, *, finishing=False):
         with self.changed:
@@ -5189,22 +5234,29 @@ class TurnReplay:
             while (self.size > self.byte_limit and len(self.lines) > 1 or
                    len(self.lines) > 8192):
                 self.size -= len(self.lines.popleft())
+            if self.gui_activity_changed is not None:
+                kind = event.get("type")
+                if kind in GUI_PERMISSION_FIELDS:
+                    self.gui_approval_id = event["approval_id"] if kind == "permission_request" else None
+                    self.mark_gui_activity()
             self.changed.notify_all()
 
     @contextmanager
-    def listen(self, after):
+    def listen(self, after, *, keep_alive=True):
         with self.changed:
             if not self.sequence - len(self.lines) <= after <= self.sequence:
                 raise SessionOperationError(409, "replay_unavailable",
                                             "turn events are no longer available at this position")
-            self.listeners += 1
+            if keep_alive:
+                self.listeners += 1
         try:
             yield self._read(after)
         finally:
-            with self.changed:
-                self.listeners -= 1
-                if not self.listeners:
-                    self.detached_at = time.monotonic()
+            if keep_alive:
+                with self.changed:
+                    self.listeners -= 1
+                    if not self.listeners:
+                        self.detached_at = time.monotonic()
 
     def _read(self, after, watch_code=None):
         while True:
@@ -5232,6 +5284,8 @@ class GuiShare:
     recent_limit = 12
     recent_bytes = 24 * 1024
     attachment_limit = MAX_UPLOAD_IMAGE
+    activity_limit = 8
+    activity_wait_ms = 15_000
 
     def __init__(self, sess, binding, title, now, recent=(), *, supports_approvals=False):
         self.alias = "oxg_" + secrets.token_hex(16)
@@ -5281,6 +5335,9 @@ class GuiShare:
 
 
 class Bridge:
+    max_gui_activity_requests = 16
+    max_gui_activity_per_device = 4
+
     def __init__(self, args):
         self.children = HostChildren()
         self.opencode_server = OpencodeServer()
@@ -5306,12 +5363,21 @@ class Bridge:
         self.gui_read_slots = threading.BoundedSemaphore(2)
         self.gui_sharing_enabled = False
         self.gui_shares = {}
+        self.gui_activity_changed = threading.Condition()
+        self.gui_activity_generation = 0
+        self.gui_activity_waiters = set()
+
+    def notify_gui_activity(self):
+        with self.gui_activity_changed:
+            self.gui_activity_generation += 1
+            self.gui_activity_changed.notify_all()
 
     def set_gui_sharing(self, active):
         with self.gui_share_lock:
             self.gui_sharing_enabled = active
             if not active:
                 self.gui_shares.clear()
+        self.notify_gui_activity()
 
     def gui_share_binding(self, sess):
         if (sess is None or sess.terminal_sync is not False or sess.native_adopted
@@ -5360,6 +5426,7 @@ class Bridge:
                 if previous is not None:
                     del self.gui_shares[previous]
                 self.gui_shares[share.alias] = share
+                self.notify_gui_activity()
                 return descriptor
 
     def revoke_gui_share(self, sid):
@@ -5367,6 +5434,7 @@ class Bridge:
             for alias, share in list(self.gui_shares.items()):
                 if share.sid == sid:
                     del self.gui_shares[alias]
+        self.notify_gui_activity()
 
     def gui_share_status(self, sid, expected_native=None):
         with self.gui_share_lock:
@@ -5418,6 +5486,77 @@ class Bridge:
             if after == 0 and share.recent:
                 page["recent_messages"] = [{"role": role, "text": text} for role, text in share.recent]
             return page
+
+    def gui_share_activity(self, alias, body, *, device_token, peer_closed):
+        known, wait_ms = body.get("known"), body.get("wait_ms", 0)
+        if ("receipt" not in body or set(body) - {"receipt", "known", "wait_ms"}
+                or ("known" in body and (not isinstance(known, str) or not re.fullmatch(r"[0-9a-f]{64}", known)))
+                or type(wait_ms) is not int or not 0 <= wait_ms <= GuiShare.activity_wait_ms):
+            raise ValueError("invalid GUI activity request")
+        device = self.device_pairing.token_digest(device_token)
+        key = (device, alias)
+        changed = self.gui_activity_changed
+        waiting = False
+        try:
+            deadline = time.monotonic() + wait_ms / 1000
+            while True:
+                with changed:
+                    generation = self.gui_activity_generation
+                if self.closing.is_set() or peer_closed():
+                    raise ClientDisconnected
+                with self.gui_share_lock:
+                    share, _ = self.checked_gui_share(alias, body["receipt"], device_token=device_token)
+                    turns = [self.gui_activity_row(share, row, device) for row in self.continuations.gui_activity(share)]
+                    encoded = json.dumps(turns, sort_keys=True, separators=(",", ":")).encode("ascii")
+                    revision = hashlib.sha256(encoded).hexdigest()
+                    remaining = deadline - time.monotonic()
+                    if revision != known or remaining <= 0:
+                        self.checked_gui_share(alias, body["receipt"], device_token=device_token)
+                        return {"ok": True, "session_id": alias, "revision": revision, "turns": turns}
+                # Recheck detached TCP peers, share expiry and CLI device revocations during the wait.
+                with changed:
+                    if not waiting:
+                        waiters = self.gui_activity_waiters
+                        if (key in waiters or len(waiters) >= self.max_gui_activity_requests
+                                or sum(owner == device for owner, _ in waiters) >= self.max_gui_activity_per_device):
+                            raise SessionOperationError(429, "gui_activity_busy",
+                                                        "too many GUI activity requests are in progress")
+                        waiters.add(key)
+                        waiting = True
+                    if generation == self.gui_activity_generation:
+                        changed.wait(timeout=min(0.5, remaining))
+        finally:
+            if waiting:
+                with changed:
+                    self.gui_activity_waiters.remove(key)
+
+    def gui_activity_row(self, share, row, device):
+        status = row["status"]
+        updated = row["updated_at_ms"]
+        can_approve = False
+        if status == "running":
+            replay = self.replay(share.sid, row["turn_id"])
+            if replay is None:
+                status = "failed"
+            else:
+                with self.permission_lock, replay.changed:
+                    updated = max(updated, replay.gui_updated_at_ms)
+                    pending = self.pending_permissions.get((share.sid, replay.gui_approval_id))
+                    if pending is not None:
+                        updated = max(updated, pending.get("decided_at_ms", 0))
+                    if replay.cancelled:
+                        status = "stopping"
+                    elif (pending is not None and pending["published"] and pending["value"] is None
+                          and pending["deadline"] > time.monotonic()):
+                        status = "waiting_for_approval"
+                        scope = replay.gui_approval_for(share.alias, device)
+                        can_approve = scope is not None and pending["gui_scope"] is scope
+        elif status == "overflow":
+            status = "completed"
+        elif status not in ("completed", "stopped"):
+            status = "failed"
+        return {"turn_id": row["turn_id"], "sequence": row["seq"], "status": status,
+                "started_at_ms": row["started_at_ms"], "updated_at_ms": updated, "can_approve": can_approve}
 
     def gui_share_replay(self, alias, body, *, device_token):
         turn_id = body.get("turn_id")
@@ -5632,8 +5771,16 @@ class Bridge:
             return self.start_replay(sid, body, (turn_id, after, fingerprint), gui_share=gui_share,
                                      gui_attachment=gui_attachment, gui_scope=gui_scope)
 
+    def start_gui_owner_turn(self, sid, body, *, request_id):
+        with self.gui_share_lock:
+            self.prune_gui_shares(time.monotonic())
+            share = next((entry for entry in self.gui_shares.values() if entry.sid == sid), None)
+            if share is None or self.gui_share_binding(self.registry.get(sid)) != share.binding:
+                return None
+            return self.start_replay(sid, body, gui_share=share, gui_owner=True, request_id=request_id)
+
     def start_replay(self, sid, body, sync=None, *, gui_share=None, gui_attachment=None,
-                     gui_scope=None, request_id=None):
+                     gui_scope=None, request_id=None, gui_owner=False):
         operation = self.session_operation(sid)
         sess = operation.__enter__()
         try:
@@ -5641,7 +5788,8 @@ class Bridge:
             if gui_share is not None:
                 if gui_share.expires <= time.monotonic() or self.gui_share_binding(sess) != gui_share.binding:
                     raise SessionOperationError(404, "gui_share_unavailable", "GUI share is no longer available")
-                expected_native = sess.native
+                if not gui_owner:
+                    expected_native = sess.native
             self.verify_terminal_receiver(sess, body)
             with self.replay_lock:
                 if self.closing.is_set():
@@ -5662,9 +5810,16 @@ class Bridge:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
                     discard = finished[0]
-                replay = TurnReplay(keep_running=gui_share is not None, gui_approval=gui_scope,
-                                    request_id=request_id)
-                if sync is not None:
+                replay = TurnReplay(keep_running=gui_share is not None and not gui_owner,
+                                    gui_approval=gui_scope, request_id=request_id, gui_owner=gui_owner,
+                                    gui_activity_changed=self.notify_gui_activity if gui_share else None)
+                owner_text_overflow = False
+                if gui_owner:
+                    text = clip(body["text"], MAX_TEXT)
+                    owner_text_overflow = self.continuations.wire_size(text) > self.continuations.text_limit
+                    self.continuations.reserve(sid, None, replay.id, gui_share.alias + ":owner",
+                                               "" if owner_text_overflow else text, request_replay=replay)
+                elif sync is not None:
                     turn_id, after, fingerprint = sync
                     if (sid, turn_id) in self.replays:
                         raise SessionOperationError(409, "continuation_conflict", "turn ID already in use")
@@ -5681,25 +5836,29 @@ class Bridge:
                     self.continuations.reserve(sid, after, turn_id, fingerprint, body["text"])
                     replay.id = turn_id
                     replay.link_live_view = body.get("live_view", False)
-                if request_id is not None:
+                elif request_id is not None:
                     self.continuations.reserve_request(sid, replay)
                 if discard is not None:
                     self.replays.pop(discard).revoke_watch()
                 key = (sid, replay.id)
                 self.replays[key] = replay
+                stored_turn = sync is not None or gui_owner
                 worker = threading.Thread(target=copy_context().run,
-                                          args=(self._run_replay, operation, sess, body, replay, sync is not None,
-                                                expected_native),
+                                          args=(self._run_replay, operation, sess, body, replay, stored_turn,
+                                                expected_native, gui_share if gui_owner else None, owner_text_overflow),
                                           daemon=True)
                 try:
                     worker.start()
                 except Exception:
                     del self.replays[key]
-                    if sync is not None:
+                    if stored_turn:
                         self.continuations.finish(sid, replay.id, "failed")
                     if request_id is not None:
                         self.finish_request_replay(sid, replay)
                     raise
+                finally:
+                    if gui_share is not None:
+                        self.notify_gui_activity()
         except BaseException:
             operation.__exit__(*sys.exc_info())
             raise
@@ -5768,7 +5927,8 @@ class Bridge:
                         return replay
         raise SessionOperationError(404, "watch_unavailable", "viewing code is no longer active")
 
-    def _run_replay(self, operation, sess, body, replay, sync=False, expected_native=None):
+    def _run_replay(self, operation, sess, body, replay, sync=False, expected_native=None,
+                    owner_share=None, owner_text_overflow=False):
         terminal = {"type": "error", "session_id": sess.id,
                     "message": "turn ended before reporting a result"}
         text_buffer = bytearray()
@@ -5780,6 +5940,11 @@ class Bridge:
                 options["gui_scope"] = replay.gui_approval
             with closing(self.run_turn(sess, body, on_idle=replay.check_running, **options)) as events:
                 for event in events:
+                    if owner_share is not None and sess.native != owner_share.binding[0]:
+                        with self.gui_share_lock:
+                            self.gui_shares.pop(owner_share.alias, None)
+                        self.notify_gui_activity()
+                        owner_share = None
                     finishing = event["type"] in ("done", "error")
                     replay.check_running(finishing=finishing)
                     if finishing:
@@ -5815,14 +5980,22 @@ class Bridge:
             if sync:
                 if terminal["type"] == "done":
                     answer = terminal.get("text") or text_buffer.decode()
-                    status = "overflow" if not answer and text_overflow else "completed"
+                    status = "overflow" if owner_text_overflow or not answer and text_overflow else "completed"
+                    if owner_text_overflow:
+                        answer = ""
                 else:
                     status = "stopped" if stopped else "interrupted" if interrupted else "failed"
                     answer = ""
                 try:
-                    self.continuations.finish(sess.id, replay.id, status, answer)
+                    self.continuations.finish(sess.id, replay.id, status, answer,
+                                              last_activity_ms=replay.gui_updated_at_ms)
                 except SessionOperationError:
-                    terminal = {"type": "error", "session_id": sess.id, "message": "Host could not save the terminal handoff"}
+                    if replay.gui_owner:
+                        log("Host could not save the published GUI turn")
+                    else:
+                        terminal = {"type": "error", "session_id": sess.id, "message": "Host could not save the terminal handoff"}
+                if replay.gui_activity_changed is not None:
+                    replay.gui_activity_changed()
             with replay.changed:
                 try:
                     replay.publish(terminal)
@@ -5916,7 +6089,9 @@ class Bridge:
                 del self.permission_receipts[next(iter(self.permission_receipts))]
             self.permission_receipts[key] = (allowed, now + 120, gui_scope)
             pending["value"] = allowed
+            pending["decided_at_ms"] = time.time_ns() // 1_000_000
             pending["event"].set()
+            self.notify_gui_activity()
             return True
 
     def check_cwd(self, value: str) -> str:
@@ -7388,6 +7563,28 @@ class Handler(BaseHTTPRequestHandler):
                 return
             yield gui_continuation_event(alias, line, approvals=approvals)
 
+    def gui_activity_peer_closed(self):
+        if self.server.transport_closing:
+            return True
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable and not self.connection.recv(1, socket.MSG_PEEK))
+        except (OSError, ValueError):
+            return True
+
+    def send_gui_activity(self, alias, token):
+        self.close_connection = True
+        self.connection.settimeout(5)
+        try:
+            if self.headers.get("Transfer-Encoding"):
+                raise ValueError("invalid GUI activity request")
+            body = self.read_body(2048)
+            page = self.bridge.gui_share_activity(
+                alias, body, device_token=token, peer_closed=self.gui_activity_peer_closed)
+            self.send_json(200, page)
+        except (ClientDisconnected, ConnectionError, TimeoutError):
+            pass
+
     def stream_gui_attachment(self, alias, body, token):
         self.close_connection = True
         with self.bridge.gui_share_attachment(alias, body, device_token=token) as (asset, snapshot):
@@ -7670,6 +7867,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200, self.bridge.gui_share_history(alias, self.read_body(2048),
                                                                     device_token=token))
                     return
+                if action == "gui-activity":
+                    self.send_gui_activity(alias, token)
+                    return
                 if action == "gui-attachment":
                     self.stream_gui_attachment(alias, self.read_body(2048), token)
                     return
@@ -7683,7 +7883,7 @@ class Handler(BaseHTTPRequestHandler):
                     receipt = body["receipt"]
                 else:
                     replay, receipt = self.receive_gui_turn(alias, token)
-                with replay.listen(0) as lines:
+                with replay.listen(0, keep_alive=not replay.gui_owner) as lines:
                     self.send_event_stream(self.gui_replay_events(alias, receipt, token, replay, lines),
                                            turn_id=replay.id)
                 return
@@ -7765,6 +7965,12 @@ class Handler(BaseHTTPRequestHandler):
                 if request_ids and (len(request_ids) != 1 or not re.fullmatch(r"[a-f0-9]{32}", request_ids[0])):
                     raise ValueError("invalid turn request ID")
                 request_id = request_ids[0] if request_ids else None
+                if (self.headers.get_all("X-Ox-Gui-Owner-Turn", []) == ["1"]
+                        and self.gui_share_owner()):
+                    replay = self.bridge.start_gui_owner_turn(sid, body, request_id=request_id)
+                    if replay is not None:
+                        self.stream_replay(replay, 0)
+                        return
                 if request_id is not None or self.server.sharing or body.get("resume_event_stream") is True:
                     replay = self.bridge.start_replay(sid, body, request_id=request_id)
                     self.stream_replay(replay, 0)
@@ -7786,7 +7992,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
         except ValueError as exc:
             self.send_json(400, {"ok": False, "error": str(exc)})
-        except BrokenPipeError:
+        except ConnectionError:
             pass
         except Exception as exc:
             traceback.print_exc()
@@ -8054,6 +8260,7 @@ class BridgeHTTPServer(ThreadingHTTPServer):
         with self.requests_changed:
             self.transport_closing = True
             requests = tuple(self.open_requests)
+        self.bridge.notify_gui_activity()
         super().server_close()
         for request in requests:
             try:
@@ -8549,6 +8756,7 @@ class ManagedSharing:
                     pairing.revoke(ident)
                 except ValueError:
                     raise SessionOperationError(404, "device_not_found", "device not found") from None
+                self.bridge.notify_gui_activity()
                 return {}
             return self.status()
 

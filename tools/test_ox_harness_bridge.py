@@ -890,6 +890,39 @@ class ManagedSharingTest(unittest.TestCase):
                 return seen
         self.fail(f"missing {kind}: {seen}")
 
+    def gui_activity(self, share, token, **fields):
+        status, page = self.request("POST", f"/v1/sessions/{share['session_id']}/gui-activity",
+                                    {"receipt": share["receipt"], **fields}, token=token, shared=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(page), {"ok", "session_id", "revision", "turns"})
+        self.assertEqual((page["ok"], page["session_id"]), (True, share["session_id"]))
+        self.assertEqual(page["revision"], hashlib.sha256(
+            json.dumps(page["turns"], separators=(",", ":"), sort_keys=True).encode()).hexdigest())
+        for row in page["turns"]:
+            self.assertEqual(set(row), {"turn_id", "sequence", "status", "started_at_ms", "updated_at_ms",
+                                        "can_approve"})
+            self.assertRegex(row["turn_id"], r"^[0-9a-f]{32}$")
+            self.assertGreater(row["sequence"], 0)
+            self.assertGreater(row["started_at_ms"], 0)
+            self.assertGreaterEqual(row["updated_at_ms"], row["started_at_ms"])
+        return page
+
+    @contextmanager
+    def wait_gui_activity(self, share, token, revision):
+        path = f"/v1/sessions/{share['session_id']}/gui-activity"
+        body = {"receipt": share["receipt"], "known": revision, "wait_ms": 15_000}
+        with closing(http.client.HTTPConnection(self.shared, self.share_port, timeout=4)) as conn:
+            conn.request("POST", path, json.dumps(body), {
+                "Authorization": "Bearer " + token, "Content-Type": "application/json", "Connection": "close",
+            })
+            self.assertFalse(select.select([conn.sock], [], [], .08)[0])
+            yield conn
+
+    @staticmethod
+    def receive_gui_activity(conn):
+        with conn.getresponse() as response:
+            return response.status, json.loads(response.read())
+
     def test_gui_approval_is_bound_to_the_submitting_device_and_replay(self):
         fixture_bin = self.root / "bin"
         fixture_bin.mkdir()
@@ -922,6 +955,13 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(approval, {"type": "permission_request", "session_id": alias,
                                     "event_seq": len(before), "approval_id": approval_id,
                                     "title": "运行命令", "detail": "pwd"})
+        phone_activity = self.gui_activity(share, phone)
+        observing = self.gui_activity(share, observer)
+        self.assertNotEqual(phone_activity["revision"], observing["revision"])
+        pending, = phone_activity["turns"]
+        self.assertEqual((pending["turn_id"], pending["sequence"], pending["status"], pending["can_approve"]),
+                         (turn_id, share["after"] + 1, "waiting_for_approval", True))
+        self.assertEqual(observing["turns"], [{**pending, "can_approve": False}])
         choice = {**replay_body, "approval_id": approval_id, "decision": "allow_once"}
         with self.gui_stream(remote + "/gui-replay", replay_body, observer) as reading:
             generic = self.through_gui_event(reading, "permission")
@@ -945,6 +985,11 @@ class ManagedSharingTest(unittest.TestCase):
         self.assertEqual(answered, {"type": "permission_answered", "approval_id": approval_id,
                                     "allowed": True, "session_id": alias, "event_seq": len(before) + 1})
         self.assertEqual((after[-1]["type"], after[-1]["text"]), ("done", "Codex 回复"))
+        settled, = self.gui_activity(share, phone)["turns"]
+        self.assertEqual((settled["turn_id"], settled["sequence"], settled["status"], settled["can_approve"]),
+                         (turn_id, pending["sequence"], "completed", False))
+        self.assertEqual(settled["started_at_ms"], pending["started_at_ms"])
+        self.assertGreaterEqual(settled["updated_at_ms"], pending["updated_at_ms"])
         complete = [*before, *after]
         self.assertEqual([row["event_seq"] for row in complete], list(range(1, len(complete) + 1)))
         self.assertTrue(all(row["session_id"] == alias for row in complete))
@@ -1011,6 +1056,291 @@ class ManagedSharingTest(unittest.TestCase):
                         "POST", f"/v1/sessions/{share['session_id']}/gui-permission",
                         {**choice, "receipt": share["receipt"]}, shared=True, token=phone,
                     )[0], 404)
+
+    def test_gui_owner_turn_activity_uses_original_turn_and_permission(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "codex"
+        decision = '        assert decision["id"] == "approval" and decision["result"]["decision"] == expected\n'
+        gate = """
+        if prompt == "codex approval":
+            from pathlib import Path
+            import time
+            deadline = time.monotonic() + 6
+            while not Path("release-owner").exists():
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+"""
+        cli.write_text(f"#!{sys.executable}\n" + CODEX_FIXTURE.replace(decision, decision + gate, 1))
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, phone = self.pair()
+        release = self.work / "release-owner"
+        self.addCleanup(release.touch)
+        status, created = self.request("POST", "/v1/sessions", {"harness": "codex", "model": "fixture-model"},
+                                       token=self.token)
+        self.assertEqual(status, 201)
+        sid = "/v1/sessions/" + created["session"]["session_id"]
+        marker = {"X-Ox-Gui-Owner-Turn": "1"}
+        for token, shared in ((self.token, False), (phone, True)):
+            status, reply = self.request("POST", sid + "/turns", {"text": "private before publication"},
+                                         token=token, shared=shared, headers=marker)
+            self.assertEqual((status, reply[-1]["type"]), (200, "done"))
+        status, published = self.request("POST", sid + "/gui-share", token=self.token)
+        self.assertEqual(status, 201)
+        share = published["session"]
+        self.assertEqual(share["after"], 0)
+        remote = f"/v1/sessions/{share['session_id']}"
+        history_body = {"receipt": share["receipt"], "after": 0}
+        empty = self.gui_activity(share, phone)
+        self.assertEqual(empty["turns"], [])
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "forged owner"}, token=phone,
+                                      shared=True, headers=marker)[0], 404)
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "private API call"},
+                                      token=self.token)[1][-1]["type"], "done")
+        private_turn = {"text": "private terminal continuation", "after": 0, "turn_id": bridge.uuid.uuid4().hex}
+        self.assertEqual(self.request("POST", sid + "/continuations", private_turn,
+                                      token=self.token)[1][-1]["type"], "done")
+        self.assertEqual(self.gui_activity(share, phone), empty)
+
+        body = {"text": "codex approval", "interactive_permissions": True}
+        request_id = bridge.uuid.uuid4().hex
+        turn_headers = {**marker, "X-Ox-Turn-Request-Id": request_id}
+        owner_headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json", **turn_headers}
+        with self.wait_gui_activity(share, phone, empty["revision"]) as started, \
+                closing(http.client.HTTPConnection(self.owner, self.port, timeout=5)) as owner:
+            owner.request("POST", sid + "/turns", json.dumps(body), owner_headers)
+            with owner.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                turn_id = response.getheader("X-Ox-Turn-Id")
+                self.assertRegex(turn_id, r"^[0-9a-f]{32}$")
+                events = (json.loads(line) for line in response if line.strip())
+                pending = self.through_gui_event(events, "permission_request")[-1]
+            status, wake = self.receive_gui_activity(started)
+            self.assertEqual(status, 200)
+            self.assertEqual(wake["turns"][0]["turn_id"], turn_id)
+            self.assertIn(wake["turns"][0]["status"], ("running", "waiting_for_approval"))
+
+        waiting = self.gui_activity(share, phone)
+        row, = waiting["turns"]
+        self.assertEqual((row["turn_id"], row["sequence"], row["status"], row["can_approve"]),
+                         (turn_id, 2, "waiting_for_approval", False))
+        replay_body = {"receipt": share["receipt"], "turn_id": turn_id}
+        with self.gui_stream(remote + "/gui-replay", replay_body, phone) as events:
+            permission = self.through_gui_event(events, "permission")[-1]
+            self.assertEqual(set(permission), {"type", "session_id", "event_seq"})
+        choice = {"decision": "allow_once"}
+        approval = {"approval_id": pending["approval_id"]}
+        self.assertEqual(self.request("POST", remote + "/gui-permission", {**replay_body, **approval, **choice},
+                                      token=phone, shared=True)[0], 404)
+        lookup = sid + f"/turn-requests/{request_id}?after=0"
+        with closing(http.client.HTTPConnection(self.owner, self.port, timeout=5)) as owner:
+            owner.request("GET", lookup, headers=owner_headers)
+            with owner.getresponse() as response:
+                self.assertEqual((response.status, response.getheader("X-Ox-Turn-Id")), (200, turn_id))
+                restored = (json.loads(line) for line in response if line.strip())
+                self.assertEqual(self.through_gui_event(restored, "permission_request")[-1], pending)
+                with self.wait_gui_activity(share, phone, waiting["revision"]) as resumed:
+                    self.assertEqual(self.request("POST", sid + f"/permissions/{approval['approval_id']}",
+                                                  choice, token=self.token), (200, {"ok": True}))
+                    status, activity = self.receive_gui_activity(resumed)
+                self.assertEqual(status, 200)
+                live, = activity["turns"]
+                self.assertEqual((live["turn_id"], live["sequence"], live["status"], live["can_approve"]),
+                                 (turn_id, 2, "running", False))
+                status, history = self.request("POST", remote + "/gui-history", history_body, token=phone, shared=True)
+                self.assertEqual(status, 200)
+                running, = history["continuations"]
+                self.assertEqual((running["turn_id"], running["seq"], running["status"], running["user_text"]),
+                                 (turn_id, 2, "running", body["text"]))
+                self.assertTrue(self.through_gui_event(restored, "permission_answered")[-1]["allowed"])
+                with self.wait_gui_activity(share, phone, self.gui_activity(share, phone)["revision"]) as finished:
+                    release.touch()
+                    self.assertEqual(list(restored)[-1]["type"], "done")
+                    status, ended = self.receive_gui_activity(finished)
+                self.assertEqual(status, 200)
+                self.assertEqual(ended["turns"][0]["status"], "completed")
+
+        _, history = self.request("POST", remote + "/gui-history", history_body, token=phone, shared=True)
+        finished_turn, = history["continuations"]
+        self.assertEqual((finished_turn["turn_id"], finished_turn["seq"], finished_turn["assistant_text"]),
+                         (turn_id, 2, "Codex 回复"))
+        _, owner_history = self.request("GET", sid + "/continuations", token=self.token)
+        self.assertEqual([(row["seq"], row["user_text"], row["assistant_text"]) for row in owner_history["continuations"]],
+                         [(1, private_turn["text"], "Codex 回复"), (2, "", "")])
+        _, renewed = self.request("POST", sid + "/gui-share", token=self.token)
+        self.assertNotEqual(renewed["session"]["session_id"], share["session_id"])
+        self.assertEqual(self.gui_activity(renewed["session"], phone)["turns"], [])
+        self.assertEqual(self.request("POST", remote + "/gui-activity", {"receipt": share["receipt"]},
+                                      token=phone, shared=True)[1]["code"], "gui_share_unavailable")
+        self.close_host(self.proc)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        self.assertEqual(self.request("GET", lookup, token=self.token, expected_turn=turn_id)[1][-1]["type"], "done")
+        _, republished = self.request("POST", sid + "/gui-share", token=self.token)
+        new_share = republished["session"]
+        self.assertEqual(new_share["after"], 2)
+        status, duplicate = self.request("POST", sid + "/turns", body, token=self.token, headers=turn_headers)
+        self.assertEqual((status, duplicate["code"]), (409, "turn_request_conflict"))
+        self.assertEqual(self.gui_activity(new_share, phone)["turns"], [])
+        self.assertEqual(self.request("GET", sid + "/continuations", token=self.token)[1], owner_history)
+
+    def test_gui_owner_native_reset_revokes_old_share_and_keeps_owner_reply(self):
+        fixture_bin = self.root / "bin"
+        fixture_bin.mkdir()
+        cli = fixture_bin / "claude"
+        cli.write_text(f"#!{sys.executable}\n" + r"""
+import json
+import sys
+
+def emit(**fields):
+    print(json.dumps(fields), flush=True)
+
+flag = "--resume" if "--resume" in sys.argv else "--session-id"
+prior = sys.argv[sys.argv.index(flag) + 1]
+prompt = sys.argv[-1]
+if prompt == "reset conversation":
+    emit(type="system", subtype="init", session_id=prior)
+    emit(type="conversation_reset", session_id=prior)
+    native = "next-native"
+else:
+    native = prior
+emit(type="system", subtype="init", session_id=native)
+emit(type="result", session_id=native, result="fixture " + prompt, is_error=False)
+""")
+        cli.chmod(0o700)
+        self.start_host(fixture_bin=fixture_bin)
+        self.share()
+        _, phone = self.pair()
+        _, created = self.request("POST", "/v1/sessions", {"harness": "claude", "model": "fixture-model"},
+                                  token=self.token)
+        sid = "/v1/sessions/" + created["session"]["session_id"]
+        _, ready = self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)
+        prior = ready[-1]["native_session"]
+        _, published = self.request("POST", sid + "/gui-share", token=self.token)
+        share = published["session"]
+        reset = {"text": "reset conversation"}
+        status, owner = self.request("POST", sid + "/turns", reset, token=self.token,
+                                     headers={"X-Ox-Gui-Owner-Turn": "1"})
+        self.assertEqual((status, owner[-1]["type"], owner[-1]["native_session"], owner[-1]["text"]),
+                         (200, "done", "next-native", "fixture reset conversation"))
+        self.assertNotEqual(prior, owner[-1]["native_session"])
+        remote = f"/v1/sessions/{share['session_id']}"
+        self.assertEqual(self.request("POST", remote + "/gui-activity", {"receipt": share["receipt"]},
+                                      token=phone, shared=True)[1]["code"], "gui_share_unavailable")
+        self.assertEqual(self.request("POST", remote + "/gui-history", {"receipt": share["receipt"], "after": 0},
+                                      token=phone, shared=True)[1]["code"], "gui_share_unavailable")
+        self.assertEqual(self.request("GET", "/v1/gui-shares", token=phone, shared=True)[1]["sessions"], [])
+        _, replacement = self.request("POST", sid + "/gui-share", token=self.token)
+        self.assertEqual(self.gui_activity(replacement["session"], phone)["turns"], [])
+
+    def test_gui_activity_bounds_recent_rows_and_reports_stop_and_failure(self):
+        self.start_host()
+        self.share()
+        _, phone = self.pair()
+        sid = self.session()
+        self.assertEqual(self.request("POST", sid + "/turns", {"text": "ready"}, token=self.token)[0], 200)
+        _, published = self.request("POST", sid + "/gui-share", token=self.token)
+        share = published["session"]
+        remote = f"/v1/sessions/{share['session_id']}"
+        receipt = share["receipt"]
+        for seq in range(9):
+            text = "fail test" if seq == 8 else f"test {seq}"
+            status, events = self.request("POST", remote + "/gui-continuations",
+                                          {"receipt": receipt, "text": text, "after": seq, "turn_id": bridge.uuid.uuid4().hex},
+                                          token=phone, shared=True)
+            self.assertEqual((status, events[-1]["type"]), (200, "error" if seq == 8 else "done"))
+        stable = self.gui_activity(share, phone)
+        self.assertEqual([(row["sequence"], row["status"]) for row in stable["turns"]],
+                         [(9, "failed"), *[(seq, "completed") for seq in range(8, 1, -1)]])
+        self.assertEqual(self.gui_activity(share, phone, known=stable["revision"], wait_ms=30), stable)
+        turn_id = bridge.uuid.uuid4().hex
+        body = {"receipt": receipt, "text": "slow stop", "after": 9, "turn_id": turn_id}
+        with self.gui_stream(remote + "/gui-continuations", body, phone) as events:
+            self.through_gui_event(events, "session")
+            running = self.gui_activity(share, phone)
+            self.assertEqual([row["sequence"] for row in running["turns"]], list(range(10, 2, -1)))
+            self.assertEqual(running["turns"][0]["status"], "running")
+            with self.wait_gui_activity(share, phone, running["revision"]) as stopping:
+                self.assertEqual(self.request("DELETE", sid + f"/turns/{turn_id}", token=self.token), (200, {"ok": True}))
+                status, interim = self.receive_gui_activity(stopping)
+            self.assertEqual(status, 200)
+            self.assertEqual((interim["turns"][0]["turn_id"], interim["turns"][0]["status"]), (turn_id, "stopping"))
+            self.assertEqual(list(events)[-1]["type"], "error")
+        settled = self.gui_activity(share, phone)
+        self.assertEqual([(row["sequence"], row["status"]) for row in settled["turns"][:2]], [(10, "stopped"), (9, "failed")])
+        self.assertEqual({row["can_approve"] for row in settled["turns"]}, {False})
+        body = {**body, "turn_id": bridge.uuid.uuid4().hex, "after": 10,
+                "text": "x" * (bridge.Continuations.text_limit - 2)}
+        _, events = self.request("POST", remote + "/gui-continuations", body, token=phone, shared=True)
+        self.assertEqual(events[-1]["type"], "done")
+        _, history = self.request("POST", remote + "/gui-history", {"receipt": receipt, "after": 10},
+                                  token=phone, shared=True)
+        overflow, = history["continuations"]
+        self.assertEqual((overflow["status"], overflow["assistant_text"]), ("overflow", ""))
+        self.assertEqual(self.gui_activity(share, phone)["turns"][0]["status"], "completed")
+
+    def test_gui_activity_caps_waiters_and_rechecks_revocation(self):
+        self.start_host()
+        self.share()
+        device, phone = self.pair()
+        _, observer = self.pair()
+        sessions = []
+        for index in range(5):
+            sid = self.session()
+            self.assertEqual(self.request("POST", sid + "/turns", {"text": f"test {index}"}, token=self.token)[0], 200)
+            _, published = self.request("POST", sid + "/gui-share", token=self.token)
+            sessions.append((sid, published["session"]))
+        fifth = sessions[-1][1]
+        path = f"/v1/sessions/{fifth['session_id']}/gui-activity"
+        body = {"receipt": fifth["receipt"]}
+        revision = self.gui_activity(fifth, phone)["revision"]
+        for payload in ({}, {**body, "known": "A" * 64}, {**body, "known": None}, {**body, "wait_ms": True},
+                        {**body, "wait_ms": -1}, {**body, "wait_ms": 15_001}, {**body, "after": 0}):
+            self.assertEqual(self.request("POST", path, payload, token=phone, shared=True)[0], 400)
+        self.assertEqual(self.request("POST", path, body, token=self.token)[0], 403)
+        self.assertEqual(self.request("POST", path, body, token=self.token, shared=True)[0], 401)
+        self.assertEqual(self.request("POST", path, body, token=body["receipt"], shared=True)[0], 401)
+        self.assertEqual(self.request("POST", path, {**body, "receipt": sessions[0][1]["receipt"]},
+                                      token=phone, shared=True)[0], 404)
+        self.assertEqual(self.gui_activity(fifth, phone, known="0" * 64, wait_ms=15_000)["revision"], revision)
+        with ExitStack() as clients:
+            waits = [clients.enter_context(self.wait_gui_activity(share, phone, revision)) for _, share in sessions[:4]]
+            duplicate = {"receipt": sessions[0][1]["receipt"], "known": revision, "wait_ms": 15_000}
+            first = f"/v1/sessions/{sessions[0][1]['session_id']}/gui-activity"
+            self.assertEqual(self.request("POST", first, duplicate, token=phone, shared=True)[0], 429)
+            status, busy = self.request("POST", path, {**body, "known": revision, "wait_ms": 15_000},
+                                        token=phone, shared=True)
+            self.assertEqual((status, busy["code"]), (429, "gui_activity_busy"))
+            self.assertEqual(self.gui_activity(fifth, phone)["revision"], revision)
+            with self.wait_gui_activity(fifth, observer, revision) as also_waiting:
+                self.assertEqual(self.command("device_revoke", deviceId=device), {})
+                for waiting in waits:
+                    status, denied = self.receive_gui_activity(waiting)
+                    self.assertEqual((status, denied["code"]), (401, "unauthorized"))
+                self.assertTrue(self.request("DELETE", sessions[-1][0] + "/gui-share", token=self.token)[1]["ok"])
+                status, revoked = self.receive_gui_activity(also_waiting)
+                self.assertEqual((status, revoked["code"]), (404, "gui_share_unavailable"))
+        share = sessions[0][1]
+        with self.wait_gui_activity(share, observer, revision):
+            pass
+        deadline = time.monotonic() + 2
+        while True:
+            status, page = self.request("POST", first, {**duplicate, "wait_ms": 50}, token=observer, shared=True)
+            if status != 429:
+                break
+            self.assertLess(time.monotonic(), deadline, "disconnected request kept its wait slot")
+            time.sleep(.03)
+        self.assertEqual((status, page["revision"]), (200, revision))
+        with self.wait_gui_activity(share, observer, revision) as shared_close:
+            self.command("share_stop")
+            try:
+                status, revoked = self.receive_gui_activity(shared_close)
+            except (http.client.RemoteDisconnected, ConnectionResetError):
+                pass
+            else:
+                self.assertEqual((status, revoked["code"]), (404, "gui_share_unavailable"))
 
     def test_shared_auth_workspaces_and_revocation(self):
         self.assertIsNone(self.start_host()["lastEndpoint"])
@@ -3117,6 +3447,42 @@ print(json.dumps({"type": "text", "sessionID": "ses_" + directory.name,
             finally:
                 duplicate.close()
                 owner.close()
+
+    def test_gui_activity_reads_preexisting_continuation_timestamps(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            sess = bridge.Session("oxs_" + "0"*16, "opencode", directory)
+            share = bridge.GuiShare(sess, (), "", time.monotonic())
+            store = bridge.Continuations(Path(directory))
+            created = int(time.time()) - 10
+            with closing(sqlite3.connect(store.path)) as db, db:
+                db.execute("""CREATE TABLE turns (
+                    sid TEXT NOT NULL, seq INTEGER NOT NULL, turn_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+                    status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
+                    user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
+                    PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
+                db.execute("CREATE TABLE cursors (sid TEXT PRIMARY KEY, head INTEGER NOT NULL)")
+                db.execute("INSERT INTO cursors VALUES(?,2)", (sess.id,))
+                db.executemany("INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?,?)", [
+                    (sess.id, 1, "1"*32, share.alias + ":" + "a"*64, "completed",
+                     created, created + 2, "input", "reply", 12),
+                    (sess.id, 2, "2"*32, share.alias + ":" + "b"*64, "running",
+                     created + 4, None, "unfinished", "", 12),
+                ])
+            try:
+                interrupted, saved = store.gui_activity(share)
+                self.assertEqual((saved["status"], saved["started_at_ms"], saved["updated_at_ms"]),
+                                 ("completed", created * 1000, (created + 2) * 1000))
+                self.assertEqual((interrupted["status"], interrupted["started_at_ms"]),
+                                 ("interrupted", (created + 4) * 1000))
+                self.assertGreaterEqual(interrupted["updated_at_ms"], interrupted["started_at_ms"])
+                self.assertEqual(store.page(sess, 0, share=share)["continuations"][0]["assistant_text"], "reply")
+                store.reserve(sess.id, 2, "3"*32, share.alias + ":" + "c"*64, "new input")
+                active = store.gui_activity(share)[0]
+                self.assertEqual((active["seq"], active["status"]), (3, "running"))
+                self.assertEqual(active["started_at_ms"], active["updated_at_ms"])
+            finally:
+                store.close()
 
     def test_sync_terminal_retries_post_after_missing_receipt_without_running_twice(self):
         sid = self.create()["session_id"]

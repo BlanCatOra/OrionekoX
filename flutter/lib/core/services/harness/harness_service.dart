@@ -263,6 +263,20 @@ class OxHarnessService {
     required int after, required OxHarnessCall call,
   }) => _transport.readGuiHistory(config, share, after: after, call: call);
 
+  Future<OxGuiActivitySnapshot> readGuiActivity(
+    OxHarnessConnectionConfig config,
+    OxGuiShare share, {
+    String? known,
+    Duration wait = Duration.zero,
+    OxHarnessCall? call,
+  }) => _transport.readGuiActivity(
+    config,
+    share,
+    known: known,
+    wait: wait,
+    call: call,
+  );
+
   Future<String> continueGuiShare(
     OxHarnessConnectionConfig config,
     OxGuiShare share, {

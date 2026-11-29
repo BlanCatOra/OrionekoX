@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
@@ -8,6 +9,7 @@ import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_gui_drafts.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart'
     show OxGuiPermissionUnavailable;
+import 'package:orionekox/core/services/harness/ox_gui_activity_monitor.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/settings/ox_data_usage.dart'
     show formatBytes;
@@ -20,17 +22,33 @@ import 'remote_gui_attachment_preview.dart';
 import 'remote_harness_agents.dart';
 
 class OxRemoteGuiHandoffSheet extends StatefulWidget {
-  const OxRemoteGuiHandoffSheet._(this.providers);
+  const OxRemoteGuiHandoffSheet._(
+    this.providers, {
+    this.agentId,
+    this.shareId,
+    this.turnId,
+  });
 
   final OxAppProviders providers;
+  final String? agentId, shareId, turnId;
 
-  static Future<void> show(BuildContext context, OxAppProviders providers) =>
-      OxSheet.show<void>(
-        context,
-        title: '从电脑聊天继续',
-        bodyHandlesScroll: true,
-        child: OxRemoteGuiHandoffSheet._(providers),
-      );
+  static Future<void> show(
+    BuildContext context,
+    OxAppProviders providers, {
+    String? agentId,
+    String? shareId,
+    String? turnId,
+  }) => OxSheet.show<void>(
+    context,
+    title: '从电脑聊天继续',
+    bodyHandlesScroll: true,
+    child: OxRemoteGuiHandoffSheet._(
+      providers,
+      agentId: agentId,
+      shareId: shareId,
+      turnId: turnId,
+    ),
+  );
 
   @override
   State<OxRemoteGuiHandoffSheet> createState() =>
@@ -58,12 +76,16 @@ class _GuiApproval {
 
 enum _Disclosure { thinking, tools }
 
+typedef _FollowedShare = ({String agentId, String shareId});
+
 class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _timeline = ScrollController(keepScrollOffset: false);
+  static const _focusAnchor = ValueKey('handoff-target-turn');
   final _reply = StringBuffer();
   final _thinking = StringBuffer();
+  final _watchedReply = StringBuffer();
   final _tools = <_ToolActivity>[];
   String? _agentId, _notice;
   String? _turnStatus;
@@ -71,6 +93,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   OxHarnessConnectionConfig? _config;
   OxHarnessCall? _call;
   OxHarnessCall? _approvalCall;
+  OxHarnessCall? _watchCall;
   _GuiApproval? _approval;
   ({String id, OxApprovalPanelState state, String? message})? _approvalOutcome;
   List<OxGuiShare>? _shares;
@@ -99,6 +122,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   bool _canReturnToLatest = false;
   bool _scrollScheduled = false;
   bool _jumping = false;
+  String? _focusTurnId;
+  OxGuiActivitySource? _activity;
+  Object? _followingChange;
+  bool _historyRefreshQueued = false;
+  bool _quietRequest = false;
+  bool _watched = false;
+  _FollowedShare? _unavailableTarget;
 
   List<OxAgentSummary> get _agents =>
       remoteHarnessAgents(widget.providers, requireAuth: true);
@@ -119,11 +149,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.providers.addListener(_configurationChanged);
+    widget.providers.guiActivity.addListener(_activityChanged);
     _timeline.addListener(_positionChanged);
     try {
       widget.providers.guiHandoffDrafts.pruneExpired();
     } on Exception {
       // 选择对话时单独读取对应草稿。
+    }
+    if (widget.agentId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_openTarget());
+      });
     }
   }
 
@@ -131,6 +167,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.providers.removeListener(_configurationChanged);
+    widget.providers.guiActivity.removeListener(_activityChanged);
     _flushDraft();
     _detach();
     _previewScope?.value = false;
@@ -195,9 +232,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   void _detach() {
     final call = _call;
     _call = null;
+    _quietRequest = false;
     _attachmentProgress = null;
     call?.detach();
+    _detachWatch();
     _clearApproval();
+  }
+
+  void _detachWatch() {
+    final call = _watchCall;
+    _watchCall = null;
+    call?.detach();
   }
 
   void _stopWaitingForAttachment() {
@@ -213,6 +258,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _detach();
     _previewScope?.value = false;
     _share = null;
+    _focusTurnId = null;
+    _activity = null;
+    _followingChange = null;
+    _historyRefreshQueued = false;
+    _unavailableTarget = null;
+    _watched = false;
+    _watchedReply.clear();
     _draftScope = null;
     _draftUntil = null;
     _shareExpiry?.cancel();
@@ -256,8 +308,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
 
   void _invalidateShare() {
     if (_share == null) return;
-    _clearApproval();
-    _permission = false;
+    _detachWatch();
+    _watchedReply.clear();
+    _clearTurnProgress();
+    _historyRefreshQueued = false;
+    _turns = const [];
+    _nextAfter = 0;
     _previewScope?.value = false;
     _shareExpiry?.cancel();
     _shareUnavailable = true;
@@ -558,14 +614,149 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     _scheduleFollow();
   }
 
+  OxGuiActivitySource? _activityFor(
+    String agentId,
+    OxHarnessConnectionConfig config,
+    OxGuiShare share,
+  ) {
+    final monitor = widget.providers.guiActivity;
+    if (!monitor.follows(agentId, config, share.id)) return null;
+    return monitor
+        .sourcesFor(agentId)
+        .where((row) => row.shareId == share.id)
+        .firstOrNull;
+  }
+
+  List<(String, int, OxGuiActivityStatus, bool)> _turnStates(
+    OxGuiActivitySource? source,
+  ) => [
+    if (source?.state == OxGuiActivitySourceState.live)
+      for (final turn in source!.turns)
+        (turn.turnId, turn.sequence, turn.status, turn.canApprove),
+  ];
+
+  void _activityChanged() {
+    final agentId = _agentId;
+    final config = _config;
+    final share = _share;
+    if (agentId == null || config == null || share == null) return;
+    final next = _activityFor(agentId, config, share);
+    final changed =
+        next?.state != _activity?.state ||
+        !listEquals(_turnStates(next), _turnStates(_activity));
+    if (!changed) return;
+    setState(() {
+      _activity = next;
+      if (next?.state == OxGuiActivitySourceState.unavailable &&
+          !_shareUnavailable) {
+        _detach();
+        _invalidateShare();
+        _notice = '这条共享对话已不可用。';
+      } else if (next?.state == OxGuiActivitySourceState.live) {
+        _historyRefreshQueued = true;
+      }
+    });
+    _scheduleActivityRefresh();
+  }
+
+  void _scheduleActivityRefresh() {
+    if (!_historyRefreshQueued || _busy) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_historyRefreshQueued || _busy || !_shareAvailable) {
+        return;
+      }
+      _historyRefreshQueued = false;
+      unawaited(_refreshHistory(quiet: true));
+    });
+  }
+
+  Future<void> _toggleToday(OxGuiShare share) async {
+    final agentId = _agentId;
+    final config = _config;
+    if (agentId == null ||
+        config == null ||
+        !identical(share, _share) ||
+        _followingChange != null) {
+      return;
+    }
+    final monitor = widget.providers.guiActivity;
+    final enabled = !monitor.follows(agentId, config, share.id);
+    if (enabled && !_shareAvailable) return;
+    final route = ModalRoute.of(context);
+    final change = Object();
+    bool current() =>
+        mounted &&
+        route?.isCurrent != false &&
+        identical(_followingChange, change) &&
+        _agentId == agentId &&
+        identical(_config, config) &&
+        identical(_share, share) &&
+        (!enabled || _shareAvailable);
+    setState(() => _followingChange = change);
+    var saved = false;
+    try {
+      saved = !enabled && _shareUnavailable
+          ? await monitor.remove(agentId, share.id)
+          : await monitor.setFollowing(
+              agentId,
+              config,
+              share,
+              enabled: enabled,
+              stillCurrent: current,
+            );
+    } on Exception {
+      // 关注设置未保存时保留现有选项。
+    } finally {
+      if (mounted && identical(_followingChange, change)) {
+        final failed = !saved && current();
+        setState(() {
+          _followingChange = null;
+          if (failed) _notice = '未能更新今天的显示状态，请重试。';
+        });
+      }
+    }
+  }
+
+  Future<void> _removeUnavailableTarget() async {
+    final target = _unavailableTarget;
+    if (target == null || _followingChange != null) {
+      return;
+    }
+    final change = Object();
+    setState(() => _followingChange = change);
+    var removed = false;
+    try {
+      removed = await widget.providers.guiActivity.remove(
+        target.agentId,
+        target.shareId,
+      );
+    } on Exception {
+      // 保留未能更新的关注设置。
+    } finally {
+      if (mounted && identical(_followingChange, change)) {
+        setState(() {
+          _followingChange = null;
+          if (!removed) _notice = '未能更新今天的显示状态，请重试。';
+        });
+      }
+    }
+  }
+
   void _configurationChanged() {
     final selected = widget.providers.activeAgentById(_agentId ?? '');
     if (_config != null &&
         (selected == null ||
             widget.providers.resolveHarnessConfig(selected).memoryBinding !=
                 _config!.memoryBinding)) {
+      final followed = _activity;
       setState(() {
         _leaveShare();
+        if (followed != null) {
+          _unavailableTarget = (
+            agentId: followed.agentId,
+            shareId: followed.shareId,
+          );
+        }
         _agentId = null;
         _config = null;
         _shares = null;
@@ -583,6 +774,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     Future<void> Function(OxHarnessConnectionConfig, OxHarnessCall) request,
     String fallback, {
     OxGuiDraftAttachment? uploading,
+    bool quiet = false,
   }) async {
     final config = _config;
     if (_busy || config == null) return;
@@ -598,7 +790,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     );
     setState(() {
       _call = call;
-      _notice = null;
+      _quietRequest = quiet;
+      if (!quiet) _notice = null;
       if (uploading != null) {
         _attachmentProgress = (
           name: uploading.name,
@@ -613,7 +806,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     try {
       await request(config, call);
     } on Exception catch (error) {
-      if (_current(call)) {
+      if (_current(call) && (!quiet || error is OxGuiShareAccessDenied)) {
         setState(() {
           if (error is OxGuiShareAccessDenied) _invalidateShare();
           _notice = error is OxHarnessException ? error.message : fallback;
@@ -623,10 +816,58 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       if (_current(call)) {
         setState(() {
           _call = null;
+          _quietRequest = false;
           _attachmentProgress = null;
         });
+        _scheduleActivityRefresh();
       }
     }
+  }
+
+  Future<void> _openTarget() async {
+    final agentId = widget.agentId!;
+    final agent = _agents.where((item) => item.id == agentId).firstOrNull;
+    final config = agent == null
+        ? null
+        : widget.providers.resolveHarnessConfig(agent);
+    final shareId = widget.shareId;
+    if (agent == null ||
+        config == null ||
+        (shareId != null && config.pairedDeviceToken == null)) {
+      setState(() {
+        if (shareId != null) {
+          _unavailableTarget = (agentId: agentId, shareId: shareId);
+        }
+        _notice = '此 Agent 的电脑配对已不可用。';
+      });
+      return;
+    }
+    final monitor = widget.providers.guiActivity;
+    if (shareId != null &&
+        !monitor.follows(agent.id, config, shareId) &&
+        monitor.sourcesFor(agent.id).any((row) => row.shareId == shareId)) {
+      setState(() {
+        _unavailableTarget = (agentId: agentId, shareId: shareId);
+        _notice = '此 Agent 的电脑配对已变更。';
+      });
+      return;
+    }
+    await _chooseAgent(agent);
+    if (!mounted ||
+        _agentId != agent.id ||
+        _config?.memoryBinding != config.memoryBinding ||
+        shareId == null) {
+      return;
+    }
+    final share = _shares?.where((item) => item.id == shareId).firstOrNull;
+    if (share == null) {
+      setState(() {
+        _unavailableTarget = (agentId: agentId, shareId: shareId);
+        _notice ??= '这条共享对话已不可用。';
+      });
+      return;
+    }
+    await _chooseShare(share, focusTurnId: widget.turnId);
   }
 
   Future<void> _chooseAgent(OxAgentSummary agent) async {
@@ -653,7 +894,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
   }, '未能读取电脑分享的聊天，请检查连接后重试。');
 
-  Future<void> _chooseShare(OxGuiShare share) async {
+  Future<void> _chooseShare(OxGuiShare share, {String? focusTurnId}) async {
     if (_busy) return;
     final agent = _agentId;
     final config = _config;
@@ -672,6 +913,10 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
     setState(() {
       _share = share;
+      _focusTurnId = focusTurnId;
+      _following = focusTurnId == null;
+      _activity = _activityFor(agent, config, share);
+      _unavailableTarget = null;
       _draftScope = scope;
       _draftUntil = (_sharesReadAt ?? DateTime.now()).add(
         Duration(seconds: share.expiresIn),
@@ -688,23 +933,30 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     }
   }
 
-  Future<void> _refreshHistory() async {
+  Future<void> _refreshHistory({bool quiet = false}) async {
     final share = _share;
     if (_busy || share == null || !_shareAvailable) return;
     final pending = _submission;
     OxHarnessAttachment? checkedAttachment;
     var refreshed = false;
-    setState(() => _sendAfter = null);
-    await _request((config, call) async {
-      checkedAttachment = await _readHistory(
-        config,
-        share,
-        call,
-        after: min(_nextAfter, pending?.after ?? _nextAfter),
-        checkPendingAttachment: true,
-      );
-      refreshed = _current(call);
-    }, '未能读取电脑聊天历史，请检查连接后重试。');
+    if (!quiet) setState(() => _sendAfter = null);
+    await _request(
+      (config, call) async {
+        checkedAttachment = await _readHistory(
+          config,
+          share,
+          call,
+          after: min(_nextAfter, pending?.after ?? _nextAfter),
+          checkPendingAttachment: true,
+        );
+        refreshed = _current(call);
+      },
+      '未能读取电脑聊天历史，请检查连接后重试。',
+      quiet: quiet,
+    );
+    if (refreshed && mounted && identical(_share, share)) {
+      unawaited(_watchTarget(share));
+    }
     if (refreshed &&
         mounted &&
         identical(_share, share) &&
@@ -725,6 +977,61 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       } else if (_retry) {
         unawaited(_send(checkedAttachment: checkedAttachment));
       }
+    }
+  }
+
+  Future<void> _watchTarget(OxGuiShare share) async {
+    final config = _config;
+    final turnId = _focusTurnId;
+    if (_watched ||
+        config == null ||
+        turnId == null ||
+        !_shareAvailable ||
+        !share.supportsTurnReplay ||
+        _submission?.id == turnId ||
+        !_turns.any((turn) => turn.turnId == turnId && !turn.isTerminal)) {
+      return;
+    }
+    final call = OxHarnessCall();
+    _watched = true;
+    _watchCall = call;
+    bool current() =>
+        mounted &&
+        _shareAvailable &&
+        identical(_watchCall, call) &&
+        !call.isCancelled;
+    try {
+      final text = await widget.providers.harnessService.replayGuiShare(
+        config,
+        share,
+        turnId: turnId,
+        call: call,
+        onText: (chunk) {
+          if (current()) setState(() => _watchedReply.write(chunk));
+        },
+      );
+      if (!current()) return;
+      setState(() {
+        _watchedReply
+          ..clear()
+          ..write(text);
+        _historyRefreshQueued = true;
+      });
+      _scheduleActivityRefresh();
+    } on OxGuiShareAccessDenied catch (error) {
+      if (current()) {
+        setState(() {
+          _detach();
+          _invalidateShare();
+          _notice = error.message;
+        });
+      }
+    } on Exception {
+      if (current()) {
+        setState(() => _notice ??= '暂无法查看这轮的实时回复。');
+      }
+    } finally {
+      if (identical(_watchCall, call)) _watchCall = null;
     }
   }
 
@@ -787,6 +1094,16 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       }
       setState(() {
         _turns = turns;
+        if (_focusTurnId case final focus?) {
+          final match = turns.where((turn) => turn.turnId == focus).firstOrNull;
+          const unavailable = '这轮共享记录已不可读取。';
+          if (match == null) {
+            _notice = unavailable;
+          } else {
+            if (_notice == unavailable) _notice = null;
+            if (match.isTerminal) _detachWatch();
+          }
+        }
         _attachmentUnavailable = unavailable;
         if (recent case final rows?) _showRecent(rows);
         _nextAfter = page.nextAfter;
@@ -1110,6 +1427,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
   Widget _chooseChat(BuildContext context) {
     final t = OxThemeScope.of(context);
     final agents = _agents;
+    final unavailable = _unavailableTarget;
+    final canStopShowing =
+        unavailable != null &&
+        widget.providers.guiActivity
+            .sourcesFor(unavailable.agentId)
+            .any((row) => row.shareId == unavailable.shareId);
     return ListView(
       primary: false,
       shrinkWrap: true,
@@ -1128,6 +1451,18 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
           ),
         if (_busy) _status(context, '正在读取共享聊天…'),
         if (_notice case final notice?) _status(context, notice),
+        if (canStopShowing)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OxButton(
+              label: '停止显示',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: _followingChange == null
+                  ? _removeUnavailableTarget
+                  : null,
+            ),
+          ),
         if (_shares?.isEmpty == true) _status(context, '电脑当前没有分享的聊天。'),
         for (final share in _shares ?? <OxGuiShare>[])
           OxListTile(
@@ -1137,7 +1472,17 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               oxHarnessLabel(share.harness),
               share.model,
             ].where((label) => label.isNotEmpty).join(' · '),
-            onTap: _busy ? null : () async => _chooseShare(share),
+            onTap: _busy
+                ? null
+                : () async => _chooseShare(
+                    share,
+                    focusTurnId:
+                        unavailable?.agentId == _agentId &&
+                            unavailable?.shareId == share.id &&
+                            share.id == widget.shareId
+                        ? widget.turnId
+                        : null,
+                  ),
           ),
         if (_config != null && !_busy)
           Align(
@@ -1152,6 +1497,68 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
     );
   }
 
+  String? _historyStatus(
+    OxHarnessContinuation turn,
+    OxGuiActivityTurn? activity,
+  ) {
+    if (turn.isTerminal) {
+      return switch (turn.status) {
+        'completed' => null,
+        'overflow' => '电脑已处理，回复超出历史保存上限。',
+        _ => '这轮未完成。',
+      };
+    }
+    return switch (activity?.status) {
+      OxGuiActivityStatus.waitingForApproval =>
+        activity!.canApprove ? '电脑端待审批。' : '请在电脑处理审批。',
+      OxGuiActivityStatus.stopping => '电脑正在停止。',
+      OxGuiActivityStatus.completed ||
+      OxGuiActivityStatus.failed ||
+      OxGuiActivityStatus.stopped => null,
+      _ =>
+        _activity == null || _activity?.state == OxGuiActivitySourceState.live
+            ? '电脑正在回复。'
+            : null,
+    };
+  }
+
+  Widget _timelineView(
+    OxGuiShare share,
+    double padding,
+    List<Widget> children,
+    int target,
+  ) {
+    if (target < 0) {
+      return ListView(
+        primary: false,
+        key: ValueKey(share.id),
+        controller: _timeline,
+        padding: EdgeInsets.symmetric(vertical: padding),
+        children: children,
+      );
+    }
+    return CustomScrollView(
+      primary: false,
+      key: ValueKey((share.id, _focusTurnId)),
+      controller: _timeline,
+      center: _focusAnchor,
+      slivers: [
+        if (target > 0)
+          SliverPadding(
+            padding: EdgeInsets.only(top: padding),
+            sliver: SliverList.list(
+              children: children.take(target).toList().reversed.toList(),
+            ),
+          ),
+        SliverPadding(
+          key: _focusAnchor,
+          padding: EdgeInsets.symmetric(vertical: padding),
+          sliver: SliverList.list(children: children.skip(target).toList()),
+        ),
+      ],
+    );
+  }
+
   Widget _chat(BuildContext context, OxGuiShare share) {
     final t = OxThemeScope.of(context);
     final submission = _submission;
@@ -1159,6 +1566,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         ? null
         : _turns.where((turn) => turn.turnId == submission.id).firstOrNull;
     final reply = _reply.toString();
+    final watchedReply = _watchedReply.toString();
     final thinking = _thinking.toString();
     final transfer = _attachmentProgress;
     final hasProgress =
@@ -1168,6 +1576,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         _approval != null ||
         _approvalOutcome != null;
     _scheduleFollow();
+    final activities = {
+      if (_activity?.state == OxGuiActivitySourceState.live)
+        for (final turn in _activity!.turns) turn.turnId: turn,
+    };
+    final focusIndex = _turns.indexWhere((turn) => turn.turnId == _focusTurnId);
     final history = [
       for (final turn in _turns)
         Column(
@@ -1189,13 +1602,12 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
                     : null,
               ),
             if (turn.assistantText.isNotEmpty)
-              _message(context, '电脑回复', turn.assistantText),
-            if (!turn.isTerminal) _status(context, '电脑正在回复。'),
-            if (turn.isTerminal && turn.status != 'completed')
-              _status(
-                context,
-                turn.status == 'overflow' ? '电脑已处理，回复超出历史保存上限。' : '这轮未完成。',
-              ),
+              _message(context, '电脑回复', turn.assistantText)
+            else if (turn.turnId == _focusTurnId && watchedReply.isNotEmpty)
+              _message(context, '电脑回复', watchedReply, live: true),
+            if (_historyStatus(turn, activities[turn.turnId])
+                case final status?)
+              _status(context, status),
           ],
         ),
       if (submission != null)
@@ -1209,7 +1621,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
               _message(context, '电脑回复', reply, live: true)
             else if (transfer != null && !hasProgress)
               OxChatTurnStatus.harness(transfer)
-            else if (!hasProgress && _busy && !_sent && !_attachmentUnavailable)
+            else if (!hasProgress &&
+                _busy &&
+                !_quietRequest &&
+                !_sent &&
+                !_attachmentUnavailable)
               _status(context, switch (_turnStatus) {
                 'thinking' => '正在思考…',
                 'working' => '正在处理…',
@@ -1220,6 +1636,24 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       if (_turns.isEmpty && submission == null && _sendAfter != null)
         _status(context, '本次分享还没有接续记录。'),
     ];
+    final canShowOnToday = _config?.pairedDeviceToken != null;
+    final showingOnToday = _activity != null;
+    final followAction = canShowOnToday && (_shareAvailable || showingOnToday)
+        ? Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OxButton(
+              label: showingOnToday ? '停止显示' : '在今天显示',
+              tone: OxButtonTone.ghost,
+              size: OxButtonSize.compact,
+              onPressed: _followingChange == null
+                  ? () => _toggleToday(share)
+                  : null,
+            ),
+          )
+        : null;
+    final owner = canShowOnToday
+        ? widget.providers.activeAgentById(_agentId ?? '')
+        : null;
     final titleRow = Row(
       children: [
         OxIconButton(
@@ -1230,11 +1664,23 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         ),
         SizedBox(width: t.spacing.xs),
         Expanded(
-          child: Text(
-            share.title.isEmpty ? '电脑聊天' : share.title,
-            style: t.typography.label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                share.title.isEmpty ? '电脑聊天' : share.title,
+                style: t.typography.label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (owner != null)
+                Text(
+                  owner.name,
+                  style: t.typography.bodyMuted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
           ),
         ),
         OxIconButton(
@@ -1256,7 +1702,7 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
       children: [
         if (submission == null && transfer != null)
           OxChatTurnStatus.harness(transfer)
-        else if (_busy && (submission == null || _sent))
+        else if (_busy && !_quietRequest && (submission == null || _sent))
           _status(
             context,
             attachment != null && _sendAfter != null ? '正在准备发送…' : '正在读取历史…',
@@ -1341,10 +1787,13 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         final compact =
             bounds.maxHeight < 340 ||
             MediaQuery.textScalerOf(context).scale(16) > 22;
+        final pinTitle =
+            !compact || (canShowOnToday && bounds.maxHeight >= 340);
         final heading = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            titleRow,
+            if (!pinTitle) titleRow,
+            if (!pinTitle && followAction != null) followAction,
             if (_recentMessages.isNotEmpty)
               _recentHistory(context, bounds.maxHeight),
           ],
@@ -1352,6 +1801,8 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (pinTitle) titleRow,
+            if (pinTitle && followAction != null) followAction,
             if (!compact) heading,
             Expanded(
               key: const ValueKey('handoff-timeline'),
@@ -1360,17 +1811,11 @@ class _OxRemoteGuiHandoffSheetState extends State<OxRemoteGuiHandoffSheet>
                   if (notification.depth == 0) _scheduleFollow();
                   return false;
                 },
-                child: ListView(
-                  primary: false,
-                  key: ValueKey(share.id),
-                  controller: _timeline,
-                  padding: EdgeInsets.symmetric(vertical: t.spacing.xs),
-                  children: [
-                    if (compact) heading,
-                    ...history,
-                    if (compact) composer,
-                  ],
-                ),
+                child: _timelineView(share, t.spacing.xs, [
+                  if (compact) heading,
+                  ...history,
+                  if (compact) composer,
+                ], focusIndex < 0 ? -1 : focusIndex + (compact ? 1 : 0)),
               ),
             ),
             if (_canReturnToLatest)
