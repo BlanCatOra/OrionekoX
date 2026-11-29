@@ -37,6 +37,7 @@ import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistant
 import io.github.blancatora.orionekox.runtime.assistant.OxSystemAssistantBridge
 import io.github.blancatora.orionekox.runtime.display.OxSecondaryDisplayBridge
 import io.github.blancatora.orionekox.runtime.speech.OxLocalSpeechBridge
+import io.github.blancatora.orionekox.runtime.usage.OxDeviceUsageChannel
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,6 +58,7 @@ class MainActivity : FlutterActivity() {
     private var voiceAudio: OxVoiceAudio? = null
     private var localSpeech: OxLocalSpeechBridge? = null
     private var secondaryDisplay: OxSecondaryDisplayBridge? = null
+    private var deviceUsage: OxDeviceUsageChannel? = null
     private val systemAssistant = OxSystemAssistantBridge(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,6 +114,8 @@ class MainActivity : FlutterActivity() {
         terminalBackground = OxTerminalBackgroundBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         secondaryDisplay?.close()
         secondaryDisplay = OxSecondaryDisplayBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        deviceUsage?.close()
+        deviceUsage = OxDeviceUsageChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "orionekox/embedding-device")
             .setMethodCallHandler { call, result ->
@@ -167,6 +171,9 @@ class MainActivity : FlutterActivity() {
                     )
                     "getAssessmentDirectory" -> result.success(
                         applicationContext.noBackupFilesDir.resolve("assessments").absolutePath
+                    )
+                    "getDeviceUsageDirectory" -> result.success(
+                        applicationContext.noBackupFilesDir.resolve("device-usage").absolutePath
                     )
                     "getLegacyWorkflows" -> result.success(
                         getSharedPreferences("ox_workflows", Context.MODE_PRIVATE).all["items"] as? String
@@ -414,6 +421,8 @@ class MainActivity : FlutterActivity() {
         systemAssistant.detach()
         secondaryDisplay?.close()
         secondaryDisplay = null
+        deviceUsage?.close()
+        deviceUsage = null
         tutorialLinks?.setMethodCallHandler(null)
         tutorialLinks = null
         incomingShares?.setMethodCallHandler(null)

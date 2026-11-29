@@ -45,6 +45,7 @@ Android 的 Ox Linux 入口提供「现在安装」和「稍后到设置安装�
 - 支持工具调用的 API Agent 可用 `workspace_publish` 保存完整文档。确认发布后，在回复中点开作品。Agent 的「作品库」显示该 Agent 保存在共享工作区的作品。Markdown、静态 HTML 和 CSV 支持排版预览。
 - API Agent 可用 `agent_diary_append` 把日记存入自己的本机日记本。打开该 Agent 的资料，点「日记」即可浏览，也可以在 Android 上启用设备锁。聊天工具卡显示保存结果，日记内容由本机系统密钥加密保存。
 - 打开 Agent 资料的「账号与活动」，可连接 Mastodon，选定它能阅读或草拟的账号，并确认待发草稿。 [社区账号](agent-accounts.md)
+- Android 上打开使用 API 的 Agent 资料，点「设备使用分享」。在系统中开启使用情况访问后，选择要分享的应用。确认聊天工具卡后，当前模型收到这些应用当日的前台时长。可在原页面查看时长、最近读取时间或停止分享。
 - 在「默认权限等级」确认工具访问范围。后续可从「权限与系统通道」调整。
 
 <img src="../flutter/assets/tutorial/android-profile-workspace.png" width="280" alt="首次配置中的人物资料、Agent、工作区和默认权限">

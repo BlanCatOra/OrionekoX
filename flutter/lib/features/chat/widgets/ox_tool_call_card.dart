@@ -250,6 +250,12 @@ class OxToolPresentation {
           icon: Icons.public_outlined,
           category: '账号',
         );
+      case 'device_usage_today':
+        return const OxToolPresentation(
+          title: '读取应用使用时长',
+          icon: Icons.timelapse_rounded,
+          category: '设备',
+        );
       case 'workspace_list':
       case 'list_files':
         return const OxToolPresentation(

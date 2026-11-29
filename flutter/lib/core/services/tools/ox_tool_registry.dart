@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../device_usage/ox_device_usage_sharing.dart';
+
 /// 工具的授权策略。
 ///
 /// 与原生 `OxTool` 的三档策略一致：自动执行、每次询问、拒绝。
@@ -89,8 +91,11 @@ class OxToolSpec {
       source == OxToolSource.operit ? server.split(':').first : server,
   ].join(' · ');
 
+  bool get asksBeforeUse => source == OxToolSource.mcp ||
+      (source == OxToolSource.builtin && name == oxDeviceUsageToolName);
+
   OxToolPolicy get displayPolicy =>
-      source == OxToolSource.mcp && policy == OxToolPolicy.auto ? OxToolPolicy.ask : policy;
+      asksBeforeUse && policy == OxToolPolicy.auto ? OxToolPolicy.ask : policy;
 
   String get switchLabel => enabled ? '已启用' : '已停用';
   String get permissionLabel =>
@@ -306,7 +311,7 @@ class OxToolRegistry {
   void setPolicy(String name, OxToolPolicy policy) {
     final existing = _tools[name];
     if (existing == null) return;
-    _tools[name] = existing.copyWith(policy: existing.source == OxToolSource.mcp && policy == OxToolPolicy.auto
+    _tools[name] = existing.copyWith(policy: existing.asksBeforeUse && policy == OxToolPolicy.auto
         ? OxToolPolicy.ask : policy);
   }
 
@@ -332,7 +337,7 @@ class OxToolRegistry {
   bool needsConfirmation(String name) {
     final tool = _tools[name];
     if (tool == null) return true;
-    return tool.source == OxToolSource.mcp || tool.policy == OxToolPolicy.ask;
+    return tool.asksBeforeUse || tool.policy == OxToolPolicy.ask;
   }
 
   /// 序列化为可持久化的结构。

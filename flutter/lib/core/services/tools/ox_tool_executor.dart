@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
+import '../device_usage/ox_device_usage_sharing.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_ask_user_question.dart';
+import 'ox_device_usage_tool.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -19,15 +21,27 @@ import 'ox_workspace_publish.dart';
 typedef OxToolContext = ({String agentId, String sessionId});
 
 /// API 对话提供的消息校验值、服务商调用标识和此前写入回执。
-typedef OxChatToolInvocation = ({
-  String turnId,
-  String messageId,
-  String callId,
-  String sourceMessageDigest,
-  String? replayId,
-  Iterable<OxMemoryToolSources> previousWrites,
-  bool workflow,
-});
+class OxChatToolInvocation {
+  const OxChatToolInvocation({
+    required this.turnId,
+    required this.messageId,
+    required this.callId,
+    required this.sourceMessageDigest,
+    required this.replayId,
+    required this.previousWrites,
+    required this.workflow,
+    this.onDeviceUsageRead,
+  });
+
+  final String turnId;
+  final String messageId;
+  final String callId;
+  final String sourceMessageDigest;
+  final String? replayId;
+  final Iterable<OxMemoryToolSources> previousWrites;
+  final bool workflow;
+  final void Function(OxDeviceUsageRead)? onDeviceUsageRead;
+}
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
     {OxOperitLinuxTrial? linuxRun, void Function()? checkCurrent});
@@ -383,6 +397,7 @@ class OxToolExecutor {
             spec.source == OxToolSource.builtin && toolName == OxAgentAccountsTool.name
             ? OxAgentAccountsTool.traceSummary(out.text)
             : null;
+        final usageRead = spec.source == OxToolSource.builtin && toolName == oxDeviceUsageToolName;
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -392,7 +407,7 @@ class OxToolExecutor {
           image: spec.source == OxToolSource.builtin ? out.image : null,
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
-          traceOutput: accountSummary ?? switch (diaryStatus) {
+          traceOutput: usageRead ? OxDeviceUsageTool.traceSummary : accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??

@@ -28,6 +28,7 @@ import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.da
 import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
@@ -975,6 +976,7 @@ class OxAppProviders extends ChangeNotifier {
     this.persistence,
     OxHarnessService? harnessService,
     this._providedAgentAccounts,
+    this._providedDeviceUsage,
   }) : themeController = OxThemeController(initialTheme),
        // ignore: prefer_initializing_formals
        _harnessService = harnessService {
@@ -1000,6 +1002,9 @@ class OxAppProviders extends ChangeNotifier {
         OxAgentAccountStore(persistence?.filePath),
         isAgentActive: (id) => activeAgentById(id) != null,
       );
+  final OxDeviceUsageSharing? _providedDeviceUsage;
+  late final OxDeviceUsageSharing deviceUsage = _providedDeviceUsage ??
+      OxDeviceUsageSharing(isAgentActive: (id) => activeAgentById(id) != null);
   late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
     persistence?.filePath,
   );
@@ -1329,6 +1334,26 @@ class OxAppProviders extends ChangeNotifier {
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
     );
     toolExecutor.registerCancellableLocalHandler(
+      oxDeviceUsageToolName,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final accept = invocation?.onDeviceUsageRead;
+        if (owner == null || accept == null || invocation?.workflow == true) {
+          throw const OxToolExecutionError('请在所属 Agent 的聊天中确认设备使用分享。');
+        }
+        if (arguments.isNotEmpty) {
+          throw const OxToolExecutionError('设备使用分享无需参数。');
+        }
+        try {
+          final read = await deviceUsage.readToday(owner.agentId, checkCurrent);
+          checkCurrent();
+          accept(read);
+          return (text: jsonEncode(read.summary), memorySources: null, image: null);
+        } on OxDeviceUsageException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
       OxAgentAccountsTool.name,
       (arguments, owner, _, checkCurrent, invocation) async {
         if (owner == null || invocation == null) {
@@ -1457,6 +1482,11 @@ class OxAppProviders extends ChangeNotifier {
       }
       if (agent.archived) return 'Agent 已归档，无法调用工具';
       if (!agent.allowsAppToolCalls) return '此 Agent 的工具策略为「从不调用」';
+      if (name == oxDeviceUsageToolName &&
+          toolRegistry.byName(name)?.source == OxToolSource.builtin &&
+          !deviceUsage.hasSelection(id)) {
+        return '此 Agent 暂无设备使用分享。';
+      }
       return toolRegistry.byName(name)?.disabledFor(agent.disabledTools) == true
           ? '此 Agent 已停用工具：$name'
           : null;
@@ -1475,6 +1505,8 @@ class OxAppProviders extends ChangeNotifier {
   Iterable<OxToolSpec> toolsForAgent(OxAgentSummary agent) {
     final tools = toolRegistry.availableTo(agent.disabledTools).where((t) =>
         mcpChatTools.available(t, agent.id) &&
+        (t.name != oxDeviceUsageToolName || t.source != OxToolSource.builtin ||
+            deviceUsage.hasSelection(agent.id)) &&
         (t.name != OxPhoneDisplayTools.spec.name || OxPhoneDisplayTools.isAndroid));
     return operitChatTools?.configured(tools) ?? tools;
   }
@@ -4899,6 +4931,7 @@ class OxAppProviders extends ChangeNotifier {
     memoryStore.dispose();
     agentDiaryStore.dispose();
     agentAccounts.dispose();
+    deviceUsage.close();
     workspaceStore.dispose();
     if (_desktopHost case final host?) unawaited(host.close());
     if (_ownsHarnessService) {

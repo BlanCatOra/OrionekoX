@@ -11,6 +11,7 @@ import 'package:orionekox/features/agent/agent_edit_variants_page.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/character_book_sheet.dart';
+import 'package:orionekox/features/agent/device_usage_page.dart';
 import 'package:orionekox/features/agent/standalone_book_sheet.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
@@ -430,6 +431,35 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     agentId: targetAgent.id,
                     agentName: targetAgent.name,
                   ),
+                ),
+              if (Platform.isAndroid &&
+                  providers != null &&
+                  targetAgent != null &&
+                  !providers!.agentUsesHarness(targetAgent))
+                OxListTile(
+                  leading: Icon(
+                    Icons.timelapse_rounded,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: DeviceUsagePage.title,
+                  showChevron: true,
+                  onTap: () {
+                    final sharing = providers!.deviceUsage;
+                    final id = targetAgent.id;
+                    Navigator.of(context).push(
+                      OxPageRoute<void>(
+                        builder: (_) => DeviceUsagePage(
+                          agentName: targetAgent.name,
+                          platform: sharing.platform,
+                          loadSelection: () => sharing.selection(id),
+                          saveSelection: (apps) => sharing.saveSelection(id, apps),
+                          lastRead: () => sharing.lastRead(id),
+                          clearReadHistory: () => sharing.clearReadHistory(id),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               if (targetAgent?.characterBook case final book?)
                 CharacterBookTile(

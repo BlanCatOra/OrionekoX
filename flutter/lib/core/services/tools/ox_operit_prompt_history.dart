@@ -1,3 +1,4 @@
+import '../device_usage/ox_device_usage_sharing.dart';
 import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_operit_prompt_family.dart';
@@ -148,7 +149,9 @@ class OxOperitPromptHistory {
     if (call is! Map) return call;
     final function = call['function'];
     if (function is Map &&
-        (function['name'] == OxAgentDiaryTool.name || function['name'] == OxAgentAccountsTool.name)) {
+        (function['name'] == OxAgentDiaryTool.name ||
+         function['name'] == OxAgentAccountsTool.name ||
+         function['name'] == oxDeviceUsageToolName)) {
       return {...call, 'function': {...function, 'arguments': '{}'}};
     }
     return call;

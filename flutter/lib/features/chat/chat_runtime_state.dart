@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
+import 'package:orionekox/core/services/device_usage/ox_device_usage_sharing.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart'
     show OxDesktopHarnessSharing;
@@ -384,6 +385,7 @@ class _SseConversation {
   // 工具结果会随同轮历史重发，每次写入前都核对来源。
   final memoryToolResults = <_MemoryToolResult>[];
   final userQuestionResults = <_UserQuestionAuthorization>[];
+  final deviceUsageReads = <OxDeviceUsageRead>[];
   ({String callId, OxToolImage image})? toolFrame;
   final OxProviderConfig? imageRecipient;
   final String Function(OxAgentSummary)? systemPrompt;
@@ -465,7 +467,8 @@ class OxToolCallTrace {
   final String _arguments;
   final bool _nameResolved;
   bool get _hasPrivateArguments =>
-      toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name;
+      toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name ||
+      toolName == oxDeviceUsageToolName;
 
   /// 用于工具详情、搜索和导出。私密参数仅在运行中的调用里使用。
   String get argsSummary =>
@@ -5965,6 +5968,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           await mcpPreparation;
           if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
         }
+        if (depth == 0 && !conversation.inputSource.isBackground && providers != null) {
+          await providers.deviceUsage.prepare();
+          if (!_ownsSseOperation(operation: operation, reqToken: reqToken, sessionId: sessionId, reply: reply)) return;
+        }
         final checkInputAuthorization = conversation.checkInputAuthorization;
         checkInputAuthorization?.call();
         final clarification = depth == 0 ? conversation.planClarification : null;
@@ -6187,6 +6194,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                   clarification == null &&
                   conversation.memoryToolResults.isEmpty &&
                   conversation.userQuestionResults.isEmpty &&
+                  conversation.deviceUsageReads.isEmpty &&
                   (memoryRecords.isEmpty || providers == null)
               ? null
               : () async {
@@ -6203,6 +6211,31 @@ class OxChatRuntimeController extends ChangeNotifier {
                           tool.source == OxToolSource.builtin && tool.name == OxPhoneDisplayTools.spec.name,
                         )) {
                       throw const FormatException('手机副屏授权已变化，画面未发送。');
+                    }
+                  }
+                  if (conversation.deviceUsageReads.isNotEmpty) {
+                    const changed = FormatException('设备使用分享已更改，本轮时长未发送。');
+                    if (providers == null || !ownsTurn()) throw changed;
+                    try {
+                      await providers.deviceUsage.checkSystemPermission();
+                    } on OxDeviceUsageException {
+                      throw changed;
+                    }
+                    final current = providers.activeAgentById(toolContext.agentId);
+                    if (!ownsTurn() ||
+                        current == null ||
+                        !current.allowsAppToolCalls ||
+                        providers.agentUsesHarness(current) ||
+                        conversation.imageRecipient?.hasSameChatDestination(
+                          providers.resolveProviderForAgent(current),
+                        ) != true ||
+                        !providers.toolsForAgent(current).any((tool) =>
+                          tool.source == OxToolSource.builtin && tool.name == oxDeviceUsageToolName,
+                        ) ||
+                        conversation.deviceUsageReads.any((read) =>
+                          read.agentId != current.id || !providers.deviceUsage.canShare(read),
+                        )) {
+                      throw changed;
                     }
                   }
                   adjusted?.checkCurrent();
@@ -6481,6 +6514,9 @@ class OxChatRuntimeController extends ChangeNotifier {
                   checkCurrent: checkCurrent,
                 )
               : null,
+          onDeviceUsageRead: conversation.imageRecipient != null && !conversation.inputSource.isBackground
+              ? conversation.deviceUsageReads.add
+              : null,
           pet: conversation.pet,
         );
 
@@ -6535,8 +6571,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         if (result.workspaceArtifact != null) _persistSafely();
-        final output = result.toolName == OxAgentAccountsTool.name
-            ? result.traceOutput : result.output;
+        final output = result.toolName == OxAgentAccountsTool.name ||
+                result.toolName == oxDeviceUsageToolName
+            ? result.traceOutput
+            : result.output;
         entry.lifecycle?.finish(
           success: result.ok,
           output: result.ok ? userQuestionOutcome?.label ?? output : null,
@@ -6580,7 +6618,8 @@ class OxChatRuntimeController extends ChangeNotifier {
           'content': r.ok ? r.output : r.error,
           if (r.userQuestionOutcome?.hasAnswer == true)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label
-          else if (r.toolName == OxAgentAccountsTool.name && r.traceOutput != null)
+          else if ((r.toolName == OxAgentAccountsTool.name || r.toolName == oxDeviceUsageToolName) &&
+              r.traceOutput != null)
             OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
         });
       }
@@ -7091,6 +7130,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       OxUserQuestionnaire questions,
       void Function() checkCurrent,
     )? requestUserAnswers,
+    void Function(OxDeviceUsageRead)? onDeviceUsageRead,
     required OxPetBinding? pet,
   }) async {
     final trace = entry.trace;
@@ -7217,6 +7257,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.name;
     final usesAccount =
         spec.source == OxToolSource.builtin && spec.name == OxAgentAccountsTool.name;
+    final readsDeviceUsage =
+        spec.source == OxToolSource.builtin && spec.name == oxDeviceUsageToolName;
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -7236,8 +7278,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite || publishesArtifact || writesDiary || usesAccount
-            ? (
+        chatInvocation: memoryWrite || publishesArtifact || writesDiary || usesAccount || readsDeviceUsage
+            ? OxChatToolInvocation(
                 turnId: reply.turnId,
                 messageId: reply.id,
                 callId: trace.callId,
@@ -7245,6 +7287,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 replayId: replayId,
                 previousWrites: previousWrites,
                 workflow: workflow,
+                onDeviceUsageRead: readsDeviceUsage ? onDeviceUsageRead : null,
               )
             : null,
         linuxOperitRun: linuxRun,

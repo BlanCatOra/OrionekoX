@@ -9,6 +9,7 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
 
@@ -60,13 +61,13 @@ void main() {
       toolName: OxWorkspacePublish.name,
       arguments: {'name': 'Catalog.md', 'content': '# Catalog'},
       context: (agentId: 'catalog', sessionId: 'session'),
-      chatInvocation: (
+      chatInvocation: const OxChatToolInvocation(
         turnId: 'question',
         messageId: 'reply',
         callId: 'write',
         sourceMessageDigest: 'prompt',
         replayId: 'write',
-        previousWrites: const [],
+        previousWrites: [],
         workflow: false,
       ),
       confirmed: true,
