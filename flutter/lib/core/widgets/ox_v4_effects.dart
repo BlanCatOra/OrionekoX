@@ -17,10 +17,12 @@ class OxGlobalWallpaperScope extends InheritedWidget {
   const OxGlobalWallpaperScope({
     super.key,
     required this.active,
+    this.hasPhoto = false,
     required super.child,
   });
 
   final bool active;
+  final bool hasPhoto;
 
   static bool isActive(BuildContext context) {
     return context
@@ -29,9 +31,15 @@ class OxGlobalWallpaperScope extends InheritedWidget {
         false;
   }
 
+  static bool showsPhoto(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<OxGlobalWallpaperScope>()
+          ?.hasPhoto ??
+      false;
+
   @override
   bool updateShouldNotify(OxGlobalWallpaperScope oldWidget) =>
-      active != oldWidget.active;
+      active != oldWidget.active || hasPhoto != oldWidget.hasPhoto;
 }
 
 /// 全局纸墨纹理、植物细线与自定义壁纸背景层。
@@ -73,6 +81,7 @@ class OxPaperBackdrop extends StatelessWidget {
 
     return OxGlobalWallpaperScope(
       active: !isSolidNone,
+      hasPhoto: hasCustomFile,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: baseColor ?? t.colors.canvas,

@@ -4,9 +4,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:ox_glass/ox_glass.dart'
@@ -33,7 +35,7 @@ void main() {
       addTearDown(providers.dispose);
       addTearDown(runtime.dispose);
 
-      Widget page() => MaterialApp(
+      Widget page({bool photo = false}) => MaterialApp(
         home: Scaffold(
           body: RepaintBoundary(
             key: capture,
@@ -56,10 +58,14 @@ void main() {
                 ),
                 OxThemeScope(
                   tokens: theme,
-                  child: ChatWorkbenchPage(
-                    providers: providers,
-                    runtime: runtime,
-                    showTopBar: false,
+                  child: OxGlobalWallpaperScope(
+                    active: true,
+                    hasPhoto: photo,
+                    child: ChatWorkbenchPage(
+                      providers: providers,
+                      runtime: runtime,
+                      showTopBar: false,
+                    ),
                   ),
                 ),
               ],
@@ -68,7 +74,15 @@ void main() {
         ),
       );
 
-      Future<({int capsule, int capsuleGutter, int tray, int trayGutter})>
+      Future<
+        ({
+          int capsule,
+          int capsuleGutter,
+          int tray,
+          int trayGutter,
+          Color reading,
+        })
+      >
       sample() async {
         final field = tester.getRect(find.byType(TextField).last);
         final tray = tester.getRect(find.byType(OxAnchoredReveal));
@@ -84,11 +98,18 @@ void main() {
             int red(Offset point) => pixels.getUint8(
               (point.dy.floor() * frame.width + point.dx.floor()) * 4,
             );
+            final readingIndex = (180 * frame.width + 5) * 4;
             return (
               capsule: red(Offset(field.right - 12, field.center.dy)),
               capsuleGutter: red(Offset(5, field.center.dy)),
               tray: red(Offset(tray.right - 12, tray.bottom - 24)),
               trayGutter: red(Offset(5, tray.bottom - 24)),
+              reading: Color.fromARGB(
+                255,
+                pixels.getUint8(readingIndex),
+                pixels.getUint8(readingIndex + 1),
+                pixels.getUint8(readingIndex + 2),
+              ),
             );
           } finally {
             frame.dispose();
@@ -145,6 +166,38 @@ void main() {
         lessThanOrEqualTo(1),
       );
       expect((contrast.tray - movedContrast.tray).abs(), lessThanOrEqualTo(1));
+      expect(
+        (first.reading.r - second.reading.r).abs(),
+        greaterThan(210 / 255),
+      );
+
+      await tester.pumpWidget(page(photo: true));
+      await tester.pumpAndSettle();
+      expect((await sample()).reading, theme.colors.readingSurface);
+
+      providers.updateHighContrast(false);
+      await tester.pumpAndSettle();
+      final lightPhoto = await sample();
+      shifted.value = false;
+      await tester.pumpAndSettle();
+      final darkPhoto = await sample();
+      for (final frame in [lightPhoto, darkPhoto]) {
+        expect(
+          OxContrastAudit.contrastRatio(
+            theme.colors.contentPrimary,
+            frame.reading,
+          ),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      expect(
+        (lightPhoto.reading.r - darkPhoto.reading.r).abs(),
+        greaterThan(32 / 255),
+      );
+      expect(
+        (lightPhoto.trayGutter - darkPhoto.trayGutter).abs(),
+        greaterThan(210),
+      );
     });
   }
 }

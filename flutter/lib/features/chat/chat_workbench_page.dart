@@ -15,6 +15,7 @@ import 'package:orionekox/features/agent/character_book_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_contrast_audit.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
@@ -923,6 +924,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       ),
                   ],
                   Positioned.fill(
+                    child: Builder(
+                      builder: (context) => _buildReadingBackdrop(context, t),
+                    ),
+                  ),
+                  Positioned.fill(
                     child: RepaintBoundary(
                       child: NotificationListener<Notification>(
                         onNotification: (notification) {
@@ -1431,6 +1437,60 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     heightFactor: 1,
     child: SizedBox(width: width, child: child),
   );
+
+  Widget _buildReadingBackdrop(BuildContext context, OxThemeTokens t) {
+    if (!OxGlobalWallpaperScope.showsPhoto(context)) {
+      return const SizedBox.shrink();
+    }
+    final c = t.colors;
+    final paper = c.readingSurface.withAlpha(255);
+    var tint = paper;
+    if (!widget.providers.highContrast && !MediaQuery.highContrastOf(context)) {
+      final extreme =
+          OxContrastAudit.relativeLuminance(paper) >
+              OxContrastAudit.relativeLuminance(c.contentPrimary)
+          ? Colors.black
+          : Colors.white;
+      var lower = 0.0;
+      var upper = 1.0;
+      // 按照片最暗或最亮的像素求维持正文对比度的最低不透明度。
+      for (var step = 0; step < 9; step++) {
+        final opacity = (lower + upper) / 2;
+        final background = OxContrastAudit.alphaComposite(
+          paper.withValues(alpha: opacity),
+          extreme,
+        );
+        if (OxContrastAudit.contrastRatio(c.contentPrimary, background) >=
+                4.6 &&
+            OxContrastAudit.contrastRatio(c.contentSecondary, background) >=
+                3.2) {
+          upper = opacity;
+        } else {
+          lower = opacity;
+        }
+      }
+      tint = paper.withValues(alpha: upper);
+    }
+
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final height = math.max(1.0, constraints.maxHeight);
+          final fade = math.min(28.0 / height, 0.25);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [1 - fade, 1],
+                colors: [tint, tint.withAlpha(0)],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   Widget _buildMessageList(
     OxThemeTokens tokens,
