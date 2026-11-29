@@ -8,7 +8,8 @@ class OxWorkflowAutomation {
   bool _closed = false, _attached = false, _hasUi = false;
   Timer? _timer;
   String? scheduleError, noticeState;
-  int? _armed;
+  int? _armed, _armedLocal;
+  int _publicationRetryAfter = 0;
   bool _configured = false;
   void Function()? showUi;
   void Function(OxChatTaskRef)? openChat;
@@ -34,6 +35,8 @@ class OxWorkflowAutomation {
     runtime.chat.onHumanTurnAccepted = (agent) {
       try {
         store.humanTurn(agent);
+        runtime._wake();
+        unawaited(rearm());
       } catch (error) {
         scheduleError = '无法记录用户回复：$error';
       }
@@ -49,9 +52,17 @@ class OxWorkflowAutomation {
             return true;
           case 'stopDue':
             final tag = call.arguments as String;
-            for (final id in _batches[tag]?.toList() ?? <String>[]) {
-              runtime._stop(id, OxWorkflowStatus.interrupted, '系统已停止本次后台作业。');
+            final batch = _batches[tag];
+            for (final id in batch?.toList() ?? <String>[]) {
+              final run = store.run(id);
+              if (run?.publication != null &&
+                  run?.status == OxWorkflowStatus.queued) {
+                batch!.remove(id);
+              } else {
+                runtime._stop(id, OxWorkflowStatus.interrupted, '系统已停止本次后台作业。');
+              }
             }
+            _onRunChanged();
             return null;
           case 'showUi':
             showUi?.call();
@@ -96,6 +107,7 @@ class OxWorkflowAutomation {
     _hasUi = true;
     if (runtime._headless) runtime.chat.resumeRetainedHarnessTurn();
     runtime._headless = false;
+    runtime._publications.collect();
     final launch = DateTime.now().microsecondsSinceEpoch.toString();
     store.collectDue(DateTime.now(), startup: launch);
     runtime._wake();
@@ -119,10 +131,13 @@ class OxWorkflowAutomation {
     _done[tag] = complete;
     runtime._jobAuthorized = true;
     try {
+      final delayed = DateTime.now().add(const Duration(minutes: 5));
+      _publicationRetryAfter = delayed.millisecondsSinceEpoch;
+      runtime._publications.collect();
       store.collectDue(DateTime.now());
       _batches[tag] = {
         for (final run in store.openRuns())
-          if (run.trigger != 'manual') run.id,
+          if (run.trigger != 'manual' && !_publicationMustWait(run)) run.id,
       };
       if (runtime._headless && runtime.chat.hasSavedHarnessTurn) {
         for (final id in _batches[tag]!) {
@@ -145,11 +160,30 @@ class OxWorkflowAutomation {
     }
   }
 
+  bool _publicationMustWait(OxWorkflowRun run) {
+    if (run.publication == null || run.status != OxWorkflowStatus.queued) {
+      return false;
+    }
+    return store.publicationWait(run, DateTime.now()) != null ||
+        runtime._publications.waitingForSource(run) ||
+        (runtime._current == null &&
+            runtime.chat.activeOperationToken != null) ||
+        runtime.chat.isCompacting ||
+        (runtime._current == null &&
+            runtime.chat.hasPendingApproval(run.session!)) ||
+        (runtime._headless && runtime.chat.hasSavedHarnessTurn);
+  }
+
+  bool _includedInJob(String run) =>
+      _batches.values.any((batch) => batch.contains(run));
+
   void _onRunChanged() {
     for (final batch in _batches.entries) {
       for (final id in batch.value.toList()) {
         final run = store.run(id);
-        if (run == null || !run.status.active) batch.value.remove(id);
+        if (run == null || !run.status.active || _publicationMustWait(run)) {
+          batch.value.remove(id);
+        }
         if (run != null &&
             !_hasUi &&
             (run.status == OxWorkflowStatus.approval || !run.status.active) &&
@@ -178,6 +212,7 @@ class OxWorkflowAutomation {
         done.complete();
       }
     }
+    unawaited(rearm());
   }
 
   Future<void> _notice(OxWorkflowRun run) async {
@@ -196,16 +231,46 @@ class OxWorkflowAutomation {
 
   Future<void> rearm({bool force = false}) async {
     if (!_attached || _closed) return;
-    final next = store.nextDue();
-    if (!force && _configured && _armed == next && scheduleError == null) {
+    final timed = store.nextDue();
+    int? job, review;
+    final now = DateTime.now();
+    if (policy.enabled && policy.allowChat) {
+      for (final run in store.openRuns()) {
+        final event = run.publication;
+        if (event == null) continue;
+        final recovery = max(
+          (run.createdMs ?? now.millisecondsSinceEpoch) +
+              const Duration(seconds: 30).inMilliseconds,
+          _publicationRetryAfter,
+        );
+        if (run.status == OxWorkflowStatus.queued) {
+          final wait = store.publicationWait(run, now);
+          review = _earliest(review, wait?.reconsiderMs ?? event.expiresMs);
+          job = _earliest(
+            job,
+            wait?.reconsiderMs ?? min(recovery, event.expiresMs),
+          );
+        } else {
+          job = _earliest(job, recovery);
+        }
+      }
+    }
+    final next = _earliest(timed, _android ? job : null);
+    final local = _hasUi ? _earliest(timed, review) : null;
+    if (!force &&
+        _configured &&
+        _armed == next &&
+        _armedLocal == local &&
+        scheduleError == null) {
       return;
     }
     _configured = true;
     _armed = next;
+    _armedLocal = local;
     _timer?.cancel();
-    if (next != null && _hasUi) {
+    if (local != null) {
       final delay = Duration(
-        milliseconds: next - DateTime.now().millisecondsSinceEpoch,
+        milliseconds: local - DateTime.now().millisecondsSinceEpoch,
       );
       _timer = Timer(delay, () {
         store.collectDue(DateTime.now());
@@ -226,8 +291,13 @@ class OxWorkflowAutomation {
     }
   }
 
+  int? _earliest(int? a, int? b) => a == null ? b : (b == null ? a : min(a, b));
+
   Future<void> updatePolicy(OxWorkflowPolicy value) async {
-    store.savePolicy(value);
+    store.savePolicy(
+      value,
+      existingPublications: runtime._publications.existing,
+    );
     if (!value.enabled || !value.allowChat) {
       for (final run in store.openRuns()) {
         if (run.trigger != 'manual') {

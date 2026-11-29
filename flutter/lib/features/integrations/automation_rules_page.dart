@@ -54,6 +54,8 @@ class AutomationRulesPage extends StatelessWidget {
     var trigger = original?.trigger ?? OxWorkflowTrigger.manual;
     final initialMinutes = original?.minutes ?? 0;
     var enabled = original?.enabled ?? true;
+    var publicationEnabled =
+        trigger == OxWorkflowTrigger.artifactPublished && enabled;
     String? error;
     await OxSheet.show<void>(
       context,
@@ -119,6 +121,10 @@ class AutomationRulesPage extends StatelessWidget {
                       value: OxWorkflowTrigger.interval,
                       label: '间隔',
                     ),
+                    OxSegmentItem(
+                      value: OxWorkflowTrigger.artifactPublished,
+                      label: '作品发布',
+                    ),
                   ],
                   selectedValue: trigger,
                   onChanged: (value) => update(() {
@@ -126,6 +132,10 @@ class AutomationRulesPage extends StatelessWidget {
                     error = null;
                   }),
                 ),
+                if (trigger == OxWorkflowTrigger.artifactPublished) ...[
+                  SizedBox(height: sp.sm),
+                  const Text('所属会话发布作品，且来源回复完成后运行。同一份作品最多触发一条规则，24 小时后过期。'),
+                ],
                 if (trigger == OxWorkflowTrigger.daily ||
                     trigger == OxWorkflowTrigger.interval) ...[
                   SizedBox(height: sp.sm),
@@ -150,9 +160,17 @@ class AutomationRulesPage extends StatelessWidget {
                     title: '启用自动触发',
                     showDivider: false,
                     trailing: OxSwitch(
-                      value: enabled,
+                      value: trigger == OxWorkflowTrigger.artifactPublished
+                          ? publicationEnabled
+                          : enabled,
                       semanticLabel: '启用自动触发',
-                      onChanged: (v) => update(() => enabled = v),
+                      onChanged: (v) => update(() {
+                        if (trigger == OxWorkflowTrigger.artifactPublished) {
+                          publicationEnabled = v;
+                        } else {
+                          enabled = v;
+                        }
+                      }),
                     ),
                   ),
                 SizedBox(height: sp.md),
@@ -209,7 +227,9 @@ class AutomationRulesPage extends StatelessWidget {
                         prompt: ctrls[1].text,
                         trigger: trigger,
                         minutes: minutes,
-                        enabled: enabled,
+                        enabled: trigger == OxWorkflowTrigger.artifactPublished
+                            ? publicationEnabled
+                            : enabled,
                       );
                       Navigator.of(ctx).pop();
                     } catch (e) {
@@ -276,8 +296,13 @@ class AutomationRulesPage extends StatelessWidget {
                           'startup' => '启动触发',
                           'daily' => '每日定时',
                           'interval' => '间隔定时',
+                          'artifactPublished' => '作品发布触发',
                           _ => '旧版记录',
                         }),
+                        if (run.publication case final event?)
+                          Text(
+                            '作品「${event.name}」 · ${_time(event.publishedAtMs)}',
+                          ),
                         if (run.prompt != null) SelectableText(run.prompt!),
                         if (run.detail.isNotEmpty) SelectableText(run.detail),
                         if (run.notice.isNotEmpty) Text(run.notice),
@@ -369,7 +394,8 @@ class AutomationRulesPage extends StatelessWidget {
   ) {
     final theme = OxThemeScope.of(context);
     final sp = theme.spacing;
-    final canBind = rule.agent.isEmpty ||
+    final canBind =
+        rule.agent.isEmpty ||
         runtime.chat.appProviders?.activeAgentById(rule.agent) != null;
     final schedule = rule.enabled || rule.trigger == OxWorkflowTrigger.manual
         ? rule.schedule
@@ -474,8 +500,8 @@ class AutomationRulesPage extends StatelessWidget {
                   tone: OxButtonTone.secondary,
                   onPressed: canBind
                       ? () => rule.session == null
-                          ? _edit(context, rule)
-                          : _action(context, () => runtime.start(rule.id))
+                            ? _edit(context, rule)
+                            : _action(context, () => runtime.start(rule.id))
                       : null,
                 ),
               OxButton(
@@ -505,7 +531,13 @@ class AutomationRulesPage extends StatelessWidget {
     listenable: runtime,
     builder: (ctx, _) {
       final rules = runtime.store.rules();
-      final open = {for (final run in runtime.store.openRuns()) run.rule: run};
+      final open = <String, OxWorkflowRun>{};
+      for (final run in runtime.store.openRuns()) {
+        if (run.status != OxWorkflowStatus.queued ||
+            !open.containsKey(run.rule)) {
+          open[run.rule] = run;
+        }
+      }
       final latest = runtime.store.latestStatuses();
       return OxPageScaffold(
         title: '自动化规则',

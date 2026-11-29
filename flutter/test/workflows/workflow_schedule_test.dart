@@ -43,6 +43,11 @@ void main() {
     store.close();
     final old = sqlite3.open('$path.workflows.sqlite3');
     old.execute('''
+      DROP INDEX workflow_one_open;
+      CREATE UNIQUE INDEX workflow_one_open ON workflow_run(rule)
+        WHERE status IN ('queued','running','approval');
+      ALTER TABLE workflow_rule DROP COLUMN publication_boundary;
+      ALTER TABLE workflow_run DROP COLUMN publication;
       ALTER TABLE workflow_run DROP COLUMN notice;
       DROP TABLE workflow_unanswered;
       DROP TABLE workflow_sent;
@@ -59,6 +64,115 @@ void main() {
     expect(store.policy.enabled, isFalse);
     store.recordNotice(id, '已发送系统通知');
     expect(store.run(id)!.notice, '已发送系统通知');
+  });
+
+  test('作品排队沿用免打扰和频次，规则修改及重启后同一发布只消耗一次', () {
+    OxWorkflowPublicationEvent event(
+      int id, {
+      int? at,
+      String session = 's_a',
+    }) => OxWorkflowPublicationEvent(
+      id: id.toString().padLeft(64, '0'),
+      publishedAtMs: at ?? DateTime.now().millisecondsSinceEpoch,
+      versionDigest: 'a' * 64,
+      name: 'Catalog $id.md',
+      agent: 'a',
+      session: session,
+      messageId: 'reply',
+    );
+    final old = event(1, at: DateTime.now().millisecondsSinceEpoch - 3600000);
+    final one = rule(OxWorkflowTrigger.artifactPublished);
+    final two = rule(OxWorkflowTrigger.artifactPublished, name: '索引');
+    expect(store.collectPublications([old]), isFalse);
+    final hour = DateTime.now().hour;
+    store.savePolicy(
+      OxWorkflowPolicy(
+        enabled: true,
+        quietStart: (hour + 23) % 24,
+        quietEnd: (hour + 1) % 24,
+      ),
+      existingPublications: [old],
+    );
+    final a = event(2), b = event(3), c = event(4);
+    final events = [old, event(5, session: 'other'), a, b, c];
+    expect(store.collectPublications(events), isTrue);
+    expect(store.history(two.id), isEmpty);
+    final [first, next, last] = store.openRuns();
+    expect(first.publication!.id, a.id);
+    expect(next.publication!.id, b.id);
+    expect(last.publication!.id, c.id);
+    expect(store.claim(first.id), isFalse);
+    expect(store.run(first.id)!.status, OxWorkflowStatus.queued);
+    expect(store.run(first.id)!.detail, contains('免打扰'));
+    expect(
+      store.publicationWait(first, DateTime.now())?.reconsiderMs,
+      DateTime(
+        DateTime.now().year,
+        DateTime.now().month,
+        DateTime.now().day,
+        hour + 1,
+      ).millisecondsSinceEpoch,
+    );
+
+    store.savePolicy(
+      const OxWorkflowPolicy(
+        enabled: true,
+        quietStart: 0,
+        quietEnd: 0,
+        intervalHours: 0,
+        dailyCap: 1,
+      ),
+    );
+    expect(store.claim(first.id), isTrue);
+    expect(store.claim(next.id), isFalse);
+    expect(store.run(next.id)!.status, OxWorkflowStatus.queued);
+    store.finish(first.id, OxWorkflowStatus.succeeded, text: '书目已确认');
+    expect(store.claim(next.id), isFalse);
+    expect(store.run(next.id)!.detail, contains('今天'));
+
+    store.savePolicy(
+      const OxWorkflowPolicy(
+        enabled: true,
+        quietStart: 0,
+        quietEnd: 0,
+        intervalHours: 1,
+      ),
+    );
+    expect(store.claim(next.id), isFalse);
+    expect(store.run(next.id)!.detail, contains('最小间隔'));
+    store.savePolicy(
+      const OxWorkflowPolicy(
+        enabled: true,
+        quietStart: 0,
+        quietEnd: 0,
+        intervalHours: 0,
+        unansweredLimit: 1,
+      ),
+    );
+    expect(store.claim(next.id), isFalse);
+    expect(store.run(next.id)!.detail, contains('未回复'));
+    expect(
+      store.publicationWait(next, DateTime.now())?.reconsiderMs,
+      next.publication!.expiresMs,
+    );
+    store.humanTurn('a');
+    expect(store.claim(next.id), isTrue);
+    store.finish(next.id, OxWorkflowStatus.succeeded, text: '下一份已确认');
+
+    store.save(
+      original: one,
+      name: one.name,
+      agent: one.agent,
+      session: one.session,
+      prompt: '核对新版目录',
+      trigger: one.trigger,
+    );
+    expect(store.run(last.id)!.status, OxWorkflowStatus.skipped);
+    store.close();
+    store = OxWorkflowStore.open(path);
+    expect(store.collectPublications(events), isFalse);
+    expect(store.history(one.id), hasLength(3));
+    expect(store.history(two.id), isEmpty);
   });
   test('默认关闭，未授权的启动无动作；重复启动回执和系统重复派发只生成一轮', () {
     final start = rule(OxWorkflowTrigger.startup);

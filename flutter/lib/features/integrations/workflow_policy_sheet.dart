@@ -32,7 +32,7 @@ Future<void> showWorkflowPolicy(
           children: [
             OxListTile(
               title: '启用自动运行',
-              subtitle: '允许启动和定时规则调用所属会话的模型。',
+              subtitle: '允许启动、定时和作品发布规则在所属会话运行。',
               trailing: OxSwitch(
                 value: enabled,
                 semanticLabel: '启用自动运行',

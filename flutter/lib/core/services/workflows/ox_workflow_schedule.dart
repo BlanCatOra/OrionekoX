@@ -54,10 +54,30 @@ extension OxWorkflowScheduling on OxWorkflowStore {
           );
   }
 
-  void savePolicy(OxWorkflowPolicy value) => _db.execute(
-    "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
-    [jsonEncode(value.toJson())],
-  );
+  void savePolicy(
+    OxWorkflowPolicy value, {
+    Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
+  }) => _write(() => _savePolicy(value, existingPublications));
+
+  void _savePolicy(
+    OxWorkflowPolicy value,
+    Iterable<OxWorkflowPublicationEvent> existingPublications,
+  ) {
+    final previous = policy;
+    _db.execute(
+      "INSERT OR REPLACE INTO workflow_schedule_meta(key,value) VALUES('policy',?)",
+      [jsonEncode(value.toJson())],
+    );
+    if (value.enabled && value.allowChat) {
+      if (!previous.enabled ||
+          !previous.allowChat ||
+          _publicationAuthorization == null) {
+        _setPublicationAuthorization(existingPublications);
+      }
+    } else {
+      _clearPublicationAuthorization();
+    }
+  }
 
   void importJavaPolicy(Map data) => _write(() {
     if (_db
@@ -65,7 +85,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         .isNotEmpty) {
       return;
     }
-    savePolicy(OxWorkflowPolicy.read(data));
+    _savePolicy(OxWorkflowPolicy.read(data), const []);
     final now = _now;
     for (final e in data.entries) {
       final k = e.key;
@@ -108,7 +128,10 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         as int?;
   }
 
-  String? _denied(OxWorkflowRun run, DateTime now) {
+  String? _denied(OxWorkflowRun run, DateTime now) =>
+      _authorizationDenied(run, now) ?? _frequencyPause(run, now)?.reason;
+
+  String? _authorizationDenied(OxWorkflowRun run, DateTime now) {
     final p = policy;
     if (!p.enabled || !p.allowChat) return '自动写入会话的授权已关闭。';
     final r = rule(run.rule);
@@ -120,27 +143,60 @@ extension OxWorkflowScheduling on OxWorkflowStore {
         r.trigger.name != run.trigger) {
       return '规则已暂停或修改。';
     }
-    if (p.quiet(now.hour)) return '处于免打扰时段。';
+    if (run.trigger == OxWorkflowTrigger.artifactPublished.name) {
+      final event = run.publication;
+      if (event == null) return '未找到作品发布记录。';
+      if (!_publicationStillAllowed(run, event)) return '规则或自动写入会话的授权已更新。';
+      if (event.expiresMs <= now.millisecondsSinceEpoch) return '作品发布事件已过期。';
+    }
+    return null;
+  }
+
+  ({String reason, int? reconsiderMs})? _frequencyPause(
+    OxWorkflowRun run,
+    DateTime now,
+  ) {
+    final p = policy;
+    if (p.quiet(now.hour)) {
+      return (reason: '处于免打扰时段。', reconsiderMs: _quietEnd(now, p.quietEnd));
+    }
     final unanswered = _db.select(
       'SELECT count FROM workflow_unanswered WHERE agent=?',
       [run.agent],
     );
     if (unanswered.isNotEmpty &&
         (unanswered.single['count'] as int) >= p.unansweredLimit) {
-      return '已达到连续未回复上限。';
+      return (reason: '已达到连续未回复上限。', reconsiderMs: null);
     }
     final start = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
     final stats = _db.select(
       'SELECT MAX(ts) AS last, count(CASE WHEN ts>=? THEN 1 END) AS today FROM workflow_sent WHERE agent=?',
       [start, run.agent],
     ).single;
-    if ((stats['today'] as int) >= p.dailyCap) return '已达到今天的自动运行上限。';
+    if ((stats['today'] as int) >= p.dailyCap) {
+      return (
+        reason: '已达到今天的自动运行上限。',
+        reconsiderMs: DateTime(
+          now.year,
+          now.month,
+          now.day + 1,
+        ).millisecondsSinceEpoch,
+      );
+    }
     final last = stats['last'] as int?;
-    if (last != null &&
-        now.millisecondsSinceEpoch - last < p.intervalHours * 3600000) {
-      return '距上次自动运行尚未达到最小间隔。';
+    final earliest = last == null ? null : last + p.intervalHours * 3600000;
+    if (earliest != null && earliest > now.millisecondsSinceEpoch) {
+      return (reason: '距上次自动运行尚未达到最小间隔。', reconsiderMs: earliest);
     }
     return null;
+  }
+
+  int _quietEnd(DateTime now, int hour) {
+    final today = DateTime(now.year, now.month, now.day, hour);
+    return (today.isAfter(now)
+            ? today
+            : DateTime(now.year, now.month, now.day + 1, hour))
+        .millisecondsSinceEpoch;
   }
 
   void _skip(OxWorkflowRun run, DateTime now, String reason) {
@@ -153,12 +209,7 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     if (run.trigger != 'interval') return;
     var earliest = ms + const Duration(hours: 1).inMilliseconds;
     if (p.quiet(now.hour)) {
-      final today = DateTime(now.year, now.month, now.day, p.quietEnd);
-      earliest =
-          (today.isAfter(now)
-                  ? today
-                  : DateTime(now.year, now.month, now.day + 1, p.quietEnd))
-              .millisecondsSinceEpoch;
+      earliest = _quietEnd(now, p.quietEnd);
     } else {
       final last =
           _db.select(

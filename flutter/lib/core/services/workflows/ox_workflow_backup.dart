@@ -40,6 +40,7 @@ class OxWorkflowBackup {
     'ended_ms',
     'result',
     'detail',
+    'publication',
   ];
   static const _unfinished = '备份时尚未结束，已保留为中断记录。';
 
@@ -52,7 +53,9 @@ class OxWorkflowBackup {
     try {
       db.execute('PRAGMA busy_timeout=3000');
       db.execute('BEGIN');
-      if (db.userVersion > 3) throw const FormatException('工作流数据来自更新的版本。');
+      if (db.userVersion > OxWorkflowStore._schemaVersion) {
+        throw const FormatException('工作流数据来自更新的版本。');
+      }
       return body(db.userVersion == 0 ? null : db);
     } finally {
       db.close();
@@ -98,16 +101,22 @@ class OxWorkflowBackup {
           ..remove('legacy_last_ms');
       }
     }
+    final runFields = _runFields.where(
+      (field) => version >= 4 || field != 'publication',
+    );
     final runs = [
       for (final row in db.select(
-        'SELECT ${_runFields.map((key) => 'h.$key').join(',')} '
+        'SELECT ${runFields.map((key) => 'h.$key').join(',')} '
         'FROM workflow_run h JOIN workflow_rule r ON h.rule=r.id '
         "${owner == null ? '' : 'WHERE r.agent=? AND h.agent=?'} ORDER BY h.rowid",
         [
           if (owner != null) ...[owner, owner],
         ],
       ))
-        Map<String, dynamic>.of(row),
+        {
+          for (final field in runFields)
+            if (field != 'publication' || row[field] != null) field: row[field],
+        },
     ];
     final policy = owner == null && version >= 2
         ? db
@@ -186,6 +195,7 @@ class OxWorkflowBackup {
       }
     }
     for (final run in runs) {
+      final event = OxWorkflowPublicationEvent._read(run['publication']);
       if (!ids.contains(run['rule']) ||
           run['trigger'] is! String ||
           run['detail'] is! String ||
@@ -198,7 +208,13 @@ class OxWorkflowBackup {
             'created_ms',
             'started_ms',
             'ended_ms',
-          ].any((k) => !validTime(run[k]))) {
+          ].any((k) => !validTime(run[k])) ||
+          (run['trigger'] == OxWorkflowTrigger.artifactPublished.name
+              ? event == null ||
+                    event.agent != run['agent'] ||
+                    event.session != run['session'] ||
+                    event._runId != run['id']
+              : run['publication'] != null)) {
         throw invalid;
       }
     }
@@ -428,10 +444,13 @@ class OxWorkflowBackup {
           final fields = _ruleFields.where((key) => key != 'id');
           db!.execute(
             "UPDATE workflow_rule SET ${fields.map((k) => '$k=?').join(',')},"
-            "next_ms=?,revision=revision+1 WHERE id=?",
+            "next_ms=?,publication_boundary=?,revision=revision+1 WHERE id=?",
             [
               for (final key in fields) values[key],
               enabled && (sameTask || keepBinding) ? old['next_ms'] : null,
+              enabled && (sameTask || keepBinding)
+                  ? old['publication_boundary']
+                  : null,
               id,
             ],
           );
@@ -457,6 +476,7 @@ class OxWorkflowBackup {
           'prompt',
           'trigger',
           'created_ms',
+          'publication',
         ].every((field) => old[field] == run[field]);
         final laterReceipt =
             !active &&

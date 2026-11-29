@@ -227,6 +227,27 @@ void main() {
     expect(find.text('每 75 分钟'), findsOneWidget);
     await tester.tap(find.byTooltip('规则操作'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑规则'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('作品发布'));
+    await tester.pumpAndSettle();
+    final toggle = find.byType(OxSwitch);
+    expect(tester.widget<OxSwitch>(toggle).value, isFalse);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存规则'));
+    await tester.tap(find.text('保存规则'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品发布时'), findsOneWidget);
+    expect(
+      runtime.store.rules().single.trigger,
+      OxWorkflowTrigger.artifactPublished,
+    );
+    expect(runtime.store.rules().single.enabled, isTrue);
+    expect(runtime.automation.policy.enabled, isFalse);
+    await tester.tap(find.byTooltip('规则操作'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('删除规则'));
     await tester.pumpAndSettle();
     expect(find.text('删除「周末书目」？'), findsOneWidget);

@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+part 'ox_workflow_publication.dart';
 part 'ox_workflow_schedule.dart';
 part 'ox_workflow_backup.dart';
 
-enum OxWorkflowTrigger { manual, startup, daily, interval }
+enum OxWorkflowTrigger { manual, startup, daily, interval, artifactPublished }
 
 enum OxWorkflowStatus {
   queued('等待运行'),
@@ -53,6 +55,7 @@ class OxWorkflowRule {
     OxWorkflowTrigger.interval => '每 $minutes 分钟',
     OxWorkflowTrigger.manual => '手动触发',
     OxWorkflowTrigger.startup => '启动应用时',
+    OxWorkflowTrigger.artifactPublished => '作品发布时',
   };
 }
 
@@ -71,13 +74,26 @@ class OxWorkflowRun {
       endedMs = row['ended_ms'] as int?,
       result = row['result'] as String?,
       detail = row['detail'] as String,
-      notice = row['notice'] as String;
+      notice = row['notice'] as String,
+      publication = OxWorkflowPublicationEvent._read(row['publication']);
   final String id, rule, name, agent, trigger, detail, notice;
   final String? session, prompt, result;
   final OxWorkflowStatus status;
   final int? createdMs, startedMs, endedMs;
+  final OxWorkflowPublicationEvent? publication;
   String get questionId => 'wf_${id}_user';
   String get replyId => 'wf_${id}_reply';
+
+  String? get message {
+    final event = publication;
+    if (event == null || prompt == null) return prompt;
+    final fields = jsonEncode({
+      '作品名称': event.name,
+      '发布标识': event.id,
+      '发布版本': event.versionDigest,
+    });
+    return '$prompt\n\n关联事件为工作区作品发布。\n$fields';
+  }
 }
 
 /// 规则与每次实际运行分别提交。配置表单无法覆盖结果，运行以原始归属和提示词结束。
@@ -86,11 +102,10 @@ class OxWorkflowStore {
     _db.execute('PRAGMA busy_timeout = 3000');
     _db.execute('PRAGMA foreign_keys = ON');
     _db.execute('PRAGMA journal_mode = WAL');
-    if (_db.select('PRAGMA user_version').single.values.first == 3) return;
+    if (_db.userVersion == _schemaVersion) return;
     _write(() {
-      final version =
-          _db.select('PRAGMA user_version').single.values.first as int;
-      if (version > 3) throw StateError('工作流数据来自更新的版本。');
+      final version = _db.userVersion;
+      if (version > _schemaVersion) throw StateError('工作流数据来自更新的版本。');
       if (version == 0) {
         _db.execute('''
           CREATE TABLE IF NOT EXISTS workflow_rule(
@@ -122,8 +137,9 @@ class OxWorkflowStore {
         _db.execute(
           "ALTER TABLE workflow_run ADD COLUMN notice TEXT NOT NULL DEFAULT ''",
         );
-        _db.execute('PRAGMA user_version=3');
       }
+      if (version < 4) _upgradePublications();
+      _db.userVersion = _schemaVersion;
     });
   }
   factory OxWorkflowStore.open(String? statePath) {
@@ -169,6 +185,7 @@ class OxWorkflowStore {
     _owner = false;
   }
 
+  static const _schemaVersion = 4;
   static const _open = "('queued','running','approval')";
   void close() {
     releaseRunner();
@@ -306,6 +323,7 @@ class OxWorkflowStore {
     required OxWorkflowTrigger trigger,
     int minutes = 0,
     bool enabled = true,
+    Iterable<OxWorkflowPublicationEvent> existingPublications = const [],
   }) => _write(() {
     if (prompt.trim().isEmpty ||
         agent.trim().isEmpty ||
@@ -338,19 +356,33 @@ class OxWorkflowStore {
       minutes,
       enabled ? 1 : 0,
       next,
+      trigger == OxWorkflowTrigger.artifactPublished && enabled
+          ? _publicationBoundary(
+              existingPublications.where(
+                (event) => event.agent == agent && event.session == session,
+              ),
+            )
+          : null,
       id,
     ];
     if (original == null) {
       _db.execute(
-        'INSERT INTO workflow_rule(name,agent,session,prompt,trigger,minutes,enabled,next_ms,id) VALUES(?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO workflow_rule(name,agent,session,prompt,trigger,minutes,enabled,next_ms,publication_boundary,id) VALUES(?,?,?,?,?,?,?,?,?,?)',
         values,
       );
     } else {
       _db.execute(
-        'UPDATE workflow_rule SET name=?,agent=?,session=?,prompt=?,trigger=?,minutes=?,enabled=?,next_ms=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0',
+        'UPDATE workflow_rule SET name=?,agent=?,session=?,prompt=?,trigger=?,minutes=?,enabled=?,next_ms=?,publication_boundary=?,revision=revision+1 WHERE id=? AND revision=? AND deleted=0',
         [...values, original.revision],
       );
       _checkEdited();
+      if (original.trigger == OxWorkflowTrigger.artifactPublished) {
+        _db.execute(
+          """UPDATE workflow_run SET status='skipped',ended_ms=?,detail=?
+            WHERE rule=? AND status='queued' AND trigger='artifactPublished'""",
+          [_now, '规则已暂停或修改。', id],
+        );
+      }
     }
     return rule(id)!;
   });
@@ -380,18 +412,34 @@ class OxWorkflowStore {
       'SELECT * FROM workflow_run WHERE rule=? AND status IN $_open',
       [id],
     );
-    if (open.isNotEmpty) return OxWorkflowRun._(open.single);
+    if (open.isNotEmpty) return OxWorkflowRun._(open.first);
     if (r.session == null || r.session!.isEmpty) {
       throw StateError('请先绑定原 Agent 的会话。');
     }
     return _insertRun(r, trigger, _now);
   });
 
-  OxWorkflowRun _insertRun(OxWorkflowRule r, String trigger, int now) {
-    final id = _newId();
+  OxWorkflowRun _insertRun(
+    OxWorkflowRule r,
+    String trigger,
+    int now, {
+    OxWorkflowPublicationEvent? publication,
+  }) {
+    final id = publication?._runId ?? _newId();
     _db.execute(
-      "INSERT INTO workflow_run(id,rule,name,agent,session,prompt,trigger,status,created_ms) VALUES(?,?,?,?,?,?,?,'queued',?)",
-      [id, r.id, r.name, r.agent, r.session, r.prompt, trigger, now],
+      """INSERT INTO workflow_run(id,rule,name,agent,session,prompt,trigger,status,created_ms,publication)
+        VALUES(?,?,?,?,?,?,?,'queued',?,?)""",
+      [
+        id,
+        r.id,
+        r.name,
+        r.agent,
+        r.session,
+        r.prompt,
+        trigger,
+        now,
+        publication?._encode(),
+      ],
     );
     return run(id)!;
   }
@@ -405,14 +453,33 @@ class OxWorkflowStore {
     if (row == null || row.status != OxWorkflowStatus.queued) return false;
     final now = DateTime.now();
     if (row.trigger != 'manual') {
-      final reason = _denied(row, now);
+      final reason = _authorizationDenied(row, now);
       if (reason != null) {
         _skip(row, now, reason);
         return false;
       }
+      final pause = _frequencyPause(row, now);
+      if (pause != null) {
+        if (row.publication == null) {
+          _skip(row, now, pause.reason);
+        } else {
+          recordPublicationWait(id, pause.reason);
+        }
+        return false;
+      }
+    }
+    if (row.publication != null &&
+        _db
+            .select(
+              """SELECT 1 FROM workflow_run WHERE rule=? AND id<>? AND
+        (status IN ('running','approval') OR (status='queued' AND trigger<>'artifactPublished'))""",
+              [row.rule, id],
+            )
+            .isNotEmpty) {
+      return false;
     }
     _db.execute(
-      "UPDATE workflow_run SET status='running',started_ms=? WHERE id=? AND status='queued'",
+      "UPDATE workflow_run SET status='running',started_ms=?,detail='' WHERE id=? AND status='queued'",
       [now.millisecondsSinceEpoch, id],
     );
     return _db.updatedRows == 1;

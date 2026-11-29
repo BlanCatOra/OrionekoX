@@ -9,6 +9,7 @@ import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
+import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/integrations/workflow_runtime.dart';
@@ -224,6 +225,161 @@ void main() {
     );
   }
 
+  OxWorkflowRule publicationRule(String name, {String? session}) =>
+      runtime.save(
+        name: name,
+        agent: 'desk',
+        session: session ?? owner,
+        prompt: '核对作品登记。',
+        trigger: OxWorkflowTrigger.artifactPublished,
+        enabled: true,
+      );
+
+  Future<OxChatMessage> startPublication(
+    Completer<void> sourceDone, {
+    bool sourceFails = false,
+  }) async {
+    answer = (request, i) async {
+      if (i == 1) {
+        await response(request, {
+          'tool_calls': [
+            {
+              'index': 0,
+              'id': 'publish-catalog',
+              'type': 'function',
+              'function': {
+                'name': OxWorkspacePublish.name,
+                'arguments': jsonEncode({
+                  'name': 'Catalog.md',
+                  'content': '# Catalog\n\nReference copy.',
+                }),
+              },
+            },
+          ],
+        }, finish: 'tool_calls');
+      } else if (i == 2) {
+        await sourceDone.future;
+        if (sourceFails) {
+          request.response.statusCode = HttpStatus.badRequest;
+          await request.response.close();
+        } else {
+          await response(request, {'content': '已发布目录。'});
+        }
+      } else {
+        await response(request, {'content': '已核对作品登记。'});
+      }
+    };
+    expect(await chat.sendMessageWithActiveConfig('发布这份目录。'), isTrue);
+    final source = chat.messagesOf(owner).last;
+    chat.approvalFor(source.id)!.decide(OxApprovalStatus.approved);
+    await waitFor(() => requests.length == 2);
+    return source;
+  }
+
+  const publicationsAllowed = OxWorkflowPolicy(
+    enabled: true,
+    quietStart: 0,
+    quietEnd: 0,
+    intervalHours: 0,
+  );
+
+  test('真实发布等待来源回执，按同会话唯一运行且重开后不重复', () async {
+    await runtime.automation.attach(foreground: true);
+    await runtime.automation.updatePolicy(publicationsAllowed);
+    final first = publicationRule('作品登记');
+    final duplicate = publicationRule('第二条登记规则');
+    chat.createSession('检查另一份目录', agentId: 'desk');
+    final viewer = chat.activeSessionId;
+    final other = publicationRule('其他会话', session: viewer);
+    chat.switchSession(owner);
+
+    final sourceDone = Completer<void>();
+    try {
+      final source = await startPublication(sourceDone);
+      final saved = app.workspaceStore.files.singleWhere((f) => f.isArtifact);
+      final event = store.history(first.id).single;
+      expect(event.status, OxWorkflowStatus.queued);
+      expect(event.publication?.id, saved.publication!.id);
+      expect(event.publication?.messageId, source.id);
+      expect(
+        event.publication?.versionDigest,
+        saved.publication!.versionDigest,
+      );
+      expect(source.deliveryState, 'streaming');
+      expect(requests, hasLength(2));
+      expect(store.history(duplicate.id), isEmpty);
+      expect(store.history(other.id), isEmpty);
+
+      chat.switchSession(viewer);
+      sourceDone.complete();
+      await waitFor(
+        () => store.run(event.id)?.status == OxWorkflowStatus.succeeded,
+      );
+      expect(requests, hasLength(3));
+      expect(chat.activeSessionId, viewer);
+      expect(chat.messages, isEmpty);
+      final state = app.persistence!.loadSync();
+      final rows = (state['chatMessages'] as Map)[owner] as List;
+      final question = rows.singleWhere((row) => row['id'] == event.questionId);
+      expect(question['inputSource'], 'workflow');
+      expect(question['text'], contains('Catalog.md'));
+      expect(question['text'], contains(saved.publication!.id));
+      expect(question['text'], isNot(contains('Reference copy.')));
+      final reply = rows.singleWhere((row) => row['id'] == event.replyId);
+      expect(reply['deliveryState'], 'sent');
+
+      await restartForSchedule();
+      expect(requests, hasLength(3));
+      expect(store.history(first.id).single.id, event.id);
+      expect(store.history(duplicate.id), isEmpty);
+    } finally {
+      if (!sourceDone.isCompleted) sourceDone.complete();
+    }
+  });
+
+  for (final sourceFails in [true, false]) {
+    test(sourceFails ? '来源轮次失败后保留作品，跳过自动运行' : '发送前作品改稿，跳过旧版本的自动运行', () async {
+      await runtime.automation.attach(foreground: true);
+      await runtime.automation.updatePolicy(publicationsAllowed);
+      final rule = publicationRule('作品索引');
+      final sourceDone = Completer<void>();
+      try {
+        final source = await startPublication(
+          sourceDone,
+          sourceFails: sourceFails,
+        );
+        final saved = app.workspaceStore.files.singleWhere((f) => f.isArtifact);
+        final run = store.history(rule.id).single;
+        expect(run.status, OxWorkflowStatus.queued);
+        if (!sourceFails) {
+          await app.saveWorkspaceFile(
+            saved.copyWith(content: '# Revised catalog'),
+            expected: saved,
+          );
+        }
+        sourceDone.complete();
+        await waitFor(
+          () => store.run(run.id)?.status == OxWorkflowStatus.skipped,
+        );
+        expect(
+          source.deliveryState,
+          sourceFails ? anyOf('failed', 'interrupted') : 'sent',
+        );
+        expect(
+          store.run(run.id)!.detail,
+          sourceFails ? '作品来源回复未完成。' : '作品正文已更新。',
+        );
+        expect(
+          app.workspaceStore.byPath(saved.path)?.publication?.id,
+          run.publication?.id,
+        );
+        expect(requests, hasLength(2));
+      } finally {
+        if (!sourceDone.isCompleted) sourceDone.complete();
+      }
+    });
+  }
+
   test('删除绑定聊天并恢复同名会话，定时规则保持暂停', () async {
     answer = (r, _) => response(r, {'content': '真实回执'});
     final original = startupRule();
@@ -414,7 +570,9 @@ void main() {
     answer = (r, _) => response(r, {'content': '回执'});
     final original = startupRule();
     final agent = app.activeAgentById('desk')!;
-    final other = sqlite3.open('${app.persistence!.filePath}.workflows.sqlite3');
+    final other = sqlite3.open(
+      '${app.persistence!.filePath}.workflows.sqlite3',
+    );
     try {
       other.execute('BEGIN IMMEDIATE');
       app.upsertAgent(agent.copyWith(archived: true));
@@ -437,21 +595,39 @@ void main() {
       await gate.future;
       await response(r, {'content': '目的端回执'});
     };
-    final sourceDisk = OxPersistenceService(filePath: '${dir.path}/source/state.json');
+    final sourceDisk = OxPersistenceService(
+      filePath: '${dir.path}/source/state.json',
+    );
     sourceDisk.saveSync({
-      'agents': [{'id': 'book', 'name': '读书'}],
-      'chatSessions': [{'id': 'notes', 'agentId': 'book', 'title': '阅读笔记'}],
+      'agents': [
+        {'id': 'book', 'name': '读书'},
+      ],
+      'chatSessions': [
+        {'id': 'notes', 'agentId': 'book', 'title': '阅读笔记'},
+      ],
       'chatDrafts': {'notes': '迁移过来的段落'},
       'chatPendingAttachments': {
-        'notes': [{'id': 'p1', 'name': '书目.txt', 'kind': 'file', 'sizeLabel': '28 B'}],
+        'notes': [
+          {'id': 'p1', 'name': '书目.txt', 'kind': 'file', 'sizeLabel': '28 B'},
+        ],
       },
     });
     final source = OxAppProviders(persistence: sourceDisk)..restoreFromDisk();
     final db = OxWorkflowStore.open(sourceDisk.filePath);
-    addTearDown(() { db.close(); source.dispose(); });
-    db.save(name: '整理书目', agent: 'book', session: 'notes',
-      prompt: '整理书目', trigger: OxWorkflowTrigger.manual);
-    final archive = await source.backupService.exportDocument(OxBackupScope.all);
+    addTearDown(() {
+      db.close();
+      source.dispose();
+    });
+    db.save(
+      name: '整理书目',
+      agent: 'book',
+      session: 'notes',
+      prompt: '整理书目',
+      trigger: OxWorkflowTrigger.manual,
+    );
+    final archive = await source.backupService.exportDocument(
+      OxBackupScope.all,
+    );
     final active = chat.sendMessageWithActiveConfig('等待中的问题');
     await waitFor(() => requests.length == 1);
     final token = chat.activeOperationToken;
@@ -467,7 +643,10 @@ void main() {
     expect(chat.pendingAttachments.single.name, '书目.txt');
     expect(chat.messages, isEmpty);
     chat.flushDraftNow();
-    expect(app.persistence!.loadSync()['chatPendingAttachments']['notes'], hasLength(1));
+    expect(
+      app.persistence!.loadSync()['chatPendingAttachments']['notes'],
+      hasLength(1),
+    );
   });
 
   test('要求审批的工具只在所属会话获准执行，并按 tool 来源续轮', () async {
@@ -678,25 +857,39 @@ void main() {
   test('已授权的 stdio 在普通聊天按需启动，手动工作流只使用本地工具', () async {
     final marker = File('${dir.path}/calendar-events.jsonl');
     final file = File('test/fixtures/mcp/calendar_server.py').absolute;
-    expect(await app.saveMcpServer(OxMcpServerConfig(
-      id: 'calendar',
-      name: '日历',
-      command: 'python3',
-      arguments: [file.path, 'modern', marker.path],
-      agentIds: {'desk'},
-    ), approveLaunch: true), isTrue);
+    expect(
+      await app.saveMcpServer(
+        OxMcpServerConfig(
+          id: 'calendar',
+          name: '日历',
+          command: 'python3',
+          arguments: [file.path, 'modern', marker.path],
+          agentIds: {'desk'},
+        ),
+        approveLaunch: true,
+      ),
+      isTrue,
+    );
     answer = (r, i) => response(r, {'content': '整理完成'});
     final task = runtime.start(rule().id);
-    await waitFor(() => store.run(task.id)!.status == OxWorkflowStatus.succeeded);
+    await waitFor(
+      () => store.run(task.id)!.status == OxWorkflowStatus.succeeded,
+    );
     expect(marker.existsSync(), isFalse);
-    expect((requests.single['tools'] as List).every(
-      (t) => !(t['function']['name'] as String).startsWith('mcp_'),
-    ), isTrue);
+    expect(
+      (requests.single['tools'] as List).every(
+        (t) => !(t['function']['name'] as String).startsWith('mcp_'),
+      ),
+      isTrue,
+    );
     expect(await chat.sendMessageWithActiveConfig('明天是星期几'), isTrue);
     expect(marker.readAsStringSync(), contains('tools/list'));
-    expect((requests.last['tools'] as List).any(
-      (t) => (t['function']['name'] as String).startsWith('mcp_weekday_'),
-    ), isTrue);
+    expect(
+      (requests.last['tools'] as List).any(
+        (t) => (t['function']['name'] as String).startsWith('mcp_weekday_'),
+      ),
+      isTrue,
+    );
   });
 
   test('工作流执行层拒绝模型返回的未声明工具，允许的正常聊天配置仍保留', () async {

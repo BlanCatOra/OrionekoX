@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
+import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/harness/harness_digest.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
 part 'workflow_automation.dart';
+part 'workflow_publication.dart';
 
 class OxWorkflowRuntime extends ChangeNotifier {
   OxWorkflowRuntime(
@@ -19,9 +24,11 @@ class OxWorkflowRuntime extends ChangeNotifier {
   final OxChatRuntimeController chat;
   final Duration timeout;
   late final automation = OxWorkflowAutomation(this);
+  late final _publications = _WorkflowPublications(this);
   bool _headless = false, _jobAuthorized = false;
   String? _storageError, _targetError;
-  String? get storageError => _targetError ?? _storageError;
+  String? get storageError =>
+      _targetError ?? _publications.error ?? _storageError;
   bool _closed = false, _scheduled = false, _started = false, _waiting = false;
   OxWorkflowRun? _current;
   Timer? _deadline, _ownershipTimer;
@@ -62,6 +69,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _readOwners();
       _checkStoredTargets();
       if (_acquire()) _recover();
+      _publications.attach();
       _wake();
       if (readLegacy != null || Platform.isAndroid) {
         final raw =
@@ -86,6 +94,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
     if (state != null) chat.refreshWorkflowSessions(state);
     _readOwners();
     _checkStoredTargets();
+    _publications.collect();
     unawaited(automation.rearm(force: true));
     notifyListeners();
   }
@@ -150,6 +159,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       trigger: trigger,
       minutes: minutes,
       enabled: enabled,
+      existingPublications: _publications.existing,
     );
     unawaited(automation.rearm());
     notifyListeners();
@@ -369,11 +379,26 @@ class OxWorkflowRuntime extends ChangeNotifier {
       _release();
       notifyListeners();
     }
-    final queued = store.openRuns().where(
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var skipped = false;
+    final queued = <OxWorkflowRun>[];
+    for (final run in store.openRuns().where(
       (run) =>
           run.status == OxWorkflowStatus.queued &&
           (!_headless || run.trigger != 'manual'),
-    );
+    )) {
+      final event = run.publication;
+      if (event != null && event.expiresMs <= now) {
+        skipped |= store.finish(
+          run.id,
+          OxWorkflowStatus.skipped,
+          detail: '作品发布事件已过期。',
+        );
+      } else {
+        queued.add(run);
+      }
+    }
+    if (skipped) notifyListeners();
     _waiting = queued.isNotEmpty;
     if (!_waiting) {
       _ownershipTimer?.cancel();
@@ -384,26 +409,49 @@ class OxWorkflowRuntime extends ChangeNotifier {
     }
     if (chat.activeOperationToken != null || chat.isCompacting) return;
     // 工作流不能使同一会话里仍待用户答复的工具审批过期。
-    final next = queued
-        .where((r) => !chat.hasPendingApproval(r.session!))
-        .firstOrNull;
-    if (next == null) return;
-    if (!store.claim(next.id)) {
+    Map<String, dynamic>? committed;
+    for (final next in queued) {
+      if (chat.hasPendingApproval(next.session!)) continue;
+      if (next.publication != null) {
+        if (_publications.waitingForSource(next) ||
+            (_headless && !automation._includedInJob(next.id))) {
+          continue;
+        }
+        final reason = _publications.rejection(
+          next,
+          () => committed ??= _publications.readState(),
+        );
+        if (reason != null) {
+          store.finish(next.id, OxWorkflowStatus.skipped, detail: reason);
+          notifyListeners();
+          continue;
+        }
+        final wait = store.publicationWait(next, DateTime.now());
+        if (wait != null) {
+          if (store.recordPublicationWait(next.id, wait.reason)) {
+            notifyListeners();
+          }
+          continue;
+        }
+      }
+      if (!store.claim(next.id)) {
+        notifyListeners();
+        continue;
+      }
+      _current = store.run(next.id)!;
+      _armDeadline(_current!);
       notifyListeners();
-      _wake();
+      unawaited(_send(_current!));
       return;
     }
-    _current = store.run(next.id)!;
-    _armDeadline(_current!);
-    notifyListeners();
-    unawaited(_send(_current!));
+    if (store.openRuns().isEmpty) _wake();
   }
 
   Future<void> _send(OxWorkflowRun run) async {
     final task = _task(run);
     Object? error;
     try {
-      await chat.sendWorkflowMessage(run.prompt!, task);
+      await chat.sendWorkflowMessage(run.message!, task);
     } catch (failure) {
       error = failure;
     }
@@ -453,18 +501,25 @@ class OxWorkflowRuntime extends ChangeNotifier {
       }
       return false;
     }
-    final status = switch (reply.deliveryState) {
+    var status = switch (reply.deliveryState) {
       'sent' when reply.approvalStatus == OxApprovalStatus.timeout =>
         OxWorkflowStatus.interrupted,
       'sent' => OxWorkflowStatus.succeeded,
       'interrupted' => OxWorkflowStatus.interrupted,
       _ => OxWorkflowStatus.failed,
     };
+    final receiptMissing =
+        run.publication != null &&
+        status == OxWorkflowStatus.succeeded &&
+        !_publications.hasSentReceipt(run, reply);
+    if (receiptMissing) status = OxWorkflowStatus.interrupted;
     store.finish(
       run.id,
       status,
       text: _body(reply),
-      detail: status == OxWorkflowStatus.succeeded
+      detail: receiptMissing
+          ? '已收到回复，会话回执尚未保存。'
+          : status == OxWorkflowStatus.succeeded
           ? ''
           : reply.harnessError.isNotEmpty
           ? reply.harnessError
@@ -489,6 +544,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       chat.appProviders?.onWorkflowBackupRestored = null;
     }
     automation.close();
+    _publications.close();
     if (_started) {
       chat.appProviders?.removeListener(_onAgentsChanged);
       chat.removeListener(_onChatChanged);
