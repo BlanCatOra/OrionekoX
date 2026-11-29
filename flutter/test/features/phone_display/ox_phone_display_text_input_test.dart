@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,119 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  for (final standalone in [false, true]) {
+    testWidgets('全屏预览映射触点并收起到控制页 · 独立路由 $standalone', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 900);
+      addTearDown(tester.view.reset);
+      const channel = MethodChannel(OxPhoneDisplayService.channelName);
+      final pixel = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==',
+      );
+      final taps = <Map<Object?, Object?>>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'status':
+            return {
+              'supported': true,
+              'connection': 'ready',
+              'textInputAvailable': true,
+              'session': {
+                'id': 'preview-display',
+                'displayId': 9,
+                'width': 720,
+                'height': 1280,
+                'label': '画板',
+                'owner': 'user',
+                'controlEpoch': 4,
+                'foregroundEpoch': 7,
+              },
+            };
+          case 'capture':
+            return pixel;
+          case 'tap':
+            taps.add(Map.of(call.arguments as Map));
+            return null;
+          default:
+            fail('未预期的副屏调用 ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final providers = OxAppProviders()
+        ..updateMotion(const OxMotionConfig(reduceMotion: true));
+      final router = OxRouter();
+      addTearDown(providers.dispose);
+      addTearDown(router.dispose);
+      final navigation = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigation,
+          home: standalone
+              ? const SizedBox.expand()
+              : OxShell(router: router, providers: providers),
+        ),
+      );
+      if (standalone) {
+        unawaited(
+          navigation.currentState!.push(
+            OxSwipeBackRoute<void>(
+              builder: (_) => OxThemeHost(
+                controller: providers.themeController,
+                child: OxPhoneDisplayPage(providers: providers),
+              ),
+            ),
+          ),
+        );
+      } else {
+        router.pushSubRoute(OxSubRouteId.phoneDisplay);
+      }
+      await tester.pumpAndSettle();
+      final image = find.byType(RawImage);
+      for (var i = 0; i < 20 && image.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      final normal = tester.getRect(image);
+      final open = find.byTooltip('全屏预览副屏');
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(open, findsNothing);
+      final expanded = tester.getRect(image);
+      expect(expanded.height, greaterThan(normal.height));
+      expect(expanded.width / expanded.height, closeTo(720 / 1280, .001));
+      await tester.tapAt(
+        Offset(
+          expanded.left + expanded.width * .73,
+          expanded.top + expanded.height * .81,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(taps.single, {
+        'sessionId': 'preview-display',
+        'controlEpoch': 4,
+        'foregroundEpoch': 7,
+        'x': closeTo(.73, .002),
+        'y': closeTo(.81, .002),
+      });
+
+      if (standalone) {
+        await tester.dragFrom(const Offset(2, 390), const Offset(300, 0));
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle();
+      expect(open, findsOneWidget);
+      expect(tester.getRect(image), normal);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('聊天菜单可打开副屏并切回授权对话', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -52,7 +166,9 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(
-      MaterialApp(home: OxShell(router: router, providers: providers)),
+      MaterialApp(
+        home: OxShell(router: router, providers: providers),
+      ),
     );
     await tester.pumpAndSettle();
     final chat = tester

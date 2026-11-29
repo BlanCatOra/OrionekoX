@@ -160,8 +160,10 @@ class OxSwipeBackRoute<T> extends PageRoute<T> {
       controller: controller!,
       onStartGesture: () => navigator?.didStartUserGesture(),
       onEndGesture: () => navigator?.didStopUserGesture(),
-      onCommitPop: () {
-        navigator?.maybePop();
+      onCommitPop: () async {
+        final guarded = popDisposition == RoutePopDisposition.doNotPop;
+        await navigator?.maybePop();
+        if (guarded && isActive) controller?.forward();
       },
       child: page,
     );

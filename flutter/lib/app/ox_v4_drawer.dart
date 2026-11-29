@@ -16,6 +16,7 @@ import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_v4_effects.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/terminal/ox_terminal_controller.dart';
+import 'package:ox_glass/ox_glass.dart' show OxFrostedSheetSurface, OxGlassScope;
 
 /// v4 主导航分区，对应左侧窄竖栏的五个入口。
 enum OxV4NavDestination {
@@ -90,6 +91,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     final drawerWidth = OxV4DrawerPanel.widthFor(media.size.width);
 
     final isDark = t.brightness == Brightness.dark;
+    final glass = OxGlassScope.allowsBlur(context) && t.glass.blurSigma > 0;
     final drawerBg = isDark
         ? Color.alphaBlend(
             c.glassTint.withValues(alpha: 0.92),
@@ -100,21 +102,19 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
       right: Radius.circular(t.radius.panel),
     );
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: c.shadowColor,
-            blurRadius: 24,
-            offset: const Offset(8, 0),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: Material(
-          color: drawerBg,
+    return OxFrostedSheetSurface(
+      borderRadius: radius,
+      tintColor: drawerBg.withValues(alpha: isDark ? 0.86 : 0.87),
+      fallbackColor: drawerBg,
+      borderColor: glass ? c.glassBorder : c.borderDefault,
+      highlightColor: c.glassHighlight,
+      shadowColor: c.shadowColor,
+      blurSigma: math.min(t.glass.blurSigma, 9),
+      borderWidth: t.components.borderThin,
+      topOnlyBorder: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: RepaintBoundary(
           child: SizedBox(
             width: drawerWidth,
             height: double.infinity,
@@ -123,7 +123,7 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildNarrowRail(context, t),
+                  _buildNarrowRail(context, t, glass: glass),
                   Expanded(child: _buildSessionColumn(context, t)),
                 ],
               ),
@@ -134,21 +134,27 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
     );
   }
 
-  Widget _buildNarrowRail(BuildContext context, OxThemeTokens t) {
+  Widget _buildNarrowRail(
+    BuildContext context,
+    OxThemeTokens t, {
+    required bool glass,
+  }) {
     final c = t.colors;
     final media = MediaQuery.of(context);
     final topPad = media.padding.top + 16.0;
     final bottomPad =
         math.max(media.padding.bottom, media.viewInsets.bottom) + 20.0;
 
-    final railBg = c.railSurface;
+    final railBg = glass
+        ? c.railSurface.withValues(alpha: c.railSurface.a * 0.52)
+        : c.railSurface;
     final dividerColor = c.railDivider;
 
     return Container(
       width: 72,
       decoration: BoxDecoration(
         color: railBg,
-        border: Border(right: BorderSide(color: c.railDivider)),
+        border: Border(right: BorderSide(color: dividerColor)),
       ),
       padding: EdgeInsets.fromLTRB(10, topPad, 10, bottomPad),
       child: LayoutBuilder(
@@ -193,8 +199,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
               icon: Icons.close_rounded,
               semanticLabel: '关闭导航',
               tooltip: '关闭导航',
-              tone: OxIconButtonTone.bordered,
               visualSize: 40,
+              circular: true,
               onPressed: widget.onClose,
             ),
           );
@@ -376,7 +382,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                 child: OxIconButton(
                   icon: Icons.add_rounded,
                   semanticLabel: '管理或新建 Agent',
-                  tone: OxIconButtonTone.bordered,
+                  color: t.colors.accentInk,
+                  circular: true,
                   visualSize: 32,
                   iconSize: 17,
                   onPressed: widget.onManageAgents,
@@ -599,7 +606,8 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                     icon: Icons.add_rounded,
                     iconSize: 17,
                     visualSize: 30,
-                    tone: OxIconButtonTone.bordered,
+                    color: t.colors.accentInk,
+                    circular: true,
                     semanticLabel: '新建终端会话',
                     tooltip: '新建终端会话',
                     onPressed: widget.onCreateNewTerminal,

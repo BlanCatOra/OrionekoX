@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 
+import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
 import 'harness_digest.dart';
 import 'harness_terminal.dart';
 import 'harness_types.dart';
+
+typedef OxHarnessSavedReplayRoute = ({String endpoint, String sealed});
 
 /// 一条对话的桥接游标记录。
 ///
@@ -36,6 +40,7 @@ class OxHarnessConversation {
   String terminalHostKey = '';
   Set<String> terminalCredentials = {}, retiredTerminalInputs = {};
   bool terminalReconnected = false;
+  OxHarnessSavedReplayRoute? terminalReplayRoute;
 
   bool hasTerminalSettings(OxHarnessConnectionConfig config, String? agentId) =>
       terminalReceipt.isNotEmpty && terminalAgent.isNotEmpty && terminalAgent == agentId &&
@@ -93,6 +98,8 @@ class OxHarnessConversation {
             if (terminalHostKey.isNotEmpty) 'host_key': terminalHostKey,
             if (terminalCredentials.isNotEmpty) 'credentials': terminalCredentials.toList(),
             if (terminalReconnected) 'reconnected': true,
+            if (terminalReplayRoute case final route?)
+              'replay_route': {'endpoint': route.endpoint, 'sealed': route.sealed},
             if (retiredTerminalInputs.isNotEmpty) 'retired_inputs': retiredTerminalInputs.toList(),
           },
         if (continuationAfter > 0)
@@ -138,6 +145,10 @@ class OxHarnessConversation {
         conversation.terminalCredentials = credentials.whereType<String>().where(_digestPattern.hasMatch).toSet();
       }
       conversation.terminalReconnected = terminal['reconnected'] == true;
+      if (terminal['replay_route'] case {'endpoint': final String endpoint, 'sealed': final String sealed}
+          when oxHarnessPairedRouteEndpoint(endpoint) == endpoint && isOxVaultWrapped(sealed)) {
+        conversation.terminalReplayRoute = (endpoint: endpoint, sealed: sealed);
+      }
       if (terminal['retired_inputs'] case final List retired) {
         conversation.retiredTerminalInputs = retired.whereType<String>().toSet();
       }
@@ -601,9 +612,123 @@ class OxHarnessMemoryConversationStore implements OxHarnessConversationStore {
 /// 同一对话的读改写必须串行：轮次主流程与原生会话标识回写会同时落到
 /// 同一条记录上，并发读改写会让其中一次更新丢失。
 class OxHarnessSessions {
-  OxHarnessSessions(this._store);
+  OxHarnessSessions(this._store, {OxVaultClient? routeVault})
+      : _routeVault = routeVault ?? OxPlatformVaultClient();
 
   final OxHarnessConversationStore _store;
+  final OxVaultClient _routeVault;
+  static const _routeSlot = 'harness:terminalReplayRoute';
+
+  // 密文同时约束旧连接和新地址，交换两条记录中的地址或密文会拒绝续收。
+  List<Object> _routeBinding(OxHarnessConversation record, String endpoint) => [
+    1, record.owner, record.terminalAgent, record.terminalConnection,
+    record.bridge, record.nativeSession, record.terminalReceipt, record.terminalHostKey,
+    record.nativeAdopted, endpoint,
+  ];
+
+  Future<void> saveTerminalReplayRoute(
+    String owner,
+    OxHarnessConnectionConfig source, {
+    required String agentId,
+    required String endpoint,
+    required String token,
+    required String cwd,
+    required String model,
+    required Future<void> Function(OxHarnessConversation) verify,
+    required bool Function() current,
+  }) async {
+    final record = await read(owner, source);
+    _requireReplayRouteOwner(record, source, agentId, current);
+    await verify(record);
+    _requireReplayRouteOwner(record, source, agentId, current);
+    final binding = _routeBinding(record, endpoint);
+    final payload = jsonEncode({
+      'binding': binding, 'token': token, 'cwd': cwd, 'model': model,
+    });
+    final String? sealed;
+    try {
+      sealed = (await _routeVault.wrapBatch({_routeSlot: payload}))[_routeSlot];
+    } on OxVaultException {
+      throw const OxHarnessException('无法安全保存备用连接凭据。请检查设备的凭据存储后重试。');
+    }
+    if (sealed == null || !isOxVaultWrapped(sealed) || sealed.length <= oxVaultPrefix.length) {
+      throw const OxHarnessException('无法安全保存备用连接凭据。请检查设备的凭据存储后重试。');
+    }
+    final saved = (endpoint: endpoint, sealed: sealed);
+    await _withRecord(owner, source, (latest) async {
+      _requireReplayRouteOwner(latest, source, agentId, current);
+      if (latest.terminalReplayRoute != record.terminalReplayRoute ||
+          jsonEncode(_routeBinding(latest, endpoint)) != jsonEncode(binding)) {
+        throw const OxHarnessException('备用连接设置已改变。请重新打开连接设置。');
+      }
+      await _writeTerminalReplayRoute(latest, saved, current);
+    });
+  }
+
+  Future<void> removeTerminalReplayRoute(
+    String owner,
+    OxHarnessConnectionConfig source, {
+    required String agentId,
+    required bool Function() current,
+  }) => _withRecord(owner, source, (record) async {
+    _requireReplayRouteOwner(record, source, agentId, current);
+    if (record.terminalReplayRoute != null) {
+      await _writeTerminalReplayRoute(record, null, current);
+    }
+  });
+
+  static void _requireReplayRouteOwner(OxHarnessConversation record,
+    OxHarnessConnectionConfig source, String agentId, bool Function() current,
+  ) {
+    if (source.usesManagedHost || !current() || !record.hasTerminalSettings(source, agentId)) {
+      throw const OxHarnessException('原电脑会话绑定已改变。请核对主连接后重新设置备用连接。');
+    }
+  }
+
+  Future<void> _writeTerminalReplayRoute(OxHarnessConversation record,
+    OxHarnessSavedReplayRoute? route, bool Function() current,
+  ) async {
+    if (!current()) throw const OxHarnessException('原电脑会话已改变。请重新打开连接设置。');
+    final previous = record.terminalReplayRoute;
+    record.terminalReplayRoute = route;
+    await _store.write(record);
+    if (!current()) {
+      record.terminalReplayRoute = previous;
+      await _store.write(record);
+      throw const OxHarnessException('原电脑会话已改变。请重新打开连接设置。');
+    }
+  }
+
+  Future<({OxHarnessConnectionConfig config, String cwd, String model})> openTerminalReplayRoute(
+    OxHarnessConversation record,
+    OxHarnessConnectionConfig source,
+    OxHarnessSavedReplayRoute saved,
+  ) async {
+    const invalid = OxHarnessException('备用连接凭据已失效。请在「更换电脑连接」中重新配对备用地址。');
+    final OxUnwrapItem? credential;
+    try {
+      credential = (await _routeVault.unwrapBatch({_routeSlot: saved.sealed}))[_routeSlot];
+    } on OxVaultException {
+      throw const OxHarnessException('无法读取备用连接凭据。请解锁设备的凭据存储后再继续接收。');
+    }
+    if (credential?.status != OxUnwrapStatus.ok) throw invalid;
+    final Object? payload;
+    try {
+      payload = jsonDecode(credential!.value);
+    } on FormatException {
+      throw invalid;
+    }
+    if (payload case {'binding': final List binding, 'token': final String token,
+        'cwd': final String cwd, 'model': final String model}
+        when jsonEncode(binding) == jsonEncode(_routeBinding(record, saved.endpoint))) {
+      final config = source.copyWith(
+        endpoint: saved.endpoint, token: token, authType: 'bearer', headerName: '',
+        keyPool: const [], customHeaders: const {},
+      );
+      if (config.pairedDeviceToken != null) return (config: config, cwd: cwd, model: model);
+    }
+    throw invalid;
+  }
 
   /// 按「归属 + 连接指纹」串行化读改写。
   static final _fileLocks = <String, Future<void>>{};

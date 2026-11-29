@@ -61,8 +61,10 @@ class MemoryLibraryRows extends StatefulWidget {
     required this.onEdit,
     required this.onShowMore,
     this.onSource,
+    this.sourcesNeedingReview = const {},
   });
   final List<OxMemoryRecord> records;
+  final Set<OxMemoryRecord> sourcesNeedingReview;
   final Map<String, String> titles;
   final int revision, limit;
   final String query, layer;
@@ -92,6 +94,8 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
     if (oldWidget.query != widget.query ||
         oldWidget.layer != widget.layer ||
         oldWidget.revision != widget.revision ||
+        (widget.layer == memorySourceReviewFilter &&
+            oldWidget.sourcesNeedingReview != widget.sourcesNeedingReview) ||
         !mapEquals(widget.titles, oldWidget.titles)) {
       _refresh();
     }
@@ -151,7 +155,11 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
           padding: const EdgeInsets.symmetric(vertical: 20),
           child: Center(
             child: Text(
-              query.isEmpty ? '当前分类暂无记忆条目' : '没有匹配的记忆',
+              query.isNotEmpty
+                  ? '没有匹配的记忆'
+                  : widget.layer == memorySourceReviewFilter
+                  ? '暂无来源待核对的记忆'
+                  : '当前分类暂无记忆条目',
               style: t.typography.bodyMuted,
             ),
           ),
@@ -196,8 +204,11 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
   ) {
     final source = _source(record, widget.titles);
     final open = widget.onSource;
+    final reviewing = widget.layer == memorySourceReviewFilter;
+    final matchQuery = hit?.matchedBody == true ? widget.query : '';
     final details = [
-      if (widget.layer == 'all') widget.layerLabel(record.layer),
+      if (widget.layer == 'all' || reviewing) widget.layerLabel(record.layer),
+      if (widget.sourcesNeedingReview.contains(record)) memorySourceReviewLabel,
       if (record.isLongTerm && record.effectiveSection != OxMemorySection.general)
         record.effectiveSection.label,
       if (record.sourceDeleted)
@@ -214,16 +225,17 @@ class _MemoryLibraryRowsState extends State<MemoryLibraryRows> {
       matchQuery: hit == null ? '' : widget.query,
       subtitle: details.isEmpty ? null : details,
       showDivider: divider,
-      showChevron: open == null,
-      trailing: open == null
+      showChevron: open == null || reviewing,
+      trailing: open == null || reviewing
           ? null
           : IconButton(
               tooltip: '查看来源',
               icon: const Icon(Icons.manage_search_rounded),
-              onPressed: () =>
-                  open(record, hit?.matchedBody == true ? widget.query : ''),
+              onPressed: () => open(record, matchQuery),
             ),
-      onTap: () => widget.onEdit(record),
+      onTap: reviewing && open != null
+          ? () => open(record, matchQuery)
+          : () => widget.onEdit(record),
     );
   }
 }

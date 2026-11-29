@@ -11,6 +11,7 @@ import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:ox_glass/ox_glass.dart';
 
 import 'memory_dreaming_source_review.dart';
+import 'memory_editor_sheet.dart';
 import 'memory_labels.dart';
 import 'memory_message_source.dart';
 import 'memory_passage.dart';
@@ -140,7 +141,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     }
   }
 
-  OxChatReadingSource? _findMessage(
+  OxChatReadingSource? _linkedMessage(
     OxMemoryRecord record,
     OxMemoryRecord? original,
   ) {
@@ -151,6 +152,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         record.hasImportedSource ||
         record.sourceDeleted ||
         turn.isEmpty ||
+        (record.sourceMessageDigest.isNotEmpty && sessionId.isEmpty) ||
         widget.providers?.activeAgentById(record.agentId) == null) {
       return null;
     }
@@ -163,9 +165,75 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
         (record.sourceSession.isEmpty || record.sourceTurnId.isEmpty)) {
       return null;
     }
-    return matchesMemoryMessageSource(source, record.sourceMessageDigest)
-        ? source
-        : null;
+    return source;
+  }
+
+  OxMemoryMessageSource? _completeMessage(OxChatReadingSource? source) {
+    if (source == null) return null;
+    final message = source.message;
+    final text = message.text;
+    if (message.deliveryState != 'sent' ||
+        text.trim().isEmpty ||
+        message.visibleTextAt(DateTime.now().millisecondsSinceEpoch) != text) {
+      return null;
+    }
+    return (
+      sessionId: source.session.id,
+      messageId: message.id,
+      title: source.session.title,
+      content: text,
+    );
+  }
+
+  Future<void> _editInvalidCorrection(
+    OxMemoryRecord record, {
+    OxMemoryMessageSource? replacement,
+  }) async {
+    final providers = widget.providers;
+    final runtime = widget.runtime;
+    final route = (widget.memoryId, widget.libraryAgentId, widget.layer ?? _chosenLayer);
+    final owner = record.agentId;
+    if (providers == null || ModalRoute.isCurrentOf(context) != true) return;
+    final hadProfile = providers.activeAgentById(owner) != null;
+    String? validate() {
+      if (!mounted ||
+          !identical(widget.providers, providers) ||
+          !identical(widget.runtime, runtime) ||
+          (widget.memoryId, widget.libraryAgentId, widget.layer ?? _chosenLayer) != route ||
+          !_ownsRecord(owner) ||
+          !providers.canEditAgentMemory(owner, requireProfile: hadProfile)) {
+        return '记忆库已切换，请重新打开记忆。';
+      }
+      if (replacement != null &&
+          _completeMessage(_linkedMessage(record, null))?.content !=
+              replacement.content) {
+        return '来源消息已变化。请重新核对。';
+      }
+      return null;
+    }
+
+    final issue = validate();
+    if (issue != null) {
+      OxToast.show(context, issue);
+      return;
+    }
+    try {
+      providers.memoryStore.verifyEditSnapshot(record);
+    } on OxMemoryStorageException catch (error) {
+      providers.notifyMemoryChanged();
+      if (mounted) OxToast.show(context, error.message);
+      return;
+    }
+    await showMemoryEditor(
+      context,
+      providers: providers,
+      agentId: owner,
+      existing: record,
+      source: replacement,
+      validate: validate,
+      reviseFromMessage: replacement != null,
+      useManualSource: replacement == null,
+    );
   }
 
   OxMemoryRecord? _original(OxMemoryStore store, OxMemoryRecord record) {
@@ -195,7 +263,10 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                 : null)
           : matches.singleOrNull;
       if (current == null) return null;
-      return _findMessage(current, _original(store, current));
+      final source = _linkedMessage(current, _original(store, current));
+      return matchesMemoryMessageSource(source, current.sourceMessageDigest)
+          ? source
+          : null;
     } on OxMemoryStorageException {
       return null;
     }
@@ -257,7 +328,17 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final original = record == null || summary != null
         ? null
         : _original(store!, record);
-    final chat = record == null ? null : _findMessage(record, original);
+    final linked = record == null ? null : _linkedMessage(record, original);
+    final sourceDigest = record?.sourceMessageDigest ?? '';
+    final fromCorrection = sourceDigest.isNotEmpty;
+    final chat = matchesMemoryMessageSource(linked, sourceDigest) ? linked : null;
+    final needsCorrection =
+        record != null &&
+        record.isLongTerm &&
+        !record.sourceDeleted &&
+        fromCorrection &&
+        chat == null;
+    final replacement = needsCorrection ? _completeMessage(linked) : null;
     final canLocate =
         chat != null &&
         !chat.archived &&
@@ -278,7 +359,6 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
     final sourceBody = chat != null && !chat.archived && summary == null
         ? chat.message.visibleTextAt(DateTime.now().millisecondsSinceEpoch)
         : original?.content;
-    final fromCorrection = record?.sourceMessageDigest.isNotEmpty == true;
     final excerpt =
         (identical(original, record) || fromCorrection) &&
             sourceBody == record?.content
@@ -322,7 +402,7 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
               padding: EdgeInsets.zero,
               child: OxListTile(
                 title: record.recallPaused
-                    ? (record.dreaming == null ? '恢复召回' : '解除暂停')
+                    ? (record.dreaming != null || needsCorrection ? '解除暂停' : '恢复召回')
                     : '暂停召回',
                 subtitle: record.recallPaused && record.dreaming == null
                     ? memoryRecallPausedLabel
@@ -504,6 +584,33 @@ class _MemorySourcePageState extends State<MemorySourcePage> {
                           : '这条记忆没有关联到具体消息。',
                       style: t.typography.bodyMuted,
                     ),
+                  if (needsCorrection) ...[
+                    SizedBox(height: sp.xs),
+                    if (replacement != null)
+                      OxListTile(
+                        title: '用当前消息重新校订',
+                        subtitle: linked?.archived == true
+                            ? '${replacement.title} · 压缩前原文'
+                            : replacement.title,
+                        showChevron: true,
+                        onTap: () => _editInvalidCorrection(
+                          record,
+                          replacement: replacement,
+                        ),
+                      )
+                    else if (widget.runtime != null)
+                      Text(
+                        '在聊天中长按另一条完整消息，可用「用消息校订记忆」重新关联。',
+                        style: t.typography.bodyMuted,
+                      ),
+                    OxListTile(
+                      title: '改用手动来源',
+                      subtitle: '核对正文并填写来源标注，保存为新版本。',
+                      showChevron: true,
+                      showDivider: false,
+                      onTap: () => _editInvalidCorrection(record),
+                    ),
+                  ],
                 ],
               ),
             ),

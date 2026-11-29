@@ -3905,6 +3905,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     var approvalsLive = prior == null;
     final catchUp = _harnessReplay?.seen ?? 0;
     _HarnessPendingApproval? previewApproval;
+    OxHarnessPermissionSender? permissionSender;
     OxHarnessMemoryReceipt? confirmedMemory;
     bool isCurrent() =>
         !_disposed &&
@@ -4074,9 +4075,10 @@ class OxChatRuntimeController extends ChangeNotifier {
           changed();
         }
       },
+      onPermissionSender: (sender) => permissionSender = sender,
       onReconnectingChanged: (reconnecting) {
         if (!isCurrent()) return;
-        if (prior != null && reconnecting && visible && approvalsLive) {
+        if ((prior != null || permissionSender != null) && reconnecting && visible && approvalsLive) {
           previewApproval = _harnessApproval;
           _harnessApproval = null;
           approvalsLive = false;
@@ -4120,12 +4122,14 @@ class OxChatRuntimeController extends ChangeNotifier {
                 messageId: reply.id,
                 title: title,
                 detail: detail,
-                submit: (allow) => _harnessService.decidePermission(
-                  config,
-                  sessionId: session,
-                  approvalId: id,
-                  allow: allow,
-                ),
+                submit: (allow) {
+                  final routed = permissionSender;
+                  return routed != null
+                      ? routed(sessionId: session, approvalId: id, allow: allow)
+                      : _harnessService.decidePermission(
+                          config, sessionId: session, approvalId: id, allow: allow,
+                        );
+                },
               ),
             );
             reply.approvalStatus = approvalsLive
@@ -6888,12 +6892,11 @@ class OxChatRuntimeController extends ChangeNotifier {
         _persistSafely();
       }
     } catch (error) {
-      if (!identical(_harnessApproval, approval)) return;
-      approval.submitting = false;
       approval.error = error is OxHarnessException
           ? error.message
           : '暂未收到审批回执，请重试。';
     } finally {
+      approval.submitting = false;
       _notifySafely();
     }
   }

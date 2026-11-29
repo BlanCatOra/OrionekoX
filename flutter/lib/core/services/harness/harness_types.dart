@@ -820,6 +820,12 @@ typedef OxHarnessAttachmentProgress = ({
 /// 一轮 Harness 请求的回调。
 ///
 /// 回调按事件到达顺序同步触发，每轮至多触发一个终态回调。
+typedef OxHarnessPermissionSender = Future<void> Function({
+  required String sessionId,
+  required String approvalId,
+  required bool allow,
+});
+
 class OxHarnessTurnCallbacks {
   const OxHarnessTurnCallbacks({
     required this.onError,
@@ -828,6 +834,7 @@ class OxHarnessTurnCallbacks {
     this.onEvent,
     this.onStatus,
     this.onReconnectingChanged,
+    this.onPermissionSender,
     this.onReplayDisconnected,
     this.onSubmissionChanged,
     this.onReplayConfirmed,
@@ -874,6 +881,9 @@ class OxHarnessTurnCallbacks {
 
   /// 远端事件流断开或成功续接。
   final void Function(bool reconnecting)? onReconnectingChanged;
+
+  /// 审批操作使用接收本轮事件的已验证地址。
+  final void Function(OxHarnessPermissionSender submit)? onPermissionSender;
 
   /// 传输中断后仍可用已保存的回执查询原轮次。未指定时使用 [onError]。
   final void Function(String message)? onReplayDisconnected;

@@ -15,6 +15,7 @@ import 'package:orionekox/core/services/chat_features/ox_reply_split.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_operit_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
@@ -34,6 +35,8 @@ import 'package:orionekox/features/chat/widgets/ox_plan_block.dart';
 import 'package:orionekox/features/tools/operit_input_menu_sheet.dart';
 import 'package:orionekox/features/tools/operit_prompt_sheet.dart';
 import 'package:ox_chat/ox_chat.dart' show OxMessageActionBar, OxPlanQuestionnaire;
+
+import '../data_migration/synthetic_keyed_vault.dart';
 
 class _Loopback extends HttpOverrides {}
 
@@ -98,10 +101,21 @@ class _LinuxChatProviders extends OxAppProviders {
 
   final String worker;
 
+  @override
+  OxOperitChatTools get operitChatTools => _linuxTools;
+
+  late final _linuxTools = OxOperitChatTools(
+    OxOperitPackageStore(
+      statePath: persistence!.filePath,
+      vault: SyntheticKeyedVault(),
+    ),
+    toolRegistry,
+  );
+
   late final _operitPipeline = OxOperitPromptPipeline(
     OxOperitPromptGrants(persistence!.filePath),
     OxOperitPromptRunner.forLinuxWorker(
-      operitChatTools!.store,
+      operitChatTools.store,
       () => OxOperitLinuxTrial.forExecutable(worker),
       readAppLanguage: () => appLanguage,
     ),
@@ -313,6 +327,76 @@ void main() {
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
   final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+
+  test('原样楼层限制器写回配置后，正式请求保留新的楼层数', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(worker: linuxWorker!);
+      final installed = await f.installArchive(File(floorArchive!));
+      final tools = f.app.operitChatTools!;
+      final fields = installed.package.mainEnvironment;
+      final floor = fields['CTX_LIMITER_C_FLOOR_LIMIT']!.slot;
+      await tools.store.saveEnvironment(
+        installed,
+        {floor: '5'},
+        chatReadable: {floor},
+      );
+
+      final hook = (await f.app.operitPromptPipeline!.runner.discover(
+        installed,
+      )).single;
+      expect(hook.family, OxOperitPromptFamily.finalize);
+      f.grants.setEnabled(
+        'a',
+        installed,
+        hook.id,
+        family: hook.family,
+        enabled: true,
+      );
+      for (var n = 1; n <= 6; n++) {
+        expect(await f.send('书目第 $n 轮'), isTrue);
+      }
+      expect(_userTexts(f.bodies.last), [
+        for (var n = 2; n <= 6; n++) '书目第 $n 轮',
+      ]);
+
+      // 测试所用的 worker 位于独立构建目录，登记时模拟已有的安装授权。
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await f.app.setOperitPackageEnabled(installed, enabled: true);
+      } finally {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      }
+      final setter = tools
+          .entriesFor(installed)
+          .singleWhere((tool) => tool.server.endsWith(':set_floor_limit'));
+      final changes = await f.app.toolExecutor.execute(
+        callId: 'change-floor',
+        toolName: setter.name,
+        arguments: {'n': 3},
+        confirmed: true,
+        context: (agentId: 'a', sessionId: f.session),
+        linuxOperitRun: OxOperitLinuxTrial.forExecutable(linuxWorker),
+      );
+      expect(changes.ok, isTrue, reason: changes.error);
+      expect(jsonDecode(changes.output)['floor_limit'], 3);
+      expect(
+        await tools.store.environmentForRun(
+          tools.store.currentInstallation(installed),
+          fields,
+        ),
+        containsPair('CTX_LIMITER_C_FLOOR_LIMIT', '3'),
+      );
+      expect(await f.send('书目第 7 轮'), isTrue);
+      expect(_userTexts(f.bodies.last), ['书目第 5 轮', '书目第 6 轮', '书目第 7 轮']);
+      expect(f.chat.messages.where((row) => row.isUser), hasLength(7));
+      expect(
+        f.chat.messages.last.firstOperitPrompt!.hooks.single.hookId,
+        hook.id,
+      );
+    }, _Loopback());
+  }, skip: !Platform.isLinux || linuxWorker == null || floorArchive == null);
 
   Future<_Chat> planChat() async {
     final f = await _Chat.open(worker: linuxWorker!);

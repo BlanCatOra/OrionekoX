@@ -11,7 +11,10 @@ import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/core/widgets/ox_text_passage.dart';
+import 'package:orionekox/features/memory/memory_workbench_page.dart';
 import 'package:orionekox/main.dart';
+
+import '../features/memory/memory_editor_finders.dart';
 
 void main() {
   const short = OxMemoryRecord(
@@ -225,6 +228,14 @@ void main() {
         .recordsForLink(target.agentId, id: target.id, layer: 'L2')
         .single;
 
+    router.pop();
+    router.pushSubRoute(OxSubRouteId.memoryWorkbench);
+    await tester.pumpAndSettle();
+    await tap('来源待核对 (1)');
+    await tap(target.content);
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+    await tap('核对 3 个整理来源');
+    expect(find.textContaining('原文已更改 · third-page'), findsOneWidget);
     await tap('复核并修订记忆');
     expect(find.text('当前来源不足 3 个正文一致的独立轮次。'), findsOneWidget);
     await tap('编辑记忆正文');
@@ -264,6 +275,142 @@ void main() {
       'replacement-second',
     });
     expect(find.text('可参与自动召回'), findsOneWidget);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('来源待核对 (0)'), findsOneWidget);
+    expect(find.text('暂无来源待核对的记忆'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从记忆库复核校订，重启后仍可处理缺失的来源', (tester) async {
+    final router = await open(tester, 'ox://chat');
+    final page = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage));
+    final runtime = page.runtime!;
+    final store = page.providers.memoryStore;
+    final persistence = page.providers.persistence!;
+
+    Future<void> tap(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    OxMemoryRecord note(OxMemoryStore store) => store
+        .recordsForLink(target.agentId, id: target.id, layer: target.layer.key)
+        .single;
+
+    final original = note(store);
+    final corrected = store.saveNote(
+      original.copyWith(
+        sourceMessageDigest: OxMemoryRecord.digestSourceMessage('画册原文'),
+      ),
+      replacing: original,
+    ).saved;
+    store.setRecallPaused(corrected, paused: true);
+    store.upsert(corrected.copyWith(
+      id: 'retired',
+      content: '旧档案来源已退役',
+      sourceTurnId: 'retired',
+      sourceMessageDigest: corrected.sourceMessageDigest,
+      javaSource: OxJavaMemorySource('archive', 'memory.md', {
+        'id': 'retired',
+        'source_deleted': true,
+      }),
+    ));
+    store.upsert(other.copyWith(
+      sourceMessageDigest: OxMemoryRecord.digestSourceMessage('园艺旧原文'),
+    ));
+    router.switchTab(OxMainTab.settings);
+    await tester.pumpAndSettle();
+    final memorySetting = find.widgetWithText(OxListTile, '记忆系统');
+    if (memorySetting.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(memorySetting, 170);
+    }
+    await tap('记忆系统');
+    await tester.pumpAndSettle();
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memoryWorkbench);
+    expect(find.textContaining('来源待核对'), findsNothing);
+    expect(find.textContaining('来源已删除'), findsOneWidget);
+
+    const changed = '画册调整至二楼。';
+    runtime.editMessage('page', changed);
+    await tester.pumpAndSettle();
+    expect(runtime.memorySourceAvailable(note(store)), isFalse);
+    await tap('来源待核对 (1)');
+    expect(find.textContaining('已暂停召回'), findsOneWidget);
+    expect(find.text('旧档案来源已退役'), findsNothing);
+    expect(find.text(other.content), findsNothing);
+    await tap(target.content);
+    expect(router.activeSubEntry?.subRoute, OxSubRouteId.memorySource);
+    await tap('用当前消息重新校订');
+    expect(find.text('已保存正文 · L2 · 第 ${corrected.version} 版'), findsOneWidget);
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, changed);
+    await tap('查看消息原文');
+    expect(
+      find.descendant(
+        of: find.byType(OxExcerptReader),
+        matching: find.text(changed, findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    const newest = '画册调整至三楼。';
+    runtime.editMessage('page', newest);
+    await tester.enterText(memoryEditorBody, '尚未确认的画册位置');
+    await tap('确认校订为新版本');
+    expect(find.text('来源消息已变化。请重新核对。'), findsOneWidget);
+    expect(note(store).currentVersion, corrected.currentVersion);
+    expect(
+      tester.widget<TextField>(memoryEditorBody).controller!.text,
+      '尚未确认的画册位置',
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap('用当前消息重新校订');
+    expect(tester.widget<TextField>(memoryEditorBody).controller!.text, newest);
+    await tap('确认校订为新版本');
+    final reviewed = note(store);
+    expect(reviewed.version, corrected.version + 1);
+    expect(reviewed.history.last, corrected.currentVersion);
+    expect(reviewed.content, newest);
+    expect(reviewed.recallPaused, isTrue);
+    expect(runtime.memorySourceAvailable(reviewed), isTrue);
+
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('来源待核对 (0)'), findsOneWidget);
+    runtime.deleteMessage('page');
+    await tester.pumpAndSettle();
+    expect(find.text('来源待核对 (1)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    final restoredRouter = OxRouter()..pushSubRoute(OxSubRouteId.memoryWorkbench);
+    addTearDown(restoredRouter.dispose);
+    await tester.pumpWidget(OxApp(persistence: persistence, router: restoredRouter));
+    await tester.pumpAndSettle();
+    final restored = tester.widget<MemoryWorkbenchPage>(find.byType(MemoryWorkbenchPage));
+    final reopened = restored.providers!.memoryStore;
+    expect(note(reopened).currentVersion, reviewed.currentVersion);
+    await tap('来源待核对 (1)');
+    await tap(newest);
+    expect(find.text('用当前消息重新校订'), findsNothing);
+    await tap('改用手动来源');
+    expect(find.text('手动录入'), findsOneWidget);
+    await tap('保存');
+    final cold = OxMemoryStore.withStateFile(persistence.filePath, persistence.loadSync);
+    addTearDown(cold.dispose);
+    final manual = note(cold);
+    expect(manual.content, newest);
+    expect(manual.version, reviewed.version + 1);
+    expect(manual.history.last, reviewed.currentVersion);
+    expect(manual.sourceSession, '手动录入');
+    expect(manual.requiresSourceReview, isFalse);
+    expect(manual.recallPaused, isTrue);
     expect(tester.takeException(), isNull);
   });
 

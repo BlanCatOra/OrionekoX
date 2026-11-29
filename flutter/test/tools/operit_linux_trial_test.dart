@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
@@ -180,6 +181,130 @@ exports.scale = async ({n=21, wait=false}) => {
     expect(newCopy.installation, isNot(saved.installation));
     expect(newCopy.chatReadableEnvironment, isEmpty);
     expect(newCopy.sealedEnvironment, isEmpty);
+  }, skip: !hasWorker);
+
+  test('Linux 聊天配置写回遵守字段授权与取消', () async {
+    final installed = await install(
+      'settings.js',
+      utf8.encode('''
+/* METADATA
+{"name":"settings","env":[{"name":"COUNT","required":false},{"name":"NOTE","required":false}],
+ "tools":[{"name":"revise"}]}
+*/
+exports.revise = async ({value, extra}) => {
+  if (extra === 'return') return {writes: {COUNT: value}};
+  const write = Tools.SoftwareSettings.writeEnvironmentVariable;
+  const result = await write('COUNT', value);
+  if (extra) {
+    try { await write(extra, 'replacement'); } catch (_) {}
+  }
+  return result.value === getEnv('COUNT') && getEnv('NOTE') === '';
+};
+'''),
+    );
+    final fields = installed.package.environmentFor('revise');
+    final count = fields['COUNT']!.slot, note = fields['NOTE']!.slot;
+    await store.saveEnvironment(
+      installed,
+      {count: '5', note: '本机校对备注'},
+      chatReadable: {count},
+    );
+    final registry = OxToolRegistry();
+    final chat = OxOperitChatTools(store, registry);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    chat.enable(installed);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final tool = registry.tools.single;
+    final executor = OxToolExecutor(
+      registry: registry,
+      operitHandler: chat.execute,
+    );
+    Future<OxToolExecutionResult> call(
+      String value, {
+      String? extra,
+      bool approved = true,
+      OxOperitLinuxTrial? run,
+    }) => executor.execute(
+      callId: 'settings',
+      toolName: tool.name,
+      arguments: {'value': value, 'extra': ?extra},
+      confirmed: approved,
+      linuxOperitRun: run ?? OxOperitLinuxTrial.forExecutable(worker),
+    );
+    OxInstalledOperitPackage latest() => store.currentInstallation(installed);
+    Future<Map<String, String>> saved() =>
+        store.environmentForRun(latest(), fields);
+
+    expect((await call('7', approved: false)).needsConfirmation, isTrue);
+    expect((await saved())['COUNT'], '5');
+    final revised = await call('7');
+    expect(revised.ok, isTrue, reason: revised.error);
+    expect(revised.output, 'true');
+    expect(revised.traceOutput, '已按授权传入包配置');
+    final changed = latest();
+    expect(await saved(), {'COUNT': '7', 'NOTE': '本机校对备注'});
+    await expectLater(
+      OxOperitScriptRunner(store).run(
+        changed,
+        installed.package.tools.single,
+        {'value': '9'},
+        linuxRun: OxOperitLinuxTrial.forExecutable(worker),
+        manualLinuxTrial: true,
+      ),
+      reason('仅支持读取'),
+    );
+    final reported = await call('9', extra: 'return');
+    expect(jsonDecode(reported.output), {
+      'writes': {'COUNT': '9'},
+    });
+    expect(latest().environmentRevision, changed.environmentRevision);
+    for (final extra in ['NOTE', 'PATH']) {
+      final denied = await call('9', extra: extra);
+      expect(denied.ok, isFalse);
+      expect(denied.output, isEmpty);
+      expect(denied.error, contains('允许聊天工具读取'));
+      expect(latest().environmentRevision, changed.environmentRevision);
+    }
+
+    Future<OxToolExecutionResult> whileSaving(
+      FutureOr<void> Function(OxOperitLinuxTrial) onWrite,
+    ) async {
+      final wrapStarted = vault.wrapStarted = Completer<void>();
+      final wrapGate = vault.wrapGate = Completer<void>();
+      final run = OxOperitLinuxTrial.forExecutable(worker);
+      final pending = call('9', run: run);
+      try {
+        await wrapStarted.future.timeout(const Duration(seconds: 5));
+        await onWrite(run);
+      } finally {
+        wrapGate.complete();
+        vault.wrapGate = null;
+      }
+      return pending;
+    }
+
+    final revoked = await whileSaving(
+      (_) => store.saveEnvironment(changed, {}, chatReadable: {}),
+    );
+    expect(revoked.error, contains('配置已更改'));
+    expect((await call('9')).ok, isFalse);
+    expect((await saved())['COUNT'], '7');
+    await store.saveEnvironment(latest(), {}, chatReadable: {count});
+
+    final beforeSave = latest().environmentRevision;
+    final disabled = await whileSaving(
+      (_) => registry.setEnabled(tool.name, false),
+    );
+    expect(disabled.denied, isTrue);
+    registry.setEnabled(tool.name, true);
+    final cancelled = await whileSaving((run) => run.cancel());
+    expect(cancelled.error, contains('已取消'));
+    vault.failWrap = true;
+    final failed = await call('9');
+    expect(failed.error, contains('系统密钥存储暂时无法保存工具包配置'));
+    expect(failed.output, isEmpty);
+    expect(latest().environmentRevision, beforeSave);
+    expect(await saved(), {'COUNT': '7', 'NOTE': '本机校对备注'});
   }, skip: !hasWorker);
 
   test('实际 Linux 计算沿用审批、Agent 授权、撤销和包替换', () async {

@@ -44,7 +44,9 @@ class OxOperitLinuxTrial {
     void Function()? checkCurrent,
     String? entry,
     Future<Uint8List?> Function(String name, int remaining)? readModule,
+    void Function(Map<String, dynamic>)? onEnvironmentWrites,
   }) => _run(
+    operation: onEnvironmentWrites == null ? null : '--tool-with-settings',
     source: source,
     tool: tool,
     arguments: arguments,
@@ -52,6 +54,7 @@ class OxOperitLinuxTrial {
     checkCurrent: checkCurrent,
     entry: entry,
     readModule: readModule,
+    onEnvironmentWrites: onEnvironmentWrites,
   );
 
   Future<String> runHook({
@@ -122,17 +125,23 @@ class OxOperitLinuxTrial {
     bool inspectOnly = false,
     bool planPrompt = false,
     String? languageTag,
+    void Function(Map<String, dynamic>)? onEnvironmentWrites,
   }) async {
     if (_cancelled) throw const FormatException('Operit 工具运行已取消');
     if (_started || !Platform.isLinux) {
       throw const FormatException('无法启动此次 Linux 工具运行');
     }
     _started = true;
+    final writableTool = onEnvironmentWrites != null;
     final isCompile = operation == '--transpile-ts';
     final isMenu = operation?.endsWith('-input-menu') == true;
-    final isPrompt = operation != null && !isMenu && !isCompile;
+    final isPrompt =
+        operation != null && !isMenu && !isCompile && !writableTool;
     final inputLimit = isPrompt ? 4 * 1024 * 1024 : 24 * 1024;
     final outputLimit = isCompile ? 1024 * 1024 : isMenu ? 96 * 1024 : inputLimit;
+    const settingsFrameLimit = 96 * 1024;
+    const settingsOutputError = '工具包配置回执超过 96 KiB';
+    final frameLimit = writableTool ? settingsFrameLimit : outputLimit;
     final outputError = isCompile
         ? 'TypeScript 编译结果超过 1 MiB'
         : isMenu
@@ -193,7 +202,11 @@ class OxOperitLinuxTrial {
               : 'Operit 工具返回了 Promise 拒绝',
         6 => outputError,
         7 => '当前 Linux 系统无法建立工具隔离环境',
-        8 => isMenu ? '请在工具包配置中保存对应字段并允许聊天工具读取' : 'Linux 工具包配置仅支持读取，请在工具包配置中修改',
+        8 =>
+          isMenu || writableTool
+              ? '请在工具包配置中保存对应字段并允许聊天工具读取'
+              : '此运行方式仅支持读取工具包配置，请在工具包配置中修改',
+        9 => settingsOutputError,
         _ => '运行失败，请检查脚本、参数、内存和所需的系统能力',
       });
     }
@@ -201,6 +214,7 @@ class OxOperitLinuxTrial {
     var remaining = 512 * 1024;
     var requests = 0;
     String? result;
+    Map<String, dynamic>? writes;
     try {
       if (_cancelled) throw const FormatException('Operit 工具运行已取消');
       checkCurrent?.call();
@@ -225,17 +239,38 @@ class OxOperitLinuxTrial {
         for (var i = 0; i <= chunk.length; i++) {
           if (i < chunk.length && chunk[i] != 10) continue;
           if (i > start) frame.add(chunk.sublist(start, i));
-          if (frame.length > outputLimit + 1) {
-            throw FormatException(outputError);
+          if (frame.length > frameLimit + 1) {
+            throw FormatException(
+              writableTool ? settingsOutputError : outputError,
+            );
           }
           if (i == chunk.length) break;
+          final frameLength = frame.length;
           final line = utf8.decode(frame.takeBytes());
           start = i + 1;
           if (line.startsWith('V') && result == null) {
+            if (frameLength > outputLimit + 1) {
+              throw FormatException(outputError);
+            }
             result = line.substring(1);
+          } else if (line.startsWith('W') &&
+              writableTool &&
+              result == null &&
+              writes == null) {
+            Object? decoded;
+            try {
+              decoded = jsonDecode(line.substring(1));
+            } on FormatException {
+              throw const FormatException('工具包配置回执无效');
+            }
+            if (decoded is! Map<String, dynamic>) {
+              throw const FormatException('工具包配置回执无效');
+            }
+            writes = decoded;
           } else if (line.startsWith('M') &&
               line.length <= 3072 &&
               result == null &&
+              writes == null &&
               entry != null &&
               readModule != null &&
               ++requests <= 128) {
@@ -261,6 +296,7 @@ class OxOperitLinuxTrial {
           frame.isNotEmpty) {
         throw failure(code);
       }
+      if (writes != null) onEnvironmentWrites!(writes);
       return result;
     } on IOException {
       // A worker that cannot establish isolation exits before reading stdin.

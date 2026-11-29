@@ -273,6 +273,47 @@ extension OxChatTerminalAdoption on OxChatRuntimeController {
     );
   }
 
+  bool _isTerminalReplayRouteTarget(OxTerminalReconnectTarget target) =>
+      !target.connectionChanged && terminalReconnectTarget(target.owner) == target;
+
+  OxHarnessConnectionConfig _terminalReplayRouteSource(OxTerminalReconnectTarget target) {
+    if (!_isTerminalReplayRouteTarget(target)) {
+      throw const OxHarnessException('原电脑会话绑定已改变。请先核验主连接。');
+    }
+    return _terminalConfig(target.agent)!;
+  }
+
+  Future<String?> terminalReplayRouteEndpoint(OxTerminalReconnectTarget target) async =>
+      _harnessService.terminalReplayRouteEndpoint(
+        _terminalReplayRouteSource(target), owner: target.owner, agentId: target.agent,
+      );
+
+  Future<({String id, String name, String token})> pairTerminalReplayRoute(
+    OxTerminalReconnectTarget target, {
+    required String endpoint,
+    required String code,
+    required String name,
+    required OxHarnessCall call,
+  }) async {
+    final source = _terminalReplayRouteSource(target);
+    final session = sessions.firstWhere((row) => row.id == target.owner);
+    final link = session._terminalLink!;
+    return _harnessService.pairTerminalReplayRoute(source,
+      owner: session.id, agentId: target.agent, cwd: link.cwd, model: link.model,
+      endpoint: endpoint, code: code, name: name, call: call,
+      stillCurrent: () => identical(session._terminalLink, link) && _isTerminalReplayRouteTarget(target),
+    );
+  }
+
+  Future<void> removeTerminalReplayRoute(
+    OxTerminalReconnectTarget target, {required OxHarnessCall call}
+  ) async {
+    await _harnessService.removeTerminalReplayRoute(_terminalReplayRouteSource(target),
+      owner: target.owner, agentId: target.agent,
+      stillCurrent: () => !call.isCancelled && _isTerminalReplayRouteTarget(target),
+    );
+  }
+
   Future<void> verifyTerminalEndpoint(
     OxTerminalReconnectTarget target,
     OxHarnessConnectionConfig candidate, {

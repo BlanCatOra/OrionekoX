@@ -113,6 +113,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
   int _libraryLimit = _libraryPage;
   int _conversationRevision = 0;
   ({String agent, int revision, List<OxMemoryRecord> records})? _conversationLibrary;
+  ({(String, int?, int) revision, Set<OxMemoryRecord> records})? _sourceReview;
   final _libraryCtrl = TextEditingController();
   String _fallbackEmbeddingModel = OxLocalLsa.model;
   String get _model =>
@@ -159,6 +160,11 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       _conversationRevision++;
     }
     final providersChanged = !identical(oldWidget.providers, widget.providers);
+    if (providersChanged ||
+        oldWidget.sourceAvailable != widget.sourceAvailable ||
+        oldWidget.dreamingChatSource != widget.dreamingChatSource) {
+      _sourceReview = null;
+    }
     if (providersChanged) {
       oldWidget.providers?.removeListener(_onChanged);
       widget.providers?.addListener(_onChanged);
@@ -263,6 +269,37 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       'l3' => OxMemoryRecord.newestFirst(all.where((r) => r.layer == OxMemoryLayer.l3)),
       _ => all,
     };
+  }
+
+  Set<OxMemoryRecord> _sourcesNeedingReview(
+    List<OxMemoryRecord> saved,
+    bool Function(OxMemoryRecord) available,
+  ) {
+    final revision = (_agentId, _store?.revision, _conversationRevision);
+    final previous = _sourceReview;
+    if (previous != null && previous.revision == revision) {
+      return previous.records;
+    }
+    final records = {
+      for (final record in saved)
+        if (record.isLongTerm &&
+            record.requiresSourceReview &&
+            !record.sourceDeleted &&
+            !OxCoreMemory.hasSource(record, available))
+          record,
+    };
+    _sourceReview = (revision: revision, records: records);
+    return records;
+  }
+
+  bool _readLibrarySnapshot() {
+    try {
+      _store?.readCurrentRecords(_agentId);
+      return true;
+    } on OxMemoryStorageException catch (error) {
+      OxToast.show(context, error.message);
+      return false;
+    }
   }
 
   void _openLibrarySource(OxMemoryRecord record, String query) {
@@ -447,6 +484,13 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
 
     return OxPageScaffold(
       title: '记忆系统',
+      onRefresh: _tab == _MemoryViewTab.library && _store != null
+          ? () async {
+              if (_readLibrarySnapshot()) {
+                setState(() => _conversationRevision++);
+              }
+            }
+          : null,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -557,7 +601,20 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
       ...saved,
       ...conversationRecords,
     ];
-    final records = _filteredRecords(all);
+    late final sourceAvailable = widget.runtime?.memorySourceCheck(owner, saved) ??
+        widget.sourceAvailable;
+    late final reviewWithoutRuntime = OxDreamingEvidence.recallCheck(
+      saved,
+      chatSource: widget.dreamingChatSource?.call(owner),
+    );
+    final sourcesNeedingReview = _sourcesNeedingReview(
+      saved,
+      (record) => (sourceAvailable ?? reviewWithoutRuntime)(record),
+    );
+    final reviewing = _layerFilter == memorySourceReviewFilter;
+    final records = reviewing
+        ? OxMemoryRecord.newestFirst(sourcesNeedingReview)
+        : _filteredRecords(all);
     final l0Count = all.where((r) => r.layer == OxMemoryLayer.l0).length;
     final l1Count = all.where((r) => r.layer == OxMemoryLayer.l1).length;
     final l2Count = all.where((r) => r.layer == OxMemoryLayer.l2).length;
@@ -566,8 +623,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         ? OxCoreMemory.select(
             _agentId,
             all,
-            sourceAvailable: widget.runtime?.memorySourceCheck(owner, saved) ??
-                widget.sourceAvailable,
+            sourceAvailable: sourceAvailable,
           )
         : null;
 
@@ -596,18 +652,25 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
             OxSegmentItem(value: 'l1', label: 'L1 ($l1Count)'),
             OxSegmentItem(value: 'l2', label: 'L2 ($l2Count)'),
             OxSegmentItem(value: 'l3', label: 'L3 ($l3Count)'),
+            if (sourcesNeedingReview.isNotEmpty || reviewing)
+              OxSegmentItem(
+                value: memorySourceReviewFilter,
+                label: '$memorySourceReviewLabel (${sourcesNeedingReview.length})',
+              ),
           ],
           selectedValue: _layerFilter,
           onChanged: (v) {
+            if (v == memorySourceReviewFilter && !_readLibrarySnapshot()) return;
             setState(() {
               _layerFilter = v;
               _libraryLimit = _libraryPage;
+              if (v == memorySourceReviewFilter) _conversationRevision++;
             });
             _rememberLibrary();
           },
         ),
         SizedBox(height: sp.md),
-        if (_layerFilter != 'all') ...[
+        if (_layerFilter != 'all' && !reviewing) ...[
           Text(
             _layerLabel(OxMemoryLayer.fromKey(_layerFilter.toUpperCase())),
             style: t.typography.sectionTitle,
@@ -625,6 +688,7 @@ class _MemoryWorkbenchPageState extends State<MemoryWorkbenchPage> {
         MemoryLibraryRows(
           key: ValueKey(_agentId),
           records: records,
+          sourcesNeedingReview: sourcesNeedingReview,
           titles: titles,
           revision: Object.hash(_store?.revision, _conversationRevision),
           query: _libraryCtrl.text.trim(),

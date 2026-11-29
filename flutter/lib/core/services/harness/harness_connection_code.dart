@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'harness_private_address.dart';
 
 typedef OxHarnessConnectionCode = ({String endpoint, String token});
 typedef OxHarnessPairingInvite = ({String endpoint, String code});
@@ -98,6 +101,22 @@ Uri? parseOxRemoteHarnessEndpoint(
     // 无法转换的端口同样交由调用方提示地址无效。
   }
   return null;
+}
+
+/// 配对路线以 HTTPS 或字面私有 IP 地址访问。
+String? oxHarnessPairedRouteEndpoint(String input) {
+  final uri = parseOxRemoteHarnessEndpoint(
+    input.trim().replaceFirst(RegExp(r'/+$'), ''),
+    allowBareHost: true,
+  );
+  if (uri == null) return null;
+  if (uri.scheme == 'http') {
+    final address = InternetAddress.tryParse(uri.host);
+    if (address == null || !(address.isLoopback || isOxPrivateHarnessAddress(address))) {
+      return null;
+    }
+  }
+  return '${uri.origin}${uri.path}';
 }
 
 bool _isVisibleAscii(String text) =>

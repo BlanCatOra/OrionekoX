@@ -79,8 +79,10 @@ Future<bool> showMemoryEditor(
   OxMemoryMessageSource? source,
   String? Function()? validate,
   bool reviseFromMessage = false,
+  bool useManualSource = false,
 }) async {
   assert(!reviseFromMessage || existing != null && source != null);
+  assert(!useManualSource || existing != null && source == null);
   String? newId;
   if (source != null && providers != null && !reviseFromMessage) {
     final key =
@@ -119,6 +121,7 @@ Future<bool> showMemoryEditor(
           newId: newId,
           source: source,
           reviseFromMessage: reviseFromMessage,
+          useManualSource: useManualSource,
           validate: () =>
               context.mounted ? validate?.call() : '记忆库已切换，请重新打开记忆。',
         ),
@@ -135,6 +138,7 @@ class _MemoryEditor extends StatefulWidget {
     required this.newId,
     required this.source,
     required this.reviseFromMessage,
+    required this.useManualSource,
     required this.validate,
   });
 
@@ -145,6 +149,7 @@ class _MemoryEditor extends StatefulWidget {
   final String? newId;
   final OxMemoryMessageSource? source;
   final bool reviseFromMessage;
+  final bool useManualSource;
   final String? Function() validate;
 
   @override
@@ -161,13 +166,16 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         : _opened?.content ?? widget.source?.content ?? '',
   );
   late final _source = TextEditingController(
-    text: _opened?.sourceSession ?? '手动录入',
+    text: _initialSourceLabel(_opened),
   );
   bool _finished = false;
   bool _reviewingDeletion = false;
   bool _missingContent = false;
   String? _error;
   OxMemoryEditConflict? _conflict;
+
+  String _initialSourceLabel(OxMemoryRecord? record) =>
+      widget.useManualSource ? '手动录入' : record?.sourceSession ?? '手动录入';
 
   @override
   void dispose() {
@@ -216,7 +224,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
         _section = latest.effectiveSection;
         if (!widget.reviseFromMessage) {
           _body.text = latest.content;
-          _source.text = latest.sourceSession;
+          _source.text = _initialSourceLabel(latest);
           _missingContent = false;
         }
         _error = null;
@@ -234,7 +242,9 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       return (session: message.sessionId, turn: message.messageId);
     }
     final opened = _opened;
-    if (opened != null && _source.text == opened.sourceSession) {
+    if (!widget.useManualSource &&
+        opened != null &&
+        _source.text == opened.sourceSession) {
       if (copy && _detachCopySource) return (session: '手动录入', turn: '');
       return (session: opened.sourceSession, turn: opened.sourceTurnId);
     }
@@ -255,7 +265,9 @@ class _MemoryEditorState extends State<_MemoryEditor> {
     _guard(() {
       final (:session, :turn) = _draftSource(copy: copy);
       final sameSource =
-          opened?.sourceSession == session && opened?.sourceTurnId == turn;
+          !widget.useManualSource &&
+          opened?.sourceSession == session &&
+          opened?.sourceTurnId == turn;
       final sourceMessageDigest = revising
           ? OxMemoryRecord.digestSourceMessage(widget.source!.content)
           : sameSource

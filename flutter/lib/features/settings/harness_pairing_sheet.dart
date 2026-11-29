@@ -13,10 +13,12 @@ class HarnessPairingSheet extends StatefulWidget {
     required this.endpoint,
     required this.redeem,
     this.initialCode = '',
+    this.submitLabel = '配对',
   });
 
   final String endpoint;
   final String initialCode;
+  final String submitLabel;
   final Future<OxHostPairingReceipt> Function(
     String code,
     String name,
@@ -146,7 +148,7 @@ class _HarnessPairingSheetState extends State<HarnessPairingSheet> {
           Align(
             alignment: Alignment.centerRight,
             child: OxButton(
-              label: '配对',
+              label: widget.submitLabel,
               busy: _request != null,
               onPressed: _ready ? _pair : null,
             ),

@@ -90,6 +90,9 @@ class OxHarnessTransport {
       if (response.statusCode == 409) {
         throw OxHarnessException('审批已结束或已收到其他决定。');
       }
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw const OxHarnessException('主机拒绝提交审批。请检查当前连接的设备授权。');
+      }
       final decoded = response.statusCode == 200 ? jsonDecode(raw) : null;
       if (decoded is! Map || decoded['ok'] != true) {
         throw OxHarnessException('审批提交失败 HTTP ${response.statusCode}');
@@ -524,6 +527,9 @@ class OxHarnessTransport {
       if (code == 404) return null;
       if (code != 200) {
         final message = '读取桥接会话失败 HTTP $code';
+        if (verifyContinuation && _retryableTurnStatus(code)) {
+          throw _HarnessReplayRouteUnavailable(message);
+        }
         if (verifyContinuation && _replayRouteUnavailable(code)) {
           throw _HarnessReplayDisconnected(message);
         }
@@ -686,15 +692,11 @@ class OxHarnessTransport {
     if (token == null) {
       throw OxHarnessException('请在新地址使用电脑上的一次性配对码。');
     }
-    final uri = parseOxRemoteHarnessEndpoint(config.normalizedEndpoint);
-    final address = uri == null ? null : InternetAddress.tryParse(uri.host);
-    if (uri == null ||
-        (uri.scheme != 'https' &&
-            (address == null || !(address.isLoopback || isOxPrivateHarnessAddress(address))))) {
+    final endpoint = oxHarnessPairedRouteEndpoint(config.normalizedEndpoint);
+    if (endpoint == null) {
       throw OxHarnessException('请选择可信局域网 IP 或有效的 HTTPS 地址。');
     }
     final nonce = _secureHex(32);
-    final endpoint = '${uri.origin}${uri.path}';
     final message = 'ox-host-continuity-v1:$nonce:$token:$endpoint';
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -708,7 +710,7 @@ class OxHarnessTransport {
       if (response.statusCode != 200) {
         final message = '新地址无法核验电脑身份（HTTP ${response.statusCode}）。';
         if (_retryableTurnStatus(response.statusCode)) {
-          throw _HarnessReplayDisconnected(message);
+          throw _HarnessReplayRouteUnavailable(message);
         }
         throw OxHarnessException(message);
       }
@@ -722,6 +724,86 @@ class OxHarnessTransport {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<void> verifyTerminalReplayRoute(
+    OxHarnessConnectionConfig candidate,
+    OxHarnessConversation source, {
+    required String cwd,
+    required String model,
+    required OxHarnessCall call,
+  }) async {
+    await verifyTerminalHost(candidate, source.requireReconnectionHost(candidate), call: call);
+    final settings = await readBoundSettings(candidate, source, call: call, endpointVerified: true);
+    final info = settings.info;
+    if (settings.receipt != source.terminalReceipt || info.nativeSession != source.nativeSession ||
+        info.cwd != cwd || info.model != model) {
+      throw const OxHarnessException('备用地址未确认原项目和原生会话。请核对电脑的共享项目。');
+    }
+  }
+
+  _TerminalReplayRouting? _terminalReplayRouting(
+    OxHarnessConnectionConfig source,
+    OxHarnessSessions sessions,
+    OxHarnessConversation? record,
+    OxHarnessTurnCallbacks callbacks,
+    void Function() verifyOwner, {
+    required bool verifyPrimaryBeforeRead,
+  }) {
+    if (source.usesManagedHost || record == null || record.terminalReplayRoute == null) return null;
+    final saved = record.terminalReplayRoute!;
+    Future<void> checkSaved() async {
+      final current = await sessions.read(record.owner, source);
+      if (current.terminalReplayRoute != saved ||
+          !current.hasTerminalSettings(source, record.terminalAgent) ||
+          current.bridge != record.bridge || current.nativeSession != record.nativeSession ||
+          current.terminalHostKey != record.terminalHostKey || current.terminalReceipt != record.terminalReceipt ||
+          current.nativeAdopted != record.nativeAdopted) {
+        throw const _HarnessReplayDisconnected('备用连接设置已改变。请重新打开「继续接收」核对连接。');
+      }
+    }
+
+    final routing = _TerminalReplayRouting(
+      source,
+      verifyOwner: verifyOwner,
+      checkSaved: checkSaved,
+      verifyPrimary: !verifyPrimaryBeforeRead ? null : (call) async {
+        final settings = await readBoundSettings(source, record, call: call);
+        if (settings.receipt != record.terminalReceipt || settings.info.nativeSession != record.nativeSession) {
+          throw const _HarnessReplayDisconnected('电脑会话设置已改变，请核验原连接。');
+        }
+      },
+      verifyBackup: (call) async {
+        try {
+          await checkSaved();
+          final route = await sessions.openTerminalReplayRoute(record, source, saved);
+          call.throwIfCancelled();
+          await verifyTerminalReplayRoute(route.config, record, cwd: route.cwd, model: route.model, call: call);
+          await checkSaved();
+          return route.config;
+        } on _HarnessReplayRouteUnavailable {
+          rethrow;
+        } on OxHarnessException catch (error) {
+          throw _HarnessReplayDisconnected('备用连接核验失败。${error.message}');
+        } on FormatException {
+          throw const _HarnessReplayDisconnected('备用连接返回的核验信息无效。请检查电脑的共享地址。');
+        }
+      },
+    );
+    callbacks.onPermissionSender?.call(({required sessionId, required approvalId, required allow}) async {
+      verifyOwner();
+      final route = routing.active;
+      if (sessionId != record.bridge || route == null) {
+        throw const OxHarnessException('请在原轮次重新接通后处理审批。');
+      }
+      await routing.checkSavedRoute(route);
+      verifyOwner();
+      if (!identical(route, routing.active)) {
+        throw const OxHarnessException('连接已切换。请核对当前审批后重试。');
+      }
+      await decidePermission(route, sessionId: sessionId, approvalId: approvalId, allow: allow);
+    });
+    return routing;
   }
 
   static bool _verifiesHostSignature(String key, String proof, String message) {
@@ -816,6 +898,7 @@ class OxHarnessTransport {
         throw OxHarnessException('Harness 桥接地址未配置');
       }
       OxHarnessTerminalSettings? terminal;
+      OxHarnessConversation? terminalRecord;
       final adopted = OxHarnessTerminalPreview.isTerminalOwner(owner);
       String? boundAgent;
       void verifyOwner() {
@@ -830,6 +913,7 @@ class OxHarnessTransport {
         if (!record.hasTerminalSettings(config, boundAgent)) {
           throw OxHarnessException('原 CLI 会话的绑定或 Agent 连接已改变，请核对原对话。');
         }
+        terminalRecord = record;
         terminal = await readBoundSettings(config, record, call: call);
         if (terminal.receipt != record.terminalReceipt || terminal.info.nativeSession != record.nativeSession) {
           throw OxHarnessException('原 CLI 会话或运行设置已改变，无法继续发送。');
@@ -996,6 +1080,11 @@ class OxHarnessTransport {
         }
 
         var client = HttpClient()..connectionTimeout = connectTimeout;
+        final routing = _terminalReplayRouting(
+          config, sessions, terminalRecord, callbacks, verifyOwner,
+          verifyPrimaryBeforeRead: false,
+        );
+        OxHarnessConnectionConfig? responseRoute;
         String? replayId;
         String? turnConnection;
         var submissionStarted = false;
@@ -1005,7 +1094,8 @@ class OxHarnessTransport {
             config,
             '/v1/sessions/$bridge/turns',
             'POST',
-            turnReadTimeout,
+            routing != null && turnReadTimeout > _replayHeartbeatTimeout
+                ? _replayHeartbeatTimeout : turnReadTimeout,
             body: body,
             turnRequestId: requestId,
             call: call,
@@ -1054,6 +1144,7 @@ class OxHarnessTransport {
                   (submitted!.redirects.isEmpty &&
                       _retryableTurnStatus(submitted.statusCode)))) {
             if (submissionError != null) client.close(force: true);
+            routing?.pause();
             callbacks.onReconnectingChanged?.call(true);
             try {
               final recovered = await _recoverTurnReceipt(
@@ -1063,11 +1154,13 @@ class OxHarnessTransport {
                 binding: turnConnection!,
                 call: call,
                 reportFailure: adopted && durableRequestId != null,
+                routing: routing,
               );
               if (recovered != null) {
                 client.close(force: true);
                 client = recovered.client;
                 submitted = recovered.response;
+                responseRoute = recovered.route;
                 submissionError = null;
                 verifyOwner();
               }
@@ -1164,9 +1257,12 @@ class OxHarnessTransport {
             attempt: prepared.attempt,
             call: call,
             callbacks: callbacks,
+            routing: routing,
+            responseRoute: responseRoute,
           );
           return;
         } finally {
+          routing?.pause();
           client.close(force: true);
           final stopId = replayId ?? (submissionStarted ? requestId : null);
           if (call.shouldStopRemote && stopId != null) {
@@ -1177,6 +1273,7 @@ class OxHarnessTransport {
                 stopId,
                 turnConnection,
                 byRequest: replayId == null,
+                routing: routing,
               ),
             );
           }
@@ -1204,6 +1301,7 @@ class OxHarnessTransport {
       var client = HttpClient()..connectionTimeout = connectTimeout;
       var turn = replay.turn;
       var verified = false;
+      _TerminalReplayRouting? routing;
       try {
         if (config.usesManagedHost || config.memoryBinding != replay.connection) {
           throw OxHarnessException('桥接连接已更改，无法续接原远端轮次。');
@@ -1219,16 +1317,25 @@ class OxHarnessTransport {
           throw OxHarnessException('远端轮次与当前会话的记录不匹配。');
         }
         verified = !terminal;
+        routing = _terminalReplayRouting(
+          config, sessions, terminal ? record : null, callbacks,
+          () {
+            call.throwIfCancelled();
+            if (!stillOwned()) throw OxHarnessCancelledException();
+          },
+          verifyPrimaryBeforeRead: true,
+        );
         call.throwIfCancelled();
-        if (terminal &&
+        if (terminal && routing == null &&
             (await readBoundSettings(config, record, call: call)).receipt !=
                 record.terminalReceipt) {
           throw const _HarnessReplayDisconnected('电脑会话设置已改变，请核验原连接。');
         }
         if (!stillOwned()) throw OxHarnessCancelledException();
-        verified = true;
+        verified = routing == null;
 
         HttpClientResponse? response;
+        OxHarnessConnectionConfig? responseRoute;
         if (requestId != null) {
           final recovered = (await _recoverTurnReceipt(
             config,
@@ -1237,10 +1344,12 @@ class OxHarnessTransport {
             binding: replay.connection,
             call: call,
             reportFailure: true,
+            routing: routing,
           ))!;
           client.close(force: true);
           client = recovered.client;
           response = recovered.response;
+          responseRoute = recovered.route;
           if (!stillOwned()) throw OxHarnessCancelledException();
           final confirmedTurn = _turnReplayId(response)!;
           await sessions.confirmReplay(
@@ -1275,12 +1384,15 @@ class OxHarnessTransport {
           attempt: replay.attempt,
           call: call,
           callbacks: callbacks,
+          routing: routing,
+          responseRoute: responseRoute,
         );
       } catch (error) {
         if (!call.isCancelled) _reportTurnError(callbacks, error);
       } finally {
+        routing?.pause();
         client.close(force: true);
-        if (verified && call.shouldStopRemote) {
+        if ((verified || routing?.lastActive != null) && call.shouldStopRemote) {
           unawaited(
             _stopRemoteTurn(
               config,
@@ -1288,6 +1400,7 @@ class OxHarnessTransport {
               turn.isEmpty ? replay.requestId! : turn,
               replay.connection,
               byRequest: turn.isEmpty,
+              routing: routing,
             ),
           );
         }
@@ -1312,6 +1425,8 @@ class OxHarnessTransport {
     required String attempt,
     required OxHarnessCall call,
     required OxHarnessTurnCallbacks callbacks,
+    _TerminalReplayRouting? routing,
+    OxHarnessConnectionConfig? responseRoute,
   }) async {
     // done 与 error 都先记下来，等流结束、持久化完成后再上报终态：
     // 先报 done 再因为回执写盘失败报 error，会让上层看到两个终态。
@@ -1371,6 +1486,8 @@ class OxHarnessTransport {
       stream: stream,
       call: call,
       onReconnectingChanged: callbacks.onReconnectingChanged,
+      routing: routing,
+      responseRoute: responseRoute,
     );
     // 取消会强制断开连接，此时流是被我们自己关掉的，不能判成断流。
     call.throwIfCancelled();
@@ -1437,12 +1554,14 @@ class OxHarnessTransport {
     required OxHarnessEventStream stream,
     required OxHarnessCall call,
     required void Function(bool reconnecting)? onReconnectingChanged,
+    _TerminalReplayRouting? routing,
+    OxHarnessConnectionConfig? responseRoute,
   }) async {
     HttpClientResponse? response = initial;
+    if (initial != null) routing?.connected(responseRoute ?? config);
     Object? connectionError;
-    const heartbeatTimeout = Duration(seconds: 8);
-    final readTimeout = replayId != null && turnReadTimeout > heartbeatTimeout
-        ? heartbeatTimeout
+    final readTimeout = replayId != null && turnReadTimeout > _replayHeartbeatTimeout
+        ? _replayHeartbeatTimeout
         : turnReadTimeout;
     final outage = Stopwatch();
     var delay = Duration.zero;
@@ -1453,6 +1572,7 @@ class OxHarnessTransport {
       try {
         if (response == null) {
           if (replayId == null) break;
+          routing?.pause();
           if (!outage.isRunning) {
             outage
               ..reset()
@@ -1475,20 +1595,20 @@ class OxHarnessTransport {
             () => reconnectClient.close(force: true),
           );
           final after = stream.resetInputForReconnect();
-          final resumed = await _open(
+          final resumed = await _getReplay(
             client,
             config,
             '/v1/sessions/$bridge/turns/$replayId?after=$after',
-            'GET',
             timeout,
             call: call,
-            followRedirects: false,
-            onConnection: (current) => _checkReplayConnection(binding, current),
-          ).timeout(timeout);
-          final status = resumed.statusCode;
+            binding: binding,
+            routing: routing,
+          );
+          final status = resumed.response.statusCode;
           if (status == HttpStatus.ok &&
-              resumed.headers.value('x-ox-turn-id') == replayId) {
-            response = resumed;
+              _turnReplayId(resumed.response) == replayId) {
+            response = resumed.response;
+            routing?.connected(resumed.route);
           } else {
             final failure = OxHarnessException(
               status == HttpStatus.notFound || status == HttpStatus.conflict
@@ -1497,9 +1617,12 @@ class OxHarnessTransport {
             );
             if (_retryableTurnStatus(status)) {
               connectionError = _HarnessReplayDisconnected(failure.message);
+              routing?.retryOtherRoute();
               continue;
             }
             if (_replayRouteUnavailable(status)) {
+              if (!identical(resumed.route, config)) throw _backupAuthorizationRejected;
+              if (routing != null) throw _primaryReplayAuthorizationRejected;
               throw _HarnessReplayDisconnected(failure.message);
             }
             throw failure;
@@ -1522,10 +1645,16 @@ class OxHarnessTransport {
           },
         );
         if (stream.isFinished || replayId == null) return;
+        if (outage.isRunning) routing?.retryOtherRoute();
+      } on _HarnessReplayRouteUnavailable catch (error) {
+        connectionError = error;
+        routing?.retryOtherRoute();
       } on IOException catch (error) {
         connectionError = error;
+        if (outage.isRunning) routing?.retryOtherRoute();
       } on TimeoutException catch (error) {
         connectionError = error;
+        if (outage.isRunning) routing?.retryOtherRoute();
       } finally {
         reconnectDeadline?.cancel();
         client.close(force: true);
@@ -1533,11 +1662,22 @@ class OxHarnessTransport {
       if (replayId == null) break;
       response = null;
     }
+    if (routing != null && outage.isRunning) throw _pairedReplayUnavailable;
     if (connectionError != null) throw connectionError;
   }
 
   static const _reconnectWindow = Duration(seconds: 30);
   static const _reconnectTimeout = Duration(seconds: 4);
+  static const _replayHeartbeatTimeout = Duration(seconds: 8);
+  static const _backupAuthorizationRejected = _HarnessReplayDisconnected(
+    '备用连接的设备授权已失效。请在「更换电脑连接」中重新配对备用地址。',
+  );
+  static const _primaryReplayAuthorizationRejected = _HarnessReplayDisconnected(
+    '主连接拒绝续收授权。请检查原设备的配对状态。',
+  );
+  static const _pairedReplayUnavailable = _HarnessReplayDisconnected(
+    '主连接和备用连接暂未接通。请检查网络后点「继续接收」。',
+  );
 
   static Duration _nextReplayDelay(Duration delay) => switch (delay) {
     Duration.zero => const Duration(milliseconds: 350),
@@ -1574,13 +1714,14 @@ class OxHarnessTransport {
   }
 
   // POST 结果不明时，只查询 Host 已受理的轮次。
-  Future<({HttpClient client, HttpClientResponse response})?> _recoverTurnReceipt(
+  Future<({HttpClient client, HttpClientResponse response, OxHarnessConnectionConfig route})?> _recoverTurnReceipt(
     OxHarnessConnectionConfig config, {
     required String bridge,
     required String requestId,
     required String binding,
     required OxHarnessCall call,
     bool reportFailure = false,
+    _TerminalReplayRouting? routing,
   }) async {
     final outage = Stopwatch()..start();
     var delay = Duration.zero;
@@ -1595,25 +1736,28 @@ class OxHarnessTransport {
       final client = HttpClient()..connectionTimeout = timeout;
       var accepted = false;
       try {
-        final response = await _open(
+        final resumed = await _getReplay(
           client,
           config,
           '/v1/sessions/$bridge/turn-requests/$requestId?after=0',
-          'GET',
           timeout,
           call: call,
-          followRedirects: false,
-          onConnection: (current) => _checkReplayConnection(binding, current),
-        ).timeout(timeout);
+          binding: binding,
+          routing: routing,
+        );
+        final response = resumed.response;
         if (response.statusCode == HttpStatus.ok &&
             _turnReplayId(response) != null) {
           accepted = true;
-          return (client: client, response: response);
+          routing?.connected(resumed.route);
+          return (client: client, response: response, route: resumed.route);
         }
         if (!_retryableTurnStatus(response.statusCode)) {
           if (reportFailure) {
             final status = response.statusCode;
             if (_replayRouteUnavailable(status)) {
+              if (!identical(config, resumed.route)) throw _backupAuthorizationRejected;
+              if (routing != null) throw _primaryReplayAuthorizationRejected;
               throw _HarnessReplayDisconnected(
                 '主机拒绝核对原提交（HTTP $status）。请检查连接授权。',
               );
@@ -1627,18 +1771,43 @@ class OxHarnessTransport {
           }
           return null;
         }
+        routing?.retryOtherRoute();
+      } on _HarnessReplayRouteUnavailable {
+        routing?.retryOtherRoute();
       } on IOException {
-        continue;
+        routing?.retryOtherRoute();
       } on TimeoutException {
-        continue;
+        routing?.retryOtherRoute();
       } finally {
         if (!accepted) client.close(force: true);
       }
     }
     if (reportFailure) {
+      if (routing != null) throw _pairedReplayUnavailable;
       throw const _HarnessReplayDisconnected('暂时无法向主机确认原提交。原消息已保留。');
     }
     return null;
+  }
+
+  Future<({HttpClientResponse response, OxHarnessConnectionConfig route})> _getReplay(
+    HttpClient client,
+    OxHarnessConnectionConfig config,
+    String path,
+    Duration timeout, {
+    required OxHarnessCall call,
+    required String? binding,
+    required _TerminalReplayRouting? routing,
+  }) async {
+    final watch = Stopwatch()..start();
+    final route = await routing?.verifyForReplay(call, timeout) ?? config;
+    final remaining = timeout - watch.elapsed;
+    if (remaining <= Duration.zero) throw TimeoutException('核验连接超时。');
+    final expected = identical(route, config) ? binding : route.memoryBinding;
+    final response = await _open(
+      client, route, path, 'GET', remaining, call: call, followRedirects: false,
+      onConnection: (current) => _checkReplayConnection(expected, current),
+    ).timeout(remaining);
+    return (response: response, route: route);
   }
 
   static Future<void> _waitToRetry(
@@ -1671,17 +1840,22 @@ class OxHarnessTransport {
     String replayId,
     String? binding, {
     bool byRequest = false,
+    _TerminalReplayRouting? routing,
   }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
+      final route = routing?.lastActive ?? config;
+      await routing?.checkSavedRoute(route);
       final response = await _open(
         client,
-        config,
+        route,
         '/v1/sessions/$bridge/${byRequest ? 'turn-requests' : 'turns'}/$replayId',
         'DELETE',
         const Duration(seconds: 4),
         followRedirects: false,
-        onConnection: (current) => _checkReplayConnection(binding, current),
+        onConnection: (current) => _checkReplayConnection(
+          identical(route, config) ? binding : route.memoryBinding, current,
+        ),
       );
       await _readAll(response, const Duration(seconds: 4));
     } catch (_) {
@@ -2277,4 +2451,60 @@ class OxHarnessTransport {
 
 class _HarnessReplayDisconnected extends OxHarnessException {
   const _HarnessReplayDisconnected(super.message);
+}
+
+class _HarnessReplayRouteUnavailable extends _HarnessReplayDisconnected {
+  const _HarnessReplayRouteUnavailable(super.message);
+}
+
+/// 单轮续收中的连接选择。原连接仍拥有本机游标和原请求编号。
+class _TerminalReplayRouting {
+  _TerminalReplayRouting(this.source, {
+    required this.verifyOwner,
+    required this.checkSaved,
+    required this.verifyPrimary,
+    required this.verifyBackup,
+  });
+
+  final OxHarnessConnectionConfig source;
+  final void Function() verifyOwner;
+  final Future<void> Function() checkSaved;
+  final Future<void> Function(OxHarnessCall)? verifyPrimary;
+  final Future<OxHarnessConnectionConfig> Function(OxHarnessCall) verifyBackup;
+  bool _tryBackup = false;
+  OxHarnessConnectionConfig? active, lastActive;
+
+  void pause() => active = null;
+
+  void connected(OxHarnessConnectionConfig route) {
+    active = lastActive = route;
+    _tryBackup = !identical(route, source);
+  }
+
+  void retryOtherRoute() => _tryBackup = !_tryBackup;
+
+  Future<void> checkSavedRoute(OxHarnessConnectionConfig route) async {
+    if (!identical(route, source)) await checkSaved();
+  }
+
+  Future<OxHarnessConnectionConfig> verifyForReplay(OxHarnessCall call, Duration timeout) async {
+    verifyOwner();
+    final check = OxHarnessCall();
+    final hook = call.attachCancelHook(check.cancel);
+    try {
+      Future<OxHarnessConnectionConfig> verify() async {
+        if (_tryBackup) return verifyBackup(check);
+        await verifyPrimary?.call(check);
+        return source;
+      }
+      final route = await verify().timeout(timeout, onTimeout: () {
+        check.cancel();
+        throw TimeoutException('核验续收连接超时。');
+      });
+      verifyOwner();
+      return route;
+    } finally {
+      call.detachCancelHook(hook);
+    }
+  }
 }

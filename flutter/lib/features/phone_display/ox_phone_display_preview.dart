@@ -7,6 +7,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
     required this.frame,
     required this.problem,
     required this.reserveShortcuts,
+    this.fillAvailable = false,
     this.onTap,
     this.onLongPress,
     this.onSwipe,
@@ -17,6 +18,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
   final ValueListenable<ui.Image?> frame;
   final String? problem;
   final bool reserveShortcuts;
+  final bool fillAvailable;
   final ValueChanged<Offset>? onTap;
   final ValueChanged<Offset>? onLongPress;
   final void Function(Offset from, Offset to)? onSwipe;
@@ -155,7 +157,9 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
         .clamp(200.0, 640.0);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = math.min(constraints.maxWidth, maxHeight * ratio);
+        final height = widget.fillAvailable ? constraints.maxHeight : maxHeight;
+        final width = math.min(constraints.maxWidth, height * ratio);
+        if (width <= 0) return const SizedBox.shrink();
         final size = Size(width, width / ratio);
         final preview = Center(
           child: SizedBox.fromSize(

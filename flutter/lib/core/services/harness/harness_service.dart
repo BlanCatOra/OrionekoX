@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+
 import 'harness_attachment.dart';
+import 'harness_connection_code.dart';
 import 'harness_continuations.dart';
 import 'harness_sessions.dart';
 import 'harness_native_sessions.dart';
@@ -17,21 +20,26 @@ class OxHarnessService {
   OxHarnessService({
     OxHarnessConversationStore? store,
     OxHarnessTransport? transport,
+    OxVaultClient? routeVault,
     this.stagingDirectory,
   })  : _store = store ?? OxHarnessMemoryConversationStore(),
-        _transport = transport ?? OxHarnessTransport();
+        _transport = transport ?? OxHarnessTransport() {
+    _sessions = OxHarnessSessions(_store, routeVault: routeVault);
+  }
 
   /// 用应用私有目录建立服务，会话记录落在 `<root>/oxharness/`。
   factory OxHarnessService.withRoot(
     Directory root, {
     Directory? staging,
     OxHarnessTransport? transport,
+    OxVaultClient? routeVault,
   }) {
     final harnessRoot =
         Directory('${root.path}${Platform.pathSeparator}oxharness');
     return OxHarnessService(
       store: OxHarnessFileConversationStore(harnessRoot),
       transport: transport,
+      routeVault: routeVault,
       stagingDirectory: staging ??
           Directory(
             '${root.path}${Platform.pathSeparator}ox-harness-upload-staging',
@@ -326,7 +334,7 @@ class OxHarnessService {
   /// 附件暂存目录；为空时附件上传会明确失败，不会静默跳过。
   final Directory? stagingDirectory;
 
-  late final OxHarnessSessions _sessions = OxHarnessSessions(_store);
+  late final OxHarnessSessions _sessions;
 
   /// 会话游标门面。
   OxHarnessSessions get sessions => _sessions;
@@ -595,6 +603,75 @@ class OxHarnessService {
     }
     await _transport.verifyTerminalHost(candidate, record.requireReconnectionHost(candidate), call: call);
   }
+
+  Future<String?> terminalReplayRouteEndpoint(
+    OxHarnessConnectionConfig source, {required String owner, required String agentId}
+  ) async {
+    final record = await _sessions.read(owner, source);
+    if (source.usesManagedHost || !record.hasTerminalSettings(source, agentId)) {
+      throw const OxHarnessException('原电脑会话绑定已改变。请核对主连接后重新设置备用连接。');
+    }
+    return record.terminalReplayRoute?.endpoint;
+  }
+
+  Future<({String id, String name, String token})> pairTerminalReplayRoute(
+    OxHarnessConnectionConfig source, {
+    required String owner,
+    required String agentId,
+    required String cwd,
+    required String model,
+    required String endpoint,
+    required String code,
+    required String name,
+    required bool Function() stillCurrent,
+    required OxHarnessCall call,
+  }) async {
+    final address = oxHarnessPairedRouteEndpoint(endpoint);
+    if (address == null) {
+      throw const OxHarnessException('请输入备用连接的局域网 IP 或 HTTPS 地址。');
+    }
+    if (address == oxHarnessPairedRouteEndpoint(source.endpoint)) {
+      throw const OxHarnessException('此地址已经用作主连接。请输入电脑上的另一条共享地址。');
+    }
+    if (source.usesManagedHost || !stillCurrent()) {
+      throw const OxHarnessException('原电脑会话已改变。请重新打开连接设置。');
+    }
+    try {
+      await rememberTerminalHost(source, owner: owner, agentId: agentId, call: call);
+      call.throwIfCancelled();
+      if (!stillCurrent()) throw const OxHarnessException('原电脑会话已改变。请重新打开连接设置。');
+      final receipt = await redeemPairing(address, code: code, name: name, call: call);
+      final candidate = source.copyWith(
+        endpoint: address, token: receipt.token, authType: 'bearer', headerName: '',
+        keyPool: const [], customHeaders: const {},
+      );
+      await _sessions.saveTerminalReplayRoute(owner, source,
+        agentId: agentId, endpoint: address, token: receipt.token, cwd: cwd, model: model,
+        current: () => !call.isCancelled && stillCurrent(),
+        verify: (record) => _transport.verifyTerminalReplayRoute(
+          candidate, record, cwd: cwd, model: model, call: call,
+        ),
+      );
+      return receipt;
+    } on FileSystemException {
+      throw const OxHarnessException('无法保存备用连接。请检查本机存储后重试。');
+    } on TlsException {
+      throw const OxHarnessException('无法核验备用连接的 HTTPS 证书。请核对共享地址。');
+    } on IOException {
+      throw const OxHarnessException('无法核验电脑连接。请检查共享地址和网络后重试。');
+    } on TimeoutException {
+      throw const OxHarnessException('核验备用连接超时。请检查网络后重试。');
+    } on FormatException {
+      throw const OxHarnessException('备用连接返回的核验信息无效。请核对电脑的共享地址。');
+    }
+  }
+
+  Future<void> removeTerminalReplayRoute(
+    OxHarnessConnectionConfig source, {
+    required String owner,
+    required String agentId,
+    required bool Function() stillCurrent,
+  }) => _sessions.removeTerminalReplayRoute(owner, source, agentId: agentId, current: stillCurrent);
 
   Future<void> reconnectTerminalSession(
     OxHarnessConnectionConfig config, {

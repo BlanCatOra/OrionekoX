@@ -4,6 +4,8 @@ typedef OxMemoryChatTitles = Map<String, String> Function(String agentId);
 
 const memoryRecallPausedLabel = '已暂停召回';
 const memorySourceDeletedLabel = '来源已删除';
+const memorySourceReviewLabel = '来源待核对';
+const memorySourceReviewFilter = 'source-review';
 
 String memorySourceLabel(String source, Map<String, String> titles) {
   final title = titles[source]?.trim();

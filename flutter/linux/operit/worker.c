@@ -14,10 +14,11 @@
 
 int enter_sandbox(void);
 
-enum { INVALID = 2, MODULE = 3, REJECTED = 4, TIMEOUT = 5, OUTPUT_LIMIT = 6, ISOLATION = 7, CONFIGURATION = 8 };
+enum { INVALID = 2, MODULE = 3, REJECTED = 4, TIMEOUT = 5, OUTPUT_LIMIT = 6, ISOLATION = 7, CONFIGURATION = 8, SETTINGS_LIMIT = 9 };
 enum {
     MAX_INPUT_FRAME = 768 << 10, MAX_OUTPUT = 24 << 10, MAX_TIMERS = 256,
     MAX_HOOK_FRAME = 6 << 20, MAX_HOOK_OUTPUT = 4 << 20, MAX_MENU_OUTPUT = 96 << 10,
+    MAX_SETTINGS_OUTPUT = 96 << 10,
     MAX_TS_SOURCE = 96 << 10, MAX_TS_FILENAME = 1024, MAX_TS_OUTPUT = 1 << 20,
     MAX_TS_COMPILER = 4 << 20, MAX_TS_ADAPTER = 64 << 10
 };
@@ -110,7 +111,7 @@ static JSValue sleep_seconds(JSContext *ctx, JSValueConst self, int argc, JSValu
 }
 
 static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue task,
-                        size_t output_limit) {
+                        size_t output_limit, int writable_tool) {
     while (JS_PromiseState(ctx, task) == JS_PROMISE_PENDING) {
         if (interrupted(rt, clock)) return TIMEOUT;
         if (JS_IsJobPending(rt)) {
@@ -148,11 +149,26 @@ static int await_result(JSContext *ctx, JSRuntime *rt, Clock *clock, JSValue tas
         case 'm': return MODULE;
         case 'e': return REJECTED;
         case 'u': return CONFIGURATION;
-        case 'v': break;
+        case 'v': case 'w': break;
         default: return INVALID;
     }
-    if (size - 1 > output_limit) return OUTPUT_LIMIT;
-    if (send_bytes("V", 1) || send_bytes(output + 1, size - 1) ||
+    const char *value_json = output + 1;
+    size_t value_size = size - 1;
+    size_t settings_size = 0;
+    if (output[0] == 'w') {
+        if (!writable_tool) return INVALID;
+        const char *separator = memchr(value_json, '\n', value_size);
+        if (!separator || separator == value_json) return INVALID;
+        settings_size = (size_t)(separator - value_json);
+        if (settings_size > MAX_SETTINGS_OUTPUT) return SETTINGS_LIMIT;
+        value_json = separator + 1;
+        value_size -= settings_size + 1;
+    }
+    if (value_size > output_limit) return OUTPUT_LIMIT;
+    // Bind settings to the successful result while preserving the tool output limit.
+    if (settings_size && (send_bytes("W", 1) || send_bytes(output + 1, settings_size) ||
+                          send_bytes("\n", 1))) return INVALID;
+    if (send_bytes("V", 1) || send_bytes(value_json, value_size) ||
         send_bytes("\n", 1)) return INVALID;
     return 0;
 }
@@ -328,7 +344,8 @@ int main(int argc, char **argv) {
                               !strcmp(argv[1], "--create-input-menu") ||
                               !strcmp(argv[1], "--toggle-input-menu"));
     int is_hook = is_prompt || is_menu;
-    if (argc != 1 && !is_hook) return INVALID;
+    int writable_tool = argc == 2 && !strcmp(argv[1], "--tool-with-settings");
+    if (argc != 1 && !is_hook && !writable_tool) return INVALID;
     if (enter_sandbox()) return ISOLATION;
     size_t n;
     // The hook event is sent with its script, entry path and configuration.
@@ -346,7 +363,7 @@ int main(int argc, char **argv) {
     JSValue args[] = {JS_ParseJSON(ctx, input, n, "<request>"),
                       is_hook ? JS_UNDEFINED : JS_NewCFunction(ctx, sleep_seconds, "sleep", 1),
                       JS_NewCFunction(ctx, read_module, "readModule", 1),
-                      JS_NewString(ctx, is_hook ? argv[1] : "tool")};
+                      JS_NewString(ctx, argc == 2 ? argv[1] : "tool")};
     free(input);
     if (JS_IsException(args[0]) || JS_IsException(args[1]) ||
         JS_IsException(args[2]) || JS_IsException(args[3])) return INVALID;
@@ -356,5 +373,5 @@ int main(int argc, char **argv) {
     if (interrupted(rt, &clock)) return TIMEOUT;
     if (JS_IsException(task)) return INVALID;
     size_t output_limit = is_prompt ? MAX_HOOK_OUTPUT : (is_menu ? MAX_MENU_OUTPUT : MAX_OUTPUT);
-    return await_result(ctx, rt, &clock, task, output_limit);
+    return await_result(ctx, rt, &clock, task, output_limit, writable_tool);
 }

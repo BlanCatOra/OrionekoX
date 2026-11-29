@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
+import 'package:orionekox/features/settings/harness_pairing_sheet.dart';
 
 Future<bool?> showTerminalReconnect(
   BuildContext context,
@@ -43,6 +45,8 @@ class _TerminalReconnectSheet extends StatefulWidget {
 class _TerminalReconnectState extends State<_TerminalReconnectSheet> {
   OxHarnessCall? _call;
   String _notice = '';
+  OxTerminalReconnectTarget? _backupSource;
+  Future<String?>? _backupEndpoint;
 
   bool get _pendingCurrent {
     final pending = widget.pending;
@@ -142,6 +146,58 @@ class _TerminalReconnectState extends State<_TerminalReconnectSheet> {
     }, failure: '无法保存这条回复的等待状态，请重试。');
   }
 
+  Future<String?> _savedBackup(OxTerminalReconnectTarget target) {
+    if (_backupSource != target) {
+      _backupSource = target;
+      _backupEndpoint = null;
+    }
+    return _backupEndpoint ??= widget.chat.terminalReplayRouteEndpoint(target);
+  }
+
+  Future<void> _pairBackup(OxTerminalReconnectTarget target) => _perform((call) async {
+    final invite = await OxSheet.show<OxHarnessPairingInvite>(context,
+      title: '备用连接地址',
+      child: _BackupEndpointField(primary: target.endpoint),
+    );
+    if (invite == null || !mounted || call.isCancelled || !_pendingCurrent) return;
+    final receipt = await OxSheet.show<OxHostPairingReceipt>(context,
+      title: '配对备用连接',
+      child: HarnessPairingSheet(
+        endpoint: invite.endpoint,
+        initialCode: invite.code,
+        submitLabel: '配对并保存',
+        redeem: (code, name, pairingCall) async {
+          call.throwIfCancelled();
+          if (!_pendingCurrent) throw const OxHarnessException('这条回复的等待状态已改变。');
+          final hook = call.attachCancelHook(pairingCall.cancel);
+          try {
+            return await widget.chat.pairTerminalReplayRoute(target,
+              endpoint: invite.endpoint, code: code, name: name, call: pairingCall,
+            );
+          } finally {
+            call.detachCancelHook(hook);
+          }
+        },
+      ),
+    );
+    if (receipt != null && mounted && !call.isCancelled) {
+      setState(() {
+        _backupEndpoint = null;
+        _notice = '已保存备用连接。主连接中断时可继续接收同一条回复。';
+      });
+    }
+  }, failure: '无法保存备用连接。请核对电脑的共享地址后重试。');
+
+  Future<void> _removeBackup(OxTerminalReconnectTarget target) => _perform((call) async {
+    await widget.chat.removeTerminalReplayRoute(target, call: call);
+    if (mounted && !call.isCancelled) {
+      setState(() {
+        _backupEndpoint = null;
+        _notice = '已移除本机保存的备用连接。';
+      });
+    }
+  }, failure: '无法移除备用连接，请重试。');
+
   @override
   Widget build(BuildContext context) {
     final t = OxThemeScope.of(context);
@@ -197,6 +253,38 @@ class _TerminalReconnectState extends State<_TerminalReconnectSheet> {
                   tone: OxButtonTone.secondary,
                   onPressed: busy ? null : () => _confirm(target, openSettings: true),
                 ),
+              if (!target.connectionChanged) ...[
+                SizedBox(height: t.spacing.md),
+                FutureBuilder<String?>(
+                  key: ValueKey(target),
+                  future: _savedBackup(target),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Text('无法读取备用连接设置。请先核验主连接。', style: t.typography.body);
+                    }
+                    final endpoint = snapshot.data;
+                    final loading = snapshot.connectionState != ConnectionState.done;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (endpoint != null)
+                          SelectableText('备用地址 $endpoint', style: t.typography.mono),
+                        OxButton(
+                          label: endpoint == null ? '添加备用连接' : '重新配对备用连接',
+                          tone: OxButtonTone.secondary,
+                          onPressed: loading || busy ? null : () => _pairBackup(target),
+                        ),
+                        if (endpoint != null)
+                          OxButton(
+                            label: '移除备用连接',
+                            tone: OxButtonTone.ghost,
+                            onPressed: loading || busy ? null : () => _removeBackup(target),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ] else
               Text('请为此 Agent 配置原电脑上的 CLI。', style: t.typography.body),
             if (agent != null && target?.connectionChanged != false)
@@ -225,6 +313,73 @@ class _TerminalReconnectState extends State<_TerminalReconnectSheet> {
           ],
         );
       },
+    );
+  }
+}
+
+class _BackupEndpointField extends StatefulWidget {
+  const _BackupEndpointField({required this.primary});
+
+  final String primary;
+
+  @override
+  State<_BackupEndpointField> createState() => _BackupEndpointFieldState();
+}
+
+class _BackupEndpointFieldState extends State<_BackupEndpointField> {
+  final _address = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _address.dispose();
+    super.dispose();
+  }
+
+  void _continue() {
+    final input = _address.text.trim();
+    final OxHarnessPairingInvite? invite;
+    try {
+      if (input.startsWith(oxHarnessPairingInvitePrefix)) {
+        invite = parseOxHarnessPairingInvite(input);
+      } else {
+        final endpoint = oxHarnessPairedRouteEndpoint(input);
+        invite = endpoint == null ? null : (endpoint: endpoint, code: '');
+      }
+    } on FormatException {
+      setState(() => _error = '配对邀请无效。请从电脑重新复制。');
+      return;
+    }
+    final endpoint = invite == null ? null : oxHarnessPairedRouteEndpoint(invite.endpoint);
+    if (endpoint == null || endpoint == oxHarnessPairedRouteEndpoint(widget.primary)) {
+      setState(() => _error = '请填写电脑的另一条局域网 IP 或 HTTPS 地址。');
+      return;
+    }
+    Navigator.of(context).pop((endpoint: endpoint, code: invite!.code));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = OxThemeScope.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('在电脑上为备用地址生成一次性配对码或配对邀请。', style: t.typography.body),
+        SizedBox(height: t.spacing.md),
+        OxTextField(
+          label: '备用地址或配对邀请',
+          controller: _address,
+          maxLength: 4096,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+        ),
+        if (_error case final error?)
+          Semantics(liveRegion: true, child: Text(error, style: t.typography.body)),
+        SizedBox(height: t.spacing.md),
+        OxButton(label: '继续配对', onPressed: _continue),
+      ],
     );
   }
 }

@@ -1999,30 +1999,28 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
           ),
         );
       },
-      child: RepaintBoundary(
-        child: Semantics(
-          scopesRoute: true,
-          namesRoute: true,
-          explicitChildNodes: true,
-          label: '主导航',
-          onDismiss: _closeDrawer,
-          child: OxV4DrawerPanel(
-            activeDestination: _activeDestination,
-            chatRuntime: _chatRuntime,
-            terminalController: _terminalController,
-            providers: widget.providers,
-            onSelectAgent: _selectAgent,
-            onManageAgents: () {
-              _closeDrawer(restoreFocus: false);
-              widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
-            },
-            onSelectDestination: _selectDestination,
-            onSelectChatSession: _selectChatSession,
-            onCreateNewChat: _createNewChat,
-            onSelectTerminalSession: _selectTerminalSession,
-            onCreateNewTerminal: _createNewTerminal,
-            onClose: _closeDrawer,
-          ),
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: '主导航',
+        onDismiss: _closeDrawer,
+        child: OxV4DrawerPanel(
+          activeDestination: _activeDestination,
+          chatRuntime: _chatRuntime,
+          terminalController: _terminalController,
+          providers: widget.providers,
+          onSelectAgent: _selectAgent,
+          onManageAgents: () {
+            _closeDrawer(restoreFocus: false);
+            widget.router.pushSubRoute(OxSubRouteId.agentWorkspace);
+          },
+          onSelectDestination: _selectDestination,
+          onSelectChatSession: _selectChatSession,
+          onCreateNewChat: _createNewChat,
+          onSelectTerminalSession: _selectTerminalSession,
+          onCreateNewTerminal: _createNewTerminal,
+          onClose: _closeDrawer,
         ),
       ),
     );

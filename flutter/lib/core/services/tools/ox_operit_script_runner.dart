@@ -73,6 +73,9 @@ class OxOperitScriptRunner {
       throw const FormatException('此工具的配置超过 96 KB');
     }
     void validate() {
+      if (linuxRun?.cancelled == true) {
+        throw const FormatException('Operit 工具运行已取消');
+      }
       checkCurrent?.call();
       if (store.currentInstallation(current).environmentRevision !=
           current.environmentRevision) {
@@ -89,12 +92,16 @@ class OxOperitScriptRunner {
           );
     if (linuxRun != null) {
       validate();
+      Map<String, dynamic>? writes;
       final raw = await linuxRun.run(
         source: subpackage?.source ?? utf8.decode(bytes),
         tool: parts.last,
         arguments: arguments,
         environment: environment,
         checkCurrent: validate,
+        onEnvironmentWrites: manualLinuxTrial || fields.isEmpty
+            ? null
+            : (changes) => writes = changes,
         entry: subpackage?.entry,
         readModule: subpackage == null
             ? null
@@ -103,12 +110,18 @@ class OxOperitScriptRunner {
       );
       validate();
       // Keep bulky or deeply nested results compact when displaying them in Flutter.
-      if (!raw.startsWith('"') &&
-          (raw.length > 4096 ||
-              _jsonContainers.allMatches(raw).take(33).length == 33)) {
-        return raw;
+      final output =
+          !raw.startsWith('"') &&
+              (raw.length > 4096 ||
+                  _jsonContainers.allMatches(raw).take(33).length == 33)
+          ? raw
+          : _display(jsonDecode(raw));
+      if (writes case final changes?) {
+        await _saveEnvironmentWrites(current, changes, {
+          for (final key in environment.keys) key: fields[key]!,
+        }, validate);
       }
-      return _display(jsonDecode(raw));
+      return output;
     }
     try {
       validate();
@@ -126,19 +139,12 @@ class OxOperitScriptRunner {
       final raw = reply is Map ? reply['output'] : reply;
       if (raw is! String) throw const FormatException('工具没有返回结果');
       final value = jsonDecode(raw);
-      if (reply is Map && reply['writes'] is String) {
-        final writes = jsonDecode(reply['writes'] as String);
-        if (writes is! Map<String, dynamic> ||
-            writes.entries.any(
-              (entry) =>
-                  !fields.containsKey(entry.key) || entry.value is! String,
-            )) {
-          throw const FormatException('工具请求写入未声明的配置');
-        }
-        await store.saveEnvironment(
+      if (reply case {'writes': final String writes}) {
+        await _saveEnvironmentWrites(
           current,
-          {for (final e in writes.entries) fields[e.key]!.slot: e.value as String},
-          checkBeforeSave: validate,
+          jsonDecode(writes),
+          fields,
+          validate,
         );
       }
       return _display(value);
@@ -147,6 +153,23 @@ class OxOperitScriptRunner {
     } on MissingPluginException {
       throw const FormatException('当前设备没有 Operit 执行环境');
     }
+  }
+
+  Future<void> _saveEnvironmentWrites(
+    OxInstalledOperitPackage installed,
+    Object? writes,
+    Map<String, OxOperitEnvironmentField> allowed,
+    void Function() validate,
+  ) async {
+    if (writes is! Map<String, dynamic> ||
+        writes.entries.any(
+          (entry) => !allowed.containsKey(entry.key) || entry.value is! String,
+        )) {
+      throw const FormatException('工具请求写入未声明的配置');
+    }
+    await store.saveEnvironment(installed, {
+      for (final e in writes.entries) allowed[e.key]!.slot: e.value as String,
+    }, checkBeforeSave: validate);
   }
 
   static String _display(Object? value) => value is String

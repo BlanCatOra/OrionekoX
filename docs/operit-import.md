@@ -95,6 +95,8 @@ Android 上，已保存的独立脚本与 ToolPkg 子包工具支持「试运行
 
 Android 工具声明了 `env` 时，打开已保存的工具包，进入「工具包配置」。必填项需要先保存值，选填项可使用包声明的默认值。配置随包的当前安装加密保存，替换版本或卸载后可重新填写。模型收到工具名称、说明和参数。工具执行时可通过 `getEnv(key)` 读取自身声明的配置，通过 `Tools.SoftwareSettings.writeEnvironmentVariable(key, value)` 更新，传入空值可清除该项。
 
+在 Linux 对话中，获准调用的工具也可写回自身声明、已保存且开启「允许聊天工具读取」的字段。应用在工具运行成功并检查当前授权和配置版本后保存改动，后续对话预处理读取新值。
+
 例如，Operit 的「楼层限制器」子包提供 `get_floor_limit` 和 `set_floor_limit`。可以先在配置中填写保留楼层数，通过「试运行」读取，再在对话中批准工具修改和核对该数字。Ox 聊天的上下文预算由「上下文压缩」管理。[上游楼层限制器示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/context_limiter_c)
 
 ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块。TypeScript 在导入时转成 ES2020 CommonJS。已构建的包可直接沿用清单中声明的 JavaScript 入口。同一轮运行中，同一模块只初始化一次。

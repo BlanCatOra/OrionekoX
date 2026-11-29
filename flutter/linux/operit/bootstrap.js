@@ -1,7 +1,8 @@
 // One invocation in a fresh QuickJS context. Sources and JSON inputs are values.
 (async function run(request, sleep, readModule, operation) {
   const {source, tool, args, entry} = request;
-  const isTool = operation === 'tool';
+  const writableTool = operation === '--tool-with-settings';
+  const isTool = operation === 'tool' || writableTool;
   if (typeof source !== 'string' || (isTool
     ? !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(tool)
     : typeof entry !== 'string' || !entry)) {
@@ -182,20 +183,19 @@
     }
   }
 
-  function inputMenuHost() {
+  function settingsHost(readOnlyMessage) {
     const writes = Object.create(null);
     const readEnv = globalThis.getEnv;
-    const isArray = Array.isArray;
     let accepting = false, failure, attempts = 0;
     globalThis.getEnv = key => typeof key === 'string' && owns(writes, key)
       ? writes[key] : readEnv(key);
-    globalThis.Tools = Object.freeze({SoftwareSettings: Object.freeze({
+    return {
       async writeEnvironmentVariable(key, value) {
-        if (!accepting) throw new Error('Menu settings are read-only');
+        if (!accepting) throw new Error(readOnlyMessage);
         const requested = value ?? '';
         if (++attempts > 128 || typeof key !== 'string' ||
             typeof requested !== 'string' || requested.length > 8192) {
-          failure = new Error('Invalid menu setting');
+          failure = new Error('Invalid settings write');
           throw failure;
         }
         if (!owns(values, key)) {
@@ -206,7 +206,21 @@
         writes[key] = stored;
         return {key, requestedValue: requested, value: stored || null,
                 exists: !!stored, cleared: !stored};
+      },
+      open() { accepting = true; },
+      close() { accepting = false; },
+      result() {
+        if (failure) throw failure;
+        return stringify(writes);
       }
+    };
+  }
+
+  function inputMenuHost() {
+    const settings = settingsHost('Menu settings are read-only');
+    const isArray = Array.isArray;
+    globalThis.Tools = Object.freeze({SoftwareSettings: Object.freeze({
+      writeEnvironmentVariable: settings.writeEnvironmentVariable
     })});
 
     function items(json) {
@@ -240,11 +254,10 @@
           }
         }
         if (!offered) throw new Error('Menu item is unavailable');
-        accepting = true;
+        settings.open();
         try { await handler(event); }
-        finally { accepting = false; }
-        if (failure) throw failure;
-        return '{"writes":' + stringify(writes) + '}';
+        finally { settings.close(); }
+        return '{"writes":' + settings.result() + '}';
       }
     };
   }
@@ -260,25 +273,27 @@
     }
   };
   globalThis.fail = value => { throw new Error(String(value)); };
+  const settings = writableTool ? settingsHost('Tool settings are read-only') : null;
+  function track(task) {
+    pending.add(task);
+    task.then(() => pending.delete(task), () => pending.delete(task));
+    return task;
+  }
   globalThis.Tools = {System: {sleep(seconds) {
     if (!Number.isFinite(seconds) || seconds < 0 || pending.size >= 256) {
       return Promise.reject(new Error('Invalid delay'));
     }
-    const timer = sleep(seconds);
-    pending.add(timer);
-    timer.then(() => pending.delete(timer), () => pending.delete(timer));
-    return timer;
-  }}, SoftwareSettings: {writeEnvironmentVariable() {
-    const attempt = Promise.reject(new ConfigurationError());
-    pending.add(attempt);
-    attempt.then(() => pending.delete(attempt), () => pending.delete(attempt));
-    return attempt;
+    return track(sleep(seconds));
+  }}, SoftwareSettings: {writeEnvironmentVariable(key, value) {
+    return track(settings ? settings.writeEnvironmentVariable(key, value)
+      : Promise.reject(new ConfigurationError()));
   }}};
   try {
     const module = load(entry || '', source, tool);
     const fn = module.exports && owns(module.exports, tool) ? module.exports[tool] : module.handler;
     const handler = typeof fn === 'function' ? fn : owns(globalThis, tool) && globalThis[tool];
     if (typeof handler !== 'function') throw new Error('Missing export');
+    settings?.open();
     let value = handler(args);
     if (value && typeof value.then === 'function') {
       try { value = await Promise.race([value, finished]); }
@@ -290,7 +305,10 @@
     } else if (value === undefined) {
       while (!completed && pending.size) await Promise.race([finished, ...pending]);
     }
-    return 'v' + (stringify(completed ? output : value) ?? 'null');
+    settings?.close();
+    const json = stringify(completed ? output : value) ?? 'null';
+    const changes = settings?.result() ?? '{}';
+    return changes === '{}' ? 'v' + json : 'w' + changes + '\n' + json;
   } catch (error) {
     if (error instanceof ModuleError) return 'm';
     if (error instanceof ConfigurationError) return 'u';
