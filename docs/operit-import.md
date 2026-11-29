@@ -103,11 +103,13 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 ### 对话预处理
 
-在 Android 或附带 Operit 运行程序的 Linux 版本上，打开已安装的 ToolPkg，选择「对话预处理」和目标 Agent，开启所需的回调。回调在 API 请求发出前处理系统提示词或当轮对话。聊天页保留完整记录。下一次发送使用当前开关。每个 Agent 分别配置，替换工具包后需要重新选择。
+在 Android 或附带 Operit 运行程序的 Linux 版本上，打开已安装的 ToolPkg，选择「对话预处理」和目标 Agent，开启所需的回调。回调在 API 请求发出前处理系统提示词或当轮对话。普通 CLI 对话也支持系统提示词组合。聊天页保留完整记录。下一次发送使用当前开关。每个 Agent 分别配置，替换工具包后需要重新选择。
 
 「输入处理」识别 `registerPromptInputHook`，在历史准备前依次执行 `before_process` 和 `after_process`。回调可返回新的正文，或返回包含 `processedInput` 和 `metadata` 等字段的对象。后续输入回调可读取更新后的上下文。Ox 将最终正文与原附件一起交给后续排版，同一轮的工具结果沿用这份输入。授权后可试跑输入处理，并在消息详情查看已发送请求的回执。
 
 「系统提示词组合」识别归档入口注册的 `registerSystemPromptComposeHook`。它依次收到 `before_compose_system_prompt`、`compose_system_prompt_sections` 和 `after_compose_system_prompt`。首个阶段可返回基础提示词，后两个阶段可读到已组合的正文。返回字符串或 `systemPrompt` 字段可更新系统提示词，`metadata` 可传给同一次组合中的后续回调。组合使用包内模块与当前授权的配置。
+
+使用 CLI 的 Agent 将组合后的正文随宿主系统上下文交给所选 CLI。完成后，在消息详情展开「本轮提示词配置」，可核对工具包、版本、回调及正文变更。关闭开关、撤回授权或替换包后，下一轮按当时的设置重新组合。回调超时或执行失败时，可在处理工具包后重新发送本轮输入。CLI 自己管理历史、工具、发送与压缩。计划模式需要控制工具声明，适用于 API 对话。从电脑接入的原有会话沿用接入时的 CLI 设置。
 
 「历史处理」识别 `registerPromptHistoryHook`。每次对话发起 API 请求时，`before_prepare_history` 先收到当前会话的 `chatHistory`。首个请求的本轮输入通过 `processedInput` 提供，并由宿主纳入排版。返回数组可替换 `chatHistory`。系统提示词组合完成后，`after_prepare_history` 收到可供发送的 `preparedHistory`，此时返回数组可替换 `preparedHistory`。对象返回可按字段提交历史和 `metadata`，同一阶段的回调按包 ID、回调 ID 依次处理。此处的历史处理覆盖正式请求和试跑。[Operit 提示词钩子](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/05_hooks/prompt_pipeline.md)
 
@@ -141,11 +143,11 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 在 Linux 上，先在「工具包配置」保存所需值，并勾选「允许聊天工具读取」。菜单加载时读取这些配置，点击仍可用的菜单项时可更新相应字段。例如，先为「楼层限制器」保存保留楼层数和开关状态，即可在聊天插件菜单中调整它们。
 
-### 在 API 对话使用思考引导
+### 在对话中使用思考引导
 
 导入 Operit 的「思考引导」工具包（`com.operit.thinking_guidance` 1.0.0）。在「对话预处理」为目标 Agent 开启「系统提示词组合」中的 `thinking_guidance_prompt`。在该 Agent 的聊天中，打开「更多操作 → 聊天插件 → 思考引导」，点菜单项开启。
 
-开启后，原版脚本按应用语言向 API 请求的系统提示词加入引导。开关按 Agent、会话和安装保存。关闭开关后，下一次请求使用原有提示词。撤回授权后，重新授权需要再次开启开关。 [Operit 思考引导示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/thinking_guidance)
+开启后，原版脚本按应用语言向 API 请求的系统提示词或普通 CLI 对话的宿主系统上下文加入引导。开关按 Agent、会话和安装保存。关闭开关后，下一次请求使用原有提示词。撤回授权后，重新授权需要再次开启开关。 [Operit 思考引导示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/thinking_guidance)
 
 ### 在 API 对话使用计划提示
 

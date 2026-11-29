@@ -90,6 +90,11 @@ String oxNativeSessionNotice(Object? code, OxHarnessConnectionConfig config) {
     'native_already_bound' => '这条 CLI 会话已经关联其他 Host 会话。',
     'native_store_unavailable' => '主机暂时无法保存会话，请重试。',
     'native_busy' => ubuntu ? 'Ubuntu 中的 CLI 正在处理会话，请稍后重试。' : '电脑正在处理会话，请稍后重试。',
+    'native_terminal_active' => 'Claude Code 仍打开着这条会话。请在终端退出会话后重试。',
+    'native_state_unavailable' => '暂时无法核对 Claude Code 的会话占用状态，请在终端核对后重试。',
+    'native_terminal_command' => '请在 Claude Code 终端执行这条命令。',
+    'native_result_unverified' => 'Claude Code 未能确认本轮结果已保存到原会话，请在终端核对。',
+    'native_read_only' => '当前 CLI 可阅读或导入聊天副本。',
     'sdk_required' || 'native_sdk_required' =>
       ubuntu
           ? '请在 Ubuntu 桥接使用的 Python 环境安装或更新 claude-agent-sdk。'
@@ -104,4 +109,23 @@ String oxNativeSessionNotice(Object? code, OxHarnessConnectionConfig config) {
     'unverified_scope' => '当前 CLI 无法按工作目录提供会话。',
     _ => '无法读取 CLI 会话，请重试。',
   };
+}
+
+String? _claudeSessionNotice(String raw, OxHarnessConnectionConfig config) {
+  if (config.harness != 'claude') return null;
+  try {
+    final data = jsonDecode(raw);
+    final code = data is Map ? data['code'] : null;
+    return switch (code) {
+      'native_terminal_active' ||
+      'native_state_unavailable' ||
+      'native_terminal_command' ||
+      'native_result_unverified' ||
+      'native_selection_changed' ||
+      'native_read_only' => oxNativeSessionNotice(code, config),
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
 }

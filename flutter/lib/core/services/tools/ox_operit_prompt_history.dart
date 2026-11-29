@@ -181,6 +181,7 @@ class OxOperitPromptHistory {
   OxOperitPromptHistory apply(
     Object? value, {
     bool allowEmptySystemPrompt = false,
+    bool allowEmptyMessages = false,
     bool beforePreparation = false,
   }) {
     if (value == null) return this;
@@ -239,7 +240,7 @@ class OxOperitPromptHistory {
     if (!beforePreparation && replacement != null) {
       _replaceLastUser(next, replacement);
     }
-    if (!beforePreparation && next.isEmpty) {
+    if (!beforePreparation && !allowEmptyMessages && next.isEmpty) {
       throw const FormatException('对话预处理移除了全部消息');
     }
     _validateToolPairs(next);

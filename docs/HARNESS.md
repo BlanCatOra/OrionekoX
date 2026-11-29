@@ -5,7 +5,7 @@
 - **使用电脑上已安装的 CLI**。在项目目录启动 Ox Host，再从手机配对。两台设备可以使用同一局域网或已有的 Tailscale 网络。[启动主机](#远端主机) · [使用配对码](#使用一次性配对码)
 - **在 Linux 桌面使用本机 CLI**。首次配置选择「本机 Linux」，或在设置中打开目标 Agent 的 Harness 设置。[选择本机项目目录](#本机-linux)
 - **在手机上运行 CLI**。安装本机 Ubuntu，在容器终端安装并登录 CLI，再从 Agent 设置选择「本机 Ubuntu」。[设置 Ubuntu](#本机-ubuntu)
-- **打开电脑上已有的对话**。配对后，在「设备 → 远程会话 → 从电脑终端接入」选择 Agent 和原工作目录。Codex、AGY 和 OpenCode 可接续原会话。Pi、Claude Code 和 Grok Build 可将已保存的问答导入独立聊天。[浏览电脑对话](#接续在电脑终端直接创建的原生会话)
+- **打开电脑上已有的对话**。配对后，在「设备 → 远程会话 → 从电脑终端接入」选择 Agent 和原工作目录。Codex、AGY、Claude Code 和 OpenCode 可接续原会话。Pi、Claude Code 和 Grok Build 也可将已保存的问答导入独立聊天。[浏览电脑对话](#接续在电脑终端直接创建的原生会话)
 
 Android 上的 API Agent 也可在你授权后操作本机应用的独立副屏。[打开手机副屏与接管](phone-display.md)
 
@@ -110,7 +110,7 @@ App 退出后本机桥接会停止。重新打开 App 发消息或测试连接�
 
 在 Ubuntu 终端完成一轮后，打开使用「本机 Ubuntu」的 Agent 聊天。从「更多操作 → 浏览 Ubuntu OpenCode 会话」进入列表，再选中对话预览问答。使用其他 CLI 时，菜单显示对应名称。列表读取 Agent 所选的工作目录。留空时读取 `/root/workspace`。请将 Agent 的工作目录设为终端启动 CLI 时的目录。
 
-Codex、Antigravity 和 OpenCode 可点「接入并打开」，在同一条 CLI 会话中继续提问。使用 OpenCode 时，CLI 请求的工具审批会显示在聊天中。Pi、Claude Code 和 Grok Build 支持阅读及导入聊天副本，主机会先核对已安装 CLI 的能力和工作目录。
+Codex、Antigravity、Claude Code 和 OpenCode 可点「接入并打开」，在同一条 CLI 会话中继续提问。使用 OpenCode 时，CLI 请求的工具审批会显示在聊天中。Pi、Claude Code 和 Grok Build 也支持阅读及导入聊天副本。主机会先核对已安装 CLI 的能力和工作目录。
 
 如果又在 Ubuntu 终端完成了新的问答，回到接入后的聊天，从「更多操作 → 同步 Ubuntu 终端消息」读取。Ox 核对已有消息后追加新问答。若已有正文出现差异，可对照原文，也可另存终端对话副本。
 
@@ -498,7 +498,9 @@ Ox Host 0.61.26 增加 OpenCode。在 Agent 中选择 OpenCode 和原工作目�
 
 Ox Host 0.61.27 支持在同一入口点「浏览 Pi 会话」，查看这个工作目录最后写入磁盘的分支，搜索已保存的用户提问与助手正文。Host 读取 Pi 默认会话目录，沿用 `PI_CODING_AGENT_DIR`。在会话预览点「导入聊天副本」，选择接收的 Agent 和会话标题，确认后即可在 Ox 独立续聊。再次导入同一版本会打开该 Agent 已保存的副本。已有 Pi JSONL 文件也可以在聊天页用「导入对话」打开。要在两端继续同一条对话，可从 Host 终端用 `--harness pi --sync` 新建。[Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/session-format.md)
 
-Ox Host 0.61.28 支持在设备页「浏览 Claude Code 会话」。在运行 Host 的 Python 环境中按需安装 `claude-agent-sdk`（已验证 0.2.189），并使用运行终端时的 `CLAUDE_CONFIG_DIR`。Ox 读取当前目录的主对话，可搜索问答或点「导入聊天副本」选定目标 Agent。列表显示目录、会话身份及父链均可核对的文件，单个源文件上限 16 MiB。要在电脑和手机共同接续原生会话，可从 Host 终端用 `--harness claude --sync` 新建。[Claude Agent SDK 会话接口](https://platform.claude.com/cookbook/claude-agent-sdk-05-building-a-session-browser)
+Ox Host 0.61.46 支持接续 Claude Code 2.1.169 或更新版本在终端创建的会话，已实测 2.1.169 和 2.1.325。在运行 Host 的 Python 环境中安装 `claude-agent-sdk`（已验证 0.2.189），让 Host 与终端使用同一系统用户、`CLAUDE_CONFIG_DIR` 和项目目录。完成终端问答后退出该会话，在 Ox 预览并点「接入并打开」。Host 核对原始记录的工作目录、UUID 和消息父链，再由 Claude Code 在原文件中继续。CLI 仍打开这条会话时，请先退出终端会话，再回到 Ox 发送。回到电脑可在原项目目录用 `claude --resume <会话 UUID>` 接回，继续前请等 Ox 当前轮次结束。[Claude Code CLI 接续](https://code.claude.com/docs/en/cli-reference) · [Claude Code 会话状态](https://code.claude.com/docs/en/agent-view#list-sessions-as-json)
+
+Claude Code 使用 Host 上的模型、工具和权限设置。可用工具的调用和结果显示在聊天里。管理会话的终端命令可以回到 Claude Code 执行。列表与预览只显示可核对的主对话，单个源文件上限 16 MiB。在预览也可点「导入聊天副本」。较早版本仍可读取和导入副本，或者用 Host 终端的 `--harness claude --sync` 发起新的同步会话。[Claude Agent SDK 会话接口](https://platform.claude.com/cookbook/claude-agent-sdk-05-building-a-session-browser)
 
 Ox Host 0.61.29 支持在设备页「浏览 Grok Build 会话」。让 Host 使用电脑终端的 Grok 登录和会话目录，在 Ox 选择原工作目录后可搜索已保存的提问和回复，预览后点「导入聊天副本」选择接收的 Agent。Host 通过 ACP 核对目录和本地 Build 会话类型，并用 `grok export` 校对文字与角色。读取沿用终端的 `GROK_HOME`。导出与本机消息记录有差异时，Ox 会提示核对。已验证 CLI 1.0.89。需要两端共同接续原生会话时，可从 Host 终端用 `--harness grok --sync` 新建。[Grok Build 会话](https://docs.x.ai/build/features/sessions)
 
@@ -513,13 +515,13 @@ Ox Host 0.61.29 支持在设备页「浏览 Grok Build 会话」。让 Host 使�
 | `preview` | `selection` | `backend`、`cwd`、`native_session`、`title`、`model`、`messages` 和 `receipt`。每条消息只包含 `role` 和 `text`。 |
 | `adopt` | `selection`、该次预览的 `receipt` | `session` 采用已有 Host 会话格式，含 `native_adopted: true` 和 `terminal_sync: false`。同一原生会话重复接入返回原有 Host ID。 |
 
-`list`、`load` 表示当前 Host 可以列出和读取会话。Pi、Claude Code 和 Grok Build 的能力与预览回执另含 `adopt: false`，请求接入会返回 409 `native_read_only`。Pi 支持默认会话目录中的 v1 至 v3 JSONL 文件，单个源文件最大为 16 MiB。Host 仅在可核对真实工作目录时开放接入。OpenCode 需要同时提供按目录筛选的 API 和可验证原会话的 ACP。缺少目录筛选能力时，Host 返回 `unverified_scope`。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
+`list`、`load` 表示当前 Host 可以列出和读取会话。Pi 和 Grok Build 的能力与预览回执另含 `adopt: false`。Claude Code 允许接入时，预览返回 `adopt: true`。只读会话的接入请求返回 409 `native_read_only`。Pi 支持默认会话目录中的 v1 至 v3 JSONL 文件，单个源文件最大为 16 MiB。Host 仅在可核对真实工作目录时开放接入。OpenCode 需要同时提供按目录筛选的 API 和可验证原会话的 ACP。缺少目录筛选能力时，Host 返回 `unverified_scope`。其他可用性状态为 `not_installed`、`unsupported` 和 `login_required`。旧 Host 可继续使用已有的 `--sync` 接入入口。
 
 出现 `native_selection_expired` 或 `native_selection_changed` 时重新列表和选择。选择与分页句柄最长有效十分钟，重启 Host 后重新获取。正文或当前模型在确认前有变化时，`adopt` 会返回 409 `native_preview_changed`。Codex 无法核对原模型设置时返回 409 `native_settings_changed`。CLI 没有可见正文时返回 422 `native_history_empty`。预览最多 512 条消息，正文 UTF-8 合计最多 1 MiB，整个 JSON 回执最多 2 MiB。超限或 Codex 仅返回历史摘要时，Host 返回 422 `native_history_limit`。
 
-在手机的会话预览点「浏览完整对话」，可以按原顺序阅读，或查找某段原文再逐处查看匹配。Codex、AGY 和 OpenCode 可以回到预览后点「接入并打开」继续聊天。
+在手机的会话预览点「浏览完整对话」，可以按原顺序阅读，或查找某段原文再逐处查看匹配。Codex、AGY、Claude Code 和 OpenCode 可以回到预览后点「接入并打开」继续聊天。
 
-Linux 桌面在使用「本机 Linux」的 Agent 对话中也可打开「更多操作 → 浏览本机 CLI 会话」。列表随该 Agent 的工作目录变化。Codex、AGY 和 OpenCode 接入后继续原会话。Pi、Claude Code 和 Grok Build 提供阅读和聊天副本。工作目录留空时，列表读取 Ox 为该 Agent 使用的默认工作区。
+Linux 桌面在使用「本机 Linux」的 Agent 对话中也可打开「更多操作 → 浏览本机 CLI 会话」。列表随该 Agent 的工作目录变化。Codex、AGY、Claude Code 和 OpenCode 接入后继续原会话。Pi、Claude Code 和 Grok Build 也提供阅读和聊天副本。工作目录留空时，列表读取 Ox 为该 Agent 使用的默认工作区。
 
 客户端只接收原问与助手可见的纯文本。CLI 没有提供标题、更新时间或当前模型时，对应字符串为空。可见正文中用户或助手写下的路径随原文显示。原生历史没有 Host 的提交序号或完成回执，Host 的 `turn_count` 只计接入后的提交。预览及接入只读取会话，用户发送下一条时才使用普通 `POST /v1/sessions/{id}/turns` 接续。
 
@@ -563,7 +565,7 @@ Ox 的 Agent 提示词通过 App Server 的 `developerInstructions` 传入。
 
 ## Claude Code
 
-要在手机继续电脑上的 Claude Code 对话，请从 Ox Host 终端用 `--harness claude --sync` 新建，再按「从电脑终端接入」选择这条会话。Claude Code 2.1.325 的 `--resume` 可以接回原对话，模型、权限模式和可用工具取决于本次启动配置，设备页可浏览普通 Claude Code 终端记录并导入独立聊天副本。[Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Claude Agent SDK 会话接口](https://code.claude.com/docs/en/agent-sdk/typescript)
+已在 Claude Code 终端创建的对话可以从「设备 → 远程会话 → 从电脑终端接入」选择。通过 Ox Host 终端发起的同步对话使用 `--harness claude --sync`，随后按 Host 显示的 `oxs_` ID 接入。[原生终端接续](#接续在电脑终端直接创建的原生会话) · [Host 终端同步](#从电脑开始在手机继续)
 
 在运行桥接的环境里安装 Claude Code 并完成登录。在 Ox 选择「Claude Code」。桥接通过 `--append-system-prompt-file` 将 Agent 提示词追加到 Claude Code 的系统提示词。[Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference#system-prompt-flags)
 

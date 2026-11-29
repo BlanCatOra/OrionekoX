@@ -460,6 +460,7 @@ class OxHarnessTransport {
     OxHarnessConnectionConfig config, {
     String system = '',
     OxHarnessCall? call,
+    void Function()? checkHostContext,
   }) async {
     final client = HttpClient()..connectionTimeout = connectTimeout;
     try {
@@ -479,6 +480,7 @@ class OxHarnessTransport {
         requestReadTimeout,
         body: body,
         call: call,
+        beforeBody: checkHostContext == null ? null : (_) => checkHostContext(),
       );
       call?.throwIfCancelled();
       final code = response.statusCode;
@@ -910,6 +912,7 @@ class OxHarnessTransport {
       _TerminalReplayRouting? routing;
       var sendRoute = config;
       final adopted = OxHarnessTerminalPreview.isTerminalOwner(owner);
+      final checkHostContext = adopted ? null : callbacks.checkHostContext;
       String? boundAgent;
       void verifyOwner() {
         call.throwIfCancelled();
@@ -972,6 +975,7 @@ class OxHarnessTransport {
       while (true) {
         submissionStarted = false;
         call.throwIfCancelled();
+        checkHostContext?.call();
         final latestMemory = readMemory?.call();
         if (latestMemory?.notice case final notice?) {
           callbacks.onStatus?.call('memory_unavailable', notice);
@@ -997,6 +1001,7 @@ class OxHarnessTransport {
             config,
             system: system,
             call: call,
+            checkHostContext: checkHostContext,
           );
           bridge = created.sessionId;
           await sessions.bind(
@@ -1105,6 +1110,7 @@ class OxHarnessTransport {
             followRedirects: !adopted && !interactive && prepared.memory.isEmpty,
             verifyRoute: verifySendRoute(),
             beforeBody: (binding) {
+              checkHostContext?.call();
               if (adopted) {
                 verifyOwner();
               } else if (memory != null) {
@@ -1260,6 +1266,8 @@ class OxHarnessTransport {
             if (_isSessionBusy(code, detail)) {
               throw OxHarnessException(_sessionBusyMessage);
             }
+            final notice = adopted ? _claudeSessionNotice(detail, config) : null;
+            if (notice != null) throw OxHarnessException(notice);
             if (usingBackup && code == HttpStatus.forbidden) {
               throw OxHarnessException('备用连接拒绝本轮请求（HTTP $code）。${oxHarnessClip(detail, 600)}');
             }
@@ -2105,6 +2113,8 @@ class OxHarnessTransport {
       final code = response.statusCode;
       final raw = await _readAll(response, compactReadTimeout);
       final label = oxHarnessLabel(config.harness);
+      final notice = sourceBound ? _claudeSessionNotice(raw, config) : null;
+      if (notice != null) return notice;
       if (code != 200) {
         if (_isSessionBusy(code, raw)) return _sessionBusyMessage;
         return '「$label」compact 请求失败：HTTP $code · '

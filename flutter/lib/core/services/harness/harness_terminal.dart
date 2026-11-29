@@ -36,9 +36,16 @@ class OxHarnessTerminalSettings {
         (info.transport != 'acp' || info.interactivePermissions != true)) {
       throw OxHarnessException('主机未确认 OpenCode 原生会话的 ACP 工具审批，请更新并检查 Ox Host。');
     }
+    if (info.harness == 'claude' &&
+        (info.transport != 'print-session' || info.interactivePermissions != false)) {
+      throw OxHarnessException('主机未确认 Claude Code 原生会话的续接方式，请检查 Ox Host。');
+    }
     final stamp = OxHarnessDigest.sha256Hex(jsonEncode([
       info.sessionId, info.harness, info.cwd, info.nativeSession,
     ]));
+    if (info.harness == 'claude') {
+      return OxHarnessTerminalSettings._(info, info.transport, false, stamp);
+    }
     return OxHarnessTerminalSettings._(info, info.harness == 'codex' ? 'app-server' : 'acp', true, stamp);
   }
 

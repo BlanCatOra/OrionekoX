@@ -7,7 +7,7 @@ String _nativeHistoryDigest(Iterable<OxNativeMessage> rows) =>
       ]),
     );
 
-// Codex 与 AGY 的 Host 会把同一轮的可见分段合成一条流式回执。
+// Host 可以将同一轮的可见分段合成一条回执。
 // 只在核对已有本机回复时按相应的分隔符匹配，原生历史行的边界保持不变。
 ({int next, bool matches}) _matchNativeMessage(
   List<OxNativeMessage> remote,
@@ -197,7 +197,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
       document: chosen,
       verify: (call) async {
         requireSource(call);
-        if (oxReadOnlyNativeClis.contains(config.harness)) {
+        if (preview.canCopy) {
           final fresh = await previewNativeConversation(
             agentId,
             preview.entry,
@@ -205,7 +205,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
             call: call,
           );
           requireSource(call);
-          if (fresh.canAdopt || document(fresh).digest != chosen.digest) {
+          if (document(fresh).digest != chosen.digest) {
             throw OxHarnessException(
               config.usesContainer
                   ? 'Ubuntu 终端中的会话已更新，请重新预览。'
@@ -518,7 +518,7 @@ extension OxChatNativeAdoption on OxChatRuntimeController {
         row,
         assistantSeparator: phoneReply
             ? switch (link.harness) {
-                'codex' => '\n\n',
+                'codex' || 'claude' => '\n\n',
                 'agy' || 'opencode' => '',
                 _ => null,
               }

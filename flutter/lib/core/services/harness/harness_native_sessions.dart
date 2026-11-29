@@ -24,6 +24,7 @@ class OxNativeSessionPreview {
   const OxNativeSessionPreview({
     required this.entry,
     this.canAdopt = true,
+    this.canCopy = false,
     required this.cwd,
     required this.model,
     required this.title,
@@ -33,7 +34,7 @@ class OxNativeSessionPreview {
     required this.agentId,
   });
   final OxNativeSessionEntry entry;
-  final bool canAdopt;
+  final bool canAdopt, canCopy;
   final String cwd, model, title, receipt, binding, agentId;
   final List<OxNativeMessage> messages;
   bool belongsTo(String agent, OxHarnessConnectionConfig config) =>
@@ -119,9 +120,13 @@ OxNativeSessionPreview oxParseNativePreview(
       throw const FormatException();
     }
   }
+  final canAdopt = config.harness == 'claude'
+      ? data['adopt'] == true
+      : !oxReadOnlyNativeClis.contains(config.harness) && data['adopt'] != false;
   return OxNativeSessionPreview(
     entry: entry,
-    canAdopt: !oxReadOnlyNativeClis.contains(config.harness) && data['adopt'] != false,
+    canAdopt: canAdopt,
+    canCopy: !canAdopt || config.harness == 'claude',
     cwd: cwd,
     title: title,
     model: model,

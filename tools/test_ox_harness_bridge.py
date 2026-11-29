@@ -4369,6 +4369,109 @@ print('  - sample-fast')"""
             path.symlink_to(root / "missing")
             self.assertEqual(req(cwd, "list")["sessions"], [])
 
+    def test_claude_native_binding_rechecks_activity_identity_and_saved_reply(self):
+        import types
+        native = "790cd03a-5f22-4aad-9e5f-237cf09ae0eb"
+        user_id = "18c52225-6264-4ad2-bbc3-2bc39a68b87c"
+        assistant_id = "141330b5-1c53-4765-9789-97830f226ab7"
+        async def read_messages(store, sid, *, directory):
+            rows = await store.load({"project_key": "garden", "session_id": sid})
+            return [types.SimpleNamespace(type=row["type"], uuid=row["uuid"], session_id=sid,
+                                          parent_tool_use_id=None, message=row["message"]) for row in rows]
+
+        cli = """
+import json, os, sys, uuid
+from pathlib import Path
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("2.1.169 (Claude Code)")
+elif args == ["agents", "--json"]:
+    print(Path("claude-processes.json").read_text())
+else:
+    assert "--session-id" not in args
+    source = Path(args[args.index("--resume") + 1])
+    assert source.is_absolute() and source.exists()
+    native = source.stem
+    cwd = os.getcwd()
+    prompt = args[-1]
+    reply = str(uuid.uuid4())
+    parent = [row["uuid"] for row in map(json.loads, source.read_text().splitlines()) if "uuid" in row][-1]
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": native,
+                      "cwd": cwd + "-other" if prompt == "different directory" else cwd}))
+    for role, text in (("user", prompt), ("assistant", "The map is ready.")):
+        uid = reply if role == "assistant" else str(uuid.uuid4())
+        message = {"role": role, "content": [{"type": "text", "text": text}]}
+        if prompt not in ("different directory", "unsaved", "unrelated root"):
+            with source.open("a") as output:
+                output.write(json.dumps({"type": role, "sessionId": native, "cwd": cwd, "uuid": uid,
+                                         "parentUuid": parent, "message": message}) + "\\n")
+        parent = uid
+        if role == "assistant":
+            if prompt == "unrelated root":
+                with source.open("a") as output:
+                    output.write(json.dumps({"type": role, "sessionId": native, "cwd": cwd, "uuid": uid,
+                                             "parentUuid": None, "message": message}) + "\\n")
+            print(json.dumps({"type": role, "session_id": native, "uuid": uid, "message": message}))
+    print(json.dumps({"type": "result", "subtype": "success", "session_id": native,
+                      "is_error": False, "result": "The map is ready."}))
+"""
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as directory, \
+                mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": directory, "CLAUDE_CODE_PROJECT_DIR_NAME": "",
+                                             "CLAUDE_CODE_SKIP_PROMPT_HISTORY": ""}), \
+                self.executable_fixture("native-claude-adoption", cli), \
+                mock.patch.object(bridge, "claude_history_sdk", return_value=(lambda _: "garden", read_messages)):
+            cwd = Path(directory)
+            roster = cwd / "claude-processes.json"
+            roster.write_text("[]")
+            folder = cwd / "projects" / "garden"
+            folder.mkdir(parents=True)
+            path = folder / (native + ".jsonl")
+            nodes = [{"type": role, "sessionId": native, "cwd": directory, "uuid": uid, "parentUuid": parent,
+                      "message": {"role": role, "content": text}}
+                     for uid, parent, role, text in [(user_id, None, "user", "Draw a map."),
+                                                       (assistant_id, user_id, "assistant", "I have a draft.")]]
+            path.write_text("".join(json.dumps(row) + "\n" for row in nodes))
+
+            def req(action, **fields):
+                return self.native_request(cwd, action, backend="claude", **fields)
+
+            self.assertIs(req("capabilities")["adopt"], True)
+            selection = req("list")["sessions"][0]["selection"]
+            first = req("preview", selection=selection)
+            self.assertIs(first["adopt"], True)
+            roster.write_text(json.dumps([{"kind": "interactive", "sessionId": native, "cwd": directory,
+                                           "status": "idle"}]))
+            self.assertEqual(req("adopt", selection=selection, receipt=first["receipt"], status=409)["code"],
+                             "native_terminal_active")
+            roster.write_text("{}")
+            self.assertEqual(req("adopt", selection=selection, receipt=first["receipt"], status=409)["code"],
+                             "native_state_unavailable")
+            roster.write_text("[]")
+            with path.open("a") as output:
+                output.write(json.dumps({"type": "permission-mode", "sessionId": native, "permissionMode": "plan"}) + "\n")
+            self.assertEqual(req("adopt", selection=selection, receipt=first["receipt"], status=409)["code"],
+                             "native_preview_changed")
+            preview = req("preview", selection=selection)
+            self.assertEqual(preview["messages"], first["messages"])
+            binding = req("adopt", selection=selection, receipt=preview["receipt"])["session"]
+            self.assertEqual(binding["native_session"], native)
+            self.assertEqual((binding["transport"], binding["interactivePermissions"]), ("print-session", False))
+            self.assertNotIn("native_source", binding)
+            sid = binding["session_id"]
+            saved = bridge.Registry(self.bridge.registry.path).get(sid)
+            self.assertEqual(saved.native_source, str(path))
+            self.assertEqual(req("adopt", selection=selection, receipt=preview["receipt"])["session"]["session_id"], sid)
+            with self.assertRaises(urllib.error.HTTPError) as command:
+                self.turn(sid, "/clear")
+            with command.exception as rejected:
+                self.assertEqual((rejected.code, json.load(rejected)["code"]), (409, "native_terminal_command"))
+            self.assertEqual(self.turn(sid, "different directory")[-1]["code"], "native_selection_changed")
+            self.assertEqual(self.turn(sid, "unsaved")[-1]["code"], "native_result_unverified")
+            self.assertEqual(self.turn(sid, "unrelated root")[-1]["code"], "native_result_unverified")
+            current = self.turn(sid, "Complete this map.")
+            self.assertEqual((current[-1]["type"], current[-1]["native_session"]), ("done", native))
+            self.assertEqual(current[-1]["text"], "The map is ready.")
+
     def test_pi_workspace_reads_only_saved_branch_and_never_binds(self):
         with tempfile.TemporaryDirectory(dir=self.tmp.name) as temp, mock.patch.dict(
                 os.environ, {"PI_CODING_AGENT_DIR": temp}), mock.patch.object(bridge.shutil, "which", return_value="pi"):

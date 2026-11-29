@@ -10,7 +10,7 @@ import 'package:orionekox/core/services/attachments/ox_attachment_bytes.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/agents/ox_character_card.dart';
@@ -43,6 +43,7 @@ import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_estimate.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 import 'package:orionekox/core/services/tools/ox_operit_summary.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
@@ -1208,6 +1209,9 @@ class OxChatMessage {
     if (message._isCompletedLocalHarnessReply) {
       if (promptProfile?.hostContext == true) {
         message._firstPromptProfile = promptProfile;
+        message._firstOperitPrompt = OxOperitPromptReceipt.readHostContext(
+          json['firstOperitPrompt'],
+        );
       }
       message._harnessMemoryReceipt = OxHarnessMemoryReceipt.read(
         json['harnessMemoryReceipt'],
@@ -1352,6 +1356,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   /// 当前进行中的 Harness 轮次句柄。
   OxHarnessTurnHandle? _activeHarnessCall;
+  OxOperitPromptCancellation? _activeHarnessPrompt;
 
   /// 当前轮次的操作令牌。
   ///
@@ -4000,18 +4005,109 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     final plan = renderPrompt?.call(current, inputSource.name, const []);
-    reply.characterBookSources = plan?.characterBookSources ?? [];
+    final baseSystem = plan?.hostText ?? '';
+    final baseTemplate = renderTemplate?.call(
+      current,
+      inputSource.name,
+      const [],
+    ).hostText ?? '';
+    final pipeline = adopted || inputSource.isBackground
+        ? null
+        : providersState.operitPromptPipeline;
+
+    bool ownsHostContext() {
+      final liveAgent = providersState.activeAgentById(originAgentId);
+      return isCurrent() &&
+          _ownsOperation(operation, originSessionId) &&
+          sessions.contains(originSession) &&
+          originSession.agentId == originAgentId &&
+          liveAgent != null &&
+          providersState.agentUsesHarness(liveAgent) &&
+          providersState.resolveHarnessConfig(liveAgent).memoryBinding ==
+              config.memoryBinding;
+    }
+
+    OxOperitPreparedHostContext? adjusted;
+    if (pipeline != null) {
+      final cancellation = OxOperitPromptCancellation();
+      _activeHarnessPrompt = cancellation;
+      try {
+        final preparing = pipeline.prepareHostContext(
+          agentId: originAgentId,
+          sessionId: originSessionId,
+          system: baseSystem,
+          ownsTurn: ownsHostContext,
+          cancellation: cancellation,
+        );
+        if (preparing != null) {
+          adjusted = await preparing;
+          adjusted.checkCurrent();
+          if (adjusted.system.runes.length > 64_000) {
+            throw const FormatException('组合后的宿主系统上下文超过 64000 字符。');
+          }
+        }
+      } catch (error) {
+        if (_ownsOperation(operation, originSessionId)) {
+          _failHarnessTurn(
+            originSessionId,
+            reply,
+            error is FormatException
+                ? error.message
+                : '无法组合 Operit 系统提示词，请检查工具包后重试。',
+            reqToken,
+            attachmentOwner: (originAgentId, config.binding),
+          );
+        }
+        return false;
+      } finally {
+        if (identical(_activeHarnessPrompt, cancellation)) {
+          _activeHarnessPrompt = null;
+        }
+      }
+    }
+    final system = adjusted?.system ?? baseSystem;
+    final rewritten = system != baseSystem;
+    final keepsBase = !rewritten ||
+        (baseSystem.isNotEmpty && system.contains(baseSystem));
+    // 保留原文的回调沿用日期模板。组合正文改变时，主机按提示词版本接续。
+    final systemTemplate = !rewritten
+        ? baseTemplate
+        : 'operit\u0000${keepsBase ? system.replaceFirst(baseSystem, baseTemplate) : system}';
+    reply.characterBookSources = keepsBase
+        ? plan?.characterBookSources ?? []
+        : [];
+    var profile = agent.promptProfiles.enabled && !agent.promptProfiles.isEmpty
+        ? plan?.profileReceipt
+        : null;
+    if (adjusted != null) {
+      profile ??= const OxPromptProfileReceipt.unmatched(hostContext: true);
+      if (rewritten) profile = profile.withoutVerifiedPlacements();
+    }
+
+    void checkHostContext() {
+      try {
+        adjusted!.checkCurrent();
+      } on FormatException catch (error) {
+        throw OxHarnessException(error.message);
+      }
+      if (plan?.characterBookSources.isNotEmpty == true) {
+        final liveAgent = providersState.activeAgentById(originAgentId);
+        if (liveAgent == null ||
+            !liveAgent.activeBookEnabled ||
+            !liveAgent.sameBookSource(current) ||
+            !setEquals(liveAgent.pausedBookEntries, current.pausedBookEntries)) {
+          throw const OxHarnessException('角色书设置已更改，请重新发送。');
+        }
+      }
+    }
+
     final handle = _harnessService.turn(
       config: config,
       owner: originSessionId,
       userId: userMessage.id,
       rows: rows,
-      system: plan?.hostText ?? '',
-      systemTemplate: renderTemplate?.call(
-        current,
-        inputSource.name,
-        const [],
-      ).hostText ?? '',
+      system: system,
+      systemTemplate: systemTemplate,
       attachments: attachments,
       callbacks: _harnessCallbacks(
         originSessionId,
@@ -4021,10 +4117,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         reply,
         prepareMemory: recallWithEmbeddings ? prepareMemory : null,
         readMemory: adopted ? null : readMemory,
-        promptProfile:
-            agent.promptProfiles.enabled && !agent.promptProfiles.isEmpty
-            ? plan?.profileReceipt
-            : null,
+        promptProfile: profile,
+        operitPrompt: adjusted?.receipt,
+        checkHostContext: adjusted == null ? null : checkHostContext,
       ),
     );
     _watchHarnessCall(handle);
@@ -4040,6 +4135,8 @@ class OxChatRuntimeController extends ChangeNotifier {
     Future<void> Function(OxHarnessCall call)? prepareMemory,
     OxHarnessMemorySnapshot Function()? readMemory,
     OxPromptProfileReceipt? promptProfile,
+    OxOperitPromptReceipt? operitPrompt,
+    void Function()? checkHostContext,
     OxChatMessage? prior,
   }) {
     var visible = prior == null;
@@ -4072,6 +4169,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       connection: connection,
       watchSourceBinding: config.usesDesktop ? config.memoryBinding : '',
       promptProfile: promptProfile,
+      operitPrompt: operitPrompt,
     );
 
     String traceId() {
@@ -4127,6 +4225,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     return OxHarnessTurnCallbacks(
       prepareMemory: prepareMemory,
       provideMemory: readMemory,
+      checkHostContext: checkHostContext,
       onAttachmentProgress: (progress) {
         if (!isCurrent() || reply.deliveryState != 'streaming' ||
             reply._harnessAttachmentProgress == progress) {
@@ -4477,6 +4576,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         _completeReplyBody(reply);
         reply._harnessMemoryReceipt = confirmedMemory;
         reply._firstPromptProfile = promptProfile;
+        reply._firstOperitPrompt = operitPrompt;
         reply.deliveryState = 'sent';
         reply._closePendingToolResults();
         _lastHarnessStatus = null;
@@ -4555,6 +4655,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   }
 
   void _interruptReboundHarnessTurn(String owner) {
+    _activeHarnessPrompt?.cancel();
     _activeHarnessCall?.detach();
     final reply = _harnessReply;
     final token = _activeStreamToken;
@@ -4735,6 +4836,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         token,
         projection,
         promptProfile: replay.promptProfile,
+        operitPrompt: replay.operitPrompt,
         prior: prior,
       ),
     );
@@ -7074,6 +7176,9 @@ class OxChatRuntimeController extends ChangeNotifier {
         onlyReply == null || identical(_harnessReply, onlyReply)
         ? _harnessReply
         : null;
+    if (onlyReply == null || harnessReply != null) {
+      _activeHarnessPrompt?.cancel();
+    }
     _activeOperitRun?.cancel();
     if (onlyReply == null || streamReply != null) {
       _activeOperitToolHook?.cancel('工具调用已取消。');
@@ -7793,6 +7898,7 @@ class OxChatRuntimeController extends ChangeNotifier {
   @override
   void dispose() {
     if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();
+    _activeHarnessPrompt?.cancel();
     _activeOperitRun?.cancel();
     _activeOperitToolHook?.cancel('工具调用已取消。');
     _activePhoneDisplayCall?.cancellation.cancel();

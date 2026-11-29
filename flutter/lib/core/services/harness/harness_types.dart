@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:orionekox/core/services/agents/ox_prompt_profile_receipt.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 
 import 'harness_digest.dart';
 
@@ -231,7 +232,7 @@ const Map<String, String> oxHarnessLabels = <String, String>{
 const String oxContainerHarnessEndpoint = 'ox-container://local';
 const String oxDesktopHarnessEndpoint = 'ox-desktop://local';
 
-const oxReadOnlyNativeClis = {'pi', 'claude', 'grok'};
+const oxReadOnlyNativeClis = {'pi', 'grok'};
 
 /// 可按工作目录浏览已有会话的原生 CLI。
 const oxBrowsableNativeClis = <String, String>{
@@ -707,6 +708,7 @@ class OxHarnessReplay {
     this.watchSourceBinding = '',
     this.seen = 0,
     this.promptProfile,
+    this.operitPrompt,
   }) : assert(turn.isEmpty == (requestId != null));
   final String owner, agent, user, reply, bridge, turn, attempt, connection;
   // 等待 Host 确认期间使用提交编号查询。同一记录只保存一种标识。
@@ -714,6 +716,7 @@ class OxHarnessReplay {
   // 本机观看只在当前进程内核对 Agent 配置与实际 Host 两份连接指纹。
   final String watchSourceBinding;
   final OxPromptProfileReceipt? promptProfile;
+  final OxOperitPromptReceipt? operitPrompt;
   int seen;
 
   /// 保留远端轮次和本机位置，更新已核验的连接指纹。
@@ -729,6 +732,7 @@ class OxHarnessReplay {
     connection: connection,
     seen: seen,
     promptProfile: promptProfile,
+    operitPrompt: operitPrompt,
   );
 
   Map<String, dynamic> toJson() => {
@@ -744,6 +748,8 @@ class OxHarnessReplay {
     'seen': seen,
     if (promptProfile case final profile? when profile.hostContext)
       'prompt_profile': profile.toJson(),
+    if (operitPrompt case final receipt?)
+      'operit_prompt': receipt.toJson(),
   };
 
   static OxHarnessReplay? fromJson(Object? raw) {
@@ -786,6 +792,7 @@ class OxHarnessReplay {
       connection: raw['connection'],
       seen: seen,
       promptProfile: profile?.hostContext == true ? profile : null,
+      operitPrompt: OxOperitPromptReceipt.readHostContext(raw['operit_prompt']),
     );
   }
 }
@@ -858,6 +865,7 @@ class OxHarnessTurnCallbacks {
     this.prepareMemory,
     this.provideMemory,
     this.onMemoryReceipt,
+    this.checkHostContext,
     this.terminalAgentId,
   });
 
@@ -930,6 +938,9 @@ class OxHarnessTurnCallbacks {
 
   /// 临近发送时读取发起会话仍获准共享的记录。
   final OxHarnessMemorySnapshot Function()? provideMemory;
+
+  /// 发出宿主系统上下文和本轮正文前核对会话及回调授权。
+  final void Function()? checkHostContext;
 
   /// 桥接确认支持记忆后，准备当前轮次的本地语义匹配。
   final Future<void> Function(OxHarnessCall call)? prepareMemory;

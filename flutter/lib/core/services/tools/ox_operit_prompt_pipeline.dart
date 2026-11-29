@@ -31,6 +31,12 @@ typedef OxOperitTurnAuthorization = ({
   OxOperitThinkingGuidanceSession? thinkingGuidance,
 });
 
+typedef OxOperitPreparedHostContext = ({
+  String system,
+  void Function() checkCurrent,
+  OxOperitPromptReceipt receipt,
+});
+
 class OxOperitPreparedMessages {
   const OxOperitPreparedMessages(
     this.messages,
@@ -60,6 +66,43 @@ class OxOperitPromptPipeline {
       plan: grants.planSession(sessionId, authorized),
       thinkingGuidance: grants.thinkingGuidanceSession(sessionId, authorized),
     );
+  }
+
+  /// 组合由 Ox 提供给 CLI 的系统上下文。CLI 自己管理历史和工具。
+  Future<OxOperitPreparedHostContext>? prepareHostContext({
+    required String agentId,
+    required String sessionId,
+    required String system,
+    required bool Function() ownsTurn,
+    required OxOperitPromptCancellation cancellation,
+  }) {
+    final enabled = grants
+        .forAgent(agentId, family: OxOperitPromptFamily.compose)
+        .where(
+          (grant) => grant.hook != OxOperitPlanSession.composeHook ||
+              runner.store.find(grant.packageKey)?.package.id !=
+                  OxOperitPlanSession.packageId,
+        )
+        .toList();
+    if (enabled.isEmpty) return null;
+    return _prepare(
+      enabled,
+      sessionId,
+      '',
+      [if (system.isNotEmpty) {'role': 'system', 'content': system}],
+      const [],
+      ownsTurn,
+      null,
+      recordReceipt: true,
+      rewrittenFrom: Expando(),
+      cancellation: cancellation,
+      thinkingGuidance: grants.thinkingGuidanceSession(sessionId, enabled),
+      hostContext: true,
+    ).then((prepared) => (
+      system: prepared.messages.singleOrNull?['content'] as String? ?? '',
+      checkCurrent: prepared.checkCurrent,
+      receipt: prepared.receipt!,
+    ));
   }
 
   /// 没有启用预处理的 Agent 直接使用原有发送路径。
@@ -200,6 +243,7 @@ class OxOperitPromptPipeline {
     OxOperitPlanSession? plan,
     OxOperitThinkingGuidanceSession? thinkingGuidance,
     List<OxOperitPromptGrant> trialPlanGrants = const [],
+    bool hostContext = false,
   }) async {
     final languageTag = runner.languageTag;
     // Operit 的双语提示词在中文以外的语言下使用英文。
@@ -450,10 +494,15 @@ class OxOperitPromptPipeline {
         if (index > 0) composedPrompt ??= history.systemPrompt;
         await dispatch(composeFamily, stage);
       }
+      if (hostContext && composedPrompt?.trim().isEmpty == true) {
+        composedPrompt = '';
+      }
       if (composedPrompt != history.systemPrompt) {
-        history = history.apply({
-          'systemPrompt': composedPrompt,
-        }, allowEmptySystemPrompt: true);
+        history = history.apply(
+          {'systemPrompt': composedPrompt},
+          allowEmptySystemPrompt: true,
+          allowEmptyMessages: hostContext,
+        );
       }
     }
     if (processHistory) {
@@ -512,13 +561,15 @@ class OxOperitPromptPipeline {
               rewrittenFrom!,
             ).changes,
             tools: composedTools?.changes,
-            toolCatalog: (
-              sent: (composedTools?.declarations ?? tools)
-                  .map(OxOperitToolPrompt.nameOf)
-                  .whereType<String>()
-                  .toList(),
-              removed: composedTools?.removedNames ?? const [],
-            ),
+            toolCatalog: hostContext
+                ? null
+                : (
+                    sent: (composedTools?.declarations ?? tools)
+                        .map(OxOperitToolPrompt.nameOf)
+                        .whereType<String>()
+                        .toList(),
+                    removed: composedTools?.removedNames ?? const [],
+                  ),
             planModeFingerprint:
                 addedPlan != null && history.systemPrompt.contains(addedPlan)
                 ? plan?.requestFingerprint

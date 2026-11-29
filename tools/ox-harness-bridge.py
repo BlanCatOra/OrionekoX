@@ -82,7 +82,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.45"
+BRIDGE_VERSION = "0.61.46"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -182,6 +182,7 @@ class Session:
         self.permission_mode = permission_mode
         self.terminal_sync = terminal_sync
         self.native_adopted = False
+        self.native_source = ""
         self.gui_share_only = False
         self.native = ""
         self.native_ready = False
@@ -204,6 +205,7 @@ class Session:
             "permission_mode": self.permission_mode, "native": self.native,
             "native_ready": self.native_ready, "terminal_sync": self.terminal_sync,
             "native_adopted": self.native_adopted,
+            **({"native_source": self.native_source} if self.native_source else {}),
             "gui_share_only": self.gui_share_only,
             "openclaw_key": self.openclaw_key,
             "binary_override": self.binary_override,
@@ -222,6 +224,9 @@ class Session:
         s.native_adopted = obj.get("native_adopted", False)
         if type(s.native_adopted) is not bool:
             raise ValueError("invalid native adoption flag")
+        s.native_source = obj.get("native_source", "")
+        if not isinstance(s.native_source, str):
+            raise ValueError("invalid native transcript path")
         if type(obj.get("terminal_sync")) is bool:
             s.terminal_sync = obj["terminal_sync"]
         s.gui_share_only = obj.get("gui_share_only") is True
@@ -387,10 +392,13 @@ class Registry:
             return {sess.native for sess in self.sessions.values()
                     if sess.gui_share_only and sess.harness == harness and sess.cwd == cwd}
 
-    def adopt_native(self, harness, cwd, native, model):
+    def adopt_native(self, harness, cwd, native, model, *, source=""):
         with self.lock:
             existing = self.native_binding(harness, cwd, native)
             if existing is not None:
+                if existing.native_source != source:
+                    raise SessionOperationError(409, "native_selection_changed",
+                                                "the native transcript location changed")
                 if harness == "opencode" and existing.model != model:
                     previous = existing.model
                     existing.model = model
@@ -405,6 +413,7 @@ class Registry:
             session.native = native
             session.native_ready = True
             session.native_adopted = True
+            session.native_source = source
             try:
                 return self._insert_locked(session)
             except OSError:
@@ -563,19 +572,43 @@ def claude_turn(sess: Session, prompt: str, attachments: list[dict], timeout: in
     first = not sess.native or not sess.native_ready
     cmd = [claude, "-p", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages"]
-    if first:
-        cmd += ["--session-id", sess.native]
-    else:
-        cmd += ["--resume", sess.native]
-    if sess.model:
-        cmd += ["--model", sess.model]
-    if sess.permission_mode:
-        cmd += ["--permission-mode", sess.permission_mode]
-    elif os.environ.get("OX_BRIDGE_CLAUDE_PERMISSION"):
-        cmd += ["--permission-mode", os.environ["OX_BRIDGE_CLAUDE_PERMISSION"]]
-    with system_file_args(sess.system, "--append-system-prompt-file") as system_args:
-        cmd += [*system_args, "--", prompt]
-        yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle)
+    verify_result = None
+    try:
+        if sess.native_adopted:
+            source, snapshot = claude_adopted_source(sess, claude, on_idle)
+            cmd += ["--resume", str(source)]
+
+            def verify_result(state):
+                latest = state.get("claude_reply")
+                parts = []
+                if state.get("claude_success"):
+                    for row in claude_appended_nodes(sess, source, snapshot):
+                        if row["type"] != "assistant":
+                            continue
+                        text = claude_visible_text(row["message"])
+                        if text.strip() and not (row.get("isMeta") or row.get("isCompactSummary") or row.get("isApiErrorMessage")):
+                            parts.append(text)
+                        if row["uuid"] == latest:
+                            state["final"] = "\n\n".join(parts)
+                            return
+                raise SessionOperationError(409, "native_result_unverified",
+                                            "Claude Code did not save this reply in the original session")
+        elif first:
+            cmd += ["--session-id", sess.native]
+        else:
+            cmd += ["--resume", sess.native]
+        if sess.model:
+            cmd += ["--model", sess.model]
+        if sess.permission_mode:
+            cmd += ["--permission-mode", sess.permission_mode]
+        elif os.environ.get("OX_BRIDGE_CLAUDE_PERMISSION"):
+            cmd += ["--permission-mode", os.environ["OX_BRIDGE_CLAUDE_PERMISSION"]]
+        with system_file_args(sess.system, "--append-system-prompt-file") as system_args:
+            cmd += [*system_args, "--", prompt]
+            yield from run_json_lines(sess, cmd, timeout, "claude", parse_claude_event, on_idle,
+                                      verify_result=verify_result)
+    except SessionOperationError as exc:
+        yield {"type": "error", "code": exc.code, "message": str(exc)}
 
 
 def token_sum(usage, *keys):
@@ -694,7 +727,28 @@ def claude_visible_message(state, message_id="", *, start=False):
     return current
 
 
+def check_claude_resume_frame(obj, state):
+    if obj.get("parent_tool_use_id"):
+        return
+    kind, subtype = obj.get("type"), obj.get("subtype")
+    initialized = kind == "system" and subtype == "init"
+    different = obj.get("session_id") != state["claude_session"]
+    if (kind == "conversation_reset" or
+            (initialized and (different or obj.get("cwd") != state["claude_bound_cwd"])) or
+            (kind in ("stream_event", "assistant", "user", "result") and
+             (different or not state.get("claude_initialized")))):
+        raise SessionOperationError(409, "native_selection_changed", "Claude Code returned a different session or directory")
+    if initialized:
+        state["claude_initialized"] = True
+    if kind == "result":
+        state["claude_success"] = subtype == "success" and obj.get("is_error") is False
+    if kind == "assistant":
+        state["claude_reply"] = obj.get("uuid")
+
+
 def parse_claude_event(obj: dict, state: dict):
+    if "claude_bound_cwd" in state:
+        check_claude_resume_frame(obj, state)
     t = obj.get("type")
     sid = obj.get("session_id")
     if t == "system" and obj.get("subtype") == "init" and state.get("conversation_reset"):
@@ -827,7 +881,8 @@ def claude_compact(sess: Session, timeout: int) -> dict:
     if not sess.native:
         return {"ok": False, "harness": "claude",
                 "error": "no native Claude session yet"}
-    cmd = [claude, "-p", "--resume", sess.native,
+    source, snapshot = claude_adopted_source(sess, claude) if sess.native_adopted else (None, None)
+    cmd = [claude, "-p", "--resume", str(source) if source is not None else sess.native,
            "--output-format", "stream-json", "--verbose"]
     if sess.model:
         cmd += ["--model", sess.model]
@@ -841,17 +896,25 @@ def claude_compact(sess: Session, timeout: int) -> dict:
         return {"ok": False, "harness": "claude", "error": "compact timed out"}
     final = ""
     is_error = False
+    state = {"claude_session": sess.native, "claude_bound_cwd": sess.cwd}
     for line in p.stdout.splitlines():
         try:
             obj = json.loads(line)
         except Exception:
             continue
+        if source is not None:
+            check_claude_resume_frame(obj, state)
         if obj.get("type") == "result":
             final = obj.get("result") or ""
             is_error = bool(obj.get("is_error"))
     if p.returncode != 0 and not final:
         return {"ok": False, "harness": "claude", "transport": "print-session",
                 "error": clip(p.stderr or f"exit {p.returncode}", 2000)}
+    if source is not None and not is_error:
+        if not state.get("claude_success") or not any(
+                row.get("subtype") == "compact_boundary" for row in claude_appended_nodes(sess, source, snapshot)):
+            raise SessionOperationError(409, "native_result_unverified",
+                                        "Claude Code did not save compaction in the original session")
     return {"ok": not is_error, "harness": "claude", "transport": "print-session",
             "result": clip(final, 4000),
             "duration_ms": int((time.time() - started) * 1000),
@@ -1852,13 +1915,15 @@ def close_cli_process(process):
 
 
 def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
-                   parser, on_idle=None):
+                   parser, on_idle=None, *, verify_result=None):
     state = {"session": sess.id, "native": sess.native, "text": "",
              "final": "", "usage": {}, "is_error": False, "error_text": "",
              "result_seen": False, "saw_partial": False,
              "tools_seen": set(), "tool_names": {}}
     if harness == "opencode" and sess.native and sess.native_ready:
         state["opencode_session"] = sess.native
+    if harness == "claude" and sess.native_adopted:
+        state.update(claude_session=sess.native, claude_bound_cwd=sess.cwd)
     yield {"type": "status", "state": "starting", "harness": harness}
     try:
         # OpenCode run uses PWD to select the project, including on resume.
@@ -1928,6 +1993,8 @@ def run_json_lines(sess: Session, cmd: list[str], timeout: int, harness: str,
     if harness == "pi" and not state["result_seen"]:
         yield {"type": "error", "message": "Pi 未返回本轮的 agent_settled 完成事件"}
         return
+    if verify_result is not None:
+        verify_result(state)
     metrics = state.get("turn_metrics", {})
     if (harness == "opencode" and (steps := state.get("finished_steps"))
             and not state.get("unidentified_step") and not state.get("ran_subagent")
@@ -3782,7 +3849,7 @@ def pi_catalog_label(cwd, native, path, info, mtime_ns):
 
 
 NATIVE_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-NATIVE_READ_ONLY = {"pi", "claude", "grok"}
+NATIVE_READ_ONLY = {"pi", "grok"}
 
 
 def claude_history_sdk():
@@ -3791,6 +3858,79 @@ def claude_history_sdk():
     except ImportError:
         return None
     return project_key_for_directory, get_session_messages_from_store
+
+
+@functools.lru_cache(maxsize=8)
+def claude_resume_version(binary, cwd, binary_stamp):
+    output = native_cli_read([binary, "--version"], cwd, 5, 4096, None).decode().strip()
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+) \(Claude Code\)", output)
+    # Since 2.1.169 the active list also includes blocked and newly started background sessions.
+    return match is not None and tuple(map(int, match.groups())) >= (2, 1, 169)
+
+
+def claude_can_adopt(binary, cwd):
+    if not binary or os.environ.get("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "").strip().lower() not in (
+            "", "0", "false", "off", "no"):
+        return False
+    try:
+        return claude_resume_version(binary, cwd, claude_file_stamp(os.stat(binary)))
+    except (OSError, ValueError, TimeoutError, RpcFrameLimit):
+        return False
+
+
+def claude_require_idle(binary, cwd, native, on_idle=None):
+    try:
+        # The CLI filters out dead processes and includes active background sessions.
+        active = json.loads(native_cli_read([binary, "agents", "--json"], cwd, 5, 2 * 1024 * 1024, on_idle))
+        if not isinstance(active, list) or any(not isinstance(row, dict) or not isinstance(row.get("cwd"), str)
+                                               for row in active):
+            raise ValueError("invalid Claude session list")
+    except (OSError, ValueError, TimeoutError, RpcFrameLimit):
+        raise SessionOperationError(409, "native_state_unavailable", "could not check Claude Code session activity") from None
+    if any(row.get("sessionId") == native or (not row.get("sessionId") and row["cwd"] == cwd)
+           for row in active):
+        raise SessionOperationError(409, "native_terminal_active", "close the Claude Code session in the terminal and retry")
+
+
+def claude_project_directory(project):
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    custom = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME") if config else None
+    key = custom or project
+    if not key or key in (".", "..") or Path(key).name != key:
+        raise ValueError("invalid Claude project directory")
+    return Path(config or Path.home() / ".claude").expanduser().resolve() / "projects" / key
+
+
+def claude_file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
+
+
+def claude_adopted_source(sess, binary, on_idle=None):
+    sdk = claude_history_sdk()
+    if not sdk or not claude_can_adopt(binary, sess.cwd):
+        raise SessionOperationError(409, "native_read_only", "Claude Code session continuation is unavailable")
+    project = sdk[0](sess.cwd)
+    path = claude_project_directory(project) / (sess.native + ".jsonl")
+    if str(path) != sess.native_source or not NATIVE_UUID.fullmatch(sess.native):
+        raise SessionOperationError(409, "native_selection_changed", "the Claude transcript location changed")
+    claude_require_idle(binary, sess.cwd, sess.native, on_idle)
+    return path, claude_bound_snapshot(sess, path)
+
+
+def claude_bound_snapshot(sess, path):
+    try:
+        return claude_scoped_snapshot(sess.cwd, sess.native, path)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RecursionError):
+        raise SessionOperationError(409, "native_selection_changed", "the Claude transcript could not be verified") from None
+
+
+def claude_appended_nodes(sess, path, snapshot):
+    connected = {row["uuid"] for row in snapshot.records}
+    for row in claude_bound_snapshot(sess, path).records:
+        uid = row["uuid"]
+        if uid not in connected and (row["parentUuid"] in connected or row.get("logicalParentUuid") in connected):
+            connected.add(uid)
+            yield row
 
 
 def claude_visible_text(message):
@@ -3816,19 +3956,26 @@ class ClaudeReadSnapshot:
         return self.entries if key == self.key else None
 
 
-def claude_scoped_snapshot(cwd, native, path, stamp):
+class ClaudeTranscript(NamedTuple):
+    records: list[dict]
+    hidden: set[str]
+    title: str
+    digest: str
+
+
+def claude_scoped_snapshot(cwd, native, path, stamp=None):
     changed = SessionOperationError(409, "native_selection_changed", "the Claude transcript has changed")
     nodes, ids, hidden = [], set(), set()
     title = ""
     try:
         with native_transcript_file(path) as (source, info):
-            if (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns) != stamp:
+            current = claude_file_stamp(info)
+            if stamp is not None and current != stamp:
                 raise changed
             if info.st_size > 16 * 1024 * 1024:
                 raise SessionOperationError(422, "native_history_limit", "the Claude transcript exceeds the read limit")
             raw = source.read(info.st_size)
-            end = os.fstat(source.fileno())
-            if not os.path.samestat(info, path.lstat()) or (end.st_mtime_ns, end.st_size, end.st_ctime_ns) != stamp[2:]:
+            if len(raw) != info.st_size or claude_file_stamp(path.lstat()) != current or path.resolve() != path:
                 raise changed
     except FileNotFoundError:
         raise changed
@@ -3847,9 +3994,9 @@ def claude_scoped_snapshot(cwd, native, path, stamp):
         if (entry.get("cwd") != cwd or entry.get("sessionId") != native or not isinstance(uid, str)
                 or not NATIVE_UUID.fullmatch(uid) or uid in ids):
             raise changed
-        parent = entry["parentUuid"]
-        if parent is not None and (not isinstance(parent, str) or parent not in ids):
-            raise changed
+        for parent in (entry["parentUuid"], entry.get("logicalParentUuid")):
+            if parent is not None and (not isinstance(parent, str) or parent not in ids):
+                raise changed
         ids.add(uid)
         nodes.append(entry)
         if entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isApiErrorMessage"):
@@ -3860,7 +4007,7 @@ def claude_scoped_snapshot(cwd, native, path, stamp):
                 raise changed
     if not nodes:
         raise changed
-    return nodes, hidden, title
+    return ClaudeTranscript(nodes, hidden, title, hashlib.sha256(raw).hexdigest())
 
 
 @functools.lru_cache(maxsize=512)
@@ -3876,8 +4023,7 @@ class ClaudeWorkspaceHistory:
         self.cwd = cwd
         make_key, self.read_messages = sdk
         self.project = make_key(cwd)
-        folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser().resolve()
-        folder = folder / "projects" / self.project
+        folder = claude_project_directory(self.project)
         self.files = {}
         if folder.exists():
             if folder.resolve() != folder:
@@ -3893,7 +4039,7 @@ class ClaudeWorkspaceHistory:
                         st = item.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue
-                    self.files[native] = (Path(item.path), (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns))
+                    self.files[native] = (Path(item.path), claude_file_stamp(st))
         self.ordered = sorted(self.files, key=lambda k: (-self.files[k][1][2], k))
 
     def page(self, cursor):
@@ -3916,7 +4062,7 @@ class ClaudeWorkspaceHistory:
 
 
 def claude_file_preview(cwd, project, read_messages, native, path, stamp, *, title_only=False):
-    records, hidden, title = claude_scoped_snapshot(cwd, native, path, stamp)
+    records, hidden, title, digest = claude_scoped_snapshot(cwd, native, path, stamp)
     snapshot = ClaudeReadSnapshot(project, native, records)
     selected = asyncio.run(read_messages(snapshot, native, directory=cwd))
     messages, total = [], 0
@@ -3941,7 +4087,8 @@ def claude_file_preview(cwd, project, read_messages, native, path, stamp, *, tit
     if title_only:
         return "" if visible else None
     first = next((m["text"] for m in messages if m["role"] == "user"), "")
-    return native_preview("claude", cwd, {"native_session": native, "title": title or native_catalog_title(first)}, "", messages)
+    return native_preview("claude", cwd, {"native_session": native, "title": title or native_catalog_title(first)}, "",
+                          messages, settings=[str(path), digest])
 
 
 def grok_build_in_workspace(item, cwd):
@@ -5844,7 +5991,10 @@ class Bridge:
             if sdk is None:
                 yield None, {"state": "sdk_required", "list": False, "load": False, "adopt": False}
             else:
-                yield ClaudeWorkspaceHistory(cwd, sdk), {"state": "available", "list": True, "load": True, "adopt": False}
+                yield ClaudeWorkspaceHistory(cwd, sdk), {
+                    "state": "available", "list": True, "load": True,
+                    "adopt": claude_can_adopt(command[0], cwd),
+                }
             return
         if backend == "pi":
             yield PiWorkspaceHistory(cwd), {"state": "available", "list": True, "load": True, "adopt": False}
@@ -5877,7 +6027,7 @@ class Bridge:
         public = {"ok": True, "backend": backend, "cwd": cwd}
         state = "unsupported"
         command = None
-        if backend in ACP_COMMANDS or backend == "codex" or backend in NATIVE_READ_ONLY:
+        if backend in ACP_COMMANDS or backend in ("codex", "claude") or backend in NATIVE_READ_ONLY:
             command = find_cli_command(backend)
             state = "not_installed"
         if not command:
@@ -5906,6 +6056,9 @@ class Bridge:
                     hidden = self.registry.private_gui_native_ids(backend, cwd) if device else ()
                     page = self.native_handles.list_sessions(connection, backend, cwd, body.get("cursor"), hidden=hidden)
                     return {**public, **page}
+                read_only = backend in NATIVE_READ_ONLY or capabilities.get("adopt") is False
+                if action == "adopt" and read_only:
+                    raise SessionOperationError(409, "native_read_only", "this workspace history is read-only")
                 cursor, native = selection
                 if device and native in self.registry.private_gui_native_ids(backend, cwd):
                     raise SessionOperationError(404, "session_not_found", "session not found")
@@ -5913,20 +6066,36 @@ class Bridge:
                 row = rows.get(native)
                 if row is None:
                     raise SessionOperationError(409, "native_selection_changed", "this session is no longer listed in this workspace")
-                if backend in NATIVE_READ_ONLY:
+                if read_only:
                     preview = grok_history(connection, cwd, row) if backend == "grok" else connection.preview(row)
                     return {"ok": True, **preview, "adopt": False}
-                existing = self.registry.native_binding(backend, cwd, native)
+                try:
+                    existing = self.registry.native_binding(backend, cwd, native)
+                except SessionOperationError as exc:
+                    if backend == "claude" and action == "preview" and exc.code == "native_already_bound":
+                        return {"ok": True, **connection.preview(row), "adopt": False}
+                    raise
                 with self.native_preview_operation(existing):
+                    source = ""
                     if backend == "codex":
                         preview = codex_history(connection, cwd, row, adopting=action == "adopt")
+                    elif backend == "claude":
+                        path, stamp = connection.files[native]
+                        source = str(path)
+                        if existing is not None and existing.native_source != source:
+                            raise SessionOperationError(409, "native_selection_changed", "the Claude transcript location changed")
+                        preview = {**connection.preview(row), "adopt": True}
                     else:
                         preview = native_history(connection, backend, cwd, row)
                     if action == "preview":
                         return {"ok": True, **preview}
                     if preview["receipt"] != receipt:
                         raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
-                    session = self.registry.adopt_native(backend, cwd, native, preview["model"])
+                    if backend == "claude":
+                        claude_require_idle(command[0], cwd, native)
+                        if not path.exists() or claude_file_stamp(path.lstat()) != stamp:
+                            raise SessionOperationError(409, "native_preview_changed", "the conversation changed, preview it again")
+                    session = self.registry.adopt_native(backend, cwd, native, preview["model"], source=source)
                     return {"ok": True, "session": self.session_info(session)}
         except SessionOperationError as exc:
             if action == "capabilities" and exc.code == "native_unverified_scope":
@@ -5986,6 +6155,8 @@ class Bridge:
             info["transport"] = "acp" if self.opencode_uses_acp(sess) else "run-session"
             if sess.native_adopted:
                 info["interactivePermissions"] = True
+        elif sess.harness == "claude" and sess.native_adopted:
+            info.update(transport="print-session", interactivePermissions=False)
         if sess.terminal_sync is not None:
             info["terminal_sync"] = sess.terminal_sync
         if sess.terminal_sync is True:
@@ -6023,6 +6194,8 @@ class Bridge:
     def verify_terminal_receiver(self, sess, body):
         if sess.native_adopted:
             self.verify_native_turn(sess, body)
+            if sess.harness == "claude":
+                claude_adopted_source(sess, find_cli("claude"))
         if "terminal_receipt" not in body:
             return
         settings = self.check_terminal_receipt(sess, body["terminal_receipt"])
@@ -6031,13 +6204,18 @@ class Bridge:
             raise SessionOperationError(409, "terminal_session_changed", "terminal session or settings changed")
 
     def verify_native_turn(self, sess, body):
-        if (sess.harness not in ("agy", "codex", "opencode") or not sess.native_ready or not isinstance(sess.native, str)
+        if (sess.harness not in ("agy", "claude", "codex", "opencode") or not sess.native_ready or not isinstance(sess.native, str)
                 or not NATIVE_ID_RE.fullmatch(sess.native)):
             raise SessionOperationError(409, "native_selection_changed", "the Host binding has lost its native session")
         if self.native_workspace(sess.cwd) != sess.cwd:
             raise SessionOperationError(403, "native_workspace_denied", "working directory is no longer allowed")
         if body.get("memory_context") or body.get("history_attachments") or body.get("system"):
             raise SessionOperationError(409, "native_settings_changed", "this native conversation uses its original context")
+        if sess.harness == "claude":
+            if body.get("interactive_permissions") is True:
+                raise SessionOperationError(409, "native_settings_changed", "Claude Code print mode uses the Host permission settings")
+            if re.match(r"\s*/(?:clear|reset|new|resume|branch|fork|rewind)(?:\s|$)", str(body.get("text", ""))):
+                raise SessionOperationError(409, "native_terminal_command", "run this Claude Code command in the terminal")
 
     def create_session(self, body: dict) -> Session:
         harness = str(body.get("harness") or "").strip()
@@ -6360,11 +6538,13 @@ class Bridge:
                 "native_session": sess.native}
 
     def compact(self, sess: Session) -> dict:
-        if sess.native_adopted and sess.harness == "opencode":
+        if sess.native_adopted and sess.harness in ("claude", "opencode"):
             self.verify_native_turn(sess, {})
         started = time.time()
         try:
             result = COMPACTERS[sess.harness](sess, self.args.compact_timeout)
+        except SessionOperationError as exc:
+            result = {"ok": False, "harness": sess.harness, "code": exc.code, "error": str(exc)}
         except Exception as exc:
             traceback.print_exc()
             result = {"ok": False, "harness": sess.harness,

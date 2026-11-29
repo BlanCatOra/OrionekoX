@@ -153,6 +153,9 @@ void main() {
           'model': 'cli-native-model',
           'receipt': previewRevision,
           'messages': nativeRows,
+          if (session['harness'] == 'claude' &&
+              session['transport'] == 'print-session')
+            'adopt': true,
         });
       } else if (path == '${prefix}adopt' &&
           body['selection'] == handle &&
@@ -195,7 +198,9 @@ void main() {
             'type': 'done',
             'session_id': bridge,
             if (session['harness'] != 'opencode') 'native_session': native,
-            'text': parts.join(session['harness'] == 'codex' ? '\n\n' : ''),
+            'text': parts.join(
+              {'codex', 'claude'}.contains(session['harness']) ? '\n\n' : '',
+            ),
           }),
         );
         await res.close();
@@ -627,6 +632,18 @@ void main() {
       expect(chat.currentDraft, '留在原对话里的草稿');
     });
   }
+
+  testWidgets('Claude Code 的预览保留副本并提供原会话接入', (tester) async {
+    await mountReadOnly(tester, 'claude');
+    session
+      ..['transport'] = 'print-session'
+      ..['interactivePermissions'] = false;
+    await showReadOnlyPreview(tester);
+    expect(find.text('导入聊天副本'), findsOneWidget);
+    expect(find.text('接入并打开'), findsOneWidget);
+    expect(paths.where((p) => p.endsWith('/adopt')), isEmpty);
+    expect(turns, isEmpty);
+  });
 
   testWidgets('确认副本时来源正文或目标 Agent 已变化，保留当前聊天', (tester) async {
     final owner = chat.activeSessionId;
@@ -1354,6 +1371,7 @@ void main() {
 
   for (final (backend, label, separator) in [
     ('codex', 'Codex', '\n\n'),
+    ('claude', 'Claude Code', '\n\n'),
     ('agy', 'AGY', ''),
     ('opencode', 'OpenCode', ''),
   ]) {
@@ -1362,6 +1380,9 @@ void main() {
       if (backend == 'opencode') {
         session['transport'] = 'acp';
         session['interactivePermissions'] = true;
+      } else if (backend == 'claude') {
+        session['transport'] = 'print-session';
+        session['interactivePermissions'] = false;
       }
       providers.upsertAgent(
         providers.activeAgentById('desk')!.copyWith(harness: backend),
@@ -1387,6 +1408,10 @@ void main() {
       ]);
       if (backend == 'opencode')
         expect(turns.single['interactive_permissions'], true);
+      if (backend == 'claude') {
+        expect(turns.single['interactive_permissions'], isNull);
+        expect(turns.single['terminal_receipt'], isNull);
+      }
       final messages = chat.messagesOf(owner);
       expect(messages.take(before.length).map((row) => row.toJson()), before);
       expect(messages.skip(before.length).map((row) => row.text), [

@@ -398,10 +398,12 @@ class _NativeBrowserState extends State<OxNativeConversationBrowser> {
                 label: '接入并打开',
                 onPressed: busy ? null : () => _adopt(p),
               ),
-            ] else ...[
+            ],
+            if (p.canCopy) ...[
               SizedBox(height: t.spacing.md),
               OxButton(
                 label: '导入聊天副本',
+                tone: p.canAdopt ? OxButtonTone.secondary : OxButtonTone.primary,
                 onPressed: busy ? null : () => _copy(p),
               ),
             ],

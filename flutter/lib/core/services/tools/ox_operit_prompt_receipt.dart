@@ -148,6 +148,18 @@ class OxOperitPromptReceipt {
     return null;
   }
 
+  static OxOperitPromptReceipt? readHostContext(Object? value) {
+    final receipt = read(value);
+    if (receipt == null ||
+        receipt.tools != null ||
+        receipt.toolCatalog != null ||
+        receipt.planModeFingerprint != null ||
+        receipt.hooks.any((hook) => hook.family != OxOperitPromptFamily.compose)) {
+      return null;
+    }
+    return receipt;
+  }
+
   static OxOperitPromptToolCatalog? _readToolCatalog(Object? value) {
     if (value case {'sent': List sent, 'removed': List removed}
         when sent
