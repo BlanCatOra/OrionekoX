@@ -16,15 +16,19 @@ Future<bool?> showDreamingSourceRevisionSheet(
   Listenable? sourceChanges,
 }) {
   final store = providers.memoryStore;
-  List<OxDreamingSourceRevision> preview() =>
+  List<OxDreamingSourceRevision> preview([String? replacementText]) =>
       store.previewDreamingSourceRevisions(
         record,
         chatSource: chatSource(),
         conversationRecords: conversationRecords(),
+        replacementText: replacementText,
       );
   var revisions = preview();
   OxDreamingSourceRevision? selected;
+  var sourceText = '';
+  var checkedText = '';
   var body = '';
+  String? bodySourceDigest;
   String? error;
 
   return OxSheet.show<bool>(
@@ -46,10 +50,13 @@ Future<bool?> showDreamingSourceRevisionSheet(
           void refresh() {
             if (!canAct()) return;
             try {
-              final next = preview();
+              final next = preview(
+                sourceText.trim().isEmpty ? null : sourceText,
+              );
               FocusScope.of(sheet).unfocus();
               redraw(() {
                 revisions = next;
+                checkedText = sourceText;
                 selected = null;
                 error = null;
               });
@@ -93,27 +100,51 @@ Future<bool?> showDreamingSourceRevisionSheet(
               Text(record.content, style: t.typography.body),
               SizedBox(height: sp.md),
               if (revision == null) ...[
-                if (revisions.isEmpty)
-                  Text(
-                    '当前来源不足 ${OxDreamingProvenance.minimumSourceTurns} 个正文一致的独立轮次。',
-                    style: t.typography.bodyMuted,
-                  )
-                else ...[
-                  Text('选择要采用的一组来源', style: t.typography.cardTitle),
-                  for (final option in revisions)
-                    OxListTile(
-                      title: option.original,
-                      subtitle: '${option.provenance.sources.length} 个已核对来源',
-                      showChevron: true,
-                      onTap: () {
-                        if (!canAct()) return;
-                        redraw(() {
-                          selected = option;
-                          body = option.body;
-                          error = null;
-                        });
-                      },
-                    ),
+                OxTextField(
+                  label: '新来源原文',
+                  hint: '粘贴要核对的完整消息',
+                  initialValue: sourceText,
+                  minLines: 1,
+                  maxLines: 3,
+                  showClearButton: true,
+                  onChanged: (value) => redraw(() {
+                    sourceText = value;
+                    error = null;
+                  }),
+                ),
+                SizedBox(height: sp.xs),
+                OxButton(
+                  label: sourceText.trim().isEmpty ? '重新核对来源' : '查找来源',
+                  tone: OxButtonTone.ghost,
+                  onPressed: refresh,
+                ),
+                if (sourceText == checkedText) ...[
+                  SizedBox(height: sp.sm),
+                  if (revisions.isEmpty)
+                    Text(
+                      '当前来源不足 ${OxDreamingProvenance.minimumSourceTurns} 个正文一致的独立轮次。',
+                      style: t.typography.bodyMuted,
+                    )
+                  else ...[
+                    Text('选择要采用的一组来源', style: t.typography.cardTitle),
+                    for (final option in revisions)
+                      OxListTile(
+                        title: option.original,
+                        subtitle: '${option.provenance.sources.length} 个已核对来源',
+                        showChevron: true,
+                        onTap: () {
+                          if (!canAct()) return;
+                          redraw(() {
+                            selected = option;
+                            if (bodySourceDigest != option.provenance.digest) {
+                              body = option.body;
+                              bodySourceDigest = option.provenance.digest;
+                            }
+                            error = null;
+                          });
+                        },
+                      ),
+                  ],
                 ],
               ] else ...[
                 Text('当前来源原文', style: t.typography.cardTitle),
@@ -124,7 +155,7 @@ Future<bool?> showDreamingSourceRevisionSheet(
                 OxTextField(
                   key: ValueKey(revision),
                   label: '修订正文',
-                  initialValue: revision.body,
+                  initialValue: body,
                   minLines: 2,
                   maxLines: 6,
                   onChanged: (value) => redraw(() => body = value),
@@ -139,17 +170,17 @@ Future<bool?> showDreamingSourceRevisionSheet(
                   ),
                 ),
               SizedBox(height: sp.sm),
-              if (revision != null)
+              if (revision != null) ...[
                 OxButton(
                   label: '确认修订为新版本',
                   onPressed: body.trim().isEmpty ? null : confirm,
                 ),
-              OxButton(
-                label: '重新核对来源',
-                tone: OxButtonTone.ghost,
-                onPressed: refresh,
-              ),
-              if (revision == null)
+                OxButton(
+                  label: '重新核对来源',
+                  tone: OxButtonTone.ghost,
+                  onPressed: refresh,
+                ),
+              ] else
                 OxButton(
                   label: '编辑记忆正文',
                   tone: OxButtonTone.ghost,

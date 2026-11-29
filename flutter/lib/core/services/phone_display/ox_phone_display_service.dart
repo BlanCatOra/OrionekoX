@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 
 enum OxPhoneDisplayConnection { unavailable, permission, connecting, ready }
@@ -6,6 +8,13 @@ enum OxPhoneDisplayOwner { user, agent }
 
 typedef OxPhoneDisplayContacts = ({Offset first, Offset second});
 typedef OxPhoneDisplayConversation = ({String agentId, String sessionId});
+typedef OxPhoneDisplayAgentGesture = ({
+  String sessionId,
+  int controlEpoch,
+  int foregroundEpoch,
+  String kind,
+  List<Offset> points,
+});
 
 enum OxPhoneDisplayKey {
   left('左方向键'),
@@ -188,8 +197,12 @@ class OxPhoneDisplayService {
 
   static const channelName = 'orionekox/secondary_display';
   static const maxTextLength = 512;
+  static final _agentGestures =
+      StreamController<OxPhoneDisplayAgentGesture>.broadcast();
 
   final MethodChannel channel;
+
+  Stream<OxPhoneDisplayAgentGesture> get agentGestures => _agentGestures.stream;
 
   Future<OxPhoneDisplayStatus> status() async {
     try {
@@ -270,9 +283,48 @@ class OxPhoneDisplayService {
       onRequest == null
           ? null
           : (call) async {
-              if (call.method == 'previewRequested') onRequest();
+              if (call.method == 'previewRequested') {
+                onRequest();
+              } else if (call.method == 'agentGesture' &&
+                  _agentGestures.hasListener) {
+                _publishAgentGesture(call.arguments);
+              }
             },
     );
+  }
+
+  void _publishAgentGesture(Object? value) {
+    if (value case {
+      'sessionId': final String sessionId,
+      'controlEpoch': final int controlEpoch,
+      'foregroundEpoch': final int foregroundEpoch,
+      'kind': final String kind,
+      'points': final List<Object?> coordinates,
+    }) {
+      final count = switch (kind) {
+        'tap' || 'longPress' => 2,
+        'swipe' || 'pinch' => 4,
+        _ => 0,
+      };
+      if (count == 0 ||
+          coordinates.length != count ||
+          coordinates.any((v) => v is! num || !v.isFinite || v < 0 || v > 1)) {
+        return;
+      }
+      _agentGestures.add((
+        sessionId: sessionId,
+        controlEpoch: controlEpoch,
+        foregroundEpoch: foregroundEpoch,
+        kind: kind,
+        points: [
+          for (var i = 0; i < count; i += 2)
+            Offset(
+              (coordinates[i] as num).toDouble(),
+              (coordinates[i + 1] as num).toDouble(),
+            ),
+        ],
+      ));
+    }
   }
 
   Future<bool> takePendingPreview() async {

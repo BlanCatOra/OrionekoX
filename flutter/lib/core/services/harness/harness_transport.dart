@@ -30,6 +30,10 @@ typedef _AttachmentUpload = ({
   int bytes,
   _AttachmentProgress? progress,
 });
+typedef _VerifiedTerminalRoute = ({
+  OxHarnessConnectionConfig config,
+  OxHarnessTerminalSettings settings,
+});
 
 /// Harness 桥接的 HTTP 客户端。
 ///
@@ -726,7 +730,7 @@ class OxHarnessTransport {
     }
   }
 
-  Future<void> verifyTerminalReplayRoute(
+  Future<OxHarnessTerminalSettings> verifyTerminalReplayRoute(
     OxHarnessConnectionConfig candidate,
     OxHarnessConversation source, {
     required String cwd,
@@ -740,6 +744,7 @@ class OxHarnessTransport {
         info.cwd != cwd || info.model != model) {
       throw const OxHarnessException('备用地址未确认原项目和原生会话。请核对电脑的共享项目。');
     }
+    return settings;
   }
 
   _TerminalReplayRouting? _terminalReplayRouting(
@@ -747,9 +752,8 @@ class OxHarnessTransport {
     OxHarnessSessions sessions,
     OxHarnessConversation? record,
     OxHarnessTurnCallbacks callbacks,
-    void Function() verifyOwner, {
-    required bool verifyPrimaryBeforeRead,
-  }) {
+    void Function() verifyOwner,
+  ) {
     if (source.usesManagedHost || record == null || record.terminalReplayRoute == null) return null;
     final saved = record.terminalReplayRoute!;
     Future<void> checkSaved() async {
@@ -759,7 +763,7 @@ class OxHarnessTransport {
           current.bridge != record.bridge || current.nativeSession != record.nativeSession ||
           current.terminalHostKey != record.terminalHostKey || current.terminalReceipt != record.terminalReceipt ||
           current.nativeAdopted != record.nativeAdopted) {
-        throw const _HarnessReplayDisconnected('备用连接设置已改变。请重新打开「继续接收」核对连接。');
+        throw const _HarnessReplayDisconnected('备用连接设置已改变。请在「更换电脑连接」中核对地址。');
       }
     }
 
@@ -767,7 +771,7 @@ class OxHarnessTransport {
       source,
       verifyOwner: verifyOwner,
       checkSaved: checkSaved,
-      verifyPrimary: !verifyPrimaryBeforeRead ? null : (call) async {
+      verifyPrimary: (call) async {
         final settings = await readBoundSettings(source, record, call: call);
         if (settings.receipt != record.terminalReceipt || settings.info.nativeSession != record.nativeSession) {
           throw const _HarnessReplayDisconnected('电脑会话设置已改变，请核验原连接。');
@@ -778,9 +782,11 @@ class OxHarnessTransport {
           await checkSaved();
           final route = await sessions.openTerminalReplayRoute(record, source, saved);
           call.throwIfCancelled();
-          await verifyTerminalReplayRoute(route.config, record, cwd: route.cwd, model: route.model, call: call);
+          final settings = await verifyTerminalReplayRoute(
+            route.config, record, cwd: route.cwd, model: route.model, call: call,
+          );
           await checkSaved();
-          return route.config;
+          return (config: route.config, settings: settings);
         } on _HarnessReplayRouteUnavailable {
           rethrow;
         } on OxHarnessException catch (error) {
@@ -893,12 +899,16 @@ class OxHarnessTransport {
     required Directory? staging,
   }) async {
     String? retryAttempt;
+    String? preparedTerminalAttempt;
+    var usingBackup = false;
+    var submissionStarted = false;
     try {
       if (!config.isConfigured) {
         throw OxHarnessException('Harness 桥接地址未配置');
       }
       OxHarnessTerminalSettings? terminal;
-      OxHarnessConversation? terminalRecord;
+      _TerminalReplayRouting? routing;
+      var sendRoute = config;
       final adopted = OxHarnessTerminalPreview.isTerminalOwner(owner);
       String? boundAgent;
       void verifyOwner() {
@@ -907,16 +917,34 @@ class OxHarnessTransport {
           throw OxHarnessException('原 CLI 会话的 Agent 归属已改变。');
         }
       }
+
+      Future<bool> useBackup(Object error) async {
+        final routes = routing;
+        if (routes == null || usingBackup || !_temporaryRouteFailure(error)) return false;
+        verifyOwner();
+        usingBackup = true;
+        final verified = await routes.verifyBackup(call);
+        verifyOwner();
+        sendRoute = verified.config;
+        terminal = verified.settings;
+        return true;
+      }
+
       if (adopted) {
         final record = await sessions.read(owner, config);
         boundAgent = callbacks.terminalAgentId?.call();
         if (!record.hasTerminalSettings(config, boundAgent)) {
           throw OxHarnessException('原 CLI 会话的绑定或 Agent 连接已改变，请核对原对话。');
         }
-        terminalRecord = record;
-        terminal = await readBoundSettings(config, record, call: call);
-        if (terminal.receipt != record.terminalReceipt || terminal.info.nativeSession != record.nativeSession) {
-          throw OxHarnessException('原 CLI 会话或运行设置已改变，无法继续发送。');
+        routing = _terminalReplayRouting(config, sessions, record, callbacks, verifyOwner);
+        try {
+          final settings = await readBoundSettings(config, record, call: call);
+          if (settings.receipt != record.terminalReceipt || settings.info.nativeSession != record.nativeSession) {
+            throw OxHarnessException('原 CLI 会话或运行设置已改变，无法继续发送。');
+          }
+          terminal = settings;
+        } catch (error) {
+          if (!await useBackup(error)) rethrow;
         }
         verifyOwner();
       }
@@ -942,6 +970,7 @@ class OxHarnessTransport {
       final prepareMemory = callbacks.prepareMemory;
       if (memorySupported && prepareMemory != null) await prepareMemory(call);
       while (true) {
+        submissionStarted = false;
         call.throwIfCancelled();
         final latestMemory = readMemory?.call();
         if (latestMemory?.notice case final notice?) {
@@ -960,6 +989,7 @@ class OxHarnessTransport {
           memory: memory,
           retryAttempt: retryAttempt,
         );
+        if (adopted) preparedTerminalAttempt = prepared.attempt;
         var bridge = prepared.bridge;
         if (adopted && bridge != terminal!.info.sessionId) throw OxHarnessException('原电脑会话已失效。');
         if (bridge.isEmpty) {
@@ -1003,7 +1033,6 @@ class OxHarnessTransport {
         final requestId = config.usesContainer ? null : _secureHex(16);
         final body = <String, dynamic>{
           'text': prepared.prompt,
-          'terminal_receipt': ?terminal?.wireReceipt,
           'timeout': 600,
           if (interactive) 'interactive_permissions': true,
           if (!config.usesContainer) 'resume_event_stream': true,
@@ -1031,26 +1060,6 @@ class OxHarnessTransport {
           throw OxHarnessException('本次同步的历史附件超过 1024 个，请使用新会话。');
         }
         final pendingAttachments = [...history.values, ...current];
-        for (final (index, file) in pendingAttachments.indexed) {
-          verifyOwner();
-          await _upload(
-            config: config,
-            bridge: bridge,
-            file: file,
-            callbacks: callbacks,
-            call: call,
-            staging: staging,
-            terminal: terminal,
-            verifyOwner: verifyOwner,
-            progress: _attachmentObserver(
-              file,
-              index: index + 1,
-              count: pendingAttachments.length,
-              callback: callbacks.onAttachmentProgress,
-              verifyActive: verifyOwner,
-            ),
-          );
-        }
         if (current.isNotEmpty) {
           body['attachments'] = [for (final file in current) file.toReference()];
         }
@@ -1067,45 +1076,34 @@ class OxHarnessTransport {
             ? null
             : callbacks.onSubmissionChanged;
         final durableRequestId = onSubmission == null ? null : requestId;
-        if (durableRequestId != null) {
-          await sessions.stageReplayRequest(
-            owner: owner,
-            config: config,
-            userId: userId,
-            attempt: prepared.attempt,
-            bridge: bridge,
-            requestId: durableRequestId,
-          );
-          verifyOwner();
-        }
-
         var client = HttpClient()..connectionTimeout = connectTimeout;
-        final routing = _terminalReplayRouting(
-          config, sessions, terminalRecord, callbacks, verifyOwner,
-          verifyPrimaryBeforeRead: false,
-        );
         OxHarnessConnectionConfig? responseRoute;
         String? replayId;
         String? turnConnection;
-        var submissionStarted = false;
+        var requestStaged = false;
+        Future<void> Function()? verifySendRoute() => usingBackup
+            ? () => routing!.checkSavedRoute(sendRoute)
+            : null;
         try {
           Future<HttpClientResponse> submit() => _open(
             client,
-            config,
+            sendRoute,
             '/v1/sessions/$bridge/turns',
             'POST',
             routing != null && turnReadTimeout > _replayHeartbeatTimeout
                 ? _replayHeartbeatTimeout : turnReadTimeout,
-            body: body,
+            body: {...body, 'terminal_receipt': ?terminal?.wireReceipt},
             turnRequestId: requestId,
             call: call,
             onConnection: (binding) {
-              if (turnConnection != null && binding != turnConnection) {
+              final ownerBinding = usingBackup ? config.memoryBinding : binding;
+              if (turnConnection != null && ownerBinding != turnConnection) {
                 throw const OxHarnessException('Ubuntu 桥接已更改，请重新发送。');
               }
-              turnConnection = binding;
+              turnConnection = ownerBinding;
             },
             followRedirects: !adopted && !interactive && prepared.memory.isEmpty,
+            verifyRoute: verifySendRoute(),
             beforeBody: (binding) {
               if (adopted) {
                 verifyOwner();
@@ -1125,14 +1123,60 @@ class OxHarnessTransport {
                   );
                 }
               }
-              onSubmission?.call(bridge, requestId, prepared.attempt, binding);
+              onSubmission?.call(bridge, requestId, prepared.attempt, turnConnection!);
+              routing?.connected(sendRoute);
               submissionStarted = true;
             },
           );
+
+          Future<HttpClientResponse> prepareAndSubmit() async {
+            for (final (index, file) in pendingAttachments.indexed) {
+              verifyOwner();
+              await _upload(
+                config: sendRoute,
+                bridge: bridge,
+                file: file,
+                callbacks: callbacks,
+                call: call,
+                staging: staging,
+                terminal: terminal,
+                verifyOwner: verifyOwner,
+                verifyRoute: verifySendRoute(),
+                progress: _attachmentObserver(
+                  file,
+                  index: index + 1,
+                  count: pendingAttachments.length,
+                  callback: callbacks.onAttachmentProgress,
+                  verifyActive: verifyOwner,
+                ),
+              );
+            }
+            if (durableRequestId != null && !requestStaged) {
+              await sessions.stageReplayRequest(
+                owner: owner,
+                config: config,
+                userId: userId,
+                attempt: prepared.attempt,
+                bridge: bridge,
+                requestId: durableRequestId,
+              );
+              requestStaged = true;
+              verifyOwner();
+            }
+            return submit();
+          }
+
           HttpClientResponse? submitted;
           Object? submissionError;
           try {
-            submitted = await submit();
+            try {
+              submitted = await prepareAndSubmit();
+            } catch (error) {
+              if (submissionStarted || !await useBackup(error)) rethrow;
+              client.close(force: true);
+              client = HttpClient()..connectionTimeout = connectTimeout;
+              submitted = await prepareAndSubmit();
+            }
           } on IOException catch (error) {
             submissionError = error;
           } on TimeoutException catch (error) {
@@ -1206,11 +1250,18 @@ class OxHarnessTransport {
             continue;
           }
           if (code != 200) {
+            if (usingBackup && code == HttpStatus.unauthorized) {
+              throw OxHarnessException(_backupAuthorizationRejected.message);
+            }
             final detail =
-                conflictDetail ??
-                await _readAll(response, turnReadTimeout, call: call);
+                conflictDetail ?? (adopted
+                  ? await _readRejection(response, requestReadTimeout, call: call)
+                  : await _readAll(response, turnReadTimeout, call: call));
             if (_isSessionBusy(code, detail)) {
               throw OxHarnessException(_sessionBusyMessage);
+            }
+            if (usingBackup && code == HttpStatus.forbidden) {
+              throw OxHarnessException('备用连接拒绝本轮请求（HTTP $code）。${oxHarnessClip(detail, 600)}');
             }
             throw OxHarnessException(
               '桥接 HTTP $code: ${oxHarnessClip(detail, 600)}',
@@ -1258,7 +1309,7 @@ class OxHarnessTransport {
             call: call,
             callbacks: callbacks,
             routing: routing,
-            responseRoute: responseRoute,
+            responseRoute: responseRoute ?? sendRoute,
           );
           return;
         } finally {
@@ -1279,12 +1330,25 @@ class OxHarnessTransport {
           }
         }
       }
-    } on OxHarnessCancelledException {
-      // 取消由调用方处理，不作为错误上报。
-      return;
     } catch (error) {
-      if (!call.isCancelled) {
-        _reportTurnError(callbacks, error);
+      if (!submissionStarted && preparedTerminalAttempt != null) {
+        try {
+          await sessions.discardUnsubmittedTerminalTurn(
+            owner: owner, config: config, userId: userId, attempt: preparedTerminalAttempt,
+          );
+        } on Exception {
+          if (!call.isCancelled) {
+            callbacks.onError('${_describe(error)} 本地发送记录未能更新。');
+          }
+          return;
+        }
+      }
+      if (!call.isCancelled && error is! OxHarnessCancelledException) {
+        if (usingBackup && !submissionStarted && (_temporaryRouteFailure(error) || error is TlsException)) {
+          callbacks.onError('备用连接暂不可用。${_describe(error)}');
+        } else {
+          _reportTurnError(callbacks, error);
+        }
       }
     }
   }
@@ -1323,7 +1387,6 @@ class OxHarnessTransport {
             call.throwIfCancelled();
             if (!stillOwned()) throw OxHarnessCancelledException();
           },
-          verifyPrimaryBeforeRead: true,
         );
         call.throwIfCancelled();
         if (terminal && routing == null &&
@@ -1690,6 +1753,12 @@ class OxHarnessTransport {
       status == HttpStatus.badGateway ||
       status == HttpStatus.serviceUnavailable ||
       status == HttpStatus.gatewayTimeout;
+
+  static bool _temporaryRouteFailure(Object error) =>
+      error is _HarnessReplayRouteUnavailable ||
+      error is SocketException ||
+      error is HttpException ||
+      error is TimeoutException;
 
   static bool _replayRouteUnavailable(int status) =>
       _retryableTurnStatus(status) ||
@@ -2077,6 +2146,7 @@ class OxHarnessTransport {
     required Directory? staging,
     OxHarnessTerminalSettings? terminal,
     required void Function() verifyOwner,
+    Future<void> Function()? verifyRoute,
     required _AttachmentProgress? progress,
   }) async {
     final path = '/v1/sessions/$bridge/attachments/${file.id}';
@@ -2095,9 +2165,9 @@ class OxHarnessTransport {
         followRedirects: terminal == null,
       );
       final code = existing.statusCode;
-      final raw = await _readAll(existing, requestReadTimeout, call: call);
       call.throwIfCancelled();
       if (code == 200) {
+        final raw = await _readAll(existing, requestReadTimeout, call: call);
         final decoded = jsonDecode(raw);
         final receipt = decoded is Map ? decoded['attachment'] : null;
         OxHarnessAttachment.verifyReceipt(
@@ -2108,7 +2178,11 @@ class OxHarnessTransport {
         return;
       }
       if (code != 404 && code != 409) {
-        throw OxHarnessException('读取桥接附件回执失败 HTTP $code');
+        final message = '读取桥接附件回执失败（HTTP $code）。';
+        if (terminal != null && _retryableTurnStatus(code)) {
+          throw _HarnessReplayRouteUnavailable(message);
+        }
+        throw OxHarnessException(message);
       }
     } finally {
       existingClient.close(force: true);
@@ -2131,6 +2205,7 @@ class OxHarnessTransport {
       final request = await client.putUrl(
         Uri.parse('${network.normalizedEndpoint}$path'),
       );
+      if (verifyRoute != null) await verifyRoute();
       verifyOwner();
       if (config.usesManagedHost || terminal != null) request.followRedirects = false;
       if (terminal?.wireReceipt case final stamp?) request.headers.set('X-Ox-Terminal-Receipt', stamp);
@@ -2153,7 +2228,12 @@ class OxHarnessTransport {
       final response = await request.close().timeout(uploadReadTimeout);
       call.throwIfCancelled();
       final code = response.statusCode;
-      final raw = await _readAll(response, uploadReadTimeout, call: call);
+      if (terminal != null && _retryableTurnStatus(code)) {
+        throw _HarnessReplayRouteUnavailable('桥接附件传输失败（HTTP $code）。');
+      }
+      final raw = terminal != null && code >= 300
+          ? await _readRejection(response, uploadReadTimeout, call: call)
+          : await _readAll(response, uploadReadTimeout, call: call);
       call.throwIfCancelled();
       if (code != 200 && code != 201) {
         if (code == 501 || code == 405) {
@@ -2245,6 +2325,7 @@ class OxHarnessTransport {
     OxHarnessCall? call,
     bool followRedirects = true,
     void Function(String)? onConnection,
+    Future<void> Function()? verifyRoute,
     void Function(String)? beforeBody,
   }) async {
     final token = call?.attachCancelHook(() => client.close(force: true));
@@ -2266,6 +2347,7 @@ class OxHarnessTransport {
         request.headers.set('X-Ox-Turn-Request-Id', turnRequestId);
       }
       if (body != null) {
+        if (verifyRoute != null) await verifyRoute();
         call?.throwIfCancelled();
         beforeBody?.call(network.memoryBinding);
         final encoded = utf8.encode(jsonEncode(body));
@@ -2324,6 +2406,19 @@ class OxHarnessTransport {
       },
     );
     return utf8.decode(buffer.takeBytes(), allowMalformed: !strict);
+  }
+
+  Future<String> _readRejection(
+    HttpClientResponse response,
+    Duration timeout, {
+    required OxHarnessCall call,
+  }) async {
+    try {
+      return await _readAll(response, timeout, call: call);
+    } catch (error) {
+      if (_temporaryRouteFailure(error)) return '';
+      rethrow;
+    }
   }
 
   /// 逐片读取响应体，每片之间按 [readTimeout] 计空闲超时。
@@ -2457,7 +2552,7 @@ class _HarnessReplayRouteUnavailable extends _HarnessReplayDisconnected {
   const _HarnessReplayRouteUnavailable(super.message);
 }
 
-/// 单轮续收中的连接选择。原连接仍拥有本机游标和原请求编号。
+/// 单轮发送与续收的连接选择。本机游标和提交编号归属原连接。
 class _TerminalReplayRouting {
   _TerminalReplayRouting(this.source, {
     required this.verifyOwner,
@@ -2469,8 +2564,8 @@ class _TerminalReplayRouting {
   final OxHarnessConnectionConfig source;
   final void Function() verifyOwner;
   final Future<void> Function() checkSaved;
-  final Future<void> Function(OxHarnessCall)? verifyPrimary;
-  final Future<OxHarnessConnectionConfig> Function(OxHarnessCall) verifyBackup;
+  final Future<void> Function(OxHarnessCall) verifyPrimary;
+  final Future<_VerifiedTerminalRoute> Function(OxHarnessCall) verifyBackup;
   bool _tryBackup = false;
   OxHarnessConnectionConfig? active, lastActive;
 
@@ -2493,8 +2588,8 @@ class _TerminalReplayRouting {
     final hook = call.attachCancelHook(check.cancel);
     try {
       Future<OxHarnessConnectionConfig> verify() async {
-        if (_tryBackup) return verifyBackup(check);
-        await verifyPrimary?.call(check);
+        if (_tryBackup) return (await verifyBackup(check)).config;
+        await verifyPrimary(check);
         return source;
       }
       final route = await verify().timeout(timeout, onTimeout: () {

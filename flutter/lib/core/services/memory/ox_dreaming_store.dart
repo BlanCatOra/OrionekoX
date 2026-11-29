@@ -201,11 +201,12 @@ extension OxDreamingStore on OxMemoryStore {
   bool hasDreamingUpdateTargets(String agent) =>
       recordsOf(agent).any(_canUpdateNote);
 
-  /// 按当前正文核对原有出处，补入同一 Agent 中一致的独立轮次。
+  /// 补齐原有出处，或按指定原文核对同一 Agent 中正文一致的独立轮次。
   List<OxDreamingSourceRevision> previewDreamingSourceRevisions(
     OxMemoryRecord opened, {
     OxDreamingChatSource? chatSource,
     Iterable<OxMemoryRecord> conversationRecords = const [],
+    String? replacementText,
   }) {
     final owner = opened.agentId;
     final rows = readCurrentRecords(owner);
@@ -214,7 +215,10 @@ extension OxDreamingStore on OxMemoryStore {
     final groups = <String, Map<(String, String), OxDreamingSource>>{};
 
     void add(OxDreamingTurn turn, OxDreamingSource ref) {
-      if (turn.text.trim().isEmpty) return;
+      if (turn.text.trim().isEmpty ||
+          (replacementText != null && turn.text != replacementText)) {
+        return;
+      }
       groups.putIfAbsent(turn.text, () => {}).putIfAbsent((
         turn.session,
         turn.turn,
@@ -226,14 +230,15 @@ extension OxDreamingStore on OxMemoryStore {
         add(turn, ref);
       }
     }
-    var foundPreviousText = groups.keys.any(
-      (text) => oxDreamingDigest(text) == previous.digest,
-    );
+    var findPreviousText =
+        replacementText == null &&
+        !groups.keys.any((text) => oxDreamingDigest(text) == previous.digest);
     for (final (index, row) in rows.followedBy(conversationRecords).indexed) {
       if (row.agentId != owner || row.isLongTerm || !row.canRecall) continue;
-      final matchesGroup = groups.containsKey(row.content);
+      final matchesGroup =
+          row.content == replacementText || groups.containsKey(row.content);
       if (!matchesGroup &&
-          (foundPreviousText ||
+          (!findPreviousText ||
               oxDreamingDigest(row.content) != previous.digest)) {
         continue;
       }
@@ -249,7 +254,7 @@ extension OxDreamingStore on OxMemoryStore {
           turn.turn,
         ),
       );
-      if (!matchesGroup) foundPreviousText = true;
+      if (!matchesGroup) findPreviousText = false;
     }
 
     final revisions = <OxDreamingSourceRevision>[];

@@ -725,7 +725,25 @@ internal class OxSecondaryDisplayBridge(
                 ) {
                     retire(session)
                 }
-                if (error != null) sendError(result, error) else result.success(accepted.getOrNull())
+                if (error != null) {
+                    sendError(result, error)
+                } else {
+                    if (actor != null && session.foreground.epoch == foregroundEpoch && (touch || pinch)) {
+                        val points = when {
+                            pinch -> requireNotNull(to).map { it.toDouble() }
+                            swipe -> listOf(x.toDouble(), y.toDouble(), toX.toDouble(), toY.toDouble())
+                            else -> listOf(x.toDouble(), y.toDouble())
+                        }
+                        channel.invokeMethod("agentGesture", mapOf(
+                            "sessionId" to session.id,
+                            "controlEpoch" to control.epoch,
+                            "foregroundEpoch" to foregroundEpoch,
+                            "kind" to call.method,
+                            "points" to points,
+                        ))
+                    }
+                    result.success(accepted.getOrNull())
+                }
             }
         }
     }

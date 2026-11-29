@@ -18,6 +18,108 @@ import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/phone_display/ox_phone_display_page.dart';
 
 void main() {
+  testWidgets('预览显示当前 Agent 的双指位置，接管后清除并忽略迟到事件', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    addTearDown(tester.view.reset);
+    final providers = OxAppProviders()
+      ..updateMotion(const OxMotionConfig(reduceMotion: true));
+    addTearDown(providers.dispose);
+    const service = OxPhoneDisplayService();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var agentOwns = true;
+    final pixel = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==',
+    );
+    Map<String, Object?> status() => {
+      'supported': true,
+      'connection': 'ready',
+      'session': {
+        'id': 'markers',
+        'displayId': 9,
+        'width': 720,
+        'height': 1280,
+        'label': '画板',
+        'owner': agentOwns ? 'agent' : 'user',
+        'agentId': agentOwns ? 'reader' : null,
+        'chatSessionId': agentOwns ? 'authorized' : null,
+        'controlEpoch': agentOwns ? 7 : 8,
+        'foregroundEpoch': 3,
+      },
+    };
+    messenger.setMockMethodCallHandler(service.channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return status();
+        case 'capture':
+          return pixel;
+        case 'setOwner':
+          agentOwns = false;
+          return status();
+        default:
+          fail('未预期的副屏调用 ${call.method}');
+      }
+    });
+    service.setPreviewRequestHandler(() {});
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(service.channel, null);
+      service.setPreviewRequestHandler(null);
+    });
+    Future<void> gesture(int foreground) async {
+      await messenger.handlePlatformMessage(
+        service.channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('agentGesture', {
+            'sessionId': 'markers',
+            'controlEpoch': 7,
+            'foregroundEpoch': foreground,
+            'kind': 'pinch',
+            'points': [.3, .4, .7, .6],
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: OxPhoneDisplayPage(providers: providers),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 20 && find.byType(RawImage).evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    expect(find.byType(RawImage), findsOneWidget);
+    final marker = find.bySemanticsLabel('Agent 双指缩放副屏');
+    await gesture(2);
+    expect(marker, findsNothing);
+    await gesture(3);
+    expect(marker, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 670));
+    await tester.pump();
+    expect(marker, findsNothing);
+
+    await tester.tap(find.byTooltip('全屏预览副屏'));
+    await tester.pumpAndSettle();
+    await gesture(3);
+    expect(marker, findsOneWidget);
+    await tester.tap(find.text('我来接管'));
+    await tester.pumpAndSettle();
+    await gesture(3);
+    expect(marker, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final standalone in [false, true]) {
     testWidgets('全屏预览映射触点并收起到控制页 · 独立路由 $standalone', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;

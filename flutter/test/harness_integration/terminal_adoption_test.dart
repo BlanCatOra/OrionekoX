@@ -497,8 +497,11 @@ void main() {
     ];
     late String endpoint, owner, requestId;
     late List<String> alternateCalls, submissions;
+    late List<({String requestId, Map<String, dynamic> body})> backupSubmissions;
     late Completer<void> received, approved, closePrimaryStream;
-    late bool revoked, sameHost, sameProject;
+    Future<void> Function()? beforeBackupSession;
+    late bool revoked, sameHost, sameProject, sameNative, hideBackupHeaders;
+    late int? backupTurnStatus;
 
     void writeEvent(HttpResponse response, int index) {
       response.writeln(jsonEncode({
@@ -510,6 +513,19 @@ void main() {
       response.bufferOutput = false;
       response.headers.contentType = ContentType('application', 'x-ndjson');
       response.headers.set('X-Ox-Turn-Id', replayTurn);
+    }
+
+    Future<void> streamTurn(HttpResponse response, int after) async {
+      startStream(response);
+      for (var index = after; index < 3; index++) {
+        writeEvent(response, index);
+      }
+      response.writeln();
+      await response.flush();
+      await approved.future;
+      for (var index = 3; index < events.length; index++) {
+        writeEvent(response, index);
+      }
     }
 
     setUp(() async {
@@ -524,6 +540,7 @@ void main() {
       endpoint = 'http://127.0.0.1:${alternate.port}';
       alternateCalls = [];
       submissions = [];
+      backupSubmissions = [];
       requestId = '';
       received = Completer<void>();
       approved = Completer<void>();
@@ -533,8 +550,10 @@ void main() {
         if (!approved.isCompleted) approved.complete();
         await alternate.close(force: true);
       });
-      revoked = false;
-      sameHost = sameProject = true;
+      revoked = hideBackupHeaders = false;
+      sameHost = sameProject = sameNative = true;
+      backupTurnStatus = null;
+      beforeBackupSession = null;
       alternate.listen((req) async {
         final response = req.response;
         final path = req.uri.path;
@@ -560,10 +579,11 @@ void main() {
             final proof = await signed(key, 'ox-host-continuity-v1:$nonce:$backupToken:$signedEndpoint');
             response.write(jsonEncode({'ok': true, 'proof': proof}));
           } else if (path == sessionPath) {
+            await beforeBackupSession?.call();
             response.write(jsonEncode({
               'ok': true,
               'session': {
-                'session_id': bridge, 'native_session': 'pi-test-session', 'harness': 'pi',
+                'session_id': bridge, 'native_session': sameNative ? 'pi-test-session' : 'another-session', 'harness': 'pi',
                 'cwd': sameProject ? '/project' : '/different-project', 'model': 'sample', 'agent': '',
                 'terminal_sync': true, 'continuity_public_key': hostKey,
                 'terminal_settings': {
@@ -572,20 +592,26 @@ void main() {
                 },
               },
             }));
+          } else if (path == '$sessionPath/turns') {
+            expect(req.method, 'POST');
+            requestId = req.headers.value('X-Ox-Turn-Request-Id')!;
+            backupSubmissions.add((
+              requestId: requestId,
+              body: jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>,
+            ));
+            if (backupTurnStatus case final status?) {
+              response.statusCode = status;
+            } else if (hideBackupHeaders) {
+              final socket = await response.detachSocket(writeHeaders: false);
+              socket.destroy();
+              return;
+            } else {
+              await streamTurn(response, 0);
+            }
           } else if (path == '$sessionPath/turn-requests/$requestId' || path == replayPath) {
             expect(req.method, 'GET');
             expect(requestId, isNotEmpty);
-            startStream(response);
-            final after = int.parse(req.uri.queryParameters['after']!);
-            for (var index = after; index < 3; index++) {
-              writeEvent(response, index);
-            }
-            response.writeln();
-            await response.flush();
-            await approved.future;
-            for (var index = 3; index < events.length; index++) {
-              writeEvent(response, index);
-            }
+            await streamTurn(response, int.parse(req.uri.queryParameters['after']!));
           } else if (path == '$sessionPath/permissions/$approvalId') {
             expect(req.method, 'POST');
             expect(jsonDecode(await utf8.decoder.bind(req).join()), {'decision': 'allow_once'});
@@ -648,6 +674,216 @@ void main() {
       chat.flushDraftNow();
       return chat.messages.last;
     }
+
+    test('主连接断开时在已核验的备用地址发送新消息', () async {
+      await pair();
+      await server.close(force: true);
+
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      chat.saveDraft(draft);
+      chat.flushDraftNow();
+      await waitFor('备用连接已收到新轮次的审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+
+      final primary = providers.resolveHarnessConfig(providers.activeAgentById(agent.id)!);
+      final replay = persistence.loadSync()['chatHarnessReplay'] as Map;
+      expect(replay['connection'], primary.memoryBinding);
+      expect(replay['owner'], owner);
+      expect(replay['bridge'], bridge);
+      expect(backupSubmissions.single.body, {
+        'text': question, 'terminal_receipt': 'a' * 64, 'timeout': 600,
+        'interactive_permissions': true, 'resume_event_stream': true,
+      });
+      chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+      await waitFor('新轮次已完成', () => reply.deliveryState == 'sent');
+      expect(alternateCalls.map((entry) => entry.split('?').first), [
+        'GET /v1/host-identity', 'GET $sessionPath', 'POST $sessionPath/turns',
+        'POST $sessionPath/permissions/$approvalId',
+      ]);
+      expect(writes, isEmpty);
+      expect(chat.activeSessionId, owner);
+      expect(chat.messages.where((message) => message.isUser && message.text == question), hasLength(1));
+      expect(chat.messages.last.id, reply.id);
+      expect(reply.text, fullText);
+      expect(reply.nativeSession, 'pi-test-session');
+      expect(reply.approvalStatus, OxApprovalStatus.approved);
+      expect(chat.currentDraft, draft);
+      expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
+      expect(primary.token, primaryToken);
+    }, skip: !opensslAvailable());
+
+    test('主连接暂时不可用，备用提交首个响应丢失后按原编号续收', () async {
+      await pair();
+      hideBackupHeaders = true;
+      var primaryChecks = 0;
+      sourceRequest = (req) async {
+        if (req.uri.path != sessionPath) return false;
+        expect(req.method, 'GET');
+        primaryChecks++;
+        req.response.statusCode = HttpStatus.serviceUnavailable;
+        await req.response.close();
+        return true;
+      };
+
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      await waitFor('按备用提交编号接回审批', () => reply.approvalStatus == OxApprovalStatus.pending);
+      final backupRequest = backupSubmissions.single;
+      expect(backupRequest.requestId, matches(r'^[a-f0-9]{32}$'));
+      expect(backupRequest.body['text'], question);
+      expect(primaryChecks, 1);
+      expect(alternateCalls, contains('GET $sessionPath/turn-requests/${backupRequest.requestId}?after=0'));
+      chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+      await waitFor('原备用轮次已完成', () => reply.deliveryState == 'sent');
+      expect(backupSubmissions, hasLength(1));
+      expect(writes, isEmpty);
+      expect(reply.text, fullText);
+
+      const followup = 'Read the next section.';
+      sourceRequest = (req) async {
+        if (req.uri.path != '$sessionPath/turns') return false;
+        expect(req.method, 'POST');
+        submissions.add(jsonDecode(await utf8.decoder.bind(req).join())['text'] as String);
+        req.response.writeln(jsonEncode({
+          'type': 'done', 'text': 'Next section', 'native_session': 'pi-test-session',
+        }));
+        await req.response.close();
+        return true;
+      };
+      expect(await chat.sendMessageWithActiveConfig(followup), isTrue);
+      await waitFor('主连接恢复后的新轮已完成', () => chat.messages.last.deliveryState == 'sent');
+      expect(chat.messages.last.text, 'Next section');
+      expect(submissions, [followup]);
+      expect(backupSubmissions, hasLength(1));
+    }, skip: !opensslAvailable());
+
+    for (final (status, submitFirst) in [
+      (HttpStatus.unauthorized, false),
+      (HttpStatus.forbidden, false),
+      (HttpStatus.conflict, false),
+      (HttpStatus.conflict, true),
+    ]) {
+      test('主连接${submitFirst ? '拒绝提交' : '拒绝核验'}（HTTP $status）时保留原错误', () async {
+        await pair();
+        sourceRequest = (req) async {
+          final path = submitFirst ? '$sessionPath/turns' : sessionPath;
+          if (req.uri.path != path) return false;
+          expect(req.method, submitFirst ? 'POST' : 'GET');
+          req.response.statusCode = status;
+          if (submitFirst) {
+            submissions.add(jsonDecode(await utf8.decoder.bind(req).join())['text'] as String);
+            req.response.write(jsonEncode({'code': 'session_busy'}));
+          }
+          await req.response.close();
+          return true;
+        };
+        expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+        final reply = chat.messages.last;
+        await waitFor('主连接错误已显示', () => chat.activeOperationToken == null);
+        final error = reply.harnessError.isEmpty ? reply.text : reply.harnessError;
+        expect(error, contains(submitFirst ? '正在执行另一项操作' : 'HTTP $status'));
+        expect(chat.hasParkedTerminalReply, isFalse);
+        expect(alternateCalls, isEmpty);
+        expect(submissions, submitFirst ? equals([question]) : isEmpty);
+      }, skip: !opensslAvailable());
+    }
+
+    for (final (failure, message) in [
+      ('撤销设备', '重新配对'),
+      ('Host 签名改变', 'Host 身份'),
+      ('项目改变', '原项目'),
+      ('原生会话改变', '原生会话'),
+    ]) {
+      test('主连接断开且备用地址$failure 时保留失败原因和草稿', () async {
+        await pair();
+        revoked = failure == '撤销设备';
+        sameHost = failure != 'Host 签名改变';
+        sameProject = failure != '项目改变';
+        sameNative = failure != '原生会话改变';
+        await server.close(force: true);
+
+        expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+        final reply = chat.messages.last;
+        chat.saveDraft(draft);
+        chat.flushDraftNow();
+        await waitFor('备用连接核验错误已显示', () => reply.deliveryState == 'failed');
+        expect(reply.text, contains('备用连接核验失败'));
+        expect(reply.text, contains(message));
+        expect(alternateCalls, isNot(contains('POST $sessionPath/turns')));
+        expect(chat.hasParkedTerminalReply, isFalse);
+        expect(chat.currentDraft, draft);
+        expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
+      }, skip: !opensslAvailable());
+    }
+
+    test('备用授权在提交时被撤销，拒绝本轮并结束等待', () async {
+      await pair();
+      backupTurnStatus = HttpStatus.unauthorized;
+      await server.close(force: true);
+
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      await waitFor('收到明确的授权拒绝', () => chat.activeOperationToken == null);
+      expect(reply.harnessError, contains('备用连接的设备授权已失效'));
+      expect(reply.harnessError, contains('重新配对'));
+      expect(chat.hasParkedTerminalReply, isFalse);
+      expect(alternateCalls.map((entry) => entry.split('?').first), [
+        'GET /v1/host-identity', 'GET $sessionPath', 'POST $sessionPath/turns',
+      ]);
+      expect(backupSubmissions, hasLength(1));
+    }, skip: !opensslAvailable());
+
+    test('备用核验期间修改 Agent 连接会终止发送', () async {
+      await pair();
+      final verifying = Completer<void>();
+      final continueVerification = Completer<void>();
+      beforeBackupSession = () async {
+        verifying.complete();
+        await continueVerification.future;
+      };
+      addTearDown(() {
+        if (!continueVerification.isCompleted) continueVerification.complete();
+      });
+      await server.close(force: true);
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      await verifying.future.timeout(const Duration(seconds: 5));
+      await providers.saveHarnessConnection(agent, agent.copyWith(harnessModel: 'new-model'));
+      continueVerification.complete();
+
+      await waitFor('连接变更已经结束本轮', () => reply.deliveryState == 'failed');
+      expect(reply.text, contains('Agent 归属已改变'));
+      expect(backupSubmissions, isEmpty);
+      expect(chat.hasParkedTerminalReply, isFalse);
+    }, skip: !opensslAvailable());
+
+    test('发送前移除已保存的备用地址，释放尚未提交的本地记录', () async {
+      await pair();
+      final target = chat.terminalReconnectTarget(owner)!;
+      final path = '${dir.path}/item.txt';
+      await File(path).writeAsString('Reference');
+      chat.addPendingAttachment(OxChatAttachment(
+        id: 'item', name: 'item.txt', kind: OxAttachmentKind.file, sizeLabel: '9 B', path: path,
+      ));
+      sourceRequest = (req) async {
+        if (!req.uri.path.startsWith('$sessionPath/attachments/')) return false;
+        expect(req.method, 'GET');
+        await chat.removeTerminalReplayRoute(target, call: OxHarnessCall());
+        req.response.statusCode = HttpStatus.serviceUnavailable;
+        await req.response.close();
+        return true;
+      };
+      expect(await chat.sendMessageWithActiveConfig(question), isTrue);
+      final reply = chat.messages.last;
+      await waitFor('备用设置移除后发送失败', () => reply.deliveryState == 'failed');
+      expect(reply.text, contains('备用连接设置已改变'));
+      final config = providers.resolveHarnessConfig(agent);
+      final record = await providers.harnessService.sessions.read(owner, config);
+      expect(record.pending, isNull);
+      expect(chat.retryableFailedMessage?.text, question);
+      expect(alternateCalls, isEmpty);
+      expect(writes, isEmpty);
+    }, skip: !opensslAvailable());
 
     for (final (headers, cold) in [(true, false), (false, false), (false, true)]) {
       test(switch ((headers, cold)) {

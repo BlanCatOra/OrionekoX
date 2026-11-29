@@ -461,10 +461,23 @@ class OxToolCallCard extends StatelessWidget {
       onToggle();
     }
 
+    final pendingIndex = expanded && steps.length > 1 && pendingTool != null
+        ? steps.indexWhere((step) => step.id == pendingTool.id)
+        : -1;
     final approvalPanel = pendingTool != null && localApproval != null
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (pendingIndex >= 0) ...[
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    '第 ${pendingIndex + 1} 步等待审批 · ${presentation.title}',
+                    style: titleStyle,
+                  ),
+                ),
+                SizedBox(height: sp.xs),
+              ],
               if (pendingTool.argsSummary.trim().isNotEmpty &&
                   pendingTool.argsSummary.trim() != '{}') ...[
                 _PayloadWell(
@@ -639,21 +652,6 @@ class OxToolCallCard extends StatelessWidget {
                 animated: animate,
               ),
             ),
-          OxAnimatedSize(
-            alignment: AlignmentDirectional.topStart,
-            curve: OxMotionSpec.expandCollapseCurve,
-            child: approvalPanel == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      sp.md,
-                      sp.xs,
-                      sp.md,
-                      sp.sm,
-                    ),
-                    child: approvalPanel,
-                  ),
-          ),
           OxCollapsible(
             expanded: expanded,
             child: IgnorePointer(
@@ -720,6 +718,22 @@ class OxToolCallCard extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+          // 聊天跟随末尾时，待确认的操作随其参数显示在执行链末端。
+          OxAnimatedSize(
+            alignment: AlignmentDirectional.topStart,
+            curve: OxMotionSpec.expandCollapseCurve,
+            child: approvalPanel == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sp.md,
+                      sp.xs,
+                      sp.md,
+                      sp.sm,
+                    ),
+                    child: approvalPanel,
+                  ),
           ),
         ],
       ),

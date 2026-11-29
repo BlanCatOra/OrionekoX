@@ -709,7 +709,7 @@ class OxHarnessSessions {
     try {
       credential = (await _routeVault.unwrapBatch({_routeSlot: saved.sealed}))[_routeSlot];
     } on OxVaultException {
-      throw const OxHarnessException('无法读取备用连接凭据。请解锁设备的凭据存储后再继续接收。');
+      throw const OxHarnessException('无法读取备用连接凭据。请解锁设备的凭据存储后重试。');
     }
     if (credential?.status != OxUnwrapStatus.ok) throw invalid;
     final Object? payload;
@@ -1125,6 +1125,17 @@ class OxHarnessSessions {
     record.pending!
       ..['replayRequest'] = requestId
       ..remove('replayTurn');
+    await _store.write(record);
+  });
+
+  Future<void> discardUnsubmittedTerminalTurn({
+    required String owner,
+    required OxHarnessConnectionConfig config,
+    required String userId,
+    required String attempt,
+  }) => _withRecord(owner, config, (record) async {
+    if (record.pendingUser != userId || record.pendingAttempt != attempt) return;
+    record.pending = null;
     await _store.write(record);
   });
 

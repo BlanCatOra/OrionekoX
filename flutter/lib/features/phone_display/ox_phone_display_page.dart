@@ -80,6 +80,8 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   static const _maxFrameEdge = 1280;
 
   final _frame = ValueNotifier<ui.Image?>(null);
+  final _agentGesture = ValueNotifier<OxPhoneDisplayAgentGesture?>(null);
+  late final StreamSubscription<OxPhoneDisplayAgentGesture> _agentGestures;
   final _clock = Stopwatch()..start();
   Uint8List? _lastFrameBytes;
   OxPhoneDisplayStatus? _status;
@@ -108,6 +110,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
   @override
   void initState() {
     super.initState();
+    _agentGestures = _service.agentGestures.listen(_showAgentGesture);
     final binding = WidgetsBinding.instance;
     _resumed =
         (binding.lifecycleState ?? AppLifecycleState.resumed) ==
@@ -145,6 +148,8 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     WidgetsBinding.instance.removeObserver(this);
     _previewPopGuard?.unregister(_handlePreviewBack);
     _pollTimer?.cancel();
+    unawaited(_agentGestures.cancel());
+    _agentGesture.dispose();
     _frame.value?.dispose();
     _frame.dispose();
     super.dispose();
@@ -152,6 +157,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
 
   void _setExpandedPreview(bool expanded) {
     if (_expandedPreview == expanded) return;
+    _agentGesture.value = null;
     setState(() => _expandedPreview = expanded);
     if (expanded) {
       _previewPopGuard?.register(_handlePreviewBack);
@@ -339,9 +345,27 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
 
   void _replaceFrame(ui.Image? frame) {
     final previous = _frame.value;
-    if (frame == null) _lastFrameBytes = null;
+    if (frame == null) {
+      _lastFrameBytes = null;
+      _agentGesture.value = null;
+    }
     _frame.value = frame;
     previous?.dispose();
+  }
+
+  void _showAgentGesture(OxPhoneDisplayAgentGesture gesture) {
+    final session = _status?.session;
+    if (!_visible ||
+        _frame.value == null ||
+        session == null ||
+        session.owner != OxPhoneDisplayOwner.agent ||
+        session.changing ||
+        session.id != gesture.sessionId ||
+        session.controlEpoch != gesture.controlEpoch ||
+        session.foregroundEpoch != gesture.foregroundEpoch) {
+      return;
+    }
+    _agentGesture.value = gesture;
   }
 
   Future<void> _runAction(
@@ -761,6 +785,7 @@ class _OxPhoneDisplayPageState extends State<OxPhoneDisplayPage>
     key: ValueKey((session.id, session.foregroundEpoch)),
     session: session,
     frame: _frame,
+    agentGesture: _agentGesture,
     problem: _action == _DisplayAction.switchApp || session.changing
         ? '正在切换副屏应用'
         : _statusProblem == null

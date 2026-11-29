@@ -6,8 +6,11 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+import 'package:orionekox/features/memory/memory_diff_page.dart';
+import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 void main() {
@@ -792,6 +795,214 @@ void main() {
     await tap('核对第 2 版的 3 个来源');
     await tap('L0 · 归档记录');
     expect(find.text('压缩前原文'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('晋级 L3 后可从来源待核对采用新原文，旧版保留原归因', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 850);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('ox-dreaming-new-source-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${root.path}/state.json');
+    final providers = OxAppProviders(persistence: disk)
+      ..restoreFromDisk()
+      ..ensureBuiltinTools();
+    addTearDown(providers.dispose);
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+    const agent = OxAgentSummary(id: 'ox', name: '目录员');
+    providers.upsertAgent(agent);
+    providers.upsertAgent(const OxAgentSummary(id: 'other', name: '园艺员'));
+    final runtime = OxChatRuntimeController(
+      persistence: disk,
+      appProviders: providers,
+      seedInitialDemo: false,
+    );
+    addTearDown(runtime.dispose);
+    final store = providers.memoryStore;
+    const oldText = '周五在库房核对目录。';
+    const newText = '周三在阅览室核对目录。';
+    const nearText = '周三在阅览室核对目录！';
+    const draft = '目录在每周三于阅览室复核。';
+    runtime.createSession('旧目录对话', agentId: agent.id);
+    final oldSession = runtime.activeSessionId;
+    runtime.messages.addAll([
+      for (final turn in ['old-a', 'old-b', 'old-c'])
+        OxChatMessage(id: turn, isUser: true, text: oldText),
+    ]);
+    final prepare = providers.captureTurnPrompt(agent);
+    String prompt() => prepare(agent, 'chat', const []).hostText;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OxThemeHost(
+          controller: providers.themeController,
+          child: Builder(
+            builder: (context) => MemoryWorkbenchPage(
+              providers: providers,
+              runtime: runtime,
+              onOpenSource: (row) => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (page) => MemorySourcePage(
+                    providers: providers,
+                    runtime: runtime,
+                    agentId: row.agentId,
+                    libraryAgentId: row.agentId,
+                    memoryId: row.id,
+                    layer: row.layer.key,
+                    onOpenVersions: (current) => MemoryDiffPage.showRecord(
+                      page,
+                      providers,
+                      current,
+                      libraryAgentId: current.agentId,
+                      runtime: runtime,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final control = find.text(label).last;
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('整理');
+    await tap('开始整理');
+    await tap('确认存为 L2');
+    final note = store.recordsOf(agent.id).single;
+    expect(note.layer, OxMemoryLayer.l2);
+    await tap('记忆库');
+    await tap('L2 (1)');
+    await tap(oldText);
+    await tap('L3');
+    await tap('保存');
+    final core = store.recordsOf(agent.id).single;
+    expect(core.layer, OxMemoryLayer.l3);
+    expect(core.id, note.id);
+    expect(core.version, note.version);
+    expect(core.content, note.content);
+    expect(core.dreaming, note.dreaming);
+    expect(prompt(), contains('- $oldText'));
+    readCore() => providers.toolExecutor.execute(
+      callId: 'read-core',
+      toolName: 'memory_search',
+      arguments: {'record_id': core.id, 'layer': core.layer.key},
+      context: (agentId: agent.id, sessionId: runtime.activeSessionId),
+    );
+    expect((await readCore()).output, contains(oldText));
+
+    runtime.editMessage('old-a', '旧目录已停用。');
+    runtime.deleteMessage('old-b');
+    runtime.deleteMessage('old-c');
+    runtime.createSession('现行目录对话', agentId: agent.id);
+    final newSession = runtime.activeSessionId;
+    runtime.messages.addAll([
+      OxChatMessage(id: 'new-a', isUser: true, text: newText),
+      OxChatMessage(id: 'new-b', isUser: true, text: newText),
+      OxChatMessage(id: 'new-c', isUser: true, text: nearText),
+    ]);
+    for (final turn in ['other-a', 'other-b', 'other-c']) {
+      store.appendL0(
+        agentId: 'other',
+        turnId: turn,
+        sourceSession: 'other-session',
+        content: newText,
+      );
+    }
+    expect(prompt(), isNot(contains('- $oldText')));
+    expect(prompt(), isNot(contains('- $newText')));
+    expect((await readCore()).ok, isFalse);
+    await tester.pumpAndSettle();
+    await tap('来源待核对 (1)');
+    await tap(oldText);
+    await tap('复核并修订记忆');
+    final sourceField = find.descendant(
+      of: find.widgetWithText(OxTextField, '新来源原文'),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(sourceField, newText);
+    await tester.pumpAndSettle();
+    await tap('查找来源');
+    expect(find.text('当前来源不足 3 个正文一致的独立轮次。'), findsOneWidget);
+    expect(find.text('确认修订为新版本'), findsNothing);
+
+    runtime.editMessage('new-c', newText);
+    await tester.pumpAndSettle();
+    await tap('查找来源');
+    await tap(newText);
+    expect(find.text('当前来源原文'), findsOneWidget);
+    await tap('核对 3 个整理来源');
+    expect(find.text('L0 · $newSession · new-c'), findsOneWidget);
+    await tap('收起整理来源');
+    final bodyField = find.descendant(
+      of: find.widgetWithText(OxTextField, '修订正文'),
+      matching: find.byType(TextField),
+    );
+    expect(tester.widget<TextField>(bodyField).controller!.text, newText);
+    await tester.enterText(bodyField, draft);
+    runtime.editMessage('new-c', nearText);
+    await tester.pumpAndSettle();
+    await tap('确认修订为新版本');
+    expect(find.text('选中的来源已变化。请重新核对。'), findsOneWidget);
+    expect(
+      store.recordsOf(agent.id).single.currentVersion,
+      core.currentVersion,
+    );
+    expect(tester.widget<TextField>(bodyField).controller!.text, draft);
+    expect(prompt(), isNot(contains('- $draft')));
+
+    runtime.messages.add(
+      OxChatMessage(id: 'new-d', isUser: true, text: newText),
+    );
+    expect(runtime.compactLocalSessionHistory(keepRecent: 3).ok, isTrue);
+    await tester.pumpAndSettle();
+    await tap('重新核对来源');
+    expect(tester.widget<TextField>(sourceField).controller!.text, newText);
+    await tap(newText);
+    expect(tester.widget<TextField>(bodyField).controller!.text, draft);
+    await tap('确认修订为新版本');
+    final cold = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(cold.dispose);
+    final saved = cold.recordsOf(agent.id).single;
+    expect(saved.layer, OxMemoryLayer.l3);
+    expect(saved.id, core.id);
+    expect(saved.version, core.version + 1);
+    expect(saved.content, draft);
+    expect(saved.history.single, core.currentVersion);
+    expect(saved.history.single.sourceSession, oldSession);
+    expect(saved.sourceSession, newSession);
+    expect(saved.dreaming!.digest, oxDreamingDigest(newText));
+    expect(saved.dreaming!.sources.map((ref) => ref.turn).toSet(), {
+      'new-a',
+      'new-b',
+      'new-d',
+    });
+    expect(store.search(agent.id, '周五在库房'), isEmpty);
+    expect(store.search(agent.id, '每周三于阅览室').single.id, saved.id);
+    expect(prompt(), contains('- $draft'));
+    expect(prompt(), isNot(contains('- $oldText')));
+    expect((await readCore()).output, contains(draft));
+
+    await tap('核对 3 个整理来源');
+    expect(find.text('L0 · 现行目录对话'), findsNWidgets(3));
+    await tap('与审核时一致 · new-a');
+    expect(find.text('压缩前原文'), findsOneWidget);
+    expect(find.text(newText), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.pumpAndSettle();
+    await tap('收起整理来源');
+    await tap('查看版本');
+    await tap('核对第 ${core.version} 版的 3 个来源');
+    expect(find.text('原文已更改 · old-a'), findsOneWidget);
+    expect(find.text('来源当前不可用 · old-b'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

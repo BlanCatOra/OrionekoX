@@ -5,6 +5,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
     super.key,
     required this.session,
     required this.frame,
+    required this.agentGesture,
     required this.problem,
     required this.reserveShortcuts,
     this.fillAvailable = false,
@@ -16,6 +17,7 @@ class _PhoneDisplayPreview extends StatefulWidget {
 
   final OxPhoneDisplaySession session;
   final ValueListenable<ui.Image?> frame;
+  final ValueNotifier<OxPhoneDisplayAgentGesture?> agentGesture;
   final String? problem;
   final bool reserveShortcuts;
   final bool fillAvailable;
@@ -242,6 +244,11 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
                                 fit: StackFit.expand,
                                 children: [
                                   RawImage(image: frame, fit: BoxFit.fill),
+                                  Positioned.fill(
+                                    child: _PhoneDisplayAgentGestureMarker(
+                                      gesture: widget.agentGesture,
+                                    ),
+                                  ),
                                   if (_pulsePoints.isNotEmpty &&
                                       !motion.isReduced &&
                                       (onLongPress != null ||
@@ -320,6 +327,107 @@ class _PhoneDisplayPreviewState extends State<_PhoneDisplayPreview> {
       },
     );
   }
+}
+
+class _PhoneDisplayAgentGestureMarker extends StatelessWidget {
+  const _PhoneDisplayAgentGestureMarker({required this.gesture});
+
+  final ValueNotifier<OxPhoneDisplayAgentGesture?> gesture;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = OxMotionScope.of(context);
+    final colors = OxThemeScope.of(context).colors;
+    const showDuration = Duration(milliseconds: 660);
+    return IgnorePointer(
+      child: ValueListenableBuilder<OxPhoneDisplayAgentGesture?>(
+        valueListenable: gesture,
+        builder: (context, action, _) {
+          if (action == null) return const SizedBox.shrink();
+          final label = switch (action.kind) {
+            'longPress' => 'Agent 长按副屏',
+            'swipe' => 'Agent 滑动副屏',
+            'pinch' => 'Agent 双指缩放副屏',
+            _ => 'Agent 点按副屏',
+          };
+          return Semantics(
+            container: true,
+            label: label,
+            child: TweenAnimationBuilder<double>(
+              key: ObjectKey(action),
+              duration: motion.isReduced
+                  ? showDuration
+                  : motion.scale(showDuration),
+              tween: Tween(begin: 0, end: 1),
+              onEnd: () {
+                if (identical(gesture.value, action)) gesture.value = null;
+              },
+              builder: (context, time, _) => CustomPaint(
+                painter: _PhoneDisplayTouchPainter(
+                  points: action.points,
+                  connect: action.kind == 'swipe',
+                  stroke: colors.brandPrimary,
+                  outline: colors.glassHighlight,
+                  progress: motion.isReduced ? 0.35 : time,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PhoneDisplayTouchPainter extends CustomPainter {
+  const _PhoneDisplayTouchPainter({
+    required this.points,
+    required this.connect,
+    required this.stroke,
+    required this.outline,
+    required this.progress,
+  });
+
+  final List<Offset> points;
+  final bool connect;
+  final Color stroke, outline;
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final marks = [
+      for (final point in points)
+        Offset(point.dx * size.width, point.dy * size.height),
+    ];
+    final alpha = (1.35 - progress * 1.35).clamp(0.0, 1.0);
+    final ink = Paint()
+      ..color = stroke.withValues(alpha: alpha)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 2.4;
+    final edge = Paint()
+      ..color = outline.withValues(alpha: alpha * 0.95)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 5.2;
+    if (connect) {
+      canvas.drawLine(marks.first, marks.last, edge);
+      canvas.drawLine(marks.first, marks.last, ink);
+    }
+    final radius = 11 + 8 * OxMotionSpec.enterCurve.transform(progress);
+    for (final point in marks) {
+      canvas.drawCircle(point, radius, edge);
+      canvas.drawCircle(point, radius, ink);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PhoneDisplayTouchPainter oldDelegate) =>
+      oldDelegate.points != points ||
+      oldDelegate.connect != connect ||
+      oldDelegate.progress != progress ||
+      oldDelegate.stroke != stroke ||
+      oldDelegate.outline != outline;
 }
 
 class _PhoneDisplayKeys extends StatelessWidget {
