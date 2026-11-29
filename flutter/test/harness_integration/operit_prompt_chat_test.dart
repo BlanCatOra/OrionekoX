@@ -29,6 +29,7 @@ import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_switch.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart' show OxListTile;
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/chat/message_detail_page.dart';
@@ -336,6 +337,141 @@ void main() {
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
   final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+  final guidanceArchive = Platform.environment['OX_TEST_OPERIT_GUIDANCE_TOOLPKG'];
+
+  testWidgets(
+    '原版思考引导从聊天插件菜单切换，只修改当前 Agent 和会话的实际 API 请求',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 800);
+      addTearDown(tester.view.reset);
+      const hook = (family: OxOperitPromptFamily.compose, id: 'thinking_guidance_prompt');
+      final f = (await tester.runAsync(() async {
+        final f = await _Chat.open(worker: linuxWorker!);
+        f.app.updateAppLanguage('en');
+        f.installed = await f.installArchive(File(guidanceArchive!));
+        expect(f.installed.package.environment, isEmpty);
+        expect(await f.app.operitPromptPipeline!.runner.discover(f.installed), [hook]);
+        return f;
+      }))!;
+      late BuildContext pageContext;
+      await tester.pumpWidget(MaterialApp(
+        home: OxThemeHost(
+          controller: f.app.themeController,
+          child: Builder(builder: (context) {
+            pageContext = context;
+            return const Scaffold();
+          }),
+        ),
+      ));
+
+      final item = find.widgetWithText(OxListTile, 'Thinking Guidance');
+      const authorizationMessage = '请在工具包的「对话预处理」中为当前 Agent 开启系统提示词组合。';
+      Future<void> waitForMenu(Finder target) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 8));
+        while (target.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+        expect(target, findsOneWidget);
+      }
+
+      Future<void> openMenu(bool checked) async {
+        await tester.runAsync(() async {
+          unawaited(showChatPluginMenu(pageContext, f.chat, [f.installed], (_, _, _) => null));
+          await waitForMenu(item);
+          await tester.pumpAndSettle();
+        });
+        expect(find.descendant(of: item, matching: find.byIcon(
+          checked ? Icons.check_circle : Icons.radio_button_unchecked,
+        )), findsOneWidget);
+      }
+
+      Future<void> clickMenuItem(Finder result) => tester.runAsync(() async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item, warnIfMissed: true);
+        await waitForMenu(result);
+      });
+
+      Future<void> closeMenu() async {
+        Navigator.of(pageContext).pop();
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> send(String text, {String? marker}) => tester.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(() async {
+          expect(await f.send(text), isTrue, reason: f.chat.lastErrorMessage);
+          final system = _rows(f.bodies.last, 'messages').singleWhere(
+            (row) => row['role'] == 'system',
+          )['content'] as String;
+          const en = 'THINKING PROCESS GUIDELINES:';
+          const zh = '思考过程指南：';
+          if (marker == null) {
+            expect(system, isNot(contains(en)));
+            expect(system, isNot(contains(zh)));
+          } else {
+            expect(marker.allMatches(system), hasLength(1));
+            expect(f.chat.messages.last.firstOperitPrompt!.hooks.single.hookId, hook.id);
+          }
+          expect(_userTexts(f.bodies.last).last, text);
+          expect(f.chat.messages.where((row) => row.isUser).last.text, text);
+        }, _Loopback()),
+      );
+
+      await openMenu(false);
+      await clickMenuItem(find.text(authorizationMessage));
+      await closeMenu();
+      for (final id in ['a', 'b']) {
+        f.grants.setEnabled(id, f.installed, hook.id, family: hook.family, enabled: true);
+      }
+      await send('开启前');
+      await openMenu(false);
+      await clickMenuItem(find.descendant(of: item, matching: find.byIcon(Icons.check_circle)));
+      await closeMenu();
+      await send('开启后', marker: 'THINKING PROCESS GUIDELINES:');
+
+      await tester.runAsync(() async {
+        final pipeline = f.app.operitPromptPipeline!;
+        final reopened = await OxOperitInputMenu.open(
+          pipeline.runner, f.installed, f.session,
+          agentId: 'a', grants: OxOperitPromptGrants(f.app.persistence!.filePath),
+          locale: 'zh_CN', checkCurrent: () {},
+        );
+        expect(reopened!.items.single.title, '思考引导');
+        expect(reopened.items.single.checked, isTrue);
+      });
+      f.chat.createSession('甲的另一会话', agentId: 'a');
+      await send('另一会话');
+      f.chat.switchSession(f.session);
+      f.chat.updateActiveSessionBinding(agentId: 'b');
+      await send('同会话换成乙');
+      f.chat.updateActiveSessionBinding(agentId: 'a');
+      f.app.updateAppLanguage('zh_CN');
+      await send('切回甲', marker: '思考过程指南：');
+
+      f.app.updateAppLanguage('en');
+      await openMenu(true);
+      await clickMenuItem(find.descendant(of: item, matching: find.byIcon(Icons.radio_button_unchecked)));
+      await closeMenu();
+      await send('关闭后');
+      await openMenu(false);
+      await clickMenuItem(find.descendant(of: item, matching: find.byIcon(Icons.check_circle)));
+      f.grants.setEnabled('a', f.installed, hook.id, family: hook.family, enabled: false);
+      await clickMenuItem(find.text('思考引导设置或授权已更改，请重试。'));
+      await closeMenu();
+      await send('撤权后');
+      expect(f.chat.messages.last.firstOperitPrompt, isNull);
+      f.grants.setEnabled('a', f.installed, hook.id, family: hook.family, enabled: true);
+      await openMenu(false);
+      await closeMenu();
+      await send('重新授权后需再开启');
+      expect(f.bodies, hasLength(8));
+    },
+    skip: !Platform.isLinux || linuxWorker == null || guidanceArchive == null,
+  );
 
   Future<void> pumpEstimatePage(WidgetTester tester, _Chat fixture) =>
       tester.pumpWidget(

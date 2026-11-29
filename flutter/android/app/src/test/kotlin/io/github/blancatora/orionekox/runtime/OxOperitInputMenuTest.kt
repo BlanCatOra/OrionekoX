@@ -3,6 +3,7 @@ package io.github.blancatora.orionekox.runtime
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.util.zip.ZipEntry
@@ -74,6 +75,42 @@ class OxOperitInputMenuTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             OxOperitInputMenu.result(OxOperitInputMenu.CREATE, List(129) { "{}" }.joinToString(",", "[", "]"), environment)
+        }
+    }
+
+    @Test fun acceptsOnlyTheOriginalThinkingGuidanceBooleanSetting() {
+        val upstream = System.getenv("OX_TEST_OPERIT_GUIDANCE_TOOLPKG")?.let(::File)
+        assumeTrue(upstream?.isFile == true)
+        val owner = "com.operit.thinking_guidance"
+        val entry = "dist/main.js"
+        val setting = "OPERIT_THINKING_GUIDANCE_ENABLED"
+        val hook = "thinking_guidance_menu"
+        val args = JSONObject(event("toggle", owner, hook)).put("pluginId", hook).apply {
+            getJSONObject("eventPayload").put("toggleId", "thinking_guidance")
+        }.toString()
+        val original = ZipFile(requireNotNull(upstream)).use { zip ->
+            fun read(name: String) = zip.getInputStream(zip.getEntry(name)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            mapOf("manifest.json" to read("manifest.json"), entry to read(entry))
+        }
+        fun verify(zip: ZipFile, source: String, environment: JSONObject) =
+            OxOperitMenuPackage.verify(zip, entry, source, OxOperitInputMenu.TOGGLE, args, environment)
+
+        archive(original) { zip ->
+            val source = original.getValue(entry)
+            for (state in listOf("true", "false")) verify(zip, source, JSONObject().put(setting, state))
+            for (environment in listOf(
+                JSONObject().put(setting, true),
+                JSONObject().put(setting, "on"),
+                JSONObject().put(setting, "true").put("other", "true"),
+            )) {
+                assertThrows(IllegalArgumentException::class.java) { verify(zip, source, environment) }
+            }
+        }
+        val modified = original + (entry to original.getValue(entry) + "\n")
+        archive(modified) { zip ->
+            assertThrows(IllegalArgumentException::class.java) {
+                verify(zip, modified.getValue(entry), JSONObject().put(setting, "true"))
+            }
         }
     }
 }

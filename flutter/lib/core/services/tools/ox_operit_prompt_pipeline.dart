@@ -28,6 +28,7 @@ typedef OxOperitTurnAuthorization = ({
   String sessionId,
   List<OxOperitPromptGrant> grants,
   OxOperitPlanSession? plan,
+  OxOperitThinkingGuidanceSession? thinkingGuidance,
 });
 
 class OxOperitPreparedMessages {
@@ -57,6 +58,7 @@ class OxOperitPromptPipeline {
       sessionId: sessionId,
       grants: authorized,
       plan: grants.planSession(sessionId, authorized),
+      thinkingGuidance: grants.thinkingGuidanceSession(sessionId, authorized),
     );
   }
 
@@ -105,6 +107,7 @@ class OxOperitPromptPipeline {
       recordReceipt: recordReceipt,
       cancellation: cancellation,
       plan: scope.plan,
+      thinkingGuidance: scope.thinkingGuidance,
     );
   }
 
@@ -195,6 +198,7 @@ class OxOperitPromptPipeline {
     bool recordReceipt = false,
     OxOperitPromptCancellation? cancellation,
     OxOperitPlanSession? plan,
+    OxOperitThinkingGuidanceSession? thinkingGuidance,
     List<OxOperitPromptGrant> trialPlanGrants = const [],
   }) async {
     final languageTag = runner.languageTag;
@@ -227,6 +231,7 @@ class OxOperitPromptPipeline {
       if (!ownsTurn()) throw const FormatException('本轮对话已结束');
       checkAuthorization(authorized);
       plan?.checkCurrent();
+      thinkingGuidance?.checkCurrent();
     }
 
     for (final grant in enabled) {
@@ -271,6 +276,9 @@ class OxOperitPromptPipeline {
         checkCurrent: checkCurrent,
         cancellation: cancellation,
         planPrompt: seedsPlan(grant),
+        thinkingGuidanceEnabled: thinkingGuidance?.seeds(grant) == true
+            ? thinkingGuidance!.enabled
+            : null,
         languageTag: languageTag,
       );
       checkCurrent();

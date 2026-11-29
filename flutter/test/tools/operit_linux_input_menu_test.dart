@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/core/services/ox_file_picker_service.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_runner.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
@@ -115,12 +117,16 @@ void main() {
     OxInstalledOperitPackage installed, {
     String chat = 'fixture-chat',
     String locale = 'zh_CN',
+    String? agentId,
+    OxOperitPromptGrants? grants,
   }) async => (await OxOperitInputMenu.open(
     runner,
     store.currentInstallation(installed),
     chat,
     checkCurrent: () {},
     locale: locale,
+    agentId: agentId,
+    grants: grants,
   ))!;
 
   test('Linux 菜单仅在点击期间更新已授权字段，非法写入整体丢弃', () async {
@@ -201,6 +207,52 @@ void main() {
     expect(reopened.items.last.title, '调节楼层数 ▶ 8');
     expect(store.currentInstallation(installed).environmentRevision, 3);
   }, skip: !hasWorker || upstream == null || !File(upstream).existsSync());
+
+  test(
+    '同 ID 和版本的另一主脚本仍不能写入未声明设置',
+    () async {
+      final content = Archive()
+        ..addFile(ArchiveFile.string('manifest.json', '''
+          {"toolpkg_id":"com.operit.thinking_guidance","version":"1.0.0",
+          "main":"dist/main.js","subpackages":[]}
+        '''))
+        ..addFile(ArchiveFile.string('dist/main.js', '''
+          exports.registerToolPkg = () => {
+            ToolPkg.registerSystemPromptComposeHook({
+              id: 'thinking_guidance_prompt', function: () => null,
+            });
+            ToolPkg.registerInputMenuTogglePlugin({
+              id: 'thinking_guidance_menu', async function(event) {
+                const key = 'OPERIT_THINKING_GUIDANCE_ENABLED';
+                if (event.eventPayload.action === 'create') {
+                  return {toggles: [{id: 'thinking_guidance',
+                    title: getEnv(key) || '未配置'}]};
+                }
+                await Tools.SoftwareSettings.writeEnvironmentVariable(key, 'true');
+              },
+            });
+          };
+        '''));
+      final installed = await install(
+        File('${dir.path}/fixture.toolpkg')
+          ..writeAsBytesSync(ZipEncoder().encode(content)),
+      );
+      final grants = OxOperitPromptGrants(statePath);
+      grants.setEnabled(
+        'catalog', installed, 'thinking_guidance_prompt',
+        family: OxOperitPromptFamily.compose, enabled: true,
+      );
+      final menu = await open(installed, agentId: 'catalog', grants: grants);
+      expect(menu.items.single.title, '未配置');
+      await expectLater(menu.activate(menu.items.single, checkCurrent: () {}),
+        throwsA(isA<FormatException>().having(
+          (error) => error.message, '原因', contains('允许聊天工具读取'),
+        )),
+      );
+      expect(store.currentInstallation(installed).environmentRevision, 0);
+    },
+    skip: !hasWorker,
+  );
 
   test(
     '原样计划模式回调按主聊天语言生成菜单',

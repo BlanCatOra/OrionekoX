@@ -5,11 +5,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 /** 将菜单事件、主脚本和可见配置核对到同一个已打开的归档。 */
 internal object OxOperitMenuPackage {
     private const val MAX_DOCUMENTS = 2 * 1024 * 1024
+    private const val THINKING_GUIDANCE_SETTING = "OPERIT_THINKING_GUIDANCE_ENABLED"
+    private const val THINKING_GUIDANCE_SHA256 = "80ac2469b1a18f4dbb01965a2e69025232540c8c3a8d5907142eaa8bfa4a36db"
     private val metadata = Regex("""^\s*(?:(?:"use strict"|'use strict')\s*;\s*)?/\*\s*METADATA\b""")
 
     fun verify(zip: ZipFile, entry: String, source: String, action: Int, arguments: String, environment: JSONObject) {
@@ -57,6 +60,14 @@ internal object OxOperitMenuPackage {
             require(total <= OxOperitInputMenu.MAX_FIELDS)
             for (name in names) counts[name] = (counts[name] ?: 0) + 1
         }
+        // Operit 7a39941bad80209973c535046a18195c5da9e647 的思考引导主入口使用一个未在清单声明的布尔值。
+        val guidance = environment.opt(THINKING_GUIDANCE_SETTING)
+        if (environment.length() == 1 && (guidance == "true" || guidance == "false") &&
+            global.isEmpty() && counts.isEmpty() && owner == "com.operit.thinking_guidance" &&
+            manifest.opt("version") == "1.0.0" && entry == "dist/main.js" &&
+            MessageDigest.getInstance("SHA-256").digest(source.removePrefix("\uFEFF").toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) } == THINKING_GUIDANCE_SHA256
+        ) return
         for (name in environment.keys()) {
             require(name in global || counts[name] == 1)
             val value = environment.get(name)

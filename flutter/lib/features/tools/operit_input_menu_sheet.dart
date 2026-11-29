@@ -16,7 +16,8 @@ Future<void> showOperitInputMenu(
   final providers = chat.appProviders;
   final store = providers?.operitChatTools?.store;
   if (providers == null || store == null || packages.isEmpty) return;
-  final runner = OxOperitPromptRunner(store);
+  final pipeline = providers.operitPromptPipeline;
+  final runner = pipeline?.runner ?? OxOperitPromptRunner(store);
   final session = chat.activeSessionId;
   final owner = chat.activeSession.agentId;
   var valid = true;
@@ -54,7 +55,7 @@ Future<void> showOperitInputMenu(
           );
     checkOwner();
     if (!context.mounted || !valid || package == null) return;
-    final grants = providers.operitPromptPipeline?.grants;
+    final grants = pipeline?.grants;
     final plan = grants != null && OxOperitPlanSession.supports(package);
     await OxSheet.show<void>(
       context,
@@ -75,6 +76,8 @@ Future<void> showOperitInputMenu(
               runner: runner,
               package: package,
               session: session,
+              owner: owner,
+              grants: grants,
               locale: providers.appLanguage,
               isCurrent: () => valid,
               changes: Listenable.merge([chat, providers]),
@@ -255,13 +258,16 @@ class _MenuPanel extends StatefulWidget {
     required this.runner,
     required this.package,
     required this.session,
+    required this.owner,
+    required this.grants,
     required this.locale,
     required this.isCurrent,
     required this.changes,
   });
   final OxOperitPromptRunner runner;
   final OxInstalledOperitPackage package;
-  final String session;
+  final String session, owner;
+  final OxOperitPromptGrants? grants;
   final String locale;
   final bool Function() isCurrent;
   final Listenable changes;
@@ -326,6 +332,8 @@ class _MenuPanelState extends State<_MenuPanel> {
         widget.session,
         checkCurrent: _checkCurrent,
         locale: widget.locale,
+        agentId: widget.owner,
+        grants: widget.grants,
       );
       _checkCurrent();
       setState(() => _menu = menu);

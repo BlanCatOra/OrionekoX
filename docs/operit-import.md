@@ -141,6 +141,12 @@ Ox 从包的入口加载 `registerInputMenuTogglePlugin`。打开菜单时发送
 
 在 Linux 上，先在「工具包配置」保存所需值，并勾选「允许聊天工具读取」。菜单加载时读取这些配置，点击仍可用的菜单项时可更新相应字段。例如，先为「楼层限制器」保存保留楼层数和开关状态，即可在聊天插件菜单中调整它们。
 
+### 在 API 对话使用思考引导
+
+导入 Operit 的「思考引导」工具包（`com.operit.thinking_guidance` 1.0.0）。在「对话预处理」为目标 Agent 开启「系统提示词组合」中的 `thinking_guidance_prompt`。在该 Agent 的聊天中，打开「更多操作 → 聊天插件 → 思考引导」，点菜单项开启。
+
+开启后，原版脚本按应用语言向 API 请求的系统提示词加入引导。开关按 Agent、会话和安装保存。关闭开关后，下一次请求使用原有提示词。撤回授权后，重新授权需要再次开启开关。 [Operit 思考引导示例](https://github.com/AAswordman/Operit/tree/7a39941bad80209973c535046a18195c5da9e647/examples/thinking_guidance)
+
 ### 在 API 对话使用计划提示
 
 导入 Operit 的「计划模式」工具包（`com.operit.plan_mode_bundle` 0.1.0）。在「对话预处理」为目标 Agent 开启 `plan_mode_prompt` 和 `plan_mode_tool_prompt`。进入该 Agent 的对话，从「更多操作 → 聊天插件 → 计划模式」打开「本会话使用计划提示」。

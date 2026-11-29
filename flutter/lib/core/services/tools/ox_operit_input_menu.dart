@@ -19,17 +19,20 @@ class OxOperitInputMenu {
     this._module,
     this._chatId,
     this._locale,
+    this._thinkingGuidance,
     this.items,
   );
   final OxOperitPromptRunner _runner;
   final OxOperitPromptModule _module;
   final String _chatId, _locale;
+  final OxOperitThinkingGuidanceSession? _thinkingGuidance;
   final List<OxOperitMenuItem> items;
 
   static Map<String, dynamic> _event(
     OxOperitPromptModule module,
     String hook,
-    String chatId, {
+    String chatId,
+    String language, {
     String? toggle,
   }) => {
     'event': 'toolpkg_input_menu_toggle',
@@ -43,6 +46,8 @@ class OxOperitInputMenu {
       'runtime': 'main',
       'action': toggle == null ? 'create' : 'toggle',
       'toggleId': ?toggle,
+      if (module.isThinkingGuidance)
+        'useEnglish': !language.toLowerCase().startsWith('zh'),
     },
   };
 
@@ -52,6 +57,8 @@ class OxOperitInputMenu {
     String chatId, {
     required void Function() checkCurrent,
     String? locale,
+    String? agentId,
+    OxOperitPromptGrants? grants,
   }) async {
     final language = locale == null
         ? runner.languageTag
@@ -60,14 +67,26 @@ class OxOperitInputMenu {
     final module = await runner.open(installed);
     checkCurrent();
     if (module == null) return null;
+    final thinkingGuidance =
+        module.isThinkingGuidance && grants != null && agentId != null
+        ? grants.thinkingGuidanceSession(
+            chatId,
+            grants.forInstallation(agentId, module.installed),
+          )
+        : null;
+    void validate() {
+      checkCurrent();
+      thinkingGuidance?.checkCurrent();
+    }
+
     final hooks = await runner._invoke(
       'discoverInputMenu',
       module,
       {},
-      checkCurrent: checkCurrent,
+      checkCurrent: validate,
       languageTag: language,
     );
-    checkCurrent();
+    validate();
     if (hooks is! List ||
         hooks.length > 64 ||
         hooks.any((h) => h is! String || h.isEmpty || h.length > 160) ||
@@ -79,11 +98,12 @@ class OxOperitInputMenu {
       final raw = await runner._invoke(
         'createInputMenu',
         module,
-        _event(module, hook, chatId),
-        checkCurrent: checkCurrent,
+        _event(module, hook, chatId, language),
+        checkCurrent: validate,
+        thinkingGuidanceEnabled: thinkingGuidance?.enabled,
         languageTag: language,
       );
-      checkCurrent();
+      validate();
       final rows = raw is Map ? raw['toggles'] : raw;
       if (rows == null) continue;
       if (rows is! List || rows.length > 128) {
@@ -124,6 +144,7 @@ class OxOperitInputMenu {
       module,
       chatId,
       language,
+      thinkingGuidance,
       List.unmodifiable(items),
     );
   }
@@ -134,20 +155,40 @@ class OxOperitInputMenu {
   }) async {
     checkCurrent();
     if (!items.contains(item)) throw const FormatException('菜单已更改，请重新打开');
+    final thinkingGuidance = _thinkingGuidance;
+    if (_module.isThinkingGuidance && thinkingGuidance == null) {
+      throw const FormatException('请在工具包的「对话预处理」中为当前 Agent 开启系统提示词组合。');
+    }
+    void validate() {
+      checkCurrent();
+      thinkingGuidance?.checkCurrent();
+    }
+
     final output = await _runner._invoke(
       'toggleInputMenu',
       _module,
-      _event(_module, item.hook, _chatId, toggle: item.id),
-      checkCurrent: checkCurrent,
+      _event(_module, item.hook, _chatId, _locale, toggle: item.id),
+      checkCurrent: validate,
+      thinkingGuidanceEnabled: thinkingGuidance?.enabled,
       languageTag: _locale,
     );
-    checkCurrent();
+    validate();
     if (output is! Map || output['writes'] is! Map) {
       throw const FormatException('工具包菜单回执无效');
     }
+    final writes = output['writes'] as Map;
+    if (thinkingGuidance != null) {
+      if (writes.length != 1 ||
+          writes[OxOperitThinkingGuidanceSession.environmentKey] !=
+              '${!thinkingGuidance.enabled}') {
+        throw const FormatException('思考引导的开关回执无效。');
+      }
+      thinkingGuidance.toggle();
+      return;
+    }
     final fields = _module.installed.package.mainEnvironment;
     final changes = <String, String>{};
-    for (final entry in (output['writes'] as Map).entries) {
+    for (final entry in writes.entries) {
       final field = fields[entry.key];
       if (field == null || entry.value is! String) {
         throw const FormatException('菜单回执包含未声明的配置');

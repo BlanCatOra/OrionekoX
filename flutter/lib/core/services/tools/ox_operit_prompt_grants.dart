@@ -10,6 +10,7 @@ import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 part 'ox_operit_plan_session.dart';
+part 'ox_operit_thinking_guidance.dart';
 
 /// 用户给一个 Agent 和一次包安装授予的单个预处理权限。
 class OxOperitPromptGrant {
@@ -65,7 +66,7 @@ class OxOperitPromptGrants extends ChangeNotifier {
       if (version == 0) return const [];
       final table = switch (version) {
         1 => "(SELECT *, 'finalize' AS family FROM prompt_grant)",
-        2 || 3 => 'prompt_grant',
+        2 || 3 || 4 => 'prompt_grant',
         _ => throw const FormatException('此版本无法读取对话预处理授权。'),
       };
       return [
@@ -241,25 +242,38 @@ class OxOperitPromptGrants extends ChangeNotifier {
           SELECT agent,package_key,installation,digest,'finalize',hook,token FROM prompt_grant_v1
         ''');
         db.execute('DROP TABLE prompt_grant_v1');
-      case 2:
+      case 2 || 3:
         break;
-      case 3:
+      case 4:
         return;
       default:
         throw const FormatException('此版本无法写入对话预处理授权。');
     }
+    if (db.userVersion < 3) {
+      db.execute('''
+        CREATE TABLE plan_session(
+          compose_token TEXT NOT NULL, catalog_token TEXT NOT NULL,
+          session TEXT NOT NULL, token TEXT NOT NULL,
+          PRIMARY KEY(compose_token, catalog_token, session)
+        ) WITHOUT ROWID
+      ''');
+      db.execute('''
+        CREATE TRIGGER clear_plan_session AFTER DELETE ON prompt_grant BEGIN
+          DELETE FROM plan_session WHERE compose_token=OLD.token OR catalog_token=OLD.token;
+        END
+      ''');
+    }
     db.execute('''
-      CREATE TABLE plan_session(
-        compose_token TEXT NOT NULL, catalog_token TEXT NOT NULL,
-        session TEXT NOT NULL, token TEXT NOT NULL,
-        PRIMARY KEY(compose_token, catalog_token, session)
+      CREATE TABLE thinking_guidance_session(
+        compose_token TEXT NOT NULL, session TEXT NOT NULL, token TEXT NOT NULL,
+        PRIMARY KEY(compose_token, session)
       ) WITHOUT ROWID
     ''');
     db.execute('''
-      CREATE TRIGGER clear_plan_session AFTER DELETE ON prompt_grant BEGIN
-        DELETE FROM plan_session WHERE compose_token=OLD.token OR catalog_token=OLD.token;
+      CREATE TRIGGER clear_thinking_guidance_session AFTER DELETE ON prompt_grant BEGIN
+        DELETE FROM thinking_guidance_session WHERE compose_token=OLD.token;
       END
     ''');
-    db.userVersion = 3;
+    db.userVersion = 4;
   }
 }

@@ -8,23 +8,29 @@ import 'package:flutter/services.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
 import 'package:orionekox/core/services/tools/ox_operit_package_store.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_family.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_package.dart';
 
 part 'ox_operit_input_menu.dart';
 
 /// 同一轮复用已校验的安装包，每次回调在独立的脚本环境里运行。
 class OxOperitPromptModule {
-  const OxOperitPromptModule(
+  OxOperitPromptModule(
     this.installed,
     this.archive,
     this.entry,
     this.source,
     this.environment,
-  );
+  ) : isThinkingGuidance = OxOperitThinkingGuidanceSession.matchesMain(
+        installed,
+        entry,
+        source,
+      );
   final OxInstalledOperitPackage installed;
   final Uint8List archive;
   final String entry, source;
   final Map<String, String> environment;
+  final bool isThinkingGuidance;
 }
 
 class OxOperitPromptCancellation {
@@ -152,6 +158,7 @@ class OxOperitPromptRunner {
     OxOperitPromptCancellation? cancellation,
     bool notification = false,
     bool planPrompt = false,
+    bool? thinkingGuidanceEnabled,
     String? languageTag,
   }) => _invoke(
     notification ? 'runToolLifecycleNotification' : family.runMethod,
@@ -160,6 +167,7 @@ class OxOperitPromptRunner {
     checkCurrent: checkCurrent,
     cancellation: cancellation,
     planPrompt: planPrompt,
+    thinkingGuidanceEnabled: thinkingGuidanceEnabled,
     languageTag: languageTag ?? this.languageTag,
   );
 
@@ -170,6 +178,7 @@ class OxOperitPromptRunner {
     void Function()? checkCurrent,
     OxOperitPromptCancellation? cancellation,
     bool planPrompt = false,
+    bool? thinkingGuidanceEnabled,
     required String languageTag,
   }) async {
     void validate() {
@@ -181,6 +190,12 @@ class OxOperitPromptRunner {
     }
 
     validate();
+    final environment = module.isThinkingGuidance && thinkingGuidanceEnabled != null
+        ? {
+            ...module.environment,
+            OxOperitThinkingGuidanceSession.environmentKey: '$thinkingGuidanceEnabled',
+          }
+        : module.environment;
     if (defaultTargetPlatform == TargetPlatform.linux) {
       final reader = OxOperitToolPackageReader();
       final worker = _linuxWorker();
@@ -191,7 +206,7 @@ class OxOperitPromptRunner {
           source: module.source,
           entry: module.entry,
           arguments: event,
-          environment: module.environment,
+          environment: environment,
           checkCurrent: validate,
           planPrompt: planPrompt,
           languageTag: languageTag,
@@ -224,7 +239,7 @@ class OxOperitPromptRunner {
         'source': module.source,
         'entry': module.entry,
         'archive': module.archive,
-        'environment': jsonEncode(module.environment),
+        'environment': jsonEncode(environment),
         'arguments': jsonEncode(event),
         'requestId': ?id,
         if (planPrompt) 'planPrompt': true,
