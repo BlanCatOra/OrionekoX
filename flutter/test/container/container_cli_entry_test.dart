@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -49,6 +50,9 @@ void main() {
     var bridgeStarts = 0;
     var installerRunning = false;
     final terminalCalls = <MethodCall>[];
+    final launches = <(String, String)>[];
+    Completer<Object?>? pendingFrame;
+    String? pendingFrameSession;
     final messenger = binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(container, (call) async {
       switch (call.method) {
@@ -71,6 +75,17 @@ void main() {
     messenger.setMockMethodCallHandler(terminalEvents, (_) async => null);
     messenger.setMockMethodCallHandler(terminal, (call) async {
       terminalCalls.add(call);
+      final arguments = call.arguments as Map;
+      final id = arguments['sessionId'] as String?;
+      if (call.method == 'createSession' && pendingFrame != null) {
+        pendingFrameSession = id;
+      }
+      if (arguments['ubuntuStartupCommand'] case final String command
+          when call.method == 'createSession') {
+        launches.add((id!, '$command\r'));
+      } else if (call.method == 'writeText') {
+        launches.add((id!, arguments['text'] as String));
+      }
       return switch (call.method) {
         'runningSessions' => [
           {
@@ -96,13 +111,14 @@ void main() {
             },
         ],
         'createSession' => {
-          'sessionId': (call.arguments as Map)['sessionId'],
+          'sessionId': id,
           'pid': 502,
           'shell': 'Ubuntu',
           'cwd': '/root',
         },
         'writeText' || 'updateSession' || 'resize' => true,
-        'getFrame' => null,
+        'getFrame' =>
+          id == pendingFrameSession ? await pendingFrame?.future : null,
         _ => fail('Unexpected terminal call: ${call.method}'),
       };
     });
@@ -245,31 +261,54 @@ void main() {
     expect(calls('createSession'), isEmpty);
     expect(calls('writeText'), isEmpty);
     await back();
+    pendingFrame = Completer<Object?>();
     await openTerminal('打开 CLI');
+    final firstLaunch = pendingFrameSession!;
+    expect(
+      calls('getFrame').map((call) => call.arguments),
+      contains(containsPair('sessionId', firstLaunch)),
+    );
+    await tester.tap(find.widgetWithText(OxButton, '已开的 shell'));
+    await tester.pumpAndSettle();
+    expect(
+      calls('updateSession').last.arguments,
+      containsPair('sessionId', 'pty_ubuntu_existing'),
+    );
+    pendingFrame.complete();
+    pendingFrame = null;
+    await tester.pumpAndSettle();
     await back();
+
+    pendingFrame = Completer<Object?>();
     await openTerminal('登录');
+    final loginLaunch = pendingFrameSession!;
+    expect(
+      calls('getFrame').map((call) => call.arguments),
+      contains(containsPair('sessionId', loginLaunch)),
+    );
+    await back();
+    pendingFrame.complete();
+    pendingFrame = null;
+    await tester.pumpAndSettle();
 
     final opened = calls('createSession')
         .map((call) => call.arguments as Map)
         .toList();
-    final sent = calls('writeText')
-        .map((call) => call.arguments as Map)
-        .toList();
     expect(opened, hasLength(2));
-    expect(sent, hasLength(2));
     expect(opened[0]['sessionId'], isNot(opened[1]['sessionId']));
-    for (var i = 0; i < opened.length; i++) {
-      expect(opened[i], containsPair('shell', 'ox-container'));
-      expect(opened[i], isNot(contains('cwd')));
-      expect(sent[i], containsPair('owner', 'ubuntu'));
-      expect(sent[i], containsPair('sessionId', opened[i]['sessionId']));
-      expect(sent[i]['sessionId'], isNot('pty_ubuntu_existing'));
+    for (final arguments in opened) {
+      expect(arguments, containsPair('shell', 'ox-container'));
+      expect(arguments, containsPair('owner', 'ubuntu'));
+      expect(arguments, isNot(contains('cwd')));
+      expect(arguments['sessionId'], isNot('pty_ubuntu_existing'));
     }
     const prefix =
         "cd -- '/root/workspace/Team O'\"'\"'Brien' && command codex";
-    expect(sent[0]['text'], '$prefix\r');
-    expect(sent[1]['text'], '$prefix login --device-auth\r');
-    await back();
+    expect(launches, [
+      (firstLaunch, '$prefix\r'),
+      (loginLaunch, '$prefix login --device-auth\r'),
+    ]);
+    expect(calls('writeText'), isEmpty);
     expect(calls('closeSession'), isEmpty);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

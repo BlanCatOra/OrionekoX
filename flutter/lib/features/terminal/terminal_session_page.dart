@@ -165,22 +165,12 @@ class _TerminalSessionPageState extends State<TerminalSessionPage> {
             ? cliTitle
             : OxUbuntuCliLaunch.installLabels[cli.backend],
         shell: installer,
+        ubuntuStartupCommand: command,
       );
       if (installer != null && mounted) {
         _installerSession = session;
         _reportInstallerReady();
       }
-      if (command == null ||
-          session == null ||
-          !session.alive ||
-          !mounted ||
-          ModalRoute.isCurrentOf(context) == false) {
-        return;
-      }
-      await _controller.commitTextInput(
-        '$command\r',
-        expectedSessionId: session.id,
-      );
     } on Exception {
       if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
       OxToast.show(context, '未能在新终端启动 $label。', tone: OxToastTone.error);

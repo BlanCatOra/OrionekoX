@@ -92,6 +92,7 @@ class _FakeTerminalBridge implements OxTerminalBridge {
     required String sessionId,
     String shell = '/system/bin/sh',
     String? cwd,
+    String? ubuntuStartupCommand,
     int rows = 24,
     int columns = 80,
     int history = 5000,

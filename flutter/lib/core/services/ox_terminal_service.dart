@@ -124,6 +124,7 @@ abstract class OxTerminalBridge {
     required String sessionId,
     String shell = '/system/bin/sh',
     String? cwd,
+    String? ubuntuStartupCommand,
     int rows = 24,
     int columns = 80,
     int history = 5000,
@@ -275,6 +276,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
     required String sessionId,
     String shell = '/system/bin/sh',
     String? cwd,
+    String? ubuntuStartupCommand,
     int rows = 24,
     int columns = 80,
     int history = 5000,
@@ -291,6 +293,7 @@ class MethodChannelOxTerminalBridge implements OxTerminalBridge {
             ? 'login-shell'
             : shell,
         'cwd': ?cwd,
+        'ubuntuStartupCommand': ?ubuntuStartupCommand,
         'rows': rows,
         'columns': columns,
         'history': history,

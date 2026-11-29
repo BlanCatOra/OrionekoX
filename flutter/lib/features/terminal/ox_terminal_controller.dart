@@ -334,6 +334,7 @@ class OxTerminalController extends ChangeNotifier {
     String? name,
     String? shell,
     String? cwd,
+    String? ubuntuStartupCommand,
   }) async {
     if (_disposed || !_bridge.isPlatformSupported) return null;
     if (!_attached && _native != null && !await restoreRunning()) return null;
@@ -361,6 +362,7 @@ class OxTerminalController extends ChangeNotifier {
         sessionId: id,
         shell: sessionShell,
         cwd: cwd,
+        ubuntuStartupCommand: ubuntuStartupCommand,
         rows: spawnRows,
         columns: spawnColumns,
         history: _historyLines,

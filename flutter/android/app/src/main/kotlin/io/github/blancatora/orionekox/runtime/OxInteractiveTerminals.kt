@@ -105,6 +105,15 @@ internal object OxInteractiveTerminals {
                     return
                 }
                 val shellArg = call.argument<String>("shell")
+                val startupCommand = call.argument<String>("ubuntuStartupCommand")
+                if (startupCommand != null &&
+                    (shellArg != "ox-container" || owner(call) != "ubuntu" || startupCommand.isBlank() ||
+                        startupCommand.any { it.code < 32 || it.code in 127..159 } ||
+                        startupCommand.toByteArray(Charsets.UTF_8).size >= 4095)
+                ) {
+                    result.error("INVALID_ARGS", "无法在此终端启动 Ubuntu CLI。", null)
+                    return
+                }
                 val ubuntu = isUbuntuShell(shellArg)
                 if (ubuntu && guest == null) {
                     result.error("CONTAINER_NOT_READY", "请先安装 Ubuntu 容器", null)
@@ -254,6 +263,7 @@ internal object OxInteractiveTerminals {
                     holder = managed
                     sessions[sessionId] = managed
                     pty.start()
+                    if (startupCommand != null) pty.text("$startupCommand\r")
                     OxTerminalSessionService.started(applicationContext, sessionId, pty)
                     result.success(
                         mapOf(
