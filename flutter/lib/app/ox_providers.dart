@@ -74,6 +74,7 @@ import 'package:orionekox/core/services/credentials/ox_mcp_oauth_models.dart';
 import 'package:orionekox/core/services/credentials/ox_mcp_oauth_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
+import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/core/services/tools/ox_builtin_tools.dart';
 import 'package:orionekox/core/services/tools/ox_agent_activity_tool.dart';
 import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
@@ -1387,6 +1388,27 @@ class OxAppProviders extends ChangeNotifier {
           final task = OxMcpConnectTool.parse(arguments);
           checkCurrent();
           final result = await request(task, checkCurrent);
+          checkCurrent();
+          return (text: result, memorySources: null, image: null);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxCredentialRequestTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        final request = invocation?.requestCredential;
+        if (owner == null ||
+            invocation == null ||
+            invocation.workflow ||
+            request == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的聊天中授权凭据。');
+        }
+        try {
+          final purpose = OxCredentialRequestTool.parse(arguments);
+          checkCurrent();
+          final result = await request(purpose, checkCurrent);
           checkCurrent();
           return (text: result, memorySources: null, image: null);
         } on FormatException catch (error) {

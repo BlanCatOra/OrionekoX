@@ -94,6 +94,53 @@ class OxAgentAccountsService extends ChangeNotifier
     );
   }
 
+  Future<OxAgentAccount> connectAndSaveMastodonCredential({
+    required String agentId,
+    required String sessionId,
+    required String instance,
+    required String label,
+    required String accessToken,
+    required bool allowRead,
+    required bool allowDrafts,
+    void Function()? checkCurrent,
+  }) async {
+    if (!allowRead && !allowDrafts) {
+      throw const OxAgentAccountException('请选择至少一项账号授权。');
+    }
+    final origin = OxMastodonClient.instanceOrigin(instance.trim());
+    final token = accessToken.trim();
+    final alias = _connectionLabel(label, token);
+
+    void ensureCurrent() {
+      _requireAgent(agentId);
+      checkCurrent?.call();
+    }
+
+    ensureCurrent();
+    final identity = await _client.verify(
+      origin,
+      token,
+      checkCurrent: ensureCurrent,
+    );
+    ensureCurrent();
+    return _store.saveAccountWithNewCredential(
+      agentId: agentId,
+      sessionId: sessionId,
+      origin: origin,
+      label: alias.isEmpty ? identity.handle : alias,
+      identity: identity,
+      accessToken: token,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      checkCurrent: ensureCurrent,
+    );
+  }
+
+  void checkAccountCurrent(OxAgentAccount account) {
+    _requireAgent(account.agentId);
+    _store.checkCurrent(account);
+  }
+
   @override
   Future<OxAgentCredential> rotateMastodonCredential(
     OxAgentCredential credential,

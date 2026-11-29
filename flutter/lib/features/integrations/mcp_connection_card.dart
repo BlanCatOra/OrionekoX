@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/widgets/ox_widgets.dart';
+
+import 'authorization_card.dart';
 
 enum OxMcpConnectionCardStatus {
   waiting('待连接', Icons.link_outlined),
@@ -43,56 +43,16 @@ class OxMcpConnectionCard extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) {
-    final t = OxThemeScope.of(context);
-    final buttons = [
-      if (onConnect != null)
-        OxButton(
-          label: connectLabel,
-          size: OxButtonSize.compact,
-          onPressed: onConnect,
-        ),
-      if (onCancel != null)
-        OxButton(
-          label: '取消',
-          size: OxButtonSize.compact,
-          tone: OxButtonTone.ghost,
-          onPressed: onCancel,
-        ),
-      ...actions,
-    ];
-    return OxCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(status.icon, size: 18, color: t.colors.contentSecondary),
-              SizedBox(width: t.spacing.sm),
-              Expanded(child: Text(label, style: t.typography.cardTitle)),
-            ],
-          ),
-          SizedBox(height: t.spacing.xs),
-          Semantics(
-            liveRegion: true,
-            child: Text(status.label, style: t.typography.label),
-          ),
-          if (detail.isNotEmpty) Text(detail, style: t.typography.bodyMuted),
-          if (accountLabel.isNotEmpty)
-            Text('账号 · $accountLabel', style: t.typography.bodyMuted),
-          if (workspaceLabel.isNotEmpty)
-            Text('工作区 · $workspaceLabel', style: t.typography.bodyMuted),
-          if (buttons.isNotEmpty) ...[
-            SizedBox(height: t.spacing.sm),
-            Wrap(
-              spacing: t.spacing.xs,
-              runSpacing: t.spacing.xs,
-              children: buttons,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => OxAuthorizationCard(
+    label: label,
+    statusLabel: status.label,
+    statusIcon: status.icon,
+    detail: detail,
+    accountLabel: accountLabel,
+    workspaceLabel: workspaceLabel,
+    actionLabel: connectLabel,
+    onAction: onConnect,
+    onCancel: onCancel,
+    actions: actions,
+  );
 }

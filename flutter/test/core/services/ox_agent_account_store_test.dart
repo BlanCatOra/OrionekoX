@@ -30,12 +30,13 @@ void main() {
     vault = _Vault();
   });
 
-  OxAgentAccountStore createStore() => OxAgentAccountStore(
-    null,
-    vault: vault,
-    resolveDirectory: () async => path,
-    now: () => clock,
-  );
+  OxAgentAccountStore createStore({DateTime Function()? now}) =>
+      OxAgentAccountStore(
+        null,
+        vault: vault,
+        resolveDirectory: () async => path,
+        now: now ?? () => clock,
+      );
 
   OxAgentAccountStore open() {
     final store = createStore();
@@ -70,6 +71,38 @@ void main() {
     replace: replace,
     checkCurrent: checkCurrent,
   );
+
+  Future<OxAgentAccount> confirmConnection(
+    OxAgentAccountsService accounts, {
+    String label = '  植物园  ',
+    bool allowRead = true,
+    bool allowDrafts = true,
+    void Function()? checkCurrent,
+  }) => accounts.connectAndSaveMastodonCredential(
+    agentId: 'agent-a',
+    sessionId: 'conversation-1',
+    instance: ' https://SOCIAL.example/ ',
+    label: label,
+    accessToken: ' $token ',
+    allowRead: allowRead,
+    allowDrafts: allowDrafts,
+    checkCurrent: checkCurrent,
+  );
+
+  Future<void> expectNoAccountRows(OxAgentAccountStore store) async {
+    await store.listAccounts('agent-a');
+    final db = raw();
+    for (final table in const [
+      'agent_credentials',
+      'agent_accounts',
+      'account_activity',
+    ]) {
+      expect(
+        db.select('SELECT COUNT(*) AS total FROM $table').single['total'],
+        0,
+      );
+    }
+  }
 
   Future<OxAgentAccountDraft> draft(
     OxAgentAccountStore store,
@@ -1142,6 +1175,261 @@ void main() {
     expect(view.accounts.single.revision, account.revision);
     expect(view.activity.single.action, OxAgentAccountAction.connect);
   });
+
+  test('确认后验证一次并持久保存凭据、账号和原会话活动', () async {
+    final client = _CardSocial(origin, token, identity);
+    var store = createStore();
+    bool isActive(String agentId) =>
+        agentId == 'agent-a' || agentId == 'agent-b';
+    var accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: isActive,
+      client: client,
+    );
+    addTearDown(() => accounts.dispose());
+
+    final connected = await confirmConnection(accounts);
+    expect(client.verifications, 1);
+    expect(vault.wrapCalls, 1);
+    expect(connected.origin, origin);
+    expect(connected.label, '植物园');
+    expect(connected.identity.remoteId, identity.remoteId);
+    final credentialId = connected.credentialId;
+    expect(credentialId, isNotNull);
+    accounts.dispose();
+    store = createStore();
+    accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: isActive,
+      client: client,
+    );
+
+    final dashboard = await accounts.dashboard('agent-a');
+    final account = dashboard.accounts.single;
+    expect(account.id, connected.id);
+    expect(account.credentialId, credentialId);
+    expect(account.credentialLabel, account.label);
+    expect(account.credentialAvailable, isTrue);
+    expect(account.allowAutomation, isFalse);
+    final event = dashboard.activity.single;
+    expect(event.action, OxAgentAccountAction.connect);
+    expect(event.actor, OxAgentAccountActor.user);
+    expect(event.result, OxAgentAccountResult.succeeded);
+    expect(event.sessionId, 'conversation-1');
+    expect(event.atMs, clock.millisecondsSinceEpoch);
+    final credential = (await accounts.credentialsFor('agent-a')).single;
+    expect(credential.id, credentialId);
+    expect(credential.identity.remoteId, identity.remoteId);
+    expect(await accounts.credentialsFor('agent-b'), isEmpty);
+    expect(
+      await accounts.available('agent-b', OxAgentAccountActor.agent),
+      isEmpty,
+    );
+    expect(
+      await accounts.available('agent-a', OxAgentAccountActor.workflow),
+      isEmpty,
+    );
+
+    final db = raw();
+    final credentialRow = db.select('SELECT * FROM agent_credentials').single;
+    expect(credentialRow['token_ciphertext'], startsWith(oxVaultPrefix));
+    final accountRow = db.select('SELECT * FROM agent_accounts').single;
+    expect(accountRow['credential_id'], credentialId);
+    expect(accountRow['token_ciphertext'], isNull);
+    expect(
+      utf8.decode(
+        await File('$path/accounts.sqlite3').readAsBytes(),
+        allowMalformed: true,
+      ),
+      isNot(contains(token)),
+    );
+
+    final unwrapCalls = vault.unwrapCalls;
+    accounts.checkAccountCurrent(account);
+    expect(vault.unwrapCalls, unwrapCalls);
+    final timeline = await accounts.readHome(
+      agentId: 'agent-a',
+      accountId: account.id,
+      sessionId: 'conversation-1',
+      actor: OxAgentAccountActor.agent,
+      limit: 2,
+      checkCurrent: () {},
+    );
+    expect(timeline.posts.single.id, '102');
+    expect(client.reads, 1);
+    final saved = await accounts.saveDraft(
+      agentId: 'agent-a',
+      accountId: account.id,
+      sessionId: 'conversation-1',
+      draftId: 'draft-1',
+      actor: OxAgentAccountActor.agent,
+      text: text,
+      visibility: OxAgentPostVisibility.followers,
+      checkCurrent: () {},
+    );
+    expect((await accounts.reviewDraft('agent-a', saved.id)).text, text);
+
+    await accounts.setCredentialPaused(credential, true);
+    expect(() => accounts.checkAccountCurrent(account), rejected);
+    expect(
+      await accounts.available('agent-a', OxAgentAccountActor.agent),
+      isEmpty,
+    );
+    final paused = (await accounts.credentialsFor('agent-a')).single;
+    await accounts.setCredentialPaused(paused, false);
+    final resumed = (await accounts.available(
+      'agent-a',
+      OxAgentAccountActor.agent,
+    )).single;
+    accounts.checkAccountCurrent(resumed);
+    await accounts.revokeCredential(
+      (await accounts.credentialsFor('agent-a')).single,
+    );
+    expect(() => accounts.checkAccountCurrent(resumed), rejected);
+    expect(
+      await accounts.available('agent-a', OxAgentAccountActor.agent),
+      isEmpty,
+    );
+    expect(await accounts.credentialsFor('agent-a'), isEmpty);
+    expect(
+      db
+          .select('SELECT token_ciphertext FROM agent_credentials')
+          .single['token_ciphertext'],
+      isNull,
+    );
+  });
+
+  test('缺少授权项或别名包含访问令牌时不会发送验证请求', () async {
+    final store = createStore();
+    final client = _CardSocial(origin, token, identity);
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (_) => true,
+      client: client,
+    );
+    addTearDown(accounts.dispose);
+    await expectLater(
+      confirmConnection(accounts, allowRead: false, allowDrafts: false),
+      rejected,
+    );
+    await expectLater(confirmConnection(accounts, label: token), rejected);
+    expect(client.verifications, 0);
+    expect(vault.wrapCalls, 0);
+    await expectNoAccountRows(store);
+  });
+
+  test('验证返回期间移除 Agent 时不会保存授权', () async {
+    final store = createStore();
+    final client = _CardSocial(origin, token, identity);
+    var active = true;
+    client.beforeVerifyReturn = () => active = false;
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (_) => active,
+      client: client,
+    );
+    addTearDown(accounts.dispose);
+    await expectLater(confirmConnection(accounts), rejected);
+    expect(client.verifications, 1);
+    expect(vault.wrapCalls, 0);
+    await expectNoAccountRows(store);
+  });
+
+  test('凭据加密期间离开原会话时不会写入账号、凭据和活动', () async {
+    final store = createStore();
+    final client = _CardSocial(origin, token, identity);
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (_) => true,
+      client: client,
+    );
+    addTearDown(accounts.dispose);
+    final started = vault.wrapStarted = Completer<void>();
+    final gate = vault.wrapGate = Completer<void>();
+    var current = true;
+    final operation = expectLater(
+      confirmConnection(
+        accounts,
+        checkCurrent: () {
+          if (!current) throw StateError('操作会话已变更');
+        },
+      ),
+      rejected,
+    );
+    await started.future;
+    current = false;
+    gate.complete();
+    await operation;
+    await expectNoAccountRows(store);
+  });
+
+  test('提交前确认失效时回滚账号、凭据和活动', () async {
+    var current = true;
+    final store = createStore(
+      now: () {
+        current = false;
+        return clock;
+      },
+    );
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (_) => true,
+      client: _CardSocial(origin, token, identity),
+    );
+    addTearDown(accounts.dispose);
+    await expectLater(
+      confirmConnection(
+        accounts,
+        checkCurrent: () {
+          if (!current) throw StateError('操作会话已变更');
+        },
+      ),
+      rejected,
+    );
+    await expectNoAccountRows(store);
+  });
+
+  test('密钥失败和 SQLite 活动写入失败都允许重新确认保存', () async {
+    final store = createStore();
+    final client = _CardSocial(origin, token, identity);
+    final accounts = OxAgentAccountsService(
+      store,
+      isAgentActive: (_) => true,
+      client: client,
+    );
+    addTearDown(accounts.dispose);
+    vault.failWrap = true;
+    await expectLater(confirmConnection(accounts), rejected);
+    await expectNoAccountRows(store);
+    vault.failWrap = false;
+
+    final db = raw();
+    db.execute('''
+      CREATE TRIGGER reject_connection BEFORE INSERT ON account_activity
+      BEGIN SELECT RAISE(ABORT, 'fixture-connection-failure'); END;
+    ''');
+    await expectLater(confirmConnection(accounts), rejected);
+    await expectNoAccountRows(store);
+    db.execute('DROP TRIGGER reject_connection');
+
+    final account = await confirmConnection(
+      accounts,
+      label: '',
+      allowDrafts: false,
+    );
+    expect(account.label, identity.handle);
+    expect(account.allowRead, isTrue);
+    expect(account.allowDrafts, isFalse);
+    expect(await store.accessToken(account), token);
+    expect(
+      (await accounts.credentialsFor('agent-a')).single.id,
+      account.credentialId,
+    );
+    expect(
+      (await accounts.dashboard('agent-a')).activity.single.sessionId,
+      'conversation-1',
+    );
+  });
 }
 
 String _sealFixture(_Vault vault, List<Object> fields, String value) =>
@@ -1217,9 +1505,16 @@ void _createVersion1Fixture(Database db) {
 }
 
 class _Vault extends SyntheticKeyedVault {
+  int wrapCalls = 0;
   int unwrapCalls = 0;
   Completer<void>? unwrapStarted;
   Completer<void>? unwrapGate;
+
+  @override
+  Future<Map<String, String>> wrapBatch(Map<String, String> entries) {
+    wrapCalls++;
+    return super.wrapBatch(entries);
+  }
 
   @override
   Future<Map<String, OxUnwrapItem>> unwrapBatch(
@@ -1233,4 +1528,61 @@ class _Vault extends SyntheticKeyedVault {
     if (gate != null) await gate.future;
     return super.unwrapBatch(entries);
   }
+}
+
+class _CardSocial implements OxAgentSocialClient {
+  _CardSocial(this.expectedOrigin, this.expectedToken, this.identity);
+
+  final Uri expectedOrigin;
+  final String expectedToken;
+  final OxAgentSocialIdentity identity;
+  void Function()? beforeVerifyReturn;
+  int verifications = 0;
+  int reads = 0;
+
+  @override
+  Future<OxAgentSocialIdentity> verify(
+    Uri origin,
+    String accessToken, {
+    void Function()? checkCurrent,
+  }) async {
+    checkCurrent?.call();
+    expect(origin, expectedOrigin);
+    expect(accessToken, expectedToken);
+    verifications++;
+    beforeVerifyReturn?.call();
+    return identity;
+  }
+
+  @override
+  Future<List<OxAgentPublicPost>> readHome(
+    Uri origin,
+    String accessToken, {
+    required int limit,
+    void Function()? checkCurrent,
+  }) async {
+    checkCurrent?.call();
+    expect(origin, expectedOrigin);
+    expect(accessToken, expectedToken);
+    expect(limit, 2);
+    reads++;
+    return const [
+      OxAgentPublicPost(
+        id: '102',
+        author: 'garden',
+        text: '温室已经开放。',
+        createdAt: '2026-01-01T08:00:00Z',
+      ),
+    ];
+  }
+
+  @override
+  Future<String> publish(
+    Uri origin,
+    String accessToken, {
+    required String text,
+    required OxAgentPostVisibility visibility,
+    required String idempotencyKey,
+    void Function()? checkCurrent,
+  }) => throw UnsupportedError('未请求发布');
 }

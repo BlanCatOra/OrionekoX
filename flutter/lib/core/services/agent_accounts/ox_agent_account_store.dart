@@ -224,24 +224,14 @@ class OxAgentAccountStore extends ChangeNotifier {
     OxAgentCredential? replace,
     void Function()? checkCurrent,
   }) async {
-    _checkId(agentId);
-    _checkId(label);
-    _checkIdentity(origin, identity);
-    _checkAccessToken(accessToken);
-    final credential = OxAgentCredential(
-      id: replace?.id ?? _newId(),
+    final credential = _prepareCredential(
       agentId: agentId,
-      label: replace?.label ?? label,
+      label: label,
       origin: origin,
-      identity: replace?.identity ?? identity,
-      revision: (replace?.revision ?? 0) + 1,
-      paused: replace?.paused ?? false,
+      identity: identity,
+      accessToken: accessToken,
+      replace: replace,
     );
-    if (credential.label.contains(accessToken) ||
-        credential.identity.handle.contains(accessToken) ||
-        credential.identity.remoteId.contains(accessToken)) {
-      throw const OxAgentAccountException('凭据名称和账号标识须与令牌分开。');
-    }
     _checkCallback(checkCurrent);
     final db = await _database();
     _checkCallback(checkCurrent);
@@ -253,38 +243,11 @@ class OxAgentAccountStore extends ChangeNotifier {
       }
       _sql(() => _requireCredentialCurrent(db, replace));
     }
-    final ciphertext = await _seal(
-      _credentialTokenContext(
-        agentId: agentId,
-        id: credential.id,
-        origin: origin,
-        remoteId: identity.remoteId,
-        tokenRevision: credential.revision,
-      ),
-      accessToken,
-    );
+    final ciphertext = await _sealCredentialToken(credential, accessToken);
     return _write(db, () {
       _checkCallback(checkCurrent);
       if (replace == null) {
-        db.execute(
-          '''
-          INSERT INTO agent_credentials(
-            agent_id, id, label, origin, remote_id, handle, revision,
-            token_revision, token_ciphertext, paused
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-          ''',
-          [
-            agentId,
-            credential.id,
-            credential.label,
-            origin.toString(),
-            identity.remoteId,
-            identity.handle,
-            credential.revision,
-            credential.revision,
-            ciphertext,
-          ],
-        );
+        _insertCredential(db, credential, ciphertext);
       } else {
         _requireCredentialCurrent(db, replace);
         db.execute(
@@ -444,30 +407,7 @@ class OxAgentAccountStore extends ChangeNotifier {
         _requireCredentialCurrent(db, credential, requireAvailable: true);
       }
       if (replace == null) {
-        db.execute(
-          '''
-          INSERT INTO agent_accounts(
-            agent_id, id, label, origin, remote_id, handle, revision,
-            token_revision, token_ciphertext, paused, allow_read,
-            allow_drafts, allow_automation, credential_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-          ''',
-          [
-            agentId,
-            id,
-            account.label,
-            origin.toString(),
-            identity.remoteId,
-            identity.handle,
-            revision,
-            revision,
-            ciphertext,
-            _bit(allowRead),
-            _bit(allowDrafts),
-            _bit(allowAutomation),
-            credential?.id,
-          ],
-        );
+        _insertAccount(db, account, ciphertext);
       } else {
         _requireCurrent(db, replace);
         db.execute(
@@ -489,18 +429,57 @@ class OxAgentAccountStore extends ChangeNotifier {
           ],
         );
       }
-      _addActivity(
-        db,
-        agentId: agentId,
-        accountId: id,
-        label: account.label,
-        action: replace == null
-            ? OxAgentAccountAction.connect
-            : OxAgentAccountAction.reauthorize,
-        actor: OxAgentAccountActor.user,
-        result: OxAgentAccountResult.succeeded,
-        at: _time,
-      );
+      _recordConnection(db, account, replacing: replace != null);
+      return (account, true);
+    });
+  }
+
+  Future<OxAgentAccount> saveAccountWithNewCredential({
+    required String agentId,
+    required String sessionId,
+    required Uri origin,
+    required String label,
+    required OxAgentSocialIdentity identity,
+    required String accessToken,
+    required bool allowRead,
+    required bool allowDrafts,
+    void Function()? checkCurrent,
+  }) async {
+    _checkId(sessionId);
+    if (!allowRead && !allowDrafts) {
+      throw const OxAgentAccountException('请选择至少一项账号授权。');
+    }
+    final credential = _prepareCredential(
+      agentId: agentId,
+      label: label,
+      origin: origin,
+      identity: identity,
+      accessToken: accessToken,
+    );
+    final account = OxAgentAccount(
+      id: _newId(),
+      agentId: agentId,
+      label: label,
+      origin: origin,
+      identity: identity,
+      revision: 1,
+      paused: false,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      allowAutomation: false,
+      credentialId: credential.id,
+      credentialLabel: credential.label,
+    );
+    _checkCallback(checkCurrent);
+    final db = await _database();
+    _checkCallback(checkCurrent);
+    final ciphertext = await _sealCredentialToken(credential, accessToken);
+    return _write(db, () {
+      _checkCallback(checkCurrent);
+      _insertCredential(db, credential, ciphertext);
+      _insertAccount(db, account, null);
+      _recordConnection(db, account, sessionId: sessionId);
+      _checkCallback(checkCurrent);
       return (account, true);
     });
   }
@@ -887,6 +866,35 @@ class OxAgentAccountStore extends ChangeNotifier {
       AND c.origin=a.origin AND c.remote_id=a.remote_id
     ''';
 
+  static void _insertAccount(
+    Database db,
+    OxAgentAccount account,
+    String? ciphertext,
+  ) => db.execute(
+    '''
+    INSERT INTO agent_accounts(
+      agent_id, id, label, origin, remote_id, handle, revision,
+      token_revision, token_ciphertext, paused, allow_read,
+      allow_drafts, allow_automation, credential_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+    ''',
+    [
+      account.agentId,
+      account.id,
+      account.label,
+      account.origin.toString(),
+      account.identity.remoteId,
+      account.identity.handle,
+      account.revision,
+      account.revision,
+      ciphertext,
+      _bit(account.allowRead),
+      _bit(account.allowDrafts),
+      _bit(account.allowAutomation),
+      account.credentialId,
+    ],
+  );
+
   static Row? _accountRow(Database db, String agentId, String id) => db.select(
     '$_accountSelect WHERE a.agent_id=? AND a.id=?',
     [agentId, id],
@@ -979,6 +987,59 @@ class OxAgentAccountStore extends ChangeNotifier {
       ciphertext: row['credential_ciphertext'] as String?,
     );
   }
+
+  static OxAgentCredential _prepareCredential({
+    required String agentId,
+    required String label,
+    required Uri origin,
+    required OxAgentSocialIdentity identity,
+    required String accessToken,
+    OxAgentCredential? replace,
+  }) {
+    _checkId(agentId);
+    _checkId(label);
+    _checkIdentity(origin, identity);
+    _checkAccessToken(accessToken);
+    final credential = OxAgentCredential(
+      id: replace?.id ?? _newId(),
+      agentId: agentId,
+      label: replace?.label ?? label,
+      origin: origin,
+      identity: replace?.identity ?? identity,
+      revision: (replace?.revision ?? 0) + 1,
+      paused: replace?.paused ?? false,
+    );
+    if (credential.label.contains(accessToken) ||
+        credential.identity.handle.contains(accessToken) ||
+        credential.identity.remoteId.contains(accessToken)) {
+      throw const OxAgentAccountException('凭据名称和账号标识须与令牌分开。');
+    }
+    return credential;
+  }
+
+  static void _insertCredential(
+    Database db,
+    OxAgentCredential credential,
+    String ciphertext,
+  ) => db.execute(
+    '''
+    INSERT INTO agent_credentials(
+      agent_id, id, label, origin, remote_id, handle, revision,
+      token_revision, token_ciphertext, paused
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    ''',
+    [
+      credential.agentId,
+      credential.id,
+      credential.label,
+      credential.origin.toString(),
+      credential.identity.remoteId,
+      credential.identity.handle,
+      credential.revision,
+      credential.revision,
+      ciphertext,
+    ],
+  );
 
   static OxAgentCredential _readCredential(Row row) => OxAgentCredential(
     id: row['id'] as String,
@@ -1157,6 +1218,25 @@ class OxAgentAccountStore extends ChangeNotifier {
     attempt: row['attempt'] as int,
   );
 
+  void _recordConnection(
+    Database db,
+    OxAgentAccount account, {
+    bool replacing = false,
+    String? sessionId,
+  }) => _addActivity(
+    db,
+    agentId: account.agentId,
+    accountId: account.id,
+    label: account.label,
+    action: replacing
+        ? OxAgentAccountAction.reauthorize
+        : OxAgentAccountAction.connect,
+    actor: OxAgentAccountActor.user,
+    result: OxAgentAccountResult.succeeded,
+    at: _time,
+    sessionId: sessionId,
+  );
+
   static void _addActivity(
     Database db, {
     required String agentId,
@@ -1250,6 +1330,20 @@ class OxAgentAccountStore extends ChangeNotifier {
     row['session_id'],
     row['created_at_ms'],
   ]);
+
+  Future<String> _sealCredentialToken(
+    OxAgentCredential credential,
+    String accessToken,
+  ) => _seal(
+    _credentialTokenContext(
+      agentId: credential.agentId,
+      id: credential.id,
+      origin: credential.origin,
+      remoteId: credential.identity.remoteId,
+      tokenRevision: credential.revision,
+    ),
+    accessToken,
+  );
 
   Future<String> _seal(String context, String value) async {
     final payload = jsonEncode({

@@ -50,6 +50,9 @@ import 'package:orionekox/features/chat/widgets/ox_scheduled_reply.dart';
 import 'package:orionekox/features/chat/widgets/ox_tool_call_card.dart';
 import 'package:orionekox/features/chat/widgets/ox_user_question_card.dart';
 import 'package:orionekox/features/integrations/mcp_connection_card.dart';
+import 'package:orionekox/features/integrations/authorization_card.dart';
+import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
+import 'package:orionekox/core/services/tools/ox_credential_request_tool.dart';
 import 'package:orionekox/features/integrations/mcp_connection_sheet.dart';
 import 'package:orionekox/features/memory/memory_editor_sheet.dart';
 import 'package:orionekox/features/workspace/workspace_page.dart';
@@ -1991,7 +1994,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
         m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
-    final hasToolCard = m.toolChain.any((trace) => trace.mcpConnection == null);
+    final hasToolCard = m.toolChain.any(
+      (trace) => trace.mcpConnection == null && trace.credentialRequest == null,
+    );
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
     final hostApprovalPanel = approval != null && approval.tool == null
@@ -2023,6 +2028,11 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       for (final trace in m.toolChain)
         if (_runtime.mcpConnectionViewFor(m, trace) case final connection?)
           (trace.id, connection),
+    ];
+    final credentialCards = [
+      for (final trace in m.toolChain)
+        if (_runtime.credentialRequestViewFor(m, trace) case final request?)
+          (trace.id, request),
     ];
     final metaTokens = <String>[
       if (widget.providers.showChatTokenStats && m.hasLatency)
@@ -2126,7 +2136,9 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       : _expandedThinking.add(m.id);
                 }),
               ),
-            if (hasToolCard || mcpConnections.isNotEmpty) ...[
+            if (hasToolCard ||
+                mcpConnections.isNotEmpty ||
+                credentialCards.isNotEmpty) ...[
               if (hasToolCard)
                 _buildToolCallCard(
                   t,
@@ -2147,6 +2159,15 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                     top: hasToolCard || index > 0 ? t.spacing.sm : 0,
                   ),
                   child: _buildMcpConnectionCard(id, connection),
+                ),
+              for (final (index, (id, request)) in credentialCards.indexed)
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: hasToolCard || mcpConnections.isNotEmpty || index > 0
+                        ? t.spacing.sm
+                        : 0,
+                  ),
+                  child: _buildCredentialRequestCard(id, request),
                 ),
               if (hasReply) const SizedBox(height: 12),
             ],
@@ -2927,6 +2948,84 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                   ),
         ),
       ),
+    );
+  }
+
+  Widget _buildCredentialRequestCard(String id, OxChatCredentialRequestView view) {
+    final request = view.pending;
+    final owner = widget.providers.activeAgentById(_runtime.activeSession.agentId);
+    final revision = _runtime.sessionSelectionRevision;
+    final canAct = widget.chatVisible && !_runtime.multiSelect && owner != null;
+    final canAuthorize = canAct &&
+        request != null &&
+        view.status == OxChatCredentialRequestStatus.waiting;
+    bool current() =>
+        mounted &&
+        widget.chatVisible &&
+        !_runtime.multiSelect &&
+        _runtime.sessionSelectionRevision == revision &&
+        ModalRoute.of(context)?.isCurrent != false;
+    final icon = switch (view.status) {
+      OxChatCredentialRequestStatus.waiting => Icons.key_outlined,
+      OxChatCredentialRequestStatus.authorizing => Icons.sync_rounded,
+      OxChatCredentialRequestStatus.authorized => Icons.check_circle_outline,
+      OxChatCredentialRequestStatus.cancelled => Icons.close_rounded,
+      OxChatCredentialRequestStatus.failed => Icons.error_outline_rounded,
+      OxChatCredentialRequestStatus.expired => Icons.timer_off_outlined,
+    };
+    return OxAuthorizationCard(
+      key: ValueKey('credential-request-$id'),
+      label: OxCredentialRequestTool.serviceLabel,
+      statusLabel: view.status.label,
+      statusIcon: icon,
+      detail: view.purpose.label,
+      actionLabel: '选择凭据',
+      onAction: canAuthorize
+          ? () {
+              if (!current()) return;
+              unawaited(
+                _runtime.authorizeCredentialFromChat(
+                  request,
+                  selectionRevision: revision,
+                  authorize: (stillCurrent) => showOxCredentialRequestSheet(
+                    context,
+                    accounts: widget.providers.agentAccounts,
+                    agentId: request.agentId,
+                    agentName: owner.name,
+                    sessionId: request.sessionId,
+                    purpose: request.purpose,
+                    stillCurrent: () => mounted && widget.chatVisible && stillCurrent(),
+                    requestChanges: _runtime,
+                  ),
+                ),
+              );
+            }
+          : null,
+      onCancel: !canAct || request == null
+          ? null
+          : () => _runtime.cancelCredentialFromChat(
+              request,
+              selectionRevision: revision,
+            ),
+      actions: [
+        if (canAct && view.status == OxChatCredentialRequestStatus.authorized)
+          OxButton(
+            label: '管理授权',
+            tone: OxButtonTone.ghost,
+            size: OxButtonSize.compact,
+            onPressed: () {
+              if (!current()) return;
+              unawaited(
+                showOxAgentAccounts(
+                  context,
+                  accounts: widget.providers.agentAccounts,
+                  agentId: owner.id,
+                  agentName: owner.name,
+                ),
+              );
+            },
+          ),
+      ],
     );
   }
 

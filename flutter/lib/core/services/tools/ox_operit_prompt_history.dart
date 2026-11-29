@@ -1,5 +1,6 @@
 import '../device_usage/ox_device_usage_sharing.dart';
 import 'ox_agent_accounts_tool.dart';
+import 'ox_credential_request_tool.dart';
 import 'ox_agent_activity_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_agent_reading_tool.dart';
@@ -156,6 +157,7 @@ class OxOperitPromptHistory {
          function['name'] == OxAgentDiaryTool.readName ||
          function['name'] == OxAgentReadingTool.name ||
          function['name'] == OxAgentAccountsTool.name ||
+         function['name'] == OxCredentialRequestTool.name ||
          function['name'] == OxAgentActivityTool.name ||
          function['name'] == OxAgentActivityTool.shareName ||
          function['name'] == OxScheduleReminderTool.name ||
