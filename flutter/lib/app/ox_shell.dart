@@ -255,6 +255,8 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
       onSaveSnapshot: widget.onSaveSnapshot,
       onRestoreSnapshot: widget.onRestoreSnapshot,
       onBackground: _chatRuntime.checkpointActiveReply,
+      onForeground: () =>
+          unawaited(_chatRuntime.resumeTerminalReplyOnForeground()),
     )..attach();
     if (OxSystemAssistant.isAndroid) {
       widget.providers.addListener(_syncAssistantDisplayName);

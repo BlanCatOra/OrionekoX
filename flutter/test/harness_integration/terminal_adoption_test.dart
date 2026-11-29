@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/app/ox_router.dart';
+import 'package:orionekox/app/ox_shell.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness.dart';
 import 'package:orionekox/core/services/harness/harness_connection_code.dart';
 import 'package:orionekox/core/services/memory/ox_harness_memory.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/workflows/ox_workflow_store.dart';
 import 'package:orionekox/core/widgets/ox_button.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_text_field.dart';
@@ -18,6 +22,7 @@ import 'package:orionekox/core/widgets/ox_v4_effects.dart' show OxOtpCapsuleInpu
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/chat/chat_workbench_page.dart';
 import 'package:orionekox/features/cross_platform/remote_conversations.dart';
+import 'package:orionekox/features/integrations/workflow_runtime.dart';
 
 import '../data_migration/synthetic_keyed_vault.dart';
 
@@ -57,7 +62,7 @@ void main() {
   late _ConnectionPersistence persistence;
   late OxAgentSummary agent;
   late List<String> writes;
-  late bool hasHostIdentity, interactivePermissions;
+  late bool hasHostIdentity, interactivePermissions, chatOwnedByShell;
   late String hostKey;
   Future<bool> Function(HttpRequest)? sourceRequest;
   Completer<void>? entered, release;
@@ -96,9 +101,13 @@ void main() {
     return result;
   }
 
-  Future<void> waitFor(String description, bool Function() condition) async {
+  Future<void> waitFor(
+    String description,
+    bool Function() condition, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     final watch = Stopwatch()..start();
-    while (!condition() && watch.elapsed < const Duration(seconds: 5)) {
+    while (!condition() && watch.elapsed < timeout) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(condition(), isTrue, reason: description);
@@ -109,6 +118,7 @@ void main() {
     sourceRequest = null;
     hasHostIdentity = false;
     interactivePermissions = false;
+    chatOwnedByShell = false;
     dir = await Directory.systemTemp.createTemp('ox_adopt_');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     writes = [];
@@ -190,7 +200,7 @@ void main() {
   });
   tearDown(() async {
     if (release != null && !release!.isCompleted) release!.complete();
-    chat.dispose();
+    if (!chatOwnedByShell) chat.dispose();
     providers.dispose();
     await server.close(force: true);
     await dir.delete(recursive: true);
@@ -665,6 +675,14 @@ void main() {
       expect(saved.last['remoteOrigin'], origin);
     }
 
+    Future<void> setLifecycle(AppLifecycleState state) async {
+      const channel = SystemChannels.lifecycle;
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            channel.name, channel.codec.encodeMessage(state.toString()), null,
+          );
+    }
+
     Widget remoteConversationsPage() => OxMotionScope(
       config: const OxMotionConfig(reduceMotion: true),
       child: OxThemeScope(
@@ -976,6 +994,77 @@ void main() {
       }, skip: !opensslAvailable());
     }
 
+    testWidgets('返回前台后从备用连接接回等待中的电脑回复', (tester) async {
+      final router = OxRouter();
+      addTearDown(router.dispose);
+      final workflows = OxWorkflowRuntime(OxWorkflowStore.open(null), chat);
+      chatOwnedByShell = true;
+      await setLifecycle(AppLifecycleState.resumed);
+      try {
+        await tester.pumpWidget(MaterialApp(
+          home: OxShell(router: router, providers: providers, workflows: workflows),
+        ));
+        final reply = (await tester.runAsync(() async {
+          await pair();
+          return submit(headers: true);
+        }))!;
+        final userId = reply.turnId;
+        final toolId = reply.toolChain.single.id;
+
+        await setLifecycle(AppLifecycleState.paused);
+        await tester.runAsync(() async {
+          backupDisconnected = true;
+          await server.close(force: true);
+          await waitFor(
+            '两个地址暂不可用后保留原轮次',
+            () => chat.hasParkedTerminalReply,
+            timeout: const Duration(seconds: 40),
+          );
+        });
+        expect(reply.deliveryState, 'interrupted');
+        expect(reply.text, partialText);
+        expect(chat.currentDraft, draft);
+        final other = chat.sessions.firstWhere((session) => session.id != owner).id;
+        chat.switchSession(other);
+        final otherDraft = chat.currentDraft;
+
+        alternateCalls.clear();
+        backupDisconnected = false;
+        await tester.runAsync(() async {
+          await setLifecycle(AppLifecycleState.resumed);
+          await waitFor(
+            '备用连接读回原审批',
+            () => chat.messagesOf(owner).last.approvalStatus == OxApprovalStatus.pending,
+          );
+          expect(chat.activeSessionId, other);
+          expect(chat.currentDraft, otherDraft);
+          chat.switchSession(owner);
+          chat.resolveApproval(reply.id, OxApprovalStatus.approved);
+          await waitFor('原回复完成', () => chat.messagesOf(owner).last.deliveryState == 'sent');
+        });
+        expect(alternateCalls.map((entry) => entry.split('?').first), [
+          'GET /v1/host-identity', 'GET $sessionPath', 'GET $replayPath',
+          'POST $sessionPath/permissions/$approvalId',
+        ]);
+        expect(alternateCalls, contains('GET $replayPath?after=0'));
+        expect(submissions, [question]);
+        expect(backupSubmissions, isEmpty);
+        final restored = chat.messagesOf(owner).last;
+        expect(restored.id, reply.id);
+        expect(restored.turnId, userId);
+        expect(restored.remoteOrigin, alternateOrigin);
+        expect(restored.text, fullText);
+        expect(restored.toolChain.single.id, toolId);
+        expect(restored.approvalStatus, OxApprovalStatus.approved);
+        expect(chat.activeSessionId, owner);
+        expect(chat.currentDraft, draft);
+        expect(chat.desktopTarget?.endpoint, agent.harnessEndpoint);
+        expect(chat.hasSavedHarnessTurn, isFalse);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    }, skip: !opensslAvailable(), timeout: const Timeout(Duration(seconds: 80)));
+
     for (final headers in [true, false]) {
       test(headers ? '轮次断流时通过备用连接停止' : '首响应头丢失时通过备用连接停止', () async {
         await pair();
@@ -1073,6 +1162,13 @@ void main() {
       expect(chat.currentDraft, draft);
       expect(await chat.sendMessageWithActiveConfig('Another question'), isFalse);
 
+      backupDisconnected = false;
+      alternateCalls.clear();
+      await chat.resumeTerminalReplyOnForeground();
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.terminalStopLabel, '本机已停止接收，电脑未确认停止');
+      expect(alternateCalls, isEmpty);
+
       await persistence.flush(throwOnError: true);
       chat.dispose();
       providers.dispose();
@@ -1080,7 +1176,6 @@ void main() {
       final restored = chat.messages.last;
       expect(restored.id, reply.id);
       expect(restored.terminalStopLabel, reply.terminalStopLabel);
-      backupDisconnected = false;
       approved.complete();
       await chat.resumeParkedTerminalReply(chat.parkedTerminalReplyFor(restored)!,
         chat.terminalReconnectTarget(owner)!, call: OxHarnessCall());
@@ -1309,6 +1404,12 @@ void main() {
       expect(reply.harnessError, contains('重新配对'));
       expect(chat.currentDraft, draft);
       expect(submissions, [question]);
+
+      revoked = false;
+      await chat.resumeTerminalReplyOnForeground();
+      expect(reply.deliveryState, 'interrupted');
+      expect(reply.harnessError, contains('重新配对'));
+      expect(alternateCalls.map((entry) => entry.split('?').first), ['GET /v1/host-identity']);
     }, skip: !opensslAvailable());
 
     test('主地址拒绝续收授权时等待原轮', () async {

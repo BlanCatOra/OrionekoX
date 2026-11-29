@@ -1604,7 +1604,7 @@ class OxHarnessTransport {
     }
     final failure = streamError ?? 'Harness 事件流在 done 之前结束';
     if (replayId != null && stream.outcome == OxHarnessStreamOutcome.truncated) {
-      throw _HarnessReplayDisconnected(failure);
+      throw _HarnessReplayRouteUnavailable(failure);
     }
     callbacks.onError(failure);
     return;
@@ -1694,7 +1694,7 @@ class OxHarnessTransport {
               },
             );
             if (_retryableTurnStatus(status)) {
-              connectionError = _HarnessReplayDisconnected(failure.message);
+              connectionError = _HarnessReplayRouteUnavailable(failure.message);
               routing?.retryOtherRoute();
               continue;
             }
@@ -1753,7 +1753,7 @@ class OxHarnessTransport {
   static const _primaryReplayAuthorizationRejected = _HarnessReplayDisconnected(
     '主连接拒绝续收授权。请检查原设备的配对状态。',
   );
-  static const _pairedReplayUnavailable = _HarnessReplayDisconnected(
+  static const _pairedReplayUnavailable = _HarnessReplayRouteUnavailable(
     '主连接和备用连接暂未接通。请检查网络后点「继续接收」。',
   );
 
@@ -1869,7 +1869,7 @@ class OxHarnessTransport {
     }
     if (reportFailure) {
       if (routing != null) throw _pairedReplayUnavailable;
-      throw const _HarnessReplayDisconnected('暂时无法向主机确认原提交。原消息已保留。');
+      throw const _HarnessReplayRouteUnavailable('暂时无法向主机确认原提交。原消息已保留。');
     }
     return null;
   }
@@ -2604,13 +2604,15 @@ class OxHarnessTransport {
       (callbacks.onReplayInterrupted ?? callbacks.onError)(error.message);
       return;
     }
-    final disconnected = error is _HarnessReplayDisconnected ||
-        error is SocketException || error is HttpException ||
-        error is TlsException || error is TimeoutException;
-    final notify = disconnected
-        ? callbacks.onReplayDisconnected ?? callbacks.onError
-        : callbacks.onError;
-    notify(_describe(error));
+    final temporary = _temporaryRouteFailure(error);
+    final notify = callbacks.onReplayDisconnected;
+    final message = _describe(error);
+    if (notify != null &&
+        (temporary || error is _HarnessReplayDisconnected || error is TlsException)) {
+      notify(message, temporary: temporary);
+    } else {
+      callbacks.onError(message);
+    }
   }
 
   static String _describe(Object error) {

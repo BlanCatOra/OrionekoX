@@ -897,7 +897,9 @@ class OxHarnessTurnCallbacks {
   final void Function(OxHarnessPermissionSender submit)? onPermissionSender;
 
   /// 传输中断后仍可用已保存的回执查询原轮次。未指定时使用 [onError]。
-  final void Function(String message)? onReplayDisconnected;
+  /// `temporary` 表示临时网络或服务故障。
+  final void Function(String message, {required bool temporary})?
+  onReplayDisconnected;
 
   /// 主机明确返回原轮次已中断。未指定时使用 [onError]。
   final void Function(String message)? onReplayInterrupted;

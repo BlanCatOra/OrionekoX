@@ -631,6 +631,7 @@ class OxChatSessionMeta {
   _ReplyFork? _fork;
   _TerminalLink? _terminalLink;
   OxHarnessReplay? _parkedTerminalReplay;
+  bool _terminalReplayTemporarilyDisconnected = false;
   bool _endingTerminalReplay = false;
   Future<void>? _terminalTurnDrain;
   bool get usesDesktopSettings => OxHarnessTerminalPreview.isTerminalOwner(id);
@@ -4441,9 +4442,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       },
       onError: failed,
       onReplayInterrupted: (message) => failed(message, hostInterrupted: true),
-      onReplayDisconnected: (message) {
+      onReplayDisconnected: (message, {required temporary}) {
         if (!isCurrent()) return;
-        if (_parkTerminalReplay(message: message)) {
+        if (_parkTerminalReplay(message: message, temporary: temporary)) {
           _clearHarnessTurn(reqToken);
           _dirtyHarnessTerminal = !_persistSafely();
           _notifySafely();
@@ -4523,7 +4524,11 @@ class OxChatRuntimeController extends ChangeNotifier {
   static const _terminalReplayPendingMessage =
       '原电脑回复待续收。请在回复中点「继续接收」。';
 
-  bool _parkTerminalReplay({String? message, bool stopping = false}) {
+  bool _parkTerminalReplay({
+    String? message,
+    bool stopping = false,
+    bool temporary = false,
+  }) {
     final replay = _harnessReplay;
     if (replay == null) return false;
     final session = sessions.where((row) => row.id == replay.owner).firstOrNull;
@@ -4534,6 +4539,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       return false;
     }
     session._parkedTerminalReplay = replay;
+    session._terminalReplayTemporarilyDisconnected = temporary;
     session._terminalTurnDrain = _activeHarnessCall?.done;
     reply.deliveryState = 'interrupted';
     reply.harnessError = stopping ? '' : message ?? _terminalReplayPendingMessage;
@@ -4619,11 +4625,15 @@ class OxChatRuntimeController extends ChangeNotifier {
     return rows.last;
   }
 
-  OxHarnessReplay? _routableTerminalReplay({bool automatic = false}) {
+  OxHarnessReplay? _routableTerminalReplay({
+    bool automatic = false,
+    bool temporaryOnly = false,
+  }) {
     for (final session in sessions) {
       final replay = session._parkedTerminalReplay;
       if (replay != null &&
           !session._endingTerminalReplay &&
+          (!temporaryOnly || session._terminalReplayTemporarilyDisconnected) &&
           (!automatic || _savedReplayReply(replay)?._terminalStop == null) &&
           _matchesReplayOwner(replay)) {
         return replay;
@@ -4687,6 +4697,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       deliveryState: 'streaming',
     );
     session._parkedTerminalReplay = null;
+    session._terminalReplayTemporarilyDisconnected = false;
     session._terminalTurnDrain = null;
     prior.deliveryState = 'streaming';
     prior.harnessError = '';
