@@ -429,7 +429,9 @@ class OxToolCallCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final steps = message.toolChain;
+    final steps = message.toolChain
+        .where((trace) => trace.mcpConnection == null)
+        .toList(growable: false);
     if (steps.isEmpty) return const SizedBox.shrink();
 
     final t = OxThemeScope.of(context);

@@ -1991,6 +1991,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final permissionBlocked = m.approvalStatus == OxApprovalStatus.approved &&
         m.toolChain.any((t) => t.resolvedOutcome == OxToolCallOutcome.denied);
     final approvalPending = m.approvalStatus == OxApprovalStatus.pending;
+    final hasToolCard = m.toolChain.any((trace) => trace.mcpConnection == null);
     final harnessApproval = _runtime.harnessApprovalFor(m.id);
     final approval = approvalPending ? _runtime.approvalFor(m.id) : null;
     final hostApprovalPanel = approval != null && approval.tool == null
@@ -1998,7 +1999,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             key: ValueKey(harnessApproval?.id ?? m.id),
             title: harnessApproval?.title,
             detail: harnessApproval?.detail ?? '',
-            embedded: m.toolChain.isNotEmpty,
+            embedded: hasToolCard,
             state: switch ((harnessApproval?.submitting, harnessApproval?.error)) {
               (true, _) => OxApprovalPanelState.submitting,
               (_, String()) => OxApprovalPanelState.retry,
@@ -2009,7 +2010,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
             onReject: () => approval.decide(OxApprovalStatus.rejected),
           )
         : null;
-    final showLeftBar = selected || (isHighlighted && m.toolChain.isEmpty);
+    final showLeftBar = selected || (isHighlighted && !hasToolCard);
 
     final versions = _runtime.versionsForReply(m);
     final artifacts = <String, (OxWorkspaceArtifactLink, bool)>{
@@ -2125,23 +2126,26 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                       : _expandedThinking.add(m.id);
                 }),
               ),
-            if (m.toolChain.isNotEmpty) ...[
-              _buildToolCallCard(
-                t,
-                m,
-                approval: approval?.tool == null ? null : approval,
-                harnessApproval: hostApprovalPanel,
-                expanded: toolOpen,
-                highlighted: isHighlighted,
-                onToggle: () => setState(() {
-                  toolOpen
-                      ? _expandedToolCards.remove(m.id)
-                      : _expandedToolCards.add(m.id);
-                }),
-              ),
-              for (final (id, connection) in mcpConnections)
+            if (hasToolCard || mcpConnections.isNotEmpty) ...[
+              if (hasToolCard)
+                _buildToolCallCard(
+                  t,
+                  m,
+                  approval: approval?.tool == null ? null : approval,
+                  harnessApproval: hostApprovalPanel,
+                  expanded: toolOpen,
+                  highlighted: isHighlighted,
+                  onToggle: () => setState(() {
+                    toolOpen
+                        ? _expandedToolCards.remove(m.id)
+                        : _expandedToolCards.add(m.id);
+                  }),
+                ),
+              for (final (index, (id, connection)) in mcpConnections.indexed)
                 Padding(
-                  padding: EdgeInsets.only(top: t.spacing.sm),
+                  padding: EdgeInsets.only(
+                    top: hasToolCard || index > 0 ? t.spacing.sm : 0,
+                  ),
                   child: _buildMcpConnectionCard(id, connection),
                 ),
               if (hasReply) const SizedBox(height: 12),
@@ -2259,7 +2263,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               const SizedBox(height: 8),
               _buildAttachmentsWrap(t, m),
             ],
-            if (hostApprovalPanel != null && m.toolChain.isEmpty) ...[
+            if (hostApprovalPanel != null && !hasToolCard) ...[
               const SizedBox(height: 10),
               hostApprovalPanel,
             ] else if (hostApprovalPanel == null &&

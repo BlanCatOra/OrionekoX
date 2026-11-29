@@ -520,10 +520,13 @@ extension OxChatMcpConnections on OxChatRuntimeController {
             status == OxChatMcpConnectionStatus.connecting)) {
       status = OxChatMcpConnectionStatus.expired;
     }
-    final detail = switch (status) {
-      OxChatMcpConnectionStatus.connected => '已读取工具目录。使用工具时仍需确认。',
-      OxChatMcpConnectionStatus.failed => '未能读取可用工具目录。',
-      OxChatMcpConnectionStatus.expired
+    final count = config == null
+        ? null
+        : app?.mcpChatTools.catalog(config.id)?.tools.length;
+    final detail = switch ((status, count)) {
+      (OxChatMcpConnectionStatus.connected, final tools?) => '$tools 项工具',
+      (OxChatMcpConnectionStatus.failed, _) => '未能读取可用工具目录。',
+      (OxChatMcpConnectionStatus.expired, _)
           when saved.status == OxChatMcpConnectionStatus.connected =>
         '本轮曾读取工具目录，当前连接尚未就绪。',
       _ => '',
