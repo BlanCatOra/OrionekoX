@@ -2,13 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
+import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
+import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_operit_prompt_history.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
+
+import '../data_migration/synthetic_keyed_vault.dart';
 
 void main() {
   Future<
@@ -86,6 +92,122 @@ void main() {
       })}\n\n',
     );
   }
+
+  test('日记写入经过真实审批并与聊天记录、Operit 钩子隔离', () async {
+    final httpOverrides = HttpOverrides.current;
+    TestWidgetsFlutterBinding.ensureInitialized();
+    HttpOverrides.global = httpOverrides;
+    const channel = MethodChannel(OxVaultClient.channelName);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final vault = SyntheticKeyedVault();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final entries = Map<String, String>.from((call.arguments as Map)['entries'] as Map);
+      if (call.method == 'wrapBatch') {
+        return {'ok': true, 'entries': await vault.wrapBatch(entries)};
+      }
+      if (call.method == 'unwrapBatch') {
+        return {
+          'ok': true,
+          'entries': (await vault.unwrapBatch(entries)).map((key, item) =>
+              MapEntry(key, {'status': item.status.name, 'value': item.value})),
+        };
+      }
+      throw MissingPluginException(call.method);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    const title = 'Quiet harbor';
+    const markdown = '# Evening\n\nThe lighthouse blinked twice.';
+    const callId = 'diary-note';
+    const wait = Duration(seconds: 5);
+    final beforeName = Completer<String>();
+    final finished = Completer<void>();
+    final bodies = <Map<String, dynamic>>[];
+    final h = await createHarness((request, index, body) async {
+      bodies.add(body);
+      final response = request.response;
+      response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+      response.bufferOutput = false;
+      if (index == 1) {
+        writeSseDelta(response, {
+          'tool_calls': [{
+            'index': 0,
+            'id': callId,
+            'type': 'function',
+            'function': {'arguments': jsonEncode({'title': title, 'markdown': markdown})},
+          }],
+        });
+        await response.flush();
+        await beforeName.future.timeout(wait);
+        writeSseDelta(response, {
+          'tool_calls': [{
+            'index': 0,
+            'function': {'name': OxAgentDiaryTool.name},
+          }],
+        });
+      } else {
+        writeSseDelta(response, {'content': '已保存。'});
+      }
+      response.write('data: [DONE]\n\n');
+      await response.close();
+    });
+    h.providers.ensureBuiltinTools();
+
+    void check() {
+      final reply = h.runtime.messages.lastOrNull;
+      final trace = reply?.toolChain.firstOrNull;
+      if (trace == null) return;
+      if (trace.toolName == 'tool' && !beforeName.isCompleted) {
+        beforeName.complete(jsonEncode(reply!.toJson()));
+      }
+      if (trace.resolvedOutcome == OxToolCallOutcome.success &&
+          reply!.deliveryState == 'sent' && !finished.isCompleted) {
+        finished.complete();
+      }
+    }
+    h.runtime.addListener(check);
+    addTearDown(() => h.runtime.removeListener(check));
+    expect(await h.runtime.sendMessageWithActiveConfig('写一篇今天的日记。').timeout(wait), isTrue);
+    expect(await beforeName.future, isNot(contains(title)));
+    final reply = h.runtime.messages.last;
+    final approval = h.runtime.approvalFor(reply.id)!;
+    expect(approval.tool?.toolName, OxAgentDiaryTool.name);
+    expect(approval.tool?.argsSummary, isEmpty);
+    expect(jsonEncode(reply.toJson()), isNot(contains(title)));
+
+    approval.decide(OxApprovalStatus.approved);
+    await finished.future.timeout(wait);
+    expect(reply.toolChain.single.outputSummary, '已写入日记本');
+    await h.providers.persistence!.flush();
+    final diskState = await File('${h.dir.path}/state.json').readAsString();
+    expect(diskState, contains(OxAgentDiaryTool.name));
+    expect(diskState, isNot(contains(title)));
+    expect(diskState, isNot(contains('lighthouse blinked')));
+
+    final diary = h.providers.agentDiaryStore;
+    final own = (await diary.open('agent_a'))!;
+    final other = (await diary.open('agent_b'))!;
+    final entry = (await own.list()).single;
+    expect(entry.title, title);
+    expect(entry.markdown, markdown);
+    expect(await other.list(), isEmpty);
+    own.close();
+    other.close();
+
+    final sent = (bodies.last['messages'] as List).cast<Map<String, dynamic>>();
+    expect(sent.last['tool_call_id'], callId);
+    expect(jsonDecode(sent.last['content'] as String), containsPair('id', entry.id));
+    final call = (sent[sent.length - 2]['tool_calls'] as List).single as Map;
+    expect(jsonDecode((call['function'] as Map)['arguments'] as String),
+        {'title': title, 'markdown': markdown});
+    final hook = OxOperitPromptHistory(sent).event(
+      stage: 'finalize', sessionId: 'test-chat', hookId: 'tool-history',
+      packageId: 'test-package', model: 'model-a', tools: const [],
+    );
+    expect(jsonEncode(hook), contains(callId));
+    expect(jsonEncode(hook), isNot(contains(title)));
+    expect(jsonEncode(hook), isNot(contains('lighthouse blinked')));
+  });
 
   test('审批后发布真实作品，重复调用沿用回执，修改作品保留身份', () async {
     const name = 'Field notes.md';

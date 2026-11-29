@@ -71,6 +71,7 @@ class OxEditorialMarkdown extends StatelessWidget {
     this.streaming = false,
     this.onTapLink,
     this.canOpenLink,
+    this.showCopyButton = true,
     this.onOpenCode,
     this.onOpenMarkdown,
     this.wrapPlanBlock,
@@ -82,6 +83,9 @@ class OxEditorialMarkdown extends StatelessWidget {
   final bool streaming;
   final ValueChanged<String>? onTapLink;
   final bool Function(String target)? canOpenLink;
+
+  /// 在普通代码、HTML 源码和差异块中显示复制按钮。
+  final bool showCopyButton;
 
   /// 提供全文入口后，普通长代码块只在消息中排版开头的片段。
   final void Function(String language, String code)? onOpenCode;
@@ -1050,6 +1054,7 @@ class OxEditorialMarkdown extends StatelessWidget {
         diff,
         fileLabel: 'DIFF',
         palette: _resolveDiffPalette(),
+        showCopyButton: showCopyButton,
       );
       if (!attachCaret) return diffView;
       return Column(
@@ -1153,8 +1158,8 @@ class OxEditorialMarkdown extends StatelessWidget {
                     ),
                   ),
                 ],
-                const Spacer(),
-                OxCopyFeedbackButton(
+                if (showCopyButton) const Spacer(),
+                if (showCopyButton) OxCopyFeedbackButton(
                   onCopy: () =>
                       Clipboard.setData(ClipboardData(text: block.code)),
                   semanticLabel: block.isHtml ? '复制 HTML 源码' : '复制代码片段',

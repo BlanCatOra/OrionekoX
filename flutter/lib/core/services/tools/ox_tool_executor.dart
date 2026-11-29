@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
+import 'ox_agent_diary_tool.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_local_tool_output.dart';
 import 'ox_memory_tool_sources.dart';
@@ -372,6 +373,10 @@ class OxToolExecutor {
         final artifact = spec.source == OxToolSource.builtin && toolName == OxWorkspacePublish.name
             ? OxWorkspaceArtifactLink.read(jsonDecode(out.text))
             : null;
+        final diaryStatus =
+            spec.source == OxToolSource.builtin && toolName == OxAgentDiaryTool.name
+            ? (jsonDecode(out.text) as Map)['status']
+            : null;
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -381,8 +386,12 @@ class OxToolExecutor {
           image: spec.source == OxToolSource.builtin ? out.image : null,
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
-          traceOutput: artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??
+          traceOutput: switch (diaryStatus) {
+            'saved' => '已写入日记本',
+            'removed' => '日记已移除',
+            _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??
               (linuxRun?.usedConfiguration == true ? '已按授权传入包配置' : null),
+          },
         );
       } on _ToolAuthorizationChanged catch (e) {
         lifecycle?.finish(success: false, error: e.reason, threw: true);

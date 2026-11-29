@@ -238,6 +238,12 @@ class OxToolPresentation {
           icon: Icons.auto_stories_outlined,
           category: '工作区',
         );
+      case 'agent_diary_append':
+        return const OxToolPresentation(
+          title: '写入日记',
+          icon: Icons.menu_book_outlined,
+          category: '日记本',
+        );
       case 'workspace_list':
       case 'list_files':
         return const OxToolPresentation(

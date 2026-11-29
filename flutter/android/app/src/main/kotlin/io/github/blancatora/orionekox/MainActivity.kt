@@ -22,6 +22,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import io.github.blancatora.orionekox.runtime.OxAgentDiaryHost
 import io.github.blancatora.orionekox.runtime.OxContainerRuntime
 import io.github.blancatora.orionekox.runtime.OxWorkflowJob
 import io.github.blancatora.orionekox.runtime.OxDreamingJob
@@ -51,6 +52,7 @@ class MainActivity : FlutterActivity() {
     private var filePicker: OxFilePickerRuntime? = null
     private var containerRuntime: OxContainerRuntime? = null
     private var vaultRuntime: OxVaultRuntime? = null
+    private var diaryHost: OxAgentDiaryHost? = null
     private var operitScripts: OxOperitScriptRuntime? = null
     private var voiceAudio: OxVoiceAudio? = null
     private var localSpeech: OxLocalSpeechBridge? = null
@@ -100,6 +102,8 @@ class MainActivity : FlutterActivity() {
                 }
             }
         OxWorkflowJob.attach(applicationContext, flutterEngine, intent)
+        diaryHost?.close()
+        diaryHost = OxAgentDiaryHost(this, flutterEngine.dartExecutor.binaryMessenger)
         systemAssistant.attach(flutterEngine.dartExecutor.binaryMessenger)
         voiceAudio = OxVoiceAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         releaseLocalSpeech()
@@ -157,6 +161,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getFilesDir" -> result.success(applicationContext.filesDir.absolutePath)
+                    "getAgentDiaryDirectory" -> result.success(OxAgentDiaryHost.directory(applicationContext))
                     "getAssessmentDirectory" -> result.success(
                         applicationContext.noBackupFilesDir.resolve("assessments").absolutePath
                     )
@@ -359,6 +364,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("FlutterActivity 仍走 onActivityResult 转发")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         if (OxSystemAssistant.isRoleRequestResult(requestCode)) return
+        if (diaryHost?.onActivityResult(requestCode, resultCode) == true) return
         if (requestCode == OxLocalSpeechBridge.MODEL_PICKER_REQUEST) {
             localSpeech?.modelPickerResult(resultCode, data?.data)
             return
@@ -400,6 +406,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        diaryHost?.close()
+        diaryHost = null
         systemAssistant.detach()
         secondaryDisplay?.close()
         secondaryDisplay = null
@@ -445,6 +453,7 @@ class MainActivity : FlutterActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         systemAssistant.onWindowFocusChanged(hasFocus)
+        diaryHost?.onWindowFocusChanged(hasFocus)
     }
 
     override fun onStop() {

@@ -100,6 +100,13 @@ class OxWorkflowJob : JobService() {
                 if (vault != null) {
                     MethodChannel(engine.dartExecutor.binaryMessenger, OxVaultRuntime.CHANNEL)
                         .setMethodCallHandler(vault::handle)
+                    MethodChannel(engine.dartExecutor.binaryMessenger, "orionekox/storage")
+                        .setMethodCallHandler { call, result ->
+                            when (call.method) {
+                                "getAgentDiaryDirectory" -> result.success(OxAgentDiaryHost.directory(context))
+                                else -> result.notImplemented()
+                            }
+                        }
                 }
                 channel.setMethodCallHandler { call, result ->
                     try {

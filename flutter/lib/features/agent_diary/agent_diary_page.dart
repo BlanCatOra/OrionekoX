@@ -1,0 +1,504 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
+import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/widgets/ox_motion.dart';
+import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
+import 'package:orionekox/core/widgets/ox_widgets.dart';
+import 'package:orionekox/features/chat/widgets/ox_live_markdown.dart';
+import 'package:ox_chat/ox_chat.dart';
+
+part 'agent_diary_timeline.dart';
+
+Future<void> showOxAgentDiary(
+  BuildContext context, {
+  required OxAppProviders providers,
+  required String agentId,
+}) async {
+  await Navigator.of(context).push<void>(
+    _DiaryPageRoute(
+      builder: (_) => AgentDiaryPage(providers: providers, agentId: agentId),
+      motionConfig: OxMotionScope.of(context),
+    ),
+  );
+}
+
+class _DiaryPageRoute extends OxPageRoute<void> {
+  _DiaryPageRoute({required super.builder, super.motionConfig});
+
+  @override
+  bool get allowSnapshotting => false;
+}
+
+class AgentDiaryPage extends StatelessWidget {
+  const AgentDiaryPage({
+    super.key,
+    required this.providers,
+    required this.agentId,
+  });
+
+  final OxAppProviders providers;
+  final String agentId;
+
+  @override
+  Widget build(BuildContext context) => _DiaryBook(
+    key: ValueKey((providers, agentId)),
+    providers: providers,
+    agentId: agentId,
+  );
+}
+
+class _DiaryBook extends StatefulWidget {
+  const _DiaryBook({super.key, required this.providers, required this.agentId});
+
+  final OxAppProviders providers;
+  final String agentId;
+
+  @override
+  State<_DiaryBook> createState() => _DiaryBookState();
+}
+
+typedef _DiaryLock = ({bool enabled, bool available, bool screenReady});
+
+class _DiaryBookState extends State<_DiaryBook> with WidgetsBindingObserver {
+  static const _pageSize = 40;
+
+  late final _store = widget.providers.agentDiaryStore;
+  late OxAgentSummary? _agent;
+  late bool _foreground;
+  ModalRoute<dynamic>? _route;
+  bool? _current;
+  bool _popped = false;
+  final _screen = _DiaryScreenProtection();
+
+  int _generation = 0;
+  int _limit = _pageSize;
+  bool _busy = false;
+  bool _refreshPending = false;
+  bool _awaitingCredential = false;
+  Completer<void>? _resumed;
+  _DiaryLock? _lock;
+  OxAgentDiaryAccess? _access;
+  List<OxAgentDiaryEntry>? _entries;
+  String? _error;
+
+  bool _isCurrent(int generation) =>
+      mounted &&
+      generation == _generation &&
+      !_popped &&
+      _current == true &&
+      _route?.isCurrent != false &&
+      _agent != null;
+
+  bool _canRead(int generation) => _foreground && _isCurrent(generation);
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _agent = widget.providers.activeAgentById(widget.agentId);
+    WidgetsBinding.instance.addObserver(this);
+    widget.providers.addListener(_onAgentChanged);
+    _store.addListener(_onStoreChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    final current = _route?.isCurrent ?? true;
+    if (_current == current) return;
+    _current = current;
+    if (current) {
+      _refresh();
+    } else {
+      _closeBook();
+      if (!_popped) _screen.releaseAfterFrame();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground && state != AppLifecycleState.detached) {
+      return;
+    }
+    setState(() {
+      _foreground = foreground;
+      // 系统凭据窗口可能暂时接管前台。验证期间书页保持合上。
+      if (!foreground &&
+          (!_awaitingCredential || state == AppLifecycleState.detached)) {
+        _closeBook();
+      }
+    });
+    if (foreground) {
+      _resumeWaitingOperation();
+      if (!_busy) _refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.providers.removeListener(_onAgentChanged);
+    _store.removeListener(_onStoreChanged);
+    _closeBook();
+    _screen.releaseAfterFrame();
+    super.dispose();
+  }
+
+  void _resumeWaitingOperation() {
+    final resumed = _resumed;
+    _resumed = null;
+    resumed?.complete();
+  }
+
+  void _closeBook() {
+    _generation++;
+    _access?.close();
+    _access = null;
+    _entries = null;
+    _limit = _pageSize;
+    _lock = null;
+    _error = null;
+    _busy = false;
+    _refreshPending = false;
+    _awaitingCredential = false;
+    _resumeWaitingOperation();
+  }
+
+  void _onAgentChanged() {
+    final next = widget.providers.activeAgentById(widget.agentId);
+    if (identical(_agent, next)) return;
+    final wasAvailable = _agent != null;
+    setState(() {
+      _agent = next;
+      if (next == null) _closeBook();
+    });
+    if (next == null) {
+      _screen.releaseAfterFrame();
+    } else if (!wasAvailable) {
+      _refresh();
+    }
+  }
+
+  void _onStoreChanged() => _refresh();
+
+  void _refresh() {
+    if (_access?.isOpen == false) {
+      setState(_closeBook);
+      if (_canRead(_generation)) unawaited(_screen.protect());
+    }
+    if (!_canRead(_generation)) return;
+    if (_busy) {
+      _refreshPending = true;
+      return;
+    }
+    unawaited(_run(_access == null ? _inspectBook : _loadEntries));
+  }
+
+  Future<void> _run(Future<void> Function(int) operation) async {
+    final generation = _generation;
+    if (!_canRead(generation) || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await operation(generation);
+    } on OxAgentDiaryException catch (error) {
+      if (_canRead(generation)) {
+        setState(() {
+          if (_entries == null) {
+            _access?.close();
+            _access = null;
+          }
+          _error = error.message;
+        });
+      }
+    } finally {
+      if (_isCurrent(generation)) {
+        final refresh = _refreshPending;
+        setState(() {
+          _busy = false;
+          _awaitingCredential = false;
+          _refreshPending = false;
+        });
+        if (refresh) _refresh();
+      }
+    }
+  }
+
+  Future<void> _inspectBook(int generation) async {
+    final enabled = await _store.isProtected(widget.agentId);
+    if (!_canRead(generation)) return;
+    final screenReady = !enabled || await _screen.protect();
+    if (!_canRead(generation)) return;
+    final available = await _store.supportsLock();
+    if (!_canRead(generation)) return;
+
+    setState(
+      () => _lock = (
+        enabled: enabled,
+        available: available,
+        screenReady: screenReady,
+      ),
+    );
+    if (enabled) return;
+    _screen.releaseAfterFrame();
+    await _openBook(generation, requestAuthentication: false);
+  }
+
+  Future<bool> _afterCredential(int generation) async {
+    if (!_isCurrent(generation)) return false;
+    if (!_foreground) {
+      final resumed = _resumed = Completer<void>();
+      await resumed.future;
+    }
+    if (!_canRead(generation)) return false;
+    _awaitingCredential = false;
+    return true;
+  }
+
+  Future<void> _openBook(
+    int generation, {
+    required bool requestAuthentication,
+  }) async {
+    _awaitingCredential = requestAuthentication;
+    final access = await _store.open(
+      widget.agentId,
+      requestAuthentication: requestAuthentication,
+    );
+    if (!_isCurrent(generation)) {
+      access?.close();
+      return;
+    }
+    _access = access;
+    if ((requestAuthentication && !await _afterCredential(generation)) ||
+        !_canRead(generation)) {
+      access?.close();
+      if (identical(_access, access)) _access = null;
+      return;
+    }
+    if (access == null) {
+      setState(
+        () => _error = requestAuthentication ? '未完成设备验证。' : '日记状态已更改，请重试。',
+      );
+      return;
+    }
+    if (!access.isOpen || access.isProtected != _lock?.enabled) {
+      access.close();
+      _access = null;
+      _refreshPending = true;
+      return;
+    }
+    // 显示任何日记内容前，确认这一书页的保护已生效。
+    if (access.isProtected) {
+      final screenReady = await _screen.protect();
+      if (!_canRead(generation) || !access.isOpen) return;
+      if (!screenReady) {
+        access.close();
+        _access = null;
+        setState(
+          () => _lock = (
+            enabled: true,
+            available: _lock!.available,
+            screenReady: false,
+          ),
+        );
+        return;
+      }
+    }
+    await _loadEntries(generation);
+  }
+
+  Future<void> _loadEntries(int generation) async {
+    final access = _access;
+    if (!_canRead(generation) || access == null || !access.isOpen) return;
+    _refreshPending = false;
+    final entries = await access.list(limit: _limit + 1);
+    if (_canRead(generation) && access.isOpen) {
+      setState(() => _entries = entries);
+    }
+  }
+
+  Future<void> _changeLock() async {
+    final lock = _lock;
+    if (lock == null || !lock.available || _busy || !_canRead(_generation)) {
+      return;
+    }
+    setState(() {
+      _closeBook();
+      _lock = lock;
+    });
+    await _run((generation) async {
+      if (!lock.enabled) await _screen.protect();
+      // 合上书页后才打开系统验证窗口。
+      await WidgetsBinding.instance.endOfFrame;
+      if (!_canRead(generation)) return;
+      _awaitingCredential = true;
+      final changed = await _store.setProtected(widget.agentId, !lock.enabled);
+      if (!await _afterCredential(generation)) return;
+      await _inspectBook(generation);
+      if (mounted && !changed && _canRead(generation)) {
+        OxToast.show(context, '未更改日记锁。');
+      }
+    });
+  }
+
+  Future<void> _remove(String id) => _run((generation) async {
+    final access = _access;
+    if (access == null || !access.isOpen) return;
+    await access.remove(id);
+    await _loadEntries(generation);
+  });
+
+  Widget _closedPage() {
+    if (_agent == null) {
+      return const _DiaryCover(
+        title: 'Agent 资料已不可用',
+        icon: Icons.person_off_outlined,
+      );
+    }
+    if (!_canRead(_generation)) {
+      return const _DiaryCover(title: '日记已合上', icon: Icons.book_outlined);
+    }
+    if (_lock case (enabled: true, :final available, :final screenReady)) {
+      return _DiaryCover(
+        title: '日记已锁定',
+        icon: Icons.lock_outline_rounded,
+        description:
+            _error ??
+            (!screenReady
+                ? '暂时无法保护日记画面。'
+                : !available
+                ? '当前设备锁不可用。'
+                : null),
+        action: OxButton(
+          label: available && screenReady ? '解锁日记' : '重试',
+          busy: _busy,
+          onPressed: available && screenReady
+              ? () => _run(
+                  (generation) =>
+                      _openBook(generation, requestAuthentication: true),
+                )
+              : _refresh,
+        ),
+      );
+    }
+    if (_error case final message?) {
+      return OxErrorState(
+        whatHappened: '无法打开日记',
+        howToFix: message,
+        onRetry: _refresh,
+      );
+    }
+    return OxLoadingState(title: _awaitingCredential ? '等待设备验证' : '正在读取日记');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final agent = _agent;
+    final canRead = _canRead(_generation);
+    final lock = canRead ? _lock : null;
+    final lockAction = lock?.available != true
+        ? '设备锁不可用'
+        : lock!.enabled
+        ? '关闭日记锁'
+        : '启用日记锁';
+    final entries = canRead && _access?.isOpen == true ? _entries : null;
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) return;
+        setState(() {
+          _popped = true;
+          _closeBook();
+        });
+      },
+      child: OxPageScaffold(
+        key: ValueKey(_generation),
+        title: agent == null ? '日记' : '${agent.name}的日记',
+        trailing: lock == null
+            ? null
+            : OxIconButton(
+                icon: lock.enabled
+                    ? Icons.lock_outline_rounded
+                    : Icons.lock_open_outlined,
+                semanticLabel: lockAction,
+                tooltip: lockAction,
+                onPressed: lock.available && !_busy ? _changeLock : null,
+              ),
+        listDelegate: entries == null || entries.isEmpty
+            ? null
+            : _diaryTimeline(
+                entries: entries,
+                limit: _limit,
+                busy: _busy,
+                error: _error,
+                onRemove: _remove,
+                onLoadMore: () {
+                  _limit += _pageSize;
+                  _refresh();
+                },
+              ),
+        children: [
+          if (entries == null)
+            _closedPage()
+          else if (entries.isEmpty)
+            _DiaryCover(
+              title: '暂无日记',
+              icon: Icons.auto_stories_outlined,
+              description: _error ?? 'Agent 写下的日记会出现在这里。',
+              action: _error == null
+                  ? null
+                  : OxButton(label: '重试', onPressed: _refresh),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiaryScreenProtection {
+  static const _channel = MethodChannel('orionekox/agent-diary');
+  static int _nextToken = 0;
+
+  final String _token = 'diary-${_nextToken++}';
+  bool _requested = false;
+
+  Future<bool> protect() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    _requested = true;
+    return _setProtection(true);
+  }
+
+  void releaseAfterFrame() {
+    if (!_requested) return;
+    _requested = false;
+    final binding = WidgetsBinding.instance;
+    // 先移除标题、日期和正文，再释放原生窗口保护。
+    binding.addPostFrameCallback((_) {
+      if (!_requested) unawaited(_setProtection(false));
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  Future<bool> _setProtection(bool enabled) async {
+    try {
+      return await _channel.invokeMethod<Object?>('protectScreen', {
+            'token': _token,
+            'enabled': enabled,
+          }) ==
+          true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+}

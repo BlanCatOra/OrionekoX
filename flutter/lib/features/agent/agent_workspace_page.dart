@@ -12,6 +12,7 @@ import 'package:orionekox/core/services/ox_avatar_photo.dart';
 import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
+import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -515,7 +516,7 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                 size: OxButtonSize.compact,
                 onPressed: () => _openQuizForAgent(agent),
               ),
-              if (widget.providers case final providers?)
+              if (widget.providers case final providers?) ...[
                 OxButton(
                   label: '作品库',
                   tone: OxButtonTone.secondary,
@@ -526,6 +527,17 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     agentId: agent.id,
                   ),
                 ),
+                OxButton(
+                  label: '日记',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => showOxAgentDiary(
+                    context,
+                    providers: providers,
+                    agentId: agent.id,
+                  ),
+                ),
+              ],
               if (widget.providers case final providers?)
                 OxButton(
                   label: '切句规则',

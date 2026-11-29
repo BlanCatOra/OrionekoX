@@ -96,9 +96,9 @@ class OxToolSpec {
   String get permissionLabel =>
       permissions.isEmpty ? '未声明权限' : '声明权限 · ${permissions.join('、')}';
 
-  /// 这两个内置能力按发起 Agent 读取或写入记忆，与旧版的 recall / remember 对应。
+  /// 工作流可以使用发起 Agent 的记忆和日记写入工具。
   bool get availableToWorkflow => source == OxToolSource.builtin &&
-      (name == 'memory_search' || name == 'memory_add');
+      (name == 'memory_search' || name == 'memory_add' || name == 'agent_diary_append');
 
 
   bool get availableToDesktopPet => source == OxToolSource.builtin && name == 'desk_pet_set_svg';

@@ -38,6 +38,7 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
+import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
 import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
@@ -439,7 +440,7 @@ class OxToolCallTrace {
   const OxToolCallTrace({
     required this.id,
     required this.toolName,
-    required this.argsSummary,
+    required String argsSummary,
     required this.outputSummary,
     required this.durationMs,
     required this.success,
@@ -450,7 +451,8 @@ class OxToolCallTrace {
     this.operitHooks = const [],
     this.isError = false,
     this.outcome,
-  });
+    this._nameResolved = true,
+  }) : _arguments = argsSummary;
 
   final String id;
   final String toolName;
@@ -458,7 +460,13 @@ class OxToolCallTrace {
   final OxMemoryToolSources? memorySources;
   final OxWorkspaceArtifactLink? workspaceArtifact;
   final List<OxOperitToolHookReceipt> operitHooks;
-  final String argsSummary;
+  final String _arguments;
+  final bool _nameResolved;
+  bool get _hasPrivateArguments => toolName == OxAgentDiaryTool.name;
+
+  /// 用于工具详情、搜索和导出。日记参数仅在运行中的调用里使用。
+  String get argsSummary =>
+      !_nameResolved || _hasPrivateArguments ? '' : _arguments;
   final String outputSummary;
   final int durationMs;
   final bool success;
@@ -506,13 +514,14 @@ class OxToolCallTrace {
       memorySources: memorySources ?? this.memorySources,
       workspaceArtifact: workspaceArtifact ?? this.workspaceArtifact,
       operitHooks: operitHooks ?? this.operitHooks,
-      argsSummary: argsSummary ?? this.argsSummary,
+      argsSummary: argsSummary ?? _arguments,
       outputSummary: outputSummary ?? this.outputSummary,
       durationMs: durationMs ?? this.durationMs,
       success: success ?? this.success,
       callId: callId,
       isError: isError ?? this.isError,
       outcome: outcome ?? this.outcome,
+      nameResolved: _nameResolved,
     );
   }
 
@@ -6552,9 +6561,9 @@ class OxChatRuntimeController extends ChangeNotifier {
               'type': 'function',
               'function': <String, dynamic>{
                 'name': entry.trace.toolName,
-                'arguments': entry.trace.argsSummary.isEmpty
+                'arguments': entry.trace._arguments.isEmpty
                     ? '{}'
-                    : entry.trace.argsSummary,
+                    : entry.trace._arguments,
               },
             },
         ],
@@ -6851,6 +6860,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           success: false,
           callId: placeholder,
           outcome: OxToolCallOutcome.pending,
+          nameResolved: slot.name.isNotEmpty,
         ),
       );
       slot.traceIndex = reply.toolChain.length - 1;
@@ -6860,7 +6870,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     final existing = reply.toolChain[slot.traceIndex];
     final nextArgs = delta.replaceArguments
         ? delta.arguments
-        : '${existing.argsSummary}${delta.arguments}';
+        : '${existing._arguments}${delta.arguments}';
     reply.toolChain[slot.traceIndex] = OxToolCallTrace(
       id: existing.id,
       toolName: slot.name.isEmpty ? existing.toolName : slot.name,
@@ -6872,6 +6882,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       callId: slot.callId.isNotEmpty ? slot.callId : existing.callId,
       isError: existing.isError,
       outcome: existing.outcome,
+      nameResolved: slot.name.isNotEmpty,
     );
   }
 
@@ -7002,8 +7013,8 @@ class OxChatRuntimeController extends ChangeNotifier {
             : (matchedCall?.toolName ?? '');
         final resolvedArgs = b.arguments.isNotEmpty
             ? b.arguments
-            : ((matchedCall != null && matchedCall.argsSummary.isNotEmpty)
-                  ? matchedCall.argsSummary
+            : ((matchedCall != null && matchedCall._arguments.isNotEmpty)
+                  ? matchedCall._arguments
                   : '{}');
         out.add(<String, dynamic>{
           'type': 'tool_use',
@@ -7117,13 +7128,13 @@ class OxChatRuntimeController extends ChangeNotifier {
     if (spec.registration != entry.registration) {
       return denied('本轮请求中的工具已移除或更改');
     }
-    final parsed = _parseToolArguments(trace.argsSummary);
+    final parsed = _parseToolArguments(trace._arguments);
     if (parsed.error != null || parsed.args == null) {
       return OxToolExecutionResult(
         callId: trace.callId,
         toolName: trace.toolName,
         ok: false,
-        error: parsed.error ?? '工具参数无效',
+        error: trace._hasPrivateArguments ? '日记参数格式无效。' : parsed.error ?? '工具参数无效',
       );
     }
     var arguments = parsed.args!;
@@ -7164,7 +7175,7 @@ class OxChatRuntimeController extends ChangeNotifier {
           sessionId: context.sessionId,
           callId: trace.callId,
           tool: spec,
-          arguments: arguments,
+          arguments: trace._hasPrivateArguments ? const {} : arguments,
           ownsCall: ownsCall,
           record: (receipt) {
             if (!ownsCall()) return;
@@ -7202,6 +7213,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == 'memory_add';
     final publishesArtifact =
         spec.source == OxToolSource.builtin && spec.name == OxWorkspacePublish.name;
+    final writesDiary =
+        spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.name;
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -7221,7 +7234,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite || publishesArtifact
+        chatInvocation: memoryWrite || publishesArtifact || writesDiary
             ? (
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -7272,7 +7285,9 @@ class OxChatRuntimeController extends ChangeNotifier {
     reply.toolChain[traceIndex] = old.copyWith(
       memorySources: r.memorySources,
       workspaceArtifact: r.workspaceArtifact,
-      argsSummary: r.workspaceArtifact == null
+      argsSummary: old._hasPrivateArguments
+          ? ''
+          : r.workspaceArtifact == null
           ? null
           : jsonEncode({'name': r.workspaceArtifact!.path}),
       durationMs: outcome == OxToolCallOutcome.denied ? 0 : durationMs,

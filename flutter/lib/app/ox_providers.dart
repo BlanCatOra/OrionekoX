@@ -24,12 +24,14 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 export 'package:orionekox/app/ox_provider_models.dart';
 export 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
+import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/harness/harness_desktop_host.dart';
 import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
+import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
@@ -984,6 +986,9 @@ class OxAppProviders extends ChangeNotifier {
   late final OxAssessmentStore assessmentStore = OxAssessmentStore(
     persistence?.filePath,
   );
+  late final OxAgentDiaryStore agentDiaryStore = OxAgentDiaryStore(
+    persistence?.filePath,
+  );
   late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
     persistence?.filePath,
   );
@@ -1311,6 +1316,43 @@ class OxAppProviders extends ChangeNotifier {
     toolExecutor.registerHandler(
       OxAssessmentChat.catalogTool.name,
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxAgentDiaryTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        if (owner == null || invocation == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的会话中写日记。');
+        }
+        try {
+          final note = OxAgentDiaryTool.parse(arguments);
+          final receipt = await agentDiaryStore.append(
+            agentId: owner.agentId,
+            id: OxAgentDiaryTool.entryId(
+              agent: owner.agentId,
+              session: owner.sessionId,
+              turn: invocation.turnId,
+              call: invocation.replayId ?? invocation.callId,
+              sourceDigest: invocation.sourceMessageDigest,
+            ),
+            title: note.title,
+            markdown: note.markdown,
+            checkCurrent: checkCurrent,
+          );
+          return (
+            text: jsonEncode({
+              'id': receipt.id,
+              'createdAtMs': receipt.createdAtMs,
+              'status': receipt.removed ? 'removed' : 'saved',
+            }),
+            memorySources: null,
+            image: null,
+          );
+        } on OxAgentDiaryException catch (error) {
+          throw OxToolExecutionError(error.message);
+        } on FormatException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
     );
     toolExecutor.registerCancellableLocalHandler(
       OxWorkspacePublish.name,
@@ -4772,6 +4814,7 @@ class OxAppProviders extends ChangeNotifier {
     themeSkinService.dispose();
     themeController.dispose();
     memoryStore.dispose();
+    agentDiaryStore.dispose();
     workspaceStore.dispose();
     if (_desktopHost case final host?) unawaited(host.close());
     if (_ownsHarnessService) {

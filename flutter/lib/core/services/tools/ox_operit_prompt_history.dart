@@ -1,3 +1,4 @@
+import 'ox_agent_diary_tool.dart';
 import 'ox_operit_prompt_family.dart';
 
 typedef OxPromptTextReplacement = void Function(
@@ -135,11 +136,21 @@ class OxOperitPromptHistory {
         if (m['name'] case final String name) 'toolName': name,
         'metadata': {
           'oxMessageIndex': _references.idFor(m),
-          if (m['tool_calls'] case final List calls) 'toolCalls': calls,
+          if (m['tool_calls'] case final List calls)
+            'toolCalls': calls.map(_hookToolCall).toList(),
           if (m['tool_call_id'] case final String id) 'toolCallId': id,
         },
       },
   ];
+
+  static Object? _hookToolCall(Object? call) {
+    if (call is! Map) return call;
+    final function = call['function'];
+    if (function is Map && function['name'] == OxAgentDiaryTool.name) {
+      return {...call, 'function': {...function, 'arguments': '{}'}};
+    }
+    return call;
+  }
 
   static String _hookText(Map<String, dynamic> message) =>
       (message[privateToolResultSummaryKey] as String?) ?? textContent(message['content']);
