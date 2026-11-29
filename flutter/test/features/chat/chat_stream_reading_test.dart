@@ -181,6 +181,38 @@ void main() {
     expect(_latest, findsNothing);
   });
 
+  testWidgets('回到最新期间收到长分片时平滑接近新的末尾', (tester) async {
+    final reply = _streamReply(runtime);
+    await _mountChat(tester, providers, runtime);
+    await _pumpStream(tester);
+    final position = _listPosition(tester);
+    await _wheel(tester, -60);
+    await _pumpStream(tester);
+    _appendReply(runtime, reply, 18);
+    await _pumpStream(tester);
+
+    await tester.tap(_latest);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 65));
+    final oldEnd = position.maxScrollExtent;
+    _appendReply(runtime, reply, 44);
+    await tester.pump();
+
+    var previous = position.pixels;
+    var largestStep = 0.0;
+    for (var frame = 0; frame < 36; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final step = (position.pixels - previous).abs();
+      if (step > largestStep) largestStep = step;
+      previous = position.pixels;
+    }
+    final growth = position.maxScrollExtent - oldEnd;
+    expect(growth, greaterThan(400));
+    expect(largestStep, lessThan(growth * 0.6));
+    expect(position.extentAfter, closeTo(0, 0.5));
+    expect(_latest, findsNothing);
+  });
+
   testWidgets('搜索命中末尾短消息后保留位置，减弱动态时立即回到最新', (tester) async {
     final reply = _streamReply(runtime);
     await _mountChat(tester, providers, runtime, reduceMotion: true);

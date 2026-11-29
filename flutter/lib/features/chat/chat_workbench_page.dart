@@ -1,4 +1,4 @@
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform, Uint8List;
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, ScrollDirection;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:orionekox/features/agent/agent_sampling_fields.dart';
 import 'package:orionekox/features/chat/widgets/first_request_parameters.dart';
@@ -102,6 +103,82 @@ class _ChatRowKey extends ValueKey<int> {
 }
 
 enum _ChatScrollMode { following, reading, returning }
+
+class _LatestReplyScrollActivity extends ScrollActivity {
+  _LatestReplyScrollActivity(
+    ScrollPositionWithSingleContext position,
+    this._spring, {
+    required this.canContinue,
+  }) : _target = position.maxScrollExtent,
+       super(position) {
+    _simulation = _springTo(position, _target);
+    _ticker = position.context.vsync.createTicker(_tick);
+  }
+
+  final bool Function() canContinue;
+  final SpringDescription _spring;
+  final _completion = Completer<bool>();
+  late final Ticker _ticker;
+  late ScrollSpringSimulation _simulation;
+  double _target;
+  double _seconds = 0;
+  double _velocity = 0;
+  Duration _lastTick = Duration.zero;
+  bool _arrived = false;
+
+  Future<bool> get done => _completion.future;
+  void start() => _ticker.start();
+
+  @override
+  bool get shouldIgnorePointer => true;
+
+  @override
+  bool get isScrolling => true;
+
+  @override
+  double get velocity => _velocity;
+
+  ScrollSpringSimulation _springTo(ScrollPosition position, double target) =>
+      ScrollSpringSimulation(
+        _spring,
+        position.pixels,
+        target,
+        _velocity,
+        tolerance: position.physics.toleranceFor(position),
+      );
+
+  void _tick(Duration elapsed) {
+    if (!canContinue()) {
+      delegate.goIdle();
+      return;
+    }
+    final position = delegate as ScrollPositionWithSingleContext;
+    final target = position.maxScrollExtent;
+    if (target != _target) {
+      // 新内容改变末尾位置时，以当前位移和速度延续滚动。
+      _simulation = _springTo(position, target);
+      _target = target;
+      _seconds = 0;
+    }
+    _seconds += (elapsed - _lastTick).inMicroseconds / 1000000;
+    _lastTick = elapsed;
+    final next = _simulation.x(_seconds).clamp(position.minScrollExtent, target);
+    _velocity = _simulation.dx(_seconds);
+    if (delegate.setPixels(next) != 0) {
+      delegate.goIdle();
+    } else if (next == target) {
+      _arrived = true;
+      delegate.goIdle();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _completion.complete(_arrived);
+    super.dispose();
+  }
+}
 
 class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
   static const _latestTolerance = 0.5;
@@ -518,13 +595,13 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
 
   Future<void> _scrollToLatest() async {
     if (!_readingHistory || !_scrollCtrl.hasClients) return;
-    final position = _scrollCtrl.position;
+    final position = _scrollCtrl.position as ScrollPositionWithSingleContext;
     if (!position.hasContentDimensions) return;
-    final duration = OxMotionScope.of(context).scale(
-      const Duration(milliseconds: 260),
-    );
+    final motion = OxMotionScope.of(context);
     final target = position.maxScrollExtent;
-    if (duration == Duration.zero || position.extentAfter <= _latestTolerance) {
+    if (!motion.enabled ||
+        motion.reduceMotion ||
+        position.extentAfter <= _latestTolerance) {
       _setScrollMode(_ChatScrollMode.following);
       position.jumpTo(target);
       _scheduleFollowLatest();
@@ -534,21 +611,20 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
     final session = _runtime.activeSessionId;
     final epoch = ++_scrollReturnEpoch;
     _setScrollMode(_ChatScrollMode.returning);
-    await position.animateTo(
-      target,
-      duration: duration,
-      curve: Curves.easeOutCubic,
+    bool sameReturn() =>
+        mounted &&
+        _scrollMode == _ChatScrollMode.returning &&
+        epoch == _scrollReturnEpoch &&
+        _runtime.activeSessionId == session;
+    final activity = _LatestReplyScrollActivity(
+      position,
+      motion.scaleSpring(OxMotionSpec.settleSpring),
+      canContinue: () => sameReturn() && widget.chatVisible,
     );
-    if (!mounted ||
-        _scrollMode != _ChatScrollMode.returning ||
-        epoch != _scrollReturnEpoch ||
-        _runtime.activeSessionId != session) {
-      return;
-    }
-    // 动画完成后，下一帧使用新布局计算的末尾位置。
-    final arrived = identical(_scrollCtrl.positions.singleOrNull, position) &&
-        ((position.pixels - target).abs() <= _latestTolerance ||
-            position.extentAfter <= _latestTolerance);
+    position.beginActivity(activity);
+    activity.start();
+    final arrived = await activity.done;
+    if (!sameReturn()) return;
     _setScrollMode(
       arrived ? _ChatScrollMode.following : _ChatScrollMode.reading,
     );
