@@ -84,16 +84,21 @@ class OxOperitPromptGrants extends ChangeNotifier {
   List<OxOperitPromptGrant> forAgent(
     String agentId, {
     bool? prompt,
+    OxOperitPromptFamily? family,
   }) {
     final installed = <String, OxInstalledOperitPackage?>{};
     return [
       for (final grant in _read(
-        switch (prompt) {
+        family != null ? 'agent=? AND family=?' : switch (prompt) {
           true => 'agent=? AND family!=?',
           false => 'agent=? AND family=?',
           null => 'agent=?',
         },
-        [agentId, if (prompt != null) OxOperitPromptFamily.toolLifecycle.name],
+        [
+          agentId,
+          if (family != null || prompt != null)
+            (family ?? OxOperitPromptFamily.toolLifecycle).name,
+        ],
       ))
         if (grant._matches(
           installed.putIfAbsent(

@@ -126,8 +126,8 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
         setState(() => _statusMessage = msg);
         OxToast.show(context, msg);
       } else {
-        final res = rt.compactLocalSessionHistory(keepRecent: _keepRecent);
-        if (!mounted) return;
+        final res = await rt.requestLocalSessionCompaction(keepRecent: _keepRecent);
+        if (!mounted || revision != _viewRevision) return;
         setState(() => _statusMessage = res.message);
         OxToast.show(context, res.message);
       }
@@ -143,6 +143,7 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
     final c = t.colors;
     final sp = t.spacing;
     final rt = widget.runtime;
+    final generatingSummary = rt?.isGeneratingLocalSummary ?? false;
     final messages = rt?.messages ?? const [];
     final historyChars = messages.fold<int>(0, (s, m) => s + m.text.length);
     final historyTokens = (historyChars / 2.2).ceil();
@@ -376,11 +377,13 @@ class _ContextGovernancePageState extends State<ContextGovernancePage> {
                 ],
                 SizedBox(height: sp.md),
                 OxButton(
-                  label: _compacting ? '正在压缩…' : '立即压缩上下文',
+                  label: generatingSummary ? '取消摘要生成' : _compacting ? '正在压缩…' : '立即压缩上下文',
                   icon: Icons.compress_rounded,
                   expanded: true,
-                  busy: _compacting,
-                  onPressed: rt == null || _compacting || keepFromIndex == 0
+                  busy: _compacting && !generatingSummary,
+                  onPressed: generatingSummary
+                      ? rt!.cancelLocalSummary
+                      : rt == null || _compacting || keepFromIndex == 0
                       ? null
                       : _compactNow,
                 ),

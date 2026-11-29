@@ -44,6 +44,7 @@ void main() {
   List<String> toolComposition = [];
   List<String> history = [];
   List<String> input = [];
+  List<String> summary = [];
 
   File archive(String name, int version) {
     final archive = Archive()
@@ -99,6 +100,7 @@ void main() {
     toolComposition = [];
     history = [];
     input = [];
+    summary = [];
     gate = null;
     discoveryFails = false;
     final messenger =
@@ -119,6 +121,7 @@ void main() {
       if (call.method == 'discoverCompose') return jsonEncode(composition);
       if (call.method == 'discoverToolCompose') return jsonEncode(toolComposition);
       if (call.method == 'discoverInput') return jsonEncode(input);
+      if (call.method == 'discoverSummary') return jsonEncode(summary);
       expect(call.method, 'discoverFinalize');
       expect(call.arguments['source'], script);
       expect(call.arguments['entry'], 'main.js');
@@ -237,6 +240,7 @@ void main() {
       OxOperitPromptFamily.history,
       OxOperitPromptFamily.input,
       OxOperitPromptFamily.toolCompose,
+      OxOperitPromptFamily.summary,
     ]) {
       grants.setEnabled('ink', installed, hookA, family: family, enabled: true);
     }
@@ -348,6 +352,7 @@ void main() {
     toolComposition = [hookA];
     history = [hookA];
     input = [hookA];
+    summary = [hookA];
     await showPackage(tester);
     await until(tester, () => toggle(hookA).evaluate().isNotEmpty);
     expect(find.textContaining('所选 Agent 发给 API 的提示词、对话或工具声明'), findsOneWidget);
@@ -359,8 +364,12 @@ void main() {
     );
     final historyToggle = toggle(hookA, family: OxOperitPromptFamily.history);
     final inputToggle = toggle(hookA, family: OxOperitPromptFamily.input);
+    final summaryToggle = toggle(hookA, family: OxOperitPromptFamily.summary);
+    await tap(tester, summaryToggle);
+    expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
+    expect(find.text('试跑预处理'), findsNothing);
     await tap(tester, composeToggle);
-    expect(grants.forAgent('ink').single.family, OxOperitPromptFamily.compose);
+    expect(grants.forAgent('ink', family: OxOperitPromptFamily.compose).single.hookId, hookA);
     expect(tester.widget<OxSwitch>(toggle(hookA)).value, isFalse);
     await tap(tester, toggle(hookA));
     await tap(tester, historyToggle);
@@ -370,6 +379,7 @@ void main() {
       grants.forAgent('ink').map((grant) => grant.family),
       unorderedEquals(OxOperitPromptFamily.values.where((family) => family.isPrompt)),
     );
+    await tap(tester, summaryToggle);
     await tap(tester, inputToggle);
     await tap(tester, composeToggle);
     await tap(tester, toolComposeToggle);

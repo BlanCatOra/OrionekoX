@@ -61,6 +61,7 @@ void main() {
         return '[]';
       }
       if (call.method == 'discoverFinalize') return '["recent"]';
+      if (call.method == 'discoverSummary') return '[]';
       if (call.method == 'discoverToolCompose') return '["catalog"]';
       final event = jsonDecode(args['arguments'] as String) as _Json;
       expect(event['toolPkgId'], 'trialfixture');

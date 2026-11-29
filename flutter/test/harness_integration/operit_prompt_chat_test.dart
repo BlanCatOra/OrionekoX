@@ -223,7 +223,7 @@ class _Chat {
       expect(
         call.method,
         OxOperitPromptFamily.values
-            .singleWhere((family) => family.stages.contains(event['event']))
+            .singleWhere((family) => family.isChatPrompt && family.stages.contains(event['event']))
             .runMethod,
       );
       expect(event['hookId'], _hook);
@@ -333,6 +333,239 @@ void main() {
   final linuxWorker = Platform.environment['OX_TEST_OPERIT_WORKER'];
   final floorArchive = Platform.environment['OX_TEST_OPERIT_FLOOR_TOOLPKG'];
   final planArchive = Platform.environment['OX_TEST_OPERIT_PLAN_TOOLPKG'];
+
+  Future<OxInstalledOperitPackage> summaryPackage(_Chat fixture) async {
+    final archive = Archive()
+      ..addFile(ArchiveFile.string(
+        'manifest.json',
+        '{"toolpkg_id":"minutes","version":"1","main":"main.js"}',
+      ))
+      ..addFile(ArchiveFile.string('main.js', r'''
+exports.registerToolPkg = () => {
+  ToolPkg.registerPromptFinalizeHook({id: 'a-edit', function: () => 'ordinary override'});
+  ToolPkg.registerSummaryGenerateHook({id: 'z-verify', async function(e) {
+    await Promise.resolve();
+    const p = e.eventPayload;
+    if (p.stage === 'before_prepare_summary_prompt' && p.metadata.prepared) {
+      return {systemPrompt: p.systemPrompt + '\n核对档号。'};
+    }
+    if (p.stage === 'before_send_to_model' && p.previousSummary) {
+      return {preparedHistory: [...p.preparedHistory, {kind: 'USER', content: '并入已保存纪要。'}]};
+    }
+    if (p.stage === 'after_generate_summary' && p.summaryResult.endsWith(' / 已阅')) {
+      return {summaryResult: p.summaryResult + ' / 已归档'};
+    }
+    return null;
+  }});
+  ToolPkg.registerSummaryGenerateHook({id: 'b-fail', function(e) {
+    if (e.eventPayload.stage === 'before_prepare_summary_prompt') throw new Error('test');
+    return null;
+  }});
+  ToolPkg.registerSummaryGenerateHook({id: 'a-edit', async function(e) {
+    const p = e.eventPayload;
+    if (typeof Tools !== 'undefined' || typeof process !== 'undefined' ||
+        e.event !== e.eventName || e.eventName !== p.stage || e.toolPkgId !== 'minutes' ||
+        p.functionType !== 'SUMMARY' || getLang() !== 'zh-CN' || p.useEnglish ||
+        p.metadata.providerModel !== 'catalog' || !Array.isArray(p.modelParameters) ||
+        /原稿附件|私人记忆/.test(JSON.stringify(p.chatHistory)) ||
+        !p.previousSummary && /最近保留/.test(JSON.stringify(p.chatHistory))) return null;
+    await Promise.resolve();
+    if (p.stage === 'before_prepare_summary_prompt' && p.preparedHistory.length === 0) {
+      return {
+        chatHistory: [{kind: 'USER', content: '已核对的档号'}, {kind: 'unsupported'}],
+        systemPrompt: '整理档案纪要。',
+        summaryPrompt: '汇总早期记录。',
+        metadata: {prepared: true},
+      };
+    }
+    if (p.stage === 'before_send_to_model' && p.preparedHistory[0].content.endsWith('核对档号。')) {
+      return '生成本轮纪要。';
+    }
+    if (p.stage === 'after_generate_summary' && p.summaryResult === '模型返回的纪要') {
+      return p.summaryResult + ' / 已阅';
+    }
+    return null;
+  }});
+};
+'''));
+    return fixture.installArchive(
+      File('${fixture.root.path}/minutes.toolpkg')
+        ..writeAsBytesSync(ZipEncoder().encode(archive)),
+    );
+  }
+
+  List<OxChatMessage> summaryRows() => List.generate(
+    4,
+    (i) => OxChatMessage(
+      id: 'sheet_$i',
+      isUser: i.isEven,
+      text: i < 2 ? '早期档号 $i' : '最近保留 $i',
+      rawMarkdown: '原纸记录 $i',
+      attachments: i != 0 ? [] : const [
+        OxChatAttachment(
+          id: 'sheet_scan',
+          name: '原稿附件.png',
+          kind: OxAttachmentKind.image,
+          sizeLabel: '12 B',
+          bytes: 12,
+          path: 'sheet.png',
+          mime: 'image/png',
+        ),
+      ],
+    ),
+  );
+
+  test('摘要回调处理实际 API 请求和模型输出，完整原文可在冷启动后恢复', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(worker: linuxWorker!);
+      final installed = await summaryPackage(f);
+      final pipeline = f.app.operitPromptPipeline!;
+      const family = OxOperitPromptFamily.summary;
+      final hooks = await pipeline.runner.discover(installed);
+      expect(hooks, [
+        (family: OxOperitPromptFamily.finalize, id: 'a-edit'),
+        (family: family, id: 'a-edit'),
+        (family: family, id: 'b-fail'),
+        (family: family, id: 'z-verify'),
+      ]);
+      for (final hook in hooks.reversed.where((hook) => hook.family == family)) {
+        pipeline.grants.setEnabled('a', installed, hook.id, family: family, enabled: true);
+      }
+      f.chat.createSession('乙的目录', agentId: 'b');
+      f.chat.messages.addAll(summaryRows());
+      expect((await f.chat.requestLocalSessionCompaction(keepRecent: 2)).ok, isTrue);
+      expect(f.chat.messages.first.text, contains('结构化上下文压缩摘要'));
+      expect(f.bodies, isEmpty);
+      f.chat.switchSession(f.session);
+      final rows = summaryRows();
+      f.chat.messages.addAll(rows);
+      f.response = (_) => {'content': '模型返回的纪要'};
+      final first = await f.chat.requestLocalSessionCompaction(keepRecent: 2);
+      expect(first.ok, isTrue, reason: first.message);
+      expect(_rows(f.bodies.single, 'messages'), [
+        {'role': 'system', 'content': '整理档案纪要。\n核对档号。'},
+        {'role': 'user', 'content': '已核对的档号'},
+        {'role': 'user', 'content': '生成本轮纪要。'},
+      ]);
+      expect(f.bodies.single['tools'], isNull);
+      final summary = f.chat.messages.first;
+      expect(summary.text, '模型返回的纪要 / 已阅 / 已归档');
+      expect(summary.localOriginalCount, 2);
+      expect(f.chat.messages.skip(1).map((row) => row.id), ['sheet_2', 'sheet_3']);
+      final reloaded = OxChatRuntimeController(
+        appProviders: f.app,
+        seedInitialDemo: false,
+      );
+      try {
+        expect(reloaded.messages.first.text, summary.text);
+        expect(reloaded.restoreLocalCompaction(
+          sessionId: f.session, agentId: 'a', summaryId: summary.id,
+        ).ok, isTrue);
+        expect(reloaded.messages.map((row) => row.toJson()), rows.map((row) => row.toJson()));
+      } finally {
+        reloaded.dispose();
+      }
+      expect(await f.send('普通目录查询'), isTrue);
+      expect(_userTexts(f.bodies.last).last, '普通目录查询');
+      expect(f.chat.messages.last.firstOperitPrompt, isNull);
+      final second = await f.chat.requestLocalSessionCompaction(keepRecent: 2);
+      expect(second.ok, isTrue, reason: second.message);
+      expect(_userTexts(f.bodies.last).last, '并入已保存纪要。');
+      expect(f.chat.messages.first.localOriginalCount, 4);
+      expect(f.chat.messages.first.text, '模型返回的纪要 / 已阅 / 已归档');
+    }, _Loopback());
+  }, skip: !Platform.isLinux || linuxWorker == null);
+
+  test('摘要 HTTP 失败、切换后返回和撤销授权均保留当前完整会话', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(worker: linuxWorker!);
+      final installed = await summaryPackage(f);
+      final grants = f.app.operitPromptPipeline!.grants;
+      const family = OxOperitPromptFamily.summary;
+      grants.setEnabled('a', installed, 'a-edit', family: family, enabled: true);
+      final rows = summaryRows();
+      f.chat.messages.addAll(rows);
+      f.chat.createSession('另一份目录', agentId: 'b');
+      final other = f.chat.activeSessionId;
+      f.chat.switchSession(f.session);
+      f.responseStatus = HttpStatus.serviceUnavailable;
+      expect((await f.chat.requestLocalSessionCompaction(keepRecent: 2)).ok, isFalse);
+      expect(f.chat.messages, rows);
+      f.responseStatus = HttpStatus.ok;
+      for (final interrupt in [
+        () {
+          f.chat.switchSession(other);
+          f.chat.switchSession(f.session);
+        },
+        f.chat.stopStream,
+        () => grants.setEnabled('a', installed, 'a-edit', family: family, enabled: false),
+      ]) {
+        final seen = Completer<void>(), release = Completer<void>();
+        f.responseEnd = release.future;
+        f.response = (_) {
+          seen.complete();
+          return {'content': '未完成的纪要'};
+        };
+        final pending = f.chat.requestLocalSessionCompaction(keepRecent: 2);
+        try {
+          await seen.future.timeout(const Duration(seconds: 10));
+          expect(f.chat.isGeneratingLocalSummary, isTrue);
+          interrupt();
+          expect((await pending.timeout(const Duration(seconds: 5))).ok, isFalse);
+          expect(f.chat.isCompacting, isFalse);
+          expect(f.chat.messages, rows);
+          expect(f.chat.messagesOf(other), isEmpty);
+        } finally {
+          release.complete();
+        }
+      }
+      expect(f.bodies, hasLength(4));
+      expect((await f.chat.requestLocalSessionCompaction(keepRecent: 2)).ok, isTrue);
+      expect(f.chat.messages.first.text, contains('结构化上下文压缩摘要'));
+      expect(f.bodies, hasLength(4));
+    }, _Loopback());
+  }, skip: !Platform.isLinux || linuxWorker == null);
+
+  test('关闭运行时会取消在途摘要，冷启动仍读取完整会话', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final f = await _Chat.open(worker: linuxWorker!);
+      final installed = await summaryPackage(f);
+      f.app.operitPromptPipeline!.grants.setEnabled(
+        'a', installed, 'a-edit', family: OxOperitPromptFamily.summary, enabled: true,
+      );
+      final rows = summaryRows();
+      f.chat.messages.addAll(rows);
+      f.chat.createSession('备用目录', agentId: 'b');
+      f.chat.switchSession(f.session);
+      final closing = OxChatRuntimeController(appProviders: f.app, seedInitialDemo: false);
+      final started = Completer<void>(), release = Completer<void>();
+      f.responseEnd = release.future;
+      f.response = (_) {
+        started.complete();
+        return {'content': '未保存的纪要'};
+      };
+      final pending = closing.requestLocalSessionCompaction(keepRecent: 2);
+      try {
+        await started.future.timeout(const Duration(seconds: 10));
+      } finally {
+        closing.dispose();
+        release.complete();
+      }
+      expect((await pending.timeout(const Duration(seconds: 5))).ok, isFalse);
+      final reloaded = OxChatRuntimeController(appProviders: f.app, seedInitialDemo: false);
+      try {
+        expect(reloaded.messages.map((row) => row.toJson()), rows.map((row) => row.toJson()));
+      } finally {
+        reloaded.dispose();
+      }
+    }, _Loopback());
+  }, skip: !Platform.isLinux || linuxWorker == null);
 
   test('原样楼层限制器写回配置后，正式请求保留新的楼层数', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;

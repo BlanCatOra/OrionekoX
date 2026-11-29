@@ -19,6 +19,11 @@ enum OxOperitPromptFamily {
     'before_finalize_prompt',
     'before_send_to_model',
   ]),
+  summary('摘要生成', 'discoverSummary', 'runSummary', [
+    'before_prepare_summary_prompt',
+    'before_send_to_model',
+    'after_generate_summary',
+  ]),
   toolLifecycle('工具调用生命周期', 'discoverToolLifecycle', 'runToolLifecycle', []);
 
   const OxOperitPromptFamily(
@@ -31,6 +36,7 @@ enum OxOperitPromptFamily {
   final String label, discoverMethod, runMethod;
   final List<String> stages;
   bool get isPrompt => this != toolLifecycle;
+  bool get isChatPrompt => isPrompt && this != summary;
 }
 
 typedef OxOperitPromptHookId = ({OxOperitPromptFamily family, String id});
@@ -48,3 +54,26 @@ Map<String, dynamic> oxOperitPromptEvent({
   'timestampMs': DateTime.now().millisecondsSinceEpoch,
   'eventPayload': {'stage': stage, ...payload},
 };
+
+Map<String, dynamic>? oxOperitReadPromptTurn(Map<String, dynamic> turn) {
+  final kind = turn['kind'];
+  if (kind is! String) return null;
+  final name = kind.trim().toUpperCase();
+  if (!const {
+    'SYSTEM',
+    'USER',
+    'ASSISTANT',
+    'TOOL_CALL',
+    'TOOL_RESULT',
+    'SUMMARY',
+  }.contains(name)) {
+    return null;
+  }
+  final tool = turn['toolName'], metadata = turn['metadata'];
+  return {
+    'kind': name,
+    'content': turn['content'] is String ? turn['content'] : '',
+    'toolName': tool is String && tool.trim().isNotEmpty ? tool : null,
+    'metadata': metadata is Map<String, dynamic> ? metadata : const {},
+  };
+}

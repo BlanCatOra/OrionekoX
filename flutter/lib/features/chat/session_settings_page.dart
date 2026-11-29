@@ -620,17 +620,21 @@ class _SessionSettingsPageState extends State<SessionSettingsPage> {
                       onPressed: rt.messages.isEmpty ? null : _exportConversation,
                     ),
                     OxButton(
-                      label: '压缩上下文',
+                      label: rt.isGeneratingLocalSummary ? '取消摘要生成' : '压缩上下文',
                       icon: Icons.compress_rounded,
                       tone: OxButtonTone.secondary,
                       size: OxButtonSize.compact,
                       onPressed: terminal ? () async {
                         final message = await rt.runHarnessCompact();
                         if (context.mounted) OxToast.show(context, message);
-                      } : () {
-                        final res = rt.compactLocalSessionHistory(
+                      } : rt.isGeneratingLocalSummary ? rt.cancelLocalSummary : () async {
+                        final revision = rt.sessionSelectionRevision;
+                        final pending = rt.requestLocalSessionCompaction(
                           keepRecent: keepRecent,
                         );
+                        setState(() {});
+                        final res = await pending;
+                        if (!context.mounted || rt.sessionSelectionRevision != revision) return;
                         OxToast.show(context, res.message);
                         setState(() {});
                       },

@@ -7,6 +7,7 @@ internal enum class OxOperitPromptHook(private val registration: String) {
     TOOL_COMPOSE("registerToolPromptComposeHook"),
     HISTORY("registerPromptHistoryHook"),
     INPUT("registerPromptInputHook"),
+    SUMMARY("registerSummaryGenerateHook"),
     TOOL_LIFECYCLE("registerToolLifecycleHook");
 
     fun script(

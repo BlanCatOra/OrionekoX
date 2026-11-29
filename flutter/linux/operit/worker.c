@@ -338,6 +338,8 @@ int main(int argc, char **argv) {
                                 !strcmp(argv[1], "--run-history") ||
                                 !strcmp(argv[1], "--discover-input") ||
                                 !strcmp(argv[1], "--run-input") ||
+                                !strcmp(argv[1], "--discover-summary") ||
+                                !strcmp(argv[1], "--run-summary") ||
                                 !strcmp(argv[1], "--discover-tool-lifecycle") ||
                                 !strcmp(argv[1], "--run-tool-lifecycle"));
     int is_menu = argc == 2 && (!strcmp(argv[1], "--discover-input-menu") ||

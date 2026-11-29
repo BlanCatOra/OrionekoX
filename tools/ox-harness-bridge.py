@@ -82,7 +82,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BRIDGE_VERSION = "0.61.44"
+BRIDGE_VERSION = "0.61.45"
 PROTOCOL_VERSION = 1
 OPENCODE_APPROVAL_MODE = "ox-approval"
 LAN_SERVICE_TYPE = "_ox-harness._tcp.local."
@@ -4396,13 +4396,17 @@ def local_gui_replay_event(line):
 
 
 class Continuations:
-    """Explicit handoffs. Event streams continue to use TurnReplay."""
+    """Store terminal handoffs and recoverable turn requests."""
     text_limit = 512 * 1024
     page_bytes = 2 * 1024 * 1024
     keep_per_session = 32
     keep_seconds = 7 * 86400
     total_bytes = 32 * 1024 * 1024
     total_rows = 512
+    request_event_seconds = 15 * 60
+    request_event_bytes = 32 * 1024 * 1024
+    request_receipt_seconds = 7 * 86400
+    request_receipts = 2048
 
     def __init__(self, root):
         self.path = root / "continuations.sqlite3"
@@ -4454,8 +4458,16 @@ class Continuations:
                             status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER,
                             user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, bytes INTEGER NOT NULL,
                             PRIMARY KEY(sid, seq), UNIQUE(sid, turn_id))""")
+                        db.execute("""CREATE TABLE IF NOT EXISTS turn_requests (
+                            sid TEXT NOT NULL, request_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                            finished_at INTEGER, sequence INTEGER NOT NULL DEFAULT 0,
+                            stopped INTEGER NOT NULL DEFAULT 0, events BLOB,
+                            PRIMARY KEY(sid, request_id), UNIQUE(sid, turn_id))""")
+                        now = int(time.time())
                         db.execute("UPDATE turns SET status='interrupted', finished_at=MAX(created_at,?) WHERE status='running'",
-                                   (int(time.time()),))
+                                   (now,))
+                        db.execute("UPDATE turn_requests SET finished_at=? WHERE finished_at IS NULL", (now,))
+                        self.prune_requests(db, now)
                         db.commit()
                     except BaseException:
                         db.close()
@@ -4469,7 +4481,7 @@ class Continuations:
                     yield self.db
                 self.pending_finishes.clear()
             except (OSError, sqlite3.Error):
-                raise SessionOperationError(503, "continuations_unavailable", "Host cannot access terminal history") from None
+                raise SessionOperationError(503, "continuations_unavailable", "Host cannot access saved turn data") from None
 
     @staticmethod
     def head(db, sid):
@@ -4587,6 +4599,8 @@ class Continuations:
             self.prune(db)
             if self.head(db, sid) != after:
                 raise SessionOperationError(409, "continuation_changed", "continuation history changed; review the session")
+            if db.execute("SELECT 1 FROM turn_requests WHERE sid=? AND turn_id=?", (sid, turn_id)).fetchone():
+                raise SessionOperationError(409, "continuation_conflict", "turn ID already in use")
             seq = after + 1
             db.execute("INSERT OR REPLACE INTO cursors(sid, head) VALUES(?,?)", (sid, seq))
             db.execute("""INSERT INTO turns VALUES(?,?,?,?,'running',?,NULL,?,'',?)""",
@@ -4608,12 +4622,68 @@ class Continuations:
             with self.connection() as db:
                 self.prune(db)
 
+    def prune_requests(self, db, now):
+        db.execute("DELETE FROM turn_requests WHERE finished_at<=?", (now - self.request_receipt_seconds,))
+        db.execute("UPDATE turn_requests SET events=NULL WHERE events IS NOT NULL AND finished_at<=?",
+                   (now - self.request_event_seconds,))
+        count, size = db.execute("SELECT COUNT(*), COALESCE(SUM(LENGTH(events)),0) FROM turn_requests").fetchone()
+        if count <= self.request_receipts and size <= self.request_event_bytes:
+            return
+        for rowid, length in db.execute("""SELECT rowid, COALESCE(LENGTH(events),0) FROM turn_requests
+                                           WHERE finished_at IS NOT NULL ORDER BY finished_at, rowid""").fetchall():
+            if count > self.request_receipts:
+                db.execute("DELETE FROM turn_requests WHERE rowid=?", (rowid,))
+                count -= 1
+            elif length:
+                db.execute("UPDATE turn_requests SET events=NULL WHERE rowid=?", (rowid,))
+            size -= length
+            if count <= self.request_receipts and size <= self.request_event_bytes:
+                break
+
+    def reserve_request(self, sid, replay):
+        with self.connection(create=True) as db:
+            if db.execute("SELECT 1 FROM turn_requests WHERE sid=? AND request_id=?",
+                          (sid, replay.request_id)).fetchone():
+                raise SessionOperationError(409, "turn_request_conflict", "turn request ID already in use")
+            db.execute("INSERT INTO turn_requests (sid, request_id, turn_id) VALUES(?,?,?)",
+                       (sid, replay.request_id, replay.id))
+            self.prune_requests(db, int(time.time()))
+
+    def finish_request(self, sid, replay):
+        data = b"".join(replay.lines) if replay.size <= replay.byte_limit and replay.sequence else None
+        with self.connection() as db:
+            now = int(time.time())
+            db.execute("""UPDATE turn_requests SET finished_at=?, sequence=?, stopped=?, events=?
+                          WHERE sid=? AND request_id=? AND finished_at IS NULL""",
+                       (now, replay.sequence, replay.cancelled, data, sid, replay.request_id))
+            self.prune_requests(db, now)
+
+    def request_replay(self, sid, ident, *, by_request, include_events):
+        field = "request_id" if by_request else "turn_id"
+        with self.connection() as db:
+            if db is None:
+                return None
+            now = int(time.time())
+            data = "events" if include_events else "NULL AS events"
+            row = db.execute(f"""SELECT request_id, turn_id, finished_at, sequence, stopped, {data}
+                                 FROM turn_requests WHERE sid=? AND {field}=?
+                                 AND (finished_at IS NULL OR finished_at>?)""",
+                             (sid, ident, now - self.request_receipt_seconds)).fetchone()
+            if row is None:
+                return None
+            if not row["sequence"]:
+                raise SessionOperationError(410, "turn_interrupted", "Host did not save the final event for this turn")
+            if include_events and (row["events"] is None or row["finished_at"] <= now - self.request_event_seconds):
+                raise SessionOperationError(409, "replay_unavailable", "turn events are no longer available")
+            return TurnReplay.restore(row)
+
     @contextmanager
     def removing(self, sid):
         with self.connection() as db:
             if db is not None:
                 db.execute("DELETE FROM turns WHERE sid=?", (sid,))
                 db.execute("DELETE FROM cursors WHERE sid=?", (sid,))
+                db.execute("DELETE FROM turn_requests WHERE sid=?", (sid,))
             yield
 
     def sweep(self, registry):
@@ -4623,7 +4693,11 @@ class Continuations:
                     if registry.get(sid) is None:
                         db.execute("DELETE FROM turns WHERE sid=?", (sid,))
                         db.execute("DELETE FROM cursors WHERE sid=?", (sid,))
+                for (sid,) in db.execute("SELECT DISTINCT sid FROM turn_requests").fetchall():
+                    if registry.get(sid) is None:
+                        db.execute("DELETE FROM turn_requests WHERE sid=?", (sid,))
                 self.prune(db)
+                self.prune_requests(db, int(time.time()))
 
 
 class GuiApprovalScope(NamedTuple):
@@ -4655,6 +4729,19 @@ class TurnReplay:
         self.cancelled = False
         self.keep_running = keep_running
         self.gui_approval = gui_approval
+
+    @classmethod
+    def restore(cls, row):
+        replay = cls(request_id=row["request_id"])
+        replay.id = row["turn_id"]
+        replay.finishing = True
+        replay.finished_at = time.monotonic()
+        replay.cancelled = bool(row["stopped"])
+        replay.sequence = row["sequence"]
+        if row["events"] is not None:
+            replay.lines.extend(row["events"].splitlines(keepends=True))
+            replay.size = len(row["events"])
+        return replay
 
     def gui_approval_for(self, alias, device_digest):
         scope = self.gui_approval
@@ -5184,13 +5271,14 @@ class Bridge:
                         owner == sid and turn.request_id == request_id
                         for (owner, _), turn in self.replays.items()):
                     raise SessionOperationError(409, "turn_request_conflict", "turn request ID already in use")
+                discard = None
                 if len(self.replays) >= 24:
                     finished = [key for key, turn in self.replays.items()
                                 if turn.finished_at is not None]
                     if not finished:
                         raise SessionOperationError(503, "bridge_busy",
                                                     "too many active turns")
-                    self.replays.pop(finished[0]).revoke_watch()
+                    discard = finished[0]
                 replay = TurnReplay(keep_running=gui_share is not None, gui_approval=gui_scope,
                                     request_id=request_id)
                 if sync is not None:
@@ -5210,6 +5298,10 @@ class Bridge:
                     self.continuations.reserve(sid, after, turn_id, fingerprint, body["text"])
                     replay.id = turn_id
                     replay.link_live_view = body.get("live_view", False)
+                if request_id is not None:
+                    self.continuations.reserve_request(sid, replay)
+                if discard is not None:
+                    self.replays.pop(discard).revoke_watch()
                 key = (sid, replay.id)
                 self.replays[key] = replay
                 worker = threading.Thread(target=copy_context().run,
@@ -5222,24 +5314,30 @@ class Bridge:
                     del self.replays[key]
                     if sync is not None:
                         self.continuations.finish(sid, replay.id, "failed")
+                    if request_id is not None:
+                        self.finish_request_replay(sid, replay)
                     raise
         except BaseException:
             operation.__exit__(*sys.exc_info())
             raise
         return replay
 
-    def replay(self, sid, turn_id, *, by_request=False):
+    def replay(self, sid, turn_id, *, by_request=False, read_store=False, include_events=True):
+        ident = turn_id
         with self.replay_lock:
+            if self.registry.get(sid) is None:
+                return None
             if by_request:
                 turn_id = next((key for (owner, key), turn in self.replays.items()
                                 if owner == sid and turn.request_id == turn_id), None)
             result = self.replays.get((sid, turn_id))
-            if result is not None and (
-                    self.registry.get(sid) is None or
-                    (result.finished_at is not None and
-                     time.monotonic() - result.finished_at > result.retention)):
+            if (result is not None and result.finished_at is not None and
+                    time.monotonic() - result.finished_at > result.retention):
                 self.replays.pop((sid, turn_id)).revoke_watch()
-                return None
+                result = None
+            if result is None and read_store:
+                return self.continuations.request_replay(sid, ident, by_request=by_request,
+                                                         include_events=include_events)
             return result
 
     def continuation_page(self, sess, after, *, local_attachments=False):
@@ -5342,11 +5440,21 @@ class Bridge:
                     self.continuations.finish(sess.id, replay.id, status, answer)
                 except SessionOperationError:
                     terminal = {"type": "error", "session_id": sess.id, "message": "Host could not save the terminal handoff"}
-            operation.__exit__(None, None, None)
             with replay.changed:
-                replay.publish(terminal)
-                replay.finished_at = time.monotonic()
-                replay.changed.notify_all()
+                try:
+                    replay.publish(terminal)
+                    if replay.request_id is not None:
+                        self.finish_request_replay(sess.id, replay)
+                    replay.finished_at = time.monotonic()
+                    replay.changed.notify_all()
+                finally:
+                    operation.__exit__(None, None, None)
+
+    def finish_request_replay(self, sid, replay):
+        try:
+            self.continuations.finish_request(sid, replay)
+        except SessionOperationError:
+            log("Host could not save the turn replay")
 
     @contextmanager
     def session_operation(self, sid):
@@ -6388,7 +6496,7 @@ def check_chat_response(response, *expected, retry_transient=False):
             if isinstance(detail, dict) and isinstance(detail.get("error"), str):
                 raise ValueError("主机拒绝请求：" + terminal_text(detail["error"][:512]))
         messages = {401: "主机令牌无效", 404: "主机找不到当前会话或轮次",
-                    409: "会话正在使用或早期事件已移出回放"}
+                    409: "会话正在使用或早期事件已移出回放", 410: "主机未保存原回复的完成事件"}
         raise ValueError(messages.get(response.status, f"主机返回 HTTP {response.status}"))
 
 
@@ -6982,16 +7090,17 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 self.send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests")
-            if replay is None:
-                self.send_json(404, {"ok": False, "error": "turn not found"})
-                return
             cursor = re.fullmatch(r"after=([0-9]{1,12})", url.query)
             if cursor is None:
                 self.send_json(400, {"ok": False, "error": "invalid event cursor"})
                 return
             try:
-                self.stream_replay(replay, int(cursor[1]))
+                replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests",
+                                            read_store=True)
+                if replay is None:
+                    self.send_json(404, {"ok": False, "error": "turn not found"})
+                else:
+                    self.stream_replay(replay, int(cursor[1]))
             except SessionOperationError as exc:
                 self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
             return
@@ -7234,15 +7343,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sid, action = m.group(1), m.group(2)
             body = self.read_body()
-            if (action == "turns" and (self.server.sharing or body.get("resume_event_stream") is True) and
-                    body.get("text") is not None and str(body["text"]).strip()):
+            if action == "turns" and body.get("text") is not None and str(body["text"]).strip():
                 request_ids = self.headers.get_all("X-Ox-Turn-Request-Id", [])
                 if request_ids and (len(request_ids) != 1 or not re.fullmatch(r"[a-f0-9]{32}", request_ids[0])):
                     raise ValueError("invalid turn request ID")
                 request_id = request_ids[0] if request_ids else None
-                replay = self.bridge.start_replay(sid, body, request_id=request_id)
-                self.stream_replay(replay, 0)
-                return
+                if request_id is not None or self.server.sharing or body.get("resume_event_stream") is True:
+                    replay = self.bridge.start_replay(sid, body, request_id=request_id)
+                    self.stream_replay(replay, 0)
+                    return
             with self.bridge.session_operation(sid) as sess:
                 if action == "compact":
                     if "terminal_receipt" in body:
@@ -7358,13 +7467,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         turn = TURN_REPLAY_ROUTE.fullmatch(self.path)
         if turn:
-            replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests")
-            if replay is None:
-                self.send_json(404, {"ok": False, "error": "turn not found"})
-            elif replay.request_stop():
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_json(409, {"ok": False, "code": "turn_already_finished"})
+            try:
+                replay = self.bridge.replay(turn[1], turn[3], by_request=turn[2] == "turn-requests",
+                                            read_store=True, include_events=False)
+                if replay is None:
+                    self.send_json(404, {"ok": False, "error": "turn not found"})
+                elif replay.request_stop():
+                    self.send_json(200, {"ok": True})
+                else:
+                    self.send_json(409, {"ok": False, "code": "turn_already_finished"})
+            except SessionOperationError as exc:
+                self.send_json(exc.status, {"ok": False, "code": exc.code, "error": str(exc)})
             return
         sid = self.path_id()
         if not sid:
@@ -7493,7 +7606,7 @@ class BridgeHTTPServer(ThreadingHTTPServer):
             try:
                 self.bridge.continuations.sweep(self.bridge.registry)
             except SessionOperationError:
-                log("terminal history cleanup unavailable")
+                log("turn history cleanup unavailable")
 
     def process_request(self, request, client_address):
         with self.requests_changed:
@@ -8347,6 +8460,7 @@ def serve_host(args):
             server.timeout = 0.5
             while not stopping:
                 server.handle_request()
+                server.service_actions()
     except Exception as exc:
         log(f"bridge failed: {exc}")
         return 2

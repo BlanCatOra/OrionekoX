@@ -2719,16 +2719,19 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           const SizedBox(width: 4),
           Builder(
             builder: (_) {
+              final generatingSummary = _runtime.isGeneratingLocalSummary;
+              final stopping = streaming || generatingSummary;
               final canSend =
                   !_requestInFlight &&
+                  !_runtime.isCompacting &&
                   assistantBlock == null &&
                   !_runtime.hasParkedTerminalReply &&
                   (_inputCtrl.text.trim().isNotEmpty ||
                       _runtime.pendingAttachments.isNotEmpty);
-              final VoidCallback? action = streaming
+              final VoidCallback? action = stopping
                   ? _runtime.stopStream
                   : (canSend ? _handleSend : null);
-              final btnBg = streaming
+              final btnBg = stopping
                   ? c.statusError
                   : (canSend
                         ? c.brandPrimary
@@ -2737,10 +2740,10 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             c.contentPrimary,
                             isLight ? 0.08 : 0.10,
                           )!);
-              final iconFg = (streaming || canSend)
+              final iconFg = (stopping || canSend)
                   ? c.accentOn
                   : c.contentPrimary.withValues(alpha: isLight ? 0.68 : 0.72);
-              final Border? btnBorder = (streaming || canSend)
+              final Border? btnBorder = (stopping || canSend)
                   ? null
                   : Border.all(
                       color: c.borderStrong.withValues(
@@ -2751,7 +2754,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
               final control = Semantics(
                 button: true,
                 enabled: action != null,
-                label: preparingLocally ? '停止发送' : (streaming ? '停止生成' : '发送'),
+                label: generatingSummary ? '取消摘要生成' : preparingLocally ? '停止发送' : (streaming ? '停止生成' : '发送'),
                 onTap: action,
                 child: InkWell(
                   excludeFromSemantics: true,
@@ -2779,7 +2782,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
                             scale: anim,
                             child: FadeTransition(opacity: anim, child: child),
                           ),
-                          child: streaming
+                          child: stopping
                               ? Icon(
                                   Icons.stop_rounded,
                                   key: const ValueKey('stop'),
@@ -3088,9 +3091,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
           if (widget.onOpenContextGov != null) {
             widget.onOpenContextGov!();
           } else {
-            final keep = widget.providers.compactKeepRecent;
-            final res = _runtime.compactLocalSessionHistory(keepRecent: keep);
-            OxToast.show(context, res.message, tone: OxToastTone.info);
+            unawaited(_requestLocalCompaction(widget.providers.compactKeepRecent));
           }
         },
       ),
@@ -3316,8 +3317,7 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       case '/export':
         unawaited(_copyChatMarkdown());
       case '/compact':
-        final res = _runtime.compactLocalSessionHistory(keepRecent: 4);
-        OxToast.show(context, res.message, tone: OxToastTone.info);
+        unawaited(_requestLocalCompaction(4));
       case '/settings':
         if (widget.onOpenSessionSettings != null) {
           widget.onOpenSessionSettings!();
@@ -3327,6 +3327,14 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       case '/profile':
         unawaited(_openQuickProfileSheet());
     }
+  }
+
+  Future<void> _requestLocalCompaction(int keep) async {
+    final owner = _runtime;
+    final revision = owner.sessionSelectionRevision;
+    final result = await owner.requestLocalSessionCompaction(keepRecent: keep);
+    if (!mounted || _runtime != owner || owner.sessionSelectionRevision != revision) return;
+    OxToast.show(context, result.message, tone: OxToastTone.info);
   }
 
   Widget _buildSlashCommandTray(

@@ -22,6 +22,12 @@ class OxOperitPromptFinalizeTest {
           ToolPkg.registerPromptFinalizeHook({id: 'zeta', function: nested});
           ToolPkg.registerInputMenuTogglePlugin({id: 'menu', function: () => true});
           ToolPkg.registerPromptEstimateFinalizeHook({id: 'estimate', function: nested});
+          ToolPkg.registerSummaryGenerateHook({id: 'alpha', function: async e => {
+            await Promise.resolve();
+            const p = e.eventPayload;
+            if (p.functionType !== 'SUMMARY') throw new Error('Unexpected function type');
+            return p.stage === 'after_generate_summary' ? p.summaryResult + ' / reviewed' : p.summaryPrompt;
+          }});
           ToolPkg.registerPromptFinalizeHook({id: 'alpha', function: () => null});
           ToolPkg.registerSystemPromptComposeHook({id: 'alpha', function: nested});
           ToolPkg.registerToolPromptComposeHook({id: 'alpha', function: async e => {
@@ -86,6 +92,18 @@ class OxOperitPromptFinalizeTest {
         assertEquals(
             """["before_send_to_model","只读","undefined","undefined"]""",
             evaluate(script, """{"hookId":"zeta","eventPayload":{"stage":"before_send_to_model"}}"""),
+        )
+    }
+
+    @Test fun summaryRunsInItsOwnRegistry() {
+        val hook = OxOperitPromptHook.SUMMARY
+        assertEquals("""["alpha"]""", evaluate(hook.script(entry, source, true)))
+        assertEquals(
+            """"notes / reviewed"""",
+            evaluate(
+                hook.script(entry, source, false),
+                """{"hookId":"alpha","eventPayload":{"stage":"after_generate_summary","functionType":"SUMMARY","summaryResult":"notes"}}""",
+            ),
         )
     }
 

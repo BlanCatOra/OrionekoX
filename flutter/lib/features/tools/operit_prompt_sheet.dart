@@ -243,6 +243,11 @@ class _PromptSettingsState extends State<_PromptSettings> {
               : '获准的回调可以处理所选 Agent 发给 API 的提示词、对话或工具声明。',
           style: t.typography.body,
         ),
+        if (hooks.any((hook) => hook.family == OxOperitPromptFamily.summary))
+          Text(
+            '启用摘要生成后，手动压缩本地 API 会话时，回调可读取待压缩的会话文字，并交给当前模型生成摘要。',
+            style: t.typography.bodyMuted,
+          ),
         SizedBox(height: t.spacing.md),
         if (agents.isEmpty || owner == null)
           Text(
@@ -297,7 +302,7 @@ class _PromptSettingsState extends State<_PromptSettings> {
             !_loading &&
             _discoveryError == null &&
             _readError == null &&
-            _saved.isNotEmpty) ...[
+            _saved.keys.any((hook) => hook.family.isChatPrompt)) ...[
           SizedBox(height: t.spacing.md),
           _PromptTrial(
             key: ValueKey(owner),

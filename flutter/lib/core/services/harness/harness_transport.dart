@@ -1686,9 +1686,12 @@ class OxHarnessTransport {
             acceptRoute(resumed.route);
           } else {
             final failure = OxHarnessException(
-              status == HttpStatus.notFound || status == HttpStatus.conflict
-                  ? '远端轮次或早期事件已过期，无法续接。'
-                  : '无法续接原远端轮次（HTTP $status）。',
+              switch (status) {
+                HttpStatus.gone => _interruptedTurnMessage,
+                HttpStatus.notFound || HttpStatus.conflict =>
+                  '远端轮次或早期事件已过期，无法续接。',
+                _ => '无法续接原远端轮次（HTTP $status）。',
+              },
             );
             if (_retryableTurnStatus(status)) {
               connectionError = _HarnessReplayDisconnected(failure.message);
@@ -1744,6 +1747,7 @@ class OxHarnessTransport {
   static const _reconnectWindow = Duration(seconds: 30);
   static const _reconnectTimeout = Duration(seconds: 4);
   static const _replayHeartbeatTimeout = Duration(seconds: 8);
+  static const _interruptedTurnMessage = '主机未保存原回复的完成事件。已接收的内容已保留。';
   static const _backupAuthorizationRejected = _HarnessReplayDisconnected(
     '备用连接的设备授权已失效。请在「更换电脑连接」中重新配对备用地址。',
   );
@@ -1832,6 +1836,9 @@ class OxHarnessTransport {
           accepted = true;
           routing?.connected(resumed.route);
           return (client: client, response: response, route: resumed.route);
+        }
+        if (response.statusCode == HttpStatus.gone) {
+          throw const OxHarnessException(_interruptedTurnMessage);
         }
         if (!_retryableTurnStatus(response.statusCode)) {
           if (reportFailure) {

@@ -417,11 +417,13 @@ class DevicePairingTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
         return result.stdout.strip()
 
-    def req(self, method, path, body=None, token=None, content_type="application/json"):
+    def req(self, method, path, body=None, token=None, content_type="application/json", *, request_id=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         headers = {"Content-Type": content_type, "Connection": "close"}
         if token is not None:
             headers["Authorization"] = "Bearer " + token
+        if request_id is not None:
+            headers["X-Ox-Turn-Request-Id"] = request_id
         payload = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
         try:
             conn.request(method, path, body=payload, headers=headers)
@@ -567,6 +569,65 @@ class DevicePairingTest(unittest.TestCase):
             self.assertNotIn(secret, "\n".join(self.logs))
             self.assertNotIn(secret, listing)
             self.assertNotIn(secret.encode(), store.read_bytes())
+
+    def test_turn_request_replay_and_duplicate_receipt_survive_restart(self):
+        _, phone = self.redeem(self.host.device_pairing.issue())
+        token = phone["token"]
+        _, session = self.req("POST", "/v1/sessions", {"harness": "fake"}, token)
+        _, other = self.req("POST", "/v1/sessions", {"harness": "fake"}, token)
+        sid, other_sid = (entry["session"]["session_id"] for entry in (session, other))
+        request_id = "2" * 32
+        turns = f"/v1/sessions/{sid}/turns"
+        receipt = f"/v1/sessions/{sid}/turn-requests/{request_id}"
+        status, original = self.req("POST", turns, {"text": "Original reply"}, token, request_id=request_id)
+        self.assertEqual(status, 200)
+        turn_id = self.host.replay(sid, request_id, by_request=True).id
+        self.assertEqual(original[-1]["type"], "done")
+
+        self.stop()
+        self.start()
+        self.assertEqual(self.req("GET", receipt + "?after=0", token=token), (200, original))
+        self.assertEqual(self.req("GET", f"{turns}/{turn_id}?after=1", token=token), (200, original[1:]))
+        self.assertEqual(self.req("GET", receipt.replace(sid, other_sid) + "?after=0", token=token)[0], 404)
+        self.assertEqual(self.req("GET", receipt + "?after=0")[0], 401)
+        self.assertEqual(self.req("DELETE", receipt, token=token),
+                         (409, {"ok": False, "code": "turn_already_finished"}))
+        status, reopened = self.req("GET", f"/v1/sessions/{sid}", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(reopened["session"]["turn_count"], 1)
+        self.assertEqual(reopened["session"]["native_session"], original[-1]["native_session"])
+
+        store = self.host.continuations
+        with store.connection() as db:
+            old = int(time.time()) - store.request_event_seconds
+            db.execute("UPDATE turn_requests SET finished_at=? WHERE sid=?", (old, sid))
+            store.prune_requests(db, int(time.time()))
+        self.assertEqual(self.req("GET", receipt + "?after=0", token=token)[1]["code"], "replay_unavailable")
+        status, repeat = self.req("POST", turns, {"text": "Original reply"}, token, request_id=request_id)
+        self.assertEqual((status, repeat["code"]), (409, "turn_request_conflict"))
+        self.host.device_pairing.revoke(phone["device"]["id"])
+        self.assertEqual(self.req("GET", receipt + "?after=0", token=token)[0], 401)
+        self.assertEqual(self.req("DELETE", f"/v1/sessions/{sid}", token=self.master)[0], 200)
+        with store.connection() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM turn_requests WHERE sid=?", (sid,)).fetchone()[0], 0)
+
+    def test_received_turn_without_terminal_event_is_interrupted_after_restart(self):
+        _, session = self.req("POST", "/v1/sessions", {"harness": "fake"}, self.master)
+        sid = session["session"]["session_id"]
+        replay = bridge.TurnReplay(request_id="3" * 32)
+        self.host.continuations.reserve_request(sid, replay)
+        self.stop()
+        self.start()
+        for route in (f"turns/{replay.id}", f"turn-requests/{replay.request_id}"):
+            path = f"/v1/sessions/{sid}/{route}"
+            for method, target in (("GET", path + "?after=0"), ("DELETE", path)):
+                with self.subTest(method=method, route=route):
+                    status, body = self.req(method, target, token=self.master)
+                    self.assertEqual((status, body["code"]), (410, "turn_interrupted"))
+        status, body = self.req("POST", f"/v1/sessions/{sid}/turns", {"text": "Retry"}, self.master,
+                                request_id=replay.request_id)
+        self.assertEqual((status, body["code"]), (409, "turn_request_conflict"))
+        self.assertEqual(self.host.registry.get(sid).turn_count, 0)
 
     def test_admin_is_local_and_requires_master_for_each_action(self):
         code = self.cli("--pair-device")

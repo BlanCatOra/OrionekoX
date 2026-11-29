@@ -28,17 +28,20 @@ class OxHarnessMemoryReceipt {
   OxHarnessMemoryReceipt(
     this.owner,
     this.scope,
-    List<OxCoreMemorySource> sources,
-  ) : sources = List.unmodifiable(sources);
+    List<OxCoreMemorySource> sources, {
+    this.connectionBinding,
+  }) : sources = List.unmodifiable(sources);
 
   final String owner;
   final OxHarnessMemoryScope scope;
   final List<OxCoreMemorySource> sources;
+  final String? connectionBinding;
 
   Map<String, Object> toJson() => {
     'owner': owner,
     'scope': scope.name,
     'records': [for (final source in sources) source.toJson()],
+    'connectionBinding': ?connectionBinding,
   };
 
   static OxHarnessMemoryReceipt? read(Object? raw) {
@@ -51,7 +54,9 @@ class OxHarnessMemoryReceipt {
       if (!OxHarnessMemory._validId(owner) ||
           scope == OxHarnessMemoryScope.off ||
           records.isEmpty ||
-          records.length > OxHarnessMemory._recordLimit) {
+          records.length > OxHarnessMemory._recordLimit ||
+          (raw.containsKey('connectionBinding') &&
+              !OxCoreMemorySource.isFingerprint(raw['connectionBinding']))) {
         return null;
       }
       final sources = <OxCoreMemorySource>[];
@@ -100,7 +105,12 @@ class OxHarnessMemoryReceipt {
           return null;
         }
       }
-      return OxHarnessMemoryReceipt(owner, scope, sources);
+      return OxHarnessMemoryReceipt(
+        owner,
+        scope,
+        sources,
+        connectionBinding: raw['connectionBinding'] as String?,
+      );
     }
     return null;
   }
@@ -264,7 +274,6 @@ abstract final class OxHarnessMemory {
   }) {
     if (record.sourceDeleted ||
         scope == OxHarnessMemoryScope.off ||
-        record.layer == OxMemoryLayer.l3 ||
         (scope == OxHarnessMemoryScope.session &&
             !sourceInSession(record, sessionId))) {
       return false;
@@ -308,6 +317,7 @@ abstract final class OxHarnessMemory {
     _MemoryMatch? semanticMatch;
     for (final record in records) {
       if (!record.canRecall ||
+          record.layer == OxMemoryLayer.l3 ||
           record.agentId != agentId ||
           !_validId(record.id) ||
           record.content.trim().isEmpty ||

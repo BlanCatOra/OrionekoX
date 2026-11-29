@@ -79,6 +79,8 @@ class OxOperitLinuxTrial {
       'runHistory' => '--run-history',
       'discoverInput' => '--discover-input',
       'runInput' => '--run-input',
+      'discoverSummary' => '--discover-summary',
+      'runSummary' => '--run-summary',
       'discoverToolLifecycle' => '--discover-tool-lifecycle',
       'runToolLifecycle' || 'runToolLifecycleNotification' =>
         '--run-tool-lifecycle',

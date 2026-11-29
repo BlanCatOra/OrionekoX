@@ -59,6 +59,8 @@ class OxOperitScriptRuntime(private val context: Context) {
             "runHistory" -> OxOperitScriptService.RUN_HISTORY
             "discoverInput" -> OxOperitScriptService.DISCOVER_INPUT
             "runInput" -> OxOperitScriptService.RUN_INPUT
+            "discoverSummary" -> OxOperitScriptService.DISCOVER_SUMMARY
+            "runSummary" -> OxOperitScriptService.RUN_SUMMARY
             "discoverToolLifecycle" -> OxOperitScriptService.DISCOVER_TOOL_LIFECYCLE
             "runToolLifecycle" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE
             "runToolLifecycleNotification" -> OxOperitScriptService.RUN_TOOL_LIFECYCLE_NOTIFICATION

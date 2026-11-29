@@ -177,6 +177,10 @@ def run(flutter):
             altered("turn", lambda state, _: state["chatHarnessReplay"].update(turn="f"*32), "failed")
             replay = host.replay(marker["bridge"], marker["turn"])
             replay.finished_at = time.monotonic() - replay.retention - 1
+            with host.continuations.connection() as db:
+                db.execute("UPDATE turn_requests SET finished_at=? WHERE sid=? AND turn_id=?",
+                           (int(time.time()) - host.continuations.request_event_seconds,
+                            marker["bridge"], marker["turn"]))
             altered("expired", lambda *_: None, "failed", network=1)
             print("Archived, removed, rebound, mismatched and expired records stayed isolated.")
 

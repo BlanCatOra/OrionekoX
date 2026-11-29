@@ -280,6 +280,7 @@ void main() {
     );
     await tester.runAsync(() => send('orchard'));
     final originalBridge = turns.single.bridge;
+    final originalReply = runtime.messages.last;
     expect(
       records(turns.single.body).single['content'],
       'orchard meeting point',
@@ -310,6 +311,11 @@ void main() {
     );
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
+
+    final shared = runtime.inspectHarnessMemory(originalReply)!.single;
+    expect(shared.state, '已移至 L3');
+    expect(shared.current, isNull);
+    expect(shared.sent?.text, 'orchard meeting point');
 
     await tester.runAsync(() => send('orchard harbor'));
     expect(turns.last.bridge, isNot(originalBridge));
@@ -708,16 +714,22 @@ void main() {
     expect(turns.last.body, isNot(contains('memory_context')));
   });
 
-  test('Harness 发送 UTF-8 节选后从历史回读，并在授权收窄时隐藏', () async {
+  test('重启后核对跨层移动的 Harness 节选、暂停和来源范围', () async {
     final replySession = runtime.activeSessionId;
     runtime.createSession('样本来源', agentId: agent.id);
     final sourceSession = runtime.activeSessionId;
+    const sourceText = 'Catalog appointment';
+    runtime.messages.add(
+      OxChatMessage(id: 'catalog-source', isUser: true, text: sourceText),
+    );
     runtime.switchSession(replySession);
     final original = OxMemoryRecord(
       id: 'harbor-context',
       agentId: agent.id,
       layer: OxMemoryLayer.l2,
       sourceSession: sourceSession,
+      sourceTurnId: 'catalog-source',
+      sourceMessageDigest: OxMemoryRecord.digestSourceMessage(sourceText),
       content: '${'🗃️目录前页 ' * 1200}harbor${' 🧾目录后页' * 1200}',
     );
     final store = providers.memoryStore;
@@ -736,7 +748,12 @@ void main() {
     expect(runtime.inspectHarnessMemory(reply)!.single.sent?.text, sentText);
 
     final edited = store.saveNote(
-      original.copyWith(content: '目录已重新存档。', sourceSession: replySession),
+      original.copyWith(
+        layer: OxMemoryLayer.l3,
+        content: '目录已重新存档。',
+        sourceSession: replySession,
+        sourceTurnId: '',
+      ),
       replacing: original,
     ).saved;
     providers.persistNow();
@@ -757,21 +774,63 @@ void main() {
     );
     addTearDown(restarted.dispose);
     final restored = restarted.messages.singleWhere((row) => row.id == reply.id);
-    final historical = restarted.inspectHarnessMemory(restored)!.single;
+    OxMemoryReceiptRow inspect() => restarted.inspectHarnessMemory(restored)!.single;
+    final historical = inspect();
     expect(historical.source.version, 1);
+    expect(historical.source.layer, OxMemoryLayer.l2);
+    expect(historical.state, '已移至 L3');
     expect(historical.sent?.text, sentText);
     expect(historical.sent?.origin?.session, sourceSession);
-    expect(historical.current?.version, 2);
-    expect(historical.current?.content, edited.content);
+    expect(historical.sent?.origin?.turn, 'catalog-source');
+    expect(historical.current, isNull);
+
+    final reopened = restartedProviders.memoryStore;
+    final paused = reopened.setRecallPaused(edited, paused: true);
+    expect(inspect().state, '已暂停召回');
+    expect(inspect().sent, isNull);
+    final resumed = reopened.setRecallPaused(paused, paused: false);
+    expect(inspect().sent?.text, sentText);
+
+    // 同标识但来源不同的条目不能接替原回执。
+    reopened.upsert(original.copyWith(sourceSession: replySession));
+    expect(inspect().state, '已移至 L3');
+    expect(inspect().sent?.origin?.session, sourceSession);
+    // 两个匹配完全相同时，停止正文回读。
+    reopened.remove(agent.id, original.id, OxMemoryLayer.l2);
+    reopened.upsert(original);
+    expect(inspect().current, isNull);
+    expect(inspect().sent, isNull);
+    reopened.remove(agent.id, original.id, OxMemoryLayer.l2);
+
+    final demoted = reopened.saveNote(
+      resumed.copyWith(layer: OxMemoryLayer.l2),
+      replacing: resumed,
+    ).saved;
+    expect(inspect().sent?.text, sentText);
+    expect(inspect().current?.version, 2);
+    expect(inspect().current?.content, edited.content);
 
     expect(
       restarted.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.session),
       isTrue,
     );
-    final limited = restarted.inspectHarnessMemory(restored)!.single;
+    final limited = inspect();
     expect(limited.sent, isNull);
     expect(limited.sentUnavailable, '发送时版本 · 超出当前共享范围');
     expect(limited.current?.content, edited.content);
+
+    expect(
+      restarted.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.agent),
+      isTrue,
+    );
+    restarted.messagesOf(sourceSession).removeWhere((row) => row.id == 'catalog-source');
+    expect(inspect().sent, isNull);
+    expect(inspect().sentUnavailable, '发送时版本 · 来源不可用');
+    expect(inspect().current?.content, edited.content);
+    reopened.remove(agent.id, demoted.id, demoted.layer);
+    reopened.upsert(original.copyWith(content: 'Another catalog note.'));
+    expect(inspect().current, isNull);
+    expect(inspect().sent, isNull);
 
     expect(
       restarted.updateSessionMemoryScope(replySession, OxHarnessMemoryScope.off),
@@ -781,6 +840,36 @@ void main() {
     expect(restarted.harnessMemoryReceiptFor(restored)!.scope, OxHarnessMemoryScope.agent);
     restarted.updateActiveSessionBinding(agentId: 'b');
     expect(restarted.harnessMemoryReceiptFor(restored), isNull);
+  });
+
+  test('旧 Harness 片段只向获准的原连接显示', () async {
+    final owner = runtime.activeSessionId;
+    put('orchard-note', 'Orchard collection schedule.', sessionId: owner);
+    expect(runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent), isTrue);
+    await send('orchard');
+    final reply = runtime.messages.last;
+    expect(runtime.inspectHarnessMemory(reply)!.single.sent, isNotNull);
+
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.deny);
+    expect(runtime.inspectHarnessMemory(reply), isNull);
+    providers.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+    expect(runtime.inspectHarnessMemory(reply)!.single.sent, isNotNull);
+
+    providers.upsertAgent(agent.copyWith(harnessModel: 'another-model'));
+    expect(runtime.inspectHarnessMemory(reply), isNull);
+    expect(runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent), isTrue);
+    expect(runtime.harnessMemoryReceiptFor(reply)!.sources, hasLength(1));
+    expect(runtime.inspectHarnessMemory(reply), isNull);
+
+    providers.upsertAgent(agent);
+    expect(runtime.updateSessionMemoryScope(owner, OxHarnessMemoryScope.agent), isTrue);
+    expect(runtime.inspectHarnessMemory(reply)!.single.sent, isNotNull);
+    final old = reply.toJson();
+    (old['harnessMemoryReceipt'] as Map).remove('connectionBinding');
+    final legacy = OxChatMessage.fromJson(old);
+    runtime.messages[runtime.messages.indexOf(reply)] = legacy;
+    expect(runtime.harnessMemoryReceiptFor(legacy)!.sources, hasLength(1));
+    expect(runtime.inspectHarnessMemory(legacy), isNull);
   });
 
   test('旧版来源被标记为删除后，后续轮次换桥并重新选取记忆', () async {

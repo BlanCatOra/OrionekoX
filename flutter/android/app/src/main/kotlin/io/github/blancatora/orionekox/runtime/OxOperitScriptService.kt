@@ -43,6 +43,7 @@ open class OxOperitScriptService : Service() {
             action != DISCOVER_TOOL_COMPOSE && action != RUN_TOOL_COMPOSE &&
             action != DISCOVER_HISTORY && action != RUN_HISTORY &&
             action != DISCOVER_INPUT && action != RUN_INPUT &&
+            action != DISCOVER_SUMMARY && action != RUN_SUMMARY &&
             action != DISCOVER_TOOL_LIFECYCLE && action != RUN_TOOL_LIFECYCLE &&
             action != RUN_TOOL_LIFECYCLE_NOTIFICATION &&
             !OxOperitInputMenu.isMenu(action)) return@Handler false
@@ -170,6 +171,7 @@ open class OxOperitScriptService : Service() {
                             DISCOVER_TOOL_COMPOSE, RUN_TOOL_COMPOSE -> OxOperitPromptHook.TOOL_COMPOSE
                             DISCOVER_HISTORY, RUN_HISTORY -> OxOperitPromptHook.HISTORY
                             DISCOVER_INPUT, RUN_INPUT -> OxOperitPromptHook.INPUT
+                            DISCOVER_SUMMARY, RUN_SUMMARY -> OxOperitPromptHook.SUMMARY
                             DISCOVER_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE, RUN_TOOL_LIFECYCLE_NOTIFICATION ->
                                 OxOperitPromptHook.TOOL_LIFECYCLE
                             else -> OxOperitPromptHook.FINALIZE
@@ -180,7 +182,8 @@ open class OxOperitScriptService : Service() {
                                 discover = action == DISCOVER_FINALIZE ||
                                     action == DISCOVER_COMPOSE || action == DISCOVER_HISTORY ||
                                     action == DISCOVER_TOOL_COMPOSE ||
-                                    action == DISCOVER_INPUT || action == DISCOVER_TOOL_LIFECYCLE,
+                                    action == DISCOVER_INPUT || action == DISCOVER_SUMMARY ||
+                                    action == DISCOVER_TOOL_LIFECYCLE,
                                 planPrompt = planPrompt,
                                 languageTag = languageTag,
                             ),
@@ -261,6 +264,8 @@ open class OxOperitScriptService : Service() {
         const val RUN_TOOL_LIFECYCLE_NOTIFICATION = 16
         const val DISCOVER_TOOL_COMPOSE = 17
         const val RUN_TOOL_COMPOSE = 18
+        const val DISCOVER_SUMMARY = 19
+        const val RUN_SUMMARY = 20
         const val MAX_SOURCE = 96 * 1024
         const val MAX_JSON = 24 * 1024
         private const val EXECUTION_TIMEOUT = 1_500L

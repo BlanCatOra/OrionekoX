@@ -482,6 +482,7 @@ void main() {
       'harnessMemoryReceipt': {
         'owner': owner,
         'scope': 'agent',
+        'connectionBinding': providers.resolveHarnessConfig(agent).memoryBinding,
         'records': [
           OxCoreMemorySource.capture(
             local,
@@ -545,6 +546,14 @@ void main() {
     expect(find.text('发送时范围 · 当前 Agent'), findsOneWidget);
     expect(find.text(shared.content), findsNothing);
     expect(find.text(revised), findsOneWidget);
+    expect(find.text(fragment), findsOneWidget);
+
+    final edited = store.recordsForLink(owner, id: local.id).single;
+    store.saveNote(edited.copyWith(layer: OxMemoryLayer.l3), replacing: edited);
+    providers.notifyMemoryChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('已移至 L3'), findsOneWidget);
+    expect(find.text(revised), findsNothing);
     expect(find.text(fragment), findsOneWidget);
 
     await expand(tester, '阅读来源消息');

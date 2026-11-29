@@ -29,6 +29,14 @@ typedef OxChatReadingSource = ({
   bool archived,
 });
 
+typedef OxLocalCompactionResult = ({bool ok, String message, int removedCount});
+typedef _LocalCompactionPlan = ({
+  int cut,
+  List<OxChatMessage> recent,
+  List<Map<String, dynamic>> originals,
+  Set<String> replaced,
+});
+
 extension OxLocalChatCompaction on OxChatRuntimeController {
   /// 从会话及其本机归档读取原文和摘要，不向记忆 Markdown 重复写入。
   List<OxMemoryRecord> memoryConversationRecords(
@@ -184,40 +192,257 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
     return true;
   }
 
-  ({bool ok, String message, int removedCount}) _compactRows(
+  (OxChatSessionMeta, List<OxChatMessage>, int) _localCompactionTarget(
+    int? keepRecent,
+  ) {
+    if (_disposed) throw const FormatException('会话已关闭。');
+    if (activeSession.usesDesktopSettings || activeAgentUsesHarness) {
+      throw const FormatException('请在当前会话使用 Harness 压缩。');
+    }
+    if (_activeOperationToken != null || isCompacting || hasPendingApproval(activeSessionId)) {
+      throw const FormatException('当前有生成任务进行中，请稍后再压缩。');
+    }
+    final keep = (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
+    final rows = _sessionMessages[activeSessionId];
+    if (rows == null || rows.length <= keep) {
+      throw FormatException('当前会话消息不超过 $keep 条，无需压缩。');
+    }
+    return (activeSession, rows, keep);
+  }
+
+  bool get isGeneratingLocalSummary =>
+      _activeCompactToken is OxOperitSummaryRun && _activeCompactOwner == activeSessionId;
+
+  void cancelLocalSummary() {
+    if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();
+  }
+
+  /// 手动压缩使用当前 Agent 已授权的摘要回调，否则在本机提取摘要。
+  Future<OxLocalCompactionResult> requestLocalSessionCompaction({int? keepRecent}) async {
+    try {
+      final (session, rows, keep) = _localCompactionTarget(keepRecent);
+      final providers = _appProviders;
+      final pipeline = providers?.operitPromptPipeline;
+      final run = OxOperitSummaryRun.start(pipeline, session.agentId);
+      if (run == null) return _compactRows(session, rows, keep);
+      final plan = _prepareCompaction(session, rows, keep);
+      final agent = providers!.activeAgentById(session.agentId);
+      final provider = agent == null ? null : providers.resolveProviderForAgent(agent);
+      final model = activeEffectiveModel;
+      if (provider == null || !provider.isConfigured || model.isEmpty) {
+        throw const FormatException('请在「模型与服务商」中配置用于生成摘要的模型。');
+      }
+      return await _runLocalSummary(
+        run,
+        pipeline!.grants,
+        providers,
+        agent!,
+        provider,
+        model,
+        session,
+        rows,
+        plan,
+      );
+    } on FormatException catch (error) {
+      return (ok: false, message: error.message, removedCount: 0);
+    } on Exception {
+      return (ok: false, message: '无法生成会话摘要，请重试。', removedCount: 0);
+    }
+  }
+
+  Future<OxLocalCompactionResult> _runLocalSummary(
+    OxOperitSummaryRun run,
+    OxOperitPromptGrants grants,
+    OxAppProviders providers,
+    OxAgentSummary agent,
+    OxProviderConfig provider,
+    String model,
+    OxChatSessionMeta session,
+    List<OxChatMessage> rows,
+    _LocalCompactionPlan plan,
+  ) async {
+    final protocol = OxProviderRegistry.resolve(provider.protocol);
+    final Uri endpoint;
+    try {
+      endpoint = protocol.resolveChatUri(
+        baseUrl: provider.endpoint,
+        model: model,
+        apiKey: provider.apiKey,
+        authTypeOverride: provider.authType,
+      );
+    } on FormatException {
+      throw const FormatException('摘要模型接口地址格式有误。');
+    }
+    final revision = sessionSelectionRevision;
+    final snapshot = List<OxChatMessage>.of(rows);
+    final older = snapshot.take(plan.cut).toList();
+    final versions = older.map(_summarySourceVersion).toList();
+    String? invalidated;
+    var committing = false;
+    void checkCurrent() {
+      if (_disposed ||
+          !identical(_activeCompactToken, run) ||
+          revision != sessionSelectionRevision ||
+          activeSessionId != session.id ||
+          !sessions.contains(session) ||
+          session.agentId != agent.id ||
+          !identical(_appProviders, providers)) {
+        throw const FormatException('会话已更改，摘要未保存。');
+      }
+      if (invalidated != null) throw FormatException(invalidated!);
+      final currentAgent = providers.activeAgentById(agent.id);
+      if (currentAgent == null ||
+          providers.agentUsesHarness(currentAgent) ||
+          !provider.hasSameChatDestination(providers.resolveProviderForAgent(currentAgent)) ||
+          activeEffectiveModel != model) {
+        throw const FormatException('会话模型已更改，摘要未保存。');
+      }
+      if (!listEquals(snapshot, _sessionMessages[session.id]) ||
+          !listEquals(versions, older.map(_summarySourceVersion).toList())) {
+        throw const FormatException('会话消息已更改，请重新压缩。');
+      }
+    }
+
+    void onChange() {
+      if (run.cancelled || committing) return;
+      try {
+        checkCurrent();
+        run.checkAuthorization();
+      } on FormatException catch (error) {
+        invalidated = error.message;
+        run.cancel();
+      } on Exception {
+        invalidated = '无法核对摘要回调授权，请重新压缩。';
+        run.cancel();
+      }
+    }
+
+    _activeCompactToken = run;
+    _activeCompactOwner = session.id;
+    addListener(onChange);
+    providers.addListener(onChange);
+    grants.addListener(onChange);
+    _notifySafely();
+    try {
+      final previous = older.where((row) => row.isLocalSummary).map((row) => row.text).join('\n\n');
+      final options = provider.toRequestOptions(agent: agent, model: model);
+      final body = await run.generate(
+        sessionId: session.id,
+        model: model,
+        systemPrompt: OxChatRuntimeController.structuredCompactionSystemPrompt,
+        previousSummary: previous.isEmpty ? null : previous,
+        chatHistory: [
+          for (final row in older)
+            if (row.isModelHistory &&
+                !row.isLocalSummary &&
+                row._activitySource == null &&
+                row.deliveryState == 'sent' &&
+                !row.inputSource.isBackground &&
+                row.text.trim().isNotEmpty)
+              {
+                'kind': row.isUser ? 'USER' : 'ASSISTANT',
+                'content': row.text,
+                'toolName': null,
+                'metadata': const {},
+              },
+        ],
+        stream: _streamService,
+        protocol: protocol,
+        endpoint: endpoint,
+        headers: protocol.buildAuthHeaders(
+          apiKey: provider.apiKey,
+          headerName: provider.authHeaderName,
+          authTypeOverride: provider.authType,
+          customHeaders: provider.customHeaders,
+        ),
+        options: OxProviderRequestOptions(
+          temperature: options.temperature,
+          topP: options.topP,
+          topK: options.topK,
+          maxTokens: options.maxTokens,
+          presencePenalty: options.presencePenalty,
+          frequencyPenalty: options.frequencyPenalty,
+          seed: options.seed,
+          stop: options.stop,
+          reasoningEffort: options.reasoningEffort,
+          reasoningBudget: options.reasoningBudget,
+        ),
+        timeoutSec: provider.timeoutSec,
+        checkCurrent: checkCurrent,
+      );
+      checkCurrent();
+      if (run.cancelled) throw const FormatException('已取消上下文压缩。');
+      run.checkAuthorization();
+      committing = true;
+      return _saveCompaction(session, plan, body);
+    } finally {
+      removeListener(onChange);
+      providers.removeListener(onChange);
+      grants.removeListener(onChange);
+      if (identical(_activeCompactToken, run)) {
+        _activeCompactToken = null;
+        _activeCompactOwner = null;
+        _notifySafely();
+      }
+    }
+  }
+
+  static (String, String, String, OxLocalCompaction?) _summarySourceVersion(
+    OxChatMessage row,
+  ) => (row.text, row.rawMarkdown, row.deliveryState, row._localCompaction);
+
+  _LocalCompactionPlan _prepareCompaction(
     OxChatSessionMeta session,
     List<OxChatMessage> list,
     int keep,
   ) {
     final cut = list.length - keep;
     if (cut == 1 && list.first.isLocalSummary) {
-      return (ok: false, message: '最近保留的消息以外只有已有摘要。', removedCount: 0);
+      throw const FormatException('最近保留的消息以外只有已有摘要。');
     }
     final originals = <Map<String, dynamic>>[];
     final replaced = <String>{};
-    final ids = {for (final row in list.skip(cut)) row.id};
+    final recent = list.skip(cut).toList();
+    final ids = {for (final row in recent) row.id};
     for (final row in list.take(cut)) {
       final archive = row._localCompaction;
       if (archive != null &&
           (archive.sessionId != session.id ||
               archive.agentId != session.agentId)) {
-        return (ok: false, message: '摘要归属已更改，请重新打开会话。', removedCount: 0);
+        throw const FormatException('摘要归属已更改，请重新打开会话。');
       }
       if (archive != null) replaced.addAll([row.id, ...archive.replaced]);
       for (final original in archive?.messages ?? [row.toJson()]) {
         if (!ids.add(original['id'] as String)) {
-          return (ok: false, message: '会话里有重复的消息标识，请核对已有摘要。', removedCount: 0);
+          throw const FormatException('会话里有重复的消息标识，请核对已有摘要。');
         }
         originals.add(original);
       }
     }
+    return (cut: cut, recent: recent, originals: originals, replaced: replaced);
+  }
+
+  OxLocalCompactionResult _compactRows(
+    OxChatSessionMeta session,
+    List<OxChatMessage> list,
+    int keep,
+  ) {
+    final plan = _prepareCompaction(session, list, keep);
     final List<OxChatMessage> unfolded;
     try {
-      unfolded = originals.map(OxChatMessage.fromJson).toList();
+      unfolded = plan.originals.map(OxChatMessage.fromJson).toList();
     } catch (_) {
       return (ok: false, message: '部分原文无法读取，已保留当前会话。', removedCount: 0);
     }
     final body = _buildStructuredCompactionSummary(unfolded);
+    return _saveCompaction(session, plan, body);
+  }
+
+  OxLocalCompactionResult _saveCompaction(
+    OxChatSessionMeta session,
+    _LocalCompactionPlan plan,
+    String body,
+  ) {
     final summary =
         OxChatMessage(
             id: 'compact_${DateTime.now().microsecondsSinceEpoch}',
@@ -228,16 +453,16 @@ extension OxLocalChatCompaction on OxChatRuntimeController {
           .._localCompaction = OxLocalCompaction.capture(
             sessionId: session.id,
             agentId: session.agentId,
-            messages: originals,
-            replaced: replaced,
+            messages: plan.originals,
+            replaced: plan.replaced,
           );
-    if (!_commitLocalHistory([summary, ...list.skip(cut)])) {
+    if (!_commitLocalHistory([summary, ...plan.recent])) {
       return (ok: false, message: '压缩未保存，请检查存储后重试。', removedCount: 0);
     }
     return (
       ok: true,
-      message: '已收拢 ${originals.length} 条历史，保留最近 $keep 条原文。',
-      removedCount: cut,
+      message: '已收拢 ${plan.originals.length} 条历史，保留最近 ${plan.recent.length} 条原文。',
+      removedCount: plan.cut,
     );
   }
 

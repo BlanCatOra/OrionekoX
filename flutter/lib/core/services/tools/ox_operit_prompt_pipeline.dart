@@ -123,7 +123,7 @@ class OxOperitPromptPipeline {
     runner.store.currentInstallation(installed);
     final enabled = grants
         .forInstallation(agentId, installed)
-        .where((grant) => grant.family.isPrompt)
+        .where((grant) => grant.family.isChatPrompt)
         .toList();
     if (enabled.isEmpty) {
       throw const FormatException('请先为所选 Agent 授权此工具包的预处理项。');
@@ -173,7 +173,8 @@ class OxOperitPromptPipeline {
     required bool hasTools,
   }) => [
     for (final grant in enabled)
-      if ((hasCurrentInput || grant.family != OxOperitPromptFamily.input) &&
+      if (grant.family.isChatPrompt &&
+          (hasCurrentInput || grant.family != OxOperitPromptFamily.input) &&
           (hasTools || grant.family != OxOperitPromptFamily.toolCompose))
         grant,
   ];

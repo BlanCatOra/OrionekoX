@@ -53,7 +53,7 @@ class OxOperitPromptInput {
       if (value[key] case final List turns) {
         _payload[key] = [
           for (final turn in turns.whereType<Map<String, dynamic>>())
-            ?_readTurn(turn),
+            ?oxOperitReadPromptTurn(turn),
         ];
       }
     }
@@ -65,28 +65,5 @@ class OxOperitPromptInput {
     if (value['metadata'] case final Map<String, dynamic> metadata) {
       _payload['metadata'] = {...(_payload['metadata'] as Map), ...metadata};
     }
-  }
-
-  static Map<String, dynamic>? _readTurn(Map<String, dynamic> turn) {
-    final kind = turn['kind'];
-    if (kind is! String) return null;
-    final name = kind.trim().toUpperCase();
-    if (!const {
-      'SYSTEM',
-      'USER',
-      'ASSISTANT',
-      'TOOL_CALL',
-      'TOOL_RESULT',
-      'SUMMARY',
-    }.contains(name)) {
-      return null;
-    }
-    final tool = turn['toolName'], metadata = turn['metadata'];
-    return {
-      'kind': name,
-      'content': turn['content'] is String ? turn['content'] : '',
-      'toolName': tool is String && tool.trim().isNotEmpty ? tool : null,
-      'metadata': metadata is Map<String, dynamic> ? metadata : const {},
-    };
   }
 }

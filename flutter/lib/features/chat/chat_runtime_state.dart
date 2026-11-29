@@ -42,6 +42,7 @@ import 'package:orionekox/core/services/tools/ox_phone_display_tools.dart';
 import 'package:orionekox/core/services/tools/ox_memory_tool_sources.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_grants.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_pipeline.dart';
+import 'package:orionekox/core/services/tools/ox_operit_summary.dart';
 import 'package:orionekox/core/services/tools/ox_operit_tool_prompt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_prompt_receipt.dart';
 import 'package:orionekox/core/services/tools/ox_operit_linux_trial.dart';
@@ -2261,14 +2262,19 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     final session = activeSession;
     final scope = effectiveMemoryScope(session);
-    if (scope == OxHarnessMemoryScope.off) return null;
+    if (scope == OxHarnessMemoryScope.off ||
+        receipt.connectionBinding != session.memoryBinding) {
+      return null;
+    }
     final allowedTurns = _harnessMemoryAllowedTurns(session, scope);
     return _inspectMemorySources(
       providers,
       receipt.owner,
       receipt.sources,
       showPausedBody: false,
+      showCoreBody: false,
       requireVerifiedOrigin: scope.index < receipt.scope.index,
+      followLayerChanges: true,
       unavailable: (record, sourceAvailable) {
         if (scope == OxHarnessMemoryScope.session &&
             !OxHarnessMemory.sourceInSession(record, session.id)) {
@@ -2296,6 +2302,7 @@ class OxChatRuntimeController extends ChangeNotifier {
       bool Function(OxMemoryRecord),
     ) unavailable,
     bool showPausedBody = true,
+    bool showCoreBody = true,
     bool includeSessionSummaries = false,
     bool requireVerifiedOrigin = false,
     bool followLayerChanges = false,
@@ -2365,7 +2372,9 @@ class OxChatRuntimeController extends ChangeNotifier {
       return (
         source: source,
         state: state,
-        current: record,
+        current: showCoreBody || record.layer != OxMemoryLayer.l3
+            ? record
+            : null,
         sent: sent,
         sentUnavailable: failure,
       );
@@ -4127,7 +4136,12 @@ class OxChatRuntimeController extends ChangeNotifier {
         if (origin != null &&
             !origin.usesDesktopSettings &&
             origin.agentId == agentId) {
-          confirmedMemory = receipt;
+          confirmedMemory = OxHarnessMemoryReceipt(
+            receipt.owner,
+            receipt.scope,
+            receipt.sources,
+            connectionBinding: config.memoryBinding,
+          );
         }
       },
       terminalAgentId: () {
@@ -4851,24 +4865,12 @@ class OxChatRuntimeController extends ChangeNotifier {
   ({bool ok, String message, int removedCount}) compactLocalSessionHistory({
     int? keepRecent,
   }) {
-    if (activeSession.usesDesktopSettings || activeAgentUsesHarness) {
-      return (ok: false, message: '请在当前会话使用 Harness 压缩。', removedCount: 0);
+    try {
+      final (session, rows, keep) = _localCompactionTarget(keepRecent);
+      return _compactRows(session, rows, keep);
+    } on FormatException catch (error) {
+      return (ok: false, message: error.message, removedCount: 0);
     }
-    final effectiveKeep =
-        (keepRecent ?? _appProviders?.compactKeepRecent ?? 6).clamp(2, 30);
-    if (_activeOperationToken != null || isCompacting || hasPendingApproval(activeSessionId)) {
-      return (ok: false, message: '当前有生成任务进行中，请稍后再压缩。', removedCount: 0);
-    }
-    final sid = activeSessionId;
-    final list = _sessionMessages[sid];
-    if (list == null || list.length <= effectiveKeep) {
-      return (
-        ok: false,
-        message: '当前会话消息不超过 $effectiveKeep 条，无需压缩。',
-        removedCount: 0,
-      );
-    }
-    return _compactRows(activeSession, list, effectiveKeep);
   }
 
   /// 查询当前会话的 Harness 上下文。
@@ -6936,7 +6938,13 @@ class OxChatRuntimeController extends ChangeNotifier {
   /// SSE、图片生成和 Harness 共用取消入口。Harness 的取消句柄在建立连接之前就已
   /// 登记，因此建会话、等待响应头、正文空闲、持续正文与附件上传期间都能
   /// 立即停止。已收到的正文保留，本轮标记为中断。
-  void stopStream() => _stopStream();
+  void stopStream() {
+    if (_activeCompactToken case OxOperitSummaryRun run) {
+      run.cancel();
+      return;
+    }
+    _stopStream();
+  }
 
   void _stopStream({
     OxChatMessage? onlyReply,
@@ -7656,6 +7664,7 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_activeCompactToken case OxOperitSummaryRun run) run.cancel();
     _activeOperitRun?.cancel();
     _activeOperitToolHook?.cancel('工具调用已取消。');
     _activePhoneDisplayCall?.cancellation.cancel();

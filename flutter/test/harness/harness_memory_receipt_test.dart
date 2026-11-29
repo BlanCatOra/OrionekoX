@@ -43,6 +43,7 @@ final _long = OxMemoryRecord(
       content: 'orchid 在房间。',
       sourceSession: _owner,
       sourceTurnId: '',
+      sourceMessageDigest: '',
       updatedAt: '',
       dreaming: null,
     ),

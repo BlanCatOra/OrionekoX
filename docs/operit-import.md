@@ -115,7 +115,9 @@ ToolPkg 通过包内相对路径加载 JavaScript、TypeScript 和 JSON 模块�
 
 「工具提示词组合」识别 `registerToolPromptComposeHook`。普通 API 对话准备好历史后，通过 `filter_tool_call_tools` 传入本轮可用的工具。回调返回的 `availableTools` 可以筛选和重排工具，也可以修改工具和参数的说明。调用使用原工具名称、参数定义和审批策略。消息详情的「首次请求提示词配置」可查看实际发送和移除的工具名称、变更数量与执行失败数。Ox 的 API 对话使用原生工具声明。[Operit 原生工具声明调用点](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/app/src/main/java/com/ai/assistance/operit/api/chat/EnhancedAIService.kt#L2719-L2737)
 
-授权后，可在同一面板选择「试跑预处理」。文本每行一条，按用户、助手交替填写，末行为用户消息。也可粘贴带 `role` 和 `content` 的消息数组或包含 `messages` 的请求 JSON。请求可附带样本 `model` 和 `tools`。试跑用当前包对所选 Agent 已授权的回调处理样本，显示处理后的消息及保留、改写、移除和新增。运行在本机，样本留在当前面板。
+「摘要生成」识别 `registerSummaryGenerateHook`。为 Agent 授权后，在本地 API 会话中选择「压缩上下文」。也可在输入框键入 `/compact` 后，从命令菜单选择「压缩上下文」。当前服务商和模型会根据待收拢的对话正文生成摘要。仅收拢范围内的对话正文与已有摘要参与请求。`before_prepare_summary_prompt` 收到原始摘要输入，`before_send_to_model` 收到准备好的历史，`after_generate_summary` 可修改模型返回的摘要。前两个阶段的字符串返回替换 `summaryPrompt`，最后一个阶段的字符串返回替换 `summaryResult`。对象返回还可修改 `chatHistory`、`preparedHistory`、`systemPrompt` 和同阶段后续回调收到的 `metadata`。摘要保存后，从摘要行可查看和恢复完整原文。撤销授权后，手动压缩改用本机摘录。Harness 会话继续由所选 CLI 执行原生压缩。[Operit 摘要钩子](https://github.com/AAswordman/Operit/blob/7a39941bad80209973c535046a18195c5da9e647/docs/doc-src/toolpkg_developer_documentation/05_hooks/prompt_pipeline.md#摘要生成)
+
+授权输入、历史、系统提示词、工具提示词或发送前处理后，可在同一面板选择「试跑预处理」。文本每行一条，按用户、助手交替填写，末行为用户消息。也可粘贴带 `role` 和 `content` 的消息数组或包含 `messages` 的请求 JSON。请求可附带样本 `model` 和 `tools`。试跑显示处理后的消息及保留、改写、移除和新增。运行在本机，样本留在当前面板。
 
 试跑与正式发送都使用「设置 → 通知与语言」中的界面语言。选择「跟随系统」时使用系统语言。预处理脚本通过 `getLang()` 读取语言标签。对于提供中英两套提示词的工具包，`eventPayload.useEnglish` 在中文时为 `false`，其他语言时为 `true`。
 

@@ -301,7 +301,7 @@ void main() {
         for (const register of [
           'registerPromptInputHook', 'registerPromptHistoryHook',
           'registerSystemPromptComposeHook', 'registerToolPromptComposeHook',
-          'registerPromptFinalizeHook',
+          'registerPromptFinalizeHook', 'registerSummaryGenerateHook',
         ]) {
           ToolPkg[register]({id: 'localized', function: checkLanguage});
         }

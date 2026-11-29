@@ -110,8 +110,8 @@ class _FirstRequestMemoryState extends State<FirstRequestMemory> {
     final providers = runtime.appProviders;
     final reply = widget.message;
     final replySession = runtime.activeSessionId;
-    final owner = row.current?.agentId;
-    if (owner == null ||
+    final owner = runtime.activeSession.agentId;
+    if (owner.isEmpty ||
         providers == null ||
         providers.currentAgentId != owner) {
       return Text(memoryMessageUnavailable, style: style);
