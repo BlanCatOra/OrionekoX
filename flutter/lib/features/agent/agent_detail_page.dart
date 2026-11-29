@@ -15,6 +15,7 @@ import 'package:orionekox/features/agent/standalone_book_sheet.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent/persona_editor_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
+import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
 import 'package:orionekox/features/workspace/agent_artifacts_page.dart';
@@ -412,6 +413,22 @@ class _AgentDetailPageState extends State<AgentDetailPage> {
                     context,
                     providers: providers!,
                     agentId: targetAgent.id,
+                  ),
+                ),
+              if (providers != null && targetAgent != null)
+                OxListTile(
+                  leading: Icon(
+                    Icons.public_outlined,
+                    size: 18,
+                    color: t.colors.inkMuted,
+                  ),
+                  title: '账号与活动',
+                  showChevron: true,
+                  onTap: () => showOxAgentAccounts(
+                    context,
+                    accounts: providers!.agentAccounts,
+                    agentId: targetAgent.id,
+                    agentName: targetAgent.name,
                   ),
                 ),
               if (targetAgent?.characterBook case final book?)

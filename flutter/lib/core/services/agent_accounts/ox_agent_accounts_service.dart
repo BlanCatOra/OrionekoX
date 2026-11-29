@@ -1,0 +1,347 @@
+import 'package:flutter/foundation.dart';
+
+import 'ox_agent_account_models.dart';
+import 'ox_agent_account_store.dart';
+import 'ox_mastodon_client.dart';
+
+class OxAgentAccountsService extends ChangeNotifier implements OxAgentAccounts {
+  OxAgentAccountsService(
+    this._store, {
+    required this._isAgentActive,
+    OxAgentSocialClient? client,
+  }) : _client = client ?? OxMastodonClient() {
+    _store.addListener(notifyListeners);
+  }
+
+  final OxAgentAccountStore _store;
+  final OxAgentSocialClient _client;
+  final bool Function(String agentId) _isAgentActive;
+  bool _disposed = false;
+
+  @override
+  Future<OxAgentAccountsDashboard> dashboard(String agentId) {
+    _requireAgent(agentId);
+    return _store.dashboard(agentId);
+  }
+
+  @override
+  Future<OxAgentAccount> connect({
+    required String agentId,
+    required String instance,
+    required String label,
+    required String accessToken,
+    required bool allowRead,
+    required bool allowDrafts,
+    required bool allowAutomation,
+    OxAgentAccount? replace,
+    void Function()? checkCurrent,
+  }) async {
+    final origin = OxMastodonClient.instanceOrigin(instance.trim());
+    final alias = label.trim();
+    final token = accessToken.trim();
+    if (alias.length > 60 ||
+        alias.contains(RegExp(r'[\x00-\x1F\x7F]')) ||
+        (token.isNotEmpty && alias.contains(token))) {
+      throw const OxAgentAccountException('请输入不超过 60 字的单行别名。');
+    }
+    if (replace != null &&
+        (replace.agentId != agentId || replace.origin != origin)) {
+      throw const OxAgentAccountException('请在原实例为同一账号更新令牌。');
+    }
+    _checkPermissions(allowRead, allowDrafts, allowAutomation);
+
+    void ensureCurrent() {
+      _requireAgent(agentId);
+      checkCurrent?.call();
+      if (replace != null) _store.checkCurrent(replace);
+    }
+
+    ensureCurrent();
+    final identity = await _client.verify(
+      origin,
+      token,
+      checkCurrent: ensureCurrent,
+    );
+    ensureCurrent();
+    if (replace != null && replace.identity.remoteId != identity.remoteId) {
+      throw const OxAgentAccountException('令牌对应另一个 Mastodon 账号。');
+    }
+    return _store.saveAccount(
+      agentId: agentId,
+      origin: origin,
+      label: alias.isEmpty ? identity.handle : alias,
+      identity: identity,
+      accessToken: token,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      allowAutomation: allowAutomation,
+      replace: replace,
+      checkCurrent: ensureCurrent,
+    );
+  }
+
+  @override
+  Future<void> updatePermissions(
+    OxAgentAccount account, {
+    required bool allowRead,
+    required bool allowDrafts,
+    required bool allowAutomation,
+  }) {
+    _requireAgent(account.agentId);
+    _checkPermissions(allowRead, allowDrafts, allowAutomation);
+    return _store.updatePermissions(
+      account,
+      allowRead: allowRead,
+      allowDrafts: allowDrafts,
+      allowAutomation: allowAutomation,
+    );
+  }
+
+  @override
+  Future<void> setPaused(OxAgentAccount account, bool paused) {
+    _requireAgent(account.agentId);
+    return _store.setPaused(account, paused);
+  }
+
+  @override
+  Future<void> revoke(OxAgentAccount account) {
+    _requireAgent(account.agentId);
+    return _store.revoke(account);
+  }
+
+  @override
+  Future<OxAgentDraftReview> reviewDraft(String agentId, String draftId) {
+    _requireAgent(agentId);
+    return _store.reviewDraft(agentId, draftId);
+  }
+
+  @override
+  Future<void> discardDraft(OxAgentAccountDraft draft) {
+    _requireAgent(draft.agentId);
+    return _store.discardDraft(draft);
+  }
+
+  @override
+  Future<OxAgentAccountDraft> publish(OxAgentDraftReview review) async {
+    final account = review.account;
+    final draft = review.draft;
+    _requireAgent(draft.agentId);
+    if (account == null || account.paused || !account.allowDrafts) {
+      throw const OxAgentAccountException('账号当前无法发布，请检查授权。');
+    }
+    final current = await _store.reviewDraft(draft.agentId, draft.id);
+    _requireAgent(draft.agentId);
+    if (current.account?.id != account.id ||
+        current.account?.revision != account.revision ||
+        current.draft.attempt != draft.attempt ||
+        current.draft.state != draft.state ||
+        current.draft.visibility != draft.visibility ||
+        current.text != review.text) {
+      throw const OxAgentAccountException('草稿或账号已更新，请重新预览。');
+    }
+    final claim = await _store.beginPublish(current);
+
+    void ensureCurrent() {
+      _requireAgent(account.agentId);
+      _store.checkCurrent(account);
+    }
+
+    var reachingService = false;
+    final String statusId;
+    try {
+      final token = await _store.accessToken(
+        account,
+        checkCurrent: ensureCurrent,
+      );
+      ensureCurrent();
+      reachingService = true;
+      statusId = await _client.publish(
+        account.origin,
+        token,
+        text: current.text,
+        visibility: claim.visibility,
+        idempotencyKey: claim.id,
+        checkCurrent: ensureCurrent,
+      );
+    } on OxAgentSocialException catch (error) {
+      return _store.finishPublish(
+        claim,
+        result: error.uncertain
+            ? OxAgentAccountResult.uncertain
+            : OxAgentAccountResult.rejected,
+        detail: error.code,
+      );
+    } on OxAgentAccountException {
+      return _store.finishPublish(
+        claim,
+        result: OxAgentAccountResult.rejected,
+        detail: 'session_changed',
+      );
+    } catch (_) {
+      return _store.finishPublish(
+        claim,
+        result: reachingService
+            ? OxAgentAccountResult.uncertain
+            : OxAgentAccountResult.rejected,
+        detail: 'connection_failed',
+      );
+    }
+
+    return _store.finishPublish(
+      claim,
+      result: OxAgentAccountResult.succeeded,
+      remoteId: statusId,
+    );
+  }
+
+  Future<List<OxAgentAccount>> available(
+    String agentId,
+    OxAgentAccountActor actor,
+  ) async {
+    _requireAgent(agentId);
+    final accounts = await _store.listAccounts(agentId);
+    _requireAgent(agentId);
+    return accounts.where((account) => _granted(account, actor)).toList();
+  }
+
+  Future<({OxAgentAccount account, List<OxAgentPublicPost> posts})> readHome({
+    required String agentId,
+    required String accountId,
+    required String sessionId,
+    required OxAgentAccountActor actor,
+    required int limit,
+    required void Function() checkCurrent,
+  }) async {
+    final account = await _ownedAccount(agentId, accountId);
+
+    void ensureCurrent() {
+      _requireAgent(agentId);
+      checkCurrent();
+      _store.checkCurrent(account);
+    }
+
+    final List<OxAgentPublicPost> posts;
+    try {
+      ensureCurrent();
+      if (!_granted(account, actor) || !account.allowRead) {
+        throw const OxAgentSocialException(
+          '请在账号页查看关注流及工作流授权。',
+          code: 'permission_denied',
+        );
+      }
+      final token = await _store.accessToken(
+        account,
+        checkCurrent: ensureCurrent,
+      );
+      posts = await _client.readHome(
+        account.origin,
+        token,
+        limit: limit,
+        checkCurrent: ensureCurrent,
+      );
+      ensureCurrent();
+    } catch (error) {
+      if (!_disposed) {
+        await _store.recordHome(
+          account,
+          actor: actor,
+          sessionId: sessionId,
+          result: OxAgentAccountResult.rejected,
+          detail: error is OxAgentSocialException
+              ? error.code
+              : 'session_changed',
+        );
+      }
+      rethrow;
+    }
+    await _store.recordHome(
+      account,
+      actor: actor,
+      sessionId: sessionId,
+      result: OxAgentAccountResult.succeeded,
+      detail: 'read_count=${posts.length}',
+    );
+    ensureCurrent();
+    return (account: account, posts: posts);
+  }
+
+  Future<OxAgentAccountDraft> saveDraft({
+    required String agentId,
+    required String accountId,
+    required String sessionId,
+    required String draftId,
+    required OxAgentAccountActor actor,
+    required String text,
+    required OxAgentPostVisibility visibility,
+    required void Function() checkCurrent,
+  }) async {
+    final account = await _toolAccount(agentId, accountId, actor);
+    if (!account.allowDrafts) {
+      throw const OxAgentAccountException('请在账号页允许准备发帖草稿。');
+    }
+    if (text.trim().isEmpty ||
+        text.runes.length > 500 ||
+        text.contains('\x00')) {
+      throw const OxAgentAccountException('请输入 1 到 500 字的帖子正文。');
+    }
+    return _store.saveDraft(
+      account: account,
+      id: draftId,
+      text: text,
+      visibility: visibility,
+      actor: actor,
+      sessionId: sessionId,
+      checkCurrent: () {
+        _requireAgent(agentId);
+        checkCurrent();
+      },
+    );
+  }
+
+  Future<OxAgentAccount> _toolAccount(
+    String agentId,
+    String id,
+    OxAgentAccountActor actor,
+  ) async {
+    final account = await _ownedAccount(agentId, id);
+    if (!_granted(account, actor)) {
+      throw const OxAgentAccountException('该账号当前未授权此项操作。');
+    }
+    return account;
+  }
+
+  Future<OxAgentAccount> _ownedAccount(String agentId, String id) async {
+    _requireAgent(agentId);
+    final account = await _store.account(agentId, id);
+    _requireAgent(agentId);
+    if (account == null) {
+      throw const OxAgentAccountException('找不到当前 Agent 的账号。');
+    }
+    return account;
+  }
+
+  static bool _granted(OxAgentAccount account, OxAgentAccountActor actor) =>
+      !account.paused &&
+      (account.allowRead || account.allowDrafts) &&
+      (actor != OxAgentAccountActor.workflow || account.allowAutomation);
+
+  static void _checkPermissions(bool read, bool draft, bool workflow) {
+    if (workflow && !read && !draft) {
+      throw const OxAgentAccountException('请先选择允许工作流使用的能力。');
+    }
+  }
+
+  void _requireAgent(String id) {
+    if (_disposed || !_isAgentActive(id)) {
+      throw const OxAgentAccountException('该 Agent 当前不可用。');
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _store.removeListener(notifyListeners);
+    _store.dispose();
+    super.dispose();
+  }
+}

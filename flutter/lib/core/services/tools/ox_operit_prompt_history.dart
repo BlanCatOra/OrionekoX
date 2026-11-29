@@ -1,3 +1,4 @@
+import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_operit_prompt_family.dart';
 
@@ -146,7 +147,8 @@ class OxOperitPromptHistory {
   static Object? _hookToolCall(Object? call) {
     if (call is! Map) return call;
     final function = call['function'];
-    if (function is Map && function['name'] == OxAgentDiaryTool.name) {
+    if (function is Map &&
+        (function['name'] == OxAgentDiaryTool.name || function['name'] == OxAgentAccountsTool.name)) {
       return {...call, 'function': {...function, 'arguments': '{}'}};
     }
     return call;

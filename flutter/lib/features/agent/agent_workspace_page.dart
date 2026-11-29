@@ -13,6 +13,7 @@ import 'package:orionekox/features/agent/personality_quiz_page.dart';
 import 'package:orionekox/features/agent/waifu_rules_page.dart';
 import 'package:orionekox/features/agent/character_card_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
+import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_edit/variants/paper_ink/agent_edit_page.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/settings/harness_connection_page.dart';
@@ -535,6 +536,17 @@ class _AgentWorkspacePageState extends State<AgentWorkspacePage> {
                     context,
                     providers: providers,
                     agentId: agent.id,
+                  ),
+                ),
+                OxButton(
+                  label: '账号',
+                  tone: OxButtonTone.secondary,
+                  size: OxButtonSize.compact,
+                  onPressed: () => showOxAgentAccounts(
+                    context,
+                    accounts: providers.agentAccounts,
+                    agentId: agent.id,
+                    agentName: agent.name,
                   ),
                 ),
               ],

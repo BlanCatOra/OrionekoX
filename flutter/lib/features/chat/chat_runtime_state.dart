@@ -38,6 +38,7 @@ import 'package:orionekox/core/services/providers/ox_provider_protocol.dart';
 import 'package:orionekox/core/services/providers/ox_request_parameters.dart';
 import 'package:orionekox/core/services/providers/ox_provider_registry.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
+import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_executor.dart';
 import 'package:orionekox/core/services/tools/ox_local_tool_output.dart';
@@ -462,9 +463,10 @@ class OxToolCallTrace {
   final List<OxOperitToolHookReceipt> operitHooks;
   final String _arguments;
   final bool _nameResolved;
-  bool get _hasPrivateArguments => toolName == OxAgentDiaryTool.name;
+  bool get _hasPrivateArguments =>
+      toolName == OxAgentDiaryTool.name || toolName == OxAgentAccountsTool.name;
 
-  /// 用于工具详情、搜索和导出。日记参数仅在运行中的调用里使用。
+  /// 用于工具详情、搜索和导出。私密参数仅在运行中的调用里使用。
   String get argsSummary =>
       !_nameResolved || _hasPrivateArguments ? '' : _arguments;
   final String outputSummary;
@@ -6539,9 +6541,11 @@ class OxChatRuntimeController extends ChangeNotifier {
           }
         }
         if (result.workspaceArtifact != null) _persistSafely();
+        final output = result.toolName == OxAgentAccountsTool.name
+            ? result.traceOutput : result.output;
         entry.lifecycle?.finish(
           success: result.ok,
-          output: result.ok ? userQuestionOutcome?.label ?? result.output : null,
+          output: result.ok ? userQuestionOutcome?.label ?? output : null,
           error: result.ok ? null : result.error,
         );
         roundResults.add(result);
@@ -6581,7 +6585,9 @@ class OxChatRuntimeController extends ChangeNotifier {
           'is_error': !r.ok,
           'content': r.ok ? r.output : r.error,
           if (r.userQuestionOutcome?.hasAnswer == true)
-            OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label,
+            OxOperitPromptHistory.privateToolResultSummaryKey: r.userQuestionOutcome!.label
+          else if (r.toolName == OxAgentAccountsTool.name && r.traceOutput != null)
+            OxOperitPromptHistory.privateToolResultSummaryKey: r.traceOutput,
         });
       }
       depth += 1;
@@ -7134,7 +7140,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         callId: trace.callId,
         toolName: trace.toolName,
         ok: false,
-        error: trace._hasPrivateArguments ? '日记参数格式无效。' : parsed.error ?? '工具参数无效',
+        error: trace._hasPrivateArguments ? '工具参数格式无效。' : parsed.error ?? '工具参数无效',
       );
     }
     var arguments = parsed.args!;
@@ -7215,6 +7221,8 @@ class OxChatRuntimeController extends ChangeNotifier {
         spec.source == OxToolSource.builtin && spec.name == OxWorkspacePublish.name;
     final writesDiary =
         spec.source == OxToolSource.builtin && spec.name == OxAgentDiaryTool.name;
+    final usesAccount =
+        spec.source == OxToolSource.builtin && spec.name == OxAgentAccountsTool.name;
     final previousWrites = <OxMemoryToolSources>[
       if (memoryWrite && replayId != null)
         for (final message in messagesOf(context.sessionId))
@@ -7234,7 +7242,7 @@ class OxChatRuntimeController extends ChangeNotifier {
         arguments: arguments,
         confirmed: confirmed,
         context: context,
-        chatInvocation: memoryWrite || publishesArtifact || writesDiary
+        chatInvocation: memoryWrite || publishesArtifact || writesDiary || usesAccount
             ? (
                 turnId: reply.turnId,
                 messageId: reply.id,
@@ -7242,6 +7250,7 @@ class OxChatRuntimeController extends ChangeNotifier {
                 sourceMessageDigest: sourceMessageDigest,
                 replayId: replayId,
                 previousWrites: previousWrites,
+                workflow: workflow,
               )
             : null,
         linuxOperitRun: linuxRun,

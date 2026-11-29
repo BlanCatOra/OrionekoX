@@ -24,6 +24,7 @@ dependencies:
   drift: ^2.35.4
   sqlite3: ^3.9.1
   crypto: ^3.0.8
+  html: ^0.15.7
   ox_cpu_embedding:
     path: packages/ox_cpu_embedding
   archive: ^4.7.1

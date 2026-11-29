@@ -162,6 +162,9 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getFilesDir" -> result.success(applicationContext.filesDir.absolutePath)
                     "getAgentDiaryDirectory" -> result.success(OxAgentDiaryHost.directory(applicationContext))
+                    "getAgentAccountsDirectory" -> result.success(
+                        applicationContext.noBackupFilesDir.resolve("agent-accounts").absolutePath
+                    )
                     "getAssessmentDirectory" -> result.success(
                         applicationContext.noBackupFilesDir.resolve("assessments").absolutePath
                     )

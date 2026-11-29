@@ -104,6 +104,9 @@ class OxWorkflowJob : JobService() {
                         .setMethodCallHandler { call, result ->
                             when (call.method) {
                                 "getAgentDiaryDirectory" -> result.success(OxAgentDiaryHost.directory(context))
+                                "getAgentAccountsDirectory" -> result.success(
+                                    context.noBackupFilesDir.resolve("agent-accounts").absolutePath
+                                )
                                 else -> result.notImplemented()
                             }
                         }

@@ -23,6 +23,9 @@ import 'package:orionekox/core/design_tokens/ox_themes.dart';
 
 export 'package:orionekox/app/ox_provider_models.dart';
 export 'package:orionekox/core/design_tokens/ox_sun_schedule.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_account_store.dart';
+import 'package:orionekox/core/services/agent_accounts/ox_agent_accounts_service.dart';
 import 'package:orionekox/core/services/credentials/ox_credential_vault.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/harness/harness_service.dart';
@@ -31,6 +34,7 @@ import 'package:orionekox/core/services/harness/harness_transport.dart';
 import 'package:orionekox/core/services/agents/ox_agent_stats_service.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
+import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_chat.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_store.dart';
@@ -970,6 +974,7 @@ class OxAppProviders extends ChangeNotifier {
     OxThemeVariant initialTheme = OxThemeVariant.paperInk,
     this.persistence,
     OxHarnessService? harnessService,
+    this._providedAgentAccounts,
   }) : themeController = OxThemeController(initialTheme),
        // ignore: prefer_initializing_formals
        _harnessService = harnessService {
@@ -989,6 +994,12 @@ class OxAppProviders extends ChangeNotifier {
   late final OxAgentDiaryStore agentDiaryStore = OxAgentDiaryStore(
     persistence?.filePath,
   );
+  final OxAgentAccountsService? _providedAgentAccounts;
+  late final OxAgentAccountsService agentAccounts = _providedAgentAccounts ??
+      OxAgentAccountsService(
+        OxAgentAccountStore(persistence?.filePath),
+        isAgentActive: (id) => activeAgentById(id) != null,
+      );
   late final OxGuiHandoffDrafts guiHandoffDrafts = OxGuiHandoffDrafts(
     persistence?.filePath,
   );
@@ -1316,6 +1327,34 @@ class OxAppProviders extends ChangeNotifier {
     toolExecutor.registerHandler(
       OxAssessmentChat.catalogTool.name,
       (arguments) => OxAssessmentChat.read(assessmentStore, arguments),
+    );
+    toolExecutor.registerCancellableLocalHandler(
+      OxAgentAccountsTool.name,
+      (arguments, owner, _, checkCurrent, invocation) async {
+        if (owner == null || invocation == null) {
+          throw const OxToolExecutionError('请在所属 Agent 的会话中使用账号。');
+        }
+        try {
+          final output = await OxAgentAccountsTool.run(
+            agentAccounts,
+            arguments,
+            agentId: owner.agentId,
+            sessionId: owner.sessionId,
+            workflow: invocation.workflow,
+            draftId: OxAgentAccountsTool.draftId(
+              agent: owner.agentId,
+              session: owner.sessionId,
+              turn: invocation.turnId,
+              call: invocation.replayId ?? invocation.callId,
+              sourceDigest: invocation.sourceMessageDigest,
+            ),
+            checkCurrent: checkCurrent,
+          );
+          return (text: output, memorySources: null, image: null);
+        } on OxAgentAccountException catch (error) {
+          throw OxToolExecutionError(error.message);
+        }
+      },
     );
     toolExecutor.registerCancellableLocalHandler(
       OxAgentDiaryTool.name,
@@ -4815,6 +4854,7 @@ class OxAppProviders extends ChangeNotifier {
     themeController.dispose();
     memoryStore.dispose();
     agentDiaryStore.dispose();
+    agentAccounts.dispose();
     workspaceStore.dispose();
     if (_desktopHost case final host?) unawaited(host.close());
     if (_ownsHarnessService) {

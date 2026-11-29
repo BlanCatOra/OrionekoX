@@ -244,6 +244,12 @@ class OxToolPresentation {
           icon: Icons.menu_book_outlined,
           category: '日记本',
         );
+      case 'agent_accounts':
+        return const OxToolPresentation(
+          title: '使用社区账号',
+          icon: Icons.public_outlined,
+          category: '账号',
+        );
       case 'workspace_list':
       case 'list_files':
         return const OxToolPresentation(

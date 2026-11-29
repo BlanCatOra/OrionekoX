@@ -25,6 +25,7 @@ class OxTextField extends StatefulWidget {
     this.maxLength,
     this.inputFormatters,
     this.obscureText = false,
+    this.showPasswordToggle = true,
     this.mono = false,
     this.showClearButton = false,
     this.enabled = true,
@@ -51,6 +52,7 @@ class OxTextField extends StatefulWidget {
   final int? maxLength;
   final List<TextInputFormatter>? inputFormatters;
   final bool obscureText;
+  final bool showPasswordToggle;
   final bool mono;
   final bool showClearButton;
   final bool enabled;
@@ -140,13 +142,13 @@ class _OxTextFieldState extends State<OxTextField> {
     }
 
     Widget? suffix;
-    if (widget.obscureText) {
+    if (widget.obscureText && widget.showPasswordToggle) {
       suffix = fieldAction(
         '${_obscured ? '显示' : '隐藏'}$target',
         _obscured ? Icons.visibility_outlined : Icons.visibility_off_outlined,
         () => setState(() => _obscured = !_obscured),
       );
-    } else if (widget.showClearButton) {
+    } else if (!widget.obscureText && widget.showClearButton) {
       Widget clearButton() => fieldAction('清除$target', Icons.close_rounded, () {
         _formFieldKey.currentState?.didChange('');
         widget.onChanged?.call('');
@@ -207,7 +209,19 @@ class _OxTextFieldState extends State<OxTextField> {
                   setState(() {});
                 }
               },
-              obscureText: _obscured,
+              obscureText:
+                  widget.obscureText &&
+                  (!widget.showPasswordToggle || _obscured),
+              enableSuggestions: !widget.obscureText,
+              enableIMEPersonalizedLearning: !widget.obscureText,
+              autocorrect: !widget.obscureText,
+              autofillHints: widget.obscureText ? null : const [],
+              smartDashesType: widget.obscureText
+                  ? SmartDashesType.disabled
+                  : null,
+              smartQuotesType: widget.obscureText
+                  ? SmartQuotesType.disabled
+                  : null,
               maxLength: widget.maxLength,
               inputFormatters: widget.inputFormatters,
               minLines: widget.obscureText ? 1 : widget.minLines,

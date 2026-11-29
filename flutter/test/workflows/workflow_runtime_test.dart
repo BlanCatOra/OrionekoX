@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/agents/ox_prompt_profiles.dart';
 import 'package:orionekox/core/services/backup/ox_backup_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
+import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_server_config.dart';
 import 'package:orionekox/core/services/tools/ox_workspace_publish.dart';
@@ -919,7 +920,7 @@ void main() {
     final tools = (requests.first['tools'] as List)
         .map((m) => m['function']['name'])
         .toSet();
-    expect(tools, {'memory_search', 'memory_add', OxAgentDiaryTool.name});
+    expect(tools, {'memory_search', 'memory_add', OxAgentDiaryTool.name, OxAgentAccountsTool.name});
     expect(
       (requests.last['messages'] as List)
           .where((m) => m['role'] == 'tool')

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
+import 'ox_agent_accounts_tool.dart';
 import 'ox_agent_diary_tool.dart';
 import 'ox_ask_user_question.dart';
 import 'ox_local_tool_output.dart';
@@ -25,6 +26,7 @@ typedef OxChatToolInvocation = ({
   String sourceMessageDigest,
   String? replayId,
   Iterable<OxMemoryToolSources> previousWrites,
+  bool workflow,
 });
 
 typedef OxOperitToolHandler = Future<String> Function(OxToolSpec spec, Map<String, dynamic> args,
@@ -377,6 +379,10 @@ class OxToolExecutor {
             spec.source == OxToolSource.builtin && toolName == OxAgentDiaryTool.name
             ? (jsonDecode(out.text) as Map)['status']
             : null;
+        final accountSummary =
+            spec.source == OxToolSource.builtin && toolName == OxAgentAccountsTool.name
+            ? OxAgentAccountsTool.traceSummary(out.text)
+            : null;
         return OxToolExecutionResult(
           callId: callId,
           toolName: toolName,
@@ -386,7 +392,7 @@ class OxToolExecutor {
           image: spec.source == OxToolSource.builtin ? out.image : null,
           workspaceArtifact: artifact,
           userQuestionOutcome: userQuestionOutcome,
-          traceOutput: switch (diaryStatus) {
+          traceOutput: accountSummary ?? switch (diaryStatus) {
             'saved' => '已写入日记本',
             'removed' => '日记已移除',
             _ => artifact?.path ?? userQuestionOutcome?.label ?? out.image?.traceSummary ??
