@@ -93,26 +93,43 @@ void main() {
 
     final sync = DateTime(2001, 3, 4, 9, 17);
     final source = Object();
-    providers.agentPresence.updateRemoteTasks(source, [
-      (
-        task: task,
-        sessionTitle: title,
-        phase: OxAgentRemotePhase.awaitingApproval,
-        lastSyncedAtMs: sync.millisecondsSinceEpoch,
-      ),
-      (
-        task: oldTask,
-        sessionTitle: '旧续聊回执',
-        phase: OxAgentRemotePhase.waitingToResume,
-        lastSyncedAtMs: null,
-      ),
-      (
-        task: otherTask,
-        sessionTitle: '南岸电脑会话',
-        phase: OxAgentRemotePhase.running,
-        lastSyncedAtMs: sync.millisecondsSinceEpoch,
-      ),
-    ]);
+    void publishRemote(OxAgentRemotePhase phase) {
+      providers.agentPresence.updateRemoteTasks(source, [
+        (
+          task: task,
+          sessionTitle: title,
+          phase: phase,
+          lastSyncedAtMs: sync.millisecondsSinceEpoch,
+        ),
+        (
+          task: oldTask,
+          sessionTitle: '旧续聊回执',
+          phase: OxAgentRemotePhase.waitingToResume,
+          lastSyncedAtMs: null,
+        ),
+        (
+          task: otherTask,
+          sessionTitle: '南岸电脑会话',
+          phase: OxAgentRemotePhase.running,
+          lastSyncedAtMs: sync.millisecondsSinceEpoch,
+        ),
+      ]);
+    }
+
+    publishRemote(OxAgentRemotePhase.reconnecting);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('电脑任务'), findsOneWidget);
+    final memory = Object();
+    providers.agentPresence.beginActivity(
+      memory,
+      OxAgentActivityKind.memory,
+      agentId: task.agent,
+    );
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('正在整理记忆'), findsOneWidget);
+    expect(find.bySemanticsLabel('正在重连电脑'), findsNothing);
+
+    publishRemote(OxAgentRemotePhase.awaitingApproval);
     const remoteApproval = (
       kind: OxAgentRequestKind.approval,
       task: task,
@@ -121,7 +138,7 @@ void main() {
     providers.agentPresence.updateRequests(source, const [remoteApproval]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    final badge = find.bySemanticsLabel('电脑端待确认');
+    final badge = find.bySemanticsLabel('等你确认');
     expect(badge.hitTestable(), findsOneWidget);
     await tester.tap(badge.hitTestable());
     await tester.pump();
@@ -132,9 +149,9 @@ void main() {
     providers.agentPresence.updateRequests(source, const [
       remoteApproval,
       (
-        kind: OxAgentRequestKind.approval,
+        kind: OxAgentRequestKind.connection,
         task: localApproval,
-        sessionTitle: '本地审批',
+        sessionTitle: '连接外部服务',
       ),
     ]);
     await tester.pump();
@@ -164,12 +181,28 @@ void main() {
     );
     expect(boxes, isNotEmpty);
     expect(boxes.every((box) => box.right <= paragraph.size.width + 1), isTrue);
-    expect(tester.widget<OxListTile>(row('电脑回复待续收')).subtitle, '旧续聊回执\n同步时间未知');
+    expect(tester.widget<OxListTile>(row('等你连接')).subtitle, '连接外部服务');
+    expect(row('等你确认'), findsNothing);
+    expect(find.text('等你处理'), findsOneWidget);
+    final scrollable = find.descendant(
+      of: page,
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      row('正在整理记忆'),
+      120,
+      scrollable: scrollable,
+    );
+    expect(find.text('个人活动'), findsOneWidget);
+    final replay = row('电脑回复待续收');
+    await tester.scrollUntilVisible(replay, 120, scrollable: scrollable);
+    expect(find.text('任务进度'), findsOneWidget);
+    expect(tester.widget<OxListTile>(replay).subtitle, '旧续聊回执\n同步时间未知');
     expect(row('电脑正在执行'), findsNothing);
-    expect(tester.widget<OxListTile>(row('等你确认')).subtitle, '本地审批');
 
     final revealEpoch = chat.messageRevealEpoch;
-    await tester.ensureVisible(remote);
+    tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+    await tester.pumpAndSettle();
     await tester.tap(remote.hitTestable());
     await tester.pumpAndSettle();
 

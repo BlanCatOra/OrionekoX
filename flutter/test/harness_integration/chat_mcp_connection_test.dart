@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/ox_mcp_process_service.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_mcp_connect_tool.dart';
@@ -252,6 +253,10 @@ void main() {
       expect(proposal.callId, 'propose');
       expect(proposal.connection, isNull);
       expect(fixture.view(reply)?.status, OxChatMcpConnectionStatus.waiting);
+      expect(
+        fixture.app.agentPresence.requestsFor(_agent).single.kind,
+        OxAgentRequestKind.connection,
+      );
       expect(fixture.rpcCalls, isEmpty);
       expect(fixture.providerBodies, hasLength(1));
       expect(
@@ -307,6 +312,10 @@ void main() {
       expect(chat.pendingMcpConnection, isNull);
       expect(fixture.view(reply)?.status, OxChatMcpConnectionStatus.connected);
       expect(reply.approvalStatus, OxApprovalStatus.pending);
+      expect(
+        fixture.app.agentPresence.requestsFor(_agent).single.kind,
+        OxAgentRequestKind.approval,
+      );
 
       chat.resolveApproval(reply.id, OxApprovalStatus.approved);
       await _chatEvent(

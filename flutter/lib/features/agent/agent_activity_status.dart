@@ -11,6 +11,7 @@ IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
 
 IconData oxAgentRequestIcon(OxAgentRequestKind kind) => switch (kind) {
   OxAgentRequestKind.answer => Icons.chat_bubble_outline_rounded,
+  OxAgentRequestKind.connection => Icons.link_rounded,
   OxAgentRequestKind.approval => Icons.check_circle_outline_rounded,
 };
 

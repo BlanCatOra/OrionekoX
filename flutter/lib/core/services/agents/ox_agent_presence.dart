@@ -38,6 +38,7 @@ class OxAgentActivity {
 
 enum OxAgentRequestKind {
   answer('等你回答'),
+  connection('等你连接'),
   approval('等你确认');
 
   const OxAgentRequestKind(this.label);

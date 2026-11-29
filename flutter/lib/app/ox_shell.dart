@@ -13,6 +13,7 @@ import 'package:orionekox/core/design_tokens/ox_palette.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/design_tokens/ox_tokens.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart';
 import 'package:orionekox/core/services/terminal_features/ox_terminal_history_store.dart';
@@ -2204,6 +2205,22 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
     );
   }
 
+  String _agentScheduleLabel(
+    BuildContext context,
+    OxWorkflowTodaySchedule schedule,
+    DateTime now,
+  ) {
+    final at = schedule.scheduledAt.toLocal();
+    final labels = MaterialLocalizations.of(context);
+    final when = DateUtils.isSameDay(at, now)
+        ? labels.formatTimeOfDay(
+            TimeOfDay.fromDateTime(at),
+            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+          )
+        : labels.formatShortMonthDay(at);
+    return '$when ${schedule.name}';
+  }
+
   Widget _buildV4TopBar(
     BuildContext context,
     OxThemeTokens t, {
@@ -2477,25 +2494,46 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       return const SizedBox.shrink();
                     }
                     final presence = widget.providers.agentPresence;
+                    final remotes = presence.remoteTasksFor(agentId);
+                    final request =
+                        presence.requestsFor(agentId).firstOrNull?.kind ??
+                        (remotes.any(
+                              (task) => task.phase == OxAgentRemotePhase.awaitingApproval,
+                            )
+                            ? OxAgentRequestKind.approval
+                            : null);
                     final activity = presence.activitiesFor(agentId).firstOrNull;
-                    final remote = presence.remoteTasksFor(agentId).firstOrNull;
-                    final request = presence.requestsFor(agentId)
-                        .where((row) => row.task != remote?.task)
-                        .firstOrNull;
+                    final now = DateTime.now();
                     final workflows =
-                        activity == null && request == null && remote == null
-                        ? _workflows?.todayOverview(agentId, now: DateTime.now())
+                        activity == null && request == null && remotes.isEmpty
+                        ? _workflows?.todayOverview(agentId, now: now)
                         : null;
-                    final status = switch ((activity, request, remote, workflows?.current, workflows?.next)) {
-                      (final value?, _, _, _, _) => (value.label, oxAgentActivityIcon(value.kind)),
-                      (_, final value?, _, _, _) => (value.kind.label, oxAgentRequestIcon(value.kind)),
-                      (_, _, final task?, _, _) => (task.phase.label, oxAgentRemotePhaseIcon(task.phase)),
-                      (_, _, _, final run?, _) => ('${run.name} · ${run.status.label}', Icons.play_circle_outline),
+                    final remoteLabel = remotes.isEmpty
+                        ? null
+                        : remotes.every(
+                            (task) => task.phase == OxAgentRemotePhase.waitingToResume,
+                          )
+                        ? '有回复待续收'
+                        : '电脑任务';
+                    final status = switch ((
+                      request,
+                      activity,
+                      remoteLabel,
+                      workflows?.current,
+                      workflows?.next,
+                    )) {
+                      (final kind?, _, _, _, _) =>
+                        (kind.label, oxAgentRequestIcon(kind)),
+                      (_, final value?, _, _, _) =>
+                        (value.label, oxAgentActivityIcon(value.kind)),
+                      (_, _, final label?, _, _) =>
+                        (label, Icons.desktop_windows_outlined),
+                      (_, _, _, final run?, _) => (
+                        '${run.name} · ${run.status.label}',
+                        Icons.play_circle_outline,
+                      ),
                       (_, _, _, _, final next?) => (
-                        '${MaterialLocalizations.of(context).formatTimeOfDay(
-                          TimeOfDay.fromDateTime(next.scheduledAt.toLocal()),
-                          alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-                        )} ${next.name}',
+                        _agentScheduleLabel(context, next, now),
                         Icons.schedule_rounded,
                       ),
                       _ => null,

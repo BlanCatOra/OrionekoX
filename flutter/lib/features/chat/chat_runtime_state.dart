@@ -7153,7 +7153,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     }
     if (_pendingMcpConnection case final pending?) {
       add(
-        OxAgentRequestKind.approval,
+        OxAgentRequestKind.connection,
         sessions.where((row) => row.id == pending.sessionId).firstOrNull,
         pending._reply,
         agentId: pending.agentId,

@@ -290,8 +290,8 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     };
   }
 
-  Widget? _currentAndUpcoming(BuildContext context) {
-    if (_day != _today) return null;
+  List<Widget> _liveSections(BuildContext context) {
+    if (_day != _today) return const [];
     final agentId = widget.agentId;
     final presence = widget.providers.agentPresence;
     final remoteTasks = presence.remoteTasksFor(agentId);
@@ -301,10 +301,10 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     };
     final runtime = widget.workflows;
     final overview = runtime?.todayOverview(agentId, now: _now());
-    final rows = <Widget>[
-      for (final activity in presence.activitiesFor(agentId))
-        _activityRow(context, activity),
-      for (final remote in remoteTasks) _remoteTaskRow(context, remote),
+    final pending = <Widget>[
+      for (final remote in remoteTasks)
+        if (remote.phase == OxAgentRemotePhase.awaitingApproval)
+          _remoteTaskRow(context, remote),
       for (final request in presence.requestsFor(agentId))
         if (request.kind != OxAgentRequestKind.approval ||
             !remoteApprovals.contains(request.task))
@@ -317,6 +317,15 @@ class _AgentTodayPageState extends State<AgentTodayPage>
                 ? null
                 : () => _openWorkflowChat(request.task),
           ),
+    ];
+    final activities = [
+      for (final activity in presence.activitiesFor(agentId))
+        _activityRow(context, activity),
+    ];
+    final tasks = <Widget>[
+      for (final remote in remoteTasks)
+        if (remote.phase != OxAgentRemotePhase.awaitingApproval)
+          _remoteTaskRow(context, remote),
       for (final run in overview?.active ?? const <OxWorkflowTodayRun>[])
         OxListTile(
           title: run.name,
@@ -334,12 +343,14 @@ class _AgentTodayPageState extends State<AgentTodayPage>
             openChat: widget.openChat == null ? null : _openWorkflowChat,
           ),
         ),
+    ];
+    final upcoming = <Widget>[
       if (overview?.next case final next?)
         OxListTile(
           title: next.name,
           subtitle:
               '${_date(next.scheduledAt.toLocal())} '
-              '${_time(context, next.scheduledAt)} · 已安排',
+              '${_time(context, next.scheduledAt)}',
           leading: const Icon(Icons.schedule_rounded, size: 19),
           showDivider: false,
           showChevron: true,
@@ -352,11 +363,18 @@ class _AgentTodayPageState extends State<AgentTodayPage>
           ),
         ),
     ];
-    if (rows.isEmpty) return null;
-    return OxCard(
-      padding: EdgeInsets.zero,
-      child: Column(children: rows),
-    );
+    return [
+      for (final (title, rows) in [
+        ('等你处理', pending),
+        ('个人活动', activities),
+        ('任务进度', tasks),
+        ('接下来', upcoming),
+      ])
+        if (rows.isNotEmpty) ...[
+          OxSectionHeader(title: title, bottomPadding: 0),
+          OxCard(padding: EdgeInsets.zero, child: Column(children: rows)),
+        ],
+    ];
   }
 
   Widget _remoteTaskRow(BuildContext context, OxAgentRemoteTask remote) {
@@ -506,10 +524,10 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     }
     final t = OxThemeScope.of(context);
     final timeline = _timeline;
-    final upcoming = _currentAndUpcoming(context);
+    final live = _liveSections(context);
     final rows = <Widget>[
       _dateHeader(context),
-      ?upcoming,
+      ...live,
       OxCard(
         padding: EdgeInsets.zero,
         child: OxListTile(
@@ -528,7 +546,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
       if (timeline == null)
         const LinearProgressIndicator(semanticsLabel: '正在读取活动'),
       if (timeline != null) ...[
-        if (timeline.events.isNotEmpty) const OxSectionHeader(title: '活动'),
+        if (timeline.events.isNotEmpty) const OxSectionHeader(title: '活动记录'),
         if (timeline.diaryProtected)
           OxListTile(
             title: '日记已加锁',
@@ -548,7 +566,7 @@ class _AgentTodayPageState extends State<AgentTodayPage>
             ].join(' · '),
             style: t.typography.bodyMuted,
           ),
-        if (upcoming == null &&
+        if (live.isEmpty &&
             timeline.events.isEmpty &&
             timeline.diaryAvailable &&
             timeline.communityAvailable &&
