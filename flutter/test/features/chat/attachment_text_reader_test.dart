@@ -188,6 +188,9 @@ void main() {
   });
 
   testWidgets('图片、音频和无法按文本阅读的附件使用各自的预览', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final runtime = OxChatRuntimeController(seedInitialDemo: false);
     addTearDown(runtime.dispose);
     final png = base64Decode(

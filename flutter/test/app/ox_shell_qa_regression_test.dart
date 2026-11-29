@@ -249,22 +249,36 @@ void main() {
       await tester.tap(find.text('OrionekoX'));
       await tester.pumpAndSettle();
       final drawer = find.byType(OxV4DrawerPanel);
+      final agentGroup = find.descendant(
+        of: drawer,
+        matching: find.bySemanticsLabel('Agent'),
+      );
       final search = find.descendant(
         of: drawer,
         matching: find.byType(TextField),
       );
+      final editable = find.descendant(
+        of: search,
+        matching: find.byType(EditableText),
+      );
+      final searchWidth = tester.getSize(search).width;
       expect(
         tester.getCenter(search).dy,
-        greaterThan(tester.getCenter(find.text('Agent')).dy),
+        greaterThan(tester.getCenter(agentGroup).dy),
       );
       await tester.enterText(search, '评审');
+      final focus = tester.widget<EditableText>(editable).focusNode;
+      expect(focus.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 490);
       await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(editable).focusNode, same(focus));
+      expect(focus.hasFocus, isTrue);
       expect(tester.widget<TextField>(search).controller!.text, '评审');
       expect(tester.testTextInput.isVisible, isTrue);
       expect(tester.getRect(search).bottom, lessThan(230));
+      expect(tester.getSize(search).width, lessThan(searchWidth));
       final renameResult = find.descendant(
         of: drawer,
         matching: find.text('评审记录'),
@@ -272,6 +286,13 @@ void main() {
       expect(renameResult, findsNothing);
       runtime.createSession('评审记录', agentId: providers.currentAgentId);
       await tester.pumpAndSettle();
+      expect(renameResult, findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(editable).focusNode, same(focus));
+      expect(focus.hasFocus, isTrue);
+      expect(tester.widget<TextField>(search).controller!.text, '评审');
+      expect(tester.getSize(search).width, searchWidth);
       expect(renameResult, findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

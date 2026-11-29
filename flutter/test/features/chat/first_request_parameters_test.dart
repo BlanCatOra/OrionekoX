@@ -325,7 +325,11 @@ void main() {
     addTearDown(cold.dispose);
     await tester.pumpWidget(OxApp(persistence: disk, providers: cold));
     await tester.pumpAndSettle();
-    await tester.longPress(find.text('已确认本轮设置。', findRichText: true));
+    final more = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == '更多',
+    );
+    await tester.ensureVisible(more);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     final detail = find.text('查看消息详情');
     await tester.ensureVisible(detail);

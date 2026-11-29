@@ -32,22 +32,28 @@ class _BuildCounterWidgetState extends State<_BuildCounterWidget> {
 }
 
 void main() {
-  test('三套主题 TextStyle 与 ThemeData 均携带 CJK 回退链', () {
-    for (final v in OxThemeVariant.values) {
-      final tokens = OxThemes.of(v);
-      final td = OxThemes.toMaterialTheme(tokens);
-      // 终端主题全用等宽字体，正文回退链也是等宽 CJK；
-      // 其余主题正文用无衬线 CJK 回退。
-      final expectedBodyCjk = v == OxThemeVariant.terminalMono
-          ? 'Noto Sans Mono CJK SC'
-          : 'Noto Sans CJK SC';
-      expect(tokens.typography.body.fontFamilyFallback, contains(expectedBodyCjk));
-      expect(tokens.typography.mono.fontFamilyFallback, contains('Noto Sans Mono CJK SC'));
-      // 终端主题的 ThemeData 字体族为等宽，其余为界面无衬线。
-      final expectedUiFont = v == OxThemeVariant.terminalMono
-          ? monoFontFamily
-          : uiFontFamily;
-      expect(td.textTheme.bodyMedium?.fontFamily, expectedUiFont);
+  test('四套内置主题保留正文与等宽字体的 CJK 回退链', () {
+    for (final variant in OxThemeVariant.values) {
+      final (family, cjk) = switch (variant) {
+        OxThemeVariant.paperInk => (paperFontFamily, 'Noto Serif CJK SC'),
+        OxThemeVariant.terminalMono => (monoFontFamily, 'Noto Sans Mono CJK SC'),
+        OxThemeVariant.obsidianGlass || OxThemeVariant.orreryAstral =>
+          (uiFontFamily, 'Noto Sans CJK SC'),
+      };
+      for (final dark in [false, true]) {
+        final tokens = OxThemes.of(variant, dark: dark);
+        final body = tokens.typography.body;
+        final mono = tokens.typography.mono;
+        final materialBody = OxThemes.toMaterialTheme(tokens).textTheme.bodyMedium;
+        final reason = '${variant.name}，深色 $dark';
+
+        expect(body.fontFamily, family, reason: reason);
+        expect(body.fontFamilyFallback, contains(cjk), reason: reason);
+        expect(mono.fontFamily, monoFontFamily, reason: reason);
+        expect(mono.fontFamilyFallback, contains('Noto Sans Mono CJK SC'), reason: reason);
+        expect(materialBody?.fontFamily, family, reason: reason);
+        expect(materialBody?.fontFamilyFallback, body.fontFamilyFallback, reason: reason);
+      }
     }
   });
 

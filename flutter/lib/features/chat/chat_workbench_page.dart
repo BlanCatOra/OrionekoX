@@ -2625,20 +2625,21 @@ class ChatWorkbenchPageState extends State<ChatWorkbenchPage> {
       streaming: streaming,
       theme: buildOxReplyMarkdownTheme(t),
     );
-    if (streaming || !widget.chatVisible || _runtime.multiSelect) return rendered;
     final revision = _runtime.sessionSelectionRevision;
     final source = message.text;
     return _ReplyTextSelection(
       key: ValueKey((message.id, revision, segmentIndex)),
       source: source,
       child: rendered,
-      onQuote: (excerpt) {
-        if (!mounted || !widget.chatVisible || _runtime.multiSelect ||
-            _runtime.sessionSelectionRevision != revision || message.text != source) {
-          return;
-        }
-        _setPendingQuote(message, selectedText: excerpt);
-      },
+      onQuote: streaming || !widget.chatVisible || _runtime.multiSelect
+          ? null
+          : (excerpt) {
+              if (!mounted || !widget.chatVisible || _runtime.multiSelect ||
+                  _runtime.sessionSelectionRevision != revision || message.text != source) {
+                return;
+              }
+              _setPendingQuote(message, selectedText: excerpt);
+            },
     );
   }
 
@@ -5177,43 +5178,52 @@ class _ReplyTextSelection extends StatefulWidget {
 
   final String source;
   final Widget child;
-  final ValueChanged<String> onQuote;
+  final ValueChanged<String>? onQuote;
 
   @override
   State<_ReplyTextSelection> createState() => _ReplyTextSelectionState();
 }
 
 class _ReplyTextSelectionState extends State<_ReplyTextSelection> {
+  final _contentKey = GlobalKey();
   String? _selection;
 
   @override
   void didUpdateWidget(_ReplyTextSelection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.source != widget.source) _selection = null;
+    if (oldWidget.source != widget.source || widget.onQuote == null) {
+      _selection = null;
+    }
   }
 
   @override
-  Widget build(BuildContext context) => SelectionArea(
-    onSelectionChanged: (content) => _selection = content?.plainText.trim(),
-    contextMenuBuilder: (_, region) => AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: region.contextMenuAnchors,
-      buttonItems: [
-        if (_selection?.isNotEmpty == true)
-          ContextMenuButtonItem(
-            label: '引用回复',
-            onPressed: () {
-              final selected = _selection;
-              if (selected == null || selected.isEmpty) return;
-              region.hideToolbar();
-              region.clearSelection();
-              widget.onQuote(selected);
-            },
-          ),
-        ...region.contextMenuButtonItems,
-      ],
-    ),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    // 启用选区时保留同一回复正文及其卡片状态。
+    final content = KeyedSubtree(key: _contentKey, child: widget.child);
+    if (widget.onQuote == null) return content;
+    return SelectionArea(
+      onSelectionChanged: (content) => _selection = content?.plainText.trim(),
+      contextMenuBuilder: (_, region) => AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: region.contextMenuAnchors,
+        buttonItems: [
+          if (_selection?.isNotEmpty == true)
+            ContextMenuButtonItem(
+              label: '引用回复',
+              onPressed: () {
+                final selected = _selection;
+                final onQuote = widget.onQuote;
+                if (selected == null || selected.isEmpty || onQuote == null) return;
+                region.hideToolbar();
+                region.clearSelection();
+                onQuote(selected);
+              },
+            ),
+          ...region.contextMenuButtonItems,
+        ],
+      ),
+      child: content,
+    );
+  }
 }
 
 class _ChatMessageEntrance extends StatelessWidget {

@@ -425,7 +425,7 @@ void main() {
     expect(find.text('请将图册放到书架。'), findsNothing);
   });
 
-  testWidgets('分段回复的快捷复制、长按复制与记忆草稿使用已经显示的正文', (tester) async {
+  testWidgets('分段回复的快捷复制、菜单复制与记忆草稿使用已经显示的正文', (tester) async {
     const shown = '先登记索引。';
     const later = '再取第二本。';
     const whole = '$shown  $later';
@@ -448,12 +448,16 @@ void main() {
     await tester.tap(find.text('复制回答'));
     await tester.pumpAndSettle();
     expect(clipboard, [shown]);
-    await tester.longPress(first);
+    final more = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == '更多',
+    );
+    await tester.ensureVisible(more);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     await tester.tap(find.text('复制已显示内容'));
     await tester.pumpAndSettle();
     expect(clipboard, [shown, shown]);
-    await tester.longPress(first);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     expect(find.text('用消息校订记忆'), findsNothing);
     await tester.tap(find.text('存为记忆'));

@@ -273,12 +273,17 @@ void main() {
       const second = 'todo>';
       const last = '\n请确认步骤。';
       final card = find.byType(OxPlanBlock);
+      final selectionArea = find.ancestor(
+        of: card,
+        matching: find.byType(SelectionArea),
+      );
       stream.emitText(first);
       await tester.pumpAndSettle();
       expect(card, findsNothing);
       stream.emitText(second);
       await tester.pumpAndSettle();
       expect(card, findsOneWidget);
+      expect(selectionArea, findsNothing);
       expect(find.text('实施计划'), findsOneWidget);
       final element = tester.element(card);
 
@@ -286,6 +291,7 @@ void main() {
       await stream.finish();
       await tester.pumpAndSettle();
       expect(tester.element(card), same(element));
+      expect(selectionArea, findsOneWidget);
       expect(find.text('请确认步骤。', findRichText: true), findsOneWidget);
       expect(find.byType(OxStreamingCaret), findsNothing);
       expect(runtime.messages.last.text, first + second + last);

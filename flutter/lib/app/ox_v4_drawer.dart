@@ -244,16 +244,15 @@ class _OxV4DrawerPanelState extends State<OxV4DrawerPanel> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (compact)
-                    Row(
-                      children: [
-                        Expanded(child: search),
-                        const SizedBox(width: 8),
-                        close,
-                      ],
-                    )
-                  else ...[
-                    search,
+                  // 键盘重排时保留搜索框及其输入焦点。
+                  Row(
+                    key: const ValueKey('drawer-search-row'),
+                    children: [
+                      Expanded(child: search),
+                      if (compact) ...[const SizedBox(width: 8), close],
+                    ],
+                  ),
+                  if (!compact) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [

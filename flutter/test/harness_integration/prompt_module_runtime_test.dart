@@ -8,6 +8,7 @@ import 'package:orionekox/core/services/harness/harness_service.dart';
 import 'package:orionekox/core/services/backup/ox_operit_role_importer.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/memory/ox_memory_record.dart';
+import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 
@@ -141,6 +142,32 @@ void main() {
     }
   }
 
+  String expectApiSystemMatchesPreview(
+    Map<String, dynamic> request,
+    String preview,
+  ) {
+    const diaryTool = OxAgentDiaryTool.readName;
+    final oxMdStart = preview.indexOf('# OX.md');
+    expect(oxMdStart, greaterThanOrEqualTo(0));
+    final diaryEntry = preview.substring(oxMdStart).split('\n').singleWhere(
+      (line) => line.startsWith('- `$diaryTool`'),
+    );
+    final messages = (request['messages'] as List).cast<Map<String, dynamic>>();
+    final systemMessage = messages.singleWhere(
+      (message) => message['role'] == 'system',
+    );
+    final system = systemMessage['content'] as String;
+    final tools = (request['tools'] as List).cast<Map<String, dynamic>>();
+    final toolNames = tools.map(
+      (tool) => (tool['function'] as Map<String, dynamic>)['name'] as String,
+    );
+
+    expect(system, isNot(contains('`$diaryTool`')));
+    expect(toolNames, isNot(contains(diaryTool)));
+    expect(system, preview.replaceFirst('$diaryEntry\n', '', oxMdStart));
+    return system;
+  }
+
   test('API 常驻记忆按会话所属 Agent 发送，并在每一轮核对来源与授权', () async {
     providers.upsertProvider(OxProviderConfig(
       id: 'local', name: '本机模型', endpoint: 'http://127.0.0.1:${server.port}/v1',
@@ -223,7 +250,7 @@ void main() {
     expect(providers.composeModularSystemPrompt(agent), contains('书签用紫罗兰色'));
   });
 
-  test('API 系统消息与 Agent 预览一致，下一轮反映模块开关', () async {
+  test('API 系统消息按会话权限调整 Agent 预览，下一轮反映模块开关', () async {
     providers.upsertProvider(
       OxProviderConfig(
         id: 'local',
@@ -247,10 +274,10 @@ void main() {
 
     await sendAndWait('第一批资料');
     final first = requests['/v1/chat/completions']!.single;
-    final firstSystem = (first['messages'] as List)
-        .where((message) => message['role'] == 'system')
-        .single['content'];
-    expect(firstSystem, providers.composeModularSystemPrompt(agent));
+    final firstSystem = expectApiSystemMatchesPreview(
+      first,
+      providers.composeModularSystemPrompt(agent),
+    );
     expect(firstSystem, contains(moduleText));
     expect(firstSystem, contains(agentModule.content));
     expect(
@@ -270,9 +297,8 @@ void main() {
     );
     await sendAndWait('第二批资料');
     final latest = requests['/v1/chat/completions']!.last;
-    final updatedSystem = (latest['messages'] as List).first['content'];
-    expect(
-      updatedSystem,
+    final updatedSystem = expectApiSystemMatchesPreview(
+      latest,
       providers.composeModularSystemPrompt(providers.resolveAgent(agent.id)),
     );
     expect(updatedSystem, isNot(contains(moduleText)));
@@ -333,10 +359,11 @@ void main() {
     for (final owner in [own, imported]) {
       runtime.createSession('编辑', agentId: owner.id);
       await sendAndWait('抄录。');
-      final body = requests['/v1/chat/completions']!.last['messages'] as List;
-      final wire = body.first['content'] as String;
       final preview = providers.previewSystemPrompt(owner);
-      expect(wire, preview.text);
+      final wire = expectApiSystemMatchesPreview(
+        requests['/v1/chat/completions']!.last,
+        preview.text,
+      );
       expect(wire, contains('卡片 ${owner.name} 与 读者。'));
       expect(
         wire,
@@ -542,16 +569,18 @@ void main() {
         );
         expect(await providers.saveAgentProfile(before, edited), isTrue);
         await sendAndWait(enabled ? '补录藏品' : '整理目录');
+        final saved = providers.resolveAgent(agent.id);
+        final preview = providers.composeModularSystemPrompt(saved);
         final String system;
         if (useHarness) {
           system = requests['/v1/sessions']!.last['system'] as String;
+          expect(system, preview);
         } else {
-          final messages =
-              requests['/v1/chat/completions']!.last['messages'] as List;
-          system = messages.first['content'] as String;
+          system = expectApiSystemMatchesPreview(
+            requests['/v1/chat/completions']!.last,
+            preview,
+          );
         }
-        final saved = providers.resolveAgent(agent.id);
-        expect(system, providers.composeModularSystemPrompt(saved));
         expect(system, contains(agent.systemPrompt));
         expect(system.split(agentModule.content), hasLength(enabled ? 2 : 1));
         expect(saved.promptModules.single.content, agentModule.content);

@@ -686,11 +686,24 @@ void main() {
     final runtime = chat.runtime!;
     runtime.revealMessage('row-1');
     await tester.pumpAndSettle();
-    await tester.longPress(find.textContaining('阅读行 1 ·', findRichText: true));
+    final reply = find.ancestor(
+      of: find.textContaining('阅读行 1 ·', findRichText: true),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is GestureDetector && widget.onLongPress != null,
+      ),
+    ).first;
+    final more = find.descendant(
+      of: reply,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Tooltip && widget.message == '更多',
+      ),
+    );
+    await tester.ensureVisible(more);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     await tester.tap(find.text('存为记忆'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '春季藏书索引');
+    await tester.enterText(memoryEditorBody, '春季藏书索引');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     final record = chat.providers.memoryStore.recordsOf('library')
