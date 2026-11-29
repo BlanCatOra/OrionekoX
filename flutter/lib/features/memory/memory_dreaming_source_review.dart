@@ -144,7 +144,11 @@ class _MemoryDreamingSourceReviewState
         opened,
         ref,
         rows,
-        evidence.sourceFor(ref, owner: owner),
+        evidence.sourceFor(
+          ref,
+          owner: owner,
+          reviewedDigest: version.dreaming?.digest,
+        ),
       );
     } on OxMemoryStorageException {
       return null;
@@ -206,11 +210,20 @@ class _MemoryDreamingSourceReviewState
             return Text('这条来源当前不可用。', style: t.typography.bodyMuted);
           }
           final canOpenChat = canJump(source);
+          final message = chat?.message;
+          final visible = message?.visibleTextAt(
+                DateTime.now().millisecondsSinceEpoch,
+              ) ??
+              '';
+          final canReadMarkdown = message != null &&
+              message.text.isEmpty &&
+              message.deliveryState == 'sent' &&
+              !message.awaitingSegmentCommit;
           final text =
               record?.content ??
-              chat!.message.visibleTextAt(
-                DateTime.now().millisecondsSinceEpoch,
-              );
+              (visible.isEmpty && canReadMarkdown
+                  ? source.checked?.text ?? visible
+                  : visible);
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -372,7 +385,11 @@ class _MemoryDreamingSourceReviewState
           for (final ref in provenance.sources)
             Builder(
               builder: (context) {
-                final checked = evidence.sourceFor(ref, owner: owner);
+                final checked = evidence.sourceFor(
+                  ref,
+                  owner: owner,
+                  reviewedDigest: provenance.digest,
+                );
                 final source = _sourceReading(opened, ref, rows, checked);
                 final canOpen = source.record != null || source.chat != null;
                 return OxListTile(

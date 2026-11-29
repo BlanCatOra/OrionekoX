@@ -7,6 +7,7 @@ import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/memory/ox_memory_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_tool_registry.dart';
+import 'package:orionekox/core/widgets/ox_text_passage.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/chat/chat_runtime_state.dart';
 import 'package:orionekox/features/memory/memory_diff_page.dart';
@@ -14,6 +15,228 @@ import 'package:orionekox/features/memory/memory_source_page.dart';
 import 'package:orionekox/features/memory/memory_workbench_page.dart';
 
 void main() {
+  testWidgets('仅删除 L0 后仍可核对已审核记忆的压缩前原文', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(680, 960));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final root = Directory.systemTemp.createTempSync('ox-dreaming-source-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final disk = OxPersistenceService(filePath: '${root.path}/state.json');
+    ({OxAppProviders app, OxChatRuntimeController runtime}) open() {
+      final app = OxAppProviders(persistence: disk)
+        ..restoreFromDisk()
+        ..ensureBuiltinTools();
+      app.toolRegistry.setPolicy('memory_search', OxToolPolicy.auto);
+      final runtime = OxChatRuntimeController(
+        persistence: disk,
+        appProviders: app,
+        seedInitialDemo: false,
+      );
+      return (app: app, runtime: runtime);
+    }
+
+    Future<void> show(
+      OxAppProviders app,
+      OxChatRuntimeController runtime,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OxThemeHost(
+            controller: app.themeController,
+            child: Builder(
+              builder: (context) => MemoryWorkbenchPage(
+                providers: app,
+                runtime: runtime,
+                onOpenSource: (row) => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => MemorySourcePage(
+                      providers: app,
+                      runtime: runtime,
+                      agentId: row.agentId,
+                      libraryAgentId: row.agentId,
+                      memoryId: row.id,
+                      layer: row.layer.key,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openSource(OxMemoryRecord note) => tap(
+      find.descendant(
+        of: find.byKey(ValueKey((note.layer, note.id))),
+        matching: find.byTooltip('查看来源'),
+      ),
+    );
+
+    void expectOriginal(String text) {
+      expect(find.text('压缩前原文'), findsOneWidget);
+      expect(
+        tester.widget<OxExcerptReader>(find.byType(OxExcerptReader)).text,
+        text,
+      );
+    }
+
+    final (:app, :runtime) = open();
+    var closed = false;
+    addTearDown(() {
+      if (!closed) {
+        runtime.dispose();
+        app.dispose();
+      }
+    });
+    const origin = '周三在馆内核对目录。';
+    const archivedTurn = 'catalog-a';
+    runtime.createSession('馆藏核对', agentId: 'ox');
+    final session = runtime.activeSessionId;
+    runtime.messages.addAll([
+      OxChatMessage(
+        id: archivedTurn,
+        isUser: true,
+        text: '',
+        rawMarkdown: origin,
+      ),
+      for (final turn in ['catalog-b', 'catalog-c'])
+        OxChatMessage(id: turn, isUser: true, text: origin),
+      OxChatMessage(id: 'extra', isUser: true, text: '登记完毕。'),
+    ]);
+    expect(runtime.compactLocalSessionHistory(keepRecent: 3).ok, isTrue);
+    final stored = app.memoryStore.appendL0(
+      agentId: 'ox',
+      turnId: archivedTurn,
+      sourceSession: session,
+      content: origin,
+    );
+    await show(app, runtime);
+    await tap(find.text('整理'));
+    await tap(find.text('开始整理'));
+    await tap(find.text('确认存为 L2'));
+    final note = app.memoryStore
+        .recordsOf('ox')
+        .singleWhere((r) => r.isLongTerm);
+    expect(note.dreaming!.sources.first.id, stored.id);
+    expect(runtime.memorySourceAvailable(note), isTrue);
+    final paused = app.memoryStore.setRecallPaused(stored, paused: true);
+    expect(runtime.memorySourceAvailable(note), isFalse);
+    app.memoryStore.setRecallPaused(paused, paused: false);
+
+    await tap(find.text('记忆库'));
+    await tap(find.byKey(ValueKey((stored.layer, stored.id))));
+    await tap(find.text('删除'));
+    await tap(find.text('仅删除 L0'));
+    expect(
+      app.memoryStore.recordsOf('ox').single.currentVersion,
+      note.currentVersion,
+    );
+    expect(runtime.memorySourceAvailable(note), isTrue);
+    expect(find.textContaining('来源待核对'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    runtime.dispose();
+    app.dispose();
+    closed = true;
+    final (app: coldApp, runtime: coldRuntime) = open();
+    addTearDown(coldApp.dispose);
+    addTearDown(coldRuntime.dispose);
+    final saved = coldApp.memoryStore.recordsOf('ox').single;
+    expect(saved.toJson(), note.toJson());
+    expect(coldRuntime.memorySourceAvailable(saved), isTrue);
+    Future<bool> toolCanRead() async => (await coldApp.toolExecutor.execute(
+      callId: 'read-catalog',
+      toolName: 'memory_search',
+      arguments: {'record_id': saved.id, 'layer': saved.layer.key},
+      context: (agentId: saved.agentId, sessionId: session),
+    )).ok;
+    expect(await toolCanRead(), isTrue);
+
+    await show(coldApp, coldRuntime);
+    await openSource(saved);
+    expect(find.text('可参与自动召回'), findsOneWidget);
+    await tap(find.text('核对 3 个整理来源'));
+    await tap(find.text('与审核时一致 · $archivedTurn'));
+    expectOriginal(origin);
+    await tap(find.bySemanticsLabel('关闭面板').last);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap(find.text('整理'));
+    await tap(find.text('查看 3 个来源'));
+    await tap(find.text('来源 1 · 对话'));
+    expectOriginal(origin);
+    await tap(find.bySemanticsLabel('关闭面板').last);
+    await tap(find.text('记忆库'));
+
+    coldRuntime.deleteMessage('catalog-c');
+    coldRuntime.messages.add(
+      OxChatMessage(id: 'catalog-d', isUser: true, text: origin),
+    );
+    coldRuntime.editMessage('catalog-d', origin);
+    await tester.pumpAndSettle();
+    expect(await toolCanRead(), isFalse);
+    await openSource(saved);
+    await tap(find.text('复核并修订记忆'));
+    await tap(find.widgetWithText(OxListTile, '3 个已核对来源'));
+    await tap(find.text('确认修订为新版本'));
+    final reopened = OxMemoryStore.withStateFile(disk.filePath, disk.loadSync);
+    addTearDown(reopened.dispose);
+    final revised = reopened.recordsOf('ox').single;
+    expect(revised.id, saved.id);
+    expect(revised.history.single, saved.currentVersion);
+    expect(revised.dreaming!.sources.first, note.dreaming!.sources.first);
+    expect(revised.dreaming!.sources.last.turn, 'catalog-d');
+    expect(await toolCanRead(), isTrue);
+
+    final summary = coldRuntime.messages.singleWhere(
+      (row) => row.isLocalSummary,
+    );
+    expect(
+      coldRuntime
+          .restoreLocalCompaction(
+            sessionId: session,
+            agentId: saved.agentId,
+            summaryId: summary.id,
+          )
+          .ok,
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    await tap(find.text('核对 3 个整理来源'));
+    coldRuntime.editMessage(archivedTurn, '周三在馆内核对目录！');
+    await tester.pumpAndSettle();
+    expect(find.text('原文已更改 · $archivedTurn'), findsOneWidget);
+    expect(await toolCanRead(), isFalse);
+    coldRuntime.editMessage(archivedTurn, origin);
+    expect(await toolCanRead(), isTrue);
+
+    coldApp.upsertAgent(const OxAgentSummary(id: 'garden', name: '园艺员'));
+    coldRuntime.updateActiveSessionBinding(agentId: 'garden');
+    expect(coldRuntime.memorySourceAvailable(revised), isFalse);
+    coldRuntime.updateActiveSessionBinding(agentId: saved.agentId);
+    expect(await toolCanRead(), isTrue);
+
+    coldRuntime.createSession('另一批目录', agentId: 'ox');
+    coldRuntime.messages.add(
+      OxChatMessage(id: archivedTurn, isUser: true, text: origin),
+    );
+    coldRuntime.switchSession(session);
+    coldRuntime.deleteMessage(archivedTurn);
+    await tester.pumpAndSettle();
+    expect(find.text('来源当前不可用 · $archivedTurn'), findsOneWidget);
+    expect(coldRuntime.memorySourceAvailable(revised), isFalse);
+    expect(await toolCanRead(), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('从工作台查看三个来源，切换 Agent 后不能提交旧建议，暂停恢复后可确认及撤销', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 800);

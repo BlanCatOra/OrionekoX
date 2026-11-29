@@ -142,24 +142,27 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
       final source = OxDreamingEvidence(
         rows,
         widget.chatSource?.call(owner),
-      ).sourceFor(ref, owner: owner);
+      ).sourceFor(
+        ref,
+        owner: owner,
+        reviewedDigest: confirmed ? item.digest : null,
+      );
       if (saved == null ||
           source == null ||
           oxDreamingDigest(source.text) != item.digest) {
         throw const OxMemoryStorageException('此来源已变化，请重新查看。');
       }
-      if (ref.fromChat) {
-        final read = widget.onReadConversation;
-        if (read != null) {
-          read(ref.chatRecord(owner).copyWith(content: source.text));
-        } else {
-          widget.onOpenChat?.call(owner, source.session, source.turn);
-        }
+      final record = ref.fromChat
+          ? null
+          : rows
+                .where((row) => row.id == ref.id && row.layer == ref.layer)
+                .singleOrNull;
+      if (record != null) {
+        widget.onOpenSource?.call(record);
+      } else if (widget.onReadConversation case final read?) {
+        read(ref.chatRecord(owner).copyWith(content: source.text));
       } else {
-        final record = rows
-            .where((row) => row.id == ref.id && row.layer == ref.layer)
-            .singleOrNull;
-        if (record != null) widget.onOpenSource?.call(record);
+        widget.onOpenChat?.call(owner, source.session, source.turn);
       }
     });
   }
@@ -289,7 +292,11 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
             Builder(
               builder: (context) {
                 final ref = item.sources[i];
-                final source = evidence.sourceFor(ref, owner: owner);
+                final source = evidence.sourceFor(
+                  ref,
+                  owner: owner,
+                  reviewedDigest: confirmed ? item.digest : null,
+                );
                 if (source == null ||
                     oxDreamingDigest(source.text) != item.digest) {
                   return OxListTile(
@@ -297,7 +304,7 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                     subtitle: ref.session,
                   );
                 }
-                if (ref.fromChat) {
+                if (ref.fromChat || records[(ref.id, ref.layer)] == null) {
                   final read = widget.onReadConversation;
                   final openChat = widget.onOpenChat;
                   final title = ref.layer == OxMemoryLayer.l1 ? '会话摘要' : '对话';
@@ -315,12 +322,11 @@ class _MemoryDreamingPanelState extends State<MemoryDreamingPanel>
                           ),
                   );
                 }
-                final r = records[(ref.id, ref.layer)];
                 return OxListTile(
                   title: '来源 ${i + 1} · ${ref.layer.key}',
                   subtitle: '${ref.session} · ${ref.turn}',
-                  showChevron: r != null && widget.onOpenSource != null,
-                  onTap: r == null || widget.onOpenSource == null
+                  showChevron: widget.onOpenSource != null,
+                  onTap: widget.onOpenSource == null
                       ? null
                       : () => _openReviewedSource(
                           owner,

@@ -339,7 +339,8 @@ class OxDreamingEvidence {
     final primary = provenance.sources.firstOrNull;
     return primary?.session == version.sourceSession &&
         primary?.turn == version.sourceTurnId &&
-        verifiedProvenance(provenance, owner: owner) != null;
+        verifiedProvenance(provenance, owner: owner, reviewed: provenance) !=
+            null;
   }
 
   bool _matches((String, String, String) key, String text) =>
@@ -366,13 +367,18 @@ class OxDreamingEvidence {
     return null;
   }
 
-  OxDreamingTurn? sourceFor(OxDreamingSource ref, {required String owner}) {
+  /// 已审核的 L0 记录缺失时，按原消息的地址与校验值回查。
+  OxDreamingTurn? sourceFor(
+    OxDreamingSource ref, {
+    required String owner,
+    String? reviewedDigest,
+  }) {
     final record = _byKey[(owner, ref.id, ref.layer)];
-    final actual = ref.fromChat
-        ? chatSource?.call(ref.chatRecord(owner))
-        : record == null
-        ? null
-        : sourceOf(record);
+    final actual = switch ((ref.fromChat, record)) {
+      (true, _) => chatSource?.call(ref.chatRecord(owner)),
+      (false, final OxMemoryRecord saved) => sourceOf(saved),
+      (false, null) => _reviewedOriginal(ref, owner, reviewedDigest),
+    };
     if (actual == null ||
         actual.session != ref.session ||
         actual.turn != ref.turn ||
@@ -382,6 +388,27 @@ class OxDreamingEvidence {
     return actual;
   }
 
+  OxDreamingTurn? _reviewedOriginal(
+    OxDreamingSource ref,
+    String owner,
+    String? digest,
+  ) {
+    final lookup = chatSource;
+    if (ref.layer != OxMemoryLayer.l0 || digest == null || lookup == null) {
+      return null;
+    }
+    // 带校验值的请求只解析唯一的原会话消息。旧消息的正文可能存于 Markdown 字段。
+    final address = ref.chatRecord(owner);
+    final exact = lookup(address.copyWith(sourceMessageDigest: digest));
+    if (exact == null || (exact.session, exact.turn) != (ref.session, ref.turn)) {
+      return null;
+    }
+    final original = exact.text.isEmpty ? lookup(address) : exact;
+    return original != null && oxDreamingDigest(original.text) == digest
+        ? original
+        : null;
+  }
+
   /// 确认时再次核对显示过的每个来源，保护被编辑、移走或重绑的原文。
   String? verifiedText(OxDreamingSuggestion suggestion, {required String owner}) =>
       _verifiedText(suggestion.sources, suggestion.digest, owner);
@@ -389,17 +416,31 @@ class OxDreamingEvidence {
   String? verifiedProvenance(
     OxDreamingProvenance provenance, {
     required String owner,
-  }) => _verifiedText(provenance.sources, provenance.digest, owner);
+    OxDreamingProvenance? reviewed,
+  }) => _verifiedText(
+    provenance.sources,
+    provenance.digest,
+    owner,
+    reviewed: reviewed,
+  );
 
   String? _verifiedText(
     List<OxDreamingSource> sources,
     String digest,
-    String owner,
-  ) {
+    String owner, {
+    OxDreamingProvenance? reviewed,
+  }) {
+    final reviewedSources = reviewed?.digest == digest
+        ? reviewed!.sources.toSet()
+        : const <OxDreamingSource>{};
     final turns = <(String, String)>{};
     String? text;
     for (final ref in sources) {
-      final actual = sourceFor(ref, owner: owner);
+      final actual = sourceFor(
+        ref,
+        owner: owner,
+        reviewedDigest: reviewedSources.contains(ref) ? digest : null,
+      );
       if (actual == null || (text != null && actual.text != text)) {
         return null;
       }

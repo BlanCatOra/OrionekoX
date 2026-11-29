@@ -226,7 +226,11 @@ extension OxDreamingStore on OxMemoryStore {
     }
 
     for (final ref in previous.sources) {
-      if (evidence.sourceFor(ref, owner: owner) case final turn?) {
+      if (evidence.sourceFor(
+        ref,
+        owner: owner,
+        reviewedDigest: previous.digest,
+      ) case final turn?) {
         add(turn, ref);
       }
     }
@@ -266,7 +270,11 @@ extension OxDreamingStore on OxMemoryStore {
         oxDreamingDigest(entry.key),
         entry.value.values,
       );
-      final text = evidence.verifiedProvenance(provenance, owner: owner);
+      final text = evidence.verifiedProvenance(
+        provenance,
+        owner: owner,
+        reviewed: previous,
+      );
       if (text != null) {
         revisions.add(OxDreamingSourceRevision._(opened, text, provenance));
       }
@@ -313,8 +321,12 @@ extension OxDreamingStore on OxMemoryStore {
       throw const OxMemoryStorageException('正文超过 L3 常驻预算。请缩短正文或在编辑记忆时调整层级。');
     }
     final provenance = revision.provenance;
-    if (evidence.verifiedProvenance(provenance, owner: owner) !=
-        revision.original) {
+    final original = evidence.verifiedProvenance(
+      provenance,
+      owner: owner,
+      reviewed: opened.dreaming,
+    );
+    if (original != revision.original) {
       throw const OxMemoryStorageException('选中的来源已变化。请重新核对。');
     }
     final index = rows.indexWhere(
