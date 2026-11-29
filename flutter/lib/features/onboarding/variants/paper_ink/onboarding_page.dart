@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
-import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/services/harness/harness_types.dart'
     show oxContainerHarnessEndpoint, oxDesktopHarnessEndpoint;
 import 'package:orionekox/core/services/settings/ox_system_assistant.dart';
@@ -98,13 +97,6 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       unawaited(_readNotificationPermission());
     }
   }
-
-  TextStyle _heading(OxThemeTokens t) => widget.providers == null
-      ? t.typography.display
-      : t.typography.display.copyWith(
-          fontFamily: 'Cormorant Garamond',
-          fontFamilyFallback: serifCjkFallback,
-        );
 
   void _back() {
     if (_controller.canGoBack) {
@@ -223,10 +215,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
           Expanded(
             child: Text(
               widget.providers == null ? '首次配置引导' : '首次配置',
-              style: ty.topBarTitle.copyWith(
-                fontFamily: 'Cormorant Garamond',
-                fontFamilyFallback: serifCjkFallback,
-              ),
+              style: ty.topBarTitle,
               maxLines: 2,
             ),
           ),
@@ -304,7 +293,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('从这里开始', style: _heading(t)),
+              Text('从这里开始', style: t.typography.display),
               SizedBox(height: t.spacing.md),
               Text(
                 configured
@@ -357,7 +346,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('开源与法律声明', style: _heading(t)),
+        Text('开源与法律声明', style: t.typography.display),
         SizedBox(height: t.spacing.md),
         const OxLegalNotice(),
         SizedBox(height: t.spacing.md),
@@ -415,7 +404,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('权限申请与等级', style: _heading(t)),
+        Text('权限申请与等级', style: t.typography.display),
         SizedBox(height: t.spacing.md),
         if (OxSystemAssistant.isAndroid) ...[
           _buildPaperCard(
@@ -495,7 +484,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('人物资料与工作区', style: _heading(t)),
+        Text('人物资料与工作区', style: t.typography.display),
         SizedBox(height: t.spacing.md),
         OxCard(
           padding: EdgeInsets.zero,
@@ -560,7 +549,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('开源协议与 AI 编码说明', style: _heading(t)),
+        Text('开源协议与 AI 编码说明', style: t.typography.display),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -605,7 +594,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('数据留存与执行边界', style: _heading(t)),
+        Text('数据留存与执行边界', style: t.typography.display),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -649,7 +638,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('选择模型接入方式', style: _heading(t)),
+        Text('选择模型接入方式', style: t.typography.display),
         if (widget.providers == null) ...[
           SizedBox(height: sp.xs),
           Text('后续可在设置中随时切换或补充。', style: t.typography.bodyMuted),
@@ -697,12 +686,12 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         switch (draft.connectionMode) {
-          ConnectionMode.apiKeyDirect => Text('配置模型', style: _heading(t)),
+          ConnectionMode.apiKeyDirect => Text('配置模型', style: t.typography.display),
           ConnectionMode.localContainer => Text(
             _desktopLocal ? '本机 Linux' : '本机 Ubuntu',
-            style: _heading(t),
+            style: t.typography.display,
           ),
-          ConnectionMode.lanService => Text('局域网服务', style: _heading(t)),
+          ConnectionMode.lanService => Text('局域网服务', style: t.typography.display),
         },
         SizedBox(height: sp.md),
         if (draft.connectionMode == ConnectionMode.lanService) ...[
@@ -832,7 +821,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('填写连接凭据', style: _heading(t)),
+        Text('填写连接凭据', style: t.typography.display),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -920,7 +909,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('创建第一个 Agent', style: _heading(t)),
+        Text('创建第一个 Agent', style: t.typography.display),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,
@@ -957,7 +946,7 @@ class _PaperInkOnboardingPageState extends State<PaperInkOnboardingPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('已就绪', style: _heading(t)),
+        Text('已就绪', style: t.typography.display),
         SizedBox(height: sp.md),
         _buildPaperCard(
           t,

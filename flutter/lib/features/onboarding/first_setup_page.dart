@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/design_tokens/ox_themes.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/core/services/ox_first_setup_progress.dart';
@@ -148,10 +147,7 @@ class _FirstSetupPageState extends State<FirstSetupPage> {
                       Expanded(
                         child: Text(
                           'OrionekoX',
-                          style: t.typography.display.copyWith(
-                            fontFamily: 'Cormorant Garamond',
-                            fontFamilyFallback: serifCjkFallback,
-                          ),
+                          style: t.typography.display,
                         ),
                       ),
                     ],

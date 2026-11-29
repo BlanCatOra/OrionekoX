@@ -109,15 +109,23 @@ class OxThemeController extends ValueNotifier<OxThemeVariant> {
     final effectiveScale = (fontScale - 1.0).abs() > 0.005
         ? fontScale
         : cfg.fontScale;
+    final config = cfg.copyWith(fontScale: effectiveScale);
     final projected = OxSkinProjection.project(
-      cfg.copyWith(fontScale: effectiveScale),
+      config,
       baseVariant: value,
       document: _committedDocument,
       highContrast: highContrast,
     );
     if (value == OxThemeVariant.paperInk && dark && projected.brightness == Brightness.light) {
-      return OxThemes.paperInkDark
-          .withAccessibility(fontScale: effectiveScale, highContrast: highContrast);
+      final base = OxThemes.paperInkDark;
+      return base.copyWith(
+        typography: OxSkinProjection.projectTypography(
+          base.typography,
+          config,
+          baseVariant: value,
+          colors: base.colors,
+        ),
+      ).withAccessibility(fontScale: 1.0, highContrast: highContrast);
     }
     return projected;
   }

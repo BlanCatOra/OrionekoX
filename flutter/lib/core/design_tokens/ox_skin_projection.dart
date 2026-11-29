@@ -774,32 +774,12 @@ abstract final class OxSkinProjection {
       railDivider: resolvedRailDivider,
     );
 
-    // 字体与排版投影
-    final (resolvedUiFamily, resolvedUiFallback) = _resolveUiFontStack(
-      effectiveCfg.uiFontFamily,
-      baseVariant,
-    );
-    final (resolvedMonoFamily, resolvedMonoFallback) = _resolveMonoFontStack(
-      effectiveCfg.monoFontFamily,
-    );
-    final resolvedWeight = _resolveFontWeight(effectiveCfg.fontWeightValue);
-    final combinedFontScale = (effectiveCfg.fontScale * externalFontScale)
-        .clamp(0.75, 1.65);
-
-    final projectedTypography = base.typography.withAppearance(
-      uiFamily: resolvedUiFamily,
-      uiFallback: resolvedUiFallback,
-      monoFamily: resolvedMonoFamily,
-      monoFallback: resolvedMonoFallback,
-      fontScale: combinedFontScale,
-      bodyLineHeight: effectiveCfg.lineHeight,
-      bodyFontWeight: resolvedWeight,
-      inkPrimary: resolvedInkPrimary,
-      inkSecondary: resolvedInkSecondary,
-      inkMuted: resolvedInkMuted,
-      monoColor: baseVariant == OxThemeVariant.terminalMono
-          ? resolvedAccent
-          : resolvedInkPrimary,
+    final projectedTypography = projectTypography(
+      base.typography,
+      effectiveCfg,
+      baseVariant: baseVariant,
+      colors: projectedColors,
+      externalFontScale: externalFontScale,
     );
 
     // 间距、圆角、组件描边、材质参数与动效投影
@@ -876,6 +856,35 @@ abstract final class OxSkinProjection {
     return projected.withAccessibility(fontScale: 1.0, highContrast: true);
   }
 
+  static OxTypographyTokens projectTypography(
+    OxTypographyTokens base,
+    OxAppearanceConfig config, {
+    required OxThemeVariant baseVariant,
+    required OxColorTokens colors,
+    double externalFontScale = 1.0,
+  }) {
+    final (uiFamily, uiFallback) = _resolveUiFontStack(
+      config.uiFontFamily,
+      baseVariant,
+    );
+    final (monoFamily, monoFallback) = _resolveMonoFontStack(config.monoFontFamily);
+    return base.withAppearance(
+      uiFamily: uiFamily,
+      uiFallback: uiFallback,
+      monoFamily: monoFamily,
+      monoFallback: monoFallback,
+      fontScale: (config.fontScale * externalFontScale).clamp(0.75, 1.65),
+      bodyLineHeight: config.lineHeight,
+      bodyFontWeight: _resolveFontWeight(config.fontWeightValue),
+      inkPrimary: colors.inkPrimary,
+      inkSecondary: colors.inkSecondary,
+      inkMuted: colors.inkMuted,
+      monoColor: baseVariant == OxThemeVariant.terminalMono
+          ? colors.accent
+          : colors.inkPrimary,
+    );
+  }
+
   static (String, List<String>) _resolveUiFontStack(
     String rawFamily,
     OxThemeVariant baseVariant,
@@ -887,11 +896,11 @@ abstract final class OxSkinProjection {
       }
       return (uiFontFamily, cjkFontFallback);
     }
-    if (trimmed == 'Noto Serif SC' || trimmed == 'serif') {
-      return ('Noto Serif SC', serifCjkFallback);
+    if (trimmed == paperFontFamily || trimmed == 'serif') {
+      return (paperFontFamily, serifCjkFallback);
     }
     if (trimmed == 'Cormorant Garamond') {
-      return (displayFontFamily, serifCjkFallback);
+      return (trimmed, serifCjkFallback);
     }
     if (trimmed == 'Noto Sans SC') {
       return ('Noto Sans SC', cjkFontFallback);
@@ -931,8 +940,8 @@ abstract final class OxSkinProjection {
       case 'System':
         return 'System';
       case 'serif':
-      case 'Noto Serif SC':
-        return 'Noto Serif SC';
+      case paperFontFamily:
+        return paperFontFamily;
       case 'Noto Sans SC':
         return 'Noto Sans SC';
       case 'mono':

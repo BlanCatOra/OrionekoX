@@ -63,6 +63,35 @@ Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  test('纸墨明暗默认用衬线，已选字体随系统亮度切换', () {
+    const variant = OxThemeVariant.paperInk;
+    final controller = OxThemeController(variant);
+    addTearDown(controller.dispose);
+    final config = OxAppearanceConfig.forVariant(variant);
+    expect(config.uiFontFamily, paperFontFamily);
+    for (final brightness in Brightness.values) {
+      final typography =
+          controller.resolveTokens(platformBrightness: brightness).typography;
+      expect(typography.topBarTitle.fontFamily, paperFontFamily);
+      expect(typography.body.fontFamily, paperFontFamily);
+      expect(typography.bodyReading?.fontFamily, paperFontFamily);
+      expect(typography.label.fontFamily, paperFontFamily);
+      expect(typography.mono.fontFamily, monoFontFamily);
+    }
+
+    controller.applyCommittedSkin(
+      variant: variant,
+      config: config.copyWith(uiFontFamily: 'System', fontWeightValue: 500),
+    );
+    for (final brightness in Brightness.values) {
+      final tokens = controller.resolveTokens(platformBrightness: brightness);
+      expect(tokens.brightness, brightness);
+      expect(tokens.typography.body.fontFamily, uiFontFamily);
+      expect(tokens.typography.body.fontWeight, FontWeight.w500);
+      expect(tokens.typography.body.color, tokens.colors.inkPrimary);
+    }
+  });
+
   test('app startup restores committed skin tokens from disk', () {
     final dir = Directory.systemTemp.createTempSync('ox_skin_startup_');
     addTearDown(() => dir.deleteSync(recursive: true));

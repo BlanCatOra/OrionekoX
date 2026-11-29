@@ -15,8 +15,11 @@ enum OxThemeVariant {
 /// 界面字体族。与 pubspec.yaml 中声明的 family 一致。
 const String uiFontFamily = 'IBM Plex Sans';
 
-/// 标题字体族（默认与界面无衬线字体统一，避免宋体/黑体混排割裂；用户可在外观中手动切换衬线）。
-const String displayFontFamily = 'IBM Plex Sans';
+/// 无衬线主题的标题字体。
+const String displayFontFamily = uiFontFamily;
+
+/// 纸墨主题的中英衬线字体，随应用分发。
+const String paperFontFamily = 'Noto Serif SC';
 
 /// 等宽字体族，终端、代码块与时间戳使用。
 const String monoFontFamily = 'IBM Plex Mono';
@@ -33,8 +36,7 @@ const List<String> cjkFontFallback = <String>[
 
 /// 中日韩衬线字形回退链。
 const List<String> serifCjkFallback = <String>[
-  'Cormorant Garamond',
-  'Noto Serif SC',
+  paperFontFamily,
   'Noto Serif CJK SC',
   'Songti SC',
   'STSong',
@@ -115,8 +117,8 @@ abstract final class OxThemes {
     ],
     typography: OxTypographyTokens(
       display: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 34,
         height: 1.15,
         fontWeight: FontWeight.w500,
@@ -124,8 +126,8 @@ abstract final class OxThemes {
         color: OxPalette.paperInkPrimary,
       ),
       pageTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 22,
         height: 1.32,
         fontWeight: FontWeight.w700,
@@ -133,16 +135,16 @@ abstract final class OxThemes {
         color: OxPalette.paperInkPrimary,
       ),
       sectionTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 16,
         height: 1.35,
         fontWeight: FontWeight.w600,
         color: OxPalette.paperInkPrimary,
       ),
       topBarTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 18.0,
         height: 1.18,
         fontWeight: FontWeight.w700,
@@ -150,8 +152,8 @@ abstract final class OxThemes {
         color: OxPalette.paperInkPrimary,
       ),
       topBarSubtitle: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 11.5,
         height: 1.25,
         fontWeight: FontWeight.w500,
@@ -159,32 +161,32 @@ abstract final class OxThemes {
         color: OxPalette.paperInkMuted,
       ),
       cardTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 15.5,
         height: 1.35,
         fontWeight: FontWeight.w600,
         color: OxPalette.paperInkPrimary,
       ),
       body: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 15,
         height: 1.6,
         fontWeight: FontWeight.w400,
         color: OxPalette.paperInkPrimary,
       ),
       bodyMuted: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 13.5,
         height: 1.52,
         fontWeight: FontWeight.w400,
         color: OxPalette.paperInkSecondary,
       ),
       label: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 12.5,
         height: 1.3,
         fontWeight: FontWeight.w500,
@@ -200,8 +202,8 @@ abstract final class OxThemes {
         color: OxPalette.paperInkPrimary,
       ),
       bodyReading: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 16,
         height: 1.75,
         fontWeight: FontWeight.w400,
@@ -283,8 +285,8 @@ abstract final class OxThemes {
     ],
     typography: OxTypographyTokens(
       display: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 34,
         height: 1.15,
         fontWeight: FontWeight.w500,
@@ -292,8 +294,8 @@ abstract final class OxThemes {
         color: Color(0xFFF2ECE2),
       ),
       pageTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 22,
         height: 1.32,
         fontWeight: FontWeight.w700,
@@ -301,16 +303,16 @@ abstract final class OxThemes {
         color: Color(0xFFF2ECE2),
       ),
       sectionTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 16,
         height: 1.35,
         fontWeight: FontWeight.w600,
         color: Color(0xFFF2ECE2),
       ),
       topBarTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 18.0,
         height: 1.18,
         fontWeight: FontWeight.w700,
@@ -318,8 +320,8 @@ abstract final class OxThemes {
         color: Color(0xFFF2ECE2),
       ),
       topBarSubtitle: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 11.5,
         height: 1.25,
         fontWeight: FontWeight.w500,
@@ -327,32 +329,32 @@ abstract final class OxThemes {
         color: Color(0xFF8C8479),
       ),
       cardTitle: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 15.5,
         height: 1.35,
         fontWeight: FontWeight.w600,
         color: Color(0xFFF2ECE2),
       ),
       body: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 15,
         height: 1.6,
         fontWeight: FontWeight.w400,
         color: Color(0xFFF2ECE2),
       ),
       bodyMuted: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 13.5,
         height: 1.52,
         fontWeight: FontWeight.w400,
         color: Color(0xFFBDB5A9),
       ),
       label: TextStyle(
-        fontFamily: uiFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 12.5,
         height: 1.3,
         fontWeight: FontWeight.w500,
@@ -368,8 +370,8 @@ abstract final class OxThemes {
         color: Color(0xFFF2ECE2),
       ),
       bodyReading: TextStyle(
-        fontFamily: displayFontFamily,
-        fontFamilyFallback: cjkFontFallback,
+        fontFamily: paperFontFamily,
+        fontFamilyFallback: serifCjkFallback,
         fontSize: 16,
         height: 1.75,
         fontWeight: FontWeight.w400,

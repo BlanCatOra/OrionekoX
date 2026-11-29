@@ -154,9 +154,11 @@ class OxAppearanceConfig {
       bubbleInHex: base.colors.readingSurface.toARGB32(),
       borderHex: base.colors.border.toARGB32(),
       borderWidth: base.glass.borderWidth,
-      uiFontFamily: variant == OxThemeVariant.terminalMono
-          ? 'monospace'
-          : 'System',
+      uiFontFamily: switch (variant) {
+        OxThemeVariant.paperInk => paperFontFamily,
+        OxThemeVariant.terminalMono => 'monospace',
+        _ => 'System',
+      },
       monoFontFamily: 'IBM Plex Mono',
       fontScale: fontScale.clamp(0.85, 1.35),
       lineHeight: base.typography.body.height ?? 1.6,

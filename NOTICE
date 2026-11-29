@@ -37,6 +37,7 @@ License texts ship with the corresponding application assets.
 
 | Component | License | Used for |
 |---|---|---|
+| [Noto Serif SC](https://github.com/notofonts/noto-cjk/blob/985fa52c81c1d6692ccdd82bc3656e8fb932fd89/google-fonts/NotoSerifSC%5Bwght%5D.ttf), copyright 2017–2024 Adobe | SIL Open Font License 1.1 | Paper Ink typography |
 | PRoot | GPL-2.0-or-later | userspace chroot for the built-in terminal |
 | talloc | LGPL-3.0-or-later | PRoot's allocator |
 | libandroid-shmem | BSD-3-Clause | System V shared memory on Android |

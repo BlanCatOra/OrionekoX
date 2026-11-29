@@ -2122,12 +2122,6 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                       'OrionekoX',
                       maxLines: 1,
                       style: t.typography.topBarTitle.copyWith(
-                        fontFamily: t.id == 'paper_ink'
-                            ? 'Cormorant Garamond'
-                            : uiFontFamily,
-                        fontFamilyFallback: t.id == 'paper_ink'
-                            ? serifCjkFallback
-                            : cjkFontFallback,
                         fontSize: t.typography.sp(18.0, max: 21.5),
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.35,
