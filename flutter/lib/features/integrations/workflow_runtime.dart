@@ -15,10 +15,12 @@ part 'workflow_automation.dart';
 part 'workflow_publication.dart';
 
 class OxWorkflowTodayOverview {
-  const OxWorkflowTodayOverview({this.current, this.next});
+  const OxWorkflowTodayOverview({this.active = const [], this.next});
 
-  final OxWorkflowTodayRun? current;
+  final List<OxWorkflowTodayRun> active;
   final OxWorkflowTodaySchedule? next;
+
+  OxWorkflowTodayRun? get current => active.firstOrNull;
 }
 
 class OxWorkflowTodayRun {
@@ -26,10 +28,15 @@ class OxWorkflowTodayRun {
     required this.id,
     required this.name,
     required this.status,
+    required this.sessionId,
+    this.startedAt,
   });
 
-  final String id, name;
+  final String id, name, sessionId;
   final OxWorkflowStatus status;
+
+  /// 已开始的运行取开始时间，排队中的运行取登记时间。
+  final DateTime? startedAt;
 }
 
 class OxWorkflowTodaySchedule {
@@ -82,10 +89,24 @@ class OxWorkflowRuntime extends ChangeNotifier {
         if (session.agentId == agentId) session.id,
     };
     if (sessions.isEmpty) return const OxWorkflowTodayOverview();
-    final current = store.currentRunForAgent(
+    final runs = store.activeRunsForAgent(
       agentId,
       sessions: sessions,
       now: now,
+    );
+    final active = List<OxWorkflowTodayRun>.unmodifiable(
+      runs.map((run) {
+        final started = run.startedMs ?? run.createdMs;
+        return OxWorkflowTodayRun(
+          id: run.id,
+          name: run.name,
+          status: run.status,
+          sessionId: run.session!,
+          startedAt: started == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(started),
+        );
+      }),
     );
     final next = store.nextScheduledRuleForAgent(
       agentId,
@@ -93,13 +114,7 @@ class OxWorkflowRuntime extends ChangeNotifier {
       now: now,
     );
     return OxWorkflowTodayOverview(
-      current: current == null
-          ? null
-          : OxWorkflowTodayRun(
-              id: current.id,
-              name: current.name,
-              status: current.status,
-            ),
+      active: active,
       next: next == null
           ? null
           : OxWorkflowTodaySchedule(

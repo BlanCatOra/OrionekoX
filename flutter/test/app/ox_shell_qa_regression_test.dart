@@ -42,6 +42,7 @@ void main() {
       await tester.pumpAndSettle();
       final chat = tester.widget<ChatWorkbenchPage>(find.byType(ChatWorkbenchPage)).runtime!;
       final agent = chat.activeSession.agentId;
+      final origin = chat.activeSessionId;
       providers.workspaceStore.upsert(const OxWorkspaceFile(
         path: '状态样页.md',
         content: '状态样页只有一段正文。',
@@ -57,6 +58,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('OrionekoX'), findsOneWidget);
       expect(status, findsOneWidget);
+      chat.createSession('另一段同 Agent 对话', agentId: agent);
+      await tester.pumpAndSettle();
+      expect(status, findsOneWidget);
+      providers.upsertAgent(const OxAgentSummary(id: 'neighbor', name: '邻居'));
+      chat.createSession('其他 Agent 对话', agentId: 'neighbor');
+      await tester.pumpAndSettle();
+      expect(status, findsNothing);
+      chat.switchSession(origin);
+      await tester.pumpAndSettle();
       await tester.tap(status);
       await tester.pumpAndSettle();
       expect(router.activeSubEntry?.subRoute, OxSubRouteId.agentToday);

@@ -1622,6 +1622,7 @@ class OxAppProviders extends ChangeNotifier {
     registry: toolRegistry,
     mcpTools: mcpChatTools,
     operitHandler: operitChatTools?.execute,
+    agentPresence: agentPresence,
     agentDenyReason: (name, context) {
       final id = context?.agentId ?? currentAgentId;
       final agent = _agents.where((a) => a.id == id).firstOrNull;

@@ -31,7 +31,7 @@ import 'package:orionekox/features/about/feedback_logs_page.dart';
 import 'package:orionekox/features/about/shortcuts_page.dart';
 import 'package:orionekox/features/about/update_check_page.dart';
 import 'package:orionekox/features/agent/agent_detail_page.dart';
-import 'package:orionekox/features/agent/agent_reading_status.dart';
+import 'package:orionekox/features/agent/agent_activity_status.dart';
 import 'package:orionekox/features/agent/agent_stats_page.dart';
 import 'package:orionekox/features/agent/agent_template_page.dart';
 import 'package:orionekox/features/agent/agent_today_page.dart';
@@ -2467,16 +2467,35 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                 ),
               if (_activeDestination == OxV4NavDestination.chat)
                 ListenableBuilder(
-                  listenable: widget.providers.agentPresence,
+                  listenable: Listenable.merge([
+                    widget.providers.agentPresence,
+                    _workflows,
+                  ]),
                   builder: (context, _) {
                     final agentId = _chatRuntime.activeSession.agentId;
-                    final reading = widget.providers.agentPresence.readingFor(
-                      agentId,
-                    );
-                    if (reading == null ||
-                        widget.providers.activeAgentById(agentId) == null) {
+                    if (widget.providers.activeAgentById(agentId) == null) {
                       return const SizedBox.shrink();
                     }
+                    final presence = widget.providers.agentPresence;
+                    final activity = presence.activitiesFor(agentId).firstOrNull;
+                    final request = presence.requestsFor(agentId).firstOrNull;
+                    final workflows = activity == null && request == null
+                        ? _workflows?.todayOverview(agentId, now: DateTime.now())
+                        : null;
+                    final status = switch ((activity, request, workflows?.current, workflows?.next)) {
+                      (final value?, _, _, _) => (value.label, oxAgentActivityIcon(value.kind)),
+                      (_, final value?, _, _) => (value.kind.label, oxAgentRequestIcon(value.kind)),
+                      (_, _, final run?, _) => ('${run.name} · ${run.status.label}', Icons.play_circle_outline),
+                      (_, _, _, final next?) => (
+                        '${MaterialLocalizations.of(context).formatTimeOfDay(
+                          TimeOfDay.fromDateTime(next.scheduledAt.toLocal()),
+                          alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+                        )} ${next.name}',
+                        Icons.schedule_rounded,
+                      ),
+                      _ => null,
+                    };
+                    if (status == null) return const SizedBox.shrink();
                     return ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: math.min(
@@ -2485,9 +2504,10 @@ class OxShellState extends State<OxShell> with TickerProviderStateMixin {
                         ),
                       ),
                       child: OxFadeSlideIn(
-                        key: ValueKey(reading.id),
-                        child: AgentReadingStatus(
-                          item: reading,
+                        key: ValueKey((agentId, status)),
+                        child: AgentActivityStatus(
+                          title: status.$1,
+                          icon: status.$2,
                           onTap: () => widget.router.pushSubRoute(
                             OxSubRouteId.agentToday,
                             targetId: agentId,

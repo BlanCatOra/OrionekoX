@@ -1,21 +1,34 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
-import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 
-class AgentReadingStatus extends StatelessWidget {
-  const AgentReadingStatus({
+IconData oxAgentActivityIcon(OxAgentActivityKind kind) => switch (kind) {
+  OxAgentActivityKind.reading => Icons.menu_book_outlined,
+  OxAgentActivityKind.publishing => Icons.insert_drive_file_outlined,
+  OxAgentActivityKind.diary => Icons.edit_note_rounded,
+  OxAgentActivityKind.memory => Icons.auto_awesome_outlined,
+};
+
+IconData oxAgentRequestIcon(OxAgentRequestKind kind) => switch (kind) {
+  OxAgentRequestKind.answer => Icons.chat_bubble_outline_rounded,
+  OxAgentRequestKind.approval => Icons.check_circle_outline_rounded,
+};
+
+class AgentActivityStatus extends StatelessWidget {
+  const AgentActivityStatus({
     super.key,
-    required this.item,
+    required this.title,
+    required this.icon,
     required this.onTap,
   });
 
-  final OxAgentReadingItem item;
+  final String title;
+  final IconData icon;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OxThemeScope.of(context);
-    final title = '正在读《${item.title}》';
     final style = tokens.typography.label.copyWith(
       color: tokens.colors.contentPrimary,
     );
@@ -38,11 +51,7 @@ class AgentReadingStatus extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.menu_book_outlined,
-                    size: 16,
-                    color: tokens.colors.brandPrimary,
-                  ),
+                  Icon(icon, size: 16, color: tokens.colors.brandPrimary),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(

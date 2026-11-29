@@ -43,6 +43,7 @@ import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
 import 'package:orionekox/core/services/tools/ox_agent_accounts_tool.dart';
 import 'package:orionekox/core/services/tools/ox_agent_diary_tool.dart';
 import 'package:orionekox/core/services/diary/ox_agent_diary_store.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/agents/ox_agent_reading_store.dart';
 import 'package:orionekox/core/services/tools/ox_agent_reading_tool.dart';
 import 'package:orionekox/core/services/tools/ox_schedule_reminder_tool.dart';
@@ -6427,7 +6428,12 @@ class OxChatRuntimeController extends ChangeNotifier {
                   clarification?.check();
                   if (conversation.readingPages.lastOrNull?.page.item
                       case final reading?) {
-                    providers?.agentPresence.beginReading(operation, reading);
+                    providers?.agentPresence.beginReading(operation, reading, task: (
+                      agent: reading.agentId,
+                      session: sessionId,
+                      message: reply.id,
+                      turn: reply.turnId,
+                    ));
                   }
                 },
           onRequestSent: depth != 0
@@ -7004,6 +7010,67 @@ class OxChatRuntimeController extends ChangeNotifier {
 
   void _notifySafely() {
     if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    _appProviders?.agentPresence.updateRequests(this, _agentRequests());
+    super.notifyListeners();
+  }
+
+  List<OxAgentRequest> _agentRequests() {
+    if (_pendingUserQuestion == null && _pendingApprovals.isEmpty &&
+        _harnessApproval == null) {
+      return const [];
+    }
+    final requests = <OxAgentRequest>[];
+    void add(
+      OxAgentRequestKind kind,
+      OxChatSessionMeta? session,
+      OxChatMessage reply, {
+      required String agentId,
+    }) {
+      if (session == null || session.agentId != agentId || reply.turnId.isEmpty) return;
+      final task = (
+        agent: agentId,
+        session: session.id,
+        message: reply.id,
+        turn: reply.turnId,
+      );
+      if (_appProviders?.activeAgentById(agentId) == null ||
+          _sessionMessages[session.id]?.reversed.any((value) => identical(value, reply)) != true) {
+        return;
+      }
+      requests.add((kind: kind, task: task, sessionTitle: session.title));
+    }
+
+    if (_pendingUserQuestion case final pending?) {
+      add(
+        OxAgentRequestKind.answer,
+        sessions.where((row) => row.id == pending.sessionId).firstOrNull,
+        pending._reply,
+        agentId: pending.agentId,
+      );
+    }
+    for (final pending in _pendingApprovals.values) {
+      if (pending.reply.approvalStatus != OxApprovalStatus.pending) continue;
+      add(
+        OxAgentRequestKind.approval,
+        sessions.where((row) => row.id == pending.sessionId).firstOrNull,
+        pending.reply,
+        agentId: pending.toolContext.agentId,
+      );
+    }
+    final remote = _harnessApproval;
+    final reply = _harnessReply;
+    if (remote != null && reply != null && remote.messageId == reply.id &&
+        reply.approvalStatus == OxApprovalStatus.pending) {
+      final session = sessions.where((row) => row.id == _harnessSessionId).firstOrNull;
+      if (session != null) {
+        add(OxAgentRequestKind.approval, session, reply, agentId: session.agentId);
+      }
+    }
+    return requests;
   }
 
   /// 把一条工具调用增量归入回复的工具链。
@@ -8367,6 +8434,7 @@ class OxChatRuntimeController extends ChangeNotifier {
     _activeHarnessCall = null;
     _harnessApproval = null;
     _pendingApprovals.clear();
+    _appProviders?.agentPresence.updateRequests(this, const []);
     final cancelled = _activeOperationToken;
     if (cancelled != null) _cancelledOperations.add(cancelled);
     _activeOperationToken = null;

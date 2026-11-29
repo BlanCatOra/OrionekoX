@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/assessments/ox_assessment_catalog.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
 import 'package:orionekox/core/services/tools/ox_ask_user_question.dart';
@@ -231,6 +232,10 @@ void main() {
     final request = await _pending(runtime);
     fixture.closeChat();
     await sent.timeout(const Duration(seconds: 4));
+    expect(
+      fixture.providers.agentPresence.requestsFor(request.agentId),
+      isEmpty,
+    );
     expect(fixture.requests, hasLength(1));
     expect(
       runtime.answerUserQuestion(
@@ -366,6 +371,12 @@ void main() {
     expect(first.callId, 'call-first');
     expect(first.sessionId, origin);
     expect(first.agentId, 'question-agent');
+    final presence = fixture.providers.agentPresence;
+    final request = presence.requestsFor(first.agentId).single;
+    expect(request.kind, OxAgentRequestKind.answer);
+    expect(request.task.session, origin);
+    expect(request.task.message, first.replyId);
+    expect(runtime.notificationMessage(request.task)?.id, first.replyId);
     expect(fixture.requests, hasLength(1));
     final tools = fixture.requests.single['tools'] as List;
     final tool = tools.singleWhere(
@@ -405,7 +416,12 @@ void main() {
       }, selectionRevision: firstRevision),
       isFalse,
     );
+    runtime.createSession('同一个 Agent 的另一段对话', agentId: first.agentId);
+    expect(runtime.pendingUserQuestion, isNull);
+    expect(presence.requestsFor(first.agentId), [request]);
     runtime.createSession('另一对话', agentId: 'ox');
+    expect(presence.requestsFor('ox'), isEmpty);
+    expect(presence.requestsFor(first.agentId), [request]);
     expect(runtime.pendingUserQuestion, isNull);
     expect(
       runtime.answerUserQuestion(
@@ -449,6 +465,7 @@ void main() {
     );
     expect(await turn.timeout(const Duration(seconds: 4)), isTrue);
     expect(runtime.pendingUserQuestion, isNull);
+    expect(presence.requestsFor(first.agentId), isEmpty);
     expect(fixture.requests, hasLength(2));
     final messages = (fixture.requests.last['messages'] as List).cast<Map>();
     final results = messages.where((row) => row['role'] == 'tool').toList();

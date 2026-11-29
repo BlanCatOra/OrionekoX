@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:orionekox/core/services/tools/ox_mcp_chat_tools.dart';
 import '../attachments/ox_workspace_store.dart';
+import '../agents/ox_agent_presence.dart';
 import '../agents/ox_agent_reading_store.dart';
 import '../device_usage/ox_device_usage_sharing.dart';
 import '../diary/ox_agent_diary_store.dart';
@@ -197,11 +198,13 @@ class OxToolExecutor {
     OxMcpChatTools? mcpTools,
     OxOperitToolHandler? operitHandler,
     this.agentDenyReason,
+    this.agentPresence,
   })  : _registry = registry,
         _mcp = mcpTools,
         _operit = operitHandler;
 
   final OxToolRegistry _registry;
+  final OxAgentPresence? agentPresence;
   final String? Function(String toolName, OxToolContext? context)? agentDenyReason;
   final OxMcpChatTools? _mcp;
   final OxOperitToolHandler? _operit;
@@ -379,7 +382,32 @@ class OxToolExecutor {
         : _handlers[toolName];
     if ((handler != null || interactive != null) && spec.source != OxToolSource.mcp) {
       lifecycle?.started();
+      final activityKind = spec.source == OxToolSource.builtin &&
+              context != null && agentPresence != null
+          ? switch (toolName) {
+              OxWorkspacePublish.name => OxAgentActivityKind.publishing,
+              OxAgentDiaryTool.name => OxAgentActivityKind.diary,
+              'memory_add' => OxAgentActivityKind.memory,
+              _ => null,
+            }
+          : null;
+      final activity = activityKind == null ? null : Object();
       try {
+        if (activity != null && activityKind != null && context != null) {
+          checkCurrent();
+          final invocation = chatInvocation;
+          agentPresence!.beginActivity(
+            activity,
+            activityKind,
+            agentId: context.agentId,
+            task: invocation == null ? null : (
+              agent: context.agentId,
+              session: context.sessionId,
+              turn: invocation.turnId,
+              message: invocation.messageId,
+            ),
+          );
+        }
         OxUserQuestionOutcome? userQuestionOutcome;
         Future<OxUserQuestionnaireResponse> ask(OxUserQuestionnaire questions) async {
           checkCurrent();
@@ -466,6 +494,8 @@ class OxToolExecutor {
           image: image,
           traceOutput: image?.traceSummary,
         );
+      } finally {
+        if (activity != null) agentPresence!.end(activity);
       }
     }
 

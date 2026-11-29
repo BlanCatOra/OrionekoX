@@ -148,7 +148,14 @@ extension OxWorkflowScheduling on OxWorkflowStore {
     String agent, {
     required Set<String> sessions,
     required DateTime now,
-  }) {
+  }) => activeRunsForAgent(agent, sessions: sessions, now: now).firstOrNull;
+
+  /// 列出归属有效的未完运行。已开始的运行在前，各组沿用入队顺序。
+  Iterable<OxWorkflowRun> activeRunsForAgent(
+    String agent, {
+    required Set<String> sessions,
+    required DateTime now,
+  }) sync* {
     for (final row in _db.select(
       '''
       SELECT * FROM workflow_run WHERE agent=? AND status IN ${OxWorkflowStore._open}
@@ -161,10 +168,9 @@ extension OxWorkflowScheduling on OxWorkflowStore {
           run.trigger == OxWorkflowTrigger.manual.name ||
           (_authorizationDenied(run, now) == null &&
               onceWait(run, now) == null)) {
-        return run;
+        yield run;
       }
     }
-    return null;
   }
 
   /// 以实际登记的到期时间检查该 Agent 目前获准执行的定时规则。

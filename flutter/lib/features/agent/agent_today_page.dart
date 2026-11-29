@@ -5,12 +5,13 @@ import 'package:orionekox/app/ox_providers.dart';
 import 'package:orionekox/core/design_tokens/ox_theme_scope.dart';
 import 'package:orionekox/core/services/agent_accounts/ox_agent_account_models.dart';
 import 'package:orionekox/core/services/agents/ox_agent_day_timeline.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/ox_notification_sync_service.dart';
 import 'package:orionekox/core/widgets/ox_motion.dart';
 import 'package:orionekox/core/widgets/ox_page_scaffold.dart';
 import 'package:orionekox/core/widgets/ox_widgets.dart';
 import 'package:orionekox/features/agent/agent_reading_page.dart';
-import 'package:orionekox/features/agent/agent_reading_status.dart';
+import 'package:orionekox/features/agent/agent_activity_status.dart';
 import 'package:orionekox/features/agent_accounts/agent_accounts_page.dart';
 import 'package:orionekox/features/agent_diary/agent_diary_page.dart';
 import 'package:orionekox/features/integrations/automation_rules_page.dart';
@@ -289,48 +290,93 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     };
   }
 
-  Widget? _upcoming(BuildContext context) {
+  Widget? _currentAndUpcoming(BuildContext context) {
+    if (_day != _today) return null;
+    final agentId = widget.agentId;
+    final presence = widget.providers.agentPresence;
     final runtime = widget.workflows;
-    if (runtime == null || _day != _today) return null;
-    final overview = runtime.todayOverview(widget.agentId, now: _now());
-    if (overview.current == null && overview.next == null) return null;
+    final overview = runtime?.todayOverview(agentId, now: _now());
+    final rows = <Widget>[
+      for (final activity in presence.activitiesFor(agentId))
+        _activityRow(context, activity),
+      for (final request in presence.requestsFor(agentId))
+        OxListTile(
+          title: request.kind.label,
+          subtitle: request.sessionTitle,
+          leading: Icon(oxAgentRequestIcon(request.kind), size: 19),
+          showChevron: widget.openChat != null,
+          onTap: widget.openChat == null
+              ? null
+              : () => _openWorkflowChat(request.task),
+        ),
+      for (final run in overview?.active ?? const <OxWorkflowTodayRun>[])
+        OxListTile(
+          title: run.name,
+          subtitle: [
+            run.status.label,
+            if (run.startedAt case final since?) _time(context, since),
+          ].join(' · '),
+          leading: const Icon(Icons.play_circle_outline, size: 19),
+          showChevron: true,
+          onTap: () => AutomationRulesPage.showRunDetails(
+            context,
+            runtime: runtime!,
+            agentId: agentId,
+            runId: run.id,
+            openChat: widget.openChat == null ? null : _openWorkflowChat,
+          ),
+        ),
+      if (overview?.next case final next?)
+        OxListTile(
+          title: next.name,
+          subtitle:
+              '${_date(next.scheduledAt.toLocal())} '
+              '${_time(context, next.scheduledAt)} · 已安排',
+          leading: const Icon(Icons.schedule_rounded, size: 19),
+          showDivider: false,
+          showChevron: true,
+          onTap: () => AutomationRulesPage.showRuleDetails(
+            context,
+            runtime: runtime!,
+            agentId: agentId,
+            ruleId: next.id,
+            openChat: widget.openChat == null ? null : _openWorkflowChat,
+          ),
+        ),
+    ];
+    if (rows.isEmpty) return null;
     return OxCard(
       padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          if (overview.current case final run?)
-            OxListTile(
-              title: run.name,
-              subtitle: run.status.label,
-              leading: const Icon(Icons.play_circle_outline, size: 19),
-              showDivider: overview.next != null,
-              showChevron: true,
-              onTap: () => AutomationRulesPage.showRunDetails(
-                context,
-                runtime: runtime,
-                agentId: widget.agentId,
-                runId: run.id,
-                openChat: widget.openChat == null ? null : _openWorkflowChat,
-              ),
-            ),
-          if (overview.next case final next?)
-            OxListTile(
-              title: next.name,
-              subtitle:
-                  '${_date(next.scheduledAt.toLocal())} '
-                  '${_time(context, next.scheduledAt)} · 已安排',
-              leading: const Icon(Icons.schedule_rounded, size: 19),
-              showDivider: false,
-              showChevron: true,
-              onTap: () => AutomationRulesPage.showRuleDetails(
-                context,
-                runtime: runtime,
-                agentId: widget.agentId,
-                ruleId: next.id,
-                openChat: widget.openChat == null ? null : _openWorkflowChat,
-              ),
-            ),
-        ],
+      child: Column(children: rows),
+    );
+  }
+
+  Widget _activityRow(BuildContext context, OxAgentActivity activity) {
+    final reading = activity.reading;
+    final task = activity.task;
+    final VoidCallback? open = reading != null
+        ? () => showOxAgentReadingNote(
+            context,
+            providers: widget.providers,
+            agentId: activity.agentId,
+            itemId: reading.id,
+          )
+        : task != null && widget.openChat != null
+        ? () => _openWorkflowChat(task)
+        : null;
+    final time = reading == null ? _time(context, activity.startedAt) : null;
+    return Semantics(
+      label: activity.label,
+      value: time,
+      button: open != null,
+      onTap: open,
+      excludeSemantics: true,
+      child: OxListTile(
+        title: activity.label,
+        subtitle: time,
+        leading: Icon(oxAgentActivityIcon(activity.kind), size: 19),
+        showChevron: open != null,
+        onTap: open,
       ),
     );
   }
@@ -427,21 +473,8 @@ class _AgentTodayPageState extends State<AgentTodayPage>
     }
     final t = OxThemeScope.of(context);
     final timeline = _timeline;
-    final upcoming = _upcoming(context);
-    final reading = _day == _today
-        ? widget.providers.agentPresence.readingFor(agent.id)
-        : null;
+    final upcoming = _currentAndUpcoming(context);
     final rows = <Widget>[
-      if (reading != null)
-        AgentReadingStatus(
-          item: reading,
-          onTap: () => showOxAgentReadingNote(
-            context,
-            providers: widget.providers,
-            agentId: agent.id,
-            itemId: reading.id,
-          ),
-        ),
       _dateHeader(context),
       ?upcoming,
       OxCard(

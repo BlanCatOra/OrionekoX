@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orionekox/app/ox_providers.dart';
+import 'package:orionekox/core/services/agents/ox_agent_presence.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_documents.dart';
 import 'package:orionekox/core/services/attachments/ox_workspace_store.dart';
 import 'package:orionekox/core/services/ox_persistence_service.dart';
@@ -74,9 +75,14 @@ void main() {
       ownsCall: () => active,
     );
     await disk.entered!.future.timeout(const Duration(seconds: 5));
+    final activity = providers.agentPresence.activitiesFor('catalog').single;
+    expect(activity.kind, OxAgentActivityKind.publishing);
+    expect(activity.task?.session, 'session');
+    expect(providers.agentPresence.activitiesFor('ox'), isEmpty);
     active = false;
     disk.waiting!.complete();
     final result = await pending.timeout(const Duration(seconds: 5));
+    expect(providers.agentPresence.activitiesFor('catalog'), isEmpty);
     expect(result.denied, isTrue);
     expect(result.workspaceArtifact, isNull);
     expect(providers.workspaceStore.files, isEmpty);

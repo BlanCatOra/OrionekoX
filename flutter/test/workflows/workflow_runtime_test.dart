@@ -152,36 +152,84 @@ void main() {
       .map((m) => m['content'])
       .join();
 
-  test('今日优先显示所属 Agent 已开始的运行，再显示最早等待的运行', () {
-    final now = DateTime.now();
+  test('今日显示归属有效的未完运行，已开始的运行排在队列前', () {
     final waiting = store.enqueue(rule('待核对书目').id);
-    final active = store.enqueue(rule('核对馆藏').id);
-    expect(store.claim(active.id), isTrue);
+    chat.createSession('馆藏会话', agentId: 'desk');
+    final activeSession = chat.activeSessionId;
+    final activeRule = runtime.save(
+      name: '核对馆藏',
+      agent: 'desk',
+      session: activeSession,
+      prompt: '核对馆藏记录。',
+      trigger: OxWorkflowTrigger.manual,
+    );
+    final active = store.enqueue(activeRule.id);
+    final now = DateTime.fromMillisecondsSinceEpoch(active.createdMs! + 500);
+    expect(store.claim(active.id, time: now), isTrue);
     chat.createSession('图书室', agentId: 'ox');
+    final otherSession = chat.activeSessionId;
     final otherRule = runtime.save(
       name: '归还图书',
       agent: 'ox',
-      session: chat.activeSessionId,
+      session: otherSession,
       prompt: '检查归还记录。',
       trigger: OxWorkflowTrigger.manual,
     );
     final other = store.enqueue(otherRule.id);
+    final mismatchedRule = store.save(
+      name: '待重新绑定',
+      agent: 'desk',
+      session: otherSession,
+      prompt: '检查移交目录。',
+      trigger: OxWorkflowTrigger.manual,
+    );
+    final mismatched = store.enqueue(mismatchedRule.id);
+    final automaticRule = store.save(
+      name: '定时核对',
+      agent: 'desk',
+      session: owner,
+      prompt: '整理书目编号。',
+      trigger: OxWorkflowTrigger.interval,
+      minutes: 15,
+    );
+    final automatic = store.enqueue(
+      automaticRule.id,
+      trigger: OxWorkflowTrigger.interval.name,
+    );
 
-    final current = runtime.todayOverview('desk', now: now).current!;
+    final overview = runtime.todayOverview('desk', now: now);
+    expect(overview.active.map((run) => run.id), [active.id, waiting.id]);
+    expect(overview.active.map((run) => run.sessionId), [activeSession, owner]);
+    final current = overview.current!;
+    expect(current, same(overview.active.first));
     expect(current.id, active.id);
     expect(current.name, '核对馆藏');
     expect(current.status, OxWorkflowStatus.running);
-    store.awaitingApproval(active.id, true);
+    expect(current.startedAt, now);
+    expect(overview.active[1].status, OxWorkflowStatus.queued);
     expect(
-      runtime.todayOverview('desk', now: now).current?.status,
-      OxWorkflowStatus.approval,
+      overview.active[1].startedAt?.millisecondsSinceEpoch,
+      waiting.createdMs,
+    );
+    store.awaitingApproval(active.id, true);
+    final approval = runtime.todayOverview('desk', now: now).active.first;
+    expect(approval.status, OxWorkflowStatus.approval);
+    expect(approval.startedAt, now);
+    store.awaitingApproval(active.id, false);
+    expect(
+      runtime.todayOverview('desk', now: now).active.first.status,
+      OxWorkflowStatus.running,
     );
     store.finish(active.id, OxWorkflowStatus.succeeded);
     expect(runtime.todayOverview('desk', now: now).current?.id, waiting.id);
     store.finish(waiting.id, OxWorkflowStatus.cancelled);
-    expect(runtime.todayOverview('desk', now: now).current, isNull);
-    expect(runtime.todayOverview('ox', now: now).current?.id, other.id);
-    expect(runtime.todayOverview('unknown', now: now).current, isNull);
+    final completed = runtime.todayOverview('desk', now: now);
+    expect(completed.active, isEmpty);
+    expect(completed.current, isNull);
+    expect(store.run(mismatched.id)?.status, OxWorkflowStatus.queued);
+    expect(store.run(automatic.id)?.status, OxWorkflowStatus.queued);
+    expect(runtime.todayOverview('ox', now: now).active.single.id, other.id);
+    expect(runtime.todayOverview('unknown', now: now).active, isEmpty);
     expect(requests, isEmpty);
   });
 
@@ -868,6 +916,7 @@ void main() {
     expect(store.run(sent.id)!.result, '完整的校对结果');
     expect(store.run(lost.id)!.status, OxWorkflowStatus.interrupted);
     expect(store.run(lost.id)!.result, isNull);
+    expect(runtime.todayOverview('desk', now: DateTime.now()).active, isEmpty);
   });
   test('另一个运行器打开相同数据库，不会把仍在进行的请求认定为进程中断', () async {
     final gate = Completer<void>();
@@ -884,10 +933,20 @@ void main() {
     try {
       await monitor.initialize();
       expect(monitor.store.run(a.id)!.status, OxWorkflowStatus.running);
+      final observed = monitor
+          .todayOverview('desk', now: DateTime.now())
+          .active
+          .single;
+      expect(observed.id, a.id);
+      expect(observed.status, OxWorkflowStatus.running);
       expect(monitor.start(a.rule).id, a.id);
       gate.complete();
       await waitFor(
         () => monitor.store.run(a.id)!.status == OxWorkflowStatus.succeeded,
+      );
+      expect(
+        monitor.todayOverview('desk', now: DateTime.now()).active,
+        isEmpty,
       );
       expect(requests, hasLength(1));
     } finally {
